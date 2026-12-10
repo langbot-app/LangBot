@@ -116,6 +116,23 @@ export type WorkspaceLimits = Partial<
   >
 >;
 
+export type E2BSourceMode = 'platform' | 'workspace';
+
+export interface PlatformSandboxSummary {
+  enabled: boolean;
+  ready: boolean;
+  revision: number;
+  default_template: string;
+  default_cpus: number;
+  min_cpus: number;
+  max_cpus: number;
+  memory_mb_per_vcpu: number;
+  credits_per_vcpu_second: number;
+  credits_per_gib_second: number;
+  min_charge_seconds: number;
+  min_balance_credits: number;
+}
+
 export interface WorkspaceSandboxSettings {
   limits?: WorkspaceLimits;
   limit_defaults?: Partial<Record<keyof WorkspaceLimits, number | null>>;
@@ -125,6 +142,7 @@ export interface WorkspaceSandboxSettings {
     source: string;
   };
   e2b_configurable?: boolean;
+  platform_sandbox?: PlatformSandboxSummary;
   backend: string | null;
   effective_backend: string | null;
   enabled: boolean;

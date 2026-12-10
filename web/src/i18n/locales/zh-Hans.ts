@@ -185,6 +185,17 @@ const zhHans = {
     current: '当前生效：{{backend}}',
     unsaved: '未保存',
     configureE2b: '配置 E2B',
+    e2bModes: {
+      title: 'E2B 来源模式',
+      platformTitle: 'LangBot 官方云沙箱',
+      platformDesc: '平台托管 CubeSandbox，免填密钥，按秒扣除工作区积分。',
+      customTitle: '自有 E2B（BYO）',
+      customDesc: '使用自有 E2B / CubeSandbox 地址与密钥，不消耗平台积分。',
+      platformSummary:
+        '默认规格：{{cpus}} 核 / {{gib}} GiB · 费率：{{perSec}} 积分/秒（{{perHour}} 积分/小时）',
+      platformPolicy:
+        '首次启动最低计费 {{minSeconds}} 秒（续计按实际秒数） · 最低启动余额 {{minBalance}} 积分',
+    },
     apiUrl: 'API 地址',
     sandboxUrl: '沙盒服务地址',
     template: '模板',

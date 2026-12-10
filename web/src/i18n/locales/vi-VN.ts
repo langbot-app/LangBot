@@ -188,6 +188,17 @@ const viVN = {
     current: 'Đang dùng: {{backend}}',
     unsaved: 'Chưa lưu',
     configureE2b: 'Cấu hình E2B',
+    e2bModes: {
+      title: 'Nguồn thông tin E2B',
+      platformTitle: 'Sandbox chính thức của LangBot',
+      platformDesc: 'CubeSandbox do nền tảng quản lý, tính credit theo giây.',
+      customTitle: 'E2B tự cấu hình (BYO)',
+      customDesc: 'Dùng endpoint và key E2B riêng; không tiêu tốn credit.',
+      platformSummary:
+        'Cấu hình mặc định: {{cpus}} vCPU / {{gib}} GiB · Giá: {{perSec}} credit/giây ({{perHour}} credit/giờ)',
+      platformPolicy:
+        'Tối thiểu lần đầu: {{minSeconds}} giây · Số dư tối thiểu: {{minBalance}} credit',
+    },
     apiUrl: 'URL API',
     sandboxUrl: 'URL sandbox',
     template: 'Mẫu',

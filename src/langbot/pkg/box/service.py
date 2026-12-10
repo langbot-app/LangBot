@@ -509,15 +509,19 @@ class BoxService:
                 raise BoxAdmissionError('Cloud Box sandbox admission is unavailable')
             if selection is None:
                 selection = await self.resolve_workspace_selection(execution_context)
-            await self._admission.require(execution_context, credential_source=selection.credential_source)
-            if selection.credential_source == 'deployment':
-                platform_cfg = self._platform_sandbox_config()
-                if platform_cfg is not None and platform_cfg.is_ready():
-                    catalog_service = getattr(self.ap, 'cloud_model_catalog_service', None)
-                    if catalog_service is not None and hasattr(catalog_service, 'get_workspace_credits'):
-                        credits = await catalog_service.get_workspace_credits(require_workspace_uuid(execution_context))
-                        if credits is not None and credits < platform_cfg.min_balance_credits:
-                            raise BoxValidationError('Insufficient credits to start cloud sandbox')
+            platform_cfg = self._platform_sandbox_config()
+            platform_payg_ready = bool(platform_cfg is not None and platform_cfg.is_ready())
+            await self._admission.require(
+                execution_context,
+                credential_source=selection.credential_source,
+                platform_payg_ready=platform_payg_ready,
+            )
+            if selection.credential_source == 'deployment' and platform_payg_ready:
+                catalog_service = getattr(self.ap, 'cloud_model_catalog_service', None)
+                if catalog_service is not None and hasattr(catalog_service, 'get_workspace_credits'):
+                    credits = await catalog_service.get_workspace_credits(require_workspace_uuid(execution_context))
+                    if credits is not None and credits < platform_cfg.min_balance_credits:
+                        raise BoxValidationError('Insufficient credits to start cloud sandbox')
 
     async def is_workspace_sandbox_available(self, context: TenantContext) -> bool:
         """Return tenant-specific availability for UI and tool discovery.
@@ -1642,7 +1646,8 @@ class BoxService:
             f'backend_cache_hit={backend_cache_hit} '
             f'total_ms={(time.perf_counter() - timing_started) * 1000:.3f}'
         )
-        return self._selection(backend, saved['e2b'], saved.get('limits'))
+        e2b = None if saved.get('e2b_source') == 'platform' else saved['e2b']
+        return self._selection(backend, e2b, saved.get('limits'))
 
     def _selection(self, backend, e2b, limits) -> WorkspaceSandboxSelection:
         source = 'none'
@@ -1946,6 +1951,7 @@ class BoxService:
         refresh: bool = False,
         e2b_draft: dict | None = None,
         e2b_model: E2BConnectionConfig | None = None,
+        e2b_source: Literal['platform', 'workspace'] | None = None,
         validate_e2b_template: bool = False,
     ) -> dict:
         from .settings import get_settings
@@ -1955,23 +1961,36 @@ class BoxService:
             raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
         saved = await get_settings(self.ap, context.workspace_uuid)
         entry = saved['e2b']
+        requested_platform = e2b_source == 'platform' or (
+            e2b_source is None
+            and e2b_draft is None
+            and e2b_model is None
+            and saved.get('e2b_source') == 'platform'
+        )
         model = (
             e2b_model
             if e2b_model is not None
             else await self._prepare_e2b_config(context, e2b_draft)
             if e2b_draft is not None
+            else None
+            if requested_platform
             else self._validate_workspace_e2b(entry['config'])
             if entry
             else None
         )
-        if self._cloud_managed and not entry:
+        if requested_platform:
+            private = dict(entry['config']) if entry else {}
+        elif self._cloud_managed and not entry:
             private = {}
         elif model is not None:
             private = model.model_dump()
         else:
             private = self._deployment_e2b_config()
         public = {key: private.get(key, '') for key in ('api_url', 'sandbox_url', 'template')}
-        public.update(api_key_configured=bool(private.get('api_key')), source='workspace' if entry else 'deployment')
+        public.update(
+            api_key_configured=bool(private.get('api_key')),
+            source='deployment' if requested_platform else ('workspace' if (entry or model is not None) else 'deployment'),
+        )
         backends = []
         if self._available:
             options = {'refresh': refresh, 'validate_e2b_template': validate_e2b_template}
@@ -2024,14 +2043,49 @@ class BoxService:
         return result
 
     async def set_workspace_backend(
-        self, context: TenantContext, backend: str, *, e2b_draft: dict | None = None, limits: dict | None = None
+        self,
+        context: TenantContext,
+        backend: str,
+        *,
+        e2b_draft: dict | None = None,
+        e2b_source: Literal['platform', 'workspace'] | None = None,
+        limits: dict | None = None,
     ) -> dict:
-        from .settings import SELECTABLE_BACKENDS, set_backend
+        from .settings import SELECTABLE_BACKENDS, get_settings, set_backend
 
         if backend not in SELECTABLE_BACKENDS:
             raise BoxValidationError('Unsupported sandbox backend')
-        model = await self._prepare_e2b_config(context, e2b_draft) if e2b_draft is not None else None
-        settings = await self.get_workspace_backend_settings(context, refresh=True, e2b_model=model)
+        model = None
+        e2b_to_save: dict | None = None
+        persisted_source: Literal['platform', 'workspace'] | None = e2b_source
+        check_source: Literal['platform', 'workspace'] | None = e2b_source
+        if backend == 'e2b':
+            if e2b_source == 'platform':
+                platform_cfg = self._platform_sandbox_config() if self._cloud_managed else None
+                has_static = bool(str(self._deployment_e2b_config().get('api_key') or '').strip())
+                if self._cloud_managed and not (platform_cfg is not None and platform_cfg.is_ready()) and not has_static:
+                    raise BoxValidationError('Platform sandbox is not available')
+                check_source = 'platform'
+                persisted_source = 'platform'
+            elif e2b_draft is not None:
+                model = await self._prepare_e2b_config(context, e2b_draft)
+                e2b_to_save = model.model_dump()
+                check_source = 'workspace'
+                persisted_source = 'workspace'
+            elif e2b_source == 'workspace':
+                saved = await get_settings(self.ap, context.workspace_uuid)
+                entry = saved.get('e2b')
+                if not entry:
+                    raise BoxValidationError('E2B credentials are required')
+                model = self._validate_workspace_e2b(entry['config'])
+                check_source = 'workspace'
+                persisted_source = 'workspace'
+        elif e2b_draft is not None:
+            model = await self._prepare_e2b_config(context, e2b_draft)
+            e2b_to_save = model.model_dump()
+        settings = await self.get_workspace_backend_settings(
+            context, refresh=True, e2b_model=model, e2b_source=check_source
+        )
         if not any(item['name'] == backend and item['available'] for item in settings['backends']):
             raise BoxValidationError('The selected sandbox backend is unavailable')
         values = limits if limits is not None else settings.get('limits', {})
@@ -2040,7 +2094,8 @@ class BoxService:
             self.ap,
             context.workspace_uuid,
             backend,
-            e2b_config=model.model_dump() if model is not None else None,
+            e2b_config=e2b_to_save,
+            e2b_source=persisted_source,
             limits=checked_limits if limits is not None else None,
         )
         await self._sync_runtime_max_sessions(checked_limits.get('max_sessions'))

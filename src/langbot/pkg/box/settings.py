@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Literal
 
 import pydantic
 from langbot_plugin.box.errors import BoxValidationError
@@ -16,18 +17,20 @@ from ..persistence.workspace_metadata import (
 
 BACKEND_KEY = 'sandbox_backend'
 E2B_KEY = 'sandbox_e2b'
+E2B_SOURCE_KEY = 'sandbox_e2b_source'
 LIMITS_KEY = 'sandbox_limits'
 SELECTABLE_BACKENDS = ('docker', 'e2b', 'nsjail')
 
 
 async def get_settings(ap, workspace_uuid: str) -> dict:
     if getattr(ap, 'persistence_mgr', None) is None:
-        return {'backend': None, 'e2b': None, 'limits': None}
+        return {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
     async with ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
-        values = await get_workspace_metadata_map(uow, workspace_uuid, (BACKEND_KEY, E2B_KEY, LIMITS_KEY))
+        values = await get_workspace_metadata_map(uow, workspace_uuid, (BACKEND_KEY, E2B_KEY, E2B_SOURCE_KEY, LIMITS_KEY))
     return {
         'backend': values.get(BACKEND_KEY),
         'e2b': json.loads(values[E2B_KEY]) if values.get(E2B_KEY) else None,
+        'e2b_source': values.get(E2B_SOURCE_KEY),
         'limits': json.loads(values[LIMITS_KEY]) if values.get(LIMITS_KEY) else None,
     }
 
@@ -37,7 +40,13 @@ async def get_backend(ap, workspace_uuid: str) -> str | None:
 
 
 async def set_backend(
-    ap, workspace_uuid: str, backend: str, *, e2b_config: dict | None = None, limits: dict | None = None
+    ap,
+    workspace_uuid: str,
+    backend: str,
+    *,
+    e2b_config: dict | None = None,
+    e2b_source: Literal['platform', 'workspace'] | None = None,
+    limits: dict | None = None,
 ) -> None:
     values = {BACKEND_KEY: backend}
     existing = await get_settings(ap, workspace_uuid) if (e2b_config is not None or limits is not None) else None
@@ -49,6 +58,8 @@ async def set_backend(
             else {'config': e2b_config, 'revision': uuid.uuid4().hex}
         )
         values[E2B_KEY] = json.dumps(entry)
+    if e2b_source is not None:
+        values[E2B_SOURCE_KEY] = e2b_source
     if limits is not None:
         current = existing['limits'] if existing is not None else None
         entry = current if current and current['config'] == limits else {'config': limits, 'revision': uuid.uuid4().hex}
@@ -65,7 +76,7 @@ async def set_backend(
 async def reset_settings(ap, workspace_uuid: str) -> None:
     try:
         async with ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
-            await delete_workspace_metadata(uow, workspace_uuid, (BACKEND_KEY, E2B_KEY, LIMITS_KEY))
+            await delete_workspace_metadata(uow, workspace_uuid, (BACKEND_KEY, E2B_KEY, E2B_SOURCE_KEY, LIMITS_KEY))
     except Exception:
         raise BoxValidationError('Sandbox settings could not be reset') from None
 

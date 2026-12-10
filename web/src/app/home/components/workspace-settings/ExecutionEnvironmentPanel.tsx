@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils';
 import type {
   CurrentWorkspace,
   E2BConfigInput,
+  E2BSourceMode,
   WorkspaceLimits,
   WorkspaceSandboxSettings,
 } from '@/app/infra/entities/workspace';
@@ -108,6 +109,7 @@ export default function ExecutionEnvironmentPanel({
   });
   const [limitDraft, setLimitDraft] = useState<Record<string, string>>({});
   const [e2bReady, setE2bReady] = useState(false);
+  const [e2bMode, setE2bMode] = useState<E2BSourceMode>('workspace');
 
   const getBaselineLimitText = useCallback(
     (
@@ -144,6 +146,13 @@ export default function ExecutionEnvironmentPanel({
         template: settings.e2b?.template || 'base',
         api_key: '',
       });
+      const initialMode: E2BSourceMode =
+        settings.e2b?.source === 'workspace'
+          ? 'workspace'
+          : settings.platform_sandbox?.ready
+            ? 'platform'
+            : 'workspace';
+      setE2bMode(initialMode);
       setE2bReady(
         settings.backends.some(
           (item) =>
@@ -224,7 +233,18 @@ export default function ExecutionEnvironmentPanel({
     Boolean(draftBackend) &&
     draftBackend !== (sandbox?.effective_backend || '');
 
-  const e2bDirty =
+  const platformReady = Boolean(sandbox?.platform_sandbox?.ready);
+  const activeE2bMode: E2BSourceMode =
+    sandbox?.e2b?.source === 'workspace'
+      ? 'workspace'
+      : platformReady
+        ? 'platform'
+        : 'workspace';
+
+  const e2bModeDirty =
+    draftBackend === 'e2b' && platformReady && e2bMode !== activeE2bMode;
+
+  const e2bFieldsDirty =
     draftBackend === 'e2b' &&
     (e2bDraft.api_url !== (sandbox?.e2b?.api_url || DEFAULT_E2B_API_URL) ||
       e2bDraft.sandbox_url !==
@@ -232,15 +252,20 @@ export default function ExecutionEnvironmentPanel({
       e2bDraft.template !== (sandbox?.e2b?.template || 'base') ||
       Boolean(e2bDraft.api_key));
 
-  const sandboxDirty = limitsDirty || switchingBackend || e2bDirty;
+  const e2bDirty = e2bMode === 'workspace' && e2bFieldsDirty;
+
+  const sandboxDirty =
+    limitsDirty || switchingBackend || e2bModeDirty || e2bDirty;
 
   const e2bMissingKey =
     draftBackend === 'e2b' &&
+    e2bMode === 'workspace' &&
     !sandbox?.e2b?.api_key_configured &&
     !e2bDraft.api_key?.trim();
   const e2bConfigurable = sandbox?.e2b_configurable !== false;
   const e2bFailedCheck =
     draftBackend === 'e2b' &&
+    e2bMode === 'workspace' &&
     selectedEnvironment?.available === false &&
     selectedEnvironment?.reason !== 'not_checked' &&
     selectedEnvironment?.reason !== 'missing_credentials';
@@ -327,9 +352,14 @@ export default function ExecutionEnvironmentPanel({
       setCheckingSandbox(true);
     }
     try {
+      const targetSource: E2BSourceMode | undefined =
+        draftBackend === 'e2b' && platformReady ? e2bMode : undefined;
       const result =
         testRun && draftBackend === 'e2b'
-          ? await backendClient.testWorkspaceSandbox(e2bDraft)
+          ? await backendClient.testWorkspaceSandbox(
+              e2bMode === 'workspace' ? e2bDraft : undefined,
+              targetSource,
+            )
           : await backendClient.getWorkspaceSandbox(true);
       setDetectedBackends(result.backends);
       setE2bReady(
@@ -350,10 +380,18 @@ export default function ExecutionEnvironmentPanel({
   async function saveSandbox() {
     setSavingSandbox(true);
     try {
+      const targetSource: E2BSourceMode | undefined =
+        draftBackend === 'e2b' && platformReady ? e2bMode : undefined;
+      const e2bPayload =
+        draftBackend === 'e2b' &&
+        e2bMode === 'workspace' &&
+        (e2bFieldsDirty || !sandbox?.e2b?.api_key_configured)
+          ? e2bDraft
+          : undefined;
       // Preflight performs read-only checks only; saving never creates a sandbox.
       const checked =
         draftBackend === 'e2b'
-          ? await backendClient.checkWorkspaceSandbox(e2bDraft)
+          ? await backendClient.checkWorkspaceSandbox(e2bPayload, targetSource)
           : await backendClient.getWorkspaceSandbox(true);
       setDetectedBackends(checked.backends);
       if (
@@ -386,8 +424,9 @@ export default function ExecutionEnvironmentPanel({
       }
       const result = await backendClient.setWorkspaceSandbox(
         draftBackend,
-        draftBackend === 'e2b' ? e2bDraft : undefined,
+        e2bPayload,
         values,
+        targetSource,
       );
       setSandbox(result);
       resetSandboxDraft(result);
@@ -662,7 +701,10 @@ export default function ExecutionEnvironmentPanel({
                       size="sm"
                       onClick={() => refreshSandbox(true)}
                       disabled={
-                        busy || !canUpdate || !e2bConfigurable || e2bMissingKey
+                        busy ||
+                        !canUpdate ||
+                        !e2bConfigurable ||
+                        (e2bMode === 'workspace' && e2bMissingKey)
                       }
                     >
                       {testingE2b ? (
@@ -680,7 +722,105 @@ export default function ExecutionEnvironmentPanel({
               </Tooltip>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            {platformReady && sandbox?.platform_sandbox && (
+              <div className="space-y-3">
+                <div
+                  role="radiogroup"
+                  aria-label={t('workspaceSandbox.e2bModes.title')}
+                  className="grid gap-2.5 sm:grid-cols-2"
+                >
+                  {(
+                    [
+                      {
+                        mode: 'platform' as const,
+                        title: t('workspaceSandbox.e2bModes.platformTitle'),
+                        desc: t('workspaceSandbox.e2bModes.platformDesc'),
+                      },
+                      {
+                        mode: 'workspace' as const,
+                        title: t('workspaceSandbox.e2bModes.customTitle'),
+                        desc: t('workspaceSandbox.e2bModes.customDesc'),
+                      },
+                    ] as const
+                  ).map((option) => {
+                    const isSelected = e2bMode === option.mode;
+                    const isCurrentActive = activeE2bMode === option.mode;
+                    return (
+                      <button
+                        key={option.mode}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        disabled={savingSandbox || !canUpdate || !e2bConfigurable}
+                        onClick={() => setE2bMode(option.mode)}
+                        className={cn(
+                          'flex flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          isSelected
+                            ? 'border-primary bg-primary/[0.04] ring-1 ring-primary/20'
+                            : 'border-border bg-card hover:border-foreground/25 hover:bg-muted/40',
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold">
+                            {option.title}
+                          </span>
+                          {isCurrentActive && (
+                            <Badge
+                              variant="secondary"
+                              className="shrink-0 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                            >
+                              {t('workspaceSandbox.activeBadge')}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          {option.desc}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {e2bMode === 'platform' && (
+                  <div className="space-y-1.5 rounded-md border bg-muted/30 p-3 text-xs">
+                    {(() => {
+                      const ps = sandbox.platform_sandbox;
+                      const gib = Number(
+                        ((ps.default_cpus * ps.memory_mb_per_vcpu) / 1024).toFixed(2),
+                      );
+                      const perSec = (
+                        (ps.default_cpus * ps.credits_per_vcpu_second +
+                          gib * ps.credits_per_gib_second) /
+                        5000
+                      ).toFixed(4);
+                      const perHour = (Number(perSec) * 3600).toFixed(2);
+                      const minBalance = (ps.min_balance_credits / 5000).toFixed(2);
+                      return (
+                        <>
+                          <div className="font-medium text-foreground">
+                            {t('workspaceSandbox.e2bModes.platformSummary', {
+                              cpus: ps.default_cpus,
+                              gib,
+                              perSec,
+                              perHour,
+                            })}
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            {t('workspaceSandbox.e2bModes.platformPolicy', {
+                              minSeconds: ps.min_charge_seconds,
+                              minBalance,
+                            })}
+                          </p>
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(!platformReady || e2bMode === 'workspace') && (
+              <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <div className="flex items-center gap-1">
                   <Label htmlFor="e2b-api-url" className="text-xs">
@@ -828,6 +968,7 @@ export default function ExecutionEnvironmentPanel({
                 />
               </div>
             </div>
+            )}
 
             {showE2bFeedback && (
               <div className="space-y-1 text-xs text-muted-foreground">

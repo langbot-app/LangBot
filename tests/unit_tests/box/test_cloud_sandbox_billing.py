@@ -371,5 +371,71 @@ async def test_box_service_cloud_platform_config_balance_gate_and_usage_flush(mo
             },
         )
         assert await service.require_workspace_sandbox(_CONTEXT) == _CONTEXT
+
+        # 6. Non-destructive switching: switch back to platform (preserves saved BYO creds), then back to BYO.
+        credits_state['balance'] = 8000
+        plat_settings = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform')
+        assert plat_settings['e2b']['source'] == 'deployment'
+        assert plat_settings['e2b']['api_key_configured'] is True
+        assert plat_settings['e2b']['api_url'] == 'https://api.byo.example'
+        selection_plat = await service.resolve_workspace_selection(_CONTEXT)
+        assert selection_plat.credential_source == 'deployment'
+
+        byo_settings = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='workspace')
+        assert byo_settings['e2b']['source'] == 'workspace'
+        assert byo_settings['e2b']['api_key_configured'] is True
+        selection_byo = await service.resolve_workspace_selection(_CONTEXT)
+        assert selection_byo.credential_source == 'workspace'
+        assert selection_byo.e2b_config['api_key'] == 'byo_key'
+    finally:
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_free_plan_workspace_can_use_platform_sandbox_when_payg_ready_and_funded(monkeypatch, tmp_path, artifact_store):
+    from langbot_plugin.box import e2b_backend
+
+    monkeypatch.delenv('E2B_API_KEY', raising=False)
+    monkeypatch.setattr(e2b_backend, '_check_e2b_available', lambda: True)
+    config = {
+        'enabled': True,
+        'backend': 'e2b',
+        'runtime': {'endpoint': 'ws://box:5410'},
+        'admission': SandboxAdmissionPolicy(required=True, required_backend='e2b', workspace_quota_mb=32).model_dump(),
+    }
+    logger = Mock()
+    runtime = BoxRuntime(logger, backends=[e2b_backend.E2BSandboxBackend(logger)], data_dir=tmp_path / 'box')
+    runtime.init(config)
+    client = _InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
+    client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
+    client.get_backends = runtime.get_backends
+
+    entitlement_provider = SimpleNamespace(
+        get_workspace_entitlement=AsyncMock(return_value=_entitlement_snapshot(managed=False, sessions=0))
+    )
+    platform_cfg = _platform_snapshot(min_balance_credits=5000)
+    credits_state = {'balance': 1000}
+
+    app = SimpleNamespace(
+        logger=logger,
+        deployment=SimpleNamespace(multi_workspace_enabled=True),
+        instance_config=SimpleNamespace(data={'box': config}),
+        directory_projection_service=SimpleNamespace(require_ready=Mock()),
+        entitlement_resolver=EntitlementResolver(_CONTEXT.instance_uuid, entitlement_provider),
+        cloud_sandbox_config_service=SimpleNamespace(get_config=lambda: platform_cfg),
+        cloud_model_catalog_service=SimpleNamespace(
+            get_workspace_credits=AsyncMock(side_effect=lambda _w: credits_state['balance'])
+        ),
+    )
+    await artifact_store(app, _CONTEXT)
+    service = BoxService(app, client=client)
+    await service.initialize()
+    try:
+        with pytest.raises(BoxValidationError, match='Insufficient credits'):
+            await service.require_workspace_sandbox(_CONTEXT)
+
+        credits_state['balance'] = 5000
+        assert await service.require_workspace_sandbox(_CONTEXT) == _CONTEXT
     finally:
         await service.shutdown()

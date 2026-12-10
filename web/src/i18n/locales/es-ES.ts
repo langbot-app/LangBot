@@ -193,6 +193,17 @@ const esES = {
     current: 'Activo: {{backend}}',
     unsaved: 'Sin guardar',
     configureE2b: 'Configurar E2B',
+    e2bModes: {
+      title: 'Origen de credenciales E2B',
+      platformTitle: 'Sandbox oficial de LangBot',
+      platformDesc: 'CubeSandbox administrado con facturación por segundo con créditos.',
+      customTitle: 'E2B propio (BYO)',
+      customDesc: 'Usa tu propio endpoint y clave E2B; sin consumo de créditos.',
+      platformSummary:
+        'Especificación base: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
+      platformPolicy:
+        'Mínimo inicial: {{minSeconds}}s · Saldo mínimo: {{minBalance}} créditos',
+    },
     apiUrl: 'URL de API',
     sandboxUrl: 'URL del sandbox',
     template: 'Plantilla',

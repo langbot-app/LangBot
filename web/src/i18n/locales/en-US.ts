@@ -194,6 +194,17 @@ const enUS = {
     current: 'Currently active: {{backend}}',
     unsaved: 'Unsaved',
     configureE2b: 'Configure E2B',
+    e2bModes: {
+      title: 'E2B Credential Source',
+      platformTitle: 'LangBot Official Sandbox',
+      platformDesc: 'Managed CubeSandbox billed per second from Workspace credits.',
+      customTitle: 'Custom E2B (BYO)',
+      customDesc: 'Use your own E2B / CubeSandbox endpoint and key; no credits billed.',
+      platformSummary:
+        'Default spec: {{cpus}} vCPU / {{gib}} GiB · Rate: {{perSec}} credits/s ({{perHour}} credits/hr)',
+      platformPolicy:
+        'Minimum charge: {{minSeconds}}s on initial window · Minimum balance: {{minBalance}} credits',
+    },
     apiUrl: 'API URL',
     sandboxUrl: 'Sandbox URL',
     template: 'Template',
