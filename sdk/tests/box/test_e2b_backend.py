@@ -59,7 +59,7 @@ def mock_e2b_module():
 
     mock_async_sandbox.get_info = mock.AsyncMock(return_value=SimpleNamespace())
     mock_async_sandbox.set_timeout = mock.AsyncMock()
-    mock_async_sandbox.pause = mock.AsyncMock()
+    mock_async_sandbox.pause = mock.AsyncMock(return_value=True)
 
     # Mock AsyncSandbox.kill
     mock_async_sandbox.kill = mock.AsyncMock(return_value=True)

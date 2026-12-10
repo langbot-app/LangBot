@@ -1610,8 +1610,38 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             for shadowed in shadowed_paths
         )
 
+    async def _pause_durable_sandbox(self, sandbox_id: str) -> None:
+        from e2b import SandboxState
+
+        options = self._connection_kwargs()
+        try:
+            paused = await _AsyncSandbox.pause(sandbox_id=sandbox_id, **options)
+        except Exception as exc:
+            # The request may have reached the provider even if its reply was lost.
+            detail = self._safe_error(exc)
+        else:
+            if paused is True:
+                return
+            # The SDK maps a conflict to False ("already paused").
+            detail = "provider did not confirm the pause"
+
+        try:
+            info = await _AsyncSandbox.get_info(sandbox_id=sandbox_id, **options)
+        except Exception as exc:
+            raise BoxError(
+                f"Failed to pause E2B sandbox: {detail}; "
+                f"could not verify its state: {self._safe_error(exc)}"
+            ) from None
+        if (
+            getattr(info, "sandbox_id", None) != sandbox_id
+            or getattr(info, "state", None) != SandboxState.PAUSED
+        ):
+            raise BoxError(
+                f"Failed to pause E2B sandbox: {detail}; the sandbox is not confirmed paused"
+            )
+
     async def stop_session(self, session: BoxSessionInfo):
-        """Kill the E2B sandbox."""
+        """Pause a retained workspace or kill a disposable sandbox."""
         self.logger.info(
             f"LangBot Box backend stop_session: backend=e2b "
             f"session_id={session.session_id} sandbox_id={session.backend_session_id}"
@@ -1622,14 +1652,11 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
                 raise BoxError("Cannot confirm E2B sandbox cleanup without the SDK")
             return
 
+        if session._durable_owner is not None and not session._durable_purge:
+            await self._pause_durable_sandbox(session.backend_session_id)
+            return
+
         try:
-            if session._durable_owner is not None and not session._durable_purge:
-                # What is kept there is resumed next time.
-                await _AsyncSandbox.pause(
-                    sandbox_id=session.backend_session_id,
-                    **self._connection_kwargs(),
-                )
-                return
             await _AsyncSandbox.kill(
                 sandbox_id=session.backend_session_id,
                 **self._connection_kwargs(),
@@ -1644,12 +1671,6 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             if session._durable_purge:
                 raise BoxError(
                     f"Failed to delete E2B sandbox: {self._safe_error(exc)}"
-                ) from None
-            if session._durable_owner is not None:
-                if getattr(exc, "status_code", None) == 404:
-                    return
-                raise BoxError(
-                    f"Failed to pause E2B sandbox: {self._safe_error(exc)}"
                 ) from None
             self.logger.warning(f"Failed to stop E2B sandbox: {self._safe_error(exc)}")
 

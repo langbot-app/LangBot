@@ -2836,16 +2836,28 @@ done
                 result["managed_process"] = managed_processes["default"]
         return result
 
+    def _occupied_session_slots(self) -> int:
+        # A start task outlives publication of its session or cleanup fence.
+        starting = sum(
+            sid not in self._sessions
+            and sid not in self._closing_session_tasks
+            and sid not in self._failed_start_workspaces
+            for sid in self._creating_session_tasks
+        )
+        return (
+            len(self._sessions)
+            + len(self._closing_session_tasks)
+            + len(self._failed_start_workspaces)
+            + starting
+        )
+
     async def get_capacity(self, action_context: ActionContext) -> dict:
         """Return effective capacity; admission still runs atomically during create."""
         if self.admission_required:
             await self.require_sandbox_admission(action_context)
         async with self._lock:
-            failed = sum(
-                key == (action_context.instance_uuid, action_context.workspace_uuid)
-                for _, key in self._failed_start_workspaces.values()
-            )
-            used = len(self._workspace_session_ids_locked(action_context)) + failed
+            workspace = (action_context.instance_uuid, action_context.workspace_uuid)
+            used = len(self._workspace_reserved_sessions.get(workspace, ()))
             limit = self.max_sessions
             if self.admission_required:
                 limit = min(
@@ -2855,9 +2867,7 @@ done
                 0,
                 min(
                     limit - used,
-                    self.max_sessions
-                    - len(self._sessions)
-                    - len(self._failed_start_workspaces),
+                    self.max_sessions - self._occupied_session_slots(),
                 ),
             )
             return {"limit": limit, "used": used, "remaining": remaining}
@@ -2866,7 +2876,7 @@ done
         backend_info = await self.get_backend_info()
         return {
             "backend": backend_info,
-            "active_sessions": len(self._sessions),
+            "active_sessions": self._occupied_session_slots(),
             "managed_processes": sum(
                 1
                 for session_id in self._managed_process_session_ids
@@ -3150,13 +3160,7 @@ done
                             raise BoxCapacityExceededError(
                                 "Workspace Box session capacity reached"
                             )
-                    if (
-                        len(self._sessions)
-                        + len(self._creating_session_tasks)
-                        + len(self._closing_session_tasks)
-                        + len(self._failed_start_workspaces)
-                        >= self.max_sessions
-                    ):
+                    if self._occupied_session_slots() >= self.max_sessions:
                         raise BoxCapacityExceededError(
                             f"Box session capacity reached ({self.max_sessions})"
                         )
