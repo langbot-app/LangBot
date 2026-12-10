@@ -1,0 +1,70 @@
+dev-docs/review/issue-3438-round4-storage-skill-policy.md
+  h_646b9ba2de3fc4 1-48
+dev-docs/review/issue-3438-round4-workflow-schedule.md
+  h_646b9ba2de3fc4 1-33
+docs/en/deploy/settings.mdx
+  h_646b9ba2de3fc4 275
+docs/en/usage/platforms/readme.mdx
+  h_646b9ba2de3fc4 22
+docs/ja/deploy/settings.mdx
+  h_646b9ba2de3fc4 231
+docs/ja/usage/platforms/readme.mdx
+  h_646b9ba2de3fc4 22
+docs/zh/deploy/settings.mdx
+  h_646b9ba2de3fc4 231
+docs/zh/usage/platforms/readme.mdx
+  h_646b9ba2de3fc4 21
+src/langbot/pkg/api/http/service/workflow.py
+  h_646b9ba2de3fc4 925,1030-1032,1057-1058
+src/langbot/pkg/message_policy/schema.py
+  h_646b9ba2de3fc4 20,439-442
+src/langbot/pkg/schedule/engine.py
+  h_646b9ba2de3fc4 316-317,367,389-395
+src/langbot/pkg/storage/providers/s3storage.py
+  h_646b9ba2de3fc4 81,85-86
+src/langbot/pkg/workflow/flow.py
+  h_646b9ba2de3fc4 145-146
+tests/unit_tests/pipeline/test_message_policy_hypothesis.py
+  h_646b9ba2de3fc4 1-85
+tests/unit_tests/schedule/test_schedule_state_machine_hypothesis.py
+  h_646b9ba2de3fc4 1-211
+tests/unit_tests/skill/test_skill_cas_race_hypothesis.py
+  h_646b9ba2de3fc4 1-141
+tests/unit_tests/storage/test_storage_differential_hypothesis.py
+  h_646b9ba2de3fc4 1-168
+tests/unit_tests/workflow/test_workflow_execution_hypothesis.py
+  h_646b9ba2de3fc4 1-270
+tools/ci_core_tests.py
+  h_646b9ba2de3fc4 43
+dev-docs/review/issue-3438-round5-connector-controller.md
+  h_646b9ba2de3fc4 1-40
+dev-docs/review/issue-3438-round5-trace-alerts.md
+  h_646b9ba2de3fc4 1-35
+src/langbot/pkg/alerts/service.py
+  h_646b9ba2de3fc4 243-244,263,265,271-287,289,305-306
+src/langbot/pkg/operation_trace/service.py
+  h_646b9ba2de3fc4 35,57,1735-1740
+src/langbot/pkg/pipeline/aggregator.py
+  h_646b9ba2de3fc4 323-324,330,334-336,465,467,469-474
+src/langbot/pkg/plugin/handler.py
+  h_646b9ba2de3fc4 1162
+tests/unit_tests/alerts/test_alerts_state_machine_hypothesis.py
+  h_646b9ba2de3fc4 1-175
+tests/unit_tests/pipeline/test_controller_aggregator_hypothesis.py
+  h_646b9ba2de3fc4 1-212
+tests/unit_tests/plugin/test_connector_lifecycle_hypothesis.py
+  h_646b9ba2de3fc4 1-166
+tests/unit_tests/test_operation_trace_hypothesis.py
+  h_646b9ba2de3fc4 1-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "baf820d1131c26378da20c7b198de4034bb226e3",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
