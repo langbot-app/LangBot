@@ -278,6 +278,8 @@ Runner 可以从自己的执行目录回传文件，无需申请 Box。先检查
 
 在配套版本的 SDK 和 Core 上，Codex、Claude Code 和 ACP 的本地模式默认启用文件回传，仍需本轮授予输出和回复权限。将 `local-output-files-enabled` 设为 `false` 可关闭回传。本地模式使用 Runner 与 Agent 进程共享的工作目录。
 
+远程 Runner 使用所配置服务的文件协议。Dify、n8n、Multica、DeerFlow、Langflow 和 WeKnora 可以回传本次响应明确返回的文件。Langflow 流程接收附件时需指定读文件组件。Coze 和百炼工作流可以通过已配置的 LangBot 资源网关调用 `deliver_output_bytes`，回传不超过 512 KiB 的指定文件。TBox 支持回传符合条件的图片回复。各插件 README 说明支持的输入类型和部署条件；将 `output-files-enabled` 设为 `false` 可关闭远端结果回传。
+
 `BoxFile` 包含 `id`、`name`、`type`、`size` 和可选的 `path`。已导出文件还包含 `artifact_id`、`mime_type`、`digest`、`lifecycle` 和 `expires_at`。`id` 仍是 run 内 UUID 句柄，读取、提交和回复都使用它；`artifact_id` 不会授予账户 Artifact API 的权限。输入附件的元数据保持不变，只有显式导入才产生沙箱路径。输出句柄归本次 run 所有，不能重复发送。
 
 `read_run_file` 的模式、字符及页码范围与 [Artifact 读取](/zh/develop/artifacts) 相同；文件已投递但 run 尚未结束时也可读取。commit 需要显式配置执行器发布策略，在运行开始时冻结并在提交时重新检查。接收人可在运行结束后通过账户 Artifact API 管理已发布文件，其他账户、密钥和 run 不因此获得权限。首次发布返回 `lifecycle="persistent"`、`expires_at=None`；幂等重试会保留接收人后来执行的 release。导出、读取、回复都不会自动提交。结束时有界清理未发布输出；Core 崩溃、清理失败或超时则以原有 24 小时期限兜底，再由维护任务回收。配置及授权见 [发布与释放](/zh/develop/artifacts#runner-输出文件)。

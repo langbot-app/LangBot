@@ -4,6 +4,12 @@ Run an n8n workflow webhook as a LangBot Runner.
 
 [简体中文](readme/README_zh_Hans.md) · [日本語](readme/README_ja_JP.md)
 
+## Files
+
+For an authorized attachment, the JSON request keeps `attachments` metadata and adds `binary[ref]` containing `data` (base64), `fileName`, and `mimeType`. For example, an n8n Code node can return `[{ json: {}, binary: $json.body.binary }]` to pass these files to nodes that use n8n binary data. Requests are limited to 20 files, 10 MiB per file and 50 MiB total. Set `input-files-enabled=false` for workflows that only need refs, including workflows that read through the existing LangBot gateway.
+
+To return a workbook, choose **Binary File** in n8n's **Respond to Webhook** node and set `Content-Disposition: attachment; filename="summary.xlsx"` to name it. The runner reads the response bytes (up to 10 MiB) and sends them to the original conversation if authorized. For smaller payloads, a JSON response may instead contain `{"binary":{"out":{"fileName":"summary.xlsx","mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","data":"<base64>"}}}`; the existing 1 Mi-character JSON response limit still applies. n8n storage IDs cannot be read as inline bytes. Set `output-files-enabled=false` to disable file replies. `response-handling=ignore` still closes the response without reading its body.
+
 ## Runner ID
 
 `plugin:langbot-team/N8nAgent/default`

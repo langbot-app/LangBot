@@ -5,6 +5,7 @@ Real Aliyun DashScope (百炼) API integration supporting agent and workflow app
 
 from __future__ import annotations
 
+import base64
 import logging
 import typing
 from contextlib import aclosing
@@ -15,7 +16,7 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
-from pkg.asset_gateway import register_assets
+from pkg.asset_gateway import output_delivery, register_assets
 from pkg.dashscope_client import (
     DashScopeAPIError,
     DashScopeClient,
@@ -135,6 +136,33 @@ def _usage_from_payload(*payloads: typing.Any) -> dict[str, typing.Any] | None:
 
         return normalized or None
     return None
+
+
+async def _input_images(ctx):
+    attachments = [
+        item
+        for item in getattr(ctx.input, "attachments", []) or []
+        if getattr(item, "type", "") == "image" or (getattr(item, "mime_type", None) or "").startswith("image/")
+    ]
+    if not attachments:
+        return []
+    try:
+        from langbot_plugin.api.agent_tools.remote_outputs import iter_remote_inputs
+    except ModuleNotFoundError as exc:
+        if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
+            raise
+        return []
+    images = []
+    size = 0
+    async for item in iter_remote_inputs(ctx, attachments=attachments):
+        if item.mime_type not in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
+            raise DashScopeAPIError("Unsupported DashScope input image format", code="dashscope.input_error")
+        size += len(item.content)
+        # The vendor worker accepts a 16 MiB JSON request, including base64 and prompt.
+        if size > 10 * 1024 * 1024:
+            raise DashScopeAPIError("DashScope input images exceed 10 MiB in total", code="dashscope.input_error")
+        images.append(f"data:{item.mime_type};base64," + base64.b64encode(item.content).decode("ascii"))
+    return images
 
 
 class DefaultRunner(Runner):
@@ -265,6 +293,9 @@ class DefaultRunner(Runner):
         # tool calls. The token is stopped in finally when the run ends.
         asset_registration = None
         asset_biz_params: dict[str, typing.Any] = {}
+        outputs = output_delivery(ctx, config)
+        if outputs is not None:
+            config["_outputs"] = outputs
         if config["langbot_assets_enabled"]:
             asset_registration = await self._create_asset_gateway_registration(ctx, config)
             asset_biz_params[config["asset_gateway_input_name"]] = asset_registration.token
@@ -272,9 +303,20 @@ class DefaultRunner(Runner):
         try:
             run = self._run_workflow if app_type == "workflow" else self._run_runner
             # Own every delegated generator through downstream backpressure/close.
-            async with aclosing(run(ctx, client, input_text, session_id, asset_biz_params)) as results:
-                async for result in results:
-                    yield result
+            async with aclosing(
+                run(
+                    ctx,
+                    client,
+                    input_text,
+                    session_id,
+                    asset_biz_params,
+                    **({"outputs": outputs} if outputs is not None else {}),
+                )
+            ) as results:
+                outgoing = outputs.finish(ctx, results, error_prefix="dashscope") if outputs is not None else results
+                async with aclosing(outgoing):
+                    async for result in outgoing:
+                        yield result
         except DashScopeAPIError as e:
             yield RunnerResult.run_failed(
                 ctx.run_id,
@@ -302,6 +344,8 @@ class DefaultRunner(Runner):
         input_text: str,
         session_id: str,
         extra_biz_params: dict[str, typing.Any] | None = None,
+        *,
+        outputs=None,
     ) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run agent mode.
 
@@ -309,6 +353,7 @@ class DefaultRunner(Runner):
         """
         budget = ResponseBudget(DashScopeAPIError, "dashscope.response_limit")
         pending_content = ""
+        completed_text = ""
         remove_think = strict_bool(ctx.config, "remove-think")
         text_filter = ThinkingFilter(remove_think, ((THINK_START, THINK_END),))
         saw_output = False
@@ -320,16 +365,19 @@ class DefaultRunner(Runner):
         think_end = False
         usage: dict[str, typing.Any] | None = None
         has_response = False
+        provider_completed = False
 
         # Match native request flags as well as filtering provider output.
         enable_thinking = not remove_think
 
+        images = await _input_images(ctx)
         async with aclosing(
             client.iter_agent(
                 prompt=input_text,
                 session_id=session_id,
                 enable_thinking=enable_thinking,
                 biz_params=extra_biz_params or None,
+                **({"image_list": images} if images else {}),
             )
         ) as chunks:
             async for chunk in chunks:
@@ -378,6 +426,8 @@ class DefaultRunner(Runner):
                 # Check if this is the final chunk
                 finish_reason = stream_output.get("finish_reason")
                 is_final = finish_reason != "null" if finish_reason else False
+                if finish_reason and finish_reason != "null":
+                    provider_completed = finish_reason == "stop"
                 if is_final:
                     pending_content += text_filter.feed("", final=True)
 
@@ -404,10 +454,12 @@ class DefaultRunner(Runner):
                         MessageChunk(
                             role="assistant",
                             content=pending_content,
+                            all_content=completed_text + pending_content,
                             is_final=is_final,
                         ),
                     )
                     if is_final:
+                        completed_text += pending_content
                         pending_content = ""
 
         # Providers may omit finish_reason; emit a final snapshot at EOF,
@@ -418,9 +470,23 @@ class DefaultRunner(Runner):
         if saw_output and (not last_final or tail):
             has_response = True
             yield RunnerResult.message_delta(
-                ctx.run_id, MessageChunk(role="assistant", content=pending_content, is_final=True)
+                ctx.run_id,
+                MessageChunk(
+                    role="assistant",
+                    content=pending_content,
+                    all_content=completed_text + pending_content,
+                    is_final=True,
+                ),
             )
 
+        if outputs is not None:
+            await outputs.seal()
+        if outputs is not None and outputs.file_ids:
+            if not provider_completed:
+                raise DashScopeAPIError(
+                    "DashScope did not confirm completion of the file-producing run", code="dashscope.incomplete"
+                )
+            has_response = True
         if not has_response:
             raise DashScopeAPIError(
                 "DashScope API returned no response",
@@ -445,6 +511,8 @@ class DefaultRunner(Runner):
         input_text: str,
         session_id: str,
         extra_biz_params: dict[str, typing.Any] | None = None,
+        *,
+        outputs=None,
     ) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run workflow mode.
 
@@ -452,6 +520,7 @@ class DefaultRunner(Runner):
         """
         budget = ResponseBudget(DashScopeAPIError, "dashscope.response_limit")
         pending_content = ""
+        completed_text = ""
         remove_think = strict_bool(ctx.config, "remove-think")
         text_filter = ThinkingFilter(remove_think, ((THINK_START, THINK_END),))
         saw_output = False
@@ -460,6 +529,7 @@ class DefaultRunner(Runner):
         final_session_id = session_id
         usage: dict[str, typing.Any] | None = None
         has_response = False
+        provider_completed = False
 
         # Get business parameters from context, merging the LangBot asset token.
         biz_params = self._get_biz_params(ctx)
@@ -511,6 +581,8 @@ class DefaultRunner(Runner):
                 # Check if this is the final chunk
                 finish_reason = stream_output.get("finish_reason")
                 is_final = finish_reason != "null" if finish_reason else False
+                if finish_reason and finish_reason != "null":
+                    provider_completed = finish_reason == "stop"
                 if is_final:
                     pending_content += text_filter.feed("", final=True)
 
@@ -537,10 +609,12 @@ class DefaultRunner(Runner):
                         MessageChunk(
                             role="assistant",
                             content=pending_content,
+                            all_content=completed_text + pending_content,
                             is_final=is_final,
                         ),
                     )
                     if is_final:
+                        completed_text += pending_content
                         pending_content = ""
 
         # Providers may omit finish_reason; emit a final snapshot at EOF,
@@ -551,9 +625,23 @@ class DefaultRunner(Runner):
         if saw_output and (not last_final or tail):
             has_response = True
             yield RunnerResult.message_delta(
-                ctx.run_id, MessageChunk(role="assistant", content=pending_content, is_final=True)
+                ctx.run_id,
+                MessageChunk(
+                    role="assistant",
+                    content=pending_content,
+                    all_content=completed_text + pending_content,
+                    is_final=True,
+                ),
             )
 
+        if outputs is not None:
+            await outputs.seal()
+        if outputs is not None and outputs.file_ids:
+            if not provider_completed:
+                raise DashScopeAPIError(
+                    "DashScope did not confirm completion of the file-producing run", code="dashscope.incomplete"
+                )
+            has_response = True
         if not has_response:
             raise DashScopeAPIError(
                 "DashScope workflow returned no response",

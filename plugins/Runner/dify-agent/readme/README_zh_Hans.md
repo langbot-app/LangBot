@@ -6,6 +6,10 @@
 
 Dify Agent 将 Dify 的 Chat、Agent、Chatflow 或 Workflow 应用接入 LangBot 运行器。插件负责组装输入、管理 Dify conversation ID、解析阻塞或流式响应，并可通过 SDK Asset Gateway 让 Dify Agent 在当前运行范围内调用 LangBot 工具、知识库和历史。
 
+## 文件收发
+
+Dify 聊天或 Agent 应用可通过助手的文件事件把文档、图片发回原会话，工作流可在成功的结束输出中返回 Dify 文件对象。Runner 在服务成功完成后，使用本次运行的权限登记和投递文件。聊天文本里的链接和用户上传的输入文件不会因此被当成结果。下载支持配置的 Dify 端点同源的签名路径 `/files/tools/<id>.<ext>`、`/files/<id>/file-preview` 和 `image-preview`，不附带 Dify API key，也不跟随重定向。设置 `output-files-enabled=false` 可关闭回传。默认的 `response-mode=streaming` 使用 SSE；需要服务直接返回最终 JSON（含明确的输出文件记录）时可选 `blocking`。若最终 JSON 只给出消息 ID，Runner 会从该用户和会话最近 20 条消息中核对同一 ID 的文件记录。
+
 ## 运行器 ID
 
 `plugin:langbot-team/DifyAgent/default`
