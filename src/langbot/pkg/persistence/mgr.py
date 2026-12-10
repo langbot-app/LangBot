@@ -66,6 +66,7 @@ _ALEMBIC_TENANT_TABLES = {
     'agents',
     'bots',
     'bot_admins',
+    'session_push_webhooks',
     'binary_storages',
     'content_objects',
     'content_aliases',
