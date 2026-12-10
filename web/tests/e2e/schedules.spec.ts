@@ -100,7 +100,11 @@ function reply(route: Route, data: unknown) {
   });
 }
 
-async function openSchedules(page: Page, readOnly = false) {
+async function openSchedules(
+  page: Page,
+  readOnly = false,
+  extraRoutes?: () => Promise<void>,
+) {
   const workspace = makeWorkspaceEntry(
     'workspace-playwright',
     'Playwright Workspace',
@@ -234,6 +238,7 @@ async function openSchedules(page: Page, readOnly = false) {
       );
     },
   );
+  await extraRoutes?.();
   await page.goto(path);
   await expect(row(page, 'Morning summary')).toBeVisible();
   return requests;
@@ -539,4 +544,61 @@ test('viewer can inspect schedules and has no management controls', async ({
   await expect(
     page.getByRole('dialog', { name: /Hourly cleanup/ }),
   ).toBeVisible();
+});
+
+test('the chat to message is picked from the bot’s recent chats', async ({
+  page,
+}) => {
+  const routes = async () => {
+    await page.route('**/api/v1/platform/bots', (route) =>
+      reply(route, {
+        bots: [{ uuid: 'support', name: 'Support bot', adapter: 'x' }],
+      }),
+    );
+    await page.route('**/api/v1/monitoring/session-candidates**', (route) => {
+      const url = new URL(route.request().url());
+      expect(url.searchParams.getAll('botId')).toEqual(['support']);
+      return reply(route, {
+        candidates: [
+          {
+            bot_uuid: 'support',
+            bot_name: 'Support bot',
+            platform: null,
+            session: 'group_engineering',
+            type: 'group',
+            id: 'engineering',
+            display_name: null,
+            last_sender_name: 'Ana',
+            last_active: '2030-03-09T07:00:00Z',
+            message_count: 4,
+          },
+        ],
+        total: 1,
+        limit: 200,
+        offset: 0,
+      });
+    });
+  };
+  const requests = await openSchedules(page, false, routes);
+  await page.getByRole('button', { name: 'New schedule' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New schedule' });
+  await dialog.getByLabel('Name').fill('Standup');
+  await dialog.getByRole('radio', { name: /Send a fixed message/ }).click();
+  await choose(dialog, page, 'Bot', 'Support bot');
+  await dialog.getByRole('combobox', { name: 'Target ID' }).click();
+  const picker = page.getByTestId('session-picker');
+  await expect(picker.getByRole('option')).toContainText('last: Ana');
+  await picker.getByRole('option', { name: /Group engineering/ }).click();
+  await expect(
+    dialog.getByRole('combobox', { name: 'Target ID' }),
+  ).toContainText('group_engineering');
+  await dialog.getByLabel('Message').fill('Standup in 10 minutes');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(row(page, 'Standup')).toBeVisible();
+  expect(callsTo(requests, 'POST', '')[0].postDataJSON()).toMatchObject({
+    action_spec: {
+      bot_uuid: 'support',
+      target: { target_type: 'group', target_id: 'engineering' },
+    },
+  });
 });

@@ -109,6 +109,7 @@ MCP_EXPOSURES: tuple[MCPExposure, ...] = tuple(
         'monitoring.tool_calls': 'get_monitoring_tool_calls',
         'monitoring.embedding_calls': 'get_monitoring_embedding_calls',
         'monitoring.sessions': 'get_monitoring_sessions',
+        'monitoring.session_candidates': 'get_monitoring_session_candidates',
         'monitoring.errors': 'get_monitoring_errors',
         'monitoring.message.detail': 'get_monitoring_message_detail',
         'monitoring.session.analysis': 'get_monitoring_session_analysis',

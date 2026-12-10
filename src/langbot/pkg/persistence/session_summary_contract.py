@@ -23,6 +23,10 @@ class SessionSummaryReader(Protocol):
         self, workspace: str, filters: SessionListFilter, limit: int, offset: int
     ) -> tuple[list[dict], int]: ...
 
+    async def list_candidates(
+        self, workspace: str, bot_ids: list[str], q: str, types: list[str], limit: int, offset: int
+    ) -> tuple[list[dict], int]: ...
+
 
 @dataclass(frozen=True, slots=True)
 class SessionSummaryChange:

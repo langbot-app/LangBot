@@ -764,6 +764,15 @@ _BINDINGS = (
         False,
     ),
     (
+        'monitoring.session_candidates',
+        'monitoring_service',
+        'monitoring',
+        'MonitoringService',
+        'get_session_candidates',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
         'monitoring.sessions',
         'monitoring_service',
         'monitoring',
