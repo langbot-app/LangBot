@@ -2039,11 +2039,13 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                     snapshot = legacy
                 else:
                     enabled, snapshot = False, None
-                await execute(
+                updated = await execute(
                     sqlalchemy.update(persistence_plugin.PluginSetting)
                     .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
                     .where(persistence_plugin.PluginSetting.plugin_author == plugin_author)
                     .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
+                    .where(persistence_plugin.PluginSetting.installation_uuid == installation_uuid)
+                    .where(persistence_plugin.PluginSetting.runtime_revision == setting.runtime_revision)
                     .values(
                         artifact_digest=artifact_digest,
                         runtime_revision=runtime_revision,
@@ -2055,6 +2057,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                         permission_snapshot=snapshot,
                     )
                 )
+                if updated.rowcount != 1:
+                    raise RuntimeError('Plugin installation changed concurrently')
             return (
                 InstallationBinding(
                     instance_uuid=execution_context.instance_uuid,
@@ -2096,13 +2100,17 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         }
 
         async def restore(execute) -> None:
-            await execute(
+            updated = await execute(
                 sqlalchemy.update(persistence_plugin.PluginSetting)
                 .where(persistence_plugin.PluginSetting.workspace_uuid == execution_context.workspace_uuid)
                 .where(persistence_plugin.PluginSetting.plugin_author == plugin_author)
                 .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
+                .where(persistence_plugin.PluginSetting.installation_uuid == snapshot.installation_uuid)
+                .where(persistence_plugin.PluginSetting.runtime_revision == runtime_revision - 1)
                 .values(**values)
             )
+            if updated.rowcount != 1:
+                raise RuntimeError('Plugin installation changed concurrently')
 
         tenant_uow = getattr(self.ap.persistence_mgr, 'tenant_uow', None)
         if callable(tenant_uow):

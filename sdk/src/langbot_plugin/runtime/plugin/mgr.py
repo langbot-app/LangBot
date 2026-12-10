@@ -1343,18 +1343,32 @@ class PluginManager:
         desired_by_uuid = {
             desired.binding.installation_uuid: desired for desired in desired_states
         }
+        stale: dict[str, str] = {}
         for desired in desired_states:
-            self.context.validate_installation_candidate(desired.binding)
+            try:
+                self.context.validate_installation_candidate(desired.binding)
+            except context_module.StaleInstallationError as error:
+                stale[desired.binding.installation_uuid] = str(error)
 
         removed: list[str] = []
         for installation_uuid, current_binding in list(
             self._active_binding_by_uuid.items()
         ):
             desired = desired_by_uuid.get(installation_uuid)
+            if installation_uuid in stale:
+                continue
             if desired is None or desired.binding != current_binding:
                 lock = self._retain_installation_operation_lock(installation_uuid)
                 try:
                     async with lock:
+                        if desired is not None:
+                            try:
+                                self.context.validate_installation_candidate(
+                                    desired.binding
+                                )
+                            except context_module.StaleInstallationError as error:
+                                stale[installation_uuid] = str(error)
+                                continue
 
                         async def remove_current() -> None:
                             if self.context.is_current_installation_binding(
@@ -1421,7 +1435,17 @@ class PluginManager:
             desired: PluginInstallationDesiredState,
         ) -> dict[str, typing.Any]:
             async with apply_window:
-                return await apply_desired(desired)
+                installation_uuid = desired.binding.installation_uuid
+                if installation_uuid not in stale:
+                    try:
+                        return await apply_desired(desired)
+                    except context_module.StaleInstallationError as error:
+                        stale[installation_uuid] = str(error)
+                return {
+                    "state": "failed",
+                    "error_code": "stale_desired_state",
+                    "message": stale[installation_uuid],
+                }
 
         tasks = [asyncio.create_task(apply_windowed(item)) for item in desired_states]
         try:
@@ -1433,7 +1457,8 @@ class PluginManager:
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
         for desired, result in zip(desired_states, results, strict=True):
-            applied.append(desired.binding.installation_uuid)
+            if desired.binding.installation_uuid not in stale:
+                applied.append(desired.binding.installation_uuid)
             if result["state"] == "artifact_missing":
                 missing_artifacts.append(desired.binding.installation_uuid)
             elif result["state"] == "failed":
