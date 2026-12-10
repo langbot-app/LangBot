@@ -1,0 +1,28 @@
+.github/workflows/daily-endurance.yml
+  h_646b9ba2de3fc4 1263
+plugins/Runner/coze-agent/components/runner/default.py
+  h_646b9ba2de3fc4 367-368,370-380
+plugins/Runner/tests/test_plugin_layout.py
+  h_646b9ba2de3fc4 1845-1871
+src/langbot/pkg/agent/runner/context_reset.py
+  h_646b9ba2de3fc4 21-34
+tests/e2e/test_external_runners_protocol_e2e.py
+  h_646b9ba2de3fc4 48-49,51,54,215-232,270,290,393-405,506,537,546-552,612-618,642,646-651,668,708-718,793-955
+tests/e2e/utils/external_runner_simulators.py
+  h_646b9ba2de3fc4 158-186,202,205-217,227-255,264-268,346-369,438,443-446,449,451-452,454,458-461,468,474-477,487,498-506,510-511,513-541,558-636,678-690,692,709-710,742-743,751-753
+tests/unit_tests/api/service/test_session_context_reset.py
+  h_646b9ba2de3fc4 317-352
+tools/runners/external_runner_coverage.py
+  h_646b9ba2de3fc4 13-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1f4c0baeadc71f41fd85e25f6b40ed93369865ab",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
