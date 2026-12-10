@@ -134,15 +134,9 @@ Agent configurations sharing an external account are separate security tenants.
 
 With `location=local`, attachments of the current and quoted message are written to `<workspace>/.langbot-attachments/` and Codex receives their paths. Files can be up to 100 MiB on a LangBot version with chunked attachment reads, and up to 10 MiB on older versions. They are kept for at most 7 days; above 2 GiB, older files are removed first. `remote-ssh` and `daemon` do not transfer files.
 
-To return a generated workbook, set `location: local`, `langbot-assets-enabled: true` and `local-output-files-enabled: true` in a trusted or OS-isolated workspace. The Host must support output files for the run. Ask Codex to save `summary.xlsx` in the output directory shown for this run and select its filename with `deliver_output_file`. On successful completion the Runner delivers selected files using the run's reply authorization. The limits are 10 MiB per file and 100 files or 50 MiB per run. Processes sharing an OS account retain that account's filesystem access. Use separate accounts or containers for mutually untrusted workspaces.
+In a trusted or OS-isolated workspace with `location: local` and the default resource bridge, Codex can return files when the SDK, Host and run's reply authorization support delivery. Ask it to save `summary.xlsx` in the run's output directory and select it with `deliver_output_file`. Selected files are delivered on success. The limits are 10 MiB per file and 100 files or 50 MiB per run. Set `local-output-files-enabled: false` to disable delivery. Processes sharing an OS account retain its filesystem access. Use separate accounts or containers for mutually untrusted workspaces.
 
-Codex must also authorize the tool. With `approval-policy: never`, an operator can preapprove this single tool in the trusted execution account's `CODEX_HOME/config.toml`. The following configuration was verified with Codex CLI 0.175.0.
-
-```toml
-[mcp_servers.langbot_agent.tools.deliver_output_file]
-approval_mode = "approve"
-```
-
+The Runner preapproves only `deliver_output_file` on its built-in MCP server in the temporary run configuration. This works with Codex's `approval-policy: never`. Operator-configured endpoints, tool policies and project overrides retain their own approval rules.
 
 ## Session prompt
 

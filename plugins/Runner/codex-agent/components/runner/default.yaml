@@ -278,11 +278,11 @@ spec:
         en_US: Deliver local Codex output files
         zh_Hans: 回传 Codex 本地输出文件
       description:
-        en_US: Enable only for a trusted or OS-isolated local workspace. A per-run output directory does not isolate processes that share an OS account. Requires LangBot tools and run output permission.
-        zh_Hans: 仅在可信或已有操作系统隔离的本地工作区启用。每次运行的独立输出目录无法隔离同一系统账号下的进程。需要启用 LangBot 工具并获得本轮输出授权。
+        en_US: Allow Codex to return files it explicitly selects from its local output directory. Requires LangBot tools and run output permission. Use OS isolation for mutually untrusted workspaces.
+        zh_Hans: 允许 Codex 从本次运行的本地输出目录选取文件回传。需要启用 LangBot 工具并取得本轮输出授权。互不信任的工作区应通过操作系统隔离。
       type: boolean
       required: false
-      default: false
+      default: true
       show_if:
         field: location
         operator: eq

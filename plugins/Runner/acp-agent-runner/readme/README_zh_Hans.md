@@ -117,6 +117,10 @@ runner 会根据 ACP 初始化响应中声明的 prompt capability 决定如何�
 - URL 资源可作为 resource link 发送。
 - provider 不支持相应能力时，runner 会向 Agent 注入明确说明，而不是静默丢弃。
 
+使用 `location=local` 时，Runner 按本轮获准的附件引用把普通文档写入 ACP 工作目录，在首条提示中给出实际路径。本地脚本也可以打开超出内嵌提示大小限制的文件。图片和音频沿用原有 ACP 消息格式。
+
+本机文件收发默认开启。要把结果发回原会话，请在提示给出的本轮输出目录生成文件，然后调用 `deliver_output_file` 并传入文件名。Runner 在正常完成后按原会话权限发送选中的文件。回传需要启用 LangBot 资产桥，Core 和 SDK 支持本轮输出，且会话允许回复。请使用可信或独立隔离的 ACP 执行环境。设置 `local-output-files-enabled=false` 可同时关闭本地文档落盘和结果回传；SSH 与 daemon 模式沿用原有的提示输入。
+
 ## 权限与安全
 
 插件只通过当前运行授权访问 LangBot 工具、知识库、历史和插件存储。远程命令、SSH 目标和工作区路径属于高权限配置，应由管理员控制。不要把长期凭据直接写入命令参数；优先使用受保护的环境变量或 daemon 所在机器的原生认证。

@@ -1,8 +1,4 @@
-"""Feishu video -> Core -> Plugin Runtime -> CodexAgent workspace.
-
-Core, the Plugin Runtime and the CodexAgent plugin are real. The Feishu open
-platform and the Codex app-server are deterministic local substitutes.
-"""
+"""Round-trip real Runner attachments through Core, Plugin Runtime and a local Feishu peer."""
 
 from __future__ import annotations
 
@@ -13,11 +9,15 @@ import http.server
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import threading
 import time
+from io import BytesIO
 from pathlib import Path
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import pytest
 
@@ -239,12 +239,12 @@ def package(runner_e2e_tmpdir):  # noqa: F811
     return Path(shutil.make_archive(str(runner_e2e_tmpdir / 'codex-agent'), 'zip', root_dir=staged))
 
 
-def _create_codex_bot(client, headers, runner_config, feishu, adapter, target, name):
+def _create_runner_bot(client, headers, runner_config, feishu, adapter, target, name, *, runner_id=RUNNER_ID):
     if target == 'pipeline':
         uuid = _data(client.post('/api/v1/pipelines', headers=headers, json={'name': f'{name} {adapter}'}))['uuid']
         config = _data(client.get(f'/api/v1/pipelines/{uuid}', headers=headers))['pipeline']['config']
-        config['ai']['runner'] = {'id': RUNNER_ID, 'expire-time': 0}
-        config['ai']['runner_config'] = {RUNNER_ID: runner_config}
+        config['ai']['runner'] = {'id': runner_id, 'expire-time': 0}
+        config['ai']['runner_config'] = {runner_id: runner_config}
         _data(client.put(f'/api/v1/pipelines/{uuid}', headers=headers, json={'config': config}))
     else:
         uuid = _data(
@@ -255,7 +255,7 @@ def _create_codex_bot(client, headers, runner_config, feishu, adapter, target, n
                     'kind': 'agent',
                     'name': name,
                     'supported_event_patterns': ['message.*'],
-                    'config': {'runner': {'id': RUNNER_ID}, 'runner_config': {RUNNER_ID: runner_config}},
+                    'config': {'runner': {'id': runner_id}, 'runner_config': {runner_id: runner_config}},
                 },
             )
         )['uuid']
@@ -360,7 +360,7 @@ def test_feishu_video_reaches_the_codex_workspace(
         'streaming': False,
         'timeout': 120,
     }
-    bot = _create_codex_bot(client, headers, runner_config, feishu, adapter, target, 'Video')
+    bot = _create_runner_bot(client, headers, runner_config, feishu, adapter, target, 'Video')
 
     sequence = iter(range(1000))
 
@@ -460,9 +460,6 @@ def test_codex_local_workbooks_return_to_their_groups_without_box(
     import sqlite3
     from contextlib import closing
     from concurrent.futures import ThreadPoolExecutor
-    from io import BytesIO
-    from xml.etree import ElementTree
-    from zipfile import ZipFile
 
     from tests.e2e.utils import codex_order_app_server as orders
 
@@ -497,13 +494,12 @@ def test_codex_local_workbooks_return_to_their_groups_without_box(
         'workspace': str(workspace),
         'command': str(codex),
         'env-json': json.dumps({'QA_ORDER_STATE': str(root), 'CODEX_HOME': str(root / 'codex-home')}),
-        'local-output-files-enabled': True,
         'langbot-assets-enabled': True,
         'mcp-bridge-transport': 'http',
         'streaming': streaming,
         'timeout': 100,
     }
-    bot = _create_codex_bot(client, headers, config, feishu, 'lark-omni', target, 'Orders')
+    bot = _create_runner_bot(client, headers, config, feishu, 'lark-omni', target, 'Orders')
 
     def group(case):
         return f'oc_{target}_{case}'
@@ -550,13 +546,7 @@ def test_codex_local_workbooks_return_to_their_groups_without_box(
         assert Path(observed['input_path']).name.endswith('-订单.xlsx')
         assert observed['called_tools'] == ['deliver_output_file']
         assert 'error' not in observed['response'] and not observed['response']['result'].get('isError')
-        with ZipFile(BytesIO(returned)) as output, ZipFile(BytesIO(inputs[case])) as original:
-            assert output.testzip() is None
-            assert output.read('xl/worksheets/sheet1.xml') == original.read('xl/worksheets/sheet1.xml')
-            book = ElementTree.fromstring(output.read('xl/workbook.xml'))
-            assert [entry.attrib['name'] for entry in book.findall('.//{*}sheet')] == ['Orders', 'Summary']
-            summary = ElementTree.fromstring(output.read('xl/worksheets/sheet2.xml'))
-            assert [int(v.text) for v in summary.findall('.//{*}v')] == [qs[case][1]]
+        _assert_workbook(inputs[case], returned, qs[case][1])
     assert record('pair_a')['input_path'] != record('pair_b')['input_path']
     assert record('pair_a')['output_path'] != record('pair_b')['output_path']
 
@@ -581,3 +571,61 @@ def test_codex_local_workbooks_return_to_their_groups_without_box(
         assert status in ('failed', 'cancelled'), (status, reason)
         assert 'Lark reply_message failed: 230001 QA channel refused delivery' in core_log.read_text()
     assert all(name != 'private.txt' for name, _ in feishu.uploads.values())
+
+
+def _assert_workbook(source, returned, expected):
+    with ZipFile(BytesIO(returned)) as output, ZipFile(BytesIO(source)) as original:
+        assert output.testzip() is None
+        assert output.read('xl/worksheets/sheet1.xml') == original.read('xl/worksheets/sheet1.xml')
+        book = ElementTree.fromstring(output.read('xl/workbook.xml'))
+        assert [entry.attrib['name'] for entry in book.findall('.//{*}sheet')] == ['Orders', 'Summary']
+        summary = ElementTree.fromstring(output.read('xl/worksheets/sheet2.xml'))
+        assert [int(v.text) for v in summary.findall('.//{*}v')] == [expected]
+
+
+@pytest.mark.parametrize(
+    ('mode', 'plugin', 'runner_id', 'target'),
+    [
+        ('acp', 'acp-agent-runner', 'plugin:langbot-team/ACPAgentRunner/default', 'pipeline'),
+        ('claude', 'claude-code-agent', 'plugin:langbot-team/ClaudeCodeAgent/default', 'agent'),
+    ],
+)
+def test_local_runner_returns_user_workbook_by_default(
+    runner_client,  # noqa: F811
+    runner_e2e_tmpdir,  # noqa: F811
+    feishu,
+    mode,
+    plugin,
+    runner_id,
+    target,
+):
+    from tests.e2e.utils import codex_order_app_server as orders, external_runner_simulators as simulators
+
+    workspace = runner_e2e_tmpdir / f'{mode}-workbook'
+    workspace.mkdir()
+    client = runner_client
+    token = _init_and_auth(client)
+    source = find_project_root() / 'plugins/Runner' / plugin
+    package = Path(shutil.make_archive(str(workspace / 'runner'), 'zip', root_dir=source))
+    _install_qa_plugin(client, token, package, runner_id)
+    assert runner_id in _wait_for_qa_runner(client, token, runner_id=runner_id)
+
+    command = shlex.join([sys.executable, simulators.__file__, mode, str(workspace / 'workbook.jsonl')])
+    config = {'location': 'local', 'workspace': str(workspace), 'mcp-bridge-transport': 'http'}
+    if mode == 'acp':
+        config.update({'provider': 'custom', 'acp-command': command})
+    else:
+        config['command'] = command
+    bot = _create_runner_bot(
+        client, {'Authorization': f'Bearer {token}'}, config, feishu, 'lark-omni', target, mode, runner_id=runner_id
+    )
+    group, message, key = f'oc_{mode}_orders', f'om_{mode}_order', f'file_v3_{mode}_order'
+    original = orders.order_book([13, 26])
+    feishu.workbooks[f'/open-apis/im/v1/messages/{message}/resources/{key}?type=file'] = original
+    event = _webhook_payload(message, group, 'group', 'file', {'file_key': key, 'file_name': 'orders.xlsx'})
+    response = client.post(f'/bots/{bot}', json=event, timeout=90)
+    assert response.status_code == 200, response.text
+    (returned_key,) = _wait(lambda: [k for to, k in feishu.file_replies if to in (message, group)])
+    name, content = feishu.uploads[returned_key]
+    assert name == 'summary.xlsx'
+    _assert_workbook(original, content, 39)

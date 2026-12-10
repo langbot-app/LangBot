@@ -79,10 +79,6 @@ class AgentRunMCPAccess:
             return
 
         if self.mode == "gateway":
-            if self.tools is not None:
-                raise ValueError(
-                    "Custom Runner tools require ephemeral MCP access mode"
-                )
             gateway = get_default_agent_asset_gateway(
                 host=self.gateway_host,
                 port=self.gateway_port,
@@ -92,6 +88,7 @@ class AgentRunMCPAccess:
                 self.api,
                 self.ctx,
                 ttl_seconds=self.gateway_token_ttl,
+                **({"tools": self.tools} if self.tools is not None else {}),
             )
             external_public_url = self.gateway_public_url
             public_url = external_public_url

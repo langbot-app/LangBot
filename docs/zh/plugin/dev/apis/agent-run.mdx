@@ -276,6 +276,8 @@ Box 是否启用、何时创建以及如何复用，由运行器决定。获取�
 
 Runner 可以从自己的执行目录回传文件，无需申请 Box。先检查 `ctx.context.available_apis.run_outputs`。重试上传时沿用同一个 `upload_id`、文件名、媒体类型和文件内容。返回的 `id` 用于现有的文件回复接口。登记后需另行发送，长期保留仍需发布授权。单个文件上限为 10 MiB。
 
+在配套版本的 SDK 和 Core 上，Codex、Claude Code 和 ACP 的本地模式默认启用文件回传，仍需本轮授予输出和回复权限。将 `local-output-files-enabled` 设为 `false` 可关闭回传。本地模式使用 Runner 与 Agent 进程共享的工作目录。
+
 `BoxFile` 包含 `id`、`name`、`type`、`size` 和可选的 `path`。已导出文件还包含 `artifact_id`、`mime_type`、`digest`、`lifecycle` 和 `expires_at`。`id` 仍是 run 内 UUID 句柄，读取、提交和回复都使用它；`artifact_id` 不会授予账户 Artifact API 的权限。输入附件的元数据保持不变，只有显式导入才产生沙箱路径。输出句柄归本次 run 所有，不能重复发送。
 
 `read_run_file` 的模式、字符及页码范围与 [Artifact 读取](/zh/develop/artifacts) 相同；文件已投递但 run 尚未结束时也可读取。commit 需要显式配置执行器发布策略，在运行开始时冻结并在提交时重新检查。接收人可在运行结束后通过账户 Artifact API 管理已发布文件，其他账户、密钥和 run 不因此获得权限。首次发布返回 `lifecycle="persistent"`、`expires_at=None`；幂等重试会保留接收人后来执行的 release。导出、读取、回复都不会自动提交。结束时有界清理未发布输出；Core 崩溃、清理失败或超时则以原有 24 小时期限兜底，再由维护任务回收。配置及授权见 [发布与释放](/zh/develop/artifacts#runner-输出文件)。

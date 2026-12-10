@@ -260,6 +260,20 @@ spec:
         field: provider
         operator: eq
         value: custom
+    - name: local-output-files-enabled
+      label:
+        en_US: Local run files
+        zh_Hans: 本轮本地文件
+      description:
+        en_US: Stage incoming documents in the local ACP workspace and allow selected results to be sent back. Use a trusted or isolated execution environment.
+        zh_Hans: 将收到的文档放入本机 ACP 工作目录，并允许把选定的结果发回会话。请使用可信或独立隔离的执行环境。
+      type: boolean
+      required: false
+      default: true
+      show_if:
+        field: location
+        operator: eq
+        value: local
     - name: langbot-assets-enabled
       label:
         en_US: Enable LangBot Tools and Knowledge

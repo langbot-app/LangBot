@@ -29,7 +29,7 @@ def pairs(value):
     return dict(value)
 
 
-def probe_mcp(server, log):
+def probe_mcp(server, log, *, output_filename=None):
     headers = pairs(server.get('http_headers') or server.get('headers', {}))
     env = pairs(server.get('env', {}))
     http = 'url' in server
@@ -106,6 +106,12 @@ def probe_mcp(server, log):
         )
         assert initialized['protocolVersion']
         call(None, 'notifications/initialized', {})
+        if output_filename is not None:
+            tool = 'deliver_output_file'
+            assert tool in {item['name'] for item in call(2, 'tools/list', {})['tools']}
+            result = call(3, 'tools/call', {'name': tool, 'arguments': {'filename': output_filename}})
+            assert not result.get('isError'), result
+            return 'Workbook ready'
         tool = 'langbot_history_page'
         assert tool in {item['name'] for item in call(2, 'tools/list', {})['tools']}
         result = call(3, 'tools/call', {'name': tool, 'arguments': {'limit': 20}})
@@ -113,6 +119,19 @@ def probe_mcp(server, log):
         items = result['structuredContent']['items']
         seed = next(item['content'] for item in items if item['role'] == 'user' and item['content'] == 'history-seed')
         return f'{tool}:{seed}'
+
+
+def return_workbook(prompt, server, log):
+    # Executed as a CLI script; the workbook fixture is its sibling.
+    from codex_order_app_server import summarize
+
+    entries = json.loads(next(line for line in prompt.splitlines() if line.startswith('[{') and '"path"' in line))
+    source = Path(next(item['path'] for item in entries if item.get('path')))
+    prefix = 'LangBot output directory: '
+    directory = Path(json.loads(next(line[len(prefix) :] for line in prompt.splitlines() if line.startswith(prefix))))
+    result = directory / 'summary.xlsx'
+    summarize(source, result)
+    return probe_mcp(server, log, output_filename=result.name)
 
 
 def emit(payload):
@@ -163,6 +182,8 @@ def run_rpc(mode, log):
                 emit({'jsonrpc': '2.0', 'id': seq, 'error': {'code': -32000, 'message': 'SIM_FAIL'}})
                 continue
             answer = f'{mode.upper()}_SIM_OK {session}'
+            if mode == 'acp' and Path(log).name == 'workbook.jsonl':
+                answer = return_workbook(prompt, server, log)
             if 'MCP_PROBE' in prompt:
                 if mode == 'codex':
                     with (Path(os.environ['CODEX_HOME']) / 'config.toml').open('rb') as stream:
@@ -224,6 +245,8 @@ def run_claude(log, argv):
         sys.exit('SIM_FAIL')
     emit({'type': 'system', 'subtype': 'init', 'session_id': session})
     answer = f'CLAUDE_SIM_OK {session}'
+    if Path(log).name == 'workbook.jsonl':
+        answer = return_workbook(prompt, server, log)
     if 'MCP_PROBE' in prompt:
         answer += ' ' + probe_mcp(server, log)
     emit(

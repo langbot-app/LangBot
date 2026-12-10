@@ -478,6 +478,7 @@ class NativeClaudeCodeRunner(Runner):
             "reuse_session": _to_bool(data.get("reuse-session"), True),
             "dangerously_skip_permissions": _to_bool(data.get("dangerously-skip-permissions"), True),
             "langbot_assets_enabled": _to_bool(data.get("langbot-assets-enabled"), True),
+            "local_output_files": _to_bool(data.get("local-output-files-enabled"), True),
             "mcp_bridge_transport": str(data.get("mcp-bridge-transport", "auto") or "auto").strip(),
             "mcp_servers": _parse_json_list(data.get("mcp-servers-json"), label="mcp-servers-json"),
             "daemon_hub": agent_runtime_daemon_config_from_plugin_config(
@@ -526,11 +527,14 @@ class NativeClaudeCodeRunner(Runner):
         config: dict[str, typing.Any],
     ) -> tuple[AgentRunMCPAccess, ClaudeCodeExternalTools]:
         run_api = self.get_run_api(ctx)
-        tools = ClaudeCodeExternalTools(
-            run_api,
-            ctx,
-            include_assets=config["langbot_assets_enabled"],
-        )
+        outputs = config.get("_local_outputs")
+        if outputs is None:
+            tools = ClaudeCodeExternalTools(run_api, ctx, include_assets=config["langbot_assets_enabled"])
+        else:
+            from pkg.local_files import ClaudeLocalTools
+
+            tools = ClaudeLocalTools(run_api, ctx, include_assets=True)
+            tools.outputs = outputs
         access = AgentRunMCPAccess(
             run_api,
             ctx,
@@ -545,9 +549,25 @@ class NativeClaudeCodeRunner(Runner):
         return access, tools
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
+        cleanup = contextlib.AsyncExitStack()
         try:
             config = self._validate_config(ctx)
             prompt = _input_text(ctx)
+            outputs = None
+            if config["location"] == "local" and config["langbot_assets_enabled"]:
+                try:
+                    from pkg.local_files import prepare_files
+                except ModuleNotFoundError as exc:
+                    # The supported older SDK provides the original Claude tools.
+                    if exc.name not in {
+                        "langbot_plugin.api.agent_tools.local_inputs",
+                        "langbot_plugin.api.agent_tools.local_outputs",
+                    }:
+                        raise
+                else:
+                    attachments, outputs = await prepare_files(ctx, self, config, cleanup)
+                    prompt = "\n\n".join(part for part in (prompt, attachments) if part)
+                    config["_local_outputs"] = outputs
             if not prompt:
                 raise NativeCliError("input text is required", code="claude_code.empty_input")
             session_id, session_created = self._session_id(ctx, config)
@@ -562,21 +582,30 @@ class NativeClaudeCodeRunner(Runner):
                 resume_state["resume"] = True
                 if config["location"] == "daemon":
                     return self._run_daemon(ctx, config, turn_prompt, resume_session_id, resume)
+                if outputs is not None:
+                    turn_prompt += "\n\n" + outputs.instructions()
                 return self._run_local_or_ssh(ctx, config, turn_prompt, resume_session_id, resume)
 
-            async for result in run_with_steering(
+            events = run_with_steering(
                 ctx,
                 lambda: self.get_run_api(ctx),
                 run_turn,
                 initial_prompt=prompt,
                 initial_resume_session_id=session_id,
                 session_state_key=SESSION_STATE_KEY,
-            ):
+            )
+            await cleanup.enter_async_context(contextlib.aclosing(events))
+            if outputs is not None:
+                events = outputs.finish(ctx, events, error_prefix="claude_code")
+                await cleanup.enter_async_context(contextlib.aclosing(events))
+            async for result in events:
                 yield result
         except NativeCliError as exc:
             yield RunnerResult.run_failed(ctx.run_id, error=exc.message, code=exc.code, retryable=exc.retryable)
         except AgentRuntimeDaemonError as exc:
             yield RunnerResult.run_failed(ctx.run_id, error=exc.message, code=exc.code, retryable=exc.retryable)
+        finally:
+            await cleanup.aclose()
 
     async def _run_local_or_ssh(
         self,
@@ -637,6 +666,7 @@ class NativeClaudeCodeRunner(Runner):
                     streaming=config["streaming"],
                     expected_session_id=session_id,
                     initial_stdin=initial_stdin,
+                    local_outputs=config.get("_local_outputs"),
                 )
             ) as event_stream:
                 async for result in event_stream:
@@ -768,6 +798,7 @@ async def _run_cli_process(
     streaming: bool,
     expected_session_id: str,
     initial_stdin: bytes = b"",
+    local_outputs: typing.Any = None,
 ) -> typing.AsyncGenerator[RunnerResult, None]:
     try:
         async with contextlib.aclosing(
@@ -780,6 +811,7 @@ async def _run_cli_process(
                 streaming=streaming,
                 expected_session_id=expected_session_id,
                 initial_stdin=initial_stdin,
+                local_outputs=local_outputs,
             )
         ) as event_stream:
             async for event in event_stream:
@@ -799,6 +831,7 @@ async def _run_cli_process_events(
     streaming: bool,
     expected_session_id: str,
     initial_stdin: bytes = b"",
+    local_outputs: typing.Any = None,
 ) -> typing.AsyncGenerator[dict[str, typing.Any], None]:
     try:
         process = await asyncio.create_subprocess_exec(
@@ -825,6 +858,7 @@ async def _run_cli_process_events(
     sequence = 0
     final_parts: list[str] = []
     terminal_result_text = ""
+    successful_result = False
     stderr_task = asyncio.create_task(process.stderr.read())
     try:
         if initial_stdin:
@@ -863,8 +897,14 @@ async def _run_cli_process_events(
                     code="claude_code.interaction_invalid",
                 )
             chunk = _event_text(parsed)
-            if parsed.get("type") == "result" and chunk:
-                terminal_result_text = chunk
+            if parsed.get("type") == "result":
+                subtype = str(parsed.get("subtype") or "")
+                failed = parsed.get("is_error") or subtype.startswith("error")
+                successful_result = not failed and subtype in {"", "success"}
+                if failed and local_outputs is not None and local_outputs.file_ids:
+                    raise NativeCliError(chunk or subtype or "Claude Code run failed", code="claude_code.cli_error")
+                if chunk:
+                    terminal_result_text = chunk
                 continue
             if chunk:
                 final_parts.append(chunk)
@@ -889,6 +929,14 @@ async def _run_cli_process_events(
                 stderr or f"Claude Code exited with status {returncode}", code="claude_code.process_failed"
             )
         final_text = (terminal_result_text or "".join(final_parts)).strip()
+        if local_outputs is not None and local_outputs.file_ids:
+            if not successful_result:
+                raise NativeCliError(
+                    "Claude Code did not report a successful result", code="claude_code.incomplete_result"
+                )
+            if not final_text:
+                yield {"type": "run.completed", "data": {"finish_reason": "stop"}}
+                return
         if not final_text:
             raise NativeCliError("Claude Code returned no assistant text", code="claude_code.empty_response")
         final_message = {"role": "assistant", "content": final_text}

@@ -6,8 +6,10 @@ on:
   pull_request:
     paths:
       - 'sdk/**'
-      - 'plugins/Runner/codex-agent/pkg/output_files.py'
-      - 'plugins/Runner/tests/test_codex_local_outputs.py'
+      - 'plugins/Runner/codex-agent/**'
+      - 'plugins/Runner/acp-agent-runner/**'
+      - 'plugins/Runner/claude-code-agent/**'
+      - 'plugins/Runner/tests/test_*_local_outputs.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - 'scripts/build/generate_plugin_workspace_api.py'
@@ -41,10 +43,12 @@ jobs:
       - if: needs.scope.outputs.sdk_suite == 'true'
         run: uv run --python 3.12 pytest -qs tests/box/test_windows_host_backend.py
         working-directory: sdk
-      - name: Test local Codex output selection on Windows
+      - name: Test local coding Runner file delivery on Windows
         # Use the in-tree SDK environment and resolve the Runner suite's own tests package.
         working-directory: plugins/Runner
-        run: uv run --project ../../sdk --python 3.12 python -m pytest -q tests/test_codex_local_outputs.py
+        run: >-
+          uv run --project ../../sdk --python 3.12 python -m pytest -q
+          tests/test_codex_local_outputs.py tests/test_acp_local_outputs.py tests/test_claude_local_outputs.py
       - if: needs.scope.outputs.sdk_suite == 'true'
         run: uv run --python 3.12 pytest -q tests/unit_tests/provider/test_tool_manager_native.py -k host_executes
 
@@ -68,10 +72,7 @@ jobs:
           CHANGED_PATHS: ${{ steps.changes.outputs.changed_paths || '[]' }}
           FULL: ${{ github.event_name != 'pull_request' || steps.changes.outputs.compatibility == 'true' || steps.changes.outputs.packaging == 'true' }}
         run: |
-          if jq -e 'length > 0 and all(.[];
-            . == "plugins/Runner/codex-agent/pkg/output_files.py" or
-            . == "plugins/Runner/tests/test_codex_local_outputs.py"
-          )' <<< "$CHANGED_PATHS" >/dev/null; then
+          if jq -e 'length > 0 and all(.[]; startswith("plugins/Runner/"))' <<< "$CHANGED_PATHS" >/dev/null; then
             echo 'sdk_suite=false' >> "$GITHUB_OUTPUT"
           else
             echo 'sdk_suite=true' >> "$GITHUB_OUTPUT"

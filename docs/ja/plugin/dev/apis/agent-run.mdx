@@ -274,6 +274,8 @@ Box の有効化、取得、再利用方針は Runner が決めます。リソ�
 
 Runner は自身の実行ディレクトリで生成したファイルを、Box を取得せずに返せます。呼び出す前に `ctx.context.available_apis.run_outputs` を確認してください。再試行には同じ `upload_id`、ファイル名、メディアタイプ、内容を使用します。返された `id` は既存のファイル返信 API で使用できます。登録後の送信と永続化にはそれぞれの権限が必要です。上限は 1 ファイルあたり 10 MiB です。
 
+対応する SDK と Core では、Codex、Claude Code、ACP のローカルモードで、実行に権限があればファイルの返信が既定で有効になります。`local-output-files-enabled` を `false` にすると返信を無効にできます。ローカルモードでは Runner とエージェントのプロセスが同じ作業ディレクトリを使用します。
+
 `BoxFile` は `id`、`name`、`type`、`size`、任意の `path` を含みます。出力ファイルには `artifact_id`、`mime_type`、`digest`、`lifecycle`、`expires_at` も含まれます。`id` は従来どおり run 内の UUID ハンドルで、読み取り、commit、返信にはこの値を使います。`artifact_id` はアカウントの Artifact API の権限を与えません。入力添付ファイルのメタデータは変わらず、明示的にインポートして初めてサンドボックスのパスが生成されます。出力ハンドルは今回の run に属し、重複送信できません。
 
 `read_run_file` は [Artifact の読み取り](/ja/develop/artifacts) と同じモード、文字範囲、ページ範囲を使用し、実行中は送信後も読み取れます。commit には明示的な公開ポリシーが必要で、開始時に固定し、提出時に再確認します。受取人は終了後もアカウント Artifact API で管理できますが、ほかのアカウント、キー、run に権限は付与されません。初回公開では `lifecycle="persistent"`、`expires_at=None` となり、再試行は後からの release を維持します。エクスポート、読み取り、返信は自動 commit しません。未公開出力には時間制限付きクリーンアップを行い、失敗時は元の 24 時間の期限が適用されます。設定は [公開と解放](/ja/develop/artifacts#runner-の出力ファイル) を参照してください。

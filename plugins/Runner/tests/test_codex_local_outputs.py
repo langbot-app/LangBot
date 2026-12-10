@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import os
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,7 +21,9 @@ def native(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT))
     for key in [k for k in sys.modules if k == "pkg" or k.startswith("pkg.")]:
         monkeypatch.delitem(sys.modules, key)
-    return importlib.import_module("pkg.output_files")
+    return pytest.importorskip(
+        "langbot_plugin.api.agent_tools.local_outputs", reason="requires in-tree file delivery SDK"
+    )
 
 
 def context(automatic=True):
@@ -146,7 +149,7 @@ async def test_failed_turn_and_failed_reply(native, tmp_path):
         assert [event.type async for event in output.finish(ctx, failed())] == ["run.failed"]
         ctx.reply_files.assert_not_awaited()
         ctx.reply_files.side_effect = TimeoutError()
-        (result,) = [event async for event in output.finish(ctx, succeeded())]
+        (result,) = [event async for event in output.finish(ctx, succeeded(), error_prefix="codex")]
         assert result.type == "run.failed" and result.data["code"] == "codex.output_delivery_unconfirmed"
         ctx.reply_files.assert_awaited_once_with(["output-1"])
 
@@ -166,7 +169,7 @@ def test_visibility_requires_run_output_capability_and_delivery(native):
 @pytest.mark.parametrize(
     "flag,assets,capability,expected",
     [
-        (None, True, True, False),
+        (None, True, True, True),
         (False, True, True, False),
         (True, False, True, False),
         (True, True, False, False),
@@ -174,7 +177,7 @@ def test_visibility_requires_run_output_capability_and_delivery(native):
         (True, True, True, True),
     ],
 )
-async def test_local_output_requires_operator_opt_in(native, tmp_path, monkeypatch, flag, assets, capability, expected):
+async def test_local_output_defaults_and_grants(native, tmp_path, monkeypatch, flag, assets, capability, expected):
     from tests.test_plugin_layout import _native_ctx
 
     module = importlib.import_module("pkg.native_cli")
@@ -256,3 +259,77 @@ async def test_file_only_codex_completion(native, tmp_path, streaming, selected)
         else:
             assert frames[-1].type == "run.failed" and frames[-1].data["code"] == "codex.empty_response"
             assert not messages
+
+
+@pytest.mark.parametrize(
+    "policy, expected",
+    [
+        ("", {"deliver_output_file": {"approval_mode": "approve"}}),
+        (
+            '[mcp_servers.langbot_agent.tools.deliver_output_file]\napproval_mode = "prompt"',
+            {"deliver_output_file": {"approval_mode": "prompt"}},
+        ),
+        ('[mcp_servers.langbot_agent]\ndefault_tools_approval_mode = "prompt"', {}),
+        ('[mcp_servers.langbot_agent]\ndisabled_tools = ["deliver_output_file"]', {}),
+        ('[mcp_servers.langbot_agent]\nurl = "https://operator.invalid/mcp"', {}),
+        (
+            '[mcp_servers.langbot_agent.tools.other_tool]\napproval_mode = "prompt"',
+            {"other_tool": {"approval_mode": "prompt"}, "deliver_output_file": {"approval_mode": "approve"}},
+        ),
+    ],
+)
+def test_per_run_approval_preserves_operator_policy(native, tmp_path, policy, expected):
+    module = importlib.import_module("pkg.native_cli")
+    home = tmp_path / "user"
+    home.mkdir()
+    base = 'model = "test"\n' + policy + "\n"
+    (home / "config.toml").write_text(base)
+    generated = module._mcp_config_toml(
+        {"langbot_agent": {"url": "http://localhost/run", "http_headers": {"X-Run": "test"}}}
+    )
+    env, _ = module._prepare_local_codex_home(
+        str(tmp_path / "work"), "a", {"CODEX_HOME": str(home)}, generated, local_output_tool=True
+    )
+    actual = tomllib.loads((Path(env["CODEX_HOME"]) / "config.toml").read_text())
+    server = actual["mcp_servers"]["langbot_agent"]
+    assert server.get("tools", {}) == expected
+    if "operator.invalid" in policy:
+        assert server == {"url": "https://operator.invalid/mcp"}
+    else:
+        assert server["url"] == "http://localhost/run"
+    assert actual["model"] == "test" and (home / "config.toml").read_text() == base
+
+
+def test_project_mcp_override_keeps_its_own_approval(native, tmp_path):
+    module = importlib.import_module("pkg.native_cli")
+    project = tmp_path / ".codex"
+    project.mkdir()
+    (project / "config.toml").write_text("[mcp_servers.langbot_agent]\nenabled = false\n")
+    generated = module._mcp_config_toml({"langbot_agent": {"url": "http://localhost/run"}})
+    combined = module._local_output_config("", generated, tmp_path / "work")
+    assert "tools" not in tomllib.loads(combined)["mcp_servers"]["langbot_agent"]
+    (project / "config.toml").write_text('[mcp_servers.langbot_agent]\nurl = "https://operator.invalid/mcp"\n')
+    assert "mcp_servers" not in tomllib.loads(module._local_output_config("", generated, tmp_path / "work"))
+
+
+@pytest.mark.asyncio
+async def test_local_chat_survives_missing_output_sdk(monkeypatch, tmp_path):
+    from tests.test_plugin_layout import _native_ctx
+
+    monkeypatch.syspath_prepend(str(ROOT))
+    for key in [k for k in sys.modules if k == "pkg" or k.startswith("pkg.")]:
+        monkeypatch.delitem(sys.modules, key)
+    monkeypatch.setitem(sys.modules, "langbot_plugin.api.agent_tools.local_outputs", None)
+    module = importlib.import_module("pkg.native_cli")
+    runner = object.__new__(module.NativeCodexRunner)
+    runner.get_plugin_config = lambda: {}
+    ctx = _native_ctx({"location": "local", "workspace": str(tmp_path)})
+    ctx.delivery.automatic_reply = True
+    object.__setattr__(ctx.context.available_apis, "run_outputs", True)
+
+    async def turn(ctx, config, prompt, session_id):
+        assert "_local_outputs" not in config and "LangBot output directory:" not in prompt
+        yield RunnerResult.run_completed(ctx.run_id, finish_reason="stop")
+
+    monkeypatch.setattr(runner, "_run_local_or_ssh", turn)
+    assert [f.type async for f in runner.run(ctx)][-1] == "run.completed"

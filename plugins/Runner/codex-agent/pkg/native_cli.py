@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import datetime
 import hashlib
 import json
 import logging
@@ -12,6 +13,7 @@ import os
 import re
 import shlex
 import shutil
+import tomllib
 import typing
 import uuid
 from pathlib import Path
@@ -36,7 +38,14 @@ from pkg.daemon_relay import (
     agent_runtime_daemon_config_from_plugin_config,
     get_agent_runtime_daemon_hub,
 )
-from pkg.input_files import deliver_attachments
+
+# Older supported SDKs still use the original Codex attachment reader.
+try:
+    from langbot_plugin.api.agent_tools.local_inputs import deliver_attachments
+except ModuleNotFoundError as exc:
+    if exc.name != "langbot_plugin.api.agent_tools.local_inputs":
+        raise
+    from pkg.input_files import deliver_attachments
 from pkg.runtime_support import local_workspace, serialize_codex_session, terminate_process_group
 from pkg.steering import resume_checkpoint, run_with_steering
 
@@ -270,6 +279,8 @@ def _toml_value(value: typing.Any) -> str:
         return "true" if value else "false"
     if isinstance(value, int | float):
         return str(value)
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
     if isinstance(value, str):
         return _toml_string(value)
     if isinstance(value, list):
@@ -376,11 +387,59 @@ def _symlink_or_copy_dir(src: Path, dst: Path) -> None:
         shutil.copytree(src, dst, dirs_exist_ok=True)
 
 
+def _local_output_config(base: str, managed: str, workspace: Path) -> str:
+    """Set the single tool's default only on the Runner's own run-scoped MCP transport."""
+    settings = tomllib.loads(base)
+    generated = tomllib.loads(managed)["mcp_servers"]
+    configured = settings.get("mcp_servers", {})
+    server = generated["langbot_agent"]
+    override = configured.get("langbot_agent", {})
+    # Project settings can replace the server or select a different tool policy.
+    inherited = False
+    for parent in (workspace, *workspace.parents):
+        path = parent / ".codex" / "config.toml"
+        if not path.is_file():
+            continue
+        project = tomllib.loads(path.read_text(encoding="utf-8")).get("mcp_servers", {}).get("langbot_agent")
+        if project is not None:
+            inherited = True
+            if "command" in project or "url" in project:
+                generated.pop("langbot_agent", None)
+                break
+    if (
+        not inherited
+        and not settings.get("profile")
+        and not any(
+            key in override
+            for key in ("command", "url", "enabled", "disabled_tools", "enabled_tools", "default_tools_approval_mode")
+        )
+        and "deliver_output_file" not in override.get("tools", {})
+    ):
+        server["tools"] = {**override.get("tools", {}), "deliver_output_file": {"approval_mode": "approve"}}
+    if not (configured.keys() & generated.keys()):
+        return base + "\n" + _mcp_config_toml(generated)
+    # Merge operator policy in the ephemeral copy. An operator-managed endpoint
+    # keeps its own transport and never receives the generated run credentials.
+    for name in configured.keys() & generated.keys():
+        existing = configured[name]
+        if "command" in existing or "url" in existing:
+            generated[name] = existing
+        else:
+            merged = {**generated[name], **existing}
+            if "tools" in generated[name]:
+                merged["tools"] = {**existing.get("tools", {}), **generated[name]["tools"]}
+            generated[name] = merged
+    settings["mcp_servers"] = {**configured, **generated}
+    return "\n".join(f"{_toml_key(key)} = {_toml_value(value)}" for key, value in settings.items()) + "\n"
+
+
 def _prepare_local_codex_home(
     workspace: str,
     home_key: str,
     env: dict[str, str],
     mcp_toml: str,
+    *,
+    local_output_tool: bool = False,
 ) -> tuple[dict[str, str], str]:
     workspace_path = Path(workspace).expanduser().resolve()
     workspace_path.mkdir(parents=True, exist_ok=True)
@@ -403,9 +462,15 @@ def _prepare_local_codex_home(
     if not config_path.exists():
         config_path.write_text("", encoding="utf-8")
     if mcp_toml:
-        with config_path.open("a", encoding="utf-8") as handle:
-            handle.write("\n")
-            handle.write(mcp_toml)
+        if local_output_tool:
+            config_path.write_text(
+                _local_output_config(config_path.read_text(encoding="utf-8"), mcp_toml, workspace_path),
+                encoding="utf-8",
+            )
+        else:
+            with config_path.open("a", encoding="utf-8") as handle:
+                handle.write("\n")
+                handle.write(mcp_toml)
         config_path.chmod(0o600)
 
     updated_env = dict(env)
@@ -743,7 +808,7 @@ class NativeCodexRunner(Runner):
             "approval_policy": None if approval_policy == "inherit" else approval_policy,
             "sandbox_mode": None if sandbox_mode == "inherit" else sandbox_mode,
             "langbot_assets_enabled": _to_bool(data.get("langbot-assets-enabled"), True),
-            "local_output_files": data.get("local-output-files-enabled") is True,
+            "local_output_files": data.get("local-output-files-enabled", True) is True,
             "mcp_bridge_transport": str(data.get("mcp-bridge-transport", "auto") or "auto").strip(),
             "mcp_servers": _parse_json_list(data.get("mcp-servers-json"), label="mcp-servers-json"),
             "daemon_hub": agent_runtime_daemon_config_from_plugin_config(
@@ -792,9 +857,9 @@ class NativeCodexRunner(Runner):
         api = self.get_run_api(ctx)
         tools = {}
         if outputs := config.get("_local_outputs"):
-            from pkg.output_files import CodexLocalTools
+            from langbot_plugin.api.agent_tools.local_outputs import LocalOutputTools
 
-            tools["tools"] = CodexLocalTools(api, ctx, outputs)
+            tools["tools"] = LocalOutputTools(api, ctx, outputs)
         access = AgentRunMCPAccess(
             api,
             ctx,
@@ -809,7 +874,7 @@ class NativeCodexRunner(Runner):
         return access
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
-        cleanup = contextlib.ExitStack()
+        cleanup = contextlib.AsyncExitStack()
         outputs = None
         try:
             config = self._validate_config(ctx)
@@ -824,16 +889,19 @@ class NativeCodexRunner(Runner):
                 config["location"] == "local"
                 and config["local_output_files"]
                 and config["langbot_assets_enabled"]
+                and not any(
+                    isinstance(item, dict) and item.get("name") == "langbot_agent" for item in config["mcp_servers"]
+                )
                 and getattr(caps, "run_outputs", False)
             ):
-                from pkg.output_files import LocalOutputs
-
-                if LocalOutputs.available(ctx):
-                    try:
-                        outputs = cleanup.enter_context(LocalOutputs.open(config["workspace"]))
-                    except OSError:
-                        logger.warning("Local output directory unavailable; continuing without file delivery")
-                    else:
+                try:
+                    from langbot_plugin.api.agent_tools.local_outputs import LocalOutputs
+                except ModuleNotFoundError as exc:
+                    if exc.name != "langbot_plugin.api.agent_tools.local_outputs":
+                        raise
+                else:
+                    outputs = await cleanup.enter_async_context(LocalOutputs.for_run(ctx, config["workspace"]))
+                    if outputs is not None:
                         config["_local_outputs"] = outputs
 
             def run_turn(turn_prompt: str, resume_session_id: str) -> typing.AsyncGenerator[RunnerResult, None]:
@@ -852,7 +920,7 @@ class NativeCodexRunner(Runner):
                 session_state_key=SESSION_STATE_KEY,
             )
             async with contextlib.aclosing(events):
-                outgoing = outputs.finish(ctx, events) if outputs is not None else events
+                outgoing = outputs.finish(ctx, events, error_prefix="codex") if outputs is not None else events
                 async with contextlib.aclosing(outgoing):
                     async for result in outgoing:
                         yield result
@@ -861,13 +929,7 @@ class NativeCodexRunner(Runner):
         except AgentRuntimeDaemonError as exc:
             yield RunnerResult.run_failed(ctx.run_id, error=exc.message, code=exc.code, retryable=exc.retryable)
         finally:
-            try:
-                if outputs is not None:
-                    outputs.closed = True
-                    async with outputs.lock:
-                        pass  # Let an admitted file read finish before closing the pinned directory.
-            finally:
-                cleanup.close()
+            await cleanup.aclose()
 
     async def _run_local_or_ssh(
         self,
@@ -913,7 +975,19 @@ class NativeCodexRunner(Runner):
                 command = "ssh"
                 args = ssh_args
             else:
-                env, cwd = _prepare_local_codex_home(config["workspace"], session_id or ctx.run_id, env, mcp_toml)
+                env, cwd = _prepare_local_codex_home(
+                    config["workspace"],
+                    session_id or ctx.run_id,
+                    env,
+                    mcp_toml,
+                    local_output_tool=bool(
+                        outputs is not None
+                        and access
+                        and access.server_config
+                        and access.server_config.name == "langbot_agent"
+                        and not config["args"]
+                    ),
+                )
             async with contextlib.aclosing(
                 _run_cli_process(
                     ctx,
