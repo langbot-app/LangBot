@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import configparser
 import contextlib
+import hashlib
 import json
 import os
 import shlex
@@ -49,6 +51,46 @@ PLUGINS = {
 }
 
 
+WORKER_COVERAGE = """
+import os
+from pathlib import Path
+import coverage
+from langbot_plugin.runtime.plugin.worker_launcher import PluginWorkerLauncher
+
+original = PluginWorkerLauncher.create_controller
+def covered_controller(self, spec):
+    controller = original(self, spec)
+    assert controller.args[:3] == ['-m', 'langbot_plugin.cli.__init__', 'run']
+    config = Path(os.environ['LANGBOT_PROTOCOL_COVERAGE_DIR']) / 'runners' / '.coveragerc'
+    controller.args[:0] = ['-m', 'coverage', 'run', '--rcfile=' + str(config),
+                          '--source=' + str(spec.artifact.code_path.resolve())]
+    controller.env['PYTHONPATH'] = os.pathsep.join(filter(None, [
+        controller.env.get('PYTHONPATH'), str(Path(coverage.__file__).resolve().parents[1]),
+    ]))
+    return controller
+
+PluginWorkerLauncher.create_controller = covered_controller
+"""
+
+
+def coverage_config(directory, sources):
+    directory.mkdir(parents=True, exist_ok=True)
+    config = configparser.ConfigParser(interpolation=None)
+    config['run'] = {
+        'branch': 'True',
+        'parallel': 'True',
+        'patch': '_exit',
+        'sigterm': 'True',
+        'source': '\n'.join(map(str, sources)),
+        'omit': '*/tests/*',
+        'data_file': str(directory / '.coverage'),
+    }
+    path = directory / '.coveragerc'
+    with path.open('w') as stream:
+        config.write(stream)
+    return path
+
+
 @contextlib.contextmanager
 def preserve_diagnostics(work, destination, *, cli=None, vendor=None):
     offset = len(vendor.snapshot()) if vendor is not None else 0
@@ -85,6 +127,18 @@ def deployment():
         # Registered first so the final copy includes service shutdown and startup failures.
         stack.enter_context(preserve_diagnostics(work, diagnostics / 'deployment'))
         env = host_environment(work, wheels)
+        core_config = None
+        bootstrap = HOST_RUNTIME
+        if coverage_dir := os.environ.get('LANGBOT_PROTOCOL_COVERAGE_DIR'):
+            coverage_root = Path(coverage_dir).resolve()
+            for directory in (coverage_root / 'core', coverage_root / 'runners'):
+                for data_file in (directory / '.coverage', *directory.glob('.coverage.*')):
+                    if data_file.is_file():
+                        data_file.unlink()
+            core_config = coverage_config(coverage_root / 'core', [root / 'src/langbot/pkg'])
+            coverage_config(coverage_root / 'runners', [root / 'plugins/Runner' / p for p, _, _ in PLUGINS.values()])
+            env['LANGBOT_PROTOCOL_COVERAGE_DIR'] = str(coverage_root)
+            bootstrap = WORKER_COVERAGE + HOST_RUNTIME
         env['SPACE__DISABLE_TELEMETRY'] = 'true'
         create_test_directories(work)
         with patch.dict(os.environ, env, clear=True):
@@ -101,7 +155,7 @@ def deployment():
             [
                 sys.executable,
                 '-c',
-                HOST_RUNTIME,
+                bootstrap,
                 'rt',
                 '--ws-control-port',
                 str(control),
@@ -130,7 +184,8 @@ def deployment():
             work_dir=work,
             port=port,
             timeout=120,
-            collect_coverage=False,
+            collect_coverage=core_config is not None,
+            coverage_config=core_config,
             debug=False,
             cli_args=['--standalone-runtime'],
             env_overrides=env,
@@ -190,7 +245,7 @@ def api(response):
     return payload['data']
 
 
-def create_route(client, mode, runner, config):
+def create_route(client, mode, runner, config, callback_url=None):
     pipeline = api(client.post('/api/v1/pipelines', json={'name': mode, 'description': ''}))['uuid']
     path = f'/api/v1/pipelines/{pipeline}'
     settings = api(client.get(path))['pipeline']['config']
@@ -205,6 +260,7 @@ def create_route(client, mode, runner, config):
                 'adapter': 'http_bot',
                 'enable': True,
                 'adapter_config': {
+                    **({'callback_url': callback_url} if callback_url else {}),
                     'signature_required': True,
                     'inbound_secret': 'fixture-signature',
                     'callback_timeout': 3,
@@ -226,12 +282,24 @@ def create_route(client, mode, runner, config):
     return bot
 
 
-def chat(client, bot, text):
-    body = json.dumps(
-        {'session_type': 'person', 'session_id': 'protocol-session', 'message': [{'type': 'Plain', 'text': text}]}
-    ).encode()
-    data = api(client.post(f'/bots/{bot}/sync', content=body, headers=signed_headers(body, 'fixture-signature')))
-    assert data['session_id'] == 'protocol-session' and data['reply_to'], data
+def send_message(client, bot, text, *, sync=True, image=None):
+    message = [{'type': 'Plain', 'text': text}]
+    if image:
+        message.append({'type': 'Image', 'url': image})
+    session = f'session-{bot}'
+    body = json.dumps({'session_type': 'person', 'session_id': session, 'message': message}).encode()
+    response = client.post(
+        f'/bots/{bot}' + ('/sync' if sync else ''), content=body, headers=signed_headers(body, 'fixture-signature')
+    )
+    assert response.status_code == (200 if sync else 202), response.text
+    data = api(response)
+    assert data['session_id'] == session
+    return data
+
+
+def chat(client, bot, text, *, image=None):
+    data = send_message(client, bot, text, image=image)
+    assert data['reply_to'], data
     reply = ''.join(part['text'] for part in data['message'] if part['type'] == 'Plain')
     return reply, f'platform:{bot}:{data["reply_to"]}'
 
@@ -266,9 +334,11 @@ def saved_session(db, runner, bot, key):
         time.sleep(0.05)
 
 
-def check_cli(mode, log, session, transport):
+def check_cli(mode, log, session, transport, *, daemon=False):
     events = [json.loads(line) for line in log.read_text().splitlines()]
-    methods = [e['method'] for e in events if 'transport' not in e]
+    cli_events = [e for e in events if 'transport' not in e]
+    assert all(e.get('daemon') is daemon for e in cli_events), cli_events
+    methods = [e['method'] for e in cli_events]
     if mode == 'claude':
         assert methods == ['--session-id', '--resume']
         assert all(e['session'] == session for e in events if 'session' in e)
@@ -328,6 +398,17 @@ def ensure_plugin_installed(root, directory, client, token, env, plugin):
         check=True,
     )
     (package,) = directory.glob('*.lbpkg')
+    if coverage_dir := env.get('LANGBOT_PROTOCOL_COVERAGE_DIR'):
+        with package.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        rcfile = Path(coverage_dir) / 'runners/.coveragerc'
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(rcfile)
+        if not config.has_section('paths'):
+            config.add_section('paths')
+        config['paths'][plugin] = f'{source}\n*/artifacts/sha256/{digest}/code'
+        with rcfile.open('w') as stream:
+            config.write(stream)
     _install_qa_plugin(client, token, package, runner)
     assert runner in _wait_for_qa_runner(client, token, runner_id=runner)
     return runner
@@ -414,3 +495,249 @@ def run_protocol_case(deployment, mode, *, codex_http=False):
             assert terminal_conversation(db, bot, runner, ingress, 'completed') == conversation
             assert marker in reply, reply
             write_log_slices(f'{case}-recovery', recovery_offsets)
+
+
+@contextlib.contextmanager
+def protocol_route(deployment, case, mode, overrides=None):
+    root, work, client, token, env, base, vendor, _, _, diagnostics = deployment
+    directory = work / case
+    directory.mkdir()
+    log = directory / 'cli.jsonl'
+    with preserve_diagnostics(work, diagnostics / case, cli=log, vendor=vendor):
+        runner = ensure_plugin_installed(root, directory, client, token, env, PLUGINS[mode][0])
+        config = runner_config(mode, directory, base, log)
+        config.update(overrides or {})
+        bot = create_route(client, case, runner, config, base + '/callback/' + case)
+        offsets = {work / name: (work / name).stat().st_size for name in SERVICE_LOGS}
+        with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
+            yield client, bot, runner, db, directory
+        write_log_slices(case, offsets)
+
+
+def wait_for(predicate, label):
+    deadline = time.monotonic() + 15
+    while not predicate():
+        assert time.monotonic() < deadline, label
+        time.sleep(0.05)
+
+
+def callback(vendor, case, bot, marker):
+    deadline = time.monotonic() + 30
+    while True:
+        path, data = vendor.callbacks.get(timeout=max(0, deadline - time.monotonic()))
+        if path != '/callback/' + case:
+            continue
+        assert data['session_id'] == f'session-{bot}'
+        if not data['is_final']:
+            continue
+        if marker in ''.join(part.get('text', '') for part in data['message']):
+            return data
+
+
+@pytest.mark.parametrize('mode', ['acp', 'codex', 'claude'])
+def test_steering(deployment, mode):
+    case = mode + '-steering'
+    with protocol_route(deployment, case, mode) as (client, bot, runner, db, directory):
+        first = send_message(client, bot, 'STEER_HOLD', sync=False)['accepted_message_id']
+        wait_for((directory / 'steer-ready').exists, 'native prompt did not start')
+        send_message(client, bot, 'STEER_FOLLOWUP', sync=False)
+        query = (
+            "SELECT json_extract(metadata_json, '$.steering.status'), json_extract(metadata_json, '$.steering.delivery_id') "
+            'FROM event_log WHERE bot_id=? AND input_summary=? ORDER BY id DESC LIMIT 1'
+        )
+
+        def state():
+            return db.execute(query, (bot, 'STEER_FOLLOWUP')).fetchone()
+
+        try:
+            wait_for(lambda: state() and state()[0] == 'queued', 'follow-up did not enter steering queue')
+        finally:
+            (directory / 'steer-release').touch()
+        callback(deployment[6], case, bot, 'STEERED_OK')
+        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
+        assert db.execute('SELECT status FROM agent_run WHERE bot_id=?', (bot,)).fetchall() == [('completed',)]
+        assert state()[0] == 'acknowledged' and state()[1]
+        session = saved_session(db, runner, bot, PLUGINS[mode][1])
+        events = [json.loads(line) for line in (directory / 'cli.jsonl').read_text().splitlines()]
+        resume = {'acp': 'session/load', 'codex': 'thread/resume', 'claude': '--resume'}[mode]
+        assert any(e['method'] == resume and e.get('incoming', e.get('session')) == session for e in events)
+
+
+@pytest.mark.parametrize(
+    'mode,probe,prompt,answer,marker',
+    [
+        ('codex', 'APPROVAL_PROBE', 'Reply 1 to approve once or 2 to reject.', '1', 'CODEX_APPROVAL_OK'),
+        ('codex', 'QUESTION_PROBE', 'Choose fixture color', 'violet', 'CODEX_QUESTION_OK'),
+        ('claude', 'QUESTION_PROBE', 'Choose fixture color', 'violet', 'CLAUDE_QUESTION_OK'),
+    ],
+)
+def test_interaction(deployment, mode, probe, prompt, answer, marker):
+    case = mode + '-' + probe.lower()
+    config = {'approval-policy': 'on-request'} if mode == 'codex' else {}
+    with protocol_route(deployment, case, mode, config) as (client, bot, runner, db, _):
+        first = send_message(client, bot, probe, sync=False)['accepted_message_id']
+        callback(deployment[6], case, bot, prompt)
+        send_message(client, bot, answer, sync=False)
+        callback(deployment[6], case, bot, marker)
+        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
+
+
+def test_acp_permission(deployment):
+    config = {'permission-decision': 'allow_once'}
+    with protocol_route(deployment, 'acp-permission', 'acp', config) as (client, bot, runner, db, _):
+        reply, ingress = chat(client, bot, 'PERMISSION_PROBE')
+        assert 'ACP_PERMISSION_OK' in reply
+        terminal_conversation(db, bot, runner, ingress, 'completed')
+
+
+@pytest.mark.parametrize('mode', ['dify', 'n8n'])
+def test_asset_gateway(deployment, mode):
+    port = _free_port()
+    vendor = deployment[6]
+    path = '/dify/v1/chat-messages' if mode == 'dify' else '/n8n/webhook'
+    with vendor.lock:
+        vendor.gateways[path] = f'http://127.0.0.1:{port}/mcp'
+    config = {
+        'langbot-assets-enabled': True,
+        'langbot-assets-gateway-host': '127.0.0.1',
+        'langbot-assets-gateway-port': port,
+    }
+    with protocol_route(deployment, mode + '-gateway', mode, config) as (client, bot, runner, db, _):
+        reply, ingress = chat(client, bot, 'history-seed')
+        assert PLUGINS[mode][2] in reply
+        terminal_conversation(db, bot, runner, ingress, 'completed')
+        reply, ingress = chat(client, bot, 'ASSET_GATEWAY_PROBE')
+        assert 'langbot_history_page:history-seed' in reply
+        terminal_conversation(db, bot, runner, ingress, 'completed')
+
+
+@pytest.mark.parametrize('mode', ['dify', 'codex', 'acp'])
+def test_inbound_attachment(deployment, mode):
+    with protocol_route(deployment, mode + '-attachment', mode) as (client, bot, runner, db, _):
+        reply, ingress = chat(client, bot, 'ATTACHMENT_PROBE', image=deployment[5] + '/assets/probe.png')
+        assert 'ATTACHMENT_OK' in reply
+        terminal_conversation(db, bot, runner, ingress, 'completed')
+
+
+@pytest.mark.parametrize('app', ['workflow', 'chatflow'])
+def test_dify_app(deployment, app):
+    config = {'app-type': app, 'remove-think': True, 'show-citations': True}
+    with protocol_route(deployment, 'dify-' + app, 'dify', config) as (client, bot, runner, db, _):
+        reply, ingress = chat(client, bot, app.upper() + '_PROBE')
+        assert app.upper() + '_OK' in reply
+        if app == 'chatflow':
+            assert 'hidden' not in reply and 'Fixture handbook' in reply
+        terminal_conversation(db, bot, runner, ingress, 'completed')
+
+
+@pytest.mark.parametrize(
+    'auth,credentials',
+    [
+        ('basic', {'basic-username': 'fixture', 'basic-password': 'pass'}),
+        ('jwt', {'jwt-secret': simulators.JWT_SECRET, 'jwt-algorithm': 'HS256'}),
+        ('header', {'header-name': 'X-N8N-Fixture', 'header-value': 'fixture-value'}),
+    ],
+)
+def test_n8n_auth(deployment, auth, credentials):
+    with protocol_route(deployment, 'n8n-' + auth, 'n8n', {'auth-type': auth, **credentials}) as (
+        client,
+        bot,
+        runner,
+        db,
+        _,
+    ):
+        reply, ingress = chat(client, bot, 'AUTH_' + auth)
+        assert 'AUTH_OK' in reply
+        terminal_conversation(db, bot, runner, ingress, 'completed')
+
+
+@pytest.mark.parametrize('mode', ['acp', 'codex', 'claude'])
+def test_daemon(deployment, mode):
+    root, _, _, token, env, _, vendor, *_ = deployment
+    case = mode + '-daemon'
+    plugin, key, marker = PLUGINS[mode]
+    with protocol_route(deployment, case, mode, {'location': 'daemon', 'daemon-id': case}) as (
+        client,
+        bot,
+        runner,
+        db,
+        directory,
+    ):
+        port = _free_port()
+        author_name = runner.removeprefix('plugin:').rsplit('/', 1)[0]
+        path = f'/api/v1/plugins/{author_name}/config'
+        original = api(client.get(path))['config']
+        daemon_config = {
+            'daemon-enabled': True,
+            'daemon-host': '127.0.0.1',
+            'daemon-port': port,
+            'daemon-token': 'fixture-daemon-token',
+        }
+
+        def wait_for_worker():
+            assert runner in _wait_for_qa_runner(client, token, runner_id=runner), f'{runner} did not re-register'
+
+        def restore_config():
+            wait_for_worker()
+            api(client.put(path, json=original))
+            wait_for_worker()
+
+        with contextlib.ExitStack() as stack:
+            api(client.put(path, json={**original, **daemon_config}))
+            stack.callback(restore_config)
+            wait_for_worker()
+            args = [sys.executable]
+            if coverage_dir := env.get('LANGBOT_PROTOCOL_COVERAGE_DIR'):
+                args.extend(['-m', 'coverage', 'run', '--rcfile=' + str(Path(coverage_dir) / 'runners/.coveragerc')])
+            args.extend(
+                [
+                    str(root / 'plugins/Runner' / plugin / 'daemon.py'),
+                    '--url',
+                    f'ws://127.0.0.1:{port}',
+                    '--daemon-id',
+                    case,
+                    '--token',
+                    daemon_config['daemon-token'],
+                    '--reconnect-delay',
+                    '0.25',
+                ]
+            )
+            daemon_log = deployment[-1] / case / 'daemon.log'
+            daemon_log.parent.mkdir(parents=True, exist_ok=True)
+            output = stack.enter_context(daemon_log.open('wb'))
+            daemon = stack.enter_context(
+                subprocess.Popen(
+                    args,
+                    cwd=directory,
+                    env={**env, 'LANGBOT_FIXTURE_DAEMON': '1', 'PYTHONUNBUFFERED': '1'},
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            )
+
+            def stop():
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(daemon.pid, signal.SIGTERM)
+                try:
+                    daemon.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(daemon.pid, signal.SIGKILL)
+                    daemon.wait()
+
+            stack.callback(stop)
+
+            def registered():
+                assert daemon.poll() is None, f'Daemon exited with {daemon.returncode}; see {daemon_log}'
+                return f'Connected to daemon hub as {case}' in daemon_log.read_text(errors='replace')
+
+            # The first daemon-mode invocation starts the worker's hub.
+            first = send_message(client, bot, 'history-seed', sync=False)['accepted_message_id']
+            wait_for(registered, f'Daemon registration timed out; see {daemon_log}')
+            callback(vendor, case, bot, marker)
+            conversation = terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
+            session = saved_session(db, runner, bot, key)
+            reply, ingress = chat(client, bot, 'MCP_PROBE')
+            assert marker in reply and 'langbot_history_page:history-seed' in reply
+            assert terminal_conversation(db, bot, runner, ingress, 'completed') == conversation
+            check_cli(mode, directory / 'cli.jsonl', session, 'http', daemon=True)
