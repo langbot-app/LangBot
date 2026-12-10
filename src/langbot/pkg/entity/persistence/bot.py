@@ -1,3 +1,5 @@
+import datetime
+
 import sqlalchemy
 
 from .base import Base
@@ -70,7 +72,8 @@ class Bot(Base):
         sqlalchemy.DateTime,
         nullable=False,
         server_default=sqlalchemy.func.now(),
-        onupdate=sqlalchemy.func.now(),
+        # Retain microseconds so consecutive edits invalidate an upgrade confirmation.
+        onupdate=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
     )
 
     __table_args__ = (

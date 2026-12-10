@@ -430,6 +430,7 @@ _BINDINGS = (
     ('bot.runtime.get', 'bot_service', 'bot', 'BotService', 'get_runtime_bot_info', 'RESOURCE_VIEW', False),
     ('bot.create', 'bot_service', 'bot', 'BotService', 'create_bot', 'RESOURCE_MANAGE', True),
     ('bot.update', 'bot_service', 'bot', 'BotService', 'update_bot', 'RESOURCE_MANAGE', True),
+    ('bot.line.upgrade', 'bot_service', 'bot', 'BotService', 'upgrade_legacy_line_bot', 'RESOURCE_MANAGE', True),
     ('bot.routes.bind', 'bot_service', 'bot', 'BotService', 'bind_event_route', 'RESOURCE_MANAGE', True),
     ('bot.upgrade.checks', 'bot_service', 'bot', 'BotService', 'list_upgrade_checks', 'RESOURCE_VIEW', False),
     ('bot.upgrade.confirm', 'bot_service', 'bot', 'BotService', 'confirm_upgrade_checks', 'RESOURCE_MANAGE', True),
@@ -1049,6 +1050,7 @@ def _operation(operation_id, service_name, method, permission, side_effect):
         if operation_id
         in {
             'bot.routes.bind',
+            'bot.line.upgrade',
             'bot.platform_api.call',
             'knowledge.file.store_artifact',
             'skill.package.preview',

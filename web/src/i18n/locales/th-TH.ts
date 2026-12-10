@@ -2108,6 +2108,15 @@ const thTH = {
     saveAndEnable: 'บันทึกและเปิดใช้งาน',
     searchAdapters: 'ค้นหาอะแดปเตอร์',
     noMatchingAdapters: 'ไม่พบอะแดปเตอร์ที่ตรงกัน',
+    lineUpgrade: {
+      title: 'อัปเกรดอะแดปเตอร์ LINE',
+      confirm: 'อัปเกรดเป็น LINE แบบอิงเหตุการณ์',
+      description:
+        'บอทจะเก็บ ID, URL ของ Webhook, ข้อมูลรับรองที่บันทึกไว้, สถานะการเปิดใช้งาน, เส้นทาง และนโยบายข้อความ การส่งและรับข้อความอาจหยุดชั่วคราว ประวัติแชทยังดูได้ LangBot จะเริ่มการสนทนาใหม่ และ Runner ที่กำหนดค่าไว้อาจเก็บบริบทโมเดลไว้',
+      unsavedChanges: 'บันทึกหรือยกเลิกการเปลี่ยนแปลงก่อนอัปเกรด',
+      success: 'อัปเกรดอะแดปเตอร์ LINE แล้ว',
+      error: 'ไม่สามารถอัปเกรดอะแดปเตอร์ LINE ได้',
+    },
     legacyAdapters: 'อะแดปเตอร์รุ่นเก่า',
     legacyAdapterBadge: 'เก่า',
     communityMaintainedBadge: 'ชุมชน',

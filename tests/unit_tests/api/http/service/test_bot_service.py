@@ -149,5 +149,6 @@ async def test_update_bot_copies_input_before_filtering_legacy_routing_fields():
         'use_pipeline_uuid': 'pipeline-1',
         'pipeline_routing_rules': [{'type': 'launcher_type'}],
     }
-    # legacy routing fields are stripped; only name is persisted
-    assert persistence_mgr.update_values == {'name': 'Test Bot'}
+    # Name is the only caller-supplied field that is persisted.
+    persisted_fields = {key: value for key, value in persistence_mgr.update_values.items() if key != 'updated_at'}
+    assert persisted_fields == {'name': 'Test Bot'}

@@ -25,6 +25,16 @@ Request handling reuses the proven behaviour of the legacy adapter: `WebhookPars
 
 `bot_account_id` is resolved through `get_bot_info` on startup and is used to drop the adapter's own messages.
 
+## In-place upgrade
+
+The Bot detail action calls `POST /api/v1/platform/bots/{bot_uuid}/upgrade-line` with `expected_updated_at` from the saved Bot detail. The endpoint invokes `bot.line.upgrade`, a dangerous Workspace operation with discovery exposure `none`. Account and API key principals require `RESOURCE_MANAGE`. Bot ownership comes from the authenticated Workspace context.
+
+The service verifies the source adapter and saved target configuration, then uses a conditional write to change the existing Bot row to `line-omni`. The stored configuration, enablement and route settings carry over. Both adapters use `/bots/{bot_uuid}` and verify `X-Line-Signature` with the saved channel secret. Enabled Bots replace the runtime through the PlatformManager lifecycle. Disabled Bots keep their disabled state. The response reports `upgraded` or `already_upgraded`. Runtime application failures report configuration and runtime restoration separately. A form opened on the legacy adapter sends `expected_adapter: LINE` with its regular save so that an older tab cannot overwrite a completed upgrade.
+
+A successful switch clears the Bot's in-memory active conversation pointer. Monitoring history remains associated with the same Workspace and Bot UUID, and persisted Runner transcripts are retained. The Chat or Agent and its Runner determine which prior turns enter a later model request. Wildcard routes for Agents and Workflows can match additional non-message events emitted by `line-omni`.
+
+The [LINE platform guide](../../../docs/en/usage/platforms/line.mdx) covers the user workflow and post-upgrade checks. The [loopback integration tests](../../../tests/integration/api/test_line_in_place_upgrade.py) cover HTTP authorization, the signed callback, SDK reply requests and history before and after the switch.
+
 ## Events
 
 | Event | Notes |

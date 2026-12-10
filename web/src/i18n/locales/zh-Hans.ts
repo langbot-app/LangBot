@@ -2035,6 +2035,15 @@ const zhHans = {
     saveAndEnable: '保存并启用',
     searchAdapters: '搜索适配器',
     noMatchingAdapters: '未找到匹配的适配器',
+    lineUpgrade: {
+      title: '升级 LINE 适配器',
+      confirm: '升级到新版 LINE',
+      description:
+        '机器人 ID、Webhook 地址、已保存的凭据、启用状态、路由和消息策略都会保留。收发消息可能短暂停顿。历史聊天记录仍可查看。LangBot 会开始新的活跃对话，所配置的 Runner 可能保留模型上下文。',
+      unsavedChanges: '请先保存或放弃未保存的更改。',
+      success: 'LINE 适配器已升级',
+      error: '无法升级 LINE 适配器',
+    },
     legacyAdapters: '旧版适配器',
     legacyAdapterBadge: '过时',
     communityMaintainedBadge: '社区维护',

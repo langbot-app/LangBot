@@ -518,6 +518,15 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='write',
         exposure='all',
     ),
+    'bot.line.upgrade': OperationDoc(
+        domain='bot',
+        label={'zh_Hans': '升级旧版 LINE 机器人', 'en_US': 'Upgrade Legacy LINE Bot'},
+        summary='Upgrade a saved legacy LINE bot in place.',
+        description='Apply the new LINE adapter with the stored connection configuration and preserve the Bot ID. '
+        'Use the updated_at from the bot detail when the operator confirmed the change.',
+        risk='dangerous',
+        exposure='none',
+    ),
     'bot.platform_commands.sync': OperationDoc(
         domain='bot',
         label={'zh_Hans': '同步平台命令', 'en_US': 'Sync Platform Commands'},

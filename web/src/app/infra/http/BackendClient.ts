@@ -1059,8 +1059,25 @@ export class BackendClient extends BaseHttpClient {
     return this.post('/api/v1/platform/bots', bot);
   }
 
-  public updateBot(uuid: string, bot: Partial<Bot>): Promise<object> {
+  public updateBot(
+    uuid: string,
+    bot: Partial<Bot> & { expected_adapter?: 'LINE' },
+  ): Promise<object> {
     return this.put(`/api/v1/platform/bots/${uuid}`, bot);
+  }
+
+  public upgradeLegacyLineBot(
+    uuid: string,
+    expectedUpdatedAt: string,
+  ): Promise<{
+    status: 'upgraded' | 'already_upgraded';
+    uuid: string;
+    adapter: 'line-omni';
+    enabled: boolean;
+  }> {
+    return this.post(`/api/v1/platform/bots/${uuid}/upgrade-line`, {
+      expected_updated_at: expectedUpdatedAt,
+    });
   }
 
   public callBotPlatformApi<T = Record<string, unknown>>(

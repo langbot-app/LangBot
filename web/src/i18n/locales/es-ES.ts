@@ -2185,6 +2185,15 @@ const esES = {
     saveAndEnable: 'Guardar y activar',
     searchAdapters: 'Buscar adaptadores',
     noMatchingAdapters: 'No se encontraron adaptadores coincidentes',
+    lineUpgrade: {
+      title: 'Actualizar el adaptador de LINE',
+      confirm: 'Actualizar a LINE con eventos',
+      description:
+        'El bot conserva su ID, URL del webhook, credenciales guardadas, estado de activación, rutas y política de mensajes. El envío y la recepción de mensajes pueden interrumpirse brevemente. El historial de chat sigue disponible. LangBot inicia una nueva conversación activa. El Runner configurado puede conservar el contexto del modelo.',
+      unsavedChanges: 'Guarda o descarta tus cambios antes de actualizar.',
+      success: 'Adaptador de LINE actualizado',
+      error: 'No se pudo actualizar el adaptador de LINE',
+    },
     legacyAdapters: 'Adaptadores heredados',
     legacyAdapterBadge: 'Heredado',
     communityMaintainedBadge: 'Comunidad',

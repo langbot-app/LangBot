@@ -308,6 +308,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
   const isInitializing = useRef(true);
+  const savedAdapter = useRef<string | null>(null);
 
   const [adapterNameToDynamicConfigMap, setAdapterNameToDynamicConfigMap] =
     useState(new Map<string, IDynamicFormItemSchema[]>());
@@ -485,6 +486,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         if (initBotId) {
           return getBotConfig(initBotId)
             .then((val) => {
+              savedAdapter.current = val.adapter;
               // Use form.reset() to set values AND update the dirty baseline,
               // so isDirty stays false after initial load.
               form.reset({
@@ -521,6 +523,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
               isInitializing.current = false;
             });
         } else {
+          savedAdapter.current = null;
           form.reset();
           setWebhookUrl('');
           setExtraWebhookUrl('');
@@ -880,14 +883,24 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         : {}),
     };
     httpClient
-      .updateBot(initBotId, updateBot)
+      .updateBot(initBotId, {
+        ...updateBot,
+        ...(savedAdapter.current === 'LINE'
+          ? { expected_adapter: 'LINE' }
+          : {}),
+      })
       .then(() => {
+        savedAdapter.current = updateBot.adapter;
         // Reset dirty baseline to current values so isDirty becomes false
         form.reset({ ...form.getValues(), enable: true });
         onFormSubmit(form.getValues());
         toast.success(t('bots.saveSuccess'));
       })
       .catch((err) => {
+        // The regular PUT persists the change even when runtime apply fails.
+        if (err.code === 'bot_apply_failed') {
+          savedAdapter.current = updateBot.adapter;
+        }
         showBotError(err, t('bots.saveError'), t);
       })
       .finally(() => {

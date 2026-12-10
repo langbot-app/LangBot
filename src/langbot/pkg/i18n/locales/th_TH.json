@@ -201,5 +201,14 @@
   "Resumed {count} reminder(s)": "เปิดการเตือนอีกครั้ง {count} รายการ",
   "You can only manage reminders you set yourself": "คุณจัดการได้เฉพาะการเตือนที่คุณตั้งไว้เอง",
   "No such reminder in this chat": "ไม่พบการเตือนนี้ในแชตนี้",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "วิธีใช้: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "วิธีใช้: {command} [list | cancel <id|all> | off | on]",
+  "The bot is already configured for the new LINE adapter, but its runtime is unavailable.": "บอทได้รับการตั้งค่าให้ใช้ตัวเชื่อมต่อ LINE รุ่นใหม่แล้ว แต่อินสแตนซ์ที่ใช้ทำงานไม่พร้อมใช้งาน",
+  "Only a saved legacy LINE bot can use this upgrade.": "การอัปเกรดนี้ใช้ได้กับบอท LINE รุ่นเก่าที่บันทึกไว้แล้วเท่านั้น",
+  "Bot settings changed. Reload the bot and try again.": "การตั้งค่าบอทมีการเปลี่ยนแปลง โปรดโหลดข้อมูลบอทใหม่แล้วลองอีกครั้ง",
+  "The new LINE adapter is unavailable.": "ตัวเชื่อมต่อ LINE รุ่นใหม่ไม่พร้อมใช้งาน",
+  "Check the saved LINE credentials and connection settings before upgrading.": "โปรดตรวจสอบข้อมูลรับรอง LINE และการตั้งค่าการเชื่อมต่อที่บันทึกไว้ก่อนอัปเกรด",
+  "LINE upgrade failed. The previous settings and runtime state were restored.": "อัปเกรด LINE ไม่สำเร็จ ระบบได้คืนค่าการตั้งค่าและสถานะการทำงานเดิมแล้ว",
+  "LINE upgrade failed. The previous settings were restored, but runtime recovery failed.": "อัปเกรด LINE ไม่สำเร็จ ระบบได้คืนค่าการตั้งค่าเดิมแล้ว แต่กู้คืนอินสแตนซ์ที่ใช้ทำงานไม่สำเร็จ",
+  "LINE upgrade failed. Refresh the bot and check its settings and runtime status.": "อัปเกรด LINE ไม่สำเร็จ โปรดรีเฟรชหน้าบอทแล้วตรวจสอบการตั้งค่าและสถานะการทำงาน",
+  "The bot revision is required to upgrade LINE.": "การอัปเกรด LINE ต้องระบุเวอร์ชันการตั้งค่าของบอท"
 }

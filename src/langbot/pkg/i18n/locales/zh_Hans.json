@@ -201,5 +201,14 @@
   "Resumed {count} reminder(s)": "已恢复 {count} 条提醒",
   "You can only manage reminders you set yourself": "你只能管理自己设置的提醒",
   "No such reminder in this chat": "本会话没有这条提醒",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <编号|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <编号|all> | off | on]",
+  "The bot is already configured for the new LINE adapter, but its runtime is unavailable.": "机器人已配置为使用新版 LINE 适配器，但当前运行实例不可用。",
+  "Only a saved legacy LINE bot can use this upgrade.": "只有已保存的旧版 LINE 机器人可以使用此升级。",
+  "Bot settings changed. Reload the bot and try again.": "机器人设置已更改。请重新加载机器人后重试。",
+  "The new LINE adapter is unavailable.": "新版 LINE 适配器不可用。",
+  "Check the saved LINE credentials and connection settings before upgrading.": "升级前请检查已保存的 LINE 凭据和连接设置。",
+  "LINE upgrade failed. The previous settings and runtime state were restored.": "LINE 升级失败。已恢复原有设置和运行状态。",
+  "LINE upgrade failed. The previous settings were restored, but runtime recovery failed.": "LINE 升级失败。已恢复原有设置，但运行实例恢复失败。",
+  "LINE upgrade failed. Refresh the bot and check its settings and runtime status.": "LINE 升级失败。请刷新机器人详情并检查设置和运行状态。",
+  "The bot revision is required to upgrade LINE.": "升级 LINE 需要提供机器人配置版本。"
 }

@@ -201,5 +201,14 @@
   "Resumed {count} reminder(s)": "Đã tiếp tục {count} lời nhắc",
   "You can only manage reminders you set yourself": "Bạn chỉ có thể quản lý lời nhắc do chính bạn đặt",
   "No such reminder in this chat": "Không có lời nhắc này trong cuộc trò chuyện",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "Cách dùng: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Cách dùng: {command} [list | cancel <id|all> | off | on]",
+  "The bot is already configured for the new LINE adapter, but its runtime is unavailable.": "Bot đã được cấu hình để dùng bộ chuyển đổi LINE mới, nhưng phiên chạy hiện không khả dụng.",
+  "Only a saved legacy LINE bot can use this upgrade.": "Chỉ bot LINE phiên bản cũ đã lưu mới có thể sử dụng bản nâng cấp này.",
+  "Bot settings changed. Reload the bot and try again.": "Cấu hình bot đã thay đổi. Hãy tải lại thông tin bot rồi thử lại.",
+  "The new LINE adapter is unavailable.": "Bộ chuyển đổi LINE mới không khả dụng.",
+  "Check the saved LINE credentials and connection settings before upgrading.": "Hãy kiểm tra thông tin xác thực và cài đặt kết nối LINE đã lưu trước khi nâng cấp.",
+  "LINE upgrade failed. The previous settings and runtime state were restored.": "Không thể nâng cấp LINE. Cấu hình và trạng thái chạy trước đó đã được khôi phục.",
+  "LINE upgrade failed. The previous settings were restored, but runtime recovery failed.": "Không thể nâng cấp LINE. Cấu hình trước đó đã được khôi phục, nhưng không thể khôi phục phiên chạy.",
+  "LINE upgrade failed. Refresh the bot and check its settings and runtime status.": "Không thể nâng cấp LINE. Hãy làm mới trang bot và kiểm tra cấu hình cũng như trạng thái chạy.",
+  "The bot revision is required to upgrade LINE.": "Cần cung cấp phiên bản cấu hình của bot để nâng cấp LINE."
 }

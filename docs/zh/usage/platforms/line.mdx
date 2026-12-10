@@ -6,6 +6,16 @@ icon: "/images/platforms/line.svg"
 
 本文介绍如何将 LangBot 与 LINE 平台进行对接，实现 LINE 机器人功能。
 
+## 原地升级旧版 LINE 机器人
+
+在 **机器人** 列表中打开已保存的旧版 LINE 机器人，进入 **配置**，点击 **升级 LINE 适配器**，确认升级到 `line-omni`。此操作需要机器人编辑权限。
+
+LangBot 会保留机器人 ID、Webhook 地址、已保存的 Channel Access Token 和 Channel Secret、启用状态、路由规则和消息策略。切换适配器期间，已启用的机器人可能短暂停止收发。历史记录仍归属于同一个机器人。LangBot 会重置内存中的活跃对话，模型在下一轮能否接续此前的上下文取决于所配置的对话或 Agent 及其 Runner。
+
+新版适配器还会发出群成员变动等 LINE 事件。Agent 和工作流现有的通配路由可能匹配这些事件。
+
+对于已启用的机器人，先在 LINE Developers 控制台点击 **Verify**，检查现有 Webhook 是否接受回调。然后在 LINE 中发送消息并确认收到回复，以验证消息处理和出站发送。
+
 ## 创建LINE机器人
 
 ### 注册LINE开发者账号

@@ -5,7 +5,11 @@ import typing
 import json
 import asyncio
 import datetime
+from functools import wraps
+from weakref import WeakValueDictionary
+
 import sqlalchemy
+from typing_extensions import TypedDict
 
 from ....core import app
 from ....discover import engine
@@ -41,6 +45,25 @@ from ....platform.command_registration import (
 )
 
 
+class LineUpgradeResult(TypedDict):
+    status: typing.Literal['upgraded', 'already_upgraded']
+    uuid: str
+    adapter: typing.Literal['line-omni']
+    enabled: bool
+
+
+def _serialize_bot_mutation(method):
+    @wraps(method)
+    async def locked(self, context, bot_uuid, *args, **kwargs):
+        lock = self._bot_mutation_locks.get(bot_uuid)
+        if lock is None:
+            lock = self._bot_mutation_locks[bot_uuid] = asyncio.Lock()
+        async with lock:
+            return await method(self, context, bot_uuid, *args, **kwargs)
+
+    return locked
+
+
 class BotService:
     """Bot service"""
 
@@ -67,6 +90,8 @@ class BotService:
     def __init__(self, ap: app.Application) -> None:
         self.ap = ap
         self._default_pipeline_lock = asyncio.Lock()
+        # Keep persistence and runtime changes ordered on the serving Core.
+        self._bot_mutation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     def _get_adapter_component(self, adapter_name: str) -> engine.Component | None:
         """Return the discovered platform adapter component for an adapter name."""
@@ -1347,9 +1372,11 @@ class BotService:
 
         return bot_data['uuid']
 
+    @_serialize_bot_mutation
     async def update_bot(self, context: TenantContext, bot_uuid: str, bot_data: dict) -> None:
         """Update bot"""
         workspace_uuid = require_workspace_uuid(context)
+        expected_legacy_line = isinstance(bot_data, dict) and bot_data.get('expected_adapter') == 'LINE'
         current_bindings = None
         if isinstance(bot_data, dict) and (
             bot_data.get('event_bindings')
@@ -1385,14 +1412,17 @@ class BotService:
                 adapter = update_data['adapter'] if 'adapter' in update_data else current['adapter']
                 await require_workspace_platform(self.ap, workspace_uuid, adapter)
 
-        result = await self.ap.persistence_mgr.execute_async(
-            scope_statement(
-                sqlalchemy.update(persistence_bot.Bot).values(update_data).where(persistence_bot.Bot.uuid == bot_uuid),
-                persistence_bot.Bot,
-                workspace_uuid,
-            )
-        )
+        model = persistence_bot.Bot
+        statement = sqlalchemy.update(model).values(update_data).where(model.uuid == bot_uuid)
+        if expected_legacy_line:
+            # An older tab may still be editing the legacy form after the switch.
+            statement = statement.where(model.adapter == 'LINE')
+        result = await self.ap.persistence_mgr.execute_async(scope_statement(statement, model, workspace_uuid))
         if getattr(result, 'rowcount', None) == 0:
+            if expected_legacy_line and await self._get_bot_row(context, bot_uuid) is not None:
+                raise ApplicationAPIException(
+                    ApplicationAPIError('bot_changed', t('Bot settings changed. Reload the bot and try again.'), 409)
+                )
             raise WorkspaceNotFoundError('Bot not found')
 
         runtime_fields = {
@@ -1427,6 +1457,136 @@ class BotService:
                 await self.sync_platform_commands(context, bot_uuid)
         await self._apply_bot_configuration(context, bot_uuid)
 
+    @_serialize_bot_mutation
+    async def upgrade_legacy_line_bot(
+        self, context: TenantContext, bot_uuid: str, expected_updated_at: str
+    ) -> LineUpgradeResult:
+        """Replace a saved LINE adapter while retaining its Bot and configuration."""
+        workspace_uuid = require_workspace_uuid(context)
+        model = persistence_bot.Bot
+        scoped = (model.uuid == bot_uuid, model.workspace_uuid == workspace_uuid)
+        row = await self._get_bot_row(context, bot_uuid)
+        if row is None:
+            raise WorkspaceNotFoundError('Bot not found')
+        stored = self.ap.persistence_mgr.serialize_model(model, row)
+        platform = self.ap.platform_mgr
+        if stored['adapter'] == 'line-omni':
+            if stored['enable']:
+                runtime = await platform.resolve_public_bot(bot_uuid)
+                if runtime is None or runtime.bot_entity.adapter != 'line-omni':
+                    raise ApplicationAPIException(
+                        ApplicationAPIError(
+                            'line_upgrade_runtime_unavailable',
+                            t(
+                                'The bot is already configured for the new LINE adapter, but its runtime is unavailable.'
+                            ),
+                            503,
+                        )
+                    )
+            return {'status': 'already_upgraded', 'uuid': bot_uuid, 'adapter': 'line-omni', 'enabled': stored['enable']}
+        if stored['adapter'] != 'LINE':
+            raise ApplicationAPIException(
+                ApplicationAPIError(
+                    'invalid_line_upgrade_source', t('Only a saved legacy LINE bot can use this upgrade.'), 409
+                )
+            )
+
+        changed = ApplicationAPIError('bot_changed', t('Bot settings changed. Reload the bot and try again.'), 409)
+        if stored['updated_at'] != expected_updated_at:
+            raise ApplicationAPIException(changed)
+        await require_workspace_platform(self.ap, workspace_uuid, 'line-omni')
+        if platform.get_available_adapter_manifest_by_name('line-omni') is None:
+            raise ApplicationAPIException(
+                ApplicationAPIError('line_upgrade_runtime_unavailable', t('The new LINE adapter is unavailable.'), 503)
+            )
+
+        # Both LINE manifests use two required strings and an optional generated webhook URL.
+        config = stored['adapter_config']
+        if (
+            not isinstance(config, dict)
+            or any(
+                not isinstance(config.get(key), str) or not config[key].strip()
+                for key in ('channel_access_token', 'channel_secret')
+            )
+            or any(
+                config.get(key) is not None and not isinstance(config[key], str)
+                for key in ('webhook_url', 'bot_account_id')
+            )
+        ):
+            raise ApplicationAPIException(
+                ApplicationAPIError(
+                    'invalid_line_upgrade_config',
+                    t('Check the saved LINE credentials and connection settings before upgrading.'),
+                )
+            )
+
+        tick = datetime.timedelta(microseconds=1)
+        revision = max(datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), row.updated_at + tick)
+        try:
+            # The interval also matches SQLite's older seconds-only
+            # timestamps, which sort below an equal value bound as DateTime.
+            updated = await self.ap.persistence_mgr.execute_async(
+                sqlalchemy.update(model)
+                .where(
+                    *scoped,
+                    model.adapter == 'LINE',
+                    model.updated_at > row.updated_at - tick,
+                    model.updated_at <= row.updated_at,
+                )
+                .values(adapter='line-omni', updated_at=revision)
+            )
+            if updated.rowcount == 1:
+                if stored['enable']:
+                    # load_bot initializes the replacement before stopping the previous runtime.
+                    await self._start_bot_runtime(context, {**stored, 'adapter': 'line-omni', 'updated_at': revision})
+                else:
+                    await platform.remove_bot(context, bot_uuid)
+        except (Exception, asyncio.CancelledError) as exc:
+            configuration_restored = False
+            runtime_restored = False
+            try:
+                restored = await self.ap.persistence_mgr.execute_async(
+                    sqlalchemy.update(model)
+                    .where(*scoped, model.adapter == 'line-omni', model.updated_at == revision)
+                    .values(adapter='LINE')
+                )
+                configuration_restored = restored.rowcount == 1
+                if configuration_restored:
+                    if stored['enable']:
+                        runtime = await platform.resolve_public_bot(bot_uuid)
+                        if runtime is None or runtime.bot_entity.adapter != 'LINE':
+                            await platform.remove_bot(context, bot_uuid)
+                            await self._start_bot_runtime(context, stored)
+                    else:
+                        await platform.remove_bot(context, bot_uuid)
+                    runtime_restored = True
+            except Exception as restore_error:
+                self.ap.logger.warning(
+                    f'LINE upgrade recovery failed for bot {bot_uuid}: {type(restore_error).__name__}'
+                )
+            self.ap.logger.warning(f'LINE upgrade failed for bot {bot_uuid}: {type(exc).__name__}')
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            if runtime_restored:
+                message = t('LINE upgrade failed. The previous settings and runtime state were restored.')
+            elif configuration_restored:
+                message = t('LINE upgrade failed. The previous settings were restored, but runtime recovery failed.')
+            else:
+                message = t('LINE upgrade failed. Refresh the bot and check its settings and runtime status.')
+            raise ApplicationAPIException(
+                ApplicationAPIError(
+                    'line_upgrade_failed',
+                    message,
+                    503,
+                    {'configuration_restored': configuration_restored, 'runtime_restored': runtime_restored},
+                )
+            ) from None
+
+        if updated.rowcount != 1:
+            raise ApplicationAPIException(changed)
+        self._reset_bot_conversations(workspace_uuid, bot_uuid)
+        return {'status': 'upgraded', 'uuid': bot_uuid, 'adapter': 'line-omni', 'enabled': stored['enable']}
+
     async def list_upgrade_checks(self, context: TenantContext) -> dict:
         from .message_upgrade import checks
 
@@ -1442,6 +1602,7 @@ class BotService:
 
         return await act(self, context, item_id, action)
 
+    @_serialize_bot_mutation
     async def promote_route_policy(self, context: TenantContext, bot_uuid: str) -> dict:
         from ....message_policy.promotion import policy_promotion
 
@@ -1479,6 +1640,7 @@ class BotService:
         self.ap.message_policy_mgr.invalidate_bot(workspace, bot_uuid)
         return promotion
 
+    @_serialize_bot_mutation
     async def bind_event_route(
         self,
         context: TenantContext,
@@ -1549,11 +1711,17 @@ class BotService:
         try:
             await self.ap.platform_mgr.remove_bot(context, bot_uuid)
             if bot.get('enable'):
-                runtime_bot = await self.ap.platform_mgr.load_bot(context, bot)
-                await runtime_bot.run()
+                await self._start_bot_runtime(context, bot)
         except Exception as exc:
             raise BotApplyError(bot_error_message(exc, bot), bot['uuid']) from exc
 
+        self._reset_bot_conversations(workspace_uuid, bot_uuid)
+
+    async def _start_bot_runtime(self, context: TenantContext, bot: dict) -> None:
+        runtime_bot = await self.ap.platform_mgr.load_bot(context, bot)
+        await runtime_bot.run()
+
+    def _reset_bot_conversations(self, workspace_uuid: str, bot_uuid: str) -> None:
         # Reset conversations using this bot after its configuration is applied.
         for session in self.ap.sess_mgr.session_list:
             if (
@@ -1563,6 +1731,7 @@ class BotService:
             ):
                 session.using_conversation = None
 
+    @_serialize_bot_mutation
     async def delete_bot(self, context: TenantContext, bot_uuid: str) -> None:
         """Delete bot"""
         result = await self.ap.persistence_mgr.execute_async(

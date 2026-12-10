@@ -201,5 +201,14 @@
   "Resumed {count} reminder(s)": "{count} 件のリマインダーを再開しました",
   "You can only manage reminders you set yourself": "自分で設定したリマインダーのみ管理できます",
   "No such reminder in this chat": "このチャットにそのリマインダーはありません",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "使い方：{command} [list | cancel <ID|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "使い方：{command} [list | cancel <ID|all> | off | on]",
+  "The bot is already configured for the new LINE adapter, but its runtime is unavailable.": "ボットは新版の LINE アダプターを使用するよう設定済みですが、実行インスタンスを利用できません。",
+  "Only a saved legacy LINE bot can use this upgrade.": "このアップグレードを使用できるのは、保存済みの旧版 LINE ボットのみです。",
+  "Bot settings changed. Reload the bot and try again.": "ボットの設定が変更されました。ボットを再読み込みしてから、もう一度お試しください。",
+  "The new LINE adapter is unavailable.": "新版の LINE アダプターを利用できません。",
+  "Check the saved LINE credentials and connection settings before upgrading.": "アップグレードする前に、保存済みの LINE 認証情報と接続設定を確認してください。",
+  "LINE upgrade failed. The previous settings and runtime state were restored.": "LINE のアップグレードに失敗しました。以前の設定と実行状態を復元しました。",
+  "LINE upgrade failed. The previous settings were restored, but runtime recovery failed.": "LINE のアップグレードに失敗しました。以前の設定は復元されましたが、実行インスタンスを復元できませんでした。",
+  "LINE upgrade failed. Refresh the bot and check its settings and runtime status.": "LINE のアップグレードに失敗しました。ボットの詳細を再読み込みし、設定と実行状態を確認してください。",
+  "The bot revision is required to upgrade LINE.": "LINE をアップグレードするには、ボット設定のリビジョンが必要です。"
 }

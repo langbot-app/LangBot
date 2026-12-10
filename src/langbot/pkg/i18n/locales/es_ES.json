@@ -201,5 +201,14 @@
   "Resumed {count} reminder(s)": "Recordatorios reanudados: {count}",
   "You can only manage reminders you set yourself": "Solo puedes gestionar los recordatorios que creaste",
   "No such reminder in this chat": "No existe ese recordatorio en este chat",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "Uso: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Uso: {command} [list | cancel <id|all> | off | on]",
+  "The bot is already configured for the new LINE adapter, but its runtime is unavailable.": "El bot ya está configurado para usar el nuevo adaptador de LINE, pero su instancia de ejecución no está disponible.",
+  "Only a saved legacy LINE bot can use this upgrade.": "Solo los bots de LINE antiguos que ya se hayan guardado pueden usar esta actualización.",
+  "Bot settings changed. Reload the bot and try again.": "La configuración del bot ha cambiado. Vuelve a cargar el bot e inténtalo de nuevo.",
+  "The new LINE adapter is unavailable.": "El nuevo adaptador de LINE no está disponible.",
+  "Check the saved LINE credentials and connection settings before upgrading.": "Comprueba las credenciales y los ajustes de conexión de LINE guardados antes de actualizar.",
+  "LINE upgrade failed. The previous settings and runtime state were restored.": "La actualización de LINE ha fallado. Se han restaurado la configuración anterior y el estado de ejecución.",
+  "LINE upgrade failed. The previous settings were restored, but runtime recovery failed.": "La actualización de LINE ha fallado. Se ha restaurado la configuración anterior, pero no se ha podido recuperar la instancia de ejecución.",
+  "LINE upgrade failed. Refresh the bot and check its settings and runtime status.": "La actualización de LINE ha fallado. Actualiza la página del bot y comprueba su configuración y estado de ejecución.",
+  "The bot revision is required to upgrade LINE.": "Para actualizar LINE es necesaria la revisión de la configuración del bot."
 }

@@ -2144,6 +2144,15 @@ const viVN = {
     saveAndEnable: 'Lưu và bật',
     searchAdapters: 'Tìm kiếm adapter',
     noMatchingAdapters: 'Không tìm thấy adapter phù hợp',
+    lineUpgrade: {
+      title: 'Nâng cấp adapter LINE',
+      confirm: 'Nâng cấp lên LINE theo sự kiện',
+      description:
+        'Bot giữ nguyên ID, URL webhook, thông tin xác thực đã lưu, trạng thái bật/tắt, tuyến và chính sách tin nhắn. Việc gửi và nhận tin nhắn có thể tạm gián đoạn. Lịch sử trò chuyện vẫn xem được. LangBot bắt đầu cuộc trò chuyện mới. Runner đã cấu hình có thể giữ ngữ cảnh mô hình.',
+      unsavedChanges: 'Hãy lưu hoặc hủy các thay đổi trước khi nâng cấp.',
+      success: 'Đã nâng cấp adapter LINE',
+      error: 'Không thể nâng cấp adapter LINE',
+    },
     legacyAdapters: 'Adapter cũ',
     legacyAdapterBadge: 'Cũ',
     communityMaintainedBadge: 'Cộng đồng',
