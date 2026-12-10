@@ -18,6 +18,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
 } from '@/components/ui/command';
 import {
   Popover,
@@ -282,20 +283,23 @@ export function SessionPicker({
                     key={item.value}
                     value={item.value}
                     onSelect={() => pick(item.value)}
-                    className="gap-2"
+                    className="items-start gap-2"
                   >
-                    <Asterisk className="size-4 text-muted-foreground" />
-                    <span className="truncate">{item.label}</span>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {item.value}
+                    <Asterisk className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate">{item.label}</span>
+                      <span className="truncate font-mono text-xs text-muted-foreground">
+                        {item.value}
+                      </span>
                     </span>
                     {selected.includes(item.value) && (
-                      <Check className="ml-auto size-4" />
+                      <Check className="mt-0.5 size-4 shrink-0" />
                     )}
                   </CommandItem>
                 ))}
               </CommandGroup>
             )}
+            {wildcards.length > 0 && groups.length > 0 && <CommandSeparator />}
             {groups.map((group) => (
               <CommandGroup
                 key={group.botUuid}
