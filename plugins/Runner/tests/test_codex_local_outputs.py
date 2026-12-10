@@ -34,7 +34,11 @@ def context(automatic=True):
 
 
 @pytest.mark.asyncio
-async def test_selection_is_private_bounded_and_idempotent(native, tmp_path):
+async def test_selection_is_private_bounded_and_idempotent(native, tmp_path, monkeypatch):
+    def no_xlsx_association(*args, **kwargs):
+        raise AssertionError("XLSX delivery must be independent of the system MIME database")
+
+    monkeypatch.setattr(native.mimetypes, "guess_type", no_xlsx_association)
     api = SimpleNamespace(register_run_output=AsyncMock(return_value=SimpleNamespace(id="A")))
     ctx = context()
     with native.LocalOutputs.open(tmp_path) as a, native.LocalOutputs.open(tmp_path) as b:

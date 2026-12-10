@@ -55,10 +55,17 @@ def _pin_windows_directory(path):
     close = kernel.CloseHandle
     close.argtypes = [wintypes.HANDLE]
     close.restype = wintypes.BOOL
-    handle = create(str(path), 0x80, 0x3, None, 3, 0x02000000 | 0x00200000, None)
+    # FILE_LIST_DIRECTORY opts into share-access checks. Reading attributes alone
+    # does not prevent a later rename, even when FILE_SHARE_DELETE is omitted.
+    file_list_directory = 0x0001
+    share_read_write = 0x0003
+    handle = create(str(path), file_list_directory, share_read_write, None, 3, 0x02000000 | 0x00200000, None)
     if handle == wintypes.HANDLE(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise OSError("Output directory contains a Windows reparse point or non-directory")
         yield
     finally:
         close(handle)
@@ -126,6 +133,8 @@ class LocalOutputs:
                 # Pin the entire resolved ancestry against rename/reparse substitution.
                 for parent in (*reversed(path.parents), path):
                     stack.enter_context(_pin_windows_directory(parent))
+                if not os.path.samestat(identity, path.lstat()):
+                    raise OSError("Output directory changed during creation")
             else:
                 directory_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                 stack.callback(os.close, directory_fd)
@@ -217,11 +226,17 @@ class LocalOutputs:
                 raise ValueError("Run output limit reached (100 files or 50 MiB)")
             # The same explicit selection retains its idempotency key if the RPC reply is lost.
             upload_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"langbot:codex:{run_id}:{digest}:{filename}"))
+            # Python 3.12 and Windows can lack an XLSX entry or inherit a different Office association.
+            mime_type = (
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                if filename.lower().endswith(".xlsx")
+                else mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            )
             try:
                 handle = await api.register_run_output(
                     filename,
                     content,
-                    mime_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
+                    mime_type=mime_type,
                     upload_id=upload_id,
                 )
             except Exception:
