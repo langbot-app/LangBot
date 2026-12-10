@@ -190,3 +190,9 @@ LangBot 可以接入 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通�
 </a>
 
 [文档源码](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+<!--
+## For Code Agents
+
+If you're a code agent based on LLM, you should read [AGENTS.md](AGENTS.md) to understand the project structure and development process before you start any development.
+-->

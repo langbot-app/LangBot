@@ -186,3 +186,9 @@ Thanks to all [contributors](https://github.com/langbot-app/LangBot/graphs/contr
 </a>
 
 [Documentation source](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+<!--
+## For Code Agents
+
+If you're a code agent based on LLM, you should read [AGENTS.md](AGENTS.md) to understand the project structure and development process before you start any development.
+-->
