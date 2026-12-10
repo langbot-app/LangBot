@@ -910,3 +910,30 @@ async def test_dingtalk_reply_sends_voice_as_attachment_not_text():
     assert content == 'hello'
     adapter.bot.send_attachment.assert_awaited_once()
     assert adapter.bot.send_attachment.await_args.args[0] is voice
+
+
+@pytest.mark.asyncio
+async def test_dingtalk_final_chunk_without_text_finishes_the_card():
+    adapter = make_adapter()
+    event = await DingTalkEventConverter.target2yiri(dingtalk_event(), 'robot-code')
+
+    # A run with no output: the empty final chunk must still end the loading card.
+    assert await adapter.create_message_card('empty-id', event) is True
+    empty = SimpleNamespace(resp_message_id='empty-id', content='', tool_calls=None)
+    await adapter.reply_message_chunk(event, empty, platform_message.MessageChain([]), is_final=True)
+    assert adapter.bot.send_card_message.await_args.args[2:] == ('', True)
+    assert 'empty-id' not in adapter.card_instance_id_dict
+
+    # A text-less final after streamed text keeps the streamed text.
+    adapter.bot.send_card_message.reset_mock()
+    assert await adapter.create_message_card('text-id', event) is True
+    partial = SimpleNamespace(resp_message_id='text-id', content='partial', tool_calls=None)
+    await adapter.reply_message_chunk(
+        event, partial, platform_message.MessageChain([platform_message.Plain(text='partial')]), is_final=False
+    )
+    final = SimpleNamespace(resp_message_id='text-id', content='', tool_calls=None)
+    await adapter.reply_message_chunk(event, final, platform_message.MessageChain([]), is_final=True)
+    assert [call.args[2:] for call in adapter.bot.send_card_message.await_args_list] == [
+        ('partial', False),
+        ('partial', True),
+    ]
