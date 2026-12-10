@@ -1783,6 +1783,7 @@ const enUS = {
           blacklistSummary: '{{count}} chat(s) blocked',
           whitelistSummary: 'Only {{count}} chat(s)',
           whitelistEmpty: 'The list is empty: no chat gets replies',
+          note: 'Note (optional)',
           format:
             'Chat format: person_<user id> for private chats, group_<group id> for groups; person_* / group_* match all private chats / all groups.',
         },

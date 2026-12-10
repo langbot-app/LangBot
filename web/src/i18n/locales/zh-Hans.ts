@@ -1693,6 +1693,7 @@ const zhHans = {
           blacklistSummary: '屏蔽 {{count}} 个会话',
           whitelistSummary: '只允许 {{count}} 个会话',
           whitelistEmpty: '名单为空，不会回复任何会话',
+          note: '备注（可选）',
           format:
             '会话格式：私聊 person_QQ号，群聊 group_群号；person_* / group_* 表示所有私聊 / 所有群聊。',
         },

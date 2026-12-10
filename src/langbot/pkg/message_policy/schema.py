@@ -30,6 +30,7 @@ _INT = 'integer'
 _NUMBER = 'number'
 _STR = 'string'
 _STR_LIST = 'array[string]'
+_ACCESS_NOTES = 'array[access-note]'
 
 
 def _choice(*options: str) -> tuple[str, ...]:
@@ -50,6 +51,8 @@ POLICY_SCHEMA: dict[str, dict[str, dict[str, typing.Any]]] = {
             'mode': _choice('blacklist', 'whitelist'),
             'blacklist': _STR_LIST,
             'whitelist': _STR_LIST,
+            'blacklist-notes': _ACCESS_NOTES,
+            'whitelist-notes': _ACCESS_NOTES,
         },
         'ignore-rules': {
             'prefix': _STR_LIST,
@@ -107,7 +110,13 @@ _SWITCHABLE_BLOCKS = (('trigger', 'group-respond-rules'), ('safety', 'rate-limit
 _NEUTRAL_POLICY: dict[str, typing.Any] = {
     'trigger': {
         'group-respond-rules': {'enabled': False, 'at': False, 'prefix': [], 'regexp': [], 'random': 0.0},
-        'access-control': {'mode': 'blacklist', 'blacklist': [], 'whitelist': []},
+        'access-control': {
+            'mode': 'blacklist',
+            'blacklist': [],
+            'whitelist': [],
+            'blacklist-notes': [],
+            'whitelist-notes': [],
+        },
         'ignore-rules': {'prefix': [], 'regexp': []},
         'message-aggregation': {'enabled': False, 'delay': 1.5},
         'misc': {'combine-quote-message': False},
@@ -363,6 +372,18 @@ def _coerce(kind: typing.Any, value: typing.Any) -> typing.Any:
         if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
             raise ValueError('must be a list of strings')
         return list(value)
+    if kind == _ACCESS_NOTES:
+        if not isinstance(value, list) or any(
+            not isinstance(item, dict)
+            or set(item) != {'entry', 'note'}
+            or not isinstance(item['entry'], str)
+            or not isinstance(item['note'], str)
+            for item in value
+        ):
+            raise ValueError('must be a list of objects with string entry and note')
+        if len({item['entry'] for item in value}) != len(value):
+            raise ValueError('must not contain duplicate entries')
+        return copy.deepcopy(value)
     return value
 
 

@@ -1781,6 +1781,7 @@ const viVN = {
           blacklistSummary: 'Đã chặn {{count}} cuộc trò chuyện',
           whitelistSummary: 'Chỉ {{count}} cuộc trò chuyện',
           whitelistEmpty: 'Danh sách trống: không trả lời ai',
+          note: 'Ghi chú (không bắt buộc)',
           format:
             'Định dạng: person_<id người dùng> cho chat riêng, group_<id nhóm> cho nhóm; person_* / group_* = mọi chat riêng / mọi nhóm.',
         },

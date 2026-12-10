@@ -1688,6 +1688,7 @@ const zhHant = {
           blacklistSummary: '封鎖 {{count}} 個會話',
           whitelistSummary: '只允許 {{count}} 個會話',
           whitelistEmpty: '名單為空，不會回覆任何會話',
+          note: '備註（可選）',
           format:
             '會話格式：私聊 person_帳號，群聊 group_群號；person_* / group_* 表示所有私聊 / 所有群聊。',
         },

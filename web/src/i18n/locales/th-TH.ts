@@ -1750,6 +1750,7 @@ const thTH = {
           blacklistSummary: 'บล็อก {{count}} แชท',
           whitelistSummary: 'เฉพาะ {{count}} แชท',
           whitelistEmpty: 'รายการว่าง จะไม่ตอบแชทใดเลย',
+          note: 'หมายเหตุ (ไม่บังคับ)',
           format:
             'รูปแบบ: แชทส่วนตัว person_<id ผู้ใช้> กลุ่ม group_<id กลุ่ม>; person_* / group_* = แชทส่วนตัวทั้งหมด / กลุ่มทั้งหมด',
         },

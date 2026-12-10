@@ -635,6 +635,60 @@ test('message policy settings read as summaries and edit in place', async ({
   });
 });
 
+test('access list notes are saved separately and removed with their entry', async ({
+  page,
+}) => {
+  const saved = await setup(page);
+  await page.goto('/home/bots?id=policy-bot');
+  await page.getByRole('tab', { name: 'Message policy' }).click();
+  const row = page.locator('[data-policy-setting="access-control"]');
+  await row.getByRole('button').first().click();
+  await row.getByRole('radio', { name: 'Only some chats' }).click();
+  const entry = row.getByPlaceholder('group_123456');
+  await entry.fill('person_7');
+  await entry.press('Enter');
+  await row.getByLabel('Note (optional): person_7').fill('Work account');
+  await entry.fill('group_8');
+  await entry.press('Enter');
+  await row.getByLabel('Note (optional): group_8').fill('Team');
+  await row.getByRole('button', { name: 'remove group_8' }).click();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  const body = saved[0] as {
+    message_policy: { trigger: Record<string, unknown> };
+  };
+  expect(body.message_policy.trigger['access-control']).toMatchObject({
+    mode: 'whitelist',
+    whitelist: ['person_7'],
+    'whitelist-notes': [{ entry: 'person_7', note: 'Work account' }],
+  });
+});
+
+test('an empty block list can be selected and given a note', async ({
+  page,
+}) => {
+  const saved = await setup(page);
+  await page.goto('/home/bots?id=policy-bot');
+  await page.getByRole('tab', { name: 'Message policy' }).click();
+  const row = page.locator('[data-policy-setting="access-control"]');
+  await row.getByRole('button').first().click();
+  await row.getByRole('radio', { name: 'Block some chats' }).click();
+  const entry = row.getByPlaceholder('group_123456');
+  await entry.fill('group_123');
+  await entry.press('Enter');
+  await row.getByLabel('Note (optional): group_123').fill('Test group');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  const body = saved[0] as {
+    message_policy: { trigger: Record<string, unknown> };
+  };
+  expect(body.message_policy.trigger['access-control']).toMatchObject({
+    mode: 'blacklist',
+    blacklist: ['group_123'],
+    'blacklist-notes': [{ entry: 'group_123', note: 'Test group' }],
+  });
+});
+
 test('system commands are configured from a small entry in the command bar', async ({
   page,
 }) => {

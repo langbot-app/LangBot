@@ -56,6 +56,19 @@ function num(value: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+type AccessNote = { entry: string; note: string };
+
+function accessNotes(value: unknown): AccessNote[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is AccessNote =>
+      item != null &&
+      typeof item === 'object' &&
+      typeof item.entry === 'string' &&
+      typeof item.note === 'string',
+  );
+}
+
 /** Chips plus an input; Enter or the add button appends a value. */
 function ListInput({
   value,
@@ -63,12 +76,15 @@ function ListInput({
   placeholder,
   mono,
   disabled,
+  hideItems,
 }: {
   value: string[];
   onChange: (next: string[]) => void;
   placeholder: string;
   mono?: boolean;
   disabled?: boolean;
+  /** The caller renders the items itself (e.g. as rows with notes). */
+  hideItems?: boolean;
 }) {
   const [draft, setDraft] = useState('');
   function add() {
@@ -79,7 +95,7 @@ function ListInput({
   }
   return (
     <div className="space-y-2">
-      {value.length > 0 && (
+      {!hideItems && value.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {value.map((item) => (
             <Badge
@@ -208,6 +224,7 @@ export default function PolicySettings({
   streamingNote: string;
 }) {
   const { t } = useTranslation();
+  const [editingEmptyBlacklist, setEditingEmptyBlacklist] = useState(false);
   const stage = (section: MessagePolicySectionName, name: string): Values => ({
     ...((neutral[section]?.[name] as Values) ?? {}),
     ...((policy[section]?.[name] as Values) ?? {}),
@@ -259,10 +276,14 @@ export default function PolicySettings({
   const accessMode = String(access.mode ?? 'blacklist');
   const blacklist = list(access.blacklist);
   const whitelist = list(access.whitelist);
+  const activeList = accessMode === 'whitelist' ? whitelist : blacklist;
+  const notesKey =
+    accessMode === 'whitelist' ? 'whitelist-notes' : 'blacklist-notes';
+  const notes = accessNotes(access[notesKey]);
   const accessChoice =
     accessMode === 'whitelist'
       ? 'whitelist'
-      : blacklist.length
+      : blacklist.length || editingEmptyBlacklist
         ? 'blacklist'
         : 'everyone';
   const accessSummary =
@@ -406,8 +427,13 @@ export default function PolicySettings({
             disabled={disabled}
             onValueChange={(value) => {
               if (!value) return;
+              setEditingEmptyBlacklist(value === 'blacklist');
               if (value === 'everyone')
-                setAccess({ mode: 'blacklist', blacklist: [] });
+                setAccess({
+                  mode: 'blacklist',
+                  blacklist: [],
+                  'blacklist-notes': [],
+                });
               else setAccess({ mode: value });
             }}
           >
@@ -426,17 +452,81 @@ export default function PolicySettings({
               <p className="text-xs text-muted-foreground">
                 {t(k('access.format'))}
               </p>
+              {activeList.length > 0 && (
+                <div className="max-w-lg divide-y rounded-md border">
+                  {activeList.map((entry) => (
+                    <div
+                      key={entry}
+                      className="flex items-center gap-2 py-1 pl-3 pr-1"
+                    >
+                      <Label
+                        className="w-40 shrink-0 truncate font-mono text-xs"
+                        htmlFor={`access-note-${entry}`}
+                        title={entry}
+                      >
+                        {entry}
+                      </Label>
+                      <Input
+                        id={`access-note-${entry}`}
+                        aria-label={`${t(k('access.note'))}: ${entry}`}
+                        placeholder={t(k('access.note'))}
+                        className="h-7 min-w-0 flex-1 text-sm"
+                        disabled={disabled}
+                        value={
+                          notes.find((item) => item.entry === entry)?.note ?? ''
+                        }
+                        onChange={(event) => {
+                          const note = event.target.value;
+                          const rest = notes.filter(
+                            (item) => item.entry !== entry,
+                          );
+                          // Keep notes in list order so typing does not reorder them.
+                          const next = note ? [...rest, { entry, note }] : rest;
+                          next.sort(
+                            (a, b) =>
+                              activeList.indexOf(a.entry) -
+                              activeList.indexOf(b.entry),
+                          );
+                          setAccess({ [notesKey]: next });
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        disabled={disabled}
+                        aria-label={`remove ${entry}`}
+                        className="size-7 shrink-0"
+                        onClick={() =>
+                          setAccess({
+                            [accessChoice]: activeList.filter(
+                              (item) => item !== entry,
+                            ),
+                            [notesKey]: notes.filter(
+                              (item) => item.entry !== entry,
+                            ),
+                          })
+                        }
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <ListInput
                 mono
-                value={accessChoice === 'whitelist' ? whitelist : blacklist}
+                hideItems
+                value={activeList}
                 disabled={disabled}
                 placeholder="group_123456"
                 onChange={(next) =>
-                  setAccess(
-                    accessChoice === 'whitelist'
-                      ? { whitelist: next }
-                      : { blacklist: next },
-                  )
+                  setAccess({
+                    [accessChoice]: next,
+                    [notesKey]: notes.filter((item) =>
+                      next.includes(item.entry),
+                    ),
+                  })
                 }
               />
             </div>
