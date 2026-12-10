@@ -56,3 +56,10 @@ test("OpenAPI closure preserves recursive refs, path parameters and security alt
   delete bad.components.schemas.Node;
   assert.throws(() => operationBundle(bad, "/items/{id}", "get"), /Missing OpenAPI reference/);
 });
+
+test("agent index lists the guide first and the API reference last", async () => {
+  const { readingRank } = await import("../scripts/generate-agent-docs.mjs");
+  const routes = ["zh/api-reference/bots/list", "zh/usage/models/readme", "zh/recipes/dify/telegram", "zh/insight/features", "zh/insight/guide"];
+  routes.sort((a, b) => readingRank(a) - readingRank(b) || a.localeCompare(b, "en"));
+  assert.deepEqual(routes, ["zh/insight/guide", "zh/insight/features", "zh/usage/models/readme", "zh/recipes/dify/telegram", "zh/api-reference/bots/list"]);
+});

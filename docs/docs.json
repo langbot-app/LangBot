@@ -612,6 +612,7 @@
                   "en/usage/models/readme",
                   "en/usage/pipelines/readme",
                   "en/usage/workflows",
+                  "en/usage/workspace-assistant",
                   {
                     "group": "Agent Platforms",
                     "pages": [
@@ -1113,6 +1114,7 @@
                   "zh/usage/models/readme",
                   "zh/usage/pipelines/readme",
                   "zh/usage/workflows",
+                  "zh/usage/workspace-assistant",
                   {
                     "group": "Agent 平台",
                     "pages": [
@@ -1638,6 +1640,7 @@
                   "ja/usage/models/readme",
                   "ja/usage/pipelines/readme",
                   "ja/usage/workflows",
+                  "ja/usage/workspace-assistant",
                   {
                     "group": "Agent プラットフォーム",
                     "pages": [
