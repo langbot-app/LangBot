@@ -320,15 +320,20 @@ class MessageAggregator:
         self,
         aggregation_key: AggregationKey,
         execution_context: ExecutionContext,
+        *,
+        expected_buffer: SessionBuffer | None = None,
     ) -> None:
         """Flush one buffer only when the captured scope still matches."""
 
         async with self.lock:
             buffer = self.buffers.get(aggregation_key)
-            if buffer is None:
+            if buffer is None or (expected_buffer is not None and buffer is not expected_buffer):
                 return
             if buffer.execution_context != execution_context:
                 raise ExecutionContextMismatchError('Timer ExecutionContext does not match the aggregation buffer')
+            # A drain owns this timer only once it has claimed the buffer.
+            if buffer.timer_task is not None and buffer.timer_task is not asyncio.current_task():
+                buffer.timer_task.cancel()
             self.buffers.pop(aggregation_key)
             scope_key = aggregation_key[:3]
             scope_count = self._buffer_counts_by_scope.get(scope_key, 0)
@@ -457,14 +462,16 @@ class MessageAggregator:
         """Flush all pending buffers without dropping their captured scopes."""
 
         async with self.lock:
-            pending_buffers = [(key, buffer.execution_context) for key, buffer in self.buffers.items()]
-            for buffer in self.buffers.values():
-                if buffer.timer_task and not buffer.timer_task.done():
-                    buffer.timer_task.cancel()
+            pending_buffers = list(self.buffers.values())
 
-        for aggregation_key, execution_context in pending_buffers:
+        for buffer in pending_buffers:
             try:
-                await self._flush_buffer(aggregation_key, execution_context)
+                await self._flush_buffer(buffer.aggregation_key, buffer.execution_context, expected_buffer=buffer)
+                # The debounce timer may already be delivering this batch.
+                if buffer.timer_task is not None:
+                    await asyncio.wait([buffer.timer_task])
+                    if not buffer.timer_task.cancelled():
+                        buffer.timer_task.result()
             except WorkspaceError as exc:
                 self.ap.logger.info(
                     'Dropped an aggregated message during shutdown because its '

@@ -1159,7 +1159,7 @@ class RuntimeConnectionHandler(handler.Handler):
         disconnect_callback: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, bool]],
         ap: app.Application,
     ):
-        super().__init__(connection, disconnect_callback)
+        super().__init__(connection, disconnect_callback, cancel_active_tasks_on_close=True)
         self.ap = ap
         self.supports_event_batch = False
         self._outbound_installation_context: contextvars.ContextVar[InstallationBinding | None | object] = (
