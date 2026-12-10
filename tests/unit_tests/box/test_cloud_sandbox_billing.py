@@ -59,6 +59,10 @@ def _platform_snapshot(
         credits_per_gib_second=5,
         min_charge_seconds=10,
         min_balance_credits=min_balance_credits,
+        display_name='LangBot Official Sandbox',
+        display_description='Ready-to-run cloud microVM billed per second.',
+        display_notice='First 10s billed minimum.',
+        billing_rules_url='https://docs.langbot.app/sandbox-billing',
     )
 
 
@@ -308,6 +312,8 @@ async def test_box_service_cloud_platform_config_balance_gate_and_usage_flush(mo
         }
         assert settings['platform_sandbox']['ready'] is True
         assert settings['platform_sandbox']['memory_mb_per_vcpu'] == 2048
+        assert settings['platform_sandbox']['display_name'] == 'LangBot Official Sandbox'
+        assert settings['platform_sandbox']['billing_rules_url'] == 'https://docs.langbot.app/sandbox-billing'
         assert 'api_key' not in settings['platform_sandbox']
         assert 'api_url' not in settings['platform_sandbox']
         assert 'sandbox_url' not in settings['platform_sandbox']
@@ -425,7 +431,7 @@ async def test_free_plan_workspace_can_use_platform_sandbox_when_payg_ready_and_
         entitlement_resolver=EntitlementResolver(_CONTEXT.instance_uuid, entitlement_provider),
         cloud_sandbox_config_service=SimpleNamespace(get_config=lambda: platform_cfg),
         cloud_model_catalog_service=SimpleNamespace(
-            get_workspace_credits=AsyncMock(side_effect=lambda _w: credits_state['balance'])
+            get_workspace_credits=lambda _w: credits_state['balance']
         ),
     )
     await artifact_store(app, _CONTEXT)

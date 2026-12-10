@@ -193,6 +193,7 @@ const zhHant = {
         '預設規格：{{cpus}} 核 / {{gib}} GiB · 費率：{{perSec}} 積分/秒（{{perHour}} 積分/小時）',
       platformPolicy:
         '首次啟動最低計費 {{minSeconds}} 秒（續計按實際秒數） · 最低啟動餘額 {{minBalance}} 積分',
+      billingRulesLink: '檢視沙箱計費規則',
     },
     apiUrl: 'API 位址',
     sandboxUrl: '沙盒服務位址',

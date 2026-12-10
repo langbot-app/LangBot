@@ -203,6 +203,7 @@ const esES = {
         'Especificación base: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
       platformPolicy:
         'Mínimo inicial: {{minSeconds}}s · Saldo mínimo: {{minBalance}} créditos',
+      billingRulesLink: 'Ver reglas de facturación del sandbox',
     },
     apiUrl: 'URL de API',
     sandboxUrl: 'URL del sandbox',

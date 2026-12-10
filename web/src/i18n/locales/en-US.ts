@@ -204,6 +204,7 @@ const enUS = {
         'Default spec: {{cpus}} vCPU / {{gib}} GiB · Rate: {{perSec}} credits/s ({{perHour}} credits/hr)',
       platformPolicy:
         'Minimum charge: {{minSeconds}}s on initial window · Minimum balance: {{minBalance}} credits',
+      billingRulesLink: 'View sandbox billing rules',
     },
     apiUrl: 'API URL',
     sandboxUrl: 'Sandbox URL',

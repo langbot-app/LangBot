@@ -195,6 +195,7 @@ const zhHans = {
         '默认规格：{{cpus}} 核 / {{gib}} GiB · 费率：{{perSec}} 积分/秒（{{perHour}} 积分/小时）',
       platformPolicy:
         '首次启动最低计费 {{minSeconds}} 秒（续计按实际秒数） · 最低启动余额 {{minBalance}} 积分',
+      billingRulesLink: '查看沙箱计费规则',
     },
     apiUrl: 'API 地址',
     sandboxUrl: '沙盒服务地址',

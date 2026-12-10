@@ -131,6 +131,10 @@ export interface PlatformSandboxSummary {
   credits_per_gib_second: number;
   min_charge_seconds: number;
   min_balance_credits: number;
+  display_name?: string;
+  display_description?: string;
+  display_notice?: string;
+  billing_rules_url?: string;
 }
 
 export interface WorkspaceSandboxSettings {

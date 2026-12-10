@@ -203,6 +203,7 @@ const jaJP = {
         '標準仕様: {{cpus}} vCPU / {{gib}} GiB · 料金: {{perSec}} クレジット/秒 ({{perHour}} クレジット/時)',
       platformPolicy:
         '初回最小課金: {{minSeconds}}秒 · 最小残高: {{minBalance}} クレジット',
+      billingRulesLink: 'サンドボックス課金ルールを見る',
     },
     apiUrl: 'API URL',
     sandboxUrl: 'サンドボックス URL',

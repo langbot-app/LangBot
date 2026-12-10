@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Cloud,
   Container,
+  ExternalLink,
   HelpCircle,
   Loader2,
   Play,
@@ -733,8 +734,12 @@ export default function ExecutionEnvironmentPanel({
                     [
                       {
                         mode: 'platform' as const,
-                        title: t('workspaceSandbox.e2bModes.platformTitle'),
-                        desc: t('workspaceSandbox.e2bModes.platformDesc'),
+                        title:
+                          sandbox.platform_sandbox.display_name?.trim() ||
+                          t('workspaceSandbox.e2bModes.platformTitle'),
+                        desc:
+                          sandbox.platform_sandbox.display_description?.trim() ||
+                          t('workspaceSandbox.e2bModes.platformDesc'),
                       },
                       {
                         mode: 'workspace' as const,
@@ -795,6 +800,13 @@ export default function ExecutionEnvironmentPanel({
                       ).toFixed(4);
                       const perHour = (Number(perSec) * 3600).toFixed(2);
                       const minBalance = (ps.min_balance_credits / 5000).toFixed(2);
+                      const notice = ps.display_notice?.trim() || '';
+                      const rulesUrl = ps.billing_rules_url?.trim() || '';
+                      const safeRulesUrl =
+                        rulesUrl.startsWith('https://') ||
+                        rulesUrl.startsWith('http://')
+                          ? rulesUrl
+                          : '';
                       return (
                         <>
                           <div className="font-medium text-foreground">
@@ -811,6 +823,24 @@ export default function ExecutionEnvironmentPanel({
                               minBalance,
                             })}
                           </p>
+                          {notice && (
+                            <p className="text-[11px] text-muted-foreground">
+                              {notice}
+                            </p>
+                          )}
+                          {safeRulesUrl && (
+                            <div>
+                              <a
+                                href={safeRulesUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                              >
+                                {t('workspaceSandbox.e2bModes.billingRulesLink')}
+                                <ExternalLink className="size-3" />
+                              </a>
+                            </div>
+                          )}
                         </>
                       );
                     })()}

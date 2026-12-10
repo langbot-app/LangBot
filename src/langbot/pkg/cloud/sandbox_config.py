@@ -27,6 +27,10 @@ class CloudSandboxConfigSnapshot(pydantic.BaseModel):
     credits_per_gib_second: int = 5
     min_charge_seconds: int = 10
     min_balance_credits: int = 5000
+    display_name: str = ''
+    display_description: str = ''
+    display_notice: str = ''
+    billing_rules_url: str = ''
     generated_at: dt.datetime | None = None
 
     def is_ready(self) -> bool:
@@ -51,6 +55,9 @@ class CloudSandboxConfigSnapshot(pydantic.BaseModel):
 
     def public_summary(self) -> dict[str, Any]:
         """Non-sensitive metadata safe to return in Workspace sandbox settings."""
+        rules_url = self.billing_rules_url.strip()
+        if not (rules_url.startswith('https://') or rules_url.startswith('http://')):
+            rules_url = ''
         return {
             'enabled': self.enabled,
             'ready': self.is_ready(),
@@ -64,6 +71,10 @@ class CloudSandboxConfigSnapshot(pydantic.BaseModel):
             'credits_per_gib_second': self.credits_per_gib_second,
             'min_charge_seconds': self.min_charge_seconds,
             'min_balance_credits': self.min_balance_credits,
+            'display_name': self.display_name.strip(),
+            'display_description': self.display_description.strip(),
+            'display_notice': self.display_notice.strip(),
+            'billing_rules_url': rules_url,
         }
 
 

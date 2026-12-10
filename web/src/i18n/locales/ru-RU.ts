@@ -202,6 +202,7 @@ const ruRU = {
         'Базовая конфигурация: {{cpus}} vCPU / {{gib}} GiB · Тариф: {{perSec}} кред./с ({{perHour}} кред./ч)',
       platformPolicy:
         'Минимум при запуске: {{minSeconds}} с · Мин. баланс: {{minBalance}} кредитов',
+      billingRulesLink: 'Правила тарификации песочницы',
     },
     apiUrl: 'URL API',
     sandboxUrl: 'URL песочницы',

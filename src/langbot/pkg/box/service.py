@@ -8,6 +8,7 @@ import datetime as _dt
 import enum
 import functools
 import hashlib
+import inspect
 import ipaddress
 import json
 import mimetypes
@@ -519,7 +520,9 @@ class BoxService:
             if selection.credential_source == 'deployment' and platform_payg_ready:
                 catalog_service = getattr(self.ap, 'cloud_model_catalog_service', None)
                 if catalog_service is not None and hasattr(catalog_service, 'get_workspace_credits'):
-                    credits = await catalog_service.get_workspace_credits(require_workspace_uuid(execution_context))
+                    credits = catalog_service.get_workspace_credits(require_workspace_uuid(execution_context))
+                    if inspect.isawaitable(credits):
+                        credits = await credits
                     if credits is not None and credits < platform_cfg.min_balance_credits:
                         raise BoxValidationError('Insufficient credits to start cloud sandbox')
 

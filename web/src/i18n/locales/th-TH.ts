@@ -196,6 +196,7 @@ const thTH = {
         'สเปกเริ่มต้น: {{cpus}} vCPU / {{gib}} GiB · อัตรา: {{perSec}} เครดิต/วินาที ({{perHour}} เครดิต/ชม.)',
       platformPolicy:
         'ขั้นต่ำรอบแรก: {{minSeconds}} วินาที · ยอดขั้นต่ำ: {{minBalance}} เครดิต',
+      billingRulesLink: 'ดูเงื่อนไขการคิดค่าบริการแซนด์บ็อกซ์',
     },
     apiUrl: 'URL ของ API',
     sandboxUrl: 'URL ของแซนด์บ็อกซ์',
