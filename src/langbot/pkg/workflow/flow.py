@@ -142,7 +142,8 @@ async def execute_flow(
                             await on_wait()
                         remaining = budget.when() - asyncio.get_running_loop().time()
                         budget.reschedule(None)
-                    attempts = 1 + (min(3, int(config.get('retry') or 0)) if kind in RETRYABLE else 0)
+                    retries = int(config.get('retry') or 0) if kind in RETRYABLE else 0
+                    attempts = 1 + max(0, min(3, retries))
                     for attempt in range(attempts):
                         try:
                             answer = sample(node, inputs) if sample else None

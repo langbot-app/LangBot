@@ -21,7 +21,6 @@ _MONTHS.update({name: value for value, name in enumerate(calendar.month_name) if
 _MONTHS.update({name.upper(): value for name, value in list(_MONTHS.items())})
 _DAYS = {'SUN': 0, 'MON': 1, 'TUE': 2, 'WED': 3, 'THU': 4, 'FRI': 5, 'SAT': 6}
 _DAYS.update({name[:3].lower().upper(): value for name, value in zip(calendar.day_name, range(1, 8))})
-_DAYS.update({'0': 0, '7': 0})
 _FIELD_RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
 _NAME_FIELDS = ({}, {}, {}, _MONTHS, _DAYS)
 _MULTISPACE = re.compile(r'\s+')

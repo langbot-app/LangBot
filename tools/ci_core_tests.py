@@ -40,7 +40,7 @@ UNIT_AREAS = {
     'provider': ('provider', 'agent', 'pipeline'),
     'rag': ('rag', 'plugin', 'vector'),
     'schedule': ('schedule', 'persistence', 'api', 'plugin', 'box'),
-    'skill': ('agent', 'api', 'box', 'core', 'plugin', 'provider', 'storage'),
+    'skill': ('agent', 'api', 'box', 'core', 'plugin', 'provider', 'skill', 'storage'),
     'storage': ('storage', 'agent', 'api', 'box', 'core', 'persistence', 'plugin', 'provider', 'rag'),
     'survey': ('survey', 'api'),
     'telemetry': ('telemetry', 'api'),

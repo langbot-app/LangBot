@@ -17,6 +17,7 @@ import copy
 import functools
 import json
 import logging
+import math
 import typing
 from pathlib import Path
 
@@ -435,7 +436,10 @@ def validate_policy(value: typing.Any, *, field: str = 'message_policy') -> dict
                 if key not in keys:
                     raise ValueError(f'{field}.{section}.{block}.{key} is not a message policy setting')
                 try:
-                    cleaned_block[key] = _coerce(keys[key], item)
+                    converted = _coerce(keys[key], item)
+                    if isinstance(converted, float) and not math.isfinite(converted):
+                        raise ValueError('must be a finite number')
+                    cleaned_block[key] = converted
                 except (TypeError, ValueError) as exc:
                     raise ValueError(f'{field}.{section}.{block}.{key} {exc}') from None
             cleaned_section[block] = cleaned_block

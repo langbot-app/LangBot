@@ -313,16 +313,8 @@ class SchedulerEngine:
         return await self.execute_run(run, task_record)
 
     async def execute_run(self, run: Any, task: Any = None) -> ScheduledExecutionResult:
-        try:
-            await self._exec_sem.acquire()
-        except asyncio.CancelledError:
-            # A successful claim owns a workspace counter even while waiting for an execution slot.
-            await self._interrupt(run, task)
-            raise
-        try:
-            return await self._execute_run(run, task)
-        finally:
-            self._exec_sem.release()
+        async with contextlib.AsyncExitStack() as slots:
+            return await self._execute_run(run, task, slots)
 
     async def _interrupt(self, run: Any, task: Any) -> None:
         result = ScheduledExecutionResult(
@@ -372,7 +364,7 @@ class SchedulerEngine:
         async with scope(context.workspace_uuid) if callable(scope) else contextlib.nullcontext():
             return await self.registry.execute(action_type, context)
 
-    async def _execute_run(self, run: Any, task: Any) -> ScheduledExecutionResult:
+    async def _execute_run(self, run: Any, task: Any, slots: contextlib.AsyncExitStack) -> ScheduledExecutionResult:
         workspace_uuid = self._value(run, 'workspace_uuid', self._value(task, 'workspace_uuid', ''))
         task_uuid = self._value(run, 'task_uuid', self._value(task, 'uuid', ''))
         action_type = self._value(task, 'action_type', '')
@@ -394,9 +386,13 @@ class SchedulerEngine:
             timezone=str(self._value(task, 'timezone', 'UTC') or 'UTC'),
         )
         run_uuid = context.run_uuid
-        action = asyncio.ensure_future(
-            asyncio.wait_for(self._run_action(action_type, context), timeout=context.timeout_seconds)
-        )
+
+        async def execute_action():
+            # Queued claims are cancellable. The timeout starts when the action gets its slot.
+            await slots.enter_async_context(self._exec_sem)
+            return await asyncio.wait_for(self._run_action(action_type, context), timeout=context.timeout_seconds)
+
+        action = asyncio.create_task(execute_action())
         if run_uuid:
             self._running_actions[run_uuid] = action
         try:

@@ -922,6 +922,7 @@ class WorkflowService:
         )
         started = time.monotonic()
         _notify_inflight(workspace)
+        cancellation = None
         error = None
         steps = []
         try:
@@ -1026,6 +1027,9 @@ class WorkflowService:
                     handoff['name'] = name
                     if runtime.dispatch is not None:
                         await runtime.dispatch(handoff)
+        except asyncio.CancelledError as exc:
+            cancellation = exc
+            error = 'Workflow cancelled'
         except Exception as exc:
             error = str(exc) or type(exc).__name__
         await db(
@@ -1050,6 +1054,8 @@ class WorkflowService:
             graph=graph,
             runtime=runtime,
         )
+        if cancellation is not None:
+            raise cancellation
         if error:
             raise WorkflowExecutionFailedError(execution_uuid, hide(error, secrets))
         return execution_uuid, runtime
