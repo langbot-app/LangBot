@@ -144,7 +144,8 @@ Configure after setting `backend: 'e2b'`:
 | Setting | Default | Notes |
 |---------|---------|-------|
 | `e2b.api_key` | empty | E2B API key; can also be set via `E2B_API_KEY` |
-| `e2b.api_url` | empty | Self-hosted E2B endpoint; can also be set via `E2B_API_URL` |
+| `e2b.api_url` | empty | Self-hosted E2B control-plane URL (e.g. `http://host:3000`) or bare domain; can also be set via `E2B_API_URL` |
+| `e2b.sandbox_url` | empty | Self-hosted E2B sandbox data-plane proxy URL (e.g. CubeSandbox `http://host`); can also be set via `E2B_SANDBOX_URL` |
 | `e2b.template` | empty | Default E2B template ID |
 
 E2B doesn't need Docker or Nsjail on the host — every execution goes through the remote sandbox.
@@ -210,6 +211,7 @@ box:
 | `BOX__DOCKER__CPU_LIMIT_ENABLED` | `box.docker.cpu_limit_enabled` |
 | `BOX__E2B__API_KEY` | `box.e2b.api_key` |
 | `BOX__E2B__API_URL` | `box.e2b.api_url` |
+| `BOX__E2B__SANDBOX_URL` | `box.e2b.sandbox_url` |
 | `BOX__E2B__TEMPLATE` | `box.e2b.template` |
 
 <Note>

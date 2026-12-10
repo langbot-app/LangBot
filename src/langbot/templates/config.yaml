@@ -555,7 +555,8 @@ box:
         cgroup_v1_parent: ''
     e2b:
         api_key: ''  # Can also be set via E2B_API_KEY env var.
-        api_url: ''  # Custom API URL for self-hosted deployments.
+        api_url: ''  # Custom API URL (or bare domain) for self-hosted deployments; can also be set via E2B_API_URL env var.
+        sandbox_url: ''  # Custom sandbox proxy URL for self-hosted deployments (e.g. CubeSandbox); can also be set via E2B_SANDBOX_URL env var.
         template: ''  # Default template ID (e.g. 'base', 'python-3.11').
 space:
     # Space service URL for OAuth and API

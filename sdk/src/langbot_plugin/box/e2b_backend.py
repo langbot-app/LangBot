@@ -172,7 +172,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
 
     Supports both E2B cloud service and self-hosted CubeSandbox.
     Configuration sources (priority from high to low):
-    1. Environment variables: E2B_API_KEY, E2B_API_URL
+    1. Environment variables: E2B_API_KEY, E2B_API_URL, E2B_SANDBOX_URL
     2. Configuration passed via configure() method (from LangBot config.yaml)
     """
 
@@ -189,6 +189,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         self.connection_config = connection_config
         self._api_key: str | None = None
         self._api_url: str | None = None
+        self._sandbox_url: str | None = None
         self._template: str | None = None
         self._config_from_langbot: dict = {}
 
@@ -219,7 +220,15 @@ class E2BSandboxBackend(BaseSandboxBackend):
             if self._api_key:
                 options["api_key"] = self._api_key
             if self._api_url:
-                options["domain"] = self._api_url
+                endpoint = self._api_url.strip().rstrip("/")
+                if endpoint.lower().startswith(("http://", "https://")):
+                    options["api_url"] = endpoint
+                elif endpoint:
+                    options["domain"] = endpoint
+            if self._sandbox_url:
+                sandbox_endpoint = self._sandbox_url.strip().rstrip("/")
+                if sandbox_endpoint:
+                    options["sandbox_url"] = sandbox_endpoint
         if sandbox_id is not None:
             from e2b.connection_config import ConnectionConfig
 
@@ -242,6 +251,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         if self.connection_config is not None:
             self._api_key = self.connection_config.api_key
             self._api_url = self.connection_config.api_url
+            self._sandbox_url = self.connection_config.sandbox_url
             self._template = self.connection_config.template
             return
         # Environment variables take precedence
@@ -251,6 +261,9 @@ class E2BSandboxBackend(BaseSandboxBackend):
         self._api_url = os.getenv("E2B_API_URL") or self._config_from_langbot.get(
             "api_url"
         )
+        self._sandbox_url = os.getenv(
+            "E2B_SANDBOX_URL"
+        ) or self._config_from_langbot.get("sandbox_url")
         self._template = self._config_from_langbot.get("template")
 
     async def is_available(self) -> bool:
@@ -592,7 +605,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         if spec.env:
             create_kwargs["envs"] = spec.env
 
-        # API key and domain (for CubeSandbox self-deployment)
+        # API key and endpoints (for E2B / CubeSandbox self-deployment)
         create_kwargs.update(self._connection_kwargs())
 
         # Build metadata for CubeSandbox host-mount

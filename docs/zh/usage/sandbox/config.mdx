@@ -144,7 +144,8 @@ Host 后端不提供 cgroup 内存隔离，因此该值不能限制 Host 上的 
 | 配置项 | 默认值 | 说明 |
 |--------|--------|------|
 | `e2b.api_key` | 空 | E2B API Key，也可用 `E2B_API_KEY` 环境变量 |
-| `e2b.api_url` | 空 | 自建 E2B 服务地址，也可用 `E2B_API_URL` |
+| `e2b.api_url` | 空 | 自建 E2B 控制面地址（完整 URL 如 `http://host:3000`，或裸域名），也可用 `E2B_API_URL` |
+| `e2b.sandbox_url` | 空 | 自建 E2B 沙箱数据面代理地址（如 CubeSandbox 的 `http://host`），也可用 `E2B_SANDBOX_URL` |
 | `e2b.template` | 空 | 默认 E2B 模板 ID |
 
 E2B 不需要本机 Docker 或 Nsjail，每次执行都走远程沙箱。
@@ -210,6 +211,7 @@ box:
 | `BOX__DOCKER__CPU_LIMIT_ENABLED` | `box.docker.cpu_limit_enabled` |
 | `BOX__E2B__API_KEY` | `box.e2b.api_key` |
 | `BOX__E2B__API_URL` | `box.e2b.api_url` |
+| `BOX__E2B__SANDBOX_URL` | `box.e2b.sandbox_url` |
 | `BOX__E2B__TEMPLATE` | `box.e2b.template` |
 
 <Note>
