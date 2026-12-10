@@ -330,6 +330,7 @@ async def test_control_ping_retains_context_and_active_handler_authorization(pee
         await saturate_business(handler, connection)
         rejected = await session.request(
             CommonAction.PING.value,
+            seq_id=1001,
             action_context=ActionContext(
                 instance_uuid="instance-1",
                 workspace_uuid="workspace-a",
@@ -338,25 +339,25 @@ async def test_control_ping_retains_context_and_active_handler_authorization(pee
         )
         assert rejected["code"] == 1
         assert "PING does not accept tenant context" in rejected["message"]
-        accepted = await session.request(CommonAction.PING.value, seq_id=2)
+        accepted = await session.request(CommonAction.PING.value, seq_id=1002)
         assert accepted["code"] == 0
         assert accepted["data"] == {"message": "pong"}
 
         gate = ActionGate(handler, CommonAction.PING)
-        await connection.send_peer_request(CommonAction.PING.value, seq_id=3)
+        await connection.send_peer_request(CommonAction.PING.value, seq_id=1003)
         [task] = await gate.wait_started()
         context.activate_control_handler(
             ControlConnectionHandler(ProtocolConnection(), context)
         )
         # Identity fencing applies before explicit invalidation/cancellation.
-        rejected = await session.request(CommonAction.PING.value, seq_id=5)
+        rejected = await session.request(CommonAction.PING.value, seq_id=1005)
         assert rejected["code"] == 1
         assert "superseded" in rejected["message"]
         assert not task.done()
         handler.invalidate()
         await asyncio.gather(task, return_exceptions=True)
         assert task.cancelled()
-        rejected = await session.request(CommonAction.PING.value, seq_id=4)
+        rejected = await session.request(CommonAction.PING.value, seq_id=1004)
         assert rejected["code"] == 1
         assert "superseded" in rejected["message"]
 

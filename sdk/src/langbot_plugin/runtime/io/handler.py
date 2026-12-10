@@ -1254,15 +1254,26 @@ class Handler(abc.ABC):
                     logger.warning("Ignored non-object runtime message")
                     continue
 
-                seq_id = req_data.get("seq_id", -1)
+                seq_id = req_data.get("seq_id")
+                if type(seq_id) is not int:
+                    logger.warning("Ignored runtime message without an integer seq_id")
+                    continue
                 if "code" in req_data:
                     await self._route_response(
                         seq_id, req_data, wire_size=len(message.encode("utf-8"))
                     )
                     continue
 
-                if "action" not in req_data:
-                    logger.warning("Ignored runtime message without action or code")
+                if not isinstance(req_data.get("action"), str):
+                    logger.warning(
+                        "Ignored runtime message without a valid action or code"
+                    )
+                    continue
+                previous = self._action_tasks_by_seq.get(seq_id)
+                if previous is not None and not previous.done():
+                    logger.warning(
+                        "Ignored duplicate in-flight runtime request %s", seq_id
+                    )
                     continue
 
                 reserved = self._uses_reserved_admission(req_data)
@@ -1535,7 +1546,9 @@ class Handler(abc.ABC):
         if current_task is None or current_task not in self._action_task_contexts:
             raise RuntimeError("No tracked action task is active")
         self._action_cancel_callbacks[current_task] = callback
-        pending_context = self._pending_action_cancellations.pop(current_task, None)
+        if current_task not in self._pending_action_cancellations:
+            return
+        pending_context = self._pending_action_cancellations.pop(current_task)
         if pending_context == self._action_task_contexts[current_task]:
             callback()
             raise asyncio.CancelledError
@@ -1594,6 +1607,11 @@ class Handler(abc.ABC):
                 with contextlib.suppress(asyncio.QueueEmpty):
                     queue.get_nowait()
             queue.put_nowait(error)
+        # Consumers retain their local waiter/queue, even while paused at yield.
+        # Detach the old transport before a reconnect can route any more frames.
+        self.resp_waiters.clear()
+        self.resp_queues.clear()
+        self._stream_contexts.clear()
 
     async def _cancel_action_tasks(self) -> None:
         tasks = list(self._action_tasks)
@@ -1801,7 +1819,8 @@ class Handler(abc.ABC):
                         # Acknowledge only after the caller has processed the
                         # value; never block the shared transport router.
                         if (
-                            response.stream_index is not None
+                            this_seq_id in self._stream_contexts
+                            and response.stream_index is not None
                             and consumed % (STREAM_WINDOW // 2) == 0
                         ):
                             await self.call_action(
@@ -1828,11 +1847,12 @@ class Handler(abc.ABC):
         finally:
             if this_seq_id in self.resp_queues:
                 del self.resp_queues[this_seq_id]
+            stream_connected = this_seq_id in self._stream_contexts
             self._stream_contexts.pop(this_seq_id, None)
             cancellation = self._stream_cancellations.pop(this_seq_id, None)
             if cancellation is not None:
                 await cancellation
-            elif not completed and not self._closed:
+            elif stream_connected and not completed and not self._closed:
                 await self._cancel_peer_action(this_seq_id, resolved_context)
 
     @property
