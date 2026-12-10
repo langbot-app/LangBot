@@ -553,6 +553,7 @@
                 "pages": [
                   "en/usage/platforms/readme",
                   "en/usage/platforms/proactive-messages",
+                  "en/usage/platforms/push-links",
                   "en/usage/platforms/discord",
                   "en/usage/platforms/telegram",
                   "en/usage/platforms/slack",
@@ -1051,6 +1052,7 @@
                 "pages": [
                   "zh/usage/platforms/readme",
                   "zh/usage/platforms/proactive-messages",
+                  "zh/usage/platforms/push-links",
                   {
                     "group": "企业微信",
                     "icon": "/images/platforms/wecom.svg",
@@ -1577,6 +1579,7 @@
                 "pages": [
                   "ja/usage/platforms/readme",
                   "ja/usage/platforms/proactive-messages",
+                  "ja/usage/platforms/push-links",
                   "ja/usage/platforms/discord",
                   "ja/usage/platforms/telegram",
                   "ja/usage/platforms/slack",

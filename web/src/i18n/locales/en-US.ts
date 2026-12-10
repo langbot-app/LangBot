@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/en-US';
 import pluginPermissions from './plugin-permissions/en-US';
 import pluginCompat from './plugin-compat/en-US';
 import pluginWebhooks from './plugin-webhooks/en-US';
+import sessionPush from './session-push/en-US';
 const enUS = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: 'Subscribed on {{date}}',
     latestQuota: 'Latest quotas for this plan',

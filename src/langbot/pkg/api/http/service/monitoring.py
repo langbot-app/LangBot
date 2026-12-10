@@ -1260,7 +1260,10 @@ class MonitoringService(ExecutionDetailsMixin):
                 MonitoringMessage.role != 'assistant',
                 sqlalchemy.and_(
                     MonitoringMessage.parent_message_id.is_(None),
-                    sqlalchemy.func.coalesce(MonitoringMessage.handled_by, '').like('plugin:%'),
+                    sqlalchemy.or_(
+                        sqlalchemy.func.coalesce(MonitoringMessage.handled_by, '').like('plugin:%'),
+                        MonitoringMessage.handled_by == 'push_webhook',
+                    ),
                 ),
             ),
             # A message a workflow handled is listed as that workflow's run.

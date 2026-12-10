@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/zh-Hant';
 import pluginPermissions from './plugin-permissions/zh-Hant';
 import pluginCompat from './plugin-compat/zh-Hant';
 import pluginWebhooks from './plugin-webhooks/zh-Hant';
+import sessionPush from './session-push/zh-Hant';
 const zhHant = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: '訂閱日期：{{date}}',
     latestQuota: '該方案最新配額',

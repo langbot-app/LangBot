@@ -23,7 +23,10 @@ import type {
   WorkspaceSandboxSettings,
   E2BConfigInput,
 } from '@/app/infra/entities/workspace';
-import type { SessionCandidate } from '@/app/infra/entities/session';
+import type {
+  SessionCandidate,
+  SessionPushWebhook,
+} from '@/app/infra/entities/session';
 import { BaseHttpClient, type RequestConfig } from './BaseHttpClient';
 import { notifyAfterModelConfigurationChange } from './modelConfigEvents';
 import type { ComponentManifest } from '@/app/infra/entities/common';
@@ -1385,6 +1388,75 @@ export class BackendClient extends BaseHttpClient {
 
   public getPlugin(author: string, name: string): Promise<ApiRespPlugin> {
     return this.get(`/api/v1/plugins/${author}/${name}`);
+  }
+
+  public getSessionPushWebhooks(
+    botId: string,
+    sessionId?: string,
+  ): Promise<{ items: SessionPushWebhook[] }> {
+    return this.get(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks`,
+      sessionId ? { session_id: sessionId } : undefined,
+    );
+  }
+
+  public createSessionPushWebhook(
+    botId: string,
+    body: {
+      name: string;
+      session_id?: string;
+      target_type: 'person' | 'group';
+      target_id: string;
+      secret_enabled?: boolean;
+      keywords?: string[];
+    },
+  ): Promise<SessionPushWebhook> {
+    return this.post(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks`,
+      body,
+    );
+  }
+
+  public updateSessionPushWebhook(
+    botId: string,
+    hookId: string,
+    body: {
+      name?: string;
+      enabled?: boolean;
+      secret_enabled?: boolean;
+      keywords?: string[];
+    },
+  ): Promise<SessionPushWebhook> {
+    return this.put(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}`,
+      body,
+    );
+  }
+
+  public rotateSessionPushWebhook(
+    botId: string,
+    hookId: string,
+    resetSecret = false,
+  ): Promise<SessionPushWebhook> {
+    return this.post(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}/rotate`,
+      { reset_secret: resetSecret },
+    );
+  }
+
+  public deleteSessionPushWebhook(botId: string, hookId: string) {
+    return this.delete(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}`,
+    );
+  }
+
+  public testSessionPushWebhook(
+    botId: string,
+    hookId: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    return this.post(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}/test`,
+    );
   }
 
   public getPluginWebhooks(

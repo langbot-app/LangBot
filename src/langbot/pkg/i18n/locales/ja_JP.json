@@ -1,4 +1,5 @@
 {
+  "LangBot push test": "LangBot プッシュテスト",
   "Regenerating reply": "応答を再生成しています",
   "Last turn removed": "最後のやり取りを削除しました",
   "Switched to {model} for this session": "このセッションのモデルを {model} に切り替えました",
