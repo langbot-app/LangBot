@@ -1,4 +1,5 @@
 import asyncio
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -6,6 +7,9 @@ import pytest
 from linebot.v3.messaging import MessagingApi
 
 from langbot.pkg.message_policy.manager import ROUTE_VARIABLE
+from langbot.pkg.message_policy.schema import neutral_policy
+from langbot.pkg.pipeline.entities import ResultType
+from langbot_plugin.api.entities.builtin.platform.message import At
 from tests.integration.api.test_application_foundation import context
 from tests.integration.api.test_line_in_place_upgrade import (
     BOTS,
@@ -27,7 +31,7 @@ from tests.integration.api.test_line_in_place_upgrade import (
 )
 
 
-async def _receive_group_message(ap, client, bot_uuid, turn, *, mention_is_self=None):
+async def _post_group_message(ap, client, bot_uuid, turn, *, mention_is_self=None):
     runtime = await ap.platform_mgr.get_bot_by_uuid(context(), bot_uuid)
     webhook_event_id = f'01HWEBHOOK-{turn}'
     text = turn if mention_is_self is None else f'@Bot {turn}'
@@ -48,13 +52,17 @@ async def _receive_group_message(ap, client, bot_uuid, turn, *, mention_is_self=
     tasks = getattr(runtime.adapter, 'background_tasks', getattr(runtime.adapter, '_background_tasks', ()))
     await asyncio.wait_for(asyncio.gather(*tasks), timeout=5)
 
-    (query,) = ap.query_pool.queries
-    assert query.launcher_id == GROUP['groupId']
-    event_data = next(
+    return next(
         log.metadata['event_data']
         for log in reversed(runtime.logger.logs)
         if log.metadata and log.metadata.get('kind') == 'adapter_event_received'
     )
+
+
+async def _receive_group_message(ap, client, bot_uuid, turn, *, mention_is_self=None):
+    event_data = await _post_group_message(ap, client, bot_uuid, turn, mention_is_self=mention_is_self)
+    (query,) = ap.query_pool.queries
+    assert query.launcher_id == GROUP['groupId']
     route_id = query.variables[ROUTE_VARIABLE]
     delivered_group_name = query.message_event.group.name
     await ap.query_pool.remove_query(query)
@@ -202,3 +210,106 @@ async def test_upgrade_retains_signed_line_mention_route(
         assert await _wait_for_line_startup(ap, native_uuid) == ''
         native, _, _ = await _receive_group_message(ap, client, native_uuid, 'native-mention', mention_is_self=True)
         assert native == 'fallback-route'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'lookup',
+    ['fails', 'resolves_during_ingress', 'resolves_during_aggregated_ingress', 'already_resolved', 'saved_account'],
+)
+async def test_upgraded_line_self_mention_reaches_group_reply_policy(
+    line_stack,  # noqa: F811
+    monkeypatch,
+    lookup,
+):
+    from langbot.pkg.pipeline.resprule.resprule import GroupRespondRuleCheckStage
+
+    _, ap, engine, client, _ = line_stack
+    aggregate = lookup == 'resolves_during_aggregated_ingress'
+    resolve_during_ingress = lookup in {'resolves_during_ingress', 'resolves_during_aggregated_ingress'}
+    account_id = '' if lookup == 'fails' else 'U-line-bot'
+    mention_target = '' if resolve_during_ingress else account_id
+    config = {key: value for key, value in CONFIG.items() if key != 'bot_account_id'}
+    if lookup == 'saved_account':
+        config['bot_account_id'] = account_id
+    bot_uuid = await create_line(client, config=config)
+    routes = (await stored_bot(engine, bot_uuid))['event_bindings']
+    if not aggregate:
+        routes[0]['filters'].append({'field': 'is_at_bot', 'operator': 'eq', 'value': True})
+    policy = neutral_policy()
+    policy['trigger']['group-respond-rules'].update(enabled=True, at=True)
+    policy['trigger']['message-aggregation'].update(enabled=aggregate, delay=10)
+    response, body = await management(
+        client, 'PUT', f'{BOTS}/{bot_uuid}', json={'event_bindings': routes, 'message_policy': policy}
+    )
+    assert response == 200, body
+
+    async def process_group_reply():
+        (query,) = ap.query_pool.queries
+        assert query.variables[ROUTE_VARIABLE] == 'group-route'
+        result = await GroupRespondRuleCheckStage(ap).process(query, 'GroupRespondRuleCheckStage')
+        assert result.result_type == ResultType.CONTINUE
+        assert not any(isinstance(component, At) for component in query.message_chain)
+        text = str(query.message_chain)
+        await ap.query_pool.remove_query(query)
+        return text
+
+    await _post_group_message(ap, client, bot_uuid, 'before', mention_is_self=True)
+    if aggregate:
+        await ap.msg_aggregator.flush_all()
+    assert 'before' in await process_group_reply()
+
+    finish_lookup = Event()
+
+    def get_bot_info(_api):
+        if lookup == 'fails':
+            raise RuntimeError('synthetic LINE account lookup failure')
+        if resolve_during_ingress and not finish_lookup.wait(8):
+            raise RuntimeError('test did not release the LINE account lookup')
+        return SimpleNamespace(user_id='U-line-bot')
+
+    monkeypatch.setattr(MessagingApi, 'get_bot_info', get_bot_info)
+    try:
+        detail = await bot_detail(client, bot_uuid)
+        response, body = await upgrade(client, bot_uuid, detail['updated_at'])
+        assert response == 200, body
+        runtime = await ap.platform_mgr.get_bot_by_uuid(context(), bot_uuid)
+        if resolve_during_ingress:
+            record_event = runtime._record_adapter_event
+
+            async def finish_lookup_after_parsing(event, adapter):
+                if any(isinstance(part, At) and part.target == '' for part in event.message_chain):
+                    finish_lookup.set()
+                    assert await _wait_for_line_startup(ap, bot_uuid) == 'U-line-bot'
+                return await record_event(event, adapter)
+
+            monkeypatch.setattr(runtime, '_record_adapter_event', finish_lookup_after_parsing)
+        else:
+            assert await _wait_for_line_startup(ap, bot_uuid) == account_id
+
+        if aggregate:
+            await _post_group_message(ap, client, bot_uuid, 'first without mention')
+        sample = await _post_group_message(ap, client, bot_uuid, 'after', mention_is_self=True)
+        if aggregate:
+            assert len(ap.msg_aggregator.buffers) == 1
+            assert len(next(iter(ap.msg_aggregator.buffers.values())).messages) == 2
+            await ap.msg_aggregator.flush_all()
+
+        assert runtime.adapter.bot_account_id == account_id
+        mention = next(component for component in sample['message_chain'] if component['type'] == 'At')
+        assert mention['target'] == mention_target
+        delivered = await process_group_reply()
+        assert 'after' in delivered
+        if aggregate:
+            assert 'first without mention' in delivered
+        response, body = await management(
+            client,
+            'POST',
+            f'{BOTS}/{bot_uuid}/event-routes/dry-run',
+            json={'event_type': 'message.received', 'payload': sample},
+        )
+        assert response == 200, body
+        assert body['data']['matched'] is True, body
+        assert body['data']['matched_binding_id'] == 'group-route'
+    finally:
+        finish_lookup.set()

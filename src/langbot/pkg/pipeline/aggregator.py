@@ -423,6 +423,7 @@ class MessageAggregator:
             base_msg.pipeline_uuid,
             base_msg.route_id,
         )
+        mention_target = getattr(base_msg.entry_query, '_bot_mention_target', None)
         for message in messages[1:]:
             message_key = self._get_aggregation_key(
                 message.execution_context,
@@ -434,6 +435,11 @@ class MessageAggregator:
             )
             if message_key != base_key or message.execution_context != base_msg.execution_context:
                 raise ExecutionContextMismatchError('Cannot merge pending messages from different execution scopes')
+            if mention_target is None and message.adapter is base_msg.adapter:
+                mention_target = getattr(message.entry_query, '_bot_mention_target', None)
+
+        if base_msg.entry_query is not None and mention_target is not None:
+            object.__setattr__(base_msg.entry_query, '_bot_mention_target', mention_target)
 
         merged_chain = platform_message.MessageChain([])
         for index, message in enumerate(messages):

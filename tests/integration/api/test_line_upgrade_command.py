@@ -1,4 +1,4 @@
-"""Verify command replies across the real LINE upgrade and webhook endpoints."""
+"""Verify LINE replies and proactive sends across the real upgrade endpoint."""
 
 import asyncio
 from types import SimpleNamespace
@@ -45,6 +45,9 @@ async def test_upgraded_line_command_keeps_text_and_usable_image(line_stack, mon
         'draw hosted': {'image_url': hosted_image, **inline_image},
         'draw file': hosted_file,
         'draw hosted file': {'image_url': hosted_image, **hosted_file},
+        'draw image with file': {'text': None, 'image_url': hosted_image, **hosted_file},
+        'draw image with inline': {'text': None, 'image_url': hosted_image, **inline_image},
+        'draw image only': {'text': None, 'image_url': hosted_image},
         'draw text': {},
     }
     calls = []
@@ -54,7 +57,7 @@ async def test_upgraded_line_command_keeps_text_and_usable_image(line_stack, mon
     async def execute_command(command, *, bound_plugins):
         assert bound_plugins == [plugin_id]
         calls.append(command)
-        yield CommandReturn(text='Drawing ready', **outputs[command])
+        yield CommandReturn(**{'text': 'Drawing ready', **outputs[command]})
 
     ap.cmd_mgr = SimpleNamespace(
         is_admin=AsyncMock(return_value=False),
@@ -106,7 +109,14 @@ async def test_upgraded_line_command_keeps_text_and_usable_image(line_stack, mon
 
     await send_command('LINE', 'legacy', 'draw inline')
     await send_command('LINE', 'legacy-file', 'draw file')
-    assert replies == [('reply-legacy', ['Drawing ready']), ('reply-legacy-file', ['Drawing ready'])]
+    await send_command('LINE', 'legacy-image-file', 'draw image with file')
+    await send_command('LINE', 'legacy-image-inline', 'draw image with inline')
+    assert replies == [
+        ('reply-legacy', ['Drawing ready']),
+        ('reply-legacy-file', ['Drawing ready']),
+        ('reply-legacy-image-file', [hosted_image]),
+        ('reply-legacy-image-inline', [hosted_image]),
+    ]
     revision = (await bot_detail(client, uuid))['updated_at']
     status, body = await upgrade(client, uuid, revision)
     assert status == 200, body
@@ -114,23 +124,90 @@ async def test_upgraded_line_command_keeps_text_and_usable_image(line_stack, mon
     await send_command('line-omni', 'hosted', 'draw hosted')
     await send_command('line-omni', 'upgraded-file', 'draw file')
     await send_command('line-omni', 'upgraded-hosted-file', 'draw hosted file')
+    await send_command('line-omni', 'upgraded-image-file', 'draw image with file')
+    await send_command('line-omni', 'upgraded-image-inline', 'draw image with inline')
+    await send_command('line-omni', 'upgraded-image', 'draw image only')
     await send_command('line-omni', 'upgraded-text', 'draw text')
     assert calls == [
         'draw inline',
         'draw file',
+        'draw image with file',
+        'draw image with inline',
         'draw inline',
         'draw hosted',
         'draw file',
         'draw hosted file',
+        'draw image with file',
+        'draw image with inline',
+        'draw image only',
         'draw text',
     ]
     assert replies == [
         ('reply-legacy', ['Drawing ready']),
         ('reply-legacy-file', ['Drawing ready']),
+        ('reply-legacy-image-file', [hosted_image]),
+        ('reply-legacy-image-inline', [hosted_image]),
         ('reply-upgraded', ['Drawing ready']),
         ('reply-hosted', ['Drawing ready', hosted_image]),
         ('reply-upgraded-file', ['Drawing ready']),
         ('reply-upgraded-hosted-file', ['Drawing ready', hosted_image]),
+        ('reply-upgraded-image-file', [hosted_image]),
+        ('reply-upgraded-image-inline', [hosted_image]),
+        ('reply-upgraded-image', [hosted_image]),
         ('reply-upgraded-text', ['Drawing ready']),
     ]
     assert not pushes
+
+
+@pytest.mark.asyncio
+async def test_upgraded_line_api_key_send_keeps_supported_content(line_stack, monkeypatch):  # noqa: F811
+    _, ap, _, client, _ = line_stack
+    uuid = await create_line(client)
+    ap.apikey_service.authenticate_api_key.return_value = SimpleNamespace(
+        instance_uuid='foundation-instance',
+        placement_generation=1,
+        api_key_uuid='synthetic-api-key',
+        workspace_uuid='workspace-a',
+        permissions=frozenset({'runtime.operate'}),
+    )
+    pushes = []
+
+    def record_push(messaging_api, request):
+        assert messaging_api.api_client.configuration.access_token == TOKEN
+        contents = [part.text if part.type == 'text' else part.original_content_url for part in request.messages]
+        pushes.append((request.to, contents))
+
+    monkeypatch.setattr(MessagingApi, 'push_message', record_push)
+    monkeypatch.setattr(MessagingApi, 'push_message_with_http_info', record_push)
+    target = PERSON['userId']
+    text = {'type': 'Plain', 'text': 'Reminder'}
+    file = {'type': 'File', 'url': 'https://files.example.test/report.csv', 'name': 'report.csv'}
+    hosted_image = 'https://files.example.test/drawing.png'
+    image = {'type': 'Image', 'url': hosted_image}
+
+    async def send(parts):
+        async with client.post(
+            f'{BOTS}/{uuid}/send_message',
+            headers={'Authorization': 'Bearer synthetic-api-key'},
+            json={'target_type': 'person', 'target_id': target, 'message_chain': parts},
+        ) as response:
+            assert response.status == 200, await response.text()
+            assert (await response.json())['data'] == {'sent': True}
+
+    await send([text, file])
+    await send([image, file])
+    assert pushes == [(target, ['Reminder']), (target, [hosted_image])]
+    revision = (await bot_detail(client, uuid))['updated_at']
+    status, body = await upgrade(client, uuid, revision)
+    assert status == 200, body
+
+    await send([text, file])
+    await send([image, file])
+    await send([text])
+    assert pushes == [
+        (target, ['Reminder']),
+        (target, [hosted_image]),
+        (target, ['Reminder']),
+        (target, [hosted_image]),
+        (target, ['Reminder']),
+    ]

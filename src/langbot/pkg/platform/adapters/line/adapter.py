@@ -115,7 +115,9 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
         target_id: str,
         message: platform_message.MessageChain,
     ) -> platform_events.MessageResult:
-        messages = await self.message_converter.yiri2target(message)
+        messages = await self.message_converter.yiri2target(
+            message, preserve_legacy_delivery=self._line_legacy_upgraded
+        )
         for batch in _batches(messages):
             request = PushMessageRequest(to=str(target_id), messages=batch)
             await asyncio.to_thread(self.bot.push_message, request)
@@ -153,20 +155,9 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
     ) -> platform_events.MessageResult:
         source = await LineEventConverter.yiri2target(message_source)
         self._reserve_progress(source)
-        if self._line_legacy_upgraded and any(
-            isinstance(part, platform_message.Plain) and part.text for part in message
-        ):
-            # Legacy mixed replies delivered text and URL images while
-            # skipping files, voice, and inline images.
-            parts = [
-                part
-                for part in message
-                if not isinstance(part, (platform_message.Voice, platform_message.File))
-                and not (isinstance(part, platform_message.Image) and not part.url)
-            ]
-            if len(parts) != len(message):
-                message = platform_message.MessageChain(parts)
-        messages = await self.message_converter.yiri2target(message)
+        messages = await self.message_converter.yiri2target(
+            message, preserve_legacy_delivery=self._line_legacy_upgraded
+        )
         reply_token = str(getattr(source, 'reply_token', '') or '')
         chat_id = _source_chat_id(source) or str(getattr(message_source, 'chat_id', '') or '')
         for batch in _batches(messages):

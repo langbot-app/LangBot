@@ -349,8 +349,23 @@ class RuntimeBot:
         )
 
     @staticmethod
+    def _legacy_line_unresolved_self_mention(event: platform_events.EBAEvent) -> bool:
+        source = getattr(event, 'source_platform_object', None)
+        if not getattr(source, 'webhook_event_id', None):
+            return False
+
+        # An empty target only represents the bot when LINE marks the
+        # mention as self in the signed webhook and it was converted to At.
+        mention = getattr(getattr(source, 'message', None), 'mention', None)
+        mentions = getattr(mention, 'mentionees', None) or ()
+        return any(getattr(item, 'is_self', False) is True for item in mentions) and any(
+            isinstance(component, platform_message.At) and component.target == ''
+            for component in getattr(event, 'message_chain', ())
+        )
+
+    @classmethod
     def _legacy_line_message_route_data(
-        event: platform_events.EBAEvent, data: dict[str, typing.Any]
+        cls, event: platform_events.EBAEvent, data: dict[str, typing.Any]
     ) -> dict[str, typing.Any]:
         if data.get('type') != 'message.received':
             return data
@@ -365,17 +380,7 @@ class RuntimeBot:
         if webhook_event_id:
             data['message_id'] = webhook_event_id
             if data.get('is_at_bot') is not True:
-                # LINE marks a self-mention in the signed webhook. The converter
-                # keeps it as an empty-target At while account discovery is unavailable.
-                mention = getattr(getattr(source, 'message', None), 'mention', None)
-                has_unresolved_at = any(
-                    isinstance(component, platform_message.At) and component.target == ''
-                    for component in getattr(event, 'message_chain', ())
-                )
-                mentions = getattr(mention, 'mentionees', None) or ()
-                data['is_at_bot'] = has_unresolved_at and any(
-                    getattr(item, 'is_self', False) is True for item in mentions
-                )
+                data['is_at_bot'] = cls._legacy_line_unresolved_self_mention(event)
         timestamp = getattr(source, 'timestamp', None)
         if timestamp:
             data['timestamp'] = timestamp
@@ -725,6 +730,7 @@ class RuntimeBot:
         if line_legacy_routes and isinstance(event, platform_events.MessageReceivedEvent):
             raw_event_data = cls._augment_event_data(raw_event_data, bot_account_id=bot_account_id)
             raw_event_data = cls._legacy_line_message_route_data(event, raw_event_data)
+            raw_event_data['bot_account_id'] = '' if cls._legacy_line_unresolved_self_mention(event) else bot_account_id
         compact: dict[str, typing.Any] = {}
         for key, value in raw_event_data.items():
             if key == 'source_platform_object' or key.startswith('_'):
@@ -1761,6 +1767,9 @@ class RuntimeBot:
             object.__setattr__(query, '_message_log_trace', getattr(event, '_message_log_trace', None))
             object.__setattr__(query, '_policy_ingress_id', getattr(event, '_policy_ingress_id', None))
             object.__setattr__(query, '_policy_route', route)
+            if group and self._uses_legacy_line_routes() and self._legacy_line_unresolved_self_mention(event):
+                # The account lookup may finish before group policy sees this query.
+                object.__setattr__(query, '_bot_mention_target', '')
             await self.ap.message_policy_mgr.bind_query(query)
             await self._notify_platform_listeners(event, query=query)
             ctx = await self.ap.plugin_connector.emit_event(message_received_event(query), query._listener_plugins)
