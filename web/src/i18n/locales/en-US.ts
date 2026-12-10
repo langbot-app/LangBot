@@ -1783,6 +1783,7 @@ const enUS = {
           blacklistSummary: '{{count}} chat(s) blocked',
           whitelistSummary: 'Only {{count}} chat(s)',
           whitelistEmpty: 'The list is empty: no chat gets replies',
+          note: 'Note (optional)',
           format:
             'Chat format: person_<user id> for private chats, group_<group id> for groups; person_* / group_* match all private chats / all groups.',
         },
@@ -4463,6 +4464,8 @@ const enUS = {
     invitationRevoked: 'Invitation revoked',
     invitationRevokeFailed: 'Failed to revoke invitation',
     acceptInvitation: 'Accept invitation',
+    invitationSentTo:
+      'This invitation was sent to {{email}}. Enter that address.',
     invitedToWorkspace: 'You were invited to {{workspace}}',
     checkingInvitation: 'Checking this invitation...',
     invitationMissing: 'This invitation link is missing required information.',

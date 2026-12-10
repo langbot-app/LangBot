@@ -140,6 +140,7 @@ docker compose --profile all up -d
 | [智譜AI](https://open.bigmodel.cn/) | LLM | ✅ |
 | [Ollama](https://ollama.com/) | 本地 LLM | ✅ |
 | [LM Studio](https://lmstudio.ai/) | 本地 LLM | ✅ |
+| [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) | 本地 LLM（Apple Silicon） | ✅ |
 | [Dify](https://dify.ai) | LLMOps | ✅ |
 | [MCP](https://modelcontextprotocol.io/) | 協議 | ✅ |
 | [SiliconFlow](https://siliconflow.cn/) | 聚合平台 | ✅ |

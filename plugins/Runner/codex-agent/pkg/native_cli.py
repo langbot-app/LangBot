@@ -739,7 +739,7 @@ def _interaction_from_codex_approval(
             InteractionAction(id=APPROVE_ONCE_ACTION, label="Approve once / 批准一次", style="primary"),
             InteractionAction(id=REJECT_ACTION, label="Reject / 拒绝", style="danger"),
         ],
-        fallback_text=f"{title}\n\n{summary}\n\nReply approve or reject. / 回复批准或拒绝。",
+        fallback_text=f"{title}\n\n{summary}\n\nReply 1 to approve once or 2 to reject. / 回复 1 批准一次，或回复 2 拒绝。",
     )
     continuation = {
         "version": 1,

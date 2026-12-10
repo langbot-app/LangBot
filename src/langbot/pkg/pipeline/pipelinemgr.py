@@ -5,6 +5,7 @@ import typing
 import traceback
 import asyncio
 import contextlib
+import copy
 
 import sqlalchemy
 
@@ -97,6 +98,7 @@ class RuntimePipeline:
     """运行时流水线"""
 
     ap: app.Application
+    persisted_config: dict[str, typing.Any] | None = None
 
     pipeline_entity: persistence_pipeline.LegacyPipeline
     """流水线实体"""
@@ -128,6 +130,7 @@ class RuntimePipeline:
         pipeline_entity: persistence_pipeline.LegacyPipeline,
         stage_containers: list[StageInstContainer],
         execution_context: ExecutionContext,
+        persisted_config: dict[str, typing.Any] | None = None,
     ):
         if not isinstance(execution_context, ExecutionContext):
             raise WorkspaceRequiredError('RuntimePipeline requires an ExecutionContext')
@@ -142,6 +145,7 @@ class RuntimePipeline:
 
         self.ap = ap
         self.pipeline_entity = pipeline_entity
+        self.persisted_config = copy.deepcopy(persisted_config) if isinstance(persisted_config, dict) else None
         self.stage_containers = stage_containers
         self.execution_context = dataclasses.replace(
             execution_context,
@@ -236,6 +240,8 @@ class RuntimePipeline:
             # The message policy of the route this message matched is laid over the
             # Messaging config, so stages and plugins read it under the legacy keys.
             invalidate_execution_binding_lease()
+            if isinstance(self.persisted_config, dict):
+                object.__setattr__(query, '_raw_pipeline_config', copy.deepcopy(self.persisted_config))
             policy = await self.ap.message_policy_mgr.bind_query(query, self.pipeline_entity.config)
             # Store bound plugins and MCP servers in query for filtering
             query.variables['_pipeline_bound_plugins'] = self.bound_plugins
@@ -1215,6 +1221,7 @@ class PipelineManager:
                 execution_context.workspace_uuid,
                 expected_generation=execution_context.placement_generation,
             )
+        persisted_config = copy.deepcopy(pipeline_entity.config) if isinstance(pipeline_entity.config, dict) else None
         coerce_pipeline_config(
             pipeline_entity.config,
             getattr(self.ap, 'pipeline_config_meta_ai', {'name': 'ai', 'stages': []}),
@@ -1256,6 +1263,7 @@ class PipelineManager:
             pipeline_entity,
             stage_containers,
             execution_context,
+            persisted_config=persisted_config,
         )
 
     def publish_pipeline(self, runtime_pipeline: RuntimePipeline) -> None:

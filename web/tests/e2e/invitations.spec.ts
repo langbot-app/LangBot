@@ -68,15 +68,14 @@ test('login preserves an explicit invitation email mismatch error', async ({
         code: 0,
         data: {
           invitation: {
-            uuid: 'mismatch-invitation',
-            workspace_uuid: 'workspace-playwright',
-            normalized_email: 'invited@example.com',
+            masked_email: 'i***@example.com',
             role: 'viewer',
             status: 'pending',
+            expires_at: '2099-01-01T00:00:00',
           },
           workspace: {
-            uuid: 'workspace-playwright',
             name: 'Playwright Workspace',
+            slug: 'playwright-workspace',
           },
         },
         msg: 'ok',
@@ -142,15 +141,14 @@ test('an OAuth-only OSS instance registers the invited email with a local passwo
         code: 0,
         data: {
           invitation: {
-            uuid: 'oss-local-registration',
-            workspace_uuid: 'workspace-playwright',
-            normalized_email: 'invited@example.com',
+            masked_email: 'i***@example.com',
             role: 'viewer',
             status: 'pending',
+            expires_at: '2099-01-01T00:00:00',
           },
           workspace: {
-            uuid: 'workspace-playwright',
             name: 'Playwright Workspace',
+            slug: 'playwright-workspace',
           },
         },
         msg: 'ok',
@@ -162,6 +160,17 @@ test('an OAuth-only OSS instance registers the invited email with a local passwo
       registration?: { email?: string; password?: string };
     };
     registration = body.registration;
+    if (body.registration?.email !== 'invited@example.com') {
+      await route.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          code: 'invitation_email_mismatch',
+          msg: 'Invitation email does not match the Account',
+        }),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -182,10 +191,11 @@ test('an OAuth-only OSS instance registers the invited email with a local passwo
   await expect(
     page.getByRole('button', { name: 'Login with LangBot Account' }),
   ).toHaveCount(0);
-  await expect(page.locator('#invite-email')).toHaveValue(
-    'invited@example.com',
+  await expect(page.locator('#invite-email')).toHaveValue('');
+  await expect(page.getByTestId('invitation-email-hint')).toContainText(
+    'i***@example.com',
   );
-  await expect(page.locator('#invite-email')).toHaveAttribute('readonly', '');
+  await expect(page.getByText('invited@example.com')).toHaveCount(0);
   await expect(page.locator('#invite-password')).toBeVisible();
   await expect(page.locator('#invite-password-confirm')).toBeVisible();
   for (const inputId of ['invite-password', 'invite-password-confirm']) {
@@ -207,6 +217,17 @@ test('an OAuth-only OSS instance registers the invited email with a local passwo
 
   await page.locator('#invite-password').fill('invite-password-123');
   await page.locator('#invite-password-confirm').fill('invite-password-123');
+
+  // A mistyped address is reported but the form stays usable.
+  await page.locator('#invite-email').fill('typo@example.com');
+  await page.getByRole('button', { name: 'Create account and accept' }).click();
+  await expect(page.getByTestId('invitation-error')).toContainText(
+    'different email address',
+  );
+  await expect(page.locator('#invite-email')).toBeVisible();
+  await expect(page).toHaveURL(/\/invitations\/accept/);
+
+  await page.locator('#invite-email').fill(' invited@example.com ');
   await page.getByRole('button', { name: 'Create account and accept' }).click();
 
   await expect(page).toHaveURL(/\/login\?invitation=1$/);
@@ -234,15 +255,14 @@ test('an authenticated OSS invitation requires logout before registration', asyn
         code: 0,
         data: {
           invitation: {
-            uuid: 'logout-invitation',
-            workspace_uuid: 'workspace-playwright',
-            normalized_email: 'invited@example.com',
+            masked_email: 'i***@example.com',
             role: 'viewer',
             status: 'pending',
+            expires_at: '2099-01-01T00:00:00',
           },
           workspace: {
-            uuid: 'workspace-playwright',
             name: 'Playwright Workspace',
+            slug: 'playwright-workspace',
           },
         },
         msg: 'ok',
@@ -311,15 +331,14 @@ test('an authenticated Cloud Account can accept its invitation directly', async 
         code: 0,
         data: {
           invitation: {
-            uuid: 'cloud-invitation',
-            workspace_uuid: 'workspace-playwright',
-            normalized_email: 'invited@example.com',
+            masked_email: 'i***@example.com',
             role: 'viewer',
             status: 'pending',
+            expires_at: '2099-01-01T00:00:00',
           },
           workspace: {
-            uuid: 'workspace-playwright',
             name: 'Playwright Workspace',
+            slug: 'playwright-workspace',
           },
         },
         msg: 'ok',

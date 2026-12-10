@@ -1781,6 +1781,7 @@ const viVN = {
           blacklistSummary: 'Đã chặn {{count}} cuộc trò chuyện',
           whitelistSummary: 'Chỉ {{count}} cuộc trò chuyện',
           whitelistEmpty: 'Danh sách trống: không trả lời ai',
+          note: 'Ghi chú (không bắt buộc)',
           format:
             'Định dạng: person_<id người dùng> cho chat riêng, group_<id nhóm> cho nhóm; person_* / group_* = mọi chat riêng / mọi nhóm.',
         },
@@ -4439,6 +4440,8 @@ const viVN = {
     invitationRevoked: 'Đã thu hồi lời mời',
     invitationRevokeFailed: 'Không thể thu hồi lời mời',
     acceptInvitation: 'Chấp nhận lời mời',
+    invitationSentTo:
+      'Lời mời này được gửi đến {{email}}. Hãy nhập địa chỉ đó.',
     invitedToWorkspace: 'Bạn được mời vào {{workspace}}',
     checkingInvitation: 'Đang kiểm tra lời mời này...',
     invitationMissing: 'Liên kết mời này thiếu thông tin bắt buộc.',

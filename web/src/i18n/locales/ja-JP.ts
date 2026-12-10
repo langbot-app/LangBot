@@ -1790,6 +1790,7 @@ const jaJP = {
           blacklistSummary: '{{count}} 件の会話をブロック',
           whitelistSummary: '{{count}} 件の会話のみ',
           whitelistEmpty: 'リストが空のため、どの会話にも返信しません',
+          note: 'メモ（任意）',
           format:
             '会話の形式：個別チャットは person_ユーザーID、グループは group_グループID。person_* / group_* はすべての個別チャット / グループ。',
         },
@@ -4482,6 +4483,8 @@ const jaJP = {
     invitationRevoked: '招待を取り消しました',
     invitationRevokeFailed: '招待の取り消しに失敗しました',
     acceptInvitation: '招待を承認',
+    invitationSentTo:
+      'この招待は {{email}} 宛てに送信されました。そのメールアドレスを入力してください。',
     invitedToWorkspace: '{{workspace}} に招待されました',
     checkingInvitation: '招待を確認しています...',
     invitationMissing: 'この招待リンクには必要な情報がありません。',

@@ -1750,6 +1750,7 @@ const thTH = {
           blacklistSummary: 'บล็อก {{count}} แชท',
           whitelistSummary: 'เฉพาะ {{count}} แชท',
           whitelistEmpty: 'รายการว่าง จะไม่ตอบแชทใดเลย',
+          note: 'หมายเหตุ (ไม่บังคับ)',
           format:
             'รูปแบบ: แชทส่วนตัว person_<id ผู้ใช้> กลุ่ม group_<id กลุ่ม>; person_* / group_* = แชทส่วนตัวทั้งหมด / กลุ่มทั้งหมด',
         },
@@ -4365,6 +4366,7 @@ const thTH = {
     invitationRevoked: 'เพิกถอนคำเชิญแล้ว',
     invitationRevokeFailed: 'เพิกถอนคำเชิญไม่สำเร็จ',
     acceptInvitation: 'ยอมรับคำเชิญ',
+    invitationSentTo: 'คำเชิญนี้ส่งถึง {{email}} โปรดกรอกอีเมลนั้น',
     invitedToWorkspace: 'คุณได้รับเชิญเข้าร่วม {{workspace}}',
     checkingInvitation: 'กำลังตรวจสอบคำเชิญนี้...',
     invitationMissing: 'ลิงก์คำเชิญนี้ขาดข้อมูลที่จำเป็น',

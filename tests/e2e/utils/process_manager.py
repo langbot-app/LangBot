@@ -31,6 +31,7 @@ class LangBotProcess:
         cli_args: list[str] | None = None,
         env_overrides: dict[str, str] | None = None,
         telemetry_port: int | None = None,
+        coverage_config: Path | None = None,
     ):
         self.project_root = project_root
         self.work_dir = work_dir  # Directory containing data/config.yaml
@@ -40,6 +41,7 @@ class LangBotProcess:
         self.debug = debug
         self.cli_args = cli_args or []
         self.env_overrides = env_overrides or {}
+        self.coverage_config = coverage_config
         self.telemetry_port = telemetry_port
         self.process: Optional[subprocess.Popen] = None
         self._stdout_file = None
@@ -93,7 +95,9 @@ class LangBotProcess:
         if self.collect_coverage:
             # Use coverage.py to collect coverage data
             # Set COVERAGE_PROCESS_START to enable coverage in subprocess
-            self._coverage_file = self.work_dir / '.coverage.e2e'
+            self._coverage_file = (
+                self.coverage_config.parent / '.coverage' if self.coverage_config else self.work_dir / '.coverage.e2e'
+            )
             env['COVERAGE_FILE'] = str(self._coverage_file)
 
             # Create .coveragerc for subprocess
@@ -109,9 +113,9 @@ omit =
 [report]
 precision = 2
 """.format(str(self._coverage_file))
-            coveragerc_path = self.work_dir / '.coveragerc'
-            with open(coveragerc_path, 'w') as f:
-                f.write(coveragerc_content)
+            coveragerc_path = self.coverage_config or self.work_dir / '.coveragerc'
+            if self.coverage_config is None:
+                coveragerc_path.write_text(coveragerc_content)
             env['COVERAGE_PROCESS_START'] = str(coveragerc_path)
 
             cmd = [

@@ -1634,6 +1634,8 @@ class RuntimeConnectionHandler(handler.Handler):
 
         @self.action(PluginToRuntimeAction.REQUEST_INTERACTION)
         async def request_interaction(data: dict[str, Any]) -> handler.ActionResponse:
+            from ..agent.runner.interaction_store import InteractionStoreError
+
             action_context, _ = await self._require_plugin_action_context()
             session, error = await _validate_agent_run_session(
                 data.get('run_id'), data.get('caller_plugin_identity'), self.ap, 'request_interaction'
@@ -1664,7 +1666,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     target_id=data.get('target_id'),
                 )
                 return handler.ActionResponse.success(data=result)
-            except (ValueError, KeyError, TypeError, pydantic.ValidationError) as exc:
+            except (InteractionStoreError, ValueError, KeyError, TypeError, pydantic.ValidationError) as exc:
                 return handler.ActionResponse.error(str(exc))
 
         @self.action(PluginToRuntimeAction.GET_LLM_MODELS)

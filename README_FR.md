@@ -138,6 +138,7 @@ docker compose --profile all up -d
 | [Zhipu AI](https://open.bigmodel.cn/) | LLM | ✅ |
 | [Ollama](https://ollama.com/) | LLM Local | ✅ |
 | [LM Studio](https://lmstudio.ai/) | LLM Local | ✅ |
+| [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) | LLM Local (Apple Silicon) | ✅ |
 | [Dify](https://dify.ai) | LLMOps | ✅ |
 | [MCP](https://modelcontextprotocol.io/) | Protocole | ✅ |
 | [SiliconFlow](https://siliconflow.cn/) | Passerelle | ✅ |

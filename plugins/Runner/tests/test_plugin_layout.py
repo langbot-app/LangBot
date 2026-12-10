@@ -1407,6 +1407,7 @@ def test_codex_file_change_approval_uses_cached_item_details() -> None:
     assert request.kind == "confirmation"
     assert "config.yaml" in str(request.description)
     assert "README.md" in str(request.description)
+    assert "Reply 1 to approve once or 2 to reject." in str(request.fallback_text)
     assert continuation["approval_category"] == "file_change"
     assert len(continuation["approval_fingerprint"]) == 64
 

@@ -1693,6 +1693,7 @@ const zhHans = {
           blacklistSummary: '屏蔽 {{count}} 个会话',
           whitelistSummary: '只允许 {{count}} 个会话',
           whitelistEmpty: '名单为空，不会回复任何会话',
+          note: '备注（可选）',
           format:
             '会话格式：私聊 person_QQ号，群聊 group_群号；person_* / group_* 表示所有私聊 / 所有群聊。',
         },
@@ -4196,6 +4197,7 @@ const zhHans = {
     invitationRevoked: '邀请已撤销',
     invitationRevokeFailed: '撤销邀请失败',
     acceptInvitation: '接受邀请',
+    invitationSentTo: '此邀请发送至 {{email}}，请填写该邮箱。',
     invitedToWorkspace: '你已受邀加入 {{workspace}}',
     checkingInvitation: '正在验证邀请…',
     invitationMissing: '此邀请链接缺少必要信息。',

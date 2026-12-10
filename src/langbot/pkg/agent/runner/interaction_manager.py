@@ -454,7 +454,10 @@ class InteractionManager:
             return {}
 
         query = session.get('execution_query')
-        expected = copy.deepcopy(getattr(query, 'pipeline_config', None))
+        raw_config = getattr(query, '_raw_pipeline_config', None)
+        runtime_config = getattr(query, 'pipeline_config', None)
+        expected = copy.deepcopy(raw_config if isinstance(raw_config, dict) else runtime_config)
+        expected_runtime_config = copy.deepcopy(runtime_config)
         query_session = getattr(query, 'session', None)
         conversation = getattr(query_session, 'using_conversation', None)
         processor_id = str(authorization.get('processor_id') or '').strip()
@@ -470,7 +473,8 @@ class InteractionManager:
                 and isinstance(expected, dict)
                 and query_session.using_conversation is conversation
                 and getattr(query, 'pipeline_uuid', None) == processor_id
-                and current_config == expected
+                and current_config == expected_runtime_config
+                and (not isinstance(raw_config, dict) or getattr(query, '_raw_pipeline_config', None) == expected)
                 and RunnerConfigResolver.resolve_runner_id(expected) == runner_id
             )
 

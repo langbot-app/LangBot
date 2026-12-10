@@ -142,7 +142,13 @@ def test_neutral_policy_admits_everything_and_changes_nothing():
     neutral = schema.neutral_policy()
 
     assert neutral['trigger']['group-respond-rules']['enabled'] is False
-    assert neutral['trigger']['access-control'] == {'mode': 'blacklist', 'blacklist': [], 'whitelist': []}
+    assert neutral['trigger']['access-control'] == {
+        'mode': 'blacklist',
+        'blacklist': [],
+        'whitelist': [],
+        'blacklist-notes': [],
+        'whitelist-notes': [],
+    }
     assert neutral['trigger']['message-aggregation']['enabled'] is False
     assert neutral['safety']['content-filter']['check-sensitive-words'] is False
     assert neutral['safety']['rate-limit']['enabled'] is False
@@ -222,6 +228,39 @@ def test_validate_accepts_partial_policies_and_coerces_form_values():
     }
     assert schema.validate_policy(None) == {}
     assert schema.validate_policy(schema.default_policy()) == schema.default_policy()
+
+
+def test_access_notes_round_trip_and_route_overrides_do_not_change_rules():
+    bot = {
+        'trigger': {
+            'access-control': {
+                'mode': 'whitelist',
+                'whitelist': ['person_1'],
+                'whitelist-notes': [{'entry': 'person_1', 'note': 'Work account'}],
+            }
+        }
+    }
+    cleaned = schema.validate_policy(bot)
+    assert cleaned == bot
+    cleaned['trigger']['access-control']['whitelist-notes'][0]['note'] = 'changed'
+    assert bot['trigger']['access-control']['whitelist-notes'][0]['note'] == 'Work account'
+    resolved = schema.resolve_policy(bot, {'trigger': {'access-control': {'whitelist-notes': []}}})
+    assert resolved['trigger']['access-control']['whitelist'] == ['person_1']
+    assert resolved['trigger']['access-control']['whitelist-notes'] == []
+
+
+@pytest.mark.parametrize(
+    'notes',
+    [
+        {},
+        [{'entry': 'person_1'}],
+        [{'entry': 'person_1', 'note': 3}],
+        [{'entry': 'person_1', 'note': 'one'}, {'entry': 'person_1', 'note': 'two'}],
+    ],
+)
+def test_validate_rejects_invalid_access_notes(notes):
+    with pytest.raises(ValueError, match='whitelist-notes'):
+        schema.validate_policy({'trigger': {'access-control': {'whitelist-notes': notes}}})
 
 
 @pytest.mark.parametrize(
