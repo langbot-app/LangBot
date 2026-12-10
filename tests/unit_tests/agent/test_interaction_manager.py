@@ -1,6 +1,7 @@
 """Blocking interaction and callback authorization tests."""
 
 import asyncio
+import copy
 import time
 from types import SimpleNamespace
 
@@ -21,6 +22,33 @@ from langbot.pkg.agent.runner.interaction_store import (
     InteractionStore,
 )
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+
+
+@pytest.mark.parametrize('changed_config', ['_raw_pipeline_config', 'pipeline_config'])
+@pytest.mark.parametrize('coerced', [False, True])
+def test_pipeline_interaction_admission_with_bot_policy(changed_config, coerced):
+    runner = 'plugin:test/Runner/default'
+    raw_db_config = {'ai': {'runner': {'id': runner}}, 'output': {'misc': {'failure-hint': 'pipeline hint'}}}
+    query = SimpleNamespace(pipeline_uuid='pipeline-1', session=SimpleNamespace(using_conversation=object()))
+    policy = MessagePolicyRuntime(None, {'output': {'misc': {'failure-hint': 'bot hint'}}})
+    raw_db_config['ai']['runner']['expire-time'] = '60'
+    runtime_config = copy.deepcopy(raw_db_config)
+    if coerced:
+        query._raw_pipeline_config = copy.deepcopy(raw_db_config)
+        runtime_config['ai']['runner']['expire-time'] = 60
+    policy.attach(query, runtime_config)
+    assert query.pipeline_config['ai']['runner']['expire-time'] == runtime_config['ai']['runner']['expire-time']
+    assert query.pipeline_config['output']['misc']['failure-hint'] == 'bot hint'
+
+    admission = InteractionManager._pipeline_tool_admission(
+        {'execution_query': query}, {'processor_type': 'pipeline', 'processor_id': 'pipeline-1'}, runner
+    )
+    assert admission['expected_config'] == raw_db_config
+    assert admission['authority_check']() is True
+
+    getattr(query, changed_config)['output']['misc']['failure-hint'] = 'changed hint'
+    assert admission['authority_check']() is False
 
 
 def _session():

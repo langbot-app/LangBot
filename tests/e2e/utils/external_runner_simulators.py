@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import hmac
+import queue
+import time
+from email.parser import BytesParser
+from email.policy import default
 import json
 import os
 import selectors
@@ -14,11 +20,13 @@ import tomllib
 import urllib.parse
 import uuid
 from http.client import HTTPConnection
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
 def record(path, method, **fields):
+    if 'transport' not in fields:
+        fields['daemon'] = os.environ.get('LANGBOT_FIXTURE_DAEMON') == '1'
     with Path(path).open('a', encoding='utf-8') as stream:
         stream.write(json.dumps({'method': method, **fields}) + '\n')
 
@@ -29,7 +37,12 @@ def pairs(value):
     return dict(value)
 
 
-def probe_mcp(server, log):
+PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
+UPLOAD_ID = 'd8a61b32-e26b-43dd-a6ae-975ad2395c54'
+JWT_SECRET = 'fixture-n8n-jwt-secret-for-hs256-protocol'
+
+
+def probe_mcp(server, log=None, *, question=False):
     headers = pairs(server.get('http_headers') or server.get('headers', {}))
     env = pairs(server.get('env', {}))
     http = 'url' in server
@@ -42,7 +55,7 @@ def probe_mcp(server, log):
         if http:
 
             def exchange(payload):
-                with contextlib.closing(HTTPConnection(url.hostname, url.port, timeout=12)) as connection:
+                with contextlib.closing(HTTPConnection(url.hostname, url.port, timeout=25)) as connection:
                     connection.request(
                         'POST',
                         url.path,
@@ -86,7 +99,7 @@ def probe_mcp(server, log):
                 proc.stdin.write(json.dumps(payload) + '\n')
                 proc.stdin.flush()
                 if 'id' in payload:
-                    assert selector.select(12), 'MCP stdio response timed out'
+                    assert selector.select(25), 'MCP stdio response timed out'
                     return json.loads(proc.stdout.readline())
 
         def call(seq, method, params):
@@ -94,7 +107,8 @@ def probe_mcp(server, log):
             if seq is not None:
                 payload['id'] = seq
             response = exchange(payload)
-            record(log, method, transport='http' if http else 'stdio')
+            if log:
+                record(log, method, transport='http' if http else 'stdio')
             if seq is not None:
                 assert response['jsonrpc'] == '2.0' and response['id'] == seq and 'error' not in response
                 return response['result']
@@ -106,10 +120,14 @@ def probe_mcp(server, log):
         )
         assert initialized['protocolVersion']
         call(None, 'notifications/initialized', {})
-        tool = 'langbot_history_page'
+        tool = 'ask_user_question' if question else 'langbot_history_page'
         assert tool in {item['name'] for item in call(2, 'tools/list', {})['tools']}
-        result = call(3, 'tools/call', {'name': tool, 'arguments': {'limit': 20}})
+        arguments = {'questions': [{'id': 'color', 'question': 'Choose fixture color'}]} if question else {'limit': 20}
+        result = call(3, 'tools/call', {'name': tool, 'arguments': arguments})
         assert not result.get('isError'), tool
+        if question:
+            assert result['structuredContent']['answers'][0]['answer'] == 'violet'
+            return 'CLAUDE_QUESTION_OK'
         items = result['structuredContent']['items']
         seed = next(item['content'] for item in items if item['role'] == 'user' and item['content'] == 'history-seed')
         return f'{tool}:{seed}'
@@ -117,6 +135,24 @@ def probe_mcp(server, log):
 
 def emit(payload):
     print(json.dumps(payload), flush=True)
+
+
+def steering(prompt, log):
+    if 'STEER_HOLD' in prompt:
+        directory = Path(log).parent
+        (directory / 'steer-ready').touch()
+        deadline = time.monotonic() + 20
+        while not (directory / 'steer-release').exists():
+            assert time.monotonic() < deadline, 'steering release timed out'
+            time.sleep(0.05)
+    return ' STEERED_OK' if 'STEER_FOLLOWUP' in prompt else ''
+
+
+def request_host(method, params):
+    emit({'jsonrpc': '2.0', 'id': 'fixture-request', 'method': method, 'params': params})
+    response = json.loads(sys.stdin.readline())
+    assert response['id'] == 'fixture-request'
+    return response['result']
 
 
 def run_rpc(mode, log):
@@ -151,7 +187,14 @@ def run_rpc(mode, log):
             reply({'thread': {'id': session}})
         elif method == 'initialize':
             record(log, method)
-            reply({'protocolVersion': 1, 'agentCapabilities': {'loadSession': True}} if mode == 'acp' else {})
+            reply(
+                {
+                    'protocolVersion': 1,
+                    'agentCapabilities': {'loadSession': True, 'promptCapabilities': {'image': True}},
+                }
+                if mode == 'acp'
+                else {}
+            )
         elif method == 'initialized':
             record(log, method)
         elif method in ('session/prompt', 'turn/start'):
@@ -163,6 +206,30 @@ def run_rpc(mode, log):
                 emit({'jsonrpc': '2.0', 'id': seq, 'error': {'code': -32000, 'message': 'SIM_FAIL'}})
                 continue
             answer = f'{mode.upper()}_SIM_OK {session}'
+            answer += steering(prompt, log)
+            if mode == 'acp' and 'PERMISSION_PROBE' in prompt:
+                result = request_host(
+                    'session/request_permission',
+                    {
+                        'sessionId': session,
+                        'options': [
+                            {'optionId': 'reject-once', 'name': 'Reject', 'kind': 'reject_once'},
+                            {'optionId': 'allow-once', 'name': 'Allow once', 'kind': 'allow_once'},
+                        ],
+                    },
+                )
+                assert result == {'outcome': {'outcome': 'selected', 'optionId': 'allow-once'}}
+                answer += ' ACP_PERMISSION_OK'
+            if 'ATTACHMENT_PROBE' in prompt:
+                if mode == 'acp':
+                    (image,) = [block for block in blocks if block['type'] == 'image']
+                    assert base64.b64decode(image['data'], validate=True) == PNG
+                else:
+                    line = next(line for line in prompt.splitlines() if line.startswith('[{"ref":'))
+                    attachment = json.JSONDecoder().raw_decode(line)[0][0]
+                    path = Path(attachment['path']).resolve()
+                    assert path.is_relative_to(Path(log).parent / '.langbot-attachments') and path.read_bytes() == PNG
+                answer += ' ATTACHMENT_OK'
             if 'MCP_PROBE' in prompt:
                 if mode == 'codex':
                     with (Path(os.environ['CODEX_HOME']) / 'config.toml').open('rb') as stream:
@@ -189,6 +256,31 @@ def run_rpc(mode, log):
                 turn = {'id': 'fixture-turn'}
                 reply({'turn': turn})
                 notify('turn/started', {'threadId': session, 'turn': turn})
+                if 'APPROVAL_PROBE' in prompt:
+                    result = request_host(
+                        'item/commandExecution/requestApproval',
+                        {
+                            'threadId': session,
+                            'turnId': turn['id'],
+                            'itemId': 'fixture-item',
+                            'command': 'echo fixture',
+                        },
+                    )
+                    assert result == {'decision': 'accept'}
+                    answer += ' CODEX_APPROVAL_OK'
+                if 'QUESTION_PROBE' in prompt:
+                    result = request_host(
+                        'item/tool/call',
+                        {
+                            'threadId': session,
+                            'turnId': turn['id'],
+                            'callId': 'fixture-call',
+                            'tool': 'ask_user_question',
+                            'arguments': {'questions': [{'id': 'color', 'question': 'Choose fixture color'}]},
+                        },
+                    )
+                    assert result['success'] and json.loads(result['contentItems'][0]['text']) == {'color': 'violet'}
+                    answer += ' CODEX_QUESTION_OK'
                 if 'SIM_FAIL' in prompt:
                     turn.update(status='failed', error={'message': 'SIM_FAIL'})
                 else:
@@ -223,7 +315,9 @@ def run_claude(log, argv):
     if 'SIM_FAIL' in prompt:
         sys.exit('SIM_FAIL')
     emit({'type': 'system', 'subtype': 'init', 'session_id': session})
-    answer = f'CLAUDE_SIM_OK {session}'
+    answer = f'CLAUDE_SIM_OK {session}' + steering(prompt, log)
+    if 'QUESTION_PROBE' in prompt:
+        answer += ' ' + probe_mcp(server, log, question=True)
     if 'MCP_PROBE' in prompt:
         answer += ' ' + probe_mcp(server, log)
     emit(
@@ -242,11 +336,16 @@ class Vendor:
         self.lock = threading.Lock()
         self.sessions = {}
         self.dify_sessions = {}
+        self.callbacks = queue.Queue()
+        self.gateways = {}
+        self.upload_users = set()
 
     def dispatch(self, method, path, body, headers):
         path = urllib.parse.urlsplit(path).path
         headers = {name.lower(): value for name, value in headers.items()}
         with self.lock:
+            fields = body.get('inputs', body)
+            token = fields.pop('langbot_asset_run_token', None)
             event = {'method': method, 'path': path, 'body': body}
             self.requests.append(event)
             if path.startswith(('/dify/', '/multica/')):
@@ -259,6 +358,28 @@ class Vendor:
                     return 403, 'application/json', {'error': 'wrong workspace'}
             if 'SIM_HTTP_500' in json.dumps(body):
                 return 500, 'application/json', {'error': 'SIM_HTTP_500'}
+            if (method, path) == ('GET', '/assets/probe.png'):
+                return 200, 'image/png', PNG
+            if (method, path) == ('POST', '/dify/v1/files/upload'):
+                assert body['png_ok']
+                self.upload_users.add(body['user'])
+                return 200, 'application/json', {'id': UPLOAD_ID}
+            if (method, path) == ('POST', '/dify/v1/workflows/run'):
+                assert body['inputs']['langbot_user_message_text'] == 'WORKFLOW_PROBE'
+                events = [
+                    {'event': item, 'data': {'id': 'node'}}
+                    for item in ('workflow_started', 'node_started', 'node_finished')
+                ]
+                events.append({'event': 'workflow_finished', 'data': {'outputs': {'answer': 'WORKFLOW_OK'}}})
+                return 200, 'text/event-stream', ''.join('data: ' + json.dumps(e) + '\n\n' for e in events)
+            gateway = None
+            if 'ASSET_GATEWAY_PROBE' in (body.get('query') or body.get('chatInput') or ''):
+                assert token
+                gateway = self.gateways[path]
+        marker = ''
+        if gateway:
+            marker = probe_mcp({'url': gateway, 'headers': {'Authorization': 'Bearer ' + token}})
+        with self.lock:
             if (method, path) == ('POST', '/dify/v1/chat-messages'):
                 user = body['user']
                 if 'SIM_SSE_ERROR' in body['query']:
@@ -269,12 +390,47 @@ class Vendor:
                     session = self.dify_sessions.setdefault(
                         user, str(uuid.uuid5(uuid.NAMESPACE_URL, f'fixture:dify:{user}'))
                     )
+                    if 'ATTACHMENT_PROBE' in body['query']:
+                        assert user in self.upload_users and [file['upload_file_id'] for file in body['files']] == [
+                            UPLOAD_ID
+                        ]
+                        marker = ' ATTACHMENT_OK'
+                    if 'CHATFLOW_PROBE' in body['query']:
+                        marker = '<think>hidden</think>CHATFLOW_OK'
                     events = [
-                        {'event': 'message', 'answer': 'DIFY_SIM_OK', 'conversation_id': session},
-                        {'event': 'message_end', 'conversation_id': session},
+                        {'event': 'message', 'answer': 'DIFY_SIM_OK' + marker, 'conversation_id': session},
+                        {
+                            'event': 'message_end',
+                            'conversation_id': session,
+                            'metadata': {'retriever_resources': [{'document_name': 'Fixture handbook'}]},
+                        },
                     ]
                 return 200, 'text/event-stream', ''.join('data: ' + json.dumps(e) + '\n\n' for e in events)
             if (method, path) == ('POST', '/n8n/webhook'):
+                if body['chatInput'].startswith('AUTH_'):
+                    mode = body['chatInput'][5:]
+                    auth = headers.get('authorization', '')
+                    if mode == 'basic':
+                        ok = auth == 'Basic ' + base64.b64encode(b'fixture:pass').decode()
+                    elif mode == 'header':
+                        ok = headers.get('x-n8n-fixture') == 'fixture-value'
+                    else:
+                        import jwt
+
+                        try:
+                            claims = jwt.decode(
+                                auth.removeprefix('Bearer '),
+                                JWT_SECRET,
+                                algorithms=['HS256'],
+                                options={'require': ['exp', 'iat', 'sub']},
+                            )
+                            ok = auth.startswith('Bearer ') and claims['sub'] == 'n8n-webhook'
+                        except jwt.InvalidTokenError:
+                            ok = False
+                    event['auth_ok'] = ok
+                    if not ok:
+                        return 401, 'application/json', {}
+                    marker = ' AUTH_OK'
                 if 'SIM_NDJSON' in body['chatInput']:
                     return (
                         200,
@@ -288,7 +444,7 @@ class Vendor:
                             )
                         ),
                     )
-                return 200, 'application/json', {'response': 'N8N_SIM_OK'}
+                return 200, 'application/json', {'response': 'N8N_SIM_OK' + marker}
             root = '/multica/api/chat/sessions'
             if (method, path) == ('GET', '/multica/api/agents'):
                 data = [{'name': 'Protocol Agent', 'id': 'agent-1'}]
@@ -333,10 +489,31 @@ def vendor_server():
     class Handler(BaseHTTPRequestHandler):
         def handle_request(self):
             body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
-            status, kind, data = vendor.dispatch(
-                self.command, self.path, json.loads(body) if body else {}, dict(self.headers)
+            if self.path.startswith('/callback/'):
+                from tools.base.http_bot import signature
+
+                expected = signature('fixture-signature', body, self.headers.get('X-LB-Timestamp', ''))
+                if not hmac.compare_digest(expected, self.headers.get('X-LB-Signature', '')):
+                    self.send_error(401)
+                    return
+                vendor.callbacks.put((self.path, json.loads(body)))
+                status, kind, data = 200, 'application/json', {}
+            else:
+                if self.path == '/dify/v1/files/upload':
+                    mime = BytesParser(policy=default).parsebytes(
+                        b'Content-Type: ' + self.headers['Content-Type'].encode() + b'\r\n\r\n' + body
+                    )
+                    parts = {
+                        part.get_param('name', header='content-disposition'): part.get_payload(decode=True)
+                        for part in mime.iter_parts()
+                    }
+                    payload = {'png_ok': parts['file'] == PNG, 'user': parts['user'].decode()}
+                else:
+                    payload = json.loads(body) if body else {}
+                status, kind, data = vendor.dispatch(self.command, self.path, payload, dict(self.headers))
+            encoded = (
+                data if isinstance(data, bytes) else (data if isinstance(data, str) else json.dumps(data)).encode()
             )
-            encoded = (data if isinstance(data, str) else json.dumps(data)).encode()
             self.send_response(status)
             self.send_header('Content-Type', kind)
             self.send_header('Content-Length', str(len(encoded)))
@@ -348,7 +525,8 @@ def vendor_server():
         def log_message(self, *args):
             pass
 
-    with HTTPServer(('127.0.0.1', 0), Handler) as server:
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        server.daemon_threads = False  # Join active request handlers on server_close().
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
