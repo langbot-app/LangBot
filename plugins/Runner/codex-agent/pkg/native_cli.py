@@ -227,9 +227,8 @@ def _resolve_local_codex_argv(argv: list[str], env: dict[str, str]) -> list[str]
 def _mcp_server_to_config(server: AgentMCPServerConfig) -> dict[str, typing.Any]:
     if server.transport == "http":
         return {
-            "type": "http",
             "url": server.url,
-            "headers": dict(server.headers),
+            "http_headers": dict(server.headers),
         }
     return {
         "command": server.command,
@@ -744,6 +743,7 @@ class NativeCodexRunner(Runner):
             "approval_policy": None if approval_policy == "inherit" else approval_policy,
             "sandbox_mode": None if sandbox_mode == "inherit" else sandbox_mode,
             "langbot_assets_enabled": _to_bool(data.get("langbot-assets-enabled"), True),
+            "local_output_files": data.get("local-output-files-enabled") is True,
             "mcp_bridge_transport": str(data.get("mcp-bridge-transport", "auto") or "auto").strip(),
             "mcp_servers": _parse_json_list(data.get("mcp-servers-json"), label="mcp-servers-json"),
             "daemon_hub": agent_runtime_daemon_config_from_plugin_config(
@@ -789,19 +789,28 @@ class NativeCodexRunner(Runner):
     def _mcp_access(self, ctx: RunnerContext, config: dict[str, typing.Any]) -> AgentRunMCPAccess | None:
         if not config["langbot_assets_enabled"]:
             return None
+        api = self.get_run_api(ctx)
+        tools = {}
+        if outputs := config.get("_local_outputs"):
+            from pkg.output_files import CodexLocalTools
+
+            tools["tools"] = CodexLocalTools(api, ctx, outputs)
         access = AgentRunMCPAccess(
-            self.get_run_api(ctx),
+            api,
             ctx,
             enabled=True,
             location=config["location"],
             mode="ephemeral",
             transport=config["mcp_bridge_transport"],
             bridge_request_timeout=config["timeout"],
+            **tools,
         )
         access.start()
         return access
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
+        cleanup = contextlib.ExitStack()
+        outputs = None
         try:
             config = self._validate_config(ctx)
             prompt = _input_text(ctx)
@@ -810,24 +819,55 @@ class NativeCodexRunner(Runner):
             if not prompt:
                 raise NativeCliError("input text is required", code="codex.empty_input")
 
+            caps = getattr(getattr(ctx, "context", None), "available_apis", None)
+            if (
+                config["location"] == "local"
+                and config["local_output_files"]
+                and config["langbot_assets_enabled"]
+                and getattr(caps, "run_outputs", False)
+            ):
+                from pkg.output_files import LocalOutputs
+
+                if LocalOutputs.available(ctx):
+                    try:
+                        outputs = cleanup.enter_context(LocalOutputs.open(config["workspace"]))
+                    except OSError:
+                        logger.warning("Local output directory unavailable; continuing without file delivery")
+                    else:
+                        config["_local_outputs"] = outputs
+
             def run_turn(turn_prompt: str, resume_session_id: str) -> typing.AsyncGenerator[RunnerResult, None]:
                 if config["location"] == "daemon":
                     return self._run_daemon(ctx, config, turn_prompt, resume_session_id)
+                if outputs is not None:
+                    turn_prompt += "\n\n" + outputs.instructions()
                 return self._run_local_or_ssh(ctx, config, turn_prompt, resume_session_id)
 
-            async for result in run_with_steering(
+            events = run_with_steering(
                 ctx,
                 lambda: self.get_run_api(ctx),
                 run_turn,
                 initial_prompt=prompt,
                 initial_resume_session_id=self._resume_session_id(ctx, config),
                 session_state_key=SESSION_STATE_KEY,
-            ):
-                yield result
+            )
+            async with contextlib.aclosing(events):
+                outgoing = outputs.finish(ctx, events) if outputs is not None else events
+                async with contextlib.aclosing(outgoing):
+                    async for result in outgoing:
+                        yield result
         except NativeCliError as exc:
             yield RunnerResult.run_failed(ctx.run_id, error=exc.message, code=exc.code, retryable=exc.retryable)
         except AgentRuntimeDaemonError as exc:
             yield RunnerResult.run_failed(ctx.run_id, error=exc.message, code=exc.code, retryable=exc.retryable)
+        finally:
+            try:
+                if outputs is not None:
+                    outputs.closed = True
+                    async with outputs.lock:
+                        pass  # Let an admitted file read finish before closing the pinned directory.
+            finally:
+                cleanup.close()
 
     async def _run_local_or_ssh(
         self,
@@ -839,6 +879,7 @@ class NativeCodexRunner(Runner):
         approval_grant: dict[str, str] | None = None,
     ) -> typing.AsyncGenerator[RunnerResult, None]:
         access = self._mcp_access(ctx, config)
+        outputs = config.get("_local_outputs")
         try:
             mcp_servers = _mcp_servers_config(
                 [access.server_config] if access and access.server_config else [], config["mcp_servers"]
@@ -892,6 +933,7 @@ class NativeCodexRunner(Runner):
                     session_prompt=config["session_prompt"],
                     model=config["model"],
                     reasoning_effort=config["reasoning_effort"],
+                    has_registered_outputs=(lambda: bool(outputs.registered)) if outputs is not None else None,
                 )
             ) as event_stream:
                 async for result in event_stream:
@@ -1044,6 +1086,7 @@ async def _run_cli_process(
     approval_policy: str | None = None,
     sandbox_mode: str | None = None,
     approval_grant: dict[str, str] | None = None,
+    has_registered_outputs: typing.Callable[[], bool] | None = None,
     initial_stdin: bytes = b"",
     session_prompt: str = "",
     model: str = "",
@@ -1065,6 +1108,7 @@ async def _run_cli_process(
                 approval_policy=approval_policy,
                 sandbox_mode=sandbox_mode,
                 approval_grant=approval_grant,
+                has_registered_outputs=has_registered_outputs,
                 initial_stdin=initial_stdin,
                 session_prompt=session_prompt,
                 model=model,
@@ -1422,7 +1466,9 @@ class _CodexAppServerClient:
             return
         if method == "turn/completed":
             status = _extract_nested_string(params, "turn", "status")
-            if status == "failed":
+            if status == "interrupted":
+                self.finish_turn(error="Codex turn was interrupted")
+            elif status == "failed":
                 self.finish_turn(
                     error=_extract_nested_string(params, "turn", "error", "message") or "codex turn failed"
                 )
@@ -1538,6 +1584,7 @@ async def _run_cli_process_events(
     approval_policy: str | None = None,
     sandbox_mode: str | None = None,
     approval_grant: dict[str, str] | None = None,
+    has_registered_outputs: typing.Callable[[], bool] | None = None,
     initial_stdin: bytes = b"",
     session_prompt: str = "",
     model: str = "",
@@ -1613,9 +1660,9 @@ async def _run_cli_process_events(
         if client.final_error:
             raise NativeCliError(client.final_error, code="codex.turn_failed")
         final_text = "".join(client.final_parts).strip()
-        if not final_text:
+        if not final_text and not (has_registered_outputs and has_registered_outputs()):
             raise NativeCliError("Codex returned no assistant text", code="codex.empty_response")
-        if streaming:
+        if final_text and streaming:
             if not client.final_chunk_emitted:
                 client.sequence += 1
                 result_sequence += 1
@@ -1634,7 +1681,7 @@ async def _run_cli_process_events(
                 }
         result_sequence += 1
         final_message = {"role": "assistant", "content": final_text}
-        if not streaming:
+        if final_text and not streaming:
             yield {
                 "type": "message.completed",
                 "sequence": result_sequence,

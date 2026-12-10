@@ -6,6 +6,8 @@ platform and the Codex app-server are deterministic local substitutes.
 
 from __future__ import annotations
 
+import email.parser
+import email.policy
 import hashlib
 import http.server
 import json
@@ -53,7 +55,7 @@ for line in sys.stdin:
         send(method='turn/started', params=dict(threadId='thread-qa'))
         files = []
         if 'as JSON' in text:
-            for item in json.loads(text.rsplit('\n', 1)[-1]):
+            for item in json.loads(next(row for row in text.splitlines() if row.startswith('[{{'))):
                 if 'path' in item:
                     with open(item['path'], 'rb') as f:
                         item['sha256'] = hashlib.file_digest(f, 'sha256').hexdigest()
@@ -78,6 +80,10 @@ class _Feishu:
         self.resource_requests: list[str] = []
         self.sent: list[dict] = []
         self.fail = False
+        self.workbooks = {}
+        self.uploads = {}
+        self.file_replies = []
+        self.reject_replies = set()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -101,6 +107,14 @@ class _Feishu:
                         return self._json({'code': 99991663, 'msg': 'token'}, 400)
                     if outer.fail:
                         return self._json({'code': 234037, 'msg': 'too large'}, 400)
+                    if self.path in outer.workbooks:
+                        content = outer.workbooks[self.path]
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/octet-stream')
+                        self.send_header('Content-Length', str(len(content)))
+                        self.end_headers()
+                        self.wfile.write(content)
+                        return
                     self.send_response(200)
                     self.send_header('Content-Type', 'video/mp4')
                     self.send_header('Content-Disposition', 'attachment')
@@ -135,8 +149,25 @@ class _Feishu:
                             'expire': 7200,
                         }
                     )
+                if self.path.split('?', 1)[0] == '/open-apis/im/v1/files':
+                    head = f'Content-Type: {self.headers["Content-Type"]}\r\n\r\n'.encode()
+                    upload = email.parser.BytesParser(policy=email.policy.default).parsebytes(head + body)
+                    fields = {
+                        part.get_param('name', header='content-disposition'): part.get_payload(decode=True)
+                        for part in upload.iter_parts()
+                    }
+                    key = 'file_' + hashlib.sha256(fields['file']).hexdigest()
+                    outer.uploads[key] = (fields['file_name'].decode(), fields['file'])
+                    return self._json({'code': 0, 'msg': 'ok', 'data': {'file_key': key}})
                 if '/reply' in self.path or self.path.startswith('/open-apis/im/v1/messages'):
-                    outer.sent.append(json.loads(body))
+                    item = json.loads(body)
+                    if item.get('msg_type') == 'file':
+                        target = self.path.split('/')[-2] if '/reply' in self.path else item['receive_id']
+                        key = json.loads(item['content'])['file_key']
+                        outer.file_replies.append((target, key))
+                        if target in outer.reject_replies:
+                            return self._json({'code': 230001, 'msg': 'QA channel refused delivery'}, 400)
+                    outer.sent.append(item)
                 self._json({'code': 0, 'msg': 'ok', 'data': {'message_id': 'om_sent'}})
 
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -208,6 +239,88 @@ def package(runner_e2e_tmpdir):  # noqa: F811
     return Path(shutil.make_archive(str(runner_e2e_tmpdir / 'codex-agent'), 'zip', root_dir=staged))
 
 
+def _create_codex_bot(client, headers, runner_config, feishu, adapter, target, name):
+    if target == 'pipeline':
+        uuid = _data(client.post('/api/v1/pipelines', headers=headers, json={'name': f'{name} {adapter}'}))['uuid']
+        config = _data(client.get(f'/api/v1/pipelines/{uuid}', headers=headers))['pipeline']['config']
+        config['ai']['runner'] = {'id': RUNNER_ID, 'expire-time': 0}
+        config['ai']['runner_config'] = {RUNNER_ID: runner_config}
+        _data(client.put(f'/api/v1/pipelines/{uuid}', headers=headers, json={'config': config}))
+    else:
+        uuid = _data(
+            client.post(
+                '/api/v1/agents',
+                headers=headers,
+                json={
+                    'kind': 'agent',
+                    'name': name,
+                    'supported_event_patterns': ['message.*'],
+                    'config': {'runner': {'id': RUNNER_ID}, 'runner_config': {RUNNER_ID: runner_config}},
+                },
+            )
+        )['uuid']
+    bot = _data(
+        client.post(
+            '/api/v1/platform/bots',
+            headers=headers,
+            json={
+                'adapter': adapter,
+                'name': f'{name} {adapter} {target}',
+                'enable': True,
+                'adapter_config': {
+                    'app_id': f'cli_{adapter}_{target}',
+                    'app_secret': 'qa',
+                    'bot_name': 'qa',
+                    'domain': 'custom',
+                    'custom_domain': feishu.url,
+                    'enable-webhook': True,
+                    'verification-token': 'verify',
+                    'encrypt-key': '',
+                    'enable-stream-reply': False,
+                    'app_type': 'self',
+                },
+                'event_bindings': [{'event_pattern': 'message.received', 'target_type': target, 'target_uuid': uuid}],
+                'message_policy': {
+                    'trigger': {
+                        'group-respond-rules': {'enabled': False},
+                        'misc': {'combine-quote-message': True},
+                    }
+                },
+            },
+        )
+    )['uuid']
+
+    return bot
+
+
+def _webhook_payload(identity, chat_id, chat_type, message_type, content, parent=None):
+    message = {
+        'message_id': identity,
+        'chat_id': chat_id,
+        'chat_type': chat_type,
+        'message_type': message_type,
+        'content': json.dumps(content),
+        'create_time': str(int(time.time() * 1000)),
+    }
+    if parent:
+        message['parent_id'] = message['root_id'] = parent
+    payload = {
+        'schema': '2.0',
+        'header': {
+            'event_id': identity,
+            'event_type': 'im.message.receive_v1',
+            'token': 'verify',
+            'tenant_key': 'tenant1',
+            'app_id': 'x',
+        },
+        'event': {
+            'sender': {'sender_id': {'open_id': 'ou_user', 'union_id': 'on_user'}, 'sender_type': 'user'},
+            'message': message,
+        },
+    }
+    return payload
+
+
 @pytest.mark.skipif(not sys.platform.startswith('linux'), reason='reads /proc')
 # The legacy adapter only routes messages to pipelines.
 @pytest.mark.parametrize(
@@ -247,84 +360,13 @@ def test_feishu_video_reaches_the_codex_workspace(
         'streaming': False,
         'timeout': 120,
     }
-    if target == 'pipeline':
-        uuid = _data(client.post('/api/v1/pipelines', headers=headers, json={'name': f'Video {adapter}'}))['uuid']
-        config = _data(client.get(f'/api/v1/pipelines/{uuid}', headers=headers))['pipeline']['config']
-        config['ai']['runner'] = {'id': RUNNER_ID, 'expire-time': 0}
-        config['ai']['runner_config'] = {RUNNER_ID: runner_config}
-        _data(client.put(f'/api/v1/pipelines/{uuid}', headers=headers, json={'config': config}))
-    else:
-        uuid = _data(
-            client.post(
-                '/api/v1/agents',
-                headers=headers,
-                json={
-                    'kind': 'agent',
-                    'name': 'Video agent',
-                    'supported_event_patterns': ['message.*'],
-                    'config': {'runner': {'id': RUNNER_ID}, 'runner_config': {RUNNER_ID: runner_config}},
-                },
-            )
-        )['uuid']
-    bot = _data(
-        client.post(
-            '/api/v1/platform/bots',
-            headers=headers,
-            json={
-                'adapter': adapter,
-                'name': f'Video {adapter} {target}',
-                'enable': True,
-                'adapter_config': {
-                    'app_id': f'cli_{adapter}_{target}',
-                    'app_secret': 'qa',
-                    'bot_name': 'qa',
-                    'domain': 'custom',
-                    'custom_domain': feishu.url,
-                    'enable-webhook': True,
-                    'verification-token': 'verify',
-                    'encrypt-key': '',
-                    'enable-stream-reply': False,
-                    'app_type': 'self',
-                },
-                'event_bindings': [{'event_pattern': 'message.received', 'target_type': target, 'target_uuid': uuid}],
-                'message_policy': {
-                    'trigger': {
-                        'group-respond-rules': {'enabled': False},
-                        'misc': {'combine-quote-message': True},
-                    }
-                },
-            },
-        )
-    )['uuid']
+    bot = _create_codex_bot(client, headers, runner_config, feishu, adapter, target, 'Video')
 
     sequence = iter(range(1000))
 
     def send(message_type, content, parent=None):
         identity = f'om_{adapter.replace("-", "")}{target}{next(sequence)}'
-        message = {
-            'message_id': identity,
-            'chat_id': 'oc_1',
-            'chat_type': 'p2p',
-            'message_type': message_type,
-            'content': json.dumps(content),
-            'create_time': str(int(time.time() * 1000)),
-        }
-        if parent:
-            message['parent_id'] = message['root_id'] = parent
-        payload = {
-            'schema': '2.0',
-            'header': {
-                'event_id': identity,
-                'event_type': 'im.message.receive_v1',
-                'token': 'verify',
-                'tenant_key': 'tenant1',
-                'app_id': 'x',
-            },
-            'event': {
-                'sender': {'sender_id': {'open_id': 'ou_user', 'union_id': 'on_user'}, 'sender_type': 'user'},
-                'message': message,
-            },
-        }
+        payload = _webhook_payload(identity, 'oc_1', 'p2p', message_type, content, parent)
         errors = []
 
         def post():
@@ -404,3 +446,138 @@ def test_feishu_video_reaches_the_codex_workspace(
         if 'langbot-input-' in link or re.match(r'/.*/#\d+ \(deleted\)', link)
     ]
     assert not open_spools
+
+
+@pytest.mark.parametrize(('target', 'streaming'), [('pipeline', True), ('agent', False)])
+def test_codex_local_workbooks_return_to_their_groups_without_box(
+    runner_client,  # noqa: F811
+    runner_e2e_tmpdir,  # noqa: F811
+    feishu,
+    package,
+    target,
+    streaming,  # noqa: F811
+):
+    import sqlite3
+    from contextlib import closing
+    from concurrent.futures import ThreadPoolExecutor
+    from io import BytesIO
+    from xml.etree import ElementTree
+    from zipfile import ZipFile
+
+    from tests.e2e.utils import codex_order_app_server as orders
+
+    root = runner_e2e_tmpdir / f'orders-{target}'
+    workspace = root / 'workspace'
+    workspace.mkdir(parents=True)
+    codex = root / 'codex'
+    codex.write_text(f'#!{sys.executable}\n' + Path(orders.__file__).read_text())
+    codex.chmod(0o700)
+    qs = {
+        'pair_a': ([17, 12, 5], 34),
+        'pair_b': ([203, 9], 212),
+        'cancel': ([19, 10], 29),
+        'refused': ([61, 2], 63),
+    }
+    core_log = runner_e2e_tmpdir / 'langbot.stdout.log'
+    assert 'Box runtime disabled by config' in core_log.read_text()
+    inputs = {case: orders.order_book(numbers) for case, (numbers, _) in qs.items()}
+    inputs_by_digest = {hashlib.sha256(data).hexdigest(): case for case, data in inputs.items()}
+    (root / 'cases.json').write_text(json.dumps(inputs_by_digest))
+
+    client = runner_client
+    token = _init_and_auth(client)
+    headers = {'Authorization': f'Bearer {token}'}
+    box_status = _data(client.get('/api/v1/box/status', headers=headers))
+    assert box_status['enabled'] is False and box_status['available'] is False
+    if RUNNER_ID not in _wait_for_qa_runner(client, token, timeout=2, runner_id=RUNNER_ID):
+        _install_qa_plugin(client, token, package, RUNNER_ID)
+        assert RUNNER_ID in _wait_for_qa_runner(client, token, runner_id=RUNNER_ID)
+    config = {
+        'location': 'local',
+        'workspace': str(workspace),
+        'command': str(codex),
+        'env-json': json.dumps({'QA_ORDER_STATE': str(root), 'CODEX_HOME': str(root / 'codex-home')}),
+        'local-output-files-enabled': True,
+        'langbot-assets-enabled': True,
+        'mcp-bridge-transport': 'http',
+        'streaming': streaming,
+        'timeout': 100,
+    }
+    bot = _create_codex_bot(client, headers, config, feishu, 'lark-omni', target, 'Orders')
+
+    def group(case):
+        return f'oc_{target}_{case}'
+
+    def source_id(case):
+        return f'om_{target}_{case}'
+
+    def post(case):
+        message_id = source_id(case)
+        key = f'file_v3_{case}'
+        feishu.workbooks[f'/open-apis/im/v1/messages/{message_id}/resources/{key}?type=file'] = inputs[case]
+        payload = _webhook_payload(
+            message_id, group(case), 'group', 'file', {'file_key': key, 'file_name': '订单.xlsx'}
+        )
+        result = client.post(f'/bots/{bot}', json=payload, timeout=125)
+        assert result.status_code == 200, result.text
+
+    def replies(case):
+        return [key for to, key in feishu.file_replies if to in {source_id(case), group(case)}]
+
+    def record(case):
+        return json.loads((root / f'{case}.json').read_text())
+
+    def terminal_run(case):
+        db = runner_e2e_tmpdir / 'data' / 'langbot.db'
+        with closing(sqlite3.connect(f'file:{db}?mode=ro', uri=True)) as connection:
+            row = connection.execute(
+                "SELECT status, status_reason FROM agent_run WHERE conversation_id=? AND status IN ('completed', 'failed', 'cancelled')",
+                (f'group_{group(case)}',),
+            ).fetchone()
+        return row
+
+    # Both app-server turns wait at a barrier after reading different files with the same name.
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        for result in [workers.submit(post, case) for case in ('pair_a', 'pair_b')]:
+            result.result()
+    for case in ('pair_a', 'pair_b'):
+        (key,) = _wait(lambda: replies(case))
+        name, returned = feishu.uploads[key]
+        observed = record(case)
+        assert name == 'summary.xlsx'
+        assert observed['input_digest'] == hashlib.sha256(inputs[case]).hexdigest()
+        assert observed['output_digest'] == hashlib.sha256(returned).hexdigest()
+        assert Path(observed['input_path']).name.endswith('-订单.xlsx')
+        assert observed['called_tools'] == ['deliver_output_file']
+        assert 'error' not in observed['response'] and not observed['response']['result'].get('isError')
+        with ZipFile(BytesIO(returned)) as output, ZipFile(BytesIO(inputs[case])) as original:
+            assert output.testzip() is None
+            assert output.read('xl/worksheets/sheet1.xml') == original.read('xl/worksheets/sheet1.xml')
+            book = ElementTree.fromstring(output.read('xl/workbook.xml'))
+            assert [entry.attrib['name'] for entry in book.findall('.//{*}sheet')] == ['Orders', 'Summary']
+            summary = ElementTree.fromstring(output.read('xl/worksheets/sheet2.xml'))
+            assert [int(v.text) for v in summary.findall('.//{*}v')] == [qs[case][1]]
+    assert record('pair_a')['input_path'] != record('pair_b')['input_path']
+    assert record('pair_a')['output_path'] != record('pair_b')['output_path']
+
+    # The app-server selected a valid output but the turn ended before a final answer.
+    post('cancel')
+    _wait(lambda: (root / 'cancel.json').is_file())
+    _wait(lambda: not Path(record('cancel')['output_path']).exists())
+    assert not replies('cancel')
+    status, reason = _wait(lambda: terminal_run('cancel'))
+    assert status == 'failed' and 'interrupted' in reason.lower(), (status, reason)
+
+    feishu.reject_replies.update([source_id('refused'), group('refused')])
+    accepted_before = len([m for m in feishu.sent if m.get('msg_type') == 'file'])
+    post('refused')
+    _wait(lambda: replies('refused'))
+    _wait(lambda: not Path(record('refused')['output_path']).exists())
+    assert len([m for m in feishu.sent if m.get('msg_type') == 'file']) == accepted_before
+    status, reason = _wait(lambda: terminal_run('refused'))
+    if target == 'agent':
+        assert status == 'failed' and 'file reply was not confirmed' in reason, (status, reason)
+    else:
+        assert status in ('failed', 'cancelled'), (status, reason)
+        assert 'Lark reply_message failed: 230001 QA channel refused delivery' in core_log.read_text()
+    assert all(name != 'private.txt' for name, _ in feishu.uploads.values())

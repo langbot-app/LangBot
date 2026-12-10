@@ -267,9 +267,12 @@ Box の有効化、取得、再利用方針は Runner が決めます。リソ�
 | `await ctx.bind_box(box_id)` | `BoxBinding` | Box を現在の実行にバインドし、`box_id`、`outbox` を返す。同じ実行内では変更不可 |
 | `await ctx.import_box_attachments(attachment_ids=None)` | `list[BoxFile]` | 入力の `ref` を指定してインポート。省略時は全件。サンドボックスの `path` を返す |
 | `await ctx.export_box_files(paths)` | `list[BoxFile]` | 指定したサンドボックスの絶対パスを一時 Artifact として登録。メッセージは送信しない |
+| `await ctx.register_run_output(filename, content, mime_type=..., upload_id=...)` | `BoxFile` | 選択したファイルの内容を現在の実行の一時出力として登録する |
 | `await ctx.read_run_file(file_id, **options)` | `list[dict]` | 出力ファイルを制限付きテキストまたは構造化画像・PDF として読み取る |
 | `await ctx.commit_run_files(file_ids)` | `list[BoxFile]` | 実行対象のポリシーで許可された受取人へ出力を公開する |
 | `await ctx.reply_files(file_ids)` | `Any` | エクスポートした ID で返信。返信ツールの権限制限が適用される |
+
+Runner は自身の実行ディレクトリで生成したファイルを、Box を取得せずに返せます。呼び出す前に `ctx.context.available_apis.run_outputs` を確認してください。再試行には同じ `upload_id`、ファイル名、メディアタイプ、内容を使用します。返された `id` は既存のファイル返信 API で使用できます。登録後の送信と永続化にはそれぞれの権限が必要です。上限は 1 ファイルあたり 10 MiB です。
 
 `BoxFile` は `id`、`name`、`type`、`size`、任意の `path` を含みます。出力ファイルには `artifact_id`、`mime_type`、`digest`、`lifecycle`、`expires_at` も含まれます。`id` は従来どおり run 内の UUID ハンドルで、読み取り、commit、返信にはこの値を使います。`artifact_id` はアカウントの Artifact API の権限を与えません。入力添付ファイルのメタデータは変わらず、明示的にインポートして初めてサンドボックスのパスが生成されます。出力ハンドルは今回の run に属し、重複送信できません。
 

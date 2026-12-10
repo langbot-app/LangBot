@@ -50,6 +50,7 @@ Codex Agent 通过 Codex app-server JSON-RPC 协议把 Codex CLI 接入 LangBot 
 | `sandbox-mode` | Codex 沙箱模式 |
 | `knowledge-bases` | 允许当前 runner 检索的 LangBot 知识库 |
 | `langbot-assets-enabled` | 是否注入 LangBot 授权资源 |
+| `local-output-files-enabled` | 本地输出文件回传，默认关闭 |
 | `mcp-bridge-transport` | MCP bridge 传输方式 |
 | `mcp-servers-json` | 额外 MCP server 配置 |
 
@@ -60,6 +61,16 @@ runner 会在工作区下准备隔离的每次运行 `CODEX_HOME`，链接用户
 ## 附件
 
 `location=local` 时，当前消息及其引用消息中的附件会写入 `<workspace>/.langbot-attachments/`，Codex 会收到每个文件的实际路径。支持分块读取的 LangBot 单个文件最大 100 MiB；旧版本最大 10 MiB。文件最多保留 7 天，超过 2 GiB 时先清理较旧的文件。`remote-ssh` 和 `daemon` 不传输文件。
+
+要把生成的 Excel 发回原会话，在可信或已通过操作系统隔离的工作区中设置 `location: local`、`langbot-assets-enabled: true` 和 `local-output-files-enabled: true`。Host 需要支持本次运行的文件输出。让 Codex 把 `汇总.xlsx` 写到提示给出的本轮输出目录，再调用 `deliver_output_file` 选择该文件名。成功完成后，Runner 会按原会话的回复授权交付文件。单个文件最大 10 MiB，每轮最多 100 个文件、合计 50 MiB。共享系统账号下的进程仍有相同账号权限，请用独立账号或容器隔离互不信任的工作区。
+
+Codex 自身的工具审批也要允许这次交付。若可信工作区使用 `approval-policy: never`，可以在该执行账号独立的 `CODEX_HOME/config.toml` 中明确批准这一项工具。Codex CLI 0.175.0 验证过以下设置。
+
+```toml
+[mcp_servers.langbot_agent.tools.deliver_output_file]
+approval_mode = "approve"
+```
+
 
 ## Thread 与 Steering
 

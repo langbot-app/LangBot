@@ -1499,10 +1499,10 @@ class RuntimeConnectionHandler(handler.Handler):
             output_lock_acquired = False
             try:
                 if data.get('file_ids') is not None:
-                    from ..box.runner import exported_message, binding_for, mark_exported_files
+                    from ..box.runner import exported_message, outputs_for, mark_exported_files
 
-                    query = _resolve_action_query(data, session, self.ap, action_context)
-                    output_lock = binding_for(query).lock
+                    query = _resolve_action_query({}, session, self.ap, action_context)
+                    output_lock = outputs_for(query, run_id=data['run_id']).lock
                     await output_lock.acquire()
                     output_lock_acquired = True
                     files = await exported_message(self.ap, query, data['file_ids'])

@@ -4116,6 +4116,71 @@
     }
   },
   {
+    "id": "execution.register_run_output",
+    "version": "1",
+    "scope": "run",
+    "authorization": "installation_binding_and_existing_host_capabilities",
+    "side_effect": true,
+    "streaming": false,
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "filename": {
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Filename",
+          "type": "string"
+        },
+        "content_base64": {
+          "maxLength": 13981016,
+          "title": "Content Base64",
+          "type": "string"
+        },
+        "mime_type": {
+          "default": "application/octet-stream",
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "upload_id": {
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+          "title": "Upload Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "filename",
+        "content_base64",
+        "upload_id"
+      ],
+      "title": "ExecutionRegisterRunOutputInput",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "properties": {
+        "file": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "File",
+          "type": "object"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "title": "ExecutionRegisterRunOutputOutput",
+      "type": "object"
+    }
+  },
+  {
     "id": "execution.read_run_file",
     "version": "1",
     "scope": "run",
