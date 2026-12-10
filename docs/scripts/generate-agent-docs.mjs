@@ -183,7 +183,7 @@ export function readingRank(route) {
 function indexText(pages, locale) {
   const languages = locale ? [locale] : LOCALES;
   const prefix = locale ? `${locale}/` : "";
-  const lines = ["# LangBot Documentation", "", "> Canonical documentation for LangBot: deployment, messaging integrations, plugins, development and HTTP API reference.", "", "## Agent resources", "", `- [Complete documentation text](${BASE}/${prefix}llms-full.txt)`, `- [All-language index](${BASE}/llms.txt)`, ""];
+  const lines = ["# LangBot Documentation", "", "> Canonical documentation for LangBot, the open-source platform for AI agents that work in your chats: getting started, deployment, chat app integrations, plugins, development and HTTP API reference.", "", "## Agent resources", "", `- [Complete documentation text](${BASE}/${prefix}llms-full.txt)`, `- [All-language index](${BASE}/llms.txt)`, ""];
   lines.push(deploymentGuidance(locale), "");
   for (const language of languages) {
     lines.push(`## ${language}`, "", `- [${language} documentation index](${BASE}/${language}/llms.txt)`, `- [${language} complete documentation text](${BASE}/${language}/llms-full.txt)`, `- [${language} OpenAPI specification](${BASE}/openapi/service-api-${language}.json)`, "");

@@ -13,7 +13,7 @@
     "href": "https://langbot.app"
   },
   "favicon": "/favicon.ico",
-  "description": "LangBot is an open-source instant messaging AI agent bot platform. Connect Dify, n8n, Coze, OpenAI, Claude, DeepSeek, Gemini and Qwen to Discord, Slack, Telegram, LINE, WeChat, WeCom, QQ, Lark and DingTalk.",
+  "description": "Open-source platform for AI agents that work in your chats, connecting OpenAI, Claude, Gemini, DeepSeek, Dify and n8n to Slack, Discord, Telegram, WeChat, QQ, Lark and more.",
   "seo": {
     "indexing": "all",
     "metatags": {

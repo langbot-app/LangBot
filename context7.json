@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "LangBot",
-  "description": "Open-source platform for building AI agents and instant-messaging bots.",
+  "description": "Open-source platform for AI agents that work in your chat apps, connecting models, knowledge bases and workflows to Slack, Discord, WeChat, QQ and more.",
   "branch": "master",
   "folders": ["docs/en"]
 }
