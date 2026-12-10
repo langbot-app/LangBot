@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
@@ -65,7 +66,7 @@ for _ in range(3):
 
 
 @pytest.mark.asyncio
-@settings(max_examples=15, deadline=None)
+@scaled_settings(max_examples=15, deadline=None)
 @given(extra=st.lists(workspace, max_size=8), size=st.integers(1, 4), value=metadata)
 @example(extra=[], size=2, value='\ud800')
 @example(extra=['west', 'east'], size=1, value='長' * 8192)

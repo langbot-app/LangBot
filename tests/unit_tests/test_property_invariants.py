@@ -4,7 +4,8 @@ from io import BytesIO
 import json
 from zipfile import ZipFile
 
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 import pytest
 import sqlalchemy as sa
 
@@ -20,7 +21,7 @@ from langbot.pkg.vector.filter_utils import SUPPORTED_OPS, normalize_filter
 from langbot_plugin.skill_store import SkillStore
 
 
-fast = settings(derandomize=True, deadline=None, max_examples=100)
+fast = scaled_settings(derandomize=True, deadline=None, max_examples=100)
 short_text = st.text(max_size=24)
 json_values = st.recursive(
     st.none() | st.booleans() | st.integers(-100, 100) | st.floats(allow_nan=False, allow_infinity=False) | short_text,

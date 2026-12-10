@@ -10,7 +10,8 @@ from weakref import WeakKeyDictionary
 
 import pytest
 import quart
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 
 from langbot.pkg.api.http.controller.groups.knowledge.base import KnowledgeBaseRouterGroup
 from langbot.pkg.api.http.controller.groups.pipelines.pipelines import PipelinesRouterGroup
@@ -29,7 +30,7 @@ WRITES = tuple(('POST', f'/api/v1/{root}') for root in ROOTS[:-1]) + (
     ('POST', '/api/v1/user/auth'),
     ('PUT', '/api/v1/workspaces/current/language'),
 )
-FUZZ = settings(max_examples=20, deadline=None, derandomize=True)
+FUZZ = scaled_settings(max_examples=20, deadline=None, derandomize=True)
 TEXT = st.text(alphabet=st.characters(blacklist_categories=('Cs',)), max_size=96)
 # All generated bodies are invalid JSON or valid JSON with a non-object root.
 BODY = st.one_of(

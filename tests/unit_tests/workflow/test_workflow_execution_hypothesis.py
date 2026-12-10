@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.service.workflow import WorkflowService
@@ -111,7 +112,7 @@ async def test_interpolation_validation_and_single_pass(key, kind):
 
 @given(st.integers(0, 35), st.integers(1, 30), st.integers(-1, 1))
 @example(501, 501, 0)
-@settings(deadline=None)
+@scaled_settings(deadline=None)
 async def test_iteration_and_step_budget(count, limit, delta):
     graph = loop_graph(count)
     graph['nodes'][1]['config']['limit'] = limit
@@ -126,7 +127,7 @@ async def test_iteration_and_step_budget(count, limit, delta):
 
 
 @given(st.booleans(), st.integers(1, 8))
-@settings(max_examples=12, deadline=None)
+@scaled_settings(max_examples=12, deadline=None)
 async def test_cancellation_and_sibling_failure_are_workspace_scoped(cancel_first, depth):
     graph, _ = branches([True] * depth)
     graph['nodes'][-1]['config'] = {'mode': 'number', 'input': '{{ trigger.text }}'}
@@ -233,7 +234,7 @@ async def test_nonpositive_retry_budget_still_attempts_step(retry, keep_going):
         max_size=8,
     )
 )
-@settings(max_examples=12, deadline=None)
+@scaled_settings(max_examples=12, deadline=None)
 async def test_persisted_table_steps_respect_workspace_and_simulation(actions):
     engine = create_async_engine('sqlite+aiosqlite:///:memory:')
     manager = PersistenceManager(SimpleNamespace())

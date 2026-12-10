@@ -3,7 +3,8 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -25,7 +26,7 @@ def populate(db, page_size, discarded):
 @example(1024, 0)
 @example(4096, 1)
 @given(st.sampled_from([1024, 2048, 4096, 8192]), st.integers(min_value=0, max_value=24))
-@settings(max_examples=12, deadline=None)
+@scaled_settings(max_examples=12, deadline=None)
 async def test_free_pages_reclaimed_without_changing_live_rows(page_size, discarded):
     with TemporaryDirectory() as temp, pytest.MonkeyPatch.context() as patch:
         patch.setattr(reclamation, 'PAUSE_SECONDS', 0)

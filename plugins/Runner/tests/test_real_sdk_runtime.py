@@ -22,6 +22,7 @@ PLUGINS = {
     "claude-code-agent": "ClaudeCodeAgent",
     "codex-agent": "CodexAgent",
     "dify-agent": "DifyAgent",
+    "multica-agent": "MulticaAgent",
     "n8n-agent": "N8nAgent",
 }
 
@@ -68,10 +69,12 @@ def test_real_sdk_discovers_and_initializes_runner(runtime_evidence):
 
 
 def test_real_sdk_dispatches_config_failure(runtime_evidence):
-    _, evidence = runtime_evidence
+    plugin, evidence = runtime_evidence
     results = evidence["invalid_results"]
     assert [item["type"] for item in results] == ["run.failed"]
     assert results[0]["data"]["code"].endswith(".config_invalid"), results
+    if plugin == "multica-agent":
+        assert results[0]["data"]["code"] == "multica.config_invalid"
     assert results[0]["sequence"] == 1
 
 

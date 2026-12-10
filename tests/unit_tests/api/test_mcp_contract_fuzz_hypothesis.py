@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import sqlalchemy as sa
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.service.apikey import ApiKeyService
@@ -100,7 +101,7 @@ async def post(client, body, key):
 
 @pytest.mark.asyncio
 @given(value=st.one_of(st.none(), st.integers(), st.text(max_size=32), st.lists(st.booleans(), max_size=4)))
-@settings(max_examples=12, deadline=None)
+@scaled_settings(max_examples=12, deadline=None)
 async def test_invalid_rpc_and_tool_contracts(value):
     async with mounted() as (client, _):
         for body in (b'{"jsonrpc":', json.dumps(value).encode()):
@@ -120,7 +121,7 @@ async def test_invalid_rpc_and_tool_contracts(value):
 @given(identifier=st.one_of(st.uuids().map(str), st.text(max_size=40)))
 @example(identifier='\x00雪\n')
 @example(identifier='00000000-0000-0000-0000-000000000000')
-@settings(max_examples=8, deadline=None)
+@scaled_settings(max_examples=8, deadline=None)
 async def test_workspace_pipeline_access(identifier):
     async with mounted() as (client, db):
 
