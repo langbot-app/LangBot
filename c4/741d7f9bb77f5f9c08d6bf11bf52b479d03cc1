@@ -1,0 +1,32 @@
+dev-docs/review/issue-3438-round5-connector-controller.md
+  h_646b9ba2de3fc4 1-40
+dev-docs/review/issue-3438-round5-trace-alerts.md
+  h_646b9ba2de3fc4 1-35
+src/langbot/pkg/alerts/service.py
+  h_646b9ba2de3fc4 243-244,263,265,271-287,289,305-306
+src/langbot/pkg/operation_trace/service.py
+  h_646b9ba2de3fc4 35,57,1735-1740
+src/langbot/pkg/pipeline/aggregator.py
+  h_646b9ba2de3fc4 323-324,330,334-336,465,467,469-474
+src/langbot/pkg/plugin/handler.py
+  h_646b9ba2de3fc4 1162
+tests/unit_tests/alerts/test_alerts_state_machine_hypothesis.py
+  h_646b9ba2de3fc4 1-175
+tests/unit_tests/pipeline/test_controller_aggregator_hypothesis.py
+  h_646b9ba2de3fc4 1-212
+tests/unit_tests/plugin/test_connector_lifecycle_hypothesis.py
+  h_646b9ba2de3fc4 1-166
+tests/unit_tests/test_operation_trace_hypothesis.py
+  h_646b9ba2de3fc4 1-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c4741d7f9bb77f5f9c08d6bf11bf52b479d03cc1",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
