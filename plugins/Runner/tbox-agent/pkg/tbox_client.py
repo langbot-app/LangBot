@@ -65,6 +65,21 @@ class AsyncTboxClient:
         except (RuntimeError, ValueError):
             raise TboxAPIError("Tbox upload worker failed", code="tbox.upload_error") from None
 
+    async def image_answers(self, app_id, conversation_id, message_id, lanes):
+        request = dict(
+            operation="image_answers",
+            api_key=self.api_key,
+            app_id=app_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            lanes=lanes,
+        )
+        try:
+            async with aclosing(vendor_stream(request, timeout=self.timeout)) as rows:
+                return await anext(rows)
+        except (RuntimeError, ValueError, TimeoutError, StopAsyncIteration):
+            raise TboxAPIError("Could not read the current Tbox image answer", code="tbox.output_unavailable") from None
+
     async def chat(self, app_id, user_id, query, stream=True, conversation_id=None, files=None):
         payload = dict(
             operation="chat",

@@ -10,6 +10,7 @@ import json
 import logging
 import mimetypes
 import typing
+import uuid
 from urllib.parse import urlsplit
 
 import httpx
@@ -57,7 +58,27 @@ def _event_tool(payload: dict) -> str | None:
     return None
 
 
-async def _iter_sse_json(response, max_stream_bytes: int = MAX_STREAM_BYTES):
+async def _iter_sse_json(response, max_stream_bytes: int = MAX_STREAM_BYTES, *, lookup_files=None):
+    if getattr(response, "headers", {}).get("content-type", "").split(";", 1)[0].strip().lower() == "application/json":
+        try:
+            result = json.loads(await limited_body(response, DifyAPIError))
+        except ValueError:
+            raise DifyAPIError("Dify returned invalid response JSON", code="dify.response_invalid") from None
+        if not isinstance(result, dict):
+            raise DifyAPIError("Dify returned an invalid message", code="dify.response_invalid")
+        if isinstance(result.get("data"), dict) and "outputs" in result["data"]:
+            yield {**result, "event": "workflow_finished"}
+        elif "answer" in result or "message_files" in result:
+            yield {**result, "event": "message"}
+            files = result.get("message_files")
+            if files is None and lookup_files is not None:
+                files = await lookup_files(result)
+            yield {**result, "event": "message_end", "files": files or []}
+        elif result.get("event") == "error":
+            yield result
+        else:
+            raise DifyAPIError("Dify returned an unrecognized response", code="dify.response_invalid")
+        return
     # The default budget keeps the native 1 MiB event cap; a raised budget lifts
     # it proportionally so one large tool observation can still pass.
     max_line_bytes = max(MAX_LINE_CHARS, max_stream_bytes // (MAX_STREAM_BYTES // MAX_LINE_CHARS))
@@ -114,6 +135,40 @@ class AsyncDifyClient:
         self.base_url = endpoint(base_url).rstrip("/")
         self.timeout = timeout
         self.max_stream_bytes = max_stream_bytes
+        self.response_mode = "streaming"
+
+    async def _current_message_files(self, client, reply, user):
+        # Some blocking Dify versions expose output files only in the chat history.
+        # Never infer ownership from the newest row in a busy group.
+        message = reply.get("message_id") or reply.get("id")
+        conversation = reply.get("conversation_id")
+        try:
+            uuid.UUID(str(message))
+            uuid.UUID(str(conversation))
+        except ValueError:
+            return []
+        try:
+            async with client.stream(
+                "GET",
+                "/messages",
+                params={"conversation_id": conversation, "user": user, "limit": 20},
+                headers={"Authorization": f"Bearer {self.api_key}"},
+            ) as response:
+                response.raise_for_status()
+                page = json.loads(await limited_body(response, DifyAPIError))
+            for row in page.get("data", []):
+                if (
+                    isinstance(row, dict)
+                    and row.get("id") == message
+                    and row.get("conversation_id", conversation) == conversation
+                ):
+                    return row.get("message_files") or []
+        except (httpx.HTTPError, ValueError, DifyAPIError, AttributeError):
+            # The text in a successful blocking response is independently usable.
+            pass
+        if not reply.get("answer"):
+            raise DifyAPIError("Could not resolve files for the completed Dify message", code="dify.output_missing")
+        return []
 
     @deadline
     async def chat_messages(
@@ -139,7 +194,7 @@ class AsyncDifyClient:
                 "inputs": inputs,
                 "query": query,
                 "user": user,
-                "response_mode": "streaming",
+                "response_mode": self.response_mode,
                 "conversation_id": conversation_id,
                 "files": files,
             }
@@ -162,7 +217,16 @@ class AsyncDifyClient:
                             code="dify.http_error",
                         )
 
-                    async for event in _iter_sse_json(response, self.max_stream_bytes):
+                    lookup_files = None
+                    if (
+                        self.response_mode == "blocking"
+                        and getattr(getattr(self, "file_outputs", None), "outputs", None) is not None
+                    ):
+
+                        async def lookup_files(reply):
+                            return await self._current_message_files(client, reply, user)
+
+                    async for event in _iter_sse_json(response, self.max_stream_bytes, lookup_files=lookup_files):
                         yield event
             except httpx.TimeoutException:
                 raise DifyAPIError(
@@ -196,7 +260,7 @@ class AsyncDifyClient:
             payload = {
                 "inputs": inputs,
                 "user": user,
-                "response_mode": "streaming",
+                "response_mode": self.response_mode,
                 "files": files,
             }
 

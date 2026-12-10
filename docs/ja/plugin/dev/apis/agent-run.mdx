@@ -276,6 +276,8 @@ Runner は自身の実行ディレクトリで生成したファイルを、Box 
 
 対応する SDK と Core では、Codex、Claude Code、ACP のローカルモードで、実行に権限があればファイルの返信が既定で有効になります。`local-output-files-enabled` を `false` にすると返信を無効にできます。ローカルモードでは Runner とエージェントのプロセスが同じ作業ディレクトリを使用します。
 
+リモート Runner は接続先サービスのファイル API を利用します。Dify、n8n、Multica、DeerFlow、Langflow、WeKnora は今回の応答に含まれる成果物を返信できます。Langflow が添付ファイルを受け取るには入力用のコンポーネントを指定します。Coze と DashScope のワークフローでは、設定済みの LangBot Asset Gateway の `deliver_output_bytes` で 512 KiB 以下のファイルを明示的に返せます。TBox は対応する画像の返信を扱えます。入力と設定の条件は各プラグインの README を参照してください。`output-files-enabled` を `false` にするとリモートファイルの返信を無効にできます。
+
 `BoxFile` は `id`、`name`、`type`、`size`、任意の `path` を含みます。出力ファイルには `artifact_id`、`mime_type`、`digest`、`lifecycle`、`expires_at` も含まれます。`id` は従来どおり run 内の UUID ハンドルで、読み取り、commit、返信にはこの値を使います。`artifact_id` はアカウントの Artifact API の権限を与えません。入力添付ファイルのメタデータは変わらず、明示的にインポートして初めてサンドボックスのパスが生成されます。出力ハンドルは今回の run に属し、重複送信できません。
 
 `read_run_file` は [Artifact の読み取り](/ja/develop/artifacts) と同じモード、文字範囲、ページ範囲を使用し、実行中は送信後も読み取れます。commit には明示的な公開ポリシーが必要で、開始時に固定し、提出時に再確認します。受取人は終了後もアカウント Artifact API で管理できますが、ほかのアカウント、キー、run に権限は付与されません。初回公開では `lifecycle="persistent"`、`expires_at=None` となり、再試行は後からの release を維持します。エクスポート、読み取り、返信は自動 commit しません。未公開出力には時間制限付きクリーンアップを行い、失敗時は元の 24 時間の期限が適用されます。設定は [公開と解放](/ja/develop/artifacts#runner-の出力ファイル) を参照してください。

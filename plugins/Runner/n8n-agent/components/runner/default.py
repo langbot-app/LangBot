@@ -5,6 +5,8 @@ Real n8n webhook integration supporting streaming and non-streaming responses.
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import logging
 import math
 import typing
@@ -23,6 +25,12 @@ from pkg.n8n_client import (
     N8nConfigError,
 )
 from pkg.scoped_identity import scoped_identity
+
+try:
+    from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs, iter_remote_inputs
+except ImportError:
+    RemoteOutputs = iter_remote_inputs = None
+
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +163,8 @@ class DefaultRunner(Runner):
             "timeout": timeout,
             "output_key": config.get("output-key", "response"),
             "response_handling": response_handling,
+            "input_files_enabled": _to_bool(config.get("input-files-enabled"), True),
+            "output_files_enabled": _to_bool(config.get("output-files-enabled"), True),
             "langbot_assets_enabled": _to_bool(config.get("langbot-assets-enabled"), False),
             "asset_gateway_host": str(config.get("langbot-assets-gateway-host") or "0.0.0.0"),
             "asset_gateway_port": _to_int(config.get("langbot-assets-gateway-port"), 8765),
@@ -282,6 +292,21 @@ class DefaultRunner(Runner):
             )
             return
 
+        outputs = (
+            RemoteOutputs.for_run(
+                ctx, enabled=config["output_files_enabled"] and config["response_handling"] != "ignore"
+            )
+            if RemoteOutputs
+            else None
+        )
+        events = self._run_webhook(ctx, config, outputs)
+        async with contextlib.aclosing(events):
+            outgoing = outputs.finish(ctx, events, error_prefix="n8n") if outputs is not None else events
+            async with contextlib.aclosing(outgoing):
+                async for result in outgoing:
+                    yield result
+
+    async def _run_webhook(self, ctx, config, outputs):
         client = AsyncN8nClient(
             webhook_url=config["webhook_url"],
             timeout=config["timeout"],
@@ -289,6 +314,7 @@ class DefaultRunner(Runner):
             response_handling=config["response_handling"],
         )
 
+        client.read_files = outputs is not None
         # Get text input
         user_message = ctx.input.to_text()
 
@@ -326,6 +352,21 @@ class DefaultRunner(Runner):
             payload[config["asset_gateway_input_name"]] = asset_registration.token
 
         try:
+            if config["input_files_enabled"] and iter_remote_inputs is not None:
+                binary = {
+                    item.ref: {
+                        "data": base64.b64encode(item.content).decode("ascii"),
+                        "fileName": item.name,
+                        "mimeType": item.mime_type,
+                    }
+                    async for item in iter_remote_inputs(ctx)
+                }
+                if binary:
+                    if "binary" in payload:
+                        raise N8nAPIError(
+                            "Webhook parameter binary conflicts with current file inputs", code="n8n.input_error"
+                        )
+                    payload["binary"] = binary
             async for event in client.call_webhook(
                 payload=payload,
                 auth_type=auth_type,
@@ -333,29 +374,47 @@ class DefaultRunner(Runner):
             ):
                 event_type = event.get("type")
 
-                if event_type == "item":
+                if event_type == "file" and outputs is not None:
+                    await outputs.add(
+                        event["filename"], event["content"], mime_type=event["mime_type"], source_id=event["source_id"]
+                    )
+                    has_response = True
+                elif event_type == "unavailable_file":
+                    raise N8nAPIError(
+                        "n8n returned a file but this run cannot deliver it", code="n8n.file_delivery_unavailable"
+                    )
+                elif event_type == "item":
                     # Streaming chunk
                     content = event.get("content", "")
                     full_content += content
                     has_response = True
 
                     # Yield delta for each chunk
-                    yield RunnerResult.message_delta(ctx.run_id, MessageChunk(role="assistant", content=full_content))
+                    yield RunnerResult.message_delta(
+                        ctx.run_id, MessageChunk(role="assistant", content=full_content, all_content=full_content)
+                    )
 
                 elif event_type == "end":
                     # Streaming completed
                     if full_content:
                         yield RunnerResult.message_delta(
-                            ctx.run_id, MessageChunk(role="assistant", content=full_content, is_final=True)
+                            ctx.run_id,
+                            MessageChunk(
+                                role="assistant", content=full_content, all_content=full_content, is_final=True
+                            ),
                         )
 
                 elif event_type == "json":
                     # Non-streaming response
                     output_content = event.get("content", "")
                     if output_content:
+                        full_content = f"{full_content}\n{output_content}" if full_content else output_content
                         has_response = True
                         yield RunnerResult.message_delta(
-                            ctx.run_id, MessageChunk(role="assistant", content=output_content, is_final=True)
+                            ctx.run_id,
+                            MessageChunk(
+                                role="assistant", content=full_content, all_content=full_content, is_final=True
+                            ),
                         )
 
         except N8nAPIError as e:

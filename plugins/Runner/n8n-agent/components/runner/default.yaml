@@ -11,6 +11,22 @@ metadata:
 spec:
   usages: [agent]
   config:
+    - name: output-files-enabled
+      label: {en_US: Deliver output files, zh_Hans: 回传输出文件}
+      description:
+        en_US: Send file responses from this service to the current conversation when the run is authorized.
+        zh_Hans: 本轮获准回复时，将服务返回的文件发到原会话。
+      type: boolean
+      required: false
+      default: true
+    - name: input-files-enabled
+      label: {en_US: Include input file bytes, zh_Hans: 发送输入文件内容}
+      description:
+        en_US: Add authorized attachments to the JSON webhook body as n8n binary data. Disable for reference-only workflows.
+        zh_Hans: 将已获准的附件内容加入 webhook 的 binary 字段。只使用附件引用的工作流可关闭。
+      type: boolean
+      required: false
+      default: true
     - name: user-id-source
       label:
         en_US: Provider User Identity

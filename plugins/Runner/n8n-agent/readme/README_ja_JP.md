@@ -2,6 +2,11 @@
 
 [English](../README.md) · [简体中文](README_zh_Hans.md)
 
+## ファイルの送受信
+
+入力権限のある添付は、既存の `attachments` メタデータに加え、リクエスト JSON の `binary[ref]` に `data`（base64）、`fileName`、`mimeType` を含めます。最大 20 件、各 10 MiB、合計 50 MiB です。`input-files-enabled=false` にすると従来の参照のみを渡します。
+出力を返信するには **Respond to Webhook** の **Binary File** を選び、必要に応じて `Content-Disposition: attachment; filename="summary.xlsx"` を設定します。小さなファイルは JSON の `binary.<key>.data`（base64）、`fileName`、`mimeType` でも返せます。`output-files-enabled=false` で停止できます。`response-handling=ignore` ではレスポンス本文を読みません。
+
 ## 概要
 
 n8n ワークフローの Webhook を LangBot Runner として実行します。

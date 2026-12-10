@@ -9,6 +9,12 @@ posted to that session, which runs the selected Multica agent; the runner waits 
 the agent's reply and sends it back to the chat. The same conversation is visible
 in the Multica web app under **Chat**.
 
+## Files in a conversation
+
+Current message attachments are uploaded to the target Multica chat session and bound when the chat task is submitted. The agent can use `multica attachment upload <filename>` during that task. LangBot returns the attachments Multica binds to that task’s assistant reply. Set `attachment-download-origin` to the exact HTTPS origin of your storage CDN if your Multica server redirects attachment downloads there. The Runner sends its Multica credentials only to the configured Multica server.
+
+File return is enabled by default when the Host grants it for the run. Set `output-files-enabled` to false to turn off file return independently of input attachments. File transfer requires an SDK and service version supporting the APIs above.
+
 ## Runner ID
 
 `plugin:langbot-team/MulticaAgent/default`

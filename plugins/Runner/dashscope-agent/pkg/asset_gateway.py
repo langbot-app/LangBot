@@ -21,6 +21,24 @@ from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.mcp_protocol import handle_mcp_payload, mcp_tool_error
 from langbot_plugin.api.proxies.invocation import invocation_capability
 
+try:
+    from langbot_plugin.api.agent_tools import remote_outputs
+except ImportError:
+    remote_outputs = None
+
+RemoteOutputTools = getattr(remote_outputs, "RemoteOutputTools", None)
+
+
+def output_delivery(ctx, config):
+    if (
+        RemoteOutputTools is not None
+        and config["langbot_assets_enabled"]
+        and ctx.config.get("output-files-enabled", True) is True
+    ):
+        return remote_outputs.RemoteOutputs.for_run(ctx)
+    return None
+
+
 MAX_BODY = 1024 * 1024
 MAX_CONNECTIONS = 16
 
@@ -43,12 +61,12 @@ async def _create_tenant_free_listener(connected, host, port):
 
 
 class Registration:
-    def __init__(self, gateway, api, ctx, ttl, authority, context):
+    def __init__(self, gateway, api, ctx, ttl, authority, context, outputs=None):
         self.context = context
         self.authority = authority
         self.gateway = gateway
         self.token = secrets.token_urlsafe(32)
-        self.tools = AgentRunExternalTools(api, ctx)
+        self.tools = RemoteOutputTools(api, ctx, outputs) if outputs is not None else AgentRunExternalTools(api, ctx)
         self.expires_at = time.monotonic() + ttl
 
     @property
@@ -138,11 +156,18 @@ class Gateway:
 
                 class Resolver:
                     async def list_tools(self):
-                        return AgentRunExternalTools.all_mcp_tools(include_run_token=True)
+                        if header_token:
+                            registration = gateway._registration_for_token(header_token)
+                            if registration is None:
+                                raise PermissionError("A valid LangBot run_token is required")
+                            return registration.tools.mcp_tools(include_run_token=True)
+                        return (RemoteOutputTools or AgentRunExternalTools).all_mcp_tools(include_run_token=True)
 
                     async def call_tool(self, name, arguments):
                         arguments = dict(arguments)
                         token = str(arguments.pop("run_token", "") or header_token)
+                        if header_token and token != header_token:
+                            return mcp_tool_error("Conflicting LangBot run tokens")
                         registration = gateway._registration_for_token(token)
                         if registration is None:
                             return mcp_tool_error("A valid LangBot run_token is required")
@@ -262,6 +287,6 @@ async def register_assets(owner, api, ctx, config):
                 await gateway.stop()
                 raise
         authority.require_active()
-        registration = Registration(gateway, api, ctx, ttl, authority, copy_context())
+        registration = Registration(gateway, api, ctx, ttl, authority, copy_context(), config.get("_outputs"))
         gateway.registrations[registration.token] = registration
         return registration

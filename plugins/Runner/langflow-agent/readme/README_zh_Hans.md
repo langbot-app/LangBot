@@ -8,6 +8,12 @@ Tweaks 必须是 JSON 对象（JSON 字符串或对象）。缺失、null、空�
 
 Langflow Agent 将 Langflow flow 接入 LangBot 运行器。插件调用 Langflow Run API，把 LangBot 输入映射到 flow，并从 Langflow 响应中提取最终消息。启用 Asset Gateway 后，还可以向 flow 注入当前运行的短期 LangBot 资产 token。
 
+## 聊天中的文件收发
+
+要接收原件，请将 `input-file-component` 设为此流程的 Read File 组件 ID，如 `File-a1b2`。Runner 把获准读取的附件上传到该流程，并把返回的存储路径传入该组件的 `path` 列表。回传时，让 Chat Output 返回含 `files` 的助手 Message，路径必须属于该流程的文件存储。Runner 从本次执行中与该流程、会话匹配的最终 Machine 消息读取文件。
+
+Host 授予本轮文件交付权限时，回传默认开启。设置 `output-files-enabled: false` 可单独关闭回传，输入附件仍可处理。文件收发需要相应版本的 SDK 和上游服务支持。
+
 ## 运行器 ID
 
 `plugin:langbot-team/LangflowAgent/default`

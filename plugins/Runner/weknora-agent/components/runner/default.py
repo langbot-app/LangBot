@@ -6,6 +6,7 @@ Runner protocol v1.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import typing
@@ -113,6 +114,24 @@ class DefaultRunner(Runner):
         return session_id, True
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
+        from contextlib import aclosing
+
+        try:
+            from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs, iter_remote_inputs
+        except ModuleNotFoundError as exc:
+            if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
+                raise
+            outputs = None
+            iter_remote_inputs = None
+        else:
+            outputs = RemoteOutputs.for_run(ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True)
+        events = self._run(ctx, outputs, iter_remote_inputs)
+        outgoing = outputs.finish(ctx, events, error_prefix="weknora") if outputs is not None else events
+        async with aclosing(events), aclosing(outgoing):
+            async for result in outgoing:
+                yield result
+
+    async def _run(self, ctx: RunnerContext, outputs, iter_remote_inputs) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run the WeKnora app."""
         try:
             user_tag = self._get_user_tag(ctx)  # Validate identity before constructing any upstream client.
@@ -130,7 +149,20 @@ class DefaultRunner(Runner):
             session_id, _created = await self._ensure_session_id(ctx, client, config["timeout"], user_tag)
             input_text = self._get_input_text(ctx, config["base_prompt"])
 
+            if iter_remote_inputs is not None and ctx.input.attachments:
+                files = {}
+                async for item in iter_remote_inputs(ctx):
+                    encoded = base64.b64encode(item.content).decode("ascii")
+                    if item.mime_type in {"image/png", "image/jpeg", "image/gif", "image/webp"}:
+                        files.setdefault("images", []).append({"data": f"data:{item.mime_type};base64,{encoded}"})
+                    else:
+                        documents = files.setdefault("attachment_uploads", [])
+                        if len(documents) >= 5:
+                            raise WeKnoraAPIError("WeKnora accepts up to five inline document attachments per request")
+                        documents.append({"file_name": item.name, "file_size": len(item.content), "data": encoded})
+                config["user_files"] = files
             if config["app_type"] == "agent":
+                config["outputs"] = outputs
                 results = self._run_runner_chat(ctx, client, config, session_id, input_text, user_tag)
             else:
                 results = self._run_knowledge_chat(ctx, client, config, session_id, input_text, user_tag)
@@ -176,6 +208,12 @@ class DefaultRunner(Runner):
         is_final = False
         saw_chunk = False
         should_stream = self._should_stream(ctx)
+        outputs = config.get("outputs")
+        assistant_id = None
+        request_id = None
+        ambiguous = False
+        artifacts = []
+        suspended = False
 
         async for chunk in client.agent_chat(
             session_id=session_id,
@@ -185,6 +223,7 @@ class DefaultRunner(Runner):
             knowledge_base_ids=config["knowledge_base_ids"],
             web_search_enabled=config["web_search_enabled"],
             timeout=config["timeout"],
+            **({"user_files": config["user_files"]} if config.get("user_files") else {}),
         ):
             saw_chunk = True
             logger.debug(f"WeKnora agent chunk: {chunk}")
@@ -192,6 +231,26 @@ class DefaultRunner(Runner):
             response_type = chunk.get("response_type", "")
             content = chunk.get("content", "")
             done = bool(chunk.get("done", False))
+
+            if response_type == "agent_query" and outputs is not None:
+                if chunk.get("session_id") != session_id or (
+                    assistant_id and assistant_id != chunk.get("assistant_message_id")
+                ):
+                    ambiguous = True
+                assistant_id = chunk.get("assistant_message_id")
+                request_id = chunk.get("id")
+                continue
+            if response_type == "stop" and outputs is not None:
+                raise WeKnoraAPIError("WeKnora stopped the agent run", code="weknora.stopped")
+            if response_type == "complete" and done and outputs is not None:
+                data = chunk.get("data") or {}
+                if data.get("suspended"):
+                    suspended = True
+                elif data.get("artifacts"):
+                    if ambiguous or not assistant_id or (request_id and request_id != chunk.get("id")):
+                        raise WeKnoraAPIError("WeKnora did not bind the artifacts to this reply")
+                    artifacts = data["artifacts"]
+                continue
 
             if response_type == "tool_call":
                 tool_data = chunk.get("data", {})
@@ -226,7 +285,9 @@ class DefaultRunner(Runner):
                 if should_stream and pending_answer and (message_count % 8 == 0 or is_final):
                     yield RunnerResult.message_delta(
                         ctx.run_id,
-                        MessageChunk(role="assistant", content=pending_answer, is_final=is_final),
+                        MessageChunk(
+                            role="assistant", content=pending_answer, all_content=pending_answer, is_final=is_final
+                        ),
                     )
                 continue
 
@@ -236,14 +297,16 @@ class DefaultRunner(Runner):
         if not saw_chunk:
             raise WeKnoraAPIError("WeKnora API returned no response", code="weknora.empty_response")
 
-        if not pending_answer:
+        if outputs is not None and artifacts and not suspended:
+            await client.collect_artifacts(outputs, session_id, assistant_id, artifacts, config["timeout"])
+        if not pending_answer and not (outputs is not None and outputs.file_ids):
             raise WeKnoraAPIError("WeKnora API returned an empty answer", code="weknora.empty_response")
 
         if pending_answer and (not should_stream or not is_final):
             if should_stream:
                 yield RunnerResult.message_delta(
                     ctx.run_id,
-                    MessageChunk(role="assistant", content=pending_answer, is_final=True),
+                    MessageChunk(role="assistant", content=pending_answer, all_content=pending_answer, is_final=True),
                 )
             else:
                 yield RunnerResult.message_completed(
@@ -273,6 +336,7 @@ class DefaultRunner(Runner):
             agent_id=config["agent_id"],
             knowledge_base_ids=config["knowledge_base_ids"],
             timeout=config["timeout"],
+            **({"user_files": config["user_files"]} if config.get("user_files") else {}),
         ):
             saw_chunk = True
             logger.debug(f"WeKnora chat chunk: {chunk}")
@@ -292,7 +356,9 @@ class DefaultRunner(Runner):
                 if should_stream and pending_answer and (message_count % 8 == 0 or is_final):
                     yield RunnerResult.message_delta(
                         ctx.run_id,
-                        MessageChunk(role="assistant", content=pending_answer, is_final=is_final),
+                        MessageChunk(
+                            role="assistant", content=pending_answer, all_content=pending_answer, is_final=is_final
+                        ),
                     )
                 continue
 
@@ -309,7 +375,7 @@ class DefaultRunner(Runner):
             if should_stream:
                 yield RunnerResult.message_delta(
                     ctx.run_id,
-                    MessageChunk(role="assistant", content=pending_answer, is_final=True),
+                    MessageChunk(role="assistant", content=pending_answer, all_content=pending_answer, is_final=True),
                 )
             else:
                 yield RunnerResult.message_completed(

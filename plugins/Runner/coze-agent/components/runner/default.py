@@ -11,6 +11,7 @@ import logging
 import mimetypes
 import os
 import typing
+from contextlib import aclosing
 from urllib.parse import urlsplit
 
 from langbot_plugin.api.definition.components.runner.runner import Runner
@@ -19,7 +20,7 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
-from pkg.asset_gateway import register_assets
+from pkg.asset_gateway import output_delivery, register_assets
 from pkg.coze_client import (
     AsyncCozeClient,
     CozeAPIError,
@@ -513,6 +514,16 @@ class DefaultRunner(Runner):
             )
             return
 
+        outputs = output_delivery(ctx, config)
+        if outputs is not None:
+            config["_outputs"] = outputs
+        async with aclosing(self._run(ctx, config, outputs)) as results:
+            outgoing = outputs.finish(ctx, results, error_prefix="coze") if outputs is not None else results
+            async with aclosing(outgoing):
+                async for result in outgoing:
+                    yield result
+
+    async def _run(self, ctx, config, outputs):
         client = AsyncCozeClient(
             api_key=config["api_key"],
             api_base=config["api_base"],
@@ -542,6 +553,7 @@ class DefaultRunner(Runner):
         text_filter = ThinkingFilter(config["remove_think"], (("🤔", "💬"),))
         full_reasoning = ""
         has_response = False
+        provider_completed = False
         usage: dict[str, typing.Any] | None = None
 
         # Optionally register a run-scoped LangBot asset token and pass it to the
@@ -567,6 +579,13 @@ class DefaultRunner(Runner):
                 data = chunk.get("data", {})
                 logger.debug(f"Coze event: {event_type}")
 
+                if (
+                    outputs is not None
+                    and event_type.startswith("conversation.message.")
+                    and data.get("type") not in (None, "answer")
+                ):
+                    # Tool traces may include file bytes or the run token.
+                    continue
                 usage = _usage_from_payload(data) or usage
 
                 if event_type == "conversation.message.delta":
@@ -603,6 +622,7 @@ class DefaultRunner(Runner):
                         final_conversation_id = data["conversation_id"]
 
                 elif event_type.endswith(".done") or event_type == "conversation.chat.completed":
+                    provider_completed |= event_type == "conversation.chat.completed"
                     # Track conversation_id for stateful session
                     if data.get("conversation_id"):
                         final_conversation_id = data["conversation_id"]
@@ -635,6 +655,14 @@ class DefaultRunner(Runner):
             if full_reasoning:
                 final_content = f"🤔\n{full_reasoning}\n💬\n{final_content}".strip()
 
+            if outputs is not None:
+                await outputs.seal()
+            if outputs is not None and outputs.file_ids:
+                if not provider_completed:
+                    raise CozeAPIError(
+                        "Coze did not confirm completion of the file-producing run", code="coze.incomplete"
+                    )
+                has_response = True
             if not has_response:
                 yield RunnerResult.run_failed(
                     ctx.run_id,
@@ -647,7 +675,8 @@ class DefaultRunner(Runner):
 
             # Yield final message
             yield RunnerResult.message_delta(
-                ctx.run_id, MessageChunk(role="assistant", content=final_content, is_final=True)
+                ctx.run_id,
+                MessageChunk(role="assistant", content=final_content, all_content=final_content, is_final=True),
             )
 
         except CozeAPIError as e:

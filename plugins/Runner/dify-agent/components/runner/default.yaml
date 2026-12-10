@@ -11,6 +11,24 @@ metadata:
 spec:
   usages: [agent]
   config:
+    - name: output-files-enabled
+      label: {en_US: Deliver output files, zh_Hans: 回传输出文件}
+      description:
+        en_US: Send file responses from this service to the current conversation when the run is authorized.
+        zh_Hans: 本轮获准回复时，将服务返回的文件发到原会话。
+      type: boolean
+      required: false
+      default: true
+    - name: response-mode
+      label: {en_US: Dify response mode, zh_Hans: Dify 响应模式}
+      type: select
+      required: false
+      default: streaming
+      options:
+        - name: streaming
+          label: {en_US: Streaming, zh_Hans: 流式}
+        - name: blocking
+          label: {en_US: Blocking, zh_Hans: 非流式}
     - name: user-id-source
       label:
         en_US: Provider User Identity

@@ -158,4 +158,8 @@ class RunOutputDelivery:
                             retryable=False,
                         )
                         return
+            if kind in ("run.failed", "run.cancelled"):
+                await self.seal()
             yield event
+            if kind in ("run.completed", "run.failed", "run.cancelled"):
+                return

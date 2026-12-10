@@ -15,7 +15,10 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import pytest
 from langbot_plugin.api.entities.builtin.runner import (
     AgentEventContext,
     AgentInput,
@@ -405,3 +408,39 @@ def test_only_a_valid_run_token_enters_the_registration_invocation_context(monke
     binding, config = seen[0]
     assert binding == _binding("a")
     assert config is not None and dict(config) == _config(TENANT_A)
+
+
+@pytest.mark.asyncio
+async def test_agent_passes_only_original_host_images_to_application(monkeypatch):
+    import base64
+
+    pytest.importorskip("langbot_plugin.api.agent_tools.remote_outputs")
+    image = SimpleNamespace(ref="original-ref", name="image.png", type="image", mime_type="image/png", size=8)
+    doc = SimpleNamespace(
+        ref="document-ref", name="book.xlsx", type="file", mime_type="application/octet-stream", size=9
+    )
+    read = AsyncMock(
+        return_value=SimpleNamespace(ref=image.ref, name=image.name, mime_type=image.mime_type, data=b"original")
+    )
+    ctx = SimpleNamespace(
+        input=SimpleNamespace(attachments=[doc, image]),
+        context=SimpleNamespace(available_apis=SimpleNamespace(input_attachments=True)),
+        read_input_attachment=read,
+        config={},
+    )
+    images = await runner_module._input_images(ctx)
+    assert images == ["data:image/png;base64," + base64.b64encode(b"original").decode("ascii")]
+    read.assert_awaited_once_with(image)
+    client = runner_module.DashScopeClient(api_key="fixture-key", app_id="fixture-app", app_type="agent")
+    sent = []
+
+    async def call(kwargs):
+        sent.append(kwargs)
+        yield CHUNK
+
+    monkeypatch.setattr(client, "_call", call)
+    assert [item async for item in client.iter_agent("describe", image_list=images)] == [CHUNK]
+    assert sent[0]["image_list"] == images
+    ctx.context.available_apis.input_attachments = False
+    assert await runner_module._input_images(ctx) == []
+    read.assert_awaited_once()
