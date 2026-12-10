@@ -215,3 +215,12 @@ async def test_shared_input_reader_can_select_only_protocol_attachments(tmp_path
     assert Path(entry["path"]).read_bytes() == b"original" and entry["name"] == "sheet.xlsx"
     assert api.calls == [("att-1", 0)]
     assert ctx.input.attachments == [document, image]
+
+
+def test_repeated_attachment_keeps_the_first_file_on_older_sdk(tmp_path):
+    item = _attachment()
+    api = _API(b"original")
+    first, duplicate = _deliver(_ctx(item, item), api, tmp_path)
+    assert "unavailable" in duplicate and "path" not in duplicate
+    assert Path(first["path"]).read_bytes() == b"original"
+    assert api.calls == [(item.ref, 0)]
