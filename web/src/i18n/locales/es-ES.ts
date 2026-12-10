@@ -2793,8 +2793,7 @@ const esES = {
       noResults: 'No hay documentos',
       dragAndDrop: 'Arrastra y suelta archivos aquí o haz clic para subir',
       uploading: 'Subiendo...',
-      supportedFormats:
-        'Los formatos admitidos dependen del motor de conocimiento y de los analizadores instalados.',
+      supportedFormats: 'Los formatos admitidos incluyen {{formats}}.',
       uploadSuccess: '¡Archivo subido correctamente!',
       uploadError: 'Error al subir el archivo: ',
       uploadingFile: 'Subiendo archivo...',

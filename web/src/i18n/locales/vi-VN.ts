@@ -2733,8 +2733,7 @@ const viVN = {
       noResults: 'Không có tài liệu',
       dragAndDrop: 'Kéo và thả tệp vào đây hoặc nhấp để tải lên',
       uploading: 'Đang tải lên...',
-      supportedFormats:
-        'Các định dạng được hỗ trợ tùy thuộc vào công cụ cơ sở tri thức và các trình phân tích đã cài đặt.',
+      supportedFormats: 'Có thể tải lên các định dạng {{formats}}.',
       uploadSuccess: 'Tải tệp lên thành công!',
       uploadError: 'Tải tệp lên thất bại: ',
       uploadingFile: 'Đang tải tệp lên...',

@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CloudUpload } from 'lucide-react';
+import mime from 'mime';
 import { Card, CardContent } from '@/components/ui/card';
 import {
   Select,
@@ -16,6 +17,20 @@ import { useTranslation } from 'react-i18next';
 import { ParserInfo } from '@/app/infra/entities/api';
 import { CustomApiError, I18nObject } from '@/app/infra/entities/common';
 import { extractI18nObject } from '@/i18n/I18nProvider';
+
+const builtinExtensions = [
+  '.pdf',
+  '.doc',
+  '.docx',
+  '.txt',
+  '.md',
+  '.html',
+  '.zip',
+];
+
+function fileExtension(file: File) {
+  return file.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? '';
+}
 
 interface FileUploadZoneProps {
   kbId: string;
@@ -38,44 +53,52 @@ export default function FileUploadZone({
 
   // Parser selection state
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [installedParsers, setInstalledParsers] = useState<ParserInfo[]>([]);
   const [availableParsers, setAvailableParsers] = useState<ParserInfo[]>([]);
   const [selectedParser, setSelectedParser] = useState<string>('builtin');
   const [loadingParsers, setLoadingParsers] = useState(false);
+  const lookupFile = useRef<File | null>(null);
 
-  // Whether the Knowledge Engine natively supports document parsing.
-  // This is a coarse-grained capability check rather than per-MIME-type filtering.
-  // Fine-grained MIME type declaration (e.g. supported_parse_mime_types on the engine)
-  // would require changes across the SDK, backend, and frontend prop chain;
-  // using an engine-level capability flag keeps the change minimal.
   const ragEngineCanParse =
     ragEngineCapabilities?.includes('doc_parsing') ?? false;
+  const builtinAvailable =
+    ragEngineCanParse &&
+    pendingFile &&
+    builtinExtensions.includes(fileExtension(pendingFile));
 
-  // When a file is selected, check for available parsers
+  // The picker includes formats declared by parsers installed in this workspace.
   useEffect(() => {
-    if (!pendingFile) return;
-
-    const mimeType = pendingFile.type || undefined;
-    setLoadingParsers(true);
+    let active = true;
+    setInstalledParsers([]);
+    setLoadingParsers(false);
+    setPendingFile(null);
     httpClient
-      .listParsers(mimeType)
-      .then((resp) => {
-        const parsers = resp.parsers || [];
-        setAvailableParsers(parsers);
-        if (ragEngineCanParse) {
-          setSelectedParser('builtin');
-        } else if (parsers.length > 0) {
-          setSelectedParser(parsers[0].plugin_id);
-        } else {
-          setSelectedParser('');
-        }
-      })
-      .catch(() => {
-        setAvailableParsers([]);
-      })
-      .finally(() => {
-        setLoadingParsers(false);
+      .listParsers()
+      .then(
+        (resp) => resp.parsers,
+        () => [],
+      )
+      .then((parsers) => {
+        if (active) setInstalledParsers(parsers);
       });
-  }, [pendingFile, ragEngineCanParse]);
+    return () => {
+      active = false;
+      lookupFile.current = null;
+    };
+  }, [kbId]);
+
+  const pluginTypes = new Set(
+    installedParsers.flatMap((parser) => parser.supported_mime_types),
+  );
+  const formats = new Set(ragEngineCanParse ? builtinExtensions : []);
+  const accepted = new Set(formats);
+  for (const type of pluginTypes) {
+    const primary = mime.getExtension(type);
+    formats.add(primary ? `.${primary}` : type);
+    accepted.add(type);
+    for (const ext of mime.getAllExtensions(type) ?? [])
+      accepted.add(`.${ext}`);
+  }
 
   const doUpload = useCallback(
     async (file: File, parserPluginId?: string) => {
@@ -116,7 +139,7 @@ export default function FileUploadZone({
 
   const handleFileSelected = useCallback(
     async (file: File) => {
-      if (isUploading) return;
+      if (isUploading || loadingParsers) return;
 
       // Check file size (10MB limit)
       const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
@@ -125,32 +148,34 @@ export default function FileUploadZone({
         return;
       }
 
-      // Set loadingParsers=true BEFORE pendingFile so both state updates
-      // batch together in the same render. This prevents the auto-upload
-      // effect from firing before parser fetch completes.
+      const extension = fileExtension(file);
+      const builtin =
+        ragEngineCanParse && builtinExtensions.includes(extension);
+      const fileType =
+        !file.type || file.type === 'application/octet-stream'
+          ? mime.getType(extension) || file.type
+          : file.type;
+      lookupFile.current = file;
       setLoadingParsers(true);
+      const parsers = fileType
+        ? await httpClient
+            .listParsers(fileType)
+            .then((resp) => resp.parsers)
+            .catch(() => [])
+        : [];
+      if (lookupFile.current !== file) return;
+      lookupFile.current = null;
+      setLoadingParsers(false);
+      if (builtin && parsers.length === 0) {
+        await doUpload(file);
+        return;
+      }
+      setAvailableParsers(parsers);
+      setSelectedParser(builtin ? 'builtin' : (parsers[0]?.plugin_id ?? ''));
       setPendingFile(file);
     },
-    [isUploading, t],
+    [isUploading, loadingParsers, ragEngineCanParse, doUpload, t],
   );
-
-  // Auto-upload if Knowledge Engine can parse and no external parsers available
-  useEffect(() => {
-    if (
-      pendingFile &&
-      !loadingParsers &&
-      ragEngineCanParse &&
-      availableParsers.length === 0
-    ) {
-      doUpload(pendingFile);
-    }
-  }, [
-    pendingFile,
-    loadingParsers,
-    ragEngineCanParse,
-    availableParsers,
-    doUpload,
-  ]);
 
   const handleConfirmUpload = useCallback(() => {
     if (!pendingFile) return;
@@ -200,18 +225,12 @@ export default function FileUploadZone({
     [handleFileSelected],
   );
 
-  // Show parser selection UI when there are choices to make, or when no parser is available
-  const showParserSelector =
-    pendingFile &&
-    !loadingParsers &&
-    (availableParsers.length > 0 || !ragEngineCanParse);
-
-  const noParserAvailable = !ragEngineCanParse && availableParsers.length === 0;
+  const noParserAvailable = !builtinAvailable && availableParsers.length === 0;
 
   return (
     <Card className="mb-4">
       <CardContent className="p-4">
-        {showParserSelector ? (
+        {pendingFile ? (
           <div className="space-y-3">
             <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
               {pendingFile.name}
@@ -241,7 +260,7 @@ export default function FileUploadZone({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {ragEngineCanParse && (
+                    {builtinAvailable && (
                       <SelectItem value="builtin">
                         {ragEngineName
                           ? extractI18nObject(ragEngineName)
@@ -289,6 +308,7 @@ export default function FileUploadZone({
             <input
               type="file"
               id="file-upload"
+              accept={Array.from(accepted).join(',')}
               className="hidden"
               onChange={handleFileSelect}
               disabled={isUploading || loadingParsers}
@@ -307,7 +327,10 @@ export default function FileUploadZone({
                       : t('knowledge.documentsTab.dragAndDrop')}
                   </p>
                   <p className="text-xs text-gray-500 mt-1 dark:text-gray-400">
-                    {t('knowledge.documentsTab.supportedFormats')}
+                    {formats.size > 0 &&
+                      t('knowledge.documentsTab.supportedFormats', {
+                        formats: Array.from(formats).join(', '),
+                      })}
                   </p>
                 </div>
               </div>

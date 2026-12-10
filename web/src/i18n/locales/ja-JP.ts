@@ -2765,8 +2765,7 @@ const jaJP = {
       dragAndDrop:
         'ファイルをここにドラッグ&ドロップするか、クリックしてアップロードしてください',
       uploading: 'アップロード中...',
-      supportedFormats:
-        '対応するファイル形式は、ナレッジエンジンとインストール済みのパーサーによって異なります。',
+      supportedFormats: '{{formats}} 形式のファイルをアップロードできます。',
       uploadSuccess: 'ファイルのアップロードに成功しました！',
       uploadError: 'ファイルのアップロードに失敗しました：',
       uploadingFile: 'ファイルをアップロード中...',

@@ -2752,8 +2752,7 @@ const enUS = {
       noResults: 'No documents',
       dragAndDrop: 'Drag and drop files here or click to upload',
       uploading: 'Uploading...',
-      supportedFormats:
-        'Supported formats depend on your knowledge engine and installed parsers.',
+      supportedFormats: 'Supported file formats include {{formats}}.',
       uploadSuccess: 'File uploaded successfully!',
       uploadError: 'File upload failed: ',
       uploadingFile: 'Uploading file...',
