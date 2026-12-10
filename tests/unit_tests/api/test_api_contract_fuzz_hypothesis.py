@@ -5,7 +5,7 @@ import json
 import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from weakref import WeakKeyDictionary
 
 import pytest
@@ -150,13 +150,21 @@ async def test_invalid_auth_cannot_reach_protected_services(root, header):
 @given(identifier=st.one_of(TEXT, st.uuids().map(str)))
 @example(identifier='../../etc/passwd')
 @example(identifier='\x00\u202e../')
+@example(identifier='/0')
 async def test_wrong_workspace_and_crafted_paths_are_isolated(root, identifier):
     client, protected = await make_client()
     # A valid token with a different Workspace must be denied before resource lookup.
-    response = await client.get(
-        f'/api/v1/{root}/{quote(identifier, safe="")}',
-        headers={'Authorization': 'Bearer valid-token', 'X-Workspace-Id': '22222222-2222-4222-8222-222222222222'},
-    )
+    headers = {'Authorization': 'Bearer valid-token', 'X-Workspace-Id': '22222222-2222-4222-8222-222222222222'}
+    response = await client.get(f'/api/v1/{root}/{quote(identifier, safe="")}', headers=headers)
+    if response.status_code == 308:
+        # Werkzeug merge_slashes normalizes encoded leading slashes (e.g. '/0') with a 308 before routing.
+        await assert_clean(response, {308})
+        assert not protected.mock_calls
+        location = response.headers.get('Location')
+        assert location
+        parsed = urlsplit(location)
+        target = parsed.path + (f'?{parsed.query}' if parsed.query else '')
+        response = await client.get(target, headers=headers)
     await assert_clean(response, {401, 403, 404})
     assert not protected.mock_calls
 
