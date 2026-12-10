@@ -1,11 +1,12 @@
 export default {
   button: 'Enlaces push',
   buttonWithCount: 'Enlaces push · {{count}}',
+  docs: 'Ver documentación',
   title: 'Enlaces push',
   description:
-    'Los sistemas externos (alertas, CI, …) envían un POST al enlace con el formato de bot personalizado de Feishu y este bot entrega el mensaje en esta conversación. Sustituye la URL del webhook de Feishu por este enlace.',
+    'Permite que sistemas externos envíen mensajes a esta conversación. Compatible con el webhook de bots de grupo de Feishu.',
   groupMemberHint:
-    'Es una conversación de miembro de grupo; los envíos llegan a todo el grupo ({{groupId}}).',
+    'Los mensajes se envían a todo el grupo, no solo a este miembro.',
   create: 'Nuevo enlace push',
   createSubmit: 'Crear',
   defaultName: 'Alertas',
@@ -14,11 +15,10 @@ export default {
   keywords: 'Palabras clave',
   keywordsOptional: 'Palabras clave (opcional)',
   keywordsPlaceholder: 'Separa las palabras clave con comas',
-  keywordsHint:
-    'Si se definen, el mensaje debe contener al menos una para enviarse, como en Feishu.',
+  keywordsHint: 'Solo se envían los mensajes que contienen una palabra clave.',
   signing: 'Verificación de firma',
   signingHint:
-    'Las solicitudes deben incluir timestamp y sign al estilo Feishu. El secreto se genera automáticamente.',
+    'Los sistemas externos deben firmar las solicitudes como en Feishu.',
   signingOff: 'Desactivada',
   noKeywords: 'Ninguna',
   enabled: 'Activado',
@@ -49,7 +49,4 @@ export default {
   saved: 'Guardado',
   created: 'Enlace push creado',
   empty: 'Esta conversación aún no tiene enlaces push.',
-  usage: 'Ejemplo de uso',
-  usageHint:
-    'Se admiten mensajes text, post e interactive (tarjeta) de Feishu. Comprueba que el code de la respuesta sea 0, no el estado HTTP.',
 };

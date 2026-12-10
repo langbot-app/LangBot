@@ -361,7 +361,12 @@ export default function SessionPushWebhooks({
   sessionId: string;
   canManage: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const docsLanguage = i18n.language?.startsWith('zh')
+    ? 'zh'
+    : i18n.language?.startsWith('ja')
+      ? 'ja'
+      : 'en';
   const target = sessionTarget(sessionId);
   const isGroupMember = sessionId.startsWith('groupmember_');
   const [hooks, setHooks] = useState<Hook[]>([]);
@@ -507,8 +512,6 @@ export default function SessionPushWebhooks({
     toast.success(t('sessionPush.deleted'));
   }
 
-  const example = hooks.find((hook) => hook.url)?.url;
-
   return (
     <>
       <Button
@@ -540,7 +543,15 @@ export default function SessionPushWebhooks({
           <DialogHeader>
             <DialogTitle>{t('sessionPush.title')}</DialogTitle>
             <DialogDescription>
-              {t('sessionPush.description')}
+              {t('sessionPush.description')}{' '}
+              <a
+                href={`https://langbot.app/docs/${docsLanguage}/usage/platforms/push-links`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary underline underline-offset-4"
+              >
+                {t('sessionPush.docs')}
+              </a>
             </DialogDescription>
           </DialogHeader>
 
@@ -622,22 +633,6 @@ export default function SessionPushWebhooks({
                 {t('sessionPush.empty')}
               </p>
             )
-          )}
-
-          {example && (
-            <details className="text-xs">
-              <summary className="cursor-pointer text-muted-foreground">
-                {t('sessionPush.usage')}
-              </summary>
-              <p className="mt-2 text-muted-foreground">
-                {t('sessionPush.usageHint')}
-              </p>
-              <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 font-mono text-[11px] leading-relaxed">
-                {`curl -X POST '${example}' \\
-  -H 'Content-Type: application/json' \\
-  -d '{"msg_type":"text","content":{"text":"Build passed"}}'`}
-              </pre>
-            </details>
           )}
         </DialogContent>
       </Dialog>

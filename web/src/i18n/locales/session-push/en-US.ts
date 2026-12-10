@@ -1,11 +1,11 @@
 export default {
   button: 'Push links',
   buttonWithCount: 'Push links · {{count}}',
+  docs: 'View docs',
   title: 'Push links',
   description:
-    'External systems (alerts, CI, …) POST to a link in the Feishu custom bot format, and this bot sends the message to this conversation. Replace the Feishu webhook URL with the link below.',
-  groupMemberHint:
-    'This is a group member conversation; pushes go to the whole group ({{groupId}}).',
+    'Let external systems push messages to this conversation. Works like a Feishu group bot webhook.',
+  groupMemberHint: 'Messages go to the whole group, not just this member.',
   create: 'New push link',
   createSubmit: 'Create',
   defaultName: 'Alerts',
@@ -14,11 +14,9 @@ export default {
   keywords: 'Keywords',
   keywordsOptional: 'Keywords (optional)',
   keywordsPlaceholder: 'Separate keywords with commas',
-  keywordsHint:
-    'When set, a message must contain at least one keyword to be sent, like Feishu custom keywords.',
+  keywordsHint: 'Only messages containing a keyword are sent.',
   signing: 'Signature check',
-  signingHint:
-    'Requests must include a Feishu-style timestamp and sign. The secret is generated for you.',
+  signingHint: 'External systems must sign requests the Feishu way.',
   signingOff: 'Off',
   noKeywords: 'None',
   enabled: 'Enabled',
@@ -49,7 +47,4 @@ export default {
   saved: 'Saved',
   created: 'Push link created',
   empty: 'This conversation has no push links yet.',
-  usage: 'Usage example',
-  usageHint:
-    'Feishu text, post and interactive (card) messages are supported. Check that the response code is 0, not the HTTP status.',
 };

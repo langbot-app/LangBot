@@ -1,0 +1,50 @@
+# Push links
+
+> Create a link for a conversation so external systems can send messages to it. Works like a Feishu group bot webhook.
+
+A push link lets alerting, CI, monitoring and other external systems send messages straight to a conversation. Any system that can push to a Feishu group bot can now push to every platform LangBot connects to, such as QQ, WeChat, Telegram or Discord.
+
+## Create a link
+1. Open **Bots**, go to a bot's **Sessions** page and select the conversation that should receive messages.
+2. Click **Push links** in the top right, then **New push link**.
+3. Copy the link.
+If you selected one member's conversation in a group, messages go to the whole group.
+
+## Use it in an external system
+Wherever the external system asks for a Feishu webhook URL, paste this link instead. Nothing else needs to change.
+You can also send one yourself:
+```bash
+curl -X POST '<your push link>' \
+  -H 'Content-Type: application/json' \
+  -d '{"msg_type":"text","content":{"text":"Build passed"}}'
+```
+A `code` of `0` in the response means the message was sent.
+
+## What you can send
+- **Text**, **rich text** and **card** messages all work. On other platforms they show up as text.
+- @everyone stays a mention; @someone becomes plain text.
+- Feishu image messages and group card shares can't be sent to other platforms.
+
+## Security
+As with a Feishu group bot, you can protect a link in two ways:
+- **Keywords**: a message is only sent if it contains at least one keyword.
+- **Signature check**: the external system must sign requests the Feishu way. Copy the secret from the link details.
+Treat the link like a password. If it leaks, **reset** it (the old link stops working at once), or disable or delete it. Only admins can see the full link.
+
+## Limits
+- Up to 5 messages per second and 100 per minute per link.
+- The destination platform's rules for proactive messages still apply. See Proactive messages.
+
+## Advanced: sending images
+Besides the Feishu format, you can use `msg_type` `langbot` to send text and images directly. Images must be embedded as base64; image URLs are not accepted.
+```json
+{
+  "msg_type": "langbot",
+  "content": {
+    "message_chain": [
+      {"type": "Plain", "text": "Daily report"},
+      {"type": "Image", "base64": "data:image/png;base64,..."}
+    ]
+  }
+}
+```

@@ -24,7 +24,7 @@ resources/
 - `insight/` — 6 pages
 - `plugin/` — 29 pages
 - `recipes/` — 141 pages
-- `usage/` — 37 pages
+- `usage/` — 38 pages
 - `workshop/` — 7 pages
 
 ## articles
@@ -284,6 +284,7 @@ resources/
 - `usage/platforms/line.txt` — LINE
 - `usage/platforms/mattermost.txt` — Mattermost
 - `usage/platforms/proactive-messages.txt` — Proactive messages
+- `usage/platforms/push-links.txt` — Push links
 - `usage/platforms/qq/aiocqhttp/lagrange.txt` — Lagrange
 - `usage/platforms/qq/aiocqhttp/llonebot.txt` — LiteLoaderQQNT
 - `usage/platforms/qq/aiocqhttp/napcat.txt` — NapCat

@@ -1,10 +1,10 @@
 export default {
   button: '推送連結',
   buttonWithCount: '推送連結 · {{count}}',
+  docs: '查看文件',
   title: '推送連結',
-  description:
-    '外部系統（監控告警、CI 等）按飛書群自訂機器人的格式向連結發送 POST 請求，訊息會由這個機器人發到目前的會話。把原本的飛書 Webhook 位址換成這裡的連結即可。',
-  groupMemberHint: '這是群成員會話，推送會發到整個群（{{groupId}}）。',
+  description: '讓外部系統往這個會話推送訊息，相容飛書群機器人 Webhook。',
+  groupMemberHint: '訊息會發到整個群，而不是單一成員。',
   create: '新增推送連結',
   createSubmit: '建立',
   defaultName: '告警推送',
@@ -13,10 +13,9 @@ export default {
   keywords: '關鍵字',
   keywordsOptional: '關鍵字（選填）',
   keywordsPlaceholder: '多個關鍵字以逗號分隔',
-  keywordsHint:
-    '設定後，訊息至少要包含其中一個關鍵字才會傳送，與飛書「自訂關鍵字」一致。',
+  keywordsHint: '訊息裡有任一關鍵詞才會發送。',
   signing: '簽名驗證',
-  signingHint: '開啟後請求需帶上飛書格式的 timestamp 與 sign，金鑰由系統產生。',
+  signingHint: '開啟後，外部系統需按飛書方式簽名。',
   signingOff: '未開啟',
   noKeywords: '未設定',
   enabled: '已啟用',
@@ -46,7 +45,4 @@ export default {
   saved: '已儲存',
   created: '推送連結已建立',
   empty: '這個會話還沒有推送連結。',
-  usage: '使用範例',
-  usageHint:
-    '支援飛書 text、post、interactive（卡片）三種訊息，請以回應中的 code 是否為 0 判斷成功。',
 };

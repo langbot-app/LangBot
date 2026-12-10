@@ -1,11 +1,12 @@
 export default {
   button: 'Liên kết đẩy',
   buttonWithCount: 'Liên kết đẩy · {{count}}',
+  docs: 'Xem tài liệu',
   title: 'Liên kết đẩy',
   description:
-    'Hệ thống bên ngoài (cảnh báo, CI, …) gửi POST tới liên kết theo định dạng bot tùy chỉnh của Feishu, và bot này sẽ gửi tin nhắn vào cuộc trò chuyện hiện tại. Chỉ cần thay URL webhook Feishu bằng liên kết này.',
+    'Cho phép hệ thống bên ngoài đẩy tin nhắn vào cuộc trò chuyện này. Tương thích webhook bot nhóm Feishu.',
   groupMemberHint:
-    'Đây là cuộc trò chuyện của thành viên nhóm; tin đẩy sẽ gửi tới cả nhóm ({{groupId}}).',
+    'Tin nhắn sẽ được gửi tới cả nhóm, không chỉ thành viên này.',
   create: 'Tạo liên kết đẩy',
   createSubmit: 'Tạo',
   defaultName: 'Cảnh báo',
@@ -14,11 +15,9 @@ export default {
   keywords: 'Từ khóa',
   keywordsOptional: 'Từ khóa (tùy chọn)',
   keywordsPlaceholder: 'Phân tách từ khóa bằng dấu phẩy',
-  keywordsHint:
-    'Khi đã đặt, tin nhắn phải chứa ít nhất một từ khóa mới được gửi, giống từ khóa tùy chỉnh của Feishu.',
+  keywordsHint: 'Chỉ gửi tin nhắn có chứa từ khóa.',
   signing: 'Xác minh chữ ký',
-  signingHint:
-    'Yêu cầu phải kèm timestamp và sign theo định dạng Feishu. Khóa bí mật do hệ thống tạo.',
+  signingHint: 'Hệ thống bên ngoài phải ký yêu cầu theo cách của Feishu.',
   signingOff: 'Tắt',
   noKeywords: 'Không có',
   enabled: 'Đang bật',
@@ -49,7 +48,4 @@ export default {
   saved: 'Đã lưu',
   created: 'Đã tạo liên kết đẩy',
   empty: 'Cuộc trò chuyện này chưa có liên kết đẩy.',
-  usage: 'Ví dụ sử dụng',
-  usageHint:
-    'Hỗ trợ tin nhắn Feishu text, post và interactive (thẻ). Hãy kiểm tra code trong phản hồi bằng 0, không dựa vào mã trạng thái HTTP.',
 };

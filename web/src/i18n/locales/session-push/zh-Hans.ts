@@ -1,10 +1,10 @@
 export default {
   button: '推送链接',
   buttonWithCount: '推送链接 · {{count}}',
+  docs: '查看文档',
   title: '推送链接',
-  description:
-    '外部系统（监控告警、CI 等）按飞书群自定义机器人的格式向链接发 POST 请求，消息会由这个机器人发到当前会话。把原来的飞书 Webhook 地址换成这里的链接即可。',
-  groupMemberHint: '这是群成员会话，推送会发到整个群（{{groupId}}）。',
+  description: '让外部系统往这个会话推送消息，兼容飞书群机器人 Webhook。',
+  groupMemberHint: '消息会发到整个群，而不是单个成员。',
   create: '新建推送链接',
   createSubmit: '创建',
   defaultName: '告警推送',
@@ -13,10 +13,9 @@ export default {
   keywords: '关键词',
   keywordsOptional: '关键词（可选）',
   keywordsPlaceholder: '多个关键词用逗号分隔',
-  keywordsHint:
-    '设置后，消息至少要包含其中一个关键词才会发送，与飞书「自定义关键词」一致。',
+  keywordsHint: '消息里有任一关键词才会发送。',
   signing: '签名校验',
-  signingHint: '开启后请求需要带飞书格式的 timestamp 和 sign，密钥由系统生成。',
+  signingHint: '开启后，外部系统需按飞书方式签名。',
   signingOff: '未开启',
   noKeywords: '未设置',
   enabled: '已启用',
@@ -46,7 +45,4 @@ export default {
   saved: '已保存',
   created: '推送链接已创建',
   empty: '这个会话还没有推送链接。',
-  usage: '使用示例',
-  usageHint:
-    '支持飞书 text、post、interactive（卡片）三种消息，请以响应里的 code 是否为 0 判断成功。',
 };

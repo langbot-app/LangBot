@@ -1,11 +1,12 @@
 export default {
   button: 'プッシュリンク',
   buttonWithCount: 'プッシュリンク · {{count}}',
+  docs: 'ドキュメントを見る',
   title: 'プッシュリンク',
   description:
-    '外部システム（監視アラート、CI など）が Feishu カスタムボットの形式でリンクに POST すると、このボットが現在の会話にメッセージを送信します。Feishu の Webhook URL をこのリンクに置き換えてください。',
+    '外部システムからこの会話にメッセージをプッシュできます。Feishu グループ Bot の Webhook と互換です。',
   groupMemberHint:
-    'グループメンバーの会話です。プッシュはグループ全体（{{groupId}}）に送信されます。',
+    'メッセージはこのメンバーだけでなく、グループ全体に送られます。',
   create: 'プッシュリンクを作成',
   createSubmit: '作成',
   defaultName: 'アラート',
@@ -14,11 +15,9 @@ export default {
   keywords: 'キーワード',
   keywordsOptional: 'キーワード（任意）',
   keywordsPlaceholder: '複数のキーワードはカンマで区切ります',
-  keywordsHint:
-    '設定すると、いずれかのキーワードを含むメッセージのみ送信されます（Feishu のカスタムキーワードと同じ）。',
+  keywordsHint: 'キーワードを含むメッセージだけが送られます。',
   signing: '署名検証',
-  signingHint:
-    '有効にすると、リクエストに Feishu 形式の timestamp と sign が必要です。シークレットは自動生成されます。',
+  signingHint: '外部システムは Feishu と同じ方法で署名する必要があります。',
   signingOff: 'オフ',
   noKeywords: 'なし',
   enabled: '有効',
@@ -49,7 +48,4 @@ export default {
   saved: '保存しました',
   created: 'プッシュリンクを作成しました',
   empty: 'この会話にはまだプッシュリンクがありません。',
-  usage: '使用例',
-  usageHint:
-    'Feishu の text、post、interactive（カード）メッセージに対応しています。成功判定は HTTP ステータスではなくレスポンスの code が 0 かどうかで行ってください。',
 };
