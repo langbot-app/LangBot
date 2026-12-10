@@ -1,0 +1,14 @@
+src/langbot/pkg/storage/providers/s3storage.py
+  h_646b9ba2de3fc4 80,82-84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "17c24a84d882395f640429b6072abb92a60fb758",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
