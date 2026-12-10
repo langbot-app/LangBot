@@ -3443,9 +3443,10 @@ done
                         )
                     self._closing_session_tasks.pop(session_id, None)
                     self._closing_sessions.pop(session_id, None)
-                    self._release_workspace_slot_locked(
-                        runtime_session.workspace_key, session_id
-                    )
+                    if cleaned_up:
+                        self._release_workspace_slot_locked(
+                            runtime_session.workspace_key, session_id
+                        )
 
     async def _wait_for_session_cleanups(
         self, cleanup_tasks: list[asyncio.Task[None]]
