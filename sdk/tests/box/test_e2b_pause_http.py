@@ -44,6 +44,8 @@ async def test_durable_pause_uses_provider_state(
             {
                 "sandboxID": reported_id,
                 "state": state,
+                "pausedRetentionSeconds": None,
+                "expiresAt": None,
                 "templateID": "base",
                 "clientID": "fixture",
                 "startedAt": "2025-01-01T00:00:00Z",
