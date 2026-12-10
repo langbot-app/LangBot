@@ -2154,6 +2154,8 @@ const viVN = {
       error: 'Không thể nâng cấp adapter LINE',
       refreshFailed:
         'Không thể tải lại cài đặt đã lưu của bot. Hãy tải lại cài đặt trước khi thử nâng cấp tiếp.',
+      reviewChangedSettings:
+        'Cài đặt đã lưu của bot đã thay đổi. Hãy kiểm tra trước khi xác nhận nâng cấp lại.',
     },
     legacyAdapters: 'Adapter cũ',
     legacyAdapterBadge: 'Cũ',

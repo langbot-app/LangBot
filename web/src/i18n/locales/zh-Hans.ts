@@ -2044,6 +2044,8 @@ const zhHans = {
       success: 'LINE 适配器已升级',
       error: '无法升级 LINE 适配器',
       refreshFailed: '无法刷新已保存的机器人设置。请刷新设置后再重试升级。',
+      reviewChangedSettings:
+        '已保存的机器人设置发生了变化。请检查设置后，再次确认升级。',
     },
     legacyAdapters: '旧版适配器',
     legacyAdapterBadge: '过时',

@@ -130,11 +130,16 @@ export default function BotDetailContent({ id }: { id: string }) {
   const [isTogglingEnable, setIsTogglingEnable] = useState(false);
   const [enableLoaded, setEnableLoaded] = useState(false);
 
+  const showSavedBot = useCallback((saved: Bot) => {
+    setBot(saved);
+    setBotEnabled(saved.enable ?? true);
+  }, []);
+
   const refreshBot = useCallback(async () => {
     const { bot } = await httpClient.getBot(id);
-    setBot(bot);
-    setBotEnabled(bot.enable ?? true);
-  }, [id]);
+    showSavedBot(bot);
+    return bot;
+  }, [id, showSavedBot]);
 
   useEffect(() => {
     if (!isCreateMode) {
@@ -157,7 +162,9 @@ export default function BotDetailContent({ id }: { id: string }) {
           current ? { ...current, enable: checked } : current,
         );
         if (bot?.adapter === 'LINE') {
-          await refreshBot().catch(() => {});
+          const saved = await refreshBot().catch(() => null);
+          if (saved)
+            botFormRef.current?.syncSavedBot(saved, { enable: checked });
         }
         toast.success(
           t(checked ? 'bots.enableConfirmed' : 'bots.disableConfirmed'),
@@ -181,19 +188,26 @@ export default function BotDetailContent({ id }: { id: string }) {
     ],
   );
 
-  function handleFormSubmit() {
-    // Re-sync the saved adapter, revision and enabled state after a form save.
-    void refreshBot().catch(() => {});
+  function handleFormSubmit(saved?: Bot) {
+    if (saved) showSavedBot(saved);
+    else void refreshBot().catch(() => {});
     refreshBots();
   }
 
   async function refreshBotAfterLineRollback() {
     try {
-      await refreshBot();
-      setLineUpgradeRefreshRequired(false);
+      const { bot: saved } = await httpClient.getBot(id);
+      const changed = botFormRef.current?.syncSavedBot(saved);
+      if (typeof changed === 'boolean') {
+        showSavedBot(saved);
+        setLineUpgradeRefreshRequired(false);
+        return changed;
+      }
     } catch {
-      setLineUpgradeRefreshRequired(true);
+      // Keep the current saved snapshot until the detail and form can both refresh.
     }
+    setLineUpgradeRefreshRequired(true);
+    return false;
   }
 
   function handleLineUpgraded(adapter: 'line-omni', enabled: boolean) {
@@ -224,7 +238,8 @@ export default function BotDetailContent({ id }: { id: string }) {
       setBot((current) => (current ? { ...current, ...values } : current));
       botFormRef.current?.syncBasicInfo(values);
       if (bot?.adapter === 'LINE') {
-        await refreshBot().catch(() => {});
+        const saved = await refreshBot().catch(() => null);
+        if (saved) botFormRef.current?.syncSavedBot(saved, values);
       }
       await refreshBots();
       toast.success(t('bots.saveSuccess'));
@@ -356,6 +371,9 @@ export default function BotDetailContent({ id }: { id: string }) {
                 <LineAdapterUpgrade
                   botId={id}
                   updatedAt={bot.updated_at}
+                  getSavedLineRevision={() =>
+                    botFormRef.current?.getSavedLineRevision()
+                  }
                   formDirty={formDirty}
                   disabled={isTogglingEnable}
                   refreshRequired={lineUpgradeRefreshRequired}

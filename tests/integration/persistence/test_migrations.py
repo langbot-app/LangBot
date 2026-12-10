@@ -501,6 +501,18 @@ class TestSQLiteMigrationFreshDatabase:
         assert await get_alembic_current(sqlite_engine) == '0022_codex_credentials'
 
     @pytest.mark.asyncio
+    async def test_line_upgrade_marker_skips_absent_bots(self, sqlite_engine):
+        previous = '0067_remove_think_runner_only'
+        current = '0068_line_legacy_upgrade'
+        await run_alembic_stamp(sqlite_engine, previous)
+        await run_alembic_upgrade(sqlite_engine, current)
+        assert await get_alembic_current(sqlite_engine) == current
+        await run_alembic_downgrade(sqlite_engine, previous)
+        assert await get_alembic_current(sqlite_engine) == previous
+        async with sqlite_engine.connect() as conn:
+            assert not await conn.run_sync(lambda sync: sqlalchemy.inspect(sync).has_table('bots'))
+
+    @pytest.mark.asyncio
     async def test_fresh_db_without_create_all_behavior(self, sqlite_engine):
         """Bare Alembic reaches head but relies on ORM bootstrap for core tables."""
         await run_alembic_upgrade(sqlite_engine, 'head')

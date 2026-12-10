@@ -153,15 +153,19 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
     ) -> platform_events.MessageResult:
         source = await LineEventConverter.yiri2target(message_source)
         self._reserve_progress(source)
-        if (
-            self._line_legacy_upgraded
-            and any(isinstance(part, platform_message.Voice) for part in message)
-            and any(isinstance(part, platform_message.Plain) and part.text for part in message)
+        if self._line_legacy_upgraded and any(
+            isinstance(part, platform_message.Plain) and part.text for part in message
         ):
-            # The legacy reply sent the text in a mixed TTS reply and skipped Voice.
-            message = platform_message.MessageChain(
-                [part for part in message if not isinstance(part, platform_message.Voice)]
-            )
+            # The legacy adapter sent text alongside images with URLs and skipped
+            # Voice and images without a URL.
+            parts = [
+                part
+                for part in message
+                if not isinstance(part, platform_message.Voice)
+                and not (isinstance(part, platform_message.Image) and not part.url)
+            ]
+            if len(parts) != len(message):
+                message = platform_message.MessageChain(parts)
         messages = await self.message_converter.yiri2target(message)
         reply_token = str(getattr(source, 'reply_token', '') or '')
         chat_id = _source_chat_id(source) or str(getattr(message_source, 'chat_id', '') or '')

@@ -2040,6 +2040,8 @@ const zhHant = {
       error: '無法升級 LINE 適配器',
       refreshFailed:
         '無法重新載入已儲存的機器人設定。請先重新載入設定，再重試升級。',
+      reviewChangedSettings:
+        '已儲存的機器人設定已變更。請先檢查設定，再次確認升級。',
     },
     legacyAdapters: '舊版適配器',
     legacyAdapterBadge: '過時',

@@ -19,16 +19,18 @@ import { httpClient } from '@/app/infra/http/HttpClient';
 interface LineAdapterUpgradeProps {
   botId: string;
   updatedAt?: string;
+  getSavedLineRevision: () => string | undefined;
   formDirty: boolean;
   disabled: boolean;
   refreshRequired: boolean;
-  onRefreshAfterRollback: () => Promise<void>;
+  onRefreshAfterRollback: () => Promise<boolean>;
   onUpgraded: (adapter: 'line-omni', enabled: boolean) => void;
 }
 
 export default function LineAdapterUpgrade({
   botId,
   updatedAt,
+  getSavedLineRevision,
   formDirty,
   disabled,
   refreshRequired,
@@ -39,16 +41,24 @@ export default function LineAdapterUpgrade({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  async function refreshAfterRollback() {
+    if (await onRefreshAfterRollback()) {
+      setOpen(false);
+      toast.info(t('bots.lineUpgrade.reviewChangedSettings'));
+    }
+  }
+
   async function submit() {
     if (disabled || formDirty || busy) return;
     setBusy(true);
     try {
       if (refreshRequired) {
-        await onRefreshAfterRollback();
+        await refreshAfterRollback();
         return;
       }
-      if (!updatedAt) return;
-      const result = await httpClient.upgradeLegacyLineBot(botId, updatedAt);
+      const revision = getSavedLineRevision();
+      if (!revision) return;
+      const result = await httpClient.upgradeLegacyLineBot(botId, revision);
       toast.success(t('bots.lineUpgrade.success'));
       setOpen(false);
       onUpgraded(result.adapter, result.enabled);
@@ -63,7 +73,7 @@ export default function LineAdapterUpgrade({
         failure.data?.configuration_restored === true &&
         failure.data.runtime_restored === true
       ) {
-        await onRefreshAfterRollback();
+        await refreshAfterRollback();
       }
     } finally {
       setBusy(false);

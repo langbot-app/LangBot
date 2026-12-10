@@ -52,6 +52,22 @@ class LineUpgradeResult(TypedDict):
     enabled: bool
 
 
+_BOT_REVISION_TICK = datetime.timedelta(microseconds=1)
+
+
+def _bot_settings_changed() -> ApplicationAPIException:
+    return ApplicationAPIException(
+        ApplicationAPIError('bot_changed', t('Bot settings changed. Reload the bot and try again.'), 409)
+    )
+
+
+def _matches_bot_revision(revision: datetime.datetime) -> sqlalchemy.ColumnElement[bool]:
+    updated_at = persistence_bot.Bot.updated_at
+    # Old SQLite timestamps without fractional seconds sort just below the
+    # equivalent DateTime bind value. The interval also handles precise writes.
+    return sqlalchemy.and_(updated_at > revision - _BOT_REVISION_TICK, updated_at <= revision)
+
+
 def _serialize_bot_mutation(method):
     @wraps(method)
     async def locked(self, context, bot_uuid, *args, **kwargs):
@@ -1378,6 +1394,17 @@ class BotService:
         """Update bot"""
         workspace_uuid = require_workspace_uuid(context)
         expected_adapter = bot_data.get('expected_adapter') if isinstance(bot_data, dict) else None
+        expected_revision = None
+        if isinstance(bot_data, dict) and 'expected_updated_at' in bot_data:
+            revision_value = bot_data['expected_updated_at']
+            if not isinstance(revision_value, str) or not revision_value:
+                raise ValueError('expected_updated_at must be the revision returned by the Bot detail endpoint')
+            row = await self._get_bot_row(context, bot_uuid)
+            if row is None:
+                raise WorkspaceNotFoundError('Bot not found')
+            if row.updated_at.isoformat() != revision_value:
+                raise _bot_settings_changed()
+            expected_revision = row.updated_at
         current_bindings = None
         if isinstance(bot_data, dict) and (
             bot_data.get('event_bindings')
@@ -1415,6 +1442,8 @@ class BotService:
 
         model = persistence_bot.Bot
         statement = sqlalchemy.update(model).values(update_data).where(model.uuid == bot_uuid)
+        if expected_revision is not None:
+            statement = statement.where(_matches_bot_revision(expected_revision))
         checks_adapter = isinstance(expected_adapter, str) and bool(expected_adapter.strip())
         if checks_adapter:
             expected_adapter = canonical_adapter_name(expected_adapter)
@@ -1427,10 +1456,10 @@ class BotService:
             statement = statement.where(model.line_legacy_upgraded.is_(False))
         result = await self.ap.persistence_mgr.execute_async(scope_statement(statement, model, workspace_uuid))
         if getattr(result, 'rowcount', None) == 0:
-            if (checks_adapter or 'adapter' in update_data) and await self._get_bot_row(context, bot_uuid) is not None:
-                raise ApplicationAPIException(
-                    ApplicationAPIError('bot_changed', t('Bot settings changed. Reload the bot and try again.'), 409)
-                )
+            if (
+                expected_revision is not None or checks_adapter or 'adapter' in update_data
+            ) and await self._get_bot_row(context, bot_uuid) is not None:
+                raise _bot_settings_changed()
             raise WorkspaceNotFoundError('Bot not found')
 
         runtime_fields = {
@@ -1499,9 +1528,8 @@ class BotService:
                 )
             )
 
-        changed = ApplicationAPIError('bot_changed', t('Bot settings changed. Reload the bot and try again.'), 409)
         if stored['updated_at'] != expected_updated_at:
-            raise ApplicationAPIException(changed)
+            raise _bot_settings_changed()
         await require_workspace_platform(self.ap, workspace_uuid, 'line-omni')
         if platform.get_available_adapter_manifest_by_name('line-omni') is None:
             raise ApplicationAPIException(
@@ -1528,19 +1556,13 @@ class BotService:
                 )
             )
 
-        tick = datetime.timedelta(microseconds=1)
-        revision = max(datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), row.updated_at + tick)
+        revision = max(
+            datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), row.updated_at + _BOT_REVISION_TICK
+        )
         try:
-            # The interval also matches SQLite's older seconds-only
-            # timestamps, which sort below an equal value bound as DateTime.
             updated = await self.ap.persistence_mgr.execute_async(
                 sqlalchemy.update(model)
-                .where(
-                    *scoped,
-                    model.adapter == 'LINE',
-                    model.updated_at > row.updated_at - tick,
-                    model.updated_at <= row.updated_at,
-                )
+                .where(*scoped, model.adapter == 'LINE', _matches_bot_revision(row.updated_at))
                 .values(adapter='line-omni', line_legacy_upgraded=True, updated_at=revision)
             )
             if updated.rowcount == 1:
@@ -1594,7 +1616,7 @@ class BotService:
             ) from None
 
         if updated.rowcount != 1:
-            raise ApplicationAPIException(changed)
+            raise _bot_settings_changed()
         self._reset_bot_conversations(workspace_uuid, bot_uuid)
         return {'status': 'upgraded', 'uuid': bot_uuid, 'adapter': 'line-omni', 'enabled': stored['enable']}
 

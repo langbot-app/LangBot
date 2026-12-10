@@ -364,6 +364,18 @@ class RuntimeBot:
         webhook_event_id = getattr(source, 'webhook_event_id', None)
         if webhook_event_id:
             data['message_id'] = webhook_event_id
+            if data.get('is_at_bot') is not True:
+                # LINE marks a self-mention in the signed webhook. The converter
+                # keeps it as an empty-target At while account discovery is unavailable.
+                mention = getattr(getattr(source, 'message', None), 'mention', None)
+                has_unresolved_at = any(
+                    isinstance(component, platform_message.At) and component.target == ''
+                    for component in getattr(event, 'message_chain', ())
+                )
+                mentions = getattr(mention, 'mentionees', None) or ()
+                data['is_at_bot'] = has_unresolved_at and any(
+                    getattr(item, 'is_self', False) is True for item in mentions
+                )
         timestamp = getattr(source, 'timestamp', None)
         if timestamp:
             data['timestamp'] = timestamp
@@ -703,10 +715,15 @@ class RuntimeBot:
 
     @classmethod
     def _compact_event_data(
-        cls, event: platform_events.EBAEvent, *, line_legacy_routes: bool = False
+        cls,
+        event: platform_events.EBAEvent,
+        *,
+        line_legacy_routes: bool = False,
+        bot_account_id: str | None = None,
     ) -> dict[str, typing.Any]:
         raw_event_data = cls._safe_model_dump(event)
-        if line_legacy_routes:
+        if line_legacy_routes and isinstance(event, platform_events.MessageReceivedEvent):
+            raw_event_data = cls._augment_event_data(raw_event_data, bot_account_id=bot_account_id)
             raw_event_data = cls._legacy_line_message_route_data(event, raw_event_data)
         compact: dict[str, typing.Any] = {}
         for key, value in raw_event_data.items():
@@ -738,7 +755,11 @@ class RuntimeBot:
         metadata = {
             'kind': 'adapter_event_received',
             'event_type': event_type,
-            'event_data': self._compact_event_data(event, line_legacy_routes=self._uses_legacy_line_routes()),
+            'event_data': self._compact_event_data(
+                event,
+                line_legacy_routes=self._uses_legacy_line_routes(),
+                bot_account_id=getattr(adapter, 'bot_account_id', None),
+            ),
             'adapter': getattr(self.bot_entity, 'adapter', None) or adapter.__class__.__name__,
             'bot_uuid': self.bot_entity.uuid,
         }

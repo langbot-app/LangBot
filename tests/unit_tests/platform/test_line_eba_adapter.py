@@ -427,34 +427,52 @@ async def test_reply_uses_reply_token_then_falls_back_to_push():
 
 
 @pytest.mark.asyncio
-async def test_migrated_line_replies_with_text_when_tts_adds_voice():
+@pytest.mark.parametrize(
+    'media',
+    [
+        pytest.param(platform_message.Voice(base64='data:audio/mpeg;base64,ZXhhbXBsZQ=='), id='voice'),
+        pytest.param(platform_message.Image(base64='data:image/png;base64,ZXhhbXBsZQ=='), id='inline-image'),
+    ],
+)
+async def test_migrated_line_keeps_text_when_reply_contains_unsupported_media(media):
     adapter = build_adapter()
     adapter.bind_runtime(SimpleNamespace(bot_entity=SimpleNamespace(line_legacy_upgraded=True)))
     adapter.bot = DummyMessagingApi()
     event = await LineEventConverter().target2yiri(parse_events(webhook_body(message_event()))[0])
-    voice = platform_message.Voice(base64='data:audio/mpeg;base64,ZXhhbXBsZQ==')
-    chain = platform_message.MessageChain([platform_message.Plain(text='pong'), voice])
+    chain = platform_message.MessageChain([platform_message.Plain(text='pong'), media])
+    original = chain.model_dump()
 
     result = await adapter.reply_message(event, chain)
 
     assert result.raw == {'sent': 1}
     assert [part.text for part in adapter.bot.reply_requests[0].messages] == ['pong']
     assert adapter.bot.push_requests == []
-    assert list(chain)[1] == voice
+    assert chain.model_dump() == original
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(('migrated', 'text'), [(False, 'pong'), (True, '')])
-async def test_voice_reply_still_raises_when_legacy_fallback_does_not_apply(migrated, text):
+@pytest.mark.parametrize(
+    ('media', 'error'),
+    [
+        pytest.param(platform_message.Voice(), 'line_unsupported_component:Voice', id='voice'),
+        pytest.param(
+            platform_message.Image(base64='data:image/png;base64,ZXhhbXBsZQ=='),
+            'line_image_requires_public_url',
+            id='inline-image',
+        ),
+    ],
+)
+async def test_unsupported_media_reply_still_raises_without_legacy_fallback(migrated, text, media, error):
     adapter = build_adapter()
     adapter.bind_runtime(SimpleNamespace(bot_entity=SimpleNamespace(line_legacy_upgraded=migrated)))
     adapter.bot = DummyMessagingApi()
     event = await LineEventConverter().target2yiri(parse_events(webhook_body(message_event()))[0])
-    chain = platform_message.MessageChain([platform_message.Voice()])
+    chain = platform_message.MessageChain([media])
     if text:
         chain.append(platform_message.Plain(text=text))
 
-    with pytest.raises(NotSupportedError, match='line_unsupported_component:Voice'):
+    with pytest.raises(NotSupportedError, match=error):
         await adapter.reply_message(event, chain)
     assert adapter.bot.reply_requests == []
     assert adapter.bot.push_requests == []

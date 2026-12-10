@@ -523,6 +523,83 @@ async def test_apply_failure_reports_actual_restore_outcome(line_stack, monkeypa
 
 
 @pytest.mark.asyncio
+async def test_form_revision_protects_the_concurrent_edit_after_full_rollback(line_stack, monkeypatch):
+    _, _, engine, client, _ = line_stack
+    uuid = await create_line(client)
+    path = f'{BOTS}/{uuid}'
+    visible = await bot_detail(client, uuid)
+    run = RuntimeBot.run
+
+    async def fail_new(runtime):
+        if runtime.bot_entity.adapter == 'line-omni':
+            raise RuntimeError('synthetic startup failure')
+        await run(runtime)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(RuntimeBot, 'run', fail_new)
+        status, body = await upgrade(client, uuid, visible['updated_at'])
+    assert status == 503 and body['data'] == {'configuration_restored': True, 'runtime_restored': True}, body
+    restored = await bot_detail(client, uuid)
+    other_config = {**visible['adapter_config'], 'channel_access_token': 'new-token-from-other-editor'}
+    status, body = await management(
+        client,
+        'PUT',
+        path,
+        json={'name': 'Other editor', 'adapter_config': other_config, 'expected_updated_at': restored['updated_at']},
+    )
+    assert status == 200, body
+    newer = await bot_detail(client, uuid)
+    saved = await stored_bot(engine, uuid)
+
+    stale_form = {
+        'expected_adapter': 'LINE',
+        'expected_updated_at': visible['updated_at'],
+        'adapter': 'LINE',
+        'name': visible['name'],
+        'adapter_config': {**visible['adapter_config'], 'channel_secret': 'new-secret-from-old-tab'},
+    }
+    status, body = await management(client, 'PUT', path, json=stale_form)
+    assert status == 409 and body['code'] == 'bot_changed', body
+    assert await stored_bot(engine, uuid) == saved
+
+    fresh_form = {
+        **stale_form,
+        'expected_updated_at': newer['updated_at'],
+        'name': newer['name'],
+        'adapter_config': {**newer['adapter_config'], 'channel_secret': 'new-secret-from-fresh-tab'},
+    }
+    status, body = await management(client, 'PUT', path, json=fresh_form)
+    assert status == 200, body
+    saved = await stored_bot(engine, uuid)
+    assert saved['name'] == 'Other editor'
+    assert saved['adapter_config'] == {**other_config, 'channel_secret': 'new-secret-from-fresh-tab'}
+
+
+@pytest.mark.asyncio
+async def test_form_revision_is_compared_again_at_the_database_write(line_stack, monkeypatch):
+    _, ap, engine, client, _ = line_stack
+    uuid = await create_line(client, enabled=False)
+    visible = await bot_detail(client, uuid)
+    prepare = ap.bot_service._prepare_bot_data
+
+    async def save_other_editor_then_prepare(*args, **kwargs):
+        # Simulate a separate writer updating the row after the version read.
+        async with engine.begin() as conn:
+            await conn.execute(sa.update(Bot).where(Bot.uuid == uuid).values(description='Saved by another writer'))
+        return await prepare(*args, **kwargs)
+
+    monkeypatch.setattr(ap.bot_service, '_prepare_bot_data', save_other_editor_then_prepare)
+    status, body = await management(
+        client,
+        'PUT',
+        f'{BOTS}/{uuid}',
+        json={'description': 'Old form', 'expected_updated_at': visible['updated_at']},
+    )
+    assert status == 409 and body['code'] == 'bot_changed', body
+    assert (await stored_bot(engine, uuid))['description'] == 'Saved by another writer'
+
+
+@pytest.mark.asyncio
 async def test_concurrent_edit_waits_for_failed_switch_and_is_saved_after_restore(line_stack, monkeypatch):
     _, ap, engine, client, _ = line_stack
     uuid = await create_line(client)

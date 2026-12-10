@@ -2168,6 +2168,8 @@ const jaJP = {
       error: 'LINE アダプターをアップグレードできませんでした',
       refreshFailed:
         '保存済みのボット設定を読み込めませんでした。設定を再読み込みしてから、アップグレードを再試行してください。',
+      reviewChangedSettings:
+        '保存済みのボット設定が変更されました。設定を確認してから、アップグレードを再度確定してください。',
     },
     legacyAdapters: '旧式アダプター',
     legacyAdapterBadge: '旧式',

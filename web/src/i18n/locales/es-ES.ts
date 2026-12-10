@@ -2195,6 +2195,8 @@ const esES = {
       error: 'No se pudo actualizar el adaptador de LINE',
       refreshFailed:
         'No se pudo actualizar la configuración del bot. Vuelve a cargarla antes de reintentar la actualización.',
+      reviewChangedSettings:
+        'La configuración guardada del bot cambió. Revísala antes de volver a confirmar la actualización.',
     },
     legacyAdapters: 'Adaptadores heredados',
     legacyAdapterBadge: 'Heredado',
