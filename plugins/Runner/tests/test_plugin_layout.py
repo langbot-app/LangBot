@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import sys
+import tomllib
 import types
 from pathlib import Path
 
@@ -1636,17 +1637,26 @@ def test_codex_app_server_accepts_json_lines_larger_than_asyncio_default(tmp_pat
     assert events[-1]["type"] == "run.completed"
 
 
+def test_codex_http_mcp_config() -> None:
+    module = _load_plugin_module("codex-agent", "pkg/native_cli.py", "native_cli_http")
+    url = "http://127.0.0.1:1234/mcp"
+    headers = {"Authorization": "Bearer fixture-token", "X-LangBot-Agent-MCP-Token": "fixture-token"}
+    for supplied, expected in [
+        (headers, {"url": url, "http_headers": headers}),
+        ({}, {"url": url}),
+    ]:
+        server = module.AgentMCPServerConfig.http(name="langbot_agent", url=url, headers=supplied)
+        assert module._mcp_server_to_config(server) == expected
+        config = tomllib.loads(module._mcp_config_toml(module._mcp_servers_config([server], [])))
+        assert config["mcp_servers"]["langbot_agent"] == expected
+
+
 def test_codex_remote_mcp_config_is_not_embedded_in_ssh_command() -> None:
     module = _load_plugin_module("codex-agent", "pkg/native_cli.py", "native_cli_remote")
-    mcp_toml = module._mcp_config_toml(
-        {
-            "langbot": {
-                "type": "http",
-                "url": "http://127.0.0.1:1234/mcp",
-                "headers": {"Authorization": "Bearer remote-secret-token"},
-            }
-        }
+    server = module.AgentMCPServerConfig.http(
+        name="langbot", url="http://127.0.0.1:1234/mcp", headers={"Authorization": "Bearer remote-secret-token"}
     )
+    mcp_toml = module._mcp_config_toml(module._mcp_servers_config([server], []))
 
     command = module._remote_shell_command(
         "/workspace",

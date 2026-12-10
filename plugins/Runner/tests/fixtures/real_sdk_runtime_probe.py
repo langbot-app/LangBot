@@ -78,8 +78,26 @@ def sse(events):
 
 
 async def vendor_fixture(request):
-    body = await request.json()
+    body = await request.json() if request.method == "POST" else None
     CALLS.append({"boundary": "loopback HTTP vendor fixture", "path": request.path, "body": body})
+    if PLUGIN == "multica-agent":
+        session = "/api/chat/sessions/fixture-session"
+        route = request.method, request.path
+        if route == ("GET", "/api/agents"):
+            return web.json_response([{"id": "fixture-agent", "name": "Probe"}])
+        if route == ("POST", "/api/chat/sessions"):
+            assert body["agent_id"] == "fixture-agent"
+            return web.json_response({"id": "fixture-session"})
+        if route == ("POST", session + "/messages"):
+            assert body["content"] == "FIXTURE_OK"
+            return web.json_response({"task_id": "fixture-task"})
+        polls = sum(call.get("path") == session + "/pending-task" for call in CALLS)
+        if route == ("GET", session + "/pending-task"):
+            pending = {"task_id": "fixture-task", "status": "queued" if polls == 1 else "running"}
+            return web.json_response(pending if polls < 3 else {})
+        if route == ("GET", session + "/messages/page"):
+            row = {"role": "assistant", "task_id": "fixture-task", "content": "FIXTURE_OK"}
+            return web.json_response({"messages": [row] if polls == 3 else []})
     if PLUGIN == "n8n-agent":
         return web.json_response({"response": "FIXTURE_OK"})
     if PLUGIN == "dify-agent":
@@ -141,6 +159,7 @@ async def probe(destination):
         await handler.run()
 
     app = web.Application()
+    app.router.add_get("/{path:.*}", vendor_fixture)
     app.router.add_post("/{path:.*}", vendor_fixture)
     http_runner = web.AppRunner(app)
     await http_runner.setup()
@@ -158,6 +177,18 @@ async def probe(destination):
         "langbot-assets-enabled": False,
         "timeout": 5,
     }
+    if PLUGIN == "multica-agent":
+        config.update(
+            {
+                "server-url": base,
+                "workspace-id": "fixture-workspace",
+                "api-token": "fixture",
+                "agent": "Probe",
+                "progress-mode": "off",
+                "poll-interval": 0.5,
+                "timeout": 10,
+            }
+        )
     invalid = {"location": "invalid"} if PLUGIN in {"acp-agent-runner", "claude-code-agent", "codex-agent"} else {}
     try:
         async with websockets.serve(runtime_peer, "127.0.0.1", 0) as server:
