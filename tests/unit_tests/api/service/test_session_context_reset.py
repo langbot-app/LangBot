@@ -314,3 +314,42 @@ async def test_reset_whole_group_resets_shared_and_member_conversations(context_
     assert not await get_reset_generation(engine, 'w', 'b', 'groupmember_6_g100_x_u44')
     with pytest.raises(LookupError):
         await service.reset_session_context('w', 'b', 'group_g999')
+
+
+@pytest.mark.asyncio
+async def test_reset_conversation_handles_missing_query_session(context_service):
+    from langbot.pkg.agent.runner.context_reset import reset_conversation
+    from langbot_plugin.api.entities.builtin.provider import session as provider_session
+
+    _, engine = context_service
+    get_session_calls = 0
+
+    class SessionMgr:
+        async def get_session(self, q):
+            nonlocal get_session_calls
+            get_session_calls += 1
+            return None
+
+    ap = SimpleNamespace(persistence_mgr=Persistence(engine), sess_mgr=SessionMgr())
+    query = SimpleNamespace(
+        workspace_uuid='w',
+        bot_uuid='b',
+        _execution_context=SimpleNamespace(workspace_uuid='w'),
+        launcher_type=provider_session.LauncherTypes.PERSON,
+        launcher_id='u1',
+        sender_id='u1',
+        session=None,
+        use_prompt_name='default',
+        pipeline_uuid='p',
+    )
+
+    await reset_conversation(ap, query, conversation_id='person_u1')
+    assert get_session_calls == 0
+    assert await get_reset_generation(engine, 'w', 'b', 'person_u1')
+
+    session = SimpleNamespace(using_conversation=object(), _command_model_uuid='model-1')
+    query.session = session
+    await reset_conversation(ap, query, conversation_id='person_u2')
+    assert session.using_conversation is None
+    assert session._command_model_uuid is None
+    assert await get_reset_generation(engine, 'w', 'b', 'person_u2')

@@ -45,9 +45,13 @@ PLUGINS = {
     'acp': ('acp-agent-runner', 'external.acp_session_id', 'ACP_SIM_OK'),
     'claude': ('claude-code-agent', 'external.claude_code_session_id', 'CLAUDE_SIM_OK'),
     'codex': ('codex-agent', 'external.codex_session_id', 'CODEX_SIM_OK'),
+    'coze': ('coze-agent', 'external.conversation_id', 'COZE_SIM_OK'),
+    'deerflow': ('deerflow-agent', 'external.thread_id', 'DEERFLOW_SIM_OK'),
     'dify': ('dify-agent', 'external.conversation_ids', 'DIFY_SIM_OK'),
+    'langflow': ('langflow-agent', 'external.session_id', 'LANGFLOW_SIM_OK'),
     'multica': ('multica-agent', 'multica.session_id', 'MULTICA_SIM_OK'),
     'n8n': ('n8n-agent', 'external.session_id', 'N8N_SIM_OK'),
+    'weknora': ('weknora-agent', 'external.session_id', 'WEKNORA_SIM_OK'),
 }
 
 
@@ -208,6 +212,24 @@ def deployment():
 def runner_config(mode, work, base, log):
     if mode == 'dify':
         return {'base-url': base + '/dify/v1', 'api-key': 'fixture', 'langbot-assets-enabled': False}
+    if mode == 'deerflow':
+        return {'api-base': base + '/deerflow', 'api-key': 'fixture'}
+    if mode == 'langflow':
+        return {
+            'base-url': base + '/langflow',
+            'api-key': 'fixture',
+            'flow-id': 'fixture-flow',
+            'langbot-assets-enabled': False,
+        }
+    if mode == 'weknora':
+        return {'base-url': base + '/weknora/api/v1', 'api-key': 'fixture', 'app-type': 'agent'}
+    if mode == 'coze':
+        return {
+            'api-base': base + '/coze',
+            'api-key': 'fixture',
+            'bot-id': 'fixture-bot',
+            'langbot-assets-enabled': False,
+        }
     if mode == 'n8n':
         return {'webhook-url': base + '/n8n/webhook', 'langbot-assets-enabled': False}
     if mode == 'multica':
@@ -245,7 +267,7 @@ def api(response):
     return payload['data']
 
 
-def create_route(client, mode, runner, config, callback_url=None):
+def create_route(client, mode, runner, config, callback_url=None, *, command_settings=None):
     pipeline = api(client.post('/api/v1/pipelines', json={'name': mode, 'description': ''}))['uuid']
     path = f'/api/v1/pipelines/{pipeline}'
     settings = api(client.get(path))['pipeline']['config']
@@ -265,6 +287,7 @@ def create_route(client, mode, runner, config, callback_url=None):
                     'inbound_secret': 'fixture-signature',
                     'callback_timeout': 3,
                 },
+                **({'command_settings': command_settings} if command_settings else {}),
                 'message_policy': {
                     'output': {'misc': {'exception-handling': 'show-hint', 'failure-hint': FAILURE_HINT}}
                 },
@@ -367,6 +390,19 @@ def check_vendor(mode, events, session):
         bodies = [e['body'] for e in events if e['path'] == '/dify/v1/chat-messages']
         assert [b['conversation_id'] for b in bodies] == ['', *session.values()]
         assert bodies[0]['user'] == bodies[1]['user']
+    elif mode == 'deerflow':
+        assert sum(e['path'] == '/deerflow/api/langgraph/threads' for e in events) == 1
+        assert sum(e['path'] == f'/deerflow/api/langgraph/threads/{session}/runs/stream' for e in events) == 2
+    elif mode == 'langflow':
+        bodies = [e['body'] for e in events if e['path'] == '/langflow/api/v1/run/fixture-flow']
+        assert len(bodies) == 2 and bodies[1]['session_id'] == session
+    elif mode == 'weknora':
+        assert sum(e['path'] == '/weknora/api/v1/sessions' for e in events) == 1
+        assert sum(e['path'] == f'/weknora/api/v1/agent-chat/{session}' for e in events) == 2
+    elif mode == 'coze':
+        chats = [e for e in events if e['path'] == '/coze/v3/chat']
+        assert [e.get('conversation_id', '') for e in chats] == ['', session]
+        assert chats[0]['body']['user_id'] and chats[0]['body']['user_id'] == chats[1]['body']['user_id']
     elif mode == 'n8n':
         bodies = [e['body'] for e in events if e['path'] == '/n8n/webhook']
         assert [b['session_id'] for b in bodies] == [session, session]
@@ -467,7 +503,7 @@ def run_protocol_case(deployment, mode, *, codex_http=False):
             failures = ['SIM_HTTP_500']
             if mode == 'multica':
                 failures.append('SIM_TASK_FAIL')
-            if mode == 'dify':
+            if mode in ('dify', 'coze', 'weknora', 'deerflow'):
                 failures.append('SIM_SSE_ERROR')
         write_log_slices(case, offsets)
         with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
@@ -498,7 +534,7 @@ def run_protocol_case(deployment, mode, *, codex_http=False):
 
 
 @contextlib.contextmanager
-def protocol_route(deployment, case, mode, overrides=None):
+def protocol_route(deployment, case, mode, overrides=None, *, command_settings=None):
     root, work, client, token, env, base, vendor, _, _, diagnostics = deployment
     directory = work / case
     directory.mkdir()
@@ -507,7 +543,13 @@ def protocol_route(deployment, case, mode, overrides=None):
         runner = ensure_plugin_installed(root, directory, client, token, env, PLUGINS[mode][0])
         config = runner_config(mode, directory, base, log)
         config.update(overrides or {})
-        bot = create_route(client, case, runner, config, base + '/callback/' + case)
+        if isinstance(command_settings, dict):
+            author_name = runner.removeprefix('plugin:').rsplit('/', 1)[0]
+            command_settings = {
+                **command_settings,
+                'processors': command_settings.get('processors') or [{'plugin_id': author_name, 'enabled': True}],
+            }
+        bot = create_route(client, case, runner, config, base + '/callback/' + case, command_settings=command_settings)
         offsets = {work / name: (work / name).stat().st_size for name in SERVICE_LOGS}
         with contextlib.closing(sqlite3.connect(work / 'data/langbot.db')) as db:
             yield client, bot, runner, db, directory
@@ -567,6 +609,13 @@ def test_steering(deployment, mode):
     'mode,probe,prompt,answer,marker',
     [
         ('codex', 'APPROVAL_PROBE', 'Reply 1 to approve once or 2 to reject.', '1', 'CODEX_APPROVAL_OK'),
+        (
+            'codex',
+            'FILE_CHANGE_REJECT_PROBE',
+            'Reply 1 to approve once or 2 to reject.',
+            '2',
+            'CODEX_FILE_CHANGE_REJECTED',
+        ),
         ('codex', 'QUESTION_PROBE', 'Choose fixture color', 'violet', 'CODEX_QUESTION_OK'),
         ('claude', 'QUESTION_PROBE', 'Choose fixture color', 'violet', 'CLAUDE_QUESTION_OK'),
     ],
@@ -590,11 +639,16 @@ def test_acp_permission(deployment):
         terminal_conversation(db, bot, runner, ingress, 'completed')
 
 
-@pytest.mark.parametrize('mode', ['dify', 'n8n'])
+@pytest.mark.parametrize('mode', ['dify', 'n8n', 'langflow', 'coze'])
 def test_asset_gateway(deployment, mode):
     port = _free_port()
     vendor = deployment[6]
-    path = '/dify/v1/chat-messages' if mode == 'dify' else '/n8n/webhook'
+    path = {
+        'dify': '/dify/v1/chat-messages',
+        'n8n': '/n8n/webhook',
+        'langflow': '/langflow/api/v1/run/fixture-flow',
+        'coze': '/coze/v3/chat',
+    }[mode]
     with vendor.lock:
         vendor.gateways[path] = f'http://127.0.0.1:{port}/mcp'
     config = {
@@ -611,7 +665,7 @@ def test_asset_gateway(deployment, mode):
         terminal_conversation(db, bot, runner, ingress, 'completed')
 
 
-@pytest.mark.parametrize('mode', ['dify', 'codex', 'acp'])
+@pytest.mark.parametrize('mode', ['dify', 'codex', 'acp', 'coze'])
 def test_inbound_attachment(deployment, mode):
     with protocol_route(deployment, mode + '-attachment', mode) as (client, bot, runner, db, _):
         reply, ingress = chat(client, bot, 'ATTACHMENT_PROBE', image=deployment[5] + '/assets/probe.png')
@@ -651,12 +705,17 @@ def test_n8n_auth(deployment, auth, credentials):
         terminal_conversation(db, bot, runner, ingress, 'completed')
 
 
-@pytest.mark.parametrize('mode', ['acp', 'codex', 'claude'])
-def test_daemon(deployment, mode):
-    root, _, _, token, env, _, vendor, *_ = deployment
-    case = mode + '-daemon'
-    plugin, key, marker = PLUGINS[mode]
-    with protocol_route(deployment, case, mode, {'location': 'daemon', 'daemon-id': case}) as (
+@contextlib.contextmanager
+def daemon_worker(deployment, mode, case, *, command_settings=None, overrides=None):
+    root, _, _, token, env, _, _, *_ = deployment
+    plugin = PLUGINS[mode][0]
+    with protocol_route(
+        deployment,
+        case,
+        mode,
+        {'location': 'daemon', 'daemon-id': case, **(overrides or {})},
+        command_settings=command_settings,
+    ) as (
         client,
         bot,
         runner,
@@ -731,13 +790,193 @@ def test_daemon(deployment, mode):
                 assert daemon.poll() is None, f'Daemon exited with {daemon.returncode}; see {daemon_log}'
                 return f'Connected to daemon hub as {case}' in daemon_log.read_text(errors='replace')
 
-            # The first daemon-mode invocation starts the worker's hub.
-            first = send_message(client, bot, 'history-seed', sync=False)['accepted_message_id']
-            wait_for(registered, f'Daemon registration timed out; see {daemon_log}')
-            callback(vendor, case, bot, marker)
-            conversation = terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
-            session = saved_session(db, runner, bot, key)
-            reply, ingress = chat(client, bot, 'MCP_PROBE')
-            assert marker in reply and 'langbot_history_page:history-seed' in reply
-            assert terminal_conversation(db, bot, runner, ingress, 'completed') == conversation
-            check_cli(mode, directory / 'cli.jsonl', session, 'http', daemon=True)
+            yield (
+                client,
+                bot,
+                runner,
+                db,
+                directory,
+                lambda: wait_for(registered, f'Daemon registration timed out; see {daemon_log}'),
+            )
+
+
+@pytest.mark.parametrize('mode', ['acp', 'codex', 'claude'])
+def test_daemon(deployment, mode):
+    vendor = deployment[6]
+    case = mode + '-daemon'
+    _, key, marker = PLUGINS[mode]
+    with daemon_worker(deployment, mode, case) as (client, bot, runner, db, directory, wait_registered):
+        # The first daemon-mode invocation starts the worker's hub.
+        first = send_message(client, bot, 'history-seed', sync=False)['accepted_message_id']
+        wait_registered()
+        callback(vendor, case, bot, marker)
+        conversation = terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
+        session = saved_session(db, runner, bot, key)
+        reply, ingress = chat(client, bot, 'MCP_PROBE')
+        assert marker in reply and 'langbot_history_page:history-seed' in reply
+        assert terminal_conversation(db, bot, runner, ingress, 'completed') == conversation
+        check_cli(mode, directory / 'cli.jsonl', session, 'http', daemon=True)
+
+
+def test_acp_session_commands(deployment):
+    vendor = deployment[6]
+    case = 'acp-session-cmds'
+    key, marker = PLUGINS['acp'][1:]
+    commands = {'enabled': True, 'prefixes': ['/'], 'builtin': {'new': {'enabled': False}}}
+    with daemon_worker(deployment, 'acp', case, command_settings=commands) as (
+        client,
+        bot,
+        runner,
+        db,
+        directory,
+        wait_registered,
+    ):
+        first = send_message(client, bot, 'history-seed', sync=False)['accepted_message_id']
+        wait_registered()
+        callback(vendor, case, bot, marker)
+        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
+        s1 = saved_session(db, runner, bot, key)
+
+        listing, _ = chat(client, bot, '/list')
+        assert 'Fixture ACP 1' in listing, listing
+
+        created, _ = chat(client, bot, '/new')
+        assert 'ACP' in created, created
+
+        second, ingress2 = chat(client, bot, 'second session turn')
+        assert marker in second, second
+        terminal_conversation(db, bot, runner, ingress2, 'completed')
+        wait_for(lambda: saved_session(db, runner, bot, key) != s1, 'second ACP session was not persisted')
+        s2 = saved_session(db, runner, bot, key)
+        assert s2 != s1
+
+        listing2, _ = chat(client, bot, '/list')
+        assert 'Fixture ACP 2' in listing2 and 'Fixture ACP 1' in listing2, listing2
+
+        switched, _ = chat(client, bot, '/switch 2')
+        assert s1 in switched, switched
+
+        resumed, ingress3 = chat(client, bot, 'switched back turn')
+        assert f'{marker} {s1}' in resumed, resumed
+        terminal_conversation(db, bot, runner, ingress3, 'completed')
+
+        deleted, _ = chat(client, bot, '/delete')
+        assert s1 in deleted, deleted
+
+        events = [
+            json.loads(line) for line in (directory / 'cli.jsonl').read_text().splitlines() if 'transport' not in line
+        ]
+        assert all(e.get('daemon') is True for e in events), events
+        assert sum(e['method'] == 'session/list' for e in events) >= 2
+        assert any(e['method'] == 'session/load' and e['incoming'] == s1 for e in events)
+        assert any(e['method'] == 'session/delete' and e['session'] == s1 for e in events)
+
+
+def test_dify_agent_and_stale_recovery(deployment):
+    vendor = deployment[6]
+    case = 'dify-agent-stale'
+    key = PLUGINS['dify'][1]
+    with protocol_route(deployment, case, 'dify', {'app-type': 'agent'}) as (client, bot, runner, db, _):
+        first = send_message(client, bot, 'AGENT_PROBE', sync=False)['accepted_message_id']
+        deadline = time.monotonic() + 30
+        callbacks = []
+        while True:
+            path, data = vendor.callbacks.get(timeout=max(0, deadline - time.monotonic()))
+            if path != '/callback/' + case:
+                continue
+            callbacks.append(data)
+            text = ''.join(part.get('text', '') for part in data['message'])
+            if data['is_final'] and 'AGENT_OK' in text:
+                break
+        images = [part for item in callbacks for part in item['message'] if part.get('type') == 'Image']
+        assert any('/dify/files/probe.png' in str(img.get('url', '')) for img in images), callbacks
+        fetched = httpx.get(images[0]['url'], trust_env=False, timeout=10)
+        assert fetched.status_code == 200 and fetched.content == simulators.PNG
+        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
+        wait_for(lambda: len(saved_session(db, runner, bot, key)) == 1, 'initial dify session not persisted')
+        before = saved_session(db, runner, bot, key)
+
+        start = len(vendor.snapshot())
+        reply, ingress = chat(client, bot, 'STALE_404_PROBE')
+        assert 'DIFY_SIM_OK' in reply, reply
+        terminal_conversation(db, bot, runner, ingress, 'completed')
+        wait_for(lambda: saved_session(db, runner, bot, key) != before, 'recovered dify session not persisted')
+        after = saved_session(db, runner, bot, key)
+        assert after != before
+        calls = [
+            e['body']['conversation_id'] for e in vendor.snapshot()[start:] if e['path'] == '/dify/v1/chat-messages'
+        ]
+        assert calls == [*before.values(), '']
+
+
+def test_multica_issues_and_commands(deployment):
+    vendor = deployment[6]
+    case = 'multica-depth'
+    key = PLUGINS['multica'][1]
+    overrides = {'expand-issues': True, 'progress-mode': 'messages'}
+    with protocol_route(deployment, case, 'multica', overrides) as (client, bot, runner, db, _):
+        start = len(vendor.snapshot())
+        card, _ = chat(client, bot, 'FIX-42')
+        assert 'FIX-42' in card and 'Fixture Issue 42' in card, card
+        assert sum(e['path'] == '/multica/api/chat/sessions' for e in vendor.snapshot()[start:]) == 0
+
+        help_text, _ = chat(client, bot, '/multica help')
+        assert '/multica agents' in help_text and '/multica use' in help_text and '/multica new' in help_text, help_text
+
+        agents_text, _ = chat(client, bot, '/multica agents')
+        assert 'Protocol Agent' in agents_text and 'Second Agent' in agents_text, agents_text
+
+        switched_text, _ = chat(client, bot, '/multica use Second Agent')
+        assert 'Second Agent' in switched_text, switched_text
+
+        first = send_message(client, bot, 'first depth turn', sync=False)['accepted_message_id']
+        callback(vendor, case, bot, 'Second Agent')
+        callback(vendor, case, bot, 'MULTICA_SIM_OK agent-2')
+        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
+        s1 = saved_session(db, runner, bot, key)
+
+        reset_text, _ = chat(client, bot, '/multica new')
+        assert reset_text, reset_text
+        wait_for(lambda: saved_session(db, runner, bot, key) == '', 'multica session was not cleared')
+
+        start2 = len(vendor.snapshot())
+        second = send_message(client, bot, 'after reset turn', sync=False)['accepted_message_id']
+        callback(vendor, case, bot, 'Second Agent')
+        callback(vendor, case, bot, 'MULTICA_SIM_OK agent-2')
+        terminal_conversation(db, bot, runner, f'platform:{bot}:{second}', 'completed')
+        assert sum(e['path'] == '/multica/api/chat/sessions' for e in vendor.snapshot()[start2:]) == 1
+        assert saved_session(db, runner, bot, key) != s1
+
+
+@pytest.mark.parametrize('mode', ['codex', 'claude'])
+def test_coding_non_streaming(deployment, mode):
+    vendor = deployment[6]
+    case = f'{mode}-non-streaming'
+    _, key, marker = PLUGINS[mode]
+    with protocol_route(deployment, case, mode, {'streaming': False}) as (
+        client,
+        bot,
+        runner,
+        db,
+        _,
+    ):
+        first = send_message(client, bot, 'NON_STREAM_PROBE', sync=False)['accepted_message_id']
+        deadline = time.monotonic() + 30
+        callbacks = []
+        while True:
+            path, data = vendor.callbacks.get(timeout=max(0, deadline - time.monotonic()))
+            if path != '/callback/' + case:
+                continue
+            callbacks.append(data)
+            if data['is_final']:
+                break
+        assert len(callbacks) == 1 and callbacks[0]['is_final'] is True, callbacks
+        reply1 = ''.join(part.get('text', '') for part in callbacks[0]['message'] if part.get('type') == 'Plain')
+        assert marker in reply1, reply1
+        conversation = terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
+        session = saved_session(db, runner, bot, key)
+
+        reply2, ingress2 = chat(client, bot, 'follow-up')
+        assert marker in reply2, reply2
+        assert terminal_conversation(db, bot, runner, ingress2, 'completed') == conversation
+        assert saved_session(db, runner, bot, key) == session

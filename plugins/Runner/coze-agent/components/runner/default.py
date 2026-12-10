@@ -364,10 +364,20 @@ class DefaultRunner(Runner):
         1. ctx.state.conversation["external.conversation_id"]
         2. None (start new conversation)
         """
-        # Priority 1: State (persistent external conversation ID)
+        # Core seeds external.conversation_id with event.conversation_id before
+        # a reset; ignore LangBot-local IDs so Coze issues its own conversation ID.
         external_conv_id = ctx.state.conversation.get("external.conversation_id")
-        if external_conv_id:
-            return external_conv_id
+        conversation = getattr(ctx, "conversation", None)
+        local_ids = {
+            str(value)
+            for value in (
+                getattr(conversation, "conversation_id", None),
+                getattr(conversation, "session_id", None),
+            )
+            if value
+        }
+        if external_conv_id and str(external_conv_id) not in local_ids:
+            return str(external_conv_id)
 
         # Start a new Coze provider conversation. Do not send LangBot-local
         # conversation ids as provider conversation ids.
