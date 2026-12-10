@@ -1260,7 +1260,7 @@ jobs:
         run: |
           uv sync --dev --frozen
           uv pip list --format freeze | grep -E '^[A-Za-z0-9_.-]+==' > "$RUNNER_TEMP/runner-constraints.txt"
-          uv run --no-sync python -m pip download --only-binary=:all: --constraint "$RUNNER_TEMP/runner-constraints.txt" --dest "$LANGBOT_PLUGIN_WHEELHOUSE" httpx pydantic PyJWT
+          uv run --no-sync python -m pip download --only-binary=:all: --constraint "$RUNNER_TEMP/runner-constraints.txt" --dest "$LANGBOT_PLUGIN_WHEELHOUSE" httpx pydantic PyJWT aiohttp
       - name: Run external Runner protocols
         run: uv run --no-sync pytest tests/e2e/test_external_runners_protocol_e2e.py -v --tb=short --junitxml=.qa/external-runners-protocol/results.xml
       - name: Publish external Runner coverage

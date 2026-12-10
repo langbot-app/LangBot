@@ -155,6 +155,35 @@ def request_host(method, params):
     return response['result']
 
 
+def _acp_sessions_path(log):
+    return Path(log).parent / 'acp-sessions.json'
+
+
+def _read_acp_sessions(log):
+    path = _acp_sessions_path(log)
+    if not path.is_file():
+        return {'next': 1, 'sessions': []}
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def _write_acp_sessions(log, data):
+    path = _acp_sessions_path(log)
+    tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+    tmp.write_text(json.dumps(data), encoding='utf-8')
+    tmp.replace(path)
+
+
+def _extract_asset_token(body):
+    if isinstance(body.get('inputs'), dict):
+        return body['inputs'].pop('langbot_asset_run_token', None)
+    tweaks = body.get('tweaks')
+    if isinstance(tweaks, dict) and isinstance(tweaks.get('langbot_asset_run_token'), dict):
+        return tweaks.pop('langbot_asset_run_token').get('input_value')
+    if isinstance(body.get('custom_variables'), dict):
+        return body['custom_variables'].pop('langbot_asset_run_token', None)
+    return body.pop('langbot_asset_run_token', None)
+
+
 def run_rpc(mode, log):
     session = f'{mode}-fixture-session'
     server = None
@@ -170,9 +199,22 @@ def run_rpc(mode, log):
         def notify(event, data):
             emit({'jsonrpc': '2.0', 'method': event, 'params': data})
 
-        if method in ('session/new', 'session/load', 'session/resume'):
+        if method == 'session/new':
             servers = params['mcpServers']
             server = next(s for s in servers if s['name'] == 'langbot_agent')
+            store = _read_acp_sessions(log)
+            num = store['next']
+            store['next'] = num + 1
+            session = f'{mode}-fixture-session-{num}'
+            store['sessions'].append(
+                {
+                    'sessionId': session,
+                    'title': f'Fixture ACP {num}',
+                    'cwd': params.get('cwd') or '',
+                    'updatedAt': f'2026-01-01T00:00:{num:02d}Z',
+                }
+            )
+            _write_acp_sessions(log, store)
             record(
                 log,
                 method,
@@ -182,6 +224,35 @@ def run_rpc(mode, log):
                 bearer=pairs(server.get('headers', {})).get('Authorization', '').startswith('Bearer '),
             )
             reply({'sessionId': session})
+        elif method in ('session/load', 'session/resume'):
+            servers = params['mcpServers']
+            server = next(s for s in servers if s['name'] == 'langbot_agent')
+            incoming = params.get('sessionId')
+            store = _read_acp_sessions(log)
+            assert any(item['sessionId'] == incoming for item in store['sessions']), (incoming, store)
+            session = incoming
+            record(
+                log,
+                method,
+                incoming=incoming,
+                session=session,
+                url=server.get('url'),
+                bearer=pairs(server.get('headers', {})).get('Authorization', '').startswith('Bearer '),
+            )
+            reply({'sessionId': session})
+        elif method == 'session/list':
+            store = _read_acp_sessions(log)
+            record(log, method, cwd=params.get('cwd'), count=len(store['sessions']))
+            reply({'sessions': store['sessions']})
+        elif method == 'session/delete':
+            target = params['sessionId']
+            store = _read_acp_sessions(log)
+            remaining = [item for item in store['sessions'] if item['sessionId'] != target]
+            assert len(remaining) == len(store['sessions']) - 1, (target, store)
+            store['sessions'] = remaining
+            _write_acp_sessions(log, store)
+            record(log, method, session=target)
+            reply({})
         elif method in ('thread/start', 'thread/resume'):
             record(log, method, incoming=params.get('threadId'), session=session)
             reply({'thread': {'id': session}})
@@ -190,7 +261,11 @@ def run_rpc(mode, log):
             reply(
                 {
                     'protocolVersion': 1,
-                    'agentCapabilities': {'loadSession': True, 'promptCapabilities': {'image': True}},
+                    'agentCapabilities': {
+                        'loadSession': True,
+                        'promptCapabilities': {'image': True},
+                        'sessionCapabilities': {'list': {}, 'delete': {}},
+                    },
                 }
                 if mode == 'acp'
                 else {}
@@ -268,6 +343,30 @@ def run_rpc(mode, log):
                     )
                     assert result == {'decision': 'accept'}
                     answer += ' CODEX_APPROVAL_OK'
+                if 'FILE_CHANGE_REJECT_PROBE' in prompt:
+                    notify(
+                        'item/started',
+                        {
+                            'threadId': session,
+                            'turnId': turn['id'],
+                            'item': {
+                                'type': 'fileChange',
+                                'id': 'fixture-file-item',
+                                'changes': [{'path': 'fixture.txt', 'kind': {'type': 'update'}}],
+                            },
+                        },
+                    )
+                    result = request_host(
+                        'item/fileChange/requestApproval',
+                        {
+                            'threadId': session,
+                            'turnId': turn['id'],
+                            'itemId': 'fixture-file-item',
+                            'reason': 'Modify fixture file',
+                        },
+                    )
+                    assert result == {'decision': 'cancel'}
+                    answer += ' CODEX_FILE_CHANGE_REJECTED'
                 if 'QUESTION_PROBE' in prompt:
                     result = request_host(
                         'item/tool/call',
@@ -336,20 +435,28 @@ class Vendor:
         self.lock = threading.Lock()
         self.sessions = {}
         self.dify_sessions = {}
+        self.dify_stale_fired = set()
         self.callbacks = queue.Queue()
         self.gateways = {}
         self.upload_users = set()
 
-    def dispatch(self, method, path, body, headers):
-        path = urllib.parse.urlsplit(path).path
+    def dispatch(self, method, raw_path, body, headers):
+        split = urllib.parse.urlsplit(raw_path)
+        path = split.path
+        query = urllib.parse.parse_qs(split.query)
         headers = {name.lower(): value for name, value in headers.items()}
         with self.lock:
-            fields = body.get('inputs', body)
-            token = fields.pop('langbot_asset_run_token', None)
+            token = _extract_asset_token(body)
             event = {'method': method, 'path': path, 'body': body}
+            if query:
+                event['query'] = query
             self.requests.append(event)
-            if path.startswith(('/dify/', '/multica/')):
+            if path.startswith(('/dify/', '/multica/', '/deerflow/', '/coze/')):
                 event['auth_ok'] = headers.get('authorization') == 'Bearer fixture'
+                if not event['auth_ok']:
+                    return 401, 'application/json', {'error': 'unauthorized'}
+            elif path.startswith(('/langflow/', '/weknora/')):
+                event['auth_ok'] = headers.get('x-api-key') == 'fixture'
                 if not event['auth_ok']:
                     return 401, 'application/json', {'error': 'unauthorized'}
             if path.startswith('/multica/'):
@@ -358,12 +465,16 @@ class Vendor:
                     return 403, 'application/json', {'error': 'wrong workspace'}
             if 'SIM_HTTP_500' in json.dumps(body):
                 return 500, 'application/json', {'error': 'SIM_HTTP_500'}
-            if (method, path) == ('GET', '/assets/probe.png'):
+            if (method, path) in (('GET', '/assets/probe.png'), ('GET', '/dify/files/probe.png')):
                 return 200, 'image/png', PNG
             if (method, path) == ('POST', '/dify/v1/files/upload'):
                 assert body['png_ok']
                 self.upload_users.add(body['user'])
                 return 200, 'application/json', {'id': UPLOAD_ID}
+            if (method, path) == ('POST', '/coze/v1/files/upload'):
+                assert body['png_ok']
+                self.upload_users.add('coze')
+                return 200, 'application/json', {'code': 0, 'msg': '', 'data': {'id': UPLOAD_ID}}
             if (method, path) == ('POST', '/dify/v1/workflows/run'):
                 assert body['inputs']['langbot_user_message_text'] == 'WORKFLOW_PROBE'
                 events = [
@@ -373,7 +484,7 @@ class Vendor:
                 events.append({'event': 'workflow_finished', 'data': {'outputs': {'answer': 'WORKFLOW_OK'}}})
                 return 200, 'text/event-stream', ''.join('data: ' + json.dumps(e) + '\n\n' for e in events)
             gateway = None
-            if 'ASSET_GATEWAY_PROBE' in (body.get('query') or body.get('chatInput') or ''):
+            if 'ASSET_GATEWAY_PROBE' in json.dumps(body):
                 assert token
                 gateway = self.gateways[path]
         marker = ''
@@ -384,12 +495,50 @@ class Vendor:
                 user = body['user']
                 if 'SIM_SSE_ERROR' in body['query']:
                     events = [{'event': 'error', 'message': 'SIM_SSE_ERROR'}]
+                elif 'STALE_404_PROBE' in body['query'] and user not in self.dify_stale_fired:
+                    assert body['conversation_id'] and body['conversation_id'] == self.dify_sessions.get(user)
+                    self.dify_stale_fired.add(user)
+                    del self.dify_sessions[user]
+                    return (
+                        404,
+                        'application/json',
+                        {'code': 'not_found', 'status': 404, 'message': 'Conversation Not Exists'},
+                    )
                 else:
                     if body['conversation_id'] != self.dify_sessions.get(user, ''):
                         return 409, 'application/json', {'error': 'unexpected conversation_id'}
-                    session = self.dify_sessions.setdefault(
-                        user, str(uuid.uuid5(uuid.NAMESPACE_URL, f'fixture:dify:{user}'))
+                    seed_key = (
+                        f'fixture:dify:{user}:recovered' if user in self.dify_stale_fired else f'fixture:dify:{user}'
                     )
+                    session = self.dify_sessions.setdefault(user, str(uuid.uuid5(uuid.NAMESPACE_URL, seed_key)))
+                    if 'AGENT_PROBE' in body['query']:
+                        events = [
+                            {
+                                'event': 'agent_thought',
+                                'id': 'thought-1',
+                                'tool': 'fixture_search',
+                                'observation': '',
+                                'conversation_id': session,
+                            },
+                            {
+                                'event': 'agent_thought',
+                                'id': 'thought-1',
+                                'tool': 'fixture_search',
+                                'observation': 'ok',
+                                'conversation_id': session,
+                            },
+                            {
+                                'event': 'message_file',
+                                'id': 'file-1',
+                                'type': 'image',
+                                'belongs_to': 'assistant',
+                                'url': '/files/probe.png',
+                                'conversation_id': session,
+                            },
+                            {'event': 'agent_message', 'answer': 'AGENT_OK', 'conversation_id': session},
+                            {'event': 'message_end', 'conversation_id': session, 'metadata': {}},
+                        ]
+                        return 200, 'text/event-stream', ''.join('data: ' + json.dumps(e) + '\n\n' for e in events)
                     if 'ATTACHMENT_PROBE' in body['query']:
                         assert user in self.upload_users and [file['upload_file_id'] for file in body['files']] == [
                             UPLOAD_ID
@@ -406,6 +555,85 @@ class Vendor:
                         },
                     ]
                 return 200, 'text/event-stream', ''.join('data: ' + json.dumps(e) + '\n\n' for e in events)
+            if (method, path) == ('POST', '/deerflow/api/langgraph/threads'):
+                tid = f'deerflow-{len(self.sessions) + 1}'
+                self.sessions[tid] = {'vendor': 'deerflow'}
+                return 200, 'application/json', {'thread_id': tid}
+            if (
+                method == 'POST'
+                and path.startswith('/deerflow/api/langgraph/threads/')
+                and path.endswith('/runs/stream')
+            ):
+                tid = path.removeprefix('/deerflow/api/langgraph/threads/').removesuffix('/runs/stream')
+                if tid not in self.sessions:
+                    return 404, 'application/json', {'error': 'unknown thread'}
+                if 'SIM_SSE_ERROR' in json.dumps(body):
+                    return 200, 'text/event-stream', 'event: error\ndata: {"message": "SIM_SSE_ERROR"}\n\n'
+                payload = (
+                    'event: values\n'
+                    + 'data: '
+                    + json.dumps({'messages': [{'type': 'ai', 'content': 'DEERFLOW_SIM_OK'}]})
+                    + '\n\n'
+                    + 'event: end\ndata: {}\n\n'
+                )
+                return 200, 'text/event-stream', payload
+            if (method, path) == ('POST', '/langflow/api/v1/run/fixture-flow'):
+                event_payload = {
+                    'session_id': body['session_id'],
+                    'outputs': [{'outputs': [{'outputs': {'message': {'message': 'LANGFLOW_SIM_OK' + marker}}}]}],
+                }
+                return 200, 'text/event-stream', 'data: ' + json.dumps(event_payload) + '\n\n'
+            if (method, path) == ('POST', '/weknora/api/v1/sessions'):
+                sid = f'weknora-{len(self.sessions) + 1}'
+                self.sessions[sid] = {'vendor': 'weknora'}
+                return 200, 'application/json', {'data': {'id': sid}}
+            if method == 'POST' and path.startswith('/weknora/api/v1/agent-chat/'):
+                sid = path.removeprefix('/weknora/api/v1/agent-chat/')
+                if sid not in self.sessions:
+                    return 404, 'application/json', {'error': 'unknown session'}
+                if 'SIM_SSE_ERROR' in json.dumps(body):
+                    return (
+                        200,
+                        'text/event-stream',
+                        'data: ' + json.dumps({'response_type': 'error', 'content': 'SIM_SSE_ERROR'}) + '\n\n',
+                    )
+                chunks = [
+                    {'response_type': 'answer', 'content': 'WEKNORA_SIM_OK', 'done': False},
+                    {'response_type': 'answer', 'content': '', 'done': True},
+                ]
+                return 200, 'text/event-stream', ''.join('data: ' + json.dumps(c) + '\n\n' for c in chunks)
+            if (method, path) == ('POST', '/coze/v3/chat'):
+                conv = query.get('conversation_id', [''])[0]
+                event['conversation_id'] = conv
+                if not conv:
+                    conv = f'coze-{len(self.sessions) + 1}'
+                    self.sessions[conv] = {'vendor': 'coze'}
+                elif conv not in self.sessions:
+                    return 404, 'application/json', {'error': 'unknown conversation'}
+                if 'SIM_SSE_ERROR' in json.dumps(body):
+                    err = {'conversation_id': conv, 'last_error': {'code': 5000, 'msg': 'SIM_SSE_ERROR'}}
+                    return 200, 'text/event-stream', f'event:conversation.chat.failed\ndata:{json.dumps(err)}\n\n'
+                if 'ATTACHMENT_PROBE' in json.dumps(body):
+                    msg = body['additional_messages'][0]
+                    assert msg['content_type'] == 'object_string'
+                    parts = json.loads(msg['content'])
+                    assert 'coze' in self.upload_users and any(
+                        p.get('type') == 'image' and p.get('file_id') == UPLOAD_ID for p in parts
+                    ), parts
+                    marker = ' ATTACHMENT_OK'
+                sse_events = [
+                    ('conversation.message.delta', {'conversation_id': conv, 'content': 'COZE_SIM_OK' + marker}),
+                    (
+                        'conversation.message.completed',
+                        {'conversation_id': conv, 'type': 'answer', 'role': 'assistant', 'content': ''},
+                    ),
+                    ('conversation.chat.completed', {'conversation_id': conv}),
+                ]
+                return (
+                    200,
+                    'text/event-stream',
+                    ''.join(f'event:{kind}\ndata:{json.dumps(data)}\n\n' for kind, data in sse_events),
+                )
             if (method, path) == ('POST', '/n8n/webhook'):
                 if body['chatInput'].startswith('AUTH_'):
                     mode = body['chatInput'][5:]
@@ -447,10 +675,21 @@ class Vendor:
                 return 200, 'application/json', {'response': 'N8N_SIM_OK' + marker}
             root = '/multica/api/chat/sessions'
             if (method, path) == ('GET', '/multica/api/agents'):
-                data = [{'name': 'Protocol Agent', 'id': 'agent-1'}]
-            elif (method, path) == ('POST', root) and body['agent_id'] == 'agent-1':
+                data = [{'name': 'Protocol Agent', 'id': 'agent-1'}, {'name': 'Second Agent', 'id': 'agent-2'}]
+            elif (method, path) == ('GET', '/multica/api/workspaces/fixture'):
+                data = {'id': 'fixture', 'name': 'Fixture Workspace', 'slug': 'fixture', 'issue_prefix': 'FIX'}
+            elif (method, path) == ('GET', '/multica/api/issues/FIX-42'):
+                data = {
+                    'id': 'issue-42',
+                    'identifier': 'FIX-42',
+                    'title': 'Fixture Issue 42',
+                    'status': 'in_progress',
+                    'priority': 'high',
+                    'description': 'Fix protocol coverage',
+                }
+            elif (method, path) == ('POST', root) and body['agent_id'] in ('agent-1', 'agent-2'):
                 session = f'multica-{len(self.sessions) + 1}'
-                self.sessions[session] = {}
+                self.sessions[session] = {'agent_id': body['agent_id']}
                 data = {'id': session}
             elif path.startswith(root + '/'):
                 session, action = path[len(root) + 1 :].split('/', 1)
@@ -467,7 +706,8 @@ class Vendor:
                     event['status'] = status
                     data = {} if status == 'gone' else {'task_id': state['task'], 'status': status}
                 elif (method, action) == ('GET', 'messages/page'):
-                    row = {'task_id': state['task'], 'role': 'assistant', 'content': 'MULTICA_SIM_OK'}
+                    text = 'MULTICA_SIM_OK' + (' ' + state['agent_id'] if state.get('agent_id') == 'agent-2' else '')
+                    row = {'task_id': state['task'], 'role': 'assistant', 'content': text}
                     if state['fail']:
                         row.update(failure_reason='SIM_TASK_FAIL', content='SIM_TASK_FAIL')
                     data = {'messages': [row] if state['polls'] >= 3 else []}
@@ -499,7 +739,8 @@ def vendor_server():
                 vendor.callbacks.put((self.path, json.loads(body)))
                 status, kind, data = 200, 'application/json', {}
             else:
-                if self.path == '/dify/v1/files/upload':
+                path = urllib.parse.urlsplit(self.path).path
+                if path in ('/dify/v1/files/upload', '/coze/v1/files/upload'):
                     mime = BytesParser(policy=default).parsebytes(
                         b'Content-Type: ' + self.headers['Content-Type'].encode() + b'\r\n\r\n' + body
                     )
@@ -507,7 +748,9 @@ def vendor_server():
                         part.get_param('name', header='content-disposition'): part.get_payload(decode=True)
                         for part in mime.iter_parts()
                     }
-                    payload = {'png_ok': parts['file'] == PNG, 'user': parts['user'].decode()}
+                    payload = {'png_ok': parts.get('file') == PNG}
+                    if 'user' in parts:
+                        payload['user'] = parts['user'].decode()
                 else:
                     payload = json.loads(body) if body else {}
                 status, kind, data = vendor.dispatch(self.command, self.path, payload, dict(self.headers))
