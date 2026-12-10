@@ -443,6 +443,7 @@ jobs:
         # two-Core Artifact persistence.
         run: |
           uv run --no-sync pytest tests/e2e -m "not local_agent and not p0_image" \
+            --ignore=tests/e2e/test_external_runners_protocol_e2e.py \
             --ignore=tests/e2e/test_artifact_mixed_acceptance.py \
             --ignore=tests/e2e/test_artifact_lifecycle_soak.py \
             --ignore=tests/e2e/test_scheduled_tasks_e2e.py \

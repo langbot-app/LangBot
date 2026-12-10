@@ -1232,6 +1232,44 @@ jobs:
     with:
       uploaded_artifacts: ${{ github.event_name == 'schedule' || inputs.validation_scope == 'full' }}
 
+  external-runners-protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
+      LANGBOT_PLUGIN_WHEELHOUSE: ${{ github.workspace }}/.qa/external-runner-wheels
+      LANGBOT_EXTERNAL_RUNNER_PROTOCOL_E2E: '1'
+      LANGBOT_PROTOCOL_DIAGNOSTICS: ${{ github.workspace }}/.qa/external-runners-protocol/diagnostics
+      LANGBOT_PROTOCOL_LOGS: ${{ github.workspace }}/.qa/external-runner-logs
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v4
+      - name: Install Core and prefetch locked plugin dependencies
+        run: |
+          uv sync --dev --frozen
+          uv pip list --format freeze | grep -E '^[A-Za-z0-9_.-]+==' > "$RUNNER_TEMP/runner-constraints.txt"
+          uv run --no-sync python -m pip download --only-binary=:all: --constraint "$RUNNER_TEMP/runner-constraints.txt" --dest "$LANGBOT_PLUGIN_WHEELHOUSE" httpx pydantic PyJWT
+      - name: Run external Runner protocols
+        run: uv run --no-sync pytest tests/e2e/test_external_runners_protocol_e2e.py -v --tb=short --junitxml=.qa/external-runners-protocol/results.xml
+      - name: Verify protocol results
+        if: always()
+        run: python tools/verify_junit.py .qa/external-runners-protocol/results.xml
+      - name: Scan successful protocol turns
+        run: uv run --no-sync python -m tools.runners.log_scan --input "$LANGBOT_PROTOCOL_LOGS"/*.log --allowlist tools/log_scan_allowlist.yaml --output .qa/external-runners-protocol/log-scan
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: external-runners-protocol
+          path: .qa/external-runners-protocol
+          include-hidden-files: true
+          if-no-files-found: error
+
   verdict:
     name: Daily regression verdict
     if: always()
@@ -1259,6 +1297,7 @@ jobs:
       - coverage
       - dify-cloud
       - n8n-latest
+      - external-runners-protocol
       - persistence-runtime
     steps:
       - name: Confirm selected jobs succeeded
@@ -1285,6 +1324,7 @@ jobs:
               'coverage',
               'persistence-runtime',
               'n8n-latest',
+              'external-runners-protocol',
           }
           if full_matrix:
               required |= matrix

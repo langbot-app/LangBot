@@ -226,11 +226,10 @@ def _resolve_local_codex_argv(argv: list[str], env: dict[str, str]) -> list[str]
 
 def _mcp_server_to_config(server: AgentMCPServerConfig) -> dict[str, typing.Any]:
     if server.transport == "http":
-        return {
-            "type": "http",
-            "url": server.url,
-            "headers": dict(server.headers),
-        }
+        config: dict[str, typing.Any] = {"url": server.url}
+        if server.headers:
+            config["http_headers"] = dict(server.headers)
+        return config
     return {
         "command": server.command,
         "args": list(server.args),

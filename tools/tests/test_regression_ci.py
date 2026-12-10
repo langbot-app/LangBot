@@ -1002,6 +1002,7 @@ class MixedScheduleTest(unittest.TestCase):
             (True, False, manual, 0),
             (False, False, workload_only, 0),
             (False, False, {**workload_only, 'persistence-runtime': 'skipped'}, 1),
+            (False, False, {**workload_only, 'external-runners-protocol': 'skipped'}, 1),
             (False, False, {**workload_only, 'fuzz-contracts': 'failure'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'skipped'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'failure'}, 1),
