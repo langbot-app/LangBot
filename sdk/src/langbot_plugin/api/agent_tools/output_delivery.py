@@ -81,6 +81,11 @@ class RunOutputDelivery:
         self.failed_names.discard(source)
         return file.id
 
+    async def seal(self):
+        """Finish an admitted registration and prevent further file selection."""
+        async with self.lock:
+            self.closed = True
+
     @property
     def file_ids(self):
         return [item.file_id for item in self.registered.values()]
@@ -112,8 +117,7 @@ class RunOutputDelivery:
                 pending.append(event)
                 continue
             if kind == "run.completed":
-                async with self.lock:
-                    self.closed = True
+                await self.seal()
                 if self.failed_names:
                     for frame in pending[1:]:
                         yield frame

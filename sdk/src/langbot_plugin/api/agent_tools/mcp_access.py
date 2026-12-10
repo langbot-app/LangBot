@@ -88,7 +88,7 @@ class AgentRunMCPAccess:
                 self.api,
                 self.ctx,
                 ttl_seconds=self.gateway_token_ttl,
-                **({"tools": self.tools} if self.tools is not None else {}),
+                tools=self.tools,
             )
             external_public_url = self.gateway_public_url
             public_url = external_public_url

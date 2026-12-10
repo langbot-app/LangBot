@@ -39,7 +39,9 @@ async def test_run_stages_only_authorized_documents_in_local_mode(tmp_path, monk
         whole = AsyncMock(
             side_effect=lambda file: SimpleNamespace(data=source[file.ref], name=file.name, mime_type="image/png")
         )
-        monkeypatch.setattr(type(context), "read_input_attachment", whole)
+        has_attachment_reader = hasattr(type(context), "read_input_attachment")
+        if has_attachment_reader:
+            monkeypatch.setattr(type(context), "read_input_attachment", whole)
         chunks = AsyncMock(side_effect=lambda ref, off: SimpleNamespace(data=source[ref], is_last=True))
         monkeypatch.setattr(runner, "get_run_api", lambda _: SimpleNamespace(read_input_attachment_chunk=chunks))
         config = {
@@ -61,8 +63,13 @@ async def test_run_stages_only_authorized_documents_in_local_mode(tmp_path, monk
         monkeypatch.setattr(runner, "_run_acp_turn", turn)
         events = [event async for event in runner.run(context)]
         assert [kind(event) for event in events] == ["run.completed"]
-        picture = context.input.attachments[-1]
-        assert base64.b64decode(picture.content.split(",", 1)[1]) == b"picture"
+        if has_attachment_reader:
+            picture = context.input.attachments[-1]
+            assert base64.b64decode(picture.content.split(",", 1)[1]) == b"picture"
+        else:
+            # Archived SDKs cannot hydrate a metadata-only attachment.
+            assert all(not item.content for item in context.input.attachments)
+            whole.assert_not_awaited()
         if mode == "local" and enabled and module.local_attachment_entries is not None:
             entries = json.loads(seen[0].splitlines()[-1])
             assert [item["ref"] for item in entries] == ["att-1", "att-2"]
@@ -74,7 +81,7 @@ async def test_run_stages_only_authorized_documents_in_local_mode(tmp_path, monk
             assert not list(tmp_path.iterdir())
             assert str(tmp_path) not in seen[0]
             chunks.assert_not_awaited()
-            assert len(whole.await_args_list) == 3
+            assert whole.await_count == (3 if has_attachment_reader else 0)
 
 
 @pytest.mark.asyncio
