@@ -476,8 +476,12 @@ class FuzzTests(unittest.TestCase):
                 else:
                     result = {'invitations': invitations}
             elif path == '/api/v1/invitations/inspect':
+                email = invitations[0]['normalized_email']
                 result = {
-                    'invitation': {key: invitations[0][key] for key in ('role', 'status', 'expires_at')},
+                    'invitation': {
+                        'masked_email': f'{email[0]}***@{email.partition("@")[2]}',
+                        **{key: invitations[0][key] for key in ('role', 'status', 'expires_at')},
+                    },
                     'workspace': {'name': 'Test Workspace', 'slug': 'test-workspace'},
                 }
             elif path.endswith('/invitations/invite'):

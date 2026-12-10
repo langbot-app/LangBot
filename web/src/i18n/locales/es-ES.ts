@@ -4540,6 +4540,8 @@ const esES = {
     invitationRevoked: 'Invitación revocada',
     invitationRevokeFailed: 'Error al revocar la invitación',
     acceptInvitation: 'Aceptar invitación',
+    invitationSentTo:
+      'Esta invitación se envió a {{email}}. Introduce esa dirección.',
     invitedToWorkspace: 'Te invitaron a {{workspace}}',
     checkingInvitation: 'Comprobando esta invitación...',
     invitationMissing:

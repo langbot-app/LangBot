@@ -4495,6 +4495,8 @@ const ruRU = {
     invitationRevoked: 'Приглашение отозвано',
     invitationRevokeFailed: 'Не удалось отозвать приглашение',
     acceptInvitation: 'Принять приглашение',
+    invitationSentTo:
+      'Приглашение отправлено на {{email}}. Введите этот адрес.',
     invitedToWorkspace: 'Вас пригласили в {{workspace}}',
     checkingInvitation: 'Проверка приглашения...',
     invitationMissing:

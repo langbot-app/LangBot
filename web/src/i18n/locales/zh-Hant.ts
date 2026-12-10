@@ -4191,6 +4191,7 @@ const zhHant = {
     invitationRevoked: '邀請已撤銷',
     invitationRevokeFailed: '撤銷邀請失敗',
     acceptInvitation: '接受邀請',
+    invitationSentTo: '此邀請寄送至 {{email}}，請填寫該電子郵件地址。',
     invitedToWorkspace: '你已受邀加入 {{workspace}}',
     checkingInvitation: '正在驗證邀請…',
     invitationMissing: '此邀請連結缺少必要資訊。',

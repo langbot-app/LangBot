@@ -4439,6 +4439,8 @@ const viVN = {
     invitationRevoked: 'Đã thu hồi lời mời',
     invitationRevokeFailed: 'Không thể thu hồi lời mời',
     acceptInvitation: 'Chấp nhận lời mời',
+    invitationSentTo:
+      'Lời mời này được gửi đến {{email}}. Hãy nhập địa chỉ đó.',
     invitedToWorkspace: 'Bạn được mời vào {{workspace}}',
     checkingInvitation: 'Đang kiểm tra lời mời này...',
     invitationMissing: 'Liên kết mời này thiếu thông tin bắt buộc.',

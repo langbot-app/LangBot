@@ -4463,6 +4463,8 @@ const enUS = {
     invitationRevoked: 'Invitation revoked',
     invitationRevokeFailed: 'Failed to revoke invitation',
     acceptInvitation: 'Accept invitation',
+    invitationSentTo:
+      'This invitation was sent to {{email}}. Enter that address.',
     invitedToWorkspace: 'You were invited to {{workspace}}',
     checkingInvitation: 'Checking this invitation...',
     invitationMissing: 'This invitation link is missing required information.',

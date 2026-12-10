@@ -210,8 +210,15 @@ export default function AcceptInvitationPage() {
           invitationErrorKey(apiError.code, 'workspace.invitationAcceptFailed'),
         ),
       );
+      // A mistyped address during registration is recoverable: keep the form
+      // so the invitee can correct it. For a signed-in Account it is final.
+      const retryableMismatch =
+        registration !== undefined &&
+        apiError.code === 'invitation_email_mismatch';
       setStatus(
-        apiError.code && TERMINAL_INVITATION_ERROR_CODES.has(apiError.code)
+        apiError.code &&
+          TERMINAL_INVITATION_ERROR_CODES.has(apiError.code) &&
+          !retryableMismatch
           ? 'error'
           : 'ready',
       );
@@ -233,7 +240,7 @@ export default function AcceptInvitationPage() {
       return;
     }
     void finishAcceptance({
-      email,
+      email: email.trim(),
       password,
     });
   }
@@ -365,8 +372,19 @@ export default function AcceptInvitationPage() {
                         onChange={(event) => setEmail(event.target.value)}
                         placeholder={t('common.enterEmail')}
                         className="pl-10"
+                        autoComplete="email"
                       />
                     </div>
+                    {view.invitation.masked_email && (
+                      <p
+                        className="text-xs text-muted-foreground"
+                        data-testid="invitation-email-hint"
+                      >
+                        {t('workspace.invitationSentTo', {
+                          email: view.invitation.masked_email,
+                        })}
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-2">
                     <label

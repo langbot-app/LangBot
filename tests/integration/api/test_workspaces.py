@@ -506,7 +506,9 @@ async def test_owner_invites_second_account_and_secret_is_not_persisted(workspac
     inspected = (await inspect_response.get_json())['data']
     assert set(inspected['workspace']) == {'name', 'slug'}
     assert inspected['workspace'] == {key: current['workspace'][key] for key in ('name', 'slug')}
-    assert set(inspected['invitation']) == {'role', 'status', 'expires_at'}
+    assert set(inspected['invitation']) == {'masked_email', 'role', 'status', 'expires_at'}
+    assert inspected['invitation']['masked_email'] == 'm***@example.com'
+    assert 'member@example.com' not in str(inspected)
     assert inspected['invitation']['role'] == 'viewer'
     assert inspected['invitation']['status'] == 'pending'
     assert inspected['invitation']['expires_at']
@@ -1642,3 +1644,87 @@ async def test_workspace_sandbox_requires_supported_sdk_without_exposing_draft(w
     assert selection.backend is None
     assert selection['e2b'] == {}
     assert selection['limits'] == {}
+
+
+async def test_cloud_invitation_preview_hides_identity_and_requires_signed_in_account(workspace_api):
+    application, client, engine, owner_token = workspace_api
+    current = (await (await client.get('/api/v1/workspaces/current', headers=_auth(owner_token))).get_json())['data']
+    workspace_uuid = current['workspace']['uuid']
+    invite_response = await client.post(
+        f'/api/v1/workspaces/{workspace_uuid}/invitations',
+        headers=_auth(owner_token, workspace_uuid),
+        json={'email': 'cloud-member@example.com', 'role': 'viewer'},
+    )
+    assert invite_response.status_code == 200
+    invitation_token = (await invite_response.get_json())['data']['token']
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    async with AsyncSession(engine, expire_on_commit=False) as session, session.begin():
+        session.add(application.user_service._new_account('cloud-member@example.com', 'unused-hash'))
+    member = await application.user_service.get_user_by_email('cloud-member@example.com')
+    member_token = await application.user_service.generate_jwt_token(member)
+
+    application.deployment = SimpleNamespace(mode='cloud')
+
+    inspect_response = await client.post('/api/v1/invitations/inspect', json={'token': invitation_token})
+    assert inspect_response.status_code == 200
+    inspected = (await inspect_response.get_json())['data']
+    assert inspected['invitation'] == {
+        'masked_email': 'c***@example.com',
+        'role': 'viewer',
+        'status': 'pending',
+        'expires_at': inspected['invitation']['expires_at'],
+    }
+    assert inspected['workspace'] == {'name': current['workspace']['name'], 'slug': current['workspace']['slug']}
+    assert 'cloud-member@example.com' not in json.dumps(inspected)
+    assert workspace_uuid not in json.dumps(inspected)
+
+    anonymous = await client.post(
+        '/api/v1/invitations/accept',
+        json={
+            'token': invitation_token,
+            'registration': {'email': 'cloud-member@example.com', 'password': 'cloud-member-password'},
+        },
+    )
+    assert anonymous.status_code == 401
+    assert (await anonymous.get_json())['code'] == 'account_exists_login_required'
+
+    wrong_account = await client.post(
+        '/api/v1/invitations/accept',
+        headers={'Authorization': f'Bearer {owner_token}'},
+        json={'token': invitation_token},
+    )
+    assert (await wrong_account.get_json())['code'] == 'invitation_email_mismatch'
+
+    class PlanResolver:
+        async def resolve(self, resolved_workspace_uuid: str, *, minimum_revision: int = 0):
+            from langbot.pkg.cloud.entitlements import EntitlementSnapshot
+
+            return EntitlementSnapshot(
+                instance_uuid='instance-workspace-api',
+                workspace_uuid=resolved_workspace_uuid,
+                entitlement_revision=max(1, minimum_revision),
+                status='active',
+                not_before=1,
+                expires_at=4102444800,
+                plan_name='team',
+                plan_revision=1,
+                monthly_bonus_credits=0,
+                subscription_started_at=1720000000,
+                limits={
+                    'bots.max': 2,
+                    'pipelines.max': 3,
+                    'plugins.max': 4,
+                    'knowledge_bases.max': 5,
+                    'members.max': 5,
+                },
+            )
+
+    application.entitlement_resolver = PlanResolver()
+    accepted = await client.post(
+        '/api/v1/invitations/accept',
+        headers={'Authorization': f'Bearer {member_token}'},
+        json={'token': invitation_token},
+    )
+    assert accepted.status_code == 200, await accepted.get_json()
+    assert (await accepted.get_json())['data']['workspace_uuid'] == workspace_uuid

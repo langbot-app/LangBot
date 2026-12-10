@@ -4196,6 +4196,7 @@ const zhHans = {
     invitationRevoked: '邀请已撤销',
     invitationRevokeFailed: '撤销邀请失败',
     acceptInvitation: '接受邀请',
+    invitationSentTo: '此邀请发送至 {{email}}，请填写该邮箱。',
     invitedToWorkspace: '你已受邀加入 {{workspace}}',
     checkingInvitation: '正在验证邀请…',
     invitationMissing: '此邀请链接缺少必要信息。',

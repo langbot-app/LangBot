@@ -4365,6 +4365,7 @@ const thTH = {
     invitationRevoked: 'เพิกถอนคำเชิญแล้ว',
     invitationRevokeFailed: 'เพิกถอนคำเชิญไม่สำเร็จ',
     acceptInvitation: 'ยอมรับคำเชิญ',
+    invitationSentTo: 'คำเชิญนี้ส่งถึง {{email}} โปรดกรอกอีเมลนั้น',
     invitedToWorkspace: 'คุณได้รับเชิญเข้าร่วม {{workspace}}',
     checkingInvitation: 'กำลังตรวจสอบคำเชิญนี้...',
     invitationMissing: 'ลิงก์คำเชิญนี้ขาดข้อมูลที่จำเป็น',

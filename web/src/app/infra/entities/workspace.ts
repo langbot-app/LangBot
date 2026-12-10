@@ -82,7 +82,10 @@ export interface WorkspaceInvitation {
 export type WorkspaceInvitationPreview = Pick<
   WorkspaceInvitation,
   'role' | 'status' | 'expires_at'
->;
+> & {
+  /** Invited address with the local part masked, e.g. `a***@example.com`. */
+  masked_email: string;
+};
 
 export type WorkspacePreview = Pick<Workspace, 'name' | 'slug'>;
 
