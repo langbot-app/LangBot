@@ -156,12 +156,12 @@ class LineAdapter(LineAPIMixin, abstract_platform_adapter.AbstractMessagePlatfor
         if self._line_legacy_upgraded and any(
             isinstance(part, platform_message.Plain) and part.text for part in message
         ):
-            # The legacy adapter sent text alongside images with URLs and skipped
-            # Voice and images without a URL.
+            # Legacy mixed replies delivered text and URL images while
+            # skipping files, voice, and inline images.
             parts = [
                 part
                 for part in message
-                if not isinstance(part, platform_message.Voice)
+                if not isinstance(part, (platform_message.Voice, platform_message.File))
                 and not (isinstance(part, platform_message.Image) and not part.url)
             ]
             if len(parts) != len(message):

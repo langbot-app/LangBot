@@ -38,6 +38,15 @@ async def test_upgraded_line_command_keeps_text_and_usable_image(line_stack, mon
     ap.storage_mgr.storage_provider = localstorage.LocalStorageProvider(ap)
     plugin_id = 'synthetic/draw'
     hosted_image = 'https://files.example.test/drawing.png'
+    inline_image = {'image_base64': 'data:image/png;base64,aW1hZ2U='}
+    hosted_file = {'file_url': 'https://files.example.test/report.csv', 'file_name': 'report.csv'}
+    outputs = {
+        'draw inline': inline_image,
+        'draw hosted': {'image_url': hosted_image, **inline_image},
+        'draw file': hosted_file,
+        'draw hosted file': {'image_url': hosted_image, **hosted_file},
+        'draw text': {},
+    }
     calls = []
     replies = []
     pushes = []
@@ -45,11 +54,7 @@ async def test_upgraded_line_command_keeps_text_and_usable_image(line_stack, mon
     async def execute_command(command, *, bound_plugins):
         assert bound_plugins == [plugin_id]
         calls.append(command)
-        yield CommandReturn(
-            text='Drawing ready',
-            image_base64='data:image/png;base64,aW1hZ2U=',
-            image_url=hosted_image if command == 'draw hosted' else None,
-        )
+        yield CommandReturn(text='Drawing ready', **outputs[command])
 
     ap.cmd_mgr = SimpleNamespace(
         is_admin=AsyncMock(return_value=False),
@@ -100,16 +105,32 @@ async def test_upgraded_line_command_keeps_text_and_usable_image(line_stack, mon
         assert not ap.query_pool.queries
 
     await send_command('LINE', 'legacy', 'draw inline')
-    assert replies == [('reply-legacy', ['Drawing ready'])]
+    await send_command('LINE', 'legacy-file', 'draw file')
+    assert replies == [('reply-legacy', ['Drawing ready']), ('reply-legacy-file', ['Drawing ready'])]
     revision = (await bot_detail(client, uuid))['updated_at']
     status, body = await upgrade(client, uuid, revision)
     assert status == 200, body
     await send_command('line-omni', 'upgraded', 'draw inline')
     await send_command('line-omni', 'hosted', 'draw hosted')
-    assert calls == ['draw inline', 'draw inline', 'draw hosted']
+    await send_command('line-omni', 'upgraded-file', 'draw file')
+    await send_command('line-omni', 'upgraded-hosted-file', 'draw hosted file')
+    await send_command('line-omni', 'upgraded-text', 'draw text')
+    assert calls == [
+        'draw inline',
+        'draw file',
+        'draw inline',
+        'draw hosted',
+        'draw file',
+        'draw hosted file',
+        'draw text',
+    ]
     assert replies == [
         ('reply-legacy', ['Drawing ready']),
+        ('reply-legacy-file', ['Drawing ready']),
         ('reply-upgraded', ['Drawing ready']),
         ('reply-hosted', ['Drawing ready', hosted_image]),
+        ('reply-upgraded-file', ['Drawing ready']),
+        ('reply-upgraded-hosted-file', ['Drawing ready', hosted_image]),
+        ('reply-upgraded-text', ['Drawing ready']),
     ]
     assert not pushes

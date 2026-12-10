@@ -432,6 +432,7 @@ async def test_reply_uses_reply_token_then_falls_back_to_push():
     [
         pytest.param(platform_message.Voice(base64='data:audio/mpeg;base64,ZXhhbXBsZQ=='), id='voice'),
         pytest.param(platform_message.Image(base64='data:image/png;base64,ZXhhbXBsZQ=='), id='inline-image'),
+        pytest.param(platform_message.File(url='https://files.example.test/report.csv', name='report.csv'), id='file'),
     ],
 )
 async def test_migrated_line_keeps_text_when_reply_contains_unsupported_media(media):
@@ -460,6 +461,11 @@ async def test_migrated_line_keeps_text_when_reply_contains_unsupported_media(me
             platform_message.Image(base64='data:image/png;base64,ZXhhbXBsZQ=='),
             'line_image_requires_public_url',
             id='inline-image',
+        ),
+        pytest.param(
+            platform_message.File(url='https://files.example.test/report.csv', name='report.csv'),
+            'line_unsupported_component:File',
+            id='file',
         ),
     ],
 )
