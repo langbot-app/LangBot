@@ -24,8 +24,7 @@ SUPPORTED_MCP_PROTOCOL_VERSIONS: frozenset[str] = frozenset(
 DEFAULT_LANGBOT_MCP_INSTRUCTIONS = (
     "Use langbot_list_assets to discover run-authorized knowledge_bases, tools, "
     "platform_tools, and mcp_tools. The names in mcp_tools identify authorization; "
-    "invoke MCP tools under the name the client exposes them (for OpenCode, "
-    "langbot_agent_<tool>). For knowledge retrieval, pass the kb_id from "
+    "use the callable names from the client's tool catalog. For knowledge retrieval, pass the kb_id from "
     "knowledge_bases to langbot_retrieve_knowledge when it is authorized in mcp_tools. "
     "For ordinary and platform tools, inspect with langbot_get_tool_detail and invoke "
     "with langbot_call_tool when the respective bridge tool is authorized. "

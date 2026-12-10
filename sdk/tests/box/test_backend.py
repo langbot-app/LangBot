@@ -234,6 +234,23 @@ async def test_start_session_basic_argv_and_info(backend):
 
 
 @pytest.mark.anyio
+async def test_start_session_rejects_docker_timeout_and_cleans_up(backend):
+    run = mock.AsyncMock(
+        side_effect=[
+            _CommandResult(-1, "", "image pull stalled", timed_out=True),
+            _CommandResult(0, "", ""),
+        ]
+    )
+    with mock.patch.object(backend, "_run_command", run):
+        with pytest.raises(BoxError, match="startup timed out.*image pull stalled"):
+            await backend.start_session(BoxSpec(session_id="timeout", cmd="x"))
+
+    start_args, cleanup_args = [call.args[0] for call in run.await_args_list]
+    assert cleanup_args == ["docker", "rm", "-f", _value_after(start_args, "--name")]
+    assert backend._artifact_roots == {}
+
+
+@pytest.mark.anyio
 async def test_start_session_persistent_no_rm(backend):
     proc = _FakeProcess(returncode=0)
     patcher, mock_exec = _patch_exec(proc)

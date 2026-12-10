@@ -359,7 +359,14 @@ class CLISandboxBackend(BaseSandboxBackend):
             start_task = asyncio.create_task(
                 self._run_command(args, timeout_sec=30, check=True)
             )
-            await asyncio.shield(start_task)
+            result = await asyncio.shield(start_task)
+            if result.timed_out:
+                raise BoxError(
+                    self._format_cli_error(
+                        "Sandbox container startup timed out"
+                        + (f": {result.stderr}" if result.stderr else "")
+                    )
+                )
         except BaseException:
             if start_task is not None:
                 try:

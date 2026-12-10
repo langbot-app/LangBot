@@ -103,6 +103,7 @@ def _write_file_runner(plugin_root):
         textwrap.dedent("""\
         import json
         import shlex
+        from langbot_plugin.api.agent_tools import AgentRunExternalTools
         from langbot_plugin.api.definition.components.runner.runner import Runner
         from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
         from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
@@ -169,7 +170,13 @@ def _write_file_runner(plugin_root):
                             command = ('sha256sum ' + shlex.quote(source.path) +
                                        ' && cp ' + shlex.quote(source.path) + ' ' + shlex.quote(output) +
                                        ' && printf %s ' + shlex.quote(probe) + ' > ' + shlex.quote(text_output))
-                            result = await ctx.call_tool('exec', {'command': command, 'timeout_sec': 10})
+                            tools = AgentRunExternalTools(ctx.api, ctx)
+                            response = await tools.call_mcp_tool('langbot_call_tool', {
+                                'tool_name': 'exec',
+                                'arguments': {'command': command, 'timeout_sec': 10},
+                            })
+                            assert not response.get('isError'), response
+                            result = json.loads(response['content'][0]['text'])
                             assert result['ok'], result
                             exported = await ctx.export_box_files([output, text_output])
                             assert len(exported) == 2 and not any(item.warning for item in exported), exported

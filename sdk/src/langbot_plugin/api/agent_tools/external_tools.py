@@ -16,7 +16,6 @@ from langbot_plugin.api.agent_tools.decorators import (
     collect_agent_tools,
 )
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
-from langbot_plugin.api.entities.builtin.runner.box import BoxAcquireRequest
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 
 
@@ -100,13 +99,33 @@ class CallToolArgs(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     tool_name: str
-    parameters: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
+    parameters: dict[str, typing.Any] = pydantic.Field(
+        default_factory=dict,
+        description="Arguments for the underlying tool, following its parameter schema.",
+    )
+    arguments: dict[str, typing.Any] = pydantic.Field(
+        default_factory=dict,
+        description="Compatibility alias for parameters. Do not supply both.",
+    )
+
+    @pydantic.model_validator(mode="after")
+    def reject_ambiguous_parameters(self) -> CallToolArgs:
+        if {"parameters", "arguments"} <= self.model_fields_set:
+            raise ValueError("Use either parameters or arguments, not both")
+        return self
 
 
 class GetToolDetailArgs(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     tool_name: str
+
+
+class AcquireBoxToolArgs(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    reuse_key: str | None = pydantic.Field(default=None, min_length=1, max_length=1024)
+    options: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
 
 
 def _dump_jsonable(value: typing.Any) -> typing.Any:
@@ -546,13 +565,18 @@ class AgentRunExternalTools:
 
     @agent_tool(
         name="langbot_call_tool",
-        description="Call an authorized LangBot tool for the current run.",
+        description=(
+            "Call an authorized ordinary or platform tool for this run. Put its "
+            "inputs in the parameters object. Call MCP bridge tools directly."
+        ),
         args_model=CallToolArgs,
     )
     async def call_langbot_tool(self, args: CallToolArgs) -> dict[str, typing.Any]:
         return await self.api.call_tool(
             tool_name=args.tool_name,
-            parameters=args.parameters,
+            parameters=args.arguments
+            if "arguments" in args.model_fields_set
+            else args.parameters,
         )
 
     @agent_tool(
@@ -581,9 +605,9 @@ class AgentRunExternalTools:
             "existing Box is allowed when capacity is full. Bind the returned Box "
             "before using sandbox tools."
         ),
-        args_model=BoxAcquireRequest,
+        args_model=AcquireBoxToolArgs,
     )
-    async def acquire_box(self, args: BoxAcquireRequest):
+    async def acquire_box(self, args: AcquireBoxToolArgs):
         reuse_key = args.reuse_key
         if not reuse_key:
             status = await self.api.get_box_status()

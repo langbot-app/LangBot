@@ -218,6 +218,38 @@ async def test_external_box_tools_use_authorized_run_api(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["parameters", "arguments"])
+async def test_mcp_tool_call_preserves_underlying_parameters(field):
+    api = FakeRunAPI()
+    tools = AgentRunExternalTools(api, _authorized_ctx())
+    schema = next(
+        tool["inputSchema"]
+        for tool in tools.mcp_tools()
+        if tool["name"] == "langbot_call_tool"
+    )
+    assert schema["properties"][field]["type"] == "object"
+    response = await tools.call_mcp_tool(
+        "langbot_call_tool", {"tool_name": "weather", field: {"city": "Shanghai"}}
+    )
+
+    assert not response.get("isError")
+    assert api.calls == [
+        ("call_tool", {"tool_name": "weather", "parameters": {"city": "Shanghai"}})
+    ]
+    assert (
+        await tools.call_mcp_tool(
+            "langbot_call_tool",
+            {
+                "tool_name": "weather",
+                "parameters": {},
+                "arguments": {"city": "Shanghai"},
+            },
+        )
+    )["isError"]
+    assert len(api.calls) == 1
+
+
+@pytest.mark.asyncio
 async def test_acquire_box_derives_run_key_when_reuse_key_omitted():
     ctx = _authorized_ctx()
     ctx.context.available_apis.box = True
@@ -228,6 +260,12 @@ async def test_acquire_box_derives_run_key_when_reuse_key_omitted():
     api.acquire_box = AsyncMock(return_value={"ok": True})
     tools = AgentRunExternalTools(api, ctx)
 
+    schema = next(
+        tool["inputSchema"]
+        for tool in tools.mcp_tools()
+        if tool["name"] == "langbot_acquire_box"
+    )
+    assert "reuse_key" not in schema.get("required", [])
     assert await tools.call_tool("langbot_acquire_box", {}) == {"ok": True}
     api.acquire_box.assert_awaited_once_with(f"run-{ctx.run_id}", options={})
 
@@ -955,7 +993,9 @@ def test_asset_gateway_guidance_for_knowledge_only_run() -> None:
             instructions = initialized["instructions"]
             assert "langbot_list_assets" in instructions
             assert "The names in mcp_tools identify authorization" in instructions
-            assert "langbot_agent_<tool>" in instructions
+            assert (
+                "use the callable names from the client's tool catalog" in instructions
+            )
             assert (
                 "pass the kb_id from knowledge_bases to langbot_retrieve_knowledge"
                 in instructions
