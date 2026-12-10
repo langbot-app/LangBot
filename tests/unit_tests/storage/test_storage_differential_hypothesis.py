@@ -8,7 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from botocore.exceptions import ClientError
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from moto import mock_aws
 import pytest
 import sqlalchemy as sa
@@ -43,7 +44,7 @@ def assert_inventory(root, s3, model):
 
 
 @pytest.mark.asyncio
-@settings(max_examples=24, deadline=None)
+@scaled_settings(max_examples=24, deadline=None)
 @given(st.lists(ACTIONS, min_size=1, max_size=16))
 @example(
     [

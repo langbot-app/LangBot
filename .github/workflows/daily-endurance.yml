@@ -48,6 +48,11 @@ jobs:
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
+  nightly-hypothesis:
+    name: Nightly Hypothesis property and state-machine fuzz
+    if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
+    uses: ./.github/workflows/nightly-hypothesis.yml
+
   sdk-matrix:
     name: Full SDK compatibility
     if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
@@ -1239,6 +1244,7 @@ jobs:
     timeout-minutes: 5
     needs:
       - core-matrix
+      - nightly-hypothesis
       - sdk-matrix
       - sdk-box
       - lint
@@ -1273,7 +1279,7 @@ jobs:
           jobs = json.loads(os.environ['JOB_RESULTS'])
           full_matrix = os.environ['FULL_MATRIX'] == 'true'
           live_dify = os.environ['LIVE_DIFY'] == 'true'
-          matrix = {'core-matrix', 'sdk-matrix', 'sdk-box', 'lint', 'dependency-contracts',
+          matrix = {'core-matrix', 'nightly-hypothesis', 'sdk-matrix', 'sdk-box', 'lint', 'dependency-contracts',
                     'migrations', 'scheduled-tasks', 'frontend', 'packaging', 'plugin-runner',
                     'plugin-knowledgeengine', 'plugin-misc', 'plugin-catalog'}
           required = {

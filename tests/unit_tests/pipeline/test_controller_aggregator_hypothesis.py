@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 
 from langbot.pkg.pipeline.aggregator import MAX_BUFFER_MESSAGES, MessageAggregator
 from langbot.pkg.pipeline.controller import Controller
@@ -21,7 +22,7 @@ from unit_tests.pipeline.test_controller import make_app
 
 
 @pytest.mark.asyncio
-@settings(max_examples=24, deadline=None)
+@scaled_settings(max_examples=24, deadline=None)
 @given(
     global_cap=st.integers(1, 4),
     session_cap=st.integers(1, 2),
@@ -112,7 +113,7 @@ async def test_controller_saturates_and_recovers_slots(global_cap, session_cap, 
 
 
 @pytest.mark.asyncio
-@settings(max_examples=16, deadline=None)
+@scaled_settings(max_examples=16, deadline=None)
 @example(bursts=[(0, 11), (1, 3), (0, 10)])
 @given(bursts=st.lists(st.tuples(st.integers(0, 2), st.integers(1, 5)), min_size=1, max_size=5))
 async def test_burst_batches_match_session_input(bursts):

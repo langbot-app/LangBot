@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
-from hypothesis import settings, strategies as st
+from hypothesis import strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -108,7 +109,7 @@ class SQLiteStateMachine(RuleBasedStateMachine):
     """Give each Hypothesis example its own file, event loop, and module caches."""
 
     models = ()
-    settings = settings(max_examples=10, stateful_step_count=16, deadline=None)
+    settings = scaled_settings(max_examples=10, stateful_step_count=16, deadline=None)
 
     def __init__(self):
         super().__init__()

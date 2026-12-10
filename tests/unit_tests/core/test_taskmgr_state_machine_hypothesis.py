@@ -6,7 +6,8 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from hypothesis import settings, strategies as st
+from hypothesis import strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from hypothesis.stateful import Bundle, RuleBasedStateMachine, invariant, rule
 
 from langbot.pkg.core.entities import LifecycleControlScope
@@ -129,7 +130,7 @@ class Lifecycle(RuleBasedStateMachine):
 
 
 TestTaskLifecycle = Lifecycle.TestCase
-TestTaskLifecycle.settings = settings(max_examples=45, stateful_step_count=25, deadline=None)
+TestTaskLifecycle.settings = scaled_settings(max_examples=45, stateful_step_count=25, deadline=None)
 
 
 async def test_wait_all_drains_tasks_registered_after_wait_started():

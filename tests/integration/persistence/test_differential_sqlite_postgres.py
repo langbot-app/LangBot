@@ -6,7 +6,8 @@ from datetime import datetime, timedelta
 import os
 from uuid import uuid4
 
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
@@ -33,7 +34,7 @@ from tests.unit_tests.agent.test_async_state_machines_hypothesis import (
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.postgres, pytest.mark.asyncio(loop_scope='module')]
-bounded = settings(max_examples=5, deadline=None)
+bounded = scaled_settings(max_examples=5, deadline=None)
 A, B = WORKSPACES
 tenant = st.sampled_from(WORKSPACES)
 TABLES = [

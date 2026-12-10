@@ -4,7 +4,8 @@ import asyncio
 from itertools import count
 from contextlib import asynccontextmanager
 
-from hypothesis import given, HealthCheck, settings, strategies as st
+from hypothesis import given, HealthCheck, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 import pytest
 
 from langbot.pkg.skill.repository import SkillRepository, SkillRevisionConflictError, SkillRevisionNotFoundError
@@ -90,7 +91,7 @@ async def populated(repository):
 
 
 @pytest.mark.asyncio
-@settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
+@scaled_settings(max_examples=20, suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
 @given(
     component=st.text(alphabet='abc雪012', min_size=1, max_size=12), prefix=st.sampled_from(['../', '/', 'dir/../../'])
 )
@@ -110,7 +111,7 @@ def skill_names():
 
 
 @pytest.mark.asyncio
-@settings(max_examples=16, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@scaled_settings(max_examples=16, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(
     actions=st.lists(st.tuples(st.booleans(), st.sampled_from(['publish', 'stale', 'delete'])), min_size=2, max_size=8)
 )
