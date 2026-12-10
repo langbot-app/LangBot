@@ -106,18 +106,33 @@ jobs:
       - name: Run tests with coverage
         env:
           PYTHON_VERSION: ${{ matrix.python-version }}
+          MIN_COVERAGE: '84'
         run: |
           uv run --python "$PYTHON_VERSION" pytest \
             --ignore=tests/packaging \
             --cov=langbot_plugin \
             --cov-report=term-missing \
-            --cov-fail-under=84 \
+            --cov-precision=2 \
+            --cov-report=json:"$RUNNER_TEMP/sdk-coverage.json" \
+            --cov-fail-under="$MIN_COVERAGE" \
             --junitxml="$RUNNER_TEMP/sdk-unit.xml"
+          # Coverage rounding affects --fail-under. Compare the actual covered and total counts.
+          python - "$RUNNER_TEMP/sdk-coverage.json" "$MIN_COVERAGE" <<'PY'
+          import json, sys
+          from pathlib import Path
+          totals = json.loads(Path(sys.argv[1]).read_text())["totals"]
+          covered = totals["covered_lines"] + totals["covered_branches"]
+          total = totals["num_statements"] + totals["num_branches"]
+          if not total or 100 * covered < int(sys.argv[2]) * total:
+              sys.exit(f"SDK coverage {covered}/{total} is below {sys.argv[2]}%")
+          PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: sdk-unit-${{ matrix.python-version }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sdk-unit.xml
+          path: |
+            ${{ runner.temp }}/sdk-unit.xml
+            ${{ runner.temp }}/sdk-coverage.json
 
   sdk-checks:
     name: SDK lint, type, protocol and package
