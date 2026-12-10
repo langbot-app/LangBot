@@ -6,6 +6,8 @@ on:
   pull_request:
     paths:
       - 'sdk/**'
+      - 'plugins/Runner/codex-agent/pkg/output_files.py'
+      - 'plugins/Runner/tests/test_codex_local_outputs.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - 'scripts/build/generate_plugin_workspace_api.py'
@@ -28,6 +30,7 @@ concurrency:
 jobs:
   windows-host:
     name: Windows host Box
+    needs: scope
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -35,17 +38,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --python 3.12 pytest -qs tests/box/test_windows_host_backend.py
+      - if: needs.scope.outputs.sdk_suite == 'true'
+        run: uv run --python 3.12 pytest -qs tests/box/test_windows_host_backend.py
         working-directory: sdk
       - name: Test local Codex output selection on Windows
-        run: uv run --python 3.12 pytest -q ../plugins/Runner/tests/test_codex_local_outputs.py
-        working-directory: sdk
-      - run: uv run --python 3.12 pytest -q tests/unit_tests/provider/test_tool_manager_native.py -k host_executes
+        # Use the in-tree SDK environment and resolve the Runner suite's own tests package.
+        working-directory: plugins/Runner
+        run: uv run --project ../../sdk --python 3.12 python -m pytest -q tests/test_codex_local_outputs.py
+      - if: needs.scope.outputs.sdk_suite == 'true'
+        run: uv run --python 3.12 pytest -q tests/unit_tests/provider/test_tool_manager_native.py -k host_executes
 
   scope:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.matrix.outputs.versions }}
+      sdk_suite: ${{ steps.matrix.outputs.sdk_suite }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
@@ -58,8 +65,17 @@ jobs:
       - id: matrix
         shell: bash
         env:
+          CHANGED_PATHS: ${{ steps.changes.outputs.changed_paths || '[]' }}
           FULL: ${{ github.event_name != 'pull_request' || steps.changes.outputs.compatibility == 'true' || steps.changes.outputs.packaging == 'true' }}
         run: |
+          if jq -e 'length > 0 and all(.[];
+            . == "plugins/Runner/codex-agent/pkg/output_files.py" or
+            . == "plugins/Runner/tests/test_codex_local_outputs.py"
+          )' <<< "$CHANGED_PATHS" >/dev/null; then
+            echo 'sdk_suite=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'sdk_suite=true' >> "$GITHUB_OUTPUT"
+          fi
           versions='["3.12"]'
           if [[ "$FULL" == true ]]; then
             versions='["3.10","3.11","3.12","3.13","3.14"]'
@@ -69,6 +85,7 @@ jobs:
   unit-tests:
     name: Unit Tests
     needs: scope
+    if: needs.scope.outputs.sdk_suite == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -103,6 +120,8 @@ jobs:
 
   sdk-checks:
     name: SDK lint, type, protocol and package
+    needs: scope
+    if: needs.scope.outputs.sdk_suite == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:

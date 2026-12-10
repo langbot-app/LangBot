@@ -74,6 +74,13 @@ def run_artifact_context(query, *, allow_closed=False):
     return replace(context, trigger_principal=PrincipalContext(PrincipalType.PROCESSOR, run_id=outputs.run_id))
 
 
+async def authorize_output_delivery(ap, query):
+    """The last bytes may have arrived after the run was cancelled or lost its lease."""
+    context = run_artifact_context(query)
+    await ap.artifact_service.authorize_output_delivery(context)
+    outputs_for(query, run_id=context.trigger_principal.run_id)
+
+
 def _decode_upload(encoded):
     if not isinstance(encoded, str) or len(encoded) > 4 * ((MAX_ARTIFACT_BYTES + 2) // 3):
         raise BoxValidationError('Output exceeds the single-file limit or has invalid base64')

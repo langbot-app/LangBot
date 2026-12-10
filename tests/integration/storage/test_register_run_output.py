@@ -177,3 +177,118 @@ async def test_cancelled_upload_response_can_retry_without_duplicate_asset(invok
     assert recovered.code == 0
     rows = await _output_rows(case, run.context)
     assert [row['id'] for row in rows] == [recovered.data['file']['artifact_id']]
+
+
+@pytest.mark.parametrize('delivery', ['pipeline', 'explicit', 'adapter_lookup', 'source_lookup', 'reply_policy'])
+async def test_persisted_cancellation_fences_buffered_output_before_delivery(invoke_output, monkeypatch, delivery):
+    from unittest.mock import AsyncMock, Mock
+    from langbot.pkg.plugin import handler as handler_module
+    from langbot.pkg.storage.artifacts import ArtifactError
+
+    case, start = invoke_output
+    run = await start()
+    run_id = run.context.trigger_principal.run_id
+    file_id = (await run.invoke()).data['file']['id']
+    ready, resume = asyncio.Event(), asyncio.Event()
+    original = case.a.app.artifact_service.read_run_output
+
+    async def hold():
+        ready.set()
+        await resume.wait()
+
+    async def gated_read(*args):
+        result = await original(*args)
+        if delivery in {'pipeline', 'explicit'}:
+            await hold()
+        return result
+
+    monkeypatch.setattr(case.a.app.artifact_service, 'read_run_output', gated_read)
+    adapter = SimpleNamespace(
+        get_supported_apis=lambda: ['send_message'], send_message=AsyncMock(), reply_message=AsyncMock()
+    )
+    if delivery == 'source_lookup':
+        adapter.get_supported_apis = lambda: ['get_message', 'reply_message']
+
+        async def load_source(**kwargs):
+            await hold()
+            return object()
+
+        adapter.get_message = load_source
+    if delivery == 'pipeline':
+        outgoing = asyncio.create_task(exported_message(case.a.app, run.query, [file_id], consume=True))
+    else:
+        # Keep the real file reply handler, target resolution and adapter dispatch.
+        # Freeze the platform grant exactly as an already approved run would.
+        session = await agent_run_support.get_session_registry().get(run_id)
+        session['authorization'].update(
+            bot_id='bot',
+            platform_context={
+                'delivery': {
+                    'surface': 'platform',
+                    'reply_target': {'target_type': 'group', 'target_id': '1', 'message_id': 'm'},
+                }
+            },
+            resources={
+                'tools': [
+                    {
+                        'tool_name': 'event_reply',
+                        'source': 'platform',
+                        'source_id': 'event_reply',
+                        'operations': ['call'],
+                    }
+                ]
+            },
+        )
+        monkeypatch.setattr(handler_module, '_validate_run_authorization', AsyncMock(return_value=(session, None)))
+
+        if delivery == 'reply_policy':
+
+            async def prepare(chain):
+                await hold()
+                return chain
+
+            session['reply_streams'] = SimpleNamespace(
+                adapter=adapter,
+                source=object(),
+                prepare_reply=prepare,
+                policy_query=SimpleNamespace(_message_policy=SimpleNamespace(quote_origin=False)),
+            )
+
+        async def get_bot(*args):
+            if delivery == 'adapter_lookup':
+                await hold()
+            return SimpleNamespace(adapter=adapter)
+
+        monkeypatch.setattr(case.a.app, 'platform_mgr', SimpleNamespace(get_bot_by_uuid=get_bot), raising=False)
+        handler = handler_module.RuntimeConnectionHandler(Mock(), AsyncMock(return_value=True), case.a.app)
+        monkeypatch.setattr(handler, '_require_plugin_action_context', AsyncMock(return_value=(case.a.context, None)))
+        call = handler._raw_actions[Action.CALL_PLATFORM_API.value]
+        outgoing = asyncio.create_task(
+            call(
+                {
+                    'run_id': run_id,
+                    'caller_plugin_identity': 'test/runner',
+                    'action': 'send_message',
+                    'context_tool': 'event_reply',
+                    'params': {},
+                    'file_ids': [file_id],
+                }
+            )
+        )
+    try:
+        await asyncio.wait_for(ready.wait(), 5)
+        async with case.a.app.persistence_mgr.tenant_uow(run.context.workspace_uuid) as uow:
+            await uow.execute(
+                sa.update(AgentRun)
+                .where(AgentRun.workspace_id == run.context.workspace_uuid, AgentRun.run_id == run_id)
+                .values(cancel_requested_at=dt.datetime.now(dt.timezone.utc).replace(tzinfo=None))
+            )
+        resume.set()
+        with pytest.raises(ArtifactError, match='active run lease'):
+            await asyncio.wait_for(outgoing, 5)
+        adapter.send_message.assert_not_awaited()
+        adapter.reply_message.assert_not_awaited()
+        assert file_id not in run.query._run_outputs.submitted
+    finally:
+        resume.set()
+        await asyncio.gather(outgoing, return_exceptions=True)

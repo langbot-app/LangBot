@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import aclosing
+from functools import partial
 
 import asyncio
 import inspect
@@ -1497,8 +1498,10 @@ class RuntimeConnectionHandler(handler.Handler):
                 return error
             output_lock = None
             output_lock_acquired = False
+            before_delivery = None
             try:
                 if data.get('file_ids') is not None:
+                    from ..agent.runner.output_files import authorize_output_delivery
                     from ..box.runner import exported_message, outputs_for, mark_exported_files
 
                     query = _resolve_action_query({}, session, self.ap, action_context)
@@ -1506,6 +1509,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     await output_lock.acquire()
                     output_lock_acquired = True
                     files = await exported_message(self.ap, query, data['file_ids'])
+                    before_delivery = partial(authorize_output_delivery, self.ap, query)
                     data = {**data, 'params': {**(data.get('params') or {}), 'message': files.model_dump(mode='json')}}
                 tool_name, parameters, message = resolve_platform_api_call(
                     session, data.get('bot_uuid'), data['action'], data.get('params') or {}, data.get('context_tool')
@@ -1525,6 +1529,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     tool_name,
                     parameters,
                     message_chain=message,
+                    **({'before_delivery': before_delivery} if before_delivery is not None else {}),
                 )
                 if data.get('file_ids') is not None:
                     mark_exported_files(query, data['file_ids'])

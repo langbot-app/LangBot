@@ -703,6 +703,9 @@ class ArtifactService:
         owner = 'run_output', await self._authorize_run(context, output=True)
         return await self._create_owned(context, owner, filename, content, mime_type, DEFAULT_TTL_SECONDS)
 
+    async def authorize_output_delivery(self, context):
+        await self._authorize_run(context, output=True)
+
     async def get_run_output_metadata(self, context, artifact_id):
         """Revalidate the original output on an upload retry without loading its bytes."""
         owner = 'run_output', await self._authorize_run(context, output=True)

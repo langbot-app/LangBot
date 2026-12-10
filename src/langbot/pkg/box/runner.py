@@ -16,6 +16,7 @@ from .export_errors import export_error
 from ..agent.runner.output_files import (
     MAX_RUN_OUTPUT_FILES,
     RunOutputs,
+    authorize_output_delivery,
     commit_run_files,
     outputs_for,
     read_run_file,
@@ -190,6 +191,7 @@ async def exported_message(ap, query, file_ids: list[str], *, consume: bool = Fa
         else:
             components.append(pm.File(name=item['name'], base64=encoded))
     if consume:
+        await authorize_output_delivery(ap, query)
         mark_exported_files(query, file_ids)
     return pm.MessageChain(components)
 
