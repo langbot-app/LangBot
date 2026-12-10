@@ -166,7 +166,7 @@ class _Feishu:
                         key = json.loads(item['content'])['file_key']
                         outer.file_replies.append((target, key))
                         if target in outer.reject_replies:
-                            return self._json({'code': 230001, 'msg': 'QA channel refused delivery'}, 400)
+                            return self._json({'code': 230001, 'msg': f'QA channel refused delivery to {target}'}, 400)
                     outer.sent.append(item)
                 self._json({'code': 0, 'msg': 'ok', 'data': {'message_id': 'om_sent'}})
 
@@ -560,6 +560,7 @@ def test_codex_local_workbooks_return_to_their_groups_without_box(
 
     feishu.reject_replies.update([source_id('refused'), group('refused')])
     accepted_before = len([m for m in feishu.sent if m.get('msg_type') == 'file'])
+    log_offset = core_log.stat().st_size
     post('refused')
     _wait(lambda: replies('refused'))
     _wait(lambda: not Path(record('refused')['output_path']).exists())
@@ -569,7 +570,19 @@ def test_codex_local_workbooks_return_to_their_groups_without_box(
         assert status == 'failed' and 'file reply was not confirmed' in reason, (status, reason)
     else:
         assert status in ('failed', 'cancelled'), (status, reason)
-        assert 'Lark reply_message failed: 230001 QA channel refused delivery' in core_log.read_text()
+        # The pipeline logs its channel exception after cancellation is recorded in agent_run.
+        expected = [
+            f'Lark reply_message failed: 230001 QA channel refused delivery to {destination}'.encode()
+            for destination in (source_id('refused'), group('refused'))
+        ]
+
+        def logged_refusal():
+            with core_log.open('rb') as log:
+                log.seek(log_offset)
+                errors = log.read()
+            return any(message in errors for message in expected)
+
+        _wait(logged_refusal)
     assert all(name != 'private.txt' for name, _ in feishu.uploads.values())
 
 
