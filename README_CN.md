@@ -7,8 +7,8 @@
 
 <a href="https://hellogithub.com/repository/langbot-app/LangBot" target="_blank"><img src="https://abroad.hellogithub.com/v1/widgets/recommend.svg?rid=5ce8ae2aa4f74316bf393b57b952433c&claim_uid=gtmc6YWjMZkT21R" alt="Featured｜HelloGitHub" style="width: 250px; height: 54px;" width="250" height="54" /></a>
 
-<h3>生产级 AI 即时通信机器人开发平台。</h3>
-<h4>快速构建、调试和部署 AI 机器人到微信、QQ、飞书、Slack、Discord、Telegram 等平台。</h4>
+<h3>让 AI 在对话里干活</h3>
+<h4>把 AI 助手接进微信、QQ、飞书、钉钉、Slack、Discord 等聊天软件，帮你照看社群、分担团队杂事、回答客户问题。开源，可以自己部署，也可以直接在线用。</h4>
 
 [English](README.md) / 简体中文 / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md)
 
@@ -16,16 +16,13 @@
 [![QQ Group](https://img.shields.io/badge/%E7%A4%BE%E5%8C%BAQQ%E7%BE%A4-1030838208-blue)](https://qm.qq.com/q/IrlV8QFacU)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/langbot-app/LangBot)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
-<img src="https://img.shields.io/badge/python-3.11%20~%203.14-blue.svg" alt="python">
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 [![star](https://gitcode.com/RockChinQ/LangBot/star/badge.svg)](https://gitcode.com/RockChinQ/LangBot)
 
 <a href="https://langbot.app">官网</a> ｜
-<a href="https://langbot.app/docs/zh/insight/features">特性</a> ｜
 <a href="https://langbot.app/docs/zh/insight/guide">文档</a> ｜
-<a href="https://langbot.app/docs/zh/tags/readme">API</a> ｜
-<a href="https://cloud.langbot.app">Cloud</a> ｜
-<a href="https://space.langbot.app">扩展市场</a> ｜
+<a href="https://cloud.langbot.app">在线使用</a> ｜
+<a href="https://space.langbot.app/market">扩展市场</a> ｜
 <a href="https://langbot.featurebase.app/roadmap">路线图</a>
 
 </div>
@@ -34,45 +31,32 @@
 
 ---
 
-LangBot 是一个**开源的生产级平台**，用于构建 AI 驱动的即时通信机器人。它将大语言模型（LLM）连接到各种聊天平台，帮助你创建能够对话、执行任务、并集成到现有工作流程中的智能 Agent。
-
 <p align="center">
-<img src="res/langbot-overview-zh.png" alt="LangBot Web 管理面板：仪表盘、工作流与对话调试——监控、编排与对话一站式管理" width="720"/>
+<img src="res/langbot-overview-zh.png" alt="LangBot Web 管理后台，包含工作流画布、模型配置、监控统计和对话调试" width="720"/>
 </p>
 
-### 核心能力
+## 能帮你做什么
 
-- **AI 对话与 Agent** — 多轮对话、工具调用、多模态、流式输出。自带 RAG（知识库），深度集成 [Dify](https://dify.ai)、[Coze](https://coze.com)、[n8n](https://n8n.io)、[Langflow](https://langflow.org)、[Deerflow](https://deerflow.tech)、[Weknora](https://weknora.weixin.qq.com)等 LLMOps 平台。
-- **工作流（Beta）** — 在可视化画布上编排固定步骤：从消息、命令、定时、平台事件或 Webhook 开始，再分类、调用模型、Agent 或 API、存数据、回复。说一句需求，工作区助手就会在画布上全自动搭好、自测并启用。[了解更多](https://langbot.app/docs/zh/usage/workflows)
-- **全平台支持** — 一套代码，覆盖 QQ、微信、企业微信、飞书、钉钉、Discord、Telegram、Slack、LINE、KOOK 等平台。
-- **生产就绪** — 访问控制、限速、敏感词过滤、全面监控与异常处理，已被多家企业采用。
-- **插件生态** — 数百个插件，跨进程的事件驱动架构，组件扩展，适配 [MCP 协议](https://modelcontextprotocol.io/)。
-- **Web 管理面板** — 通过浏览器直观地配置、管理和监控机器人，无需手动编辑配置文件。
-- **多流水线架构** — 不同机器人用于不同场景，具备全面的监控和异常处理能力。
-
-[→ 了解更多功能特性](https://langbot.app/docs/zh/insight/features)
-
-📍 实践指南：[5 分钟部署多平台 AI 机器人](https://langbot.app/zh/blog/deploy-ai-bot-in-5-minutes/)、[将 DeepSeek 接入微信、企业微信与 Discord](https://langbot.app/zh/blog/connect-deepseek-to-wechat/)、[让 Dify Agent 跑在 Discord、Telegram 和 Slack 上](https://langbot.app/zh/blog/dify-agent-discord-telegram-slack/)，以及[用 n8n 构建多平台 AI 聊天机器人](https://langbot.app/zh/blog/n8n-multi-platform-ai-chatbot/)。
+- **照看社群**：在 QQ 群、微信群或 Discord 里自动答疑、接话、提醒群规。新成员进来不知道怎么上手时，它也能按群里的资料直接回答。可以参考[5 分钟部署多平台 AI 机器人](https://langbot.app/zh/blog/deploy-ai-bot-in-5-minutes/)和[将 DeepSeek 接入微信、企业微信与 Discord](https://langbot.app/zh/blog/connect-deepseek-to-wechat/)。
+- **团队助手**：接进飞书、钉钉、企业微信或 Slack，帮同事查内部文档、整理会议内容或处理日常事务。如果团队已经在 Dify 里搭好 Agent，也可以直接接到聊天群里用，见[让 Dify Agent 跑在 Discord、Telegram 和 Slack 上](https://langbot.app/zh/blog/dify-agent-discord-telegram-slack/)。
+- **自动处理**：把定时提醒、报名登记、告警转发这类重复操作做成工作流，到点或收到事件就自动跑。可以直接连已有的 n8n 流程，也可以在画布上新建，见[用 n8n 构建多平台 AI 聊天机器人](https://langbot.app/zh/blog/n8n-multi-platform-ai-chatbot/)。
+- **回答客户问题**：把产品手册、常见问题和价格表放进知识库，机器人在微信公众号或企微客服里回答价格、功能和常见问题。
 
 ---
 
-## 😎 保持更新
-
-点击[仓库首页](https://github.com/langbot-app/LangBot)右上角 Star 和 Watch 按钮，获取最新动态。
-
-![star gif](https://langbot.app/star.gif)
-
 ## 快速开始
 
-### ☁️ LangBot Cloud（推荐）
+上手只要三步：选一个聊天软件，选一个 AI，发条消息试试。
+
+### 在线使用（推荐）
 
 [![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
 
 [cloud.langbot.app](https://cloud.langbot.app)
 
-免部署，开箱即用。
+不用写代码，也不用自己买服务器。免费版可以直接用 LangBot Models，不需要自己准备模型 API Key，QQ 等平台扫码就能绑定。
 
-### 一行命令安装（自部署推荐）
+### 一行命令自部署
 
 macOS / Linux:
 
@@ -86,7 +70,7 @@ Windows (PowerShell):
 irm https://langbot.app/install.ps1 | iex
 ```
 
-> 自动安装 [lbctl](https://github.com/langbot-app/langbot-cli)（LangBot 命令行工具）并拉起 LangBot：默认原生部署，自动准备 Python，也可选 Docker；无需管理员权限。完成后访问 http://localhost:5300，之后用 `lbctl upgrade` 一键升级。
+这条命令会安装命令行工具 [lbctl](https://github.com/langbot-app/langbot-cli)，并拉起 LangBot。默认采用原生方式部署，会自动准备好 Python，也可以选 Docker，全程不需要管理员权限。完成后打开 `http://localhost:5300`，之后运行 `lbctl upgrade` 就能升级。
 
 ### Docker Compose
 
@@ -96,116 +80,104 @@ cd LangBot/docker
 docker compose --profile all up -d
 ```
 
-
-### 一键云部署
+### 更多部署方式
 
 [![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/zh-CN/templates/ZKTBDH)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-**更多方式：** [Docker](https://langbot.app/docs/zh/deploy/langbot/docker) · [手动部署](https://langbot.app/docs/zh/deploy/langbot/manual) · [宝塔面板](https://langbot.app/docs/zh/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/zh/deploy/langbot/kubernetes)
+其他方式见文档：[Docker](https://langbot.app/docs/zh/deploy/langbot/docker) · [手动部署](https://langbot.app/docs/zh/deploy/langbot/manual) · [宝塔面板](https://langbot.app/docs/zh/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/zh/deploy/langbot/kubernetes)
 
 ---
 
-## 支持的平台
+## 保持更新
 
-| 平台 | 状态 | 备注 |
-|------|------|------|
-| QQ | ✅ | 个人号、官方机器人（频道、私聊、群聊） |
-| 微信 | ✅ | 个人微信、微信公众号 |
-| 企业微信 | ✅ | 应用消息、对外客服、智能机器人 |
-| 飞书 | ✅ | 官方 |
-| 钉钉 | ✅ | 官方 |
-| Satori | ✅ |  |
-| Discord | ✅ | 官方 |
-| Telegram | ✅ | 官方 |
-| Slack | ✅ | 官方 |
-| LINE | ✅ | 官方 |
-| KOOK | ✅ | 官方 |
-| Email | ✅ | 只 Matrix、Satori |
-| Matrix | ✅ | 支持多种桥接平台，如 Signal、WhatsApp、Messenger、iMessage、Mattermost、Google Chat、IRC、XMPP、Zulip 等 |
+点击[仓库首页](https://github.com/langbot-app/LangBot)右上角的 Star 和 Watch，有新版本和重要更新时就能收到通知。
+
+![star gif](https://langbot.app/star.gif)
 
 ---
 
-## 支持的大模型与集成
+## 支持的聊天软件
 
-| 提供商 | 类型 | 状态 |
-|--------|------|------|
-| [OpenAI](https://platform.openai.com/) | LLM | ✅ |
-| [Anthropic](https://www.anthropic.com/) | LLM | ✅ |
-| [DeepSeek](https://www.deepseek.com/) | LLM | ✅ |
-| [Google Gemini](https://aistudio.google.com/prompts/new_chat) | LLM | ✅ |
-| [xAI](https://x.ai/) | LLM | ✅ |
-| [Moonshot](https://www.moonshot.cn/) | LLM | ✅ |
-| [智谱AI](https://open.bigmodel.cn/) | LLM | ✅ |
-| [Ollama](https://ollama.com/) | 本地 LLM | ✅ |
-| [LM Studio](https://lmstudio.ai/) | 本地 LLM | ✅ |
-| [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) | 本地 LLM（Apple Silicon） | ✅ |
-| [Dify](https://dify.ai) | LLMOps | ✅ |
-| [MCP](https://modelcontextprotocol.io/) | 协议 | ✅ |
-| [SiliconFlow](https://siliconflow.cn/) | 聚合平台 | ✅ |
-| [阿里云百炼](https://bailian.console.aliyun.com/) | 聚合平台 | ✅ |
-| [火山方舟](https://console.volcengine.com/ark/region:ark+cn-beijing/model?vendor=Bytedance&view=LIST_VIEW) | 聚合平台 | ✅ |
-| [ModelScope](https://modelscope.cn/docs/model-service/API-Inference/intro) | 聚合平台 | ✅ |
-| [GiteeAI](https://ai.gitee.com/) | 聚合平台 | ✅ |
-| [胜算云](https://www.shengsuanyun.com/?from=CH_KYIPP758) | GPU 平台 | ✅ |
-| [优云智算](https://www.compshare.cn/?ytag=GPU_YY-gh_langbot) | GPU 平台 | ✅ |
-| [PPIO](https://ppinfra.com/user/register?invited_by=QJKFYD&utm_source=github_langbot) | GPU 平台 | ✅ |
-| [接口 AI](https://jiekou.ai/) | 聚合平台 | ✅ |
-| [302.AI](https://share.302ai.cn/SuTG99) | 聚合平台 | ✅ |
-| [小马算力](https://www.tokenpony.cn/453z1) | 聚合平台 | ✅ |
-| [百宝箱Tbox](https://www.tbox.cn/open) | 智能体平台 | ✅ |
-| [七牛云Qiniu](https://www.qiniu.com/ai/agent) | 聚合平台 | ✅ |
+### 官方维护
 
-[→ 查看完整集成列表](https://langbot.app/docs/zh/insight/features)
+| 平台 | 说明 |
+|---|---|
+| QQ | 个人号、官方机器人（频道、私聊、群聊） |
+| 微信 | 个人微信、微信公众号 |
+| 企业微信 | 应用消息、对外客服、智能机器人 |
+| 飞书 | 官方支持 |
+| 钉钉 | 官方支持 |
+| Discord | 官方支持 |
+| Telegram | 官方支持 |
+| Slack | 官方支持 |
+| LINE | 官方支持 |
 
-### TTS（语音合成）
+### 社区维护
 
-| 平台/模型 | 备注 |
-|-----------|------|
-| [FishAudio](https://fish.audio/zh-CN/discovery/) | [插件](https://github.com/the-lazy-me/NewChatVoice) |
-| [海豚 AI](https://www.ttson.cn/?source=thelazy) | [插件](https://github.com/the-lazy-me/NewChatVoice) |
-| [AzureTTS](https://portal.azure.com/) | [插件](https://github.com/Ingnaryk/LangBot_AzureTTS) |
+以下适配器由社区维护，不在官方测试范围内：
 
-### 文生图
+- **KOOK**
+- **Matrix**（可桥接 Signal、WhatsApp 等平台）
+- **Mattermost**
+- **Satori**
 
-| 平台/模型 | 备注 |
-|-----------|------|
-| 阿里云百炼 | [插件](https://github.com/Thetail001/LangBot_BailianTextToImagePlugin) |
+各平台具体支持的消息类型和交互细节，见[完整平台说明](https://langbot.app/docs/zh/insight/platform-features)。
 
 ---
 
-## 为什么选择 LangBot？
+## 能接哪些 AI
 
-| 使用场景 | LangBot 如何帮助 |
-|----------|------------------|
-| **客户服务** | 将 AI Agent 部署到微信/企微/钉钉/飞书，基于知识库自动回答用户问题 |
-| **内部工具** | 将 n8n/Dify 工作流接入企微/钉钉，实现业务流程自动化 |
-| **社群运营** | 在 QQ/Discord 群中使用 AI 驱动的内容审核与智能互动 |
-| **多平台触达** | 一个机器人，覆盖所有平台。通过统一面板集中管理 |
+LangBot 可以接入 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通义千问 / 阿里云百炼、智谱、Moonshot、xAI 等主流模型，也支持用 Ollama 和 LM Studio 跑本地模型。如果你已经在 Dify、Coze、n8n、Langflow 等工具里搭好了应用或流程，可以直接接进来，也能通过 MCP 接入外部工具。
+
+完整的供应商列表见[文档](https://langbot.app/docs/zh/insight/features)。
 
 ---
 
-## 为 AI Agent 而生 🤖
+## 能力一览
 
-LangBot **从设计上就对 Agent 友好** —— 你的编码 Agent（Claude Code、Codex、Copilot、Cursor 等）可以一等公民般地操作、扩展和部署 LangBot：
+- **就在大家已经在用的聊天软件里**：不用让成员换工具，也不用装新 App，在一个后台里就能管理所有聊天软件上的机器人。
+- **接上你已经在用的 AI**：模型可以直接选，Dify、Coze、n8n 里搭好的应用也能接进来；把文档导入知识库后，机器人就能按你的资料回答。
+- **固定的活交给工作流**：在工作区里说一句需求，工作区助手会在画布上把流程搭好并试跑，你确认后再启用。
 
-- **MCP Server** —— LangBot 内置 [Model Context Protocol](https://modelcontextprotocol.io/) 端点 `/mcp`，与 HTTP API 对齐，Agent 可编程式管理机器人、流水线、插件和模型。使用同一套 API Key 鉴权（可在 `config.yaml` 配置全局 Key，或使用用户 Key），无需登录流程。在 Web 面板的 **API 与 MCP** 标签页中配置。
-- **CLI（`lbctl`）** —— 独立的 [LangBot CLI](https://github.com/langbot-app/langbot-cli) 让 Agent 在终端通过 Service API 管理已运行实例中的 Workspace。它使用 API Key，支持管理机器人、流水线、知识库、模型、插件、Skill 和 MCP Server。安装方法和命令以 CLI 仓库为准。
-- **仓库内 Skills** —— [`skills/`](skills/) 目录是使用 LangBot 的**唯一事实来源**：插件开发、核心开发、端到端测试、部署，以及操作 LangBot / LangBot Space MCP Server。把 Agent 指向这个目录，它就知道如何动手。
-- **AGENTS.md** —— 每个仓库都提供 [`AGENTS.md`](AGENTS.md)（软链到 `CLAUDE.md`），描述架构、规范，以及「API 变更必须同步更新 MCP Server 和 skills」的约定。
-- **`llms.txt`** —— 面向 LLM 的机器可读项目上下文已发布在官网。
+对话能力支持多轮上下文、工具调用、收发图片和文件、流式输出，以及隔离的代码沙箱。所有机器人、处理器（聊天 / Agent / 工作流）和知识库都在 Web 管理后台操作，不用手写配置文件，也可以多人协作管理。需要更多能力时，可以从[扩展市场](https://space.langbot.app/market)安装插件、MCP 工具和 Skills，或者自己开发插件。详细说明见[特性文档](https://langbot.app/docs/zh/insight/features)。
 
-> **云端 / 市场：** [LangBot Space](https://space.langbot.app) 同样开放 MCP Server，Agent 可搜索和查看插件 / MCP / Skill 市场，使用 Personal Access Token 鉴权。
+### 用在正式业务
+
+- **稳定运行**：支持异常处理、限速、访问控制和敏感词过滤。
+- **可观测**：记录消息对话和模型调用日志，提供用量与成功率监控和告警。
+- **分角色协作**：支持多人工作区，按配置、日常运营、只读等固定角色邀请成员，不用到处共享管理员密码。
+- **数据导出**：有权限的成员可以把消息记录、调用日志和用户反馈导出为 CSV 文件。
+- **开源协议与支持**：采用 Apache 2.0 协议开源，允许商用；需要官方配合时，也提供企业支持服务。
+
+---
+
+## 让 AI 帮你部署和使用
+
+如果你用 Claude Code、Codex、Cursor 这类 AI 编程助手，把下面这段提示词直接发给它，它会替你完成安装、配置和真实消息验证：
+
+```text
+请先阅读 https://langbot.app/llms.txt ，按照其中的官方指引帮助我部署和使用 LangBot，安装 LangBot CLI，并通过 CLI 配置和管理实例。结合我的目标和环境执行，优先复用已有实例，最后验证目标聊天平台上的真实消息回复。请用中文与我沟通。
+```
+
+仓库和工具链也已经为 AI 助手做好了配套：
+
+- 内置 MCP Server：端点为 `/mcp`，采用 API Key 鉴权，在 Web 后台的「API 与 MCP」页面配置，可用于管理机器人、处理器、插件和模型。
+- 命令行工具 `lbctl`：独立的 [LangBot CLI](https://github.com/langbot-app/langbot-cli)，让 Agent 在终端通过 Service API 管理运行中的实例。
+- 仓库内 `skills/`：[`skills/`](skills/) 目录存放了插件开发、核心开发、端到端测试、部署以及操作 MCP Server 的指南。
+- `AGENTS.md`：仓库根目录提供 [`AGENTS.md`](AGENTS.md)，说明代码结构和开发约定。
+- `llms.txt`：官网发布了面向 AI 助手的指引文件（`https://langbot.app/llms.txt`）。
+- LangBot Space MCP Server：[LangBot Space](https://space.langbot.app) 提供 MCP Server，使用 Personal Access Token 鉴权，方便搜索和查看扩展市场里的插件、MCP 和 Skills。
 
 ---
 
 ## 社区
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&label=Discord)](https://discord.gg/wdNEHETs87)
-[![QQ Group](https://img.shields.io/badge/%E7%A4%BE%E5%8C%BAQQ%E7%BE%A4-1030838208-blue)](https://qm.qq.com/q/DxZZcNxM1W)
+[![QQ Group](https://img.shields.io/badge/%E7%A4%BE%E5%8C%BAQQ%E7%BE%A4-1030838208-blue)](https://qm.qq.com/q/IrlV8QFacU)
 
 - [Discord 社区](https://discord.gg/wdNEHETs87)
-- [QQ 社区群](https://qm.qq.com/q/DxZZcNxM1W)
+- [QQ 社区群 1030838208](https://qm.qq.com/q/IrlV8QFacU)
 
 ---
 
@@ -217,10 +189,10 @@ LangBot **从设计上就对 Agent 友好** —— 你的编码 Agent（Claude C
   <img src="https://contrib.rocks/image?repo=langbot-app/LangBot" />
 </a>
 
+[文档源码](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
 <!--
 ## For Code Agents
 
 If you're a code agent based on LLM, you should read [AGENTS.md](AGENTS.md) to understand the project structure and development process before you start any development.
 -->
-
-[文档源码](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)

@@ -169,10 +169,21 @@ export function renderOperation(spec, apiPath, method, locale) {
 
 import { deploymentGuidance } from "./deployment-guidance.mjs";
 
+const READING_ORDER = ["insight/guide", "insight/features", "insight/platform-features"];
+
+export function readingRank(route) {
+  const local = route.split("/").slice(1).join("/");
+  const pinned = READING_ORDER.indexOf(local);
+  if (pinned >= 0) return pinned;
+  if (local.startsWith("api-reference/")) return READING_ORDER.length + 2;
+  if (local.startsWith("recipes/")) return READING_ORDER.length + 1;
+  return READING_ORDER.length;
+}
+
 function indexText(pages, locale) {
   const languages = locale ? [locale] : LOCALES;
   const prefix = locale ? `${locale}/` : "";
-  const lines = ["# LangBot Documentation", "", "> Canonical documentation for LangBot: deployment, messaging integrations, plugins, development and HTTP API reference.", "", "## Agent resources", "", `- [Complete documentation text](${BASE}/${prefix}llms-full.txt)`, `- [All-language index](${BASE}/llms.txt)`, ""];
+  const lines = ["# LangBot Documentation", "", "> Canonical documentation for LangBot, the open-source platform for AI agents that work in your chats: getting started, deployment, chat app integrations, plugins, development and HTTP API reference.", "", "## Agent resources", "", `- [Complete documentation text](${BASE}/${prefix}llms-full.txt)`, `- [All-language index](${BASE}/llms.txt)`, ""];
   lines.push(deploymentGuidance(locale), "");
   for (const language of languages) {
     lines.push(`## ${language}`, "", `- [${language} documentation index](${BASE}/${language}/llms.txt)`, `- [${language} complete documentation text](${BASE}/${language}/llms-full.txt)`, `- [${language} OpenAPI specification](${BASE}/openapi/service-api-${language}.json)`, "");
@@ -199,7 +210,10 @@ export async function generateAgentDocs({ root = ROOT, output = path.join(root, 
   for (const document of documents) {
     pages.push({ route: pageRoute(document), ...renderMdx(await readFile(path.join(root, document), "utf8"), document, routes, docs.redirects) });
   }
-  pages.sort((a, b) => a.route.localeCompare(b.route, "en"));
+  // Agents read the index top-down: start with the guide and features, then
+  // the task guides, and only then the generated API reference.
+  const localeOf = (route) => route.split("/")[0];
+  pages.sort((a, b) => localeOf(a.route).localeCompare(localeOf(b.route), "en") || readingRank(a.route) - readingRank(b.route) || a.route.localeCompare(b.route, "en"));
   if (new Set(pages.map((page) => page.route)).size !== pages.length) throw new Error("Duplicate agent page routes");
   // Use the real static sitemap as the acceptance boundary, not a guessed count.
   const sitemap = await readFile(path.join(output, "sitemap.xml"), "utf8");
