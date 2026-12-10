@@ -12,6 +12,7 @@ const ARRAY_FIELD_TYPES = new Set([
   'resources-selector',
   'rich-tools-selector',
   'tools-selector',
+  'session-multi-selector',
 ]);
 
 const STRING_FIELD_TYPES = new Set([
@@ -25,6 +26,7 @@ const STRING_FIELD_TYPES = new Set([
   'tts-model-selector',
   'knowledge-base-selector',
   'bot-selector',
+  'session-selector',
 ]);
 
 /**

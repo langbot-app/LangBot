@@ -18,8 +18,10 @@ async def reset_conversation(ap, query, conversation_id=None):
     conversation_id = conversation_id or QueryEntryAdapter._build_conversation_context(query).conversation_id
     async with ap.persistence_mgr.tenant_uow(query.workspace_uuid):
         await reset_runner_context(ap.persistence_mgr, query.workspace_uuid, query.bot_uuid, conversation_id)
-    query.session.using_conversation = None
-    query.session._command_model_uuid = None
+    session = getattr(query, 'session', None)
+    if session is not None:
+        session.using_conversation = None
+        session._command_model_uuid = None
 
 
 def reset_scope(workspace, bot, conversation):

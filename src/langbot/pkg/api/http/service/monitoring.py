@@ -2763,6 +2763,25 @@ class MonitoringService(ExecutionDetailsMixin):
             await reset_runner_context(self.ap.persistence_mgr, workspace, bot_id, target)
         return {'reset': True, 'session_id': session_id}
 
+    async def get_session_candidates(
+        self,
+        context: TenantContext,
+        bot_ids: list[str] | None = None,
+        q: str = '',
+        types: list[str] | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict:
+        workspace = require_workspace_uuid(context)
+        if not 1 <= limit <= 200 or offset < 0:
+            raise ValueError('Expected limit between 1 and 200 and non-negative offset')
+        if any(kind not in ('person', 'group') for kind in types or []):
+            raise ValueError('Expected person or group in types')
+        candidates, total = await self._session_list.list_candidates(
+            workspace, bot_ids or [], q, types or [], limit, offset
+        )
+        return {'candidates': candidates, 'total': total, 'limit': limit, 'offset': offset}
+
     async def get_sessions(
         self,
         context: TenantContext,

@@ -10,7 +10,18 @@ import re
 
 from coverage import Coverage, CoverageData
 
-RUNNERS = ('acp-agent-runner', 'claude-code-agent', 'codex-agent', 'dify-agent', 'multica-agent', 'n8n-agent')
+RUNNERS = (
+    'acp-agent-runner',
+    'claude-code-agent',
+    'codex-agent',
+    'coze-agent',
+    'deerflow-agent',
+    'dify-agent',
+    'langflow-agent',
+    'multica-agent',
+    'n8n-agent',
+    'weknora-agent',
+)
 ROOT = Path(__file__).resolve().parents[2]
 
 

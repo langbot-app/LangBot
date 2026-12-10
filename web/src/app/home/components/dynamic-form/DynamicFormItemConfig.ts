@@ -23,6 +23,9 @@ export class DynamicFormItemConfig implements IDynamicFormItemSchema {
   download_filename?: string;
   help_links?: Record<string, string>;
   help_label?: I18nObject;
+  bot_field?: string;
+  session_types?: string[];
+  allow_wildcard?: boolean;
 
   constructor(params: IDynamicFormItemSchema) {
     this.id = params.id;
@@ -40,6 +43,9 @@ export class DynamicFormItemConfig implements IDynamicFormItemSchema {
     this.download_filename = params.download_filename;
     this.help_links = params.help_links;
     this.help_label = params.help_label;
+    this.bot_field = params.bot_field;
+    this.session_types = params.session_types;
+    this.allow_wildcard = params.allow_wildcard;
   }
 }
 

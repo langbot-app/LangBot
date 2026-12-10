@@ -45,6 +45,8 @@ import {
 } from './fields';
 import FieldsEditor from './FieldsEditor';
 import TemplateField from './TemplateField';
+import { SessionSelector } from '@/app/home/components/session-select/SessionSelect';
+import { splitSession } from '@/app/home/components/session-select/session-value';
 import { TypeIcon, TypeLabel } from './values';
 import { useOutputLabel } from './variables';
 
@@ -920,6 +922,24 @@ export function ReplyForm({ step, config, set }: FormProps) {
 export function SendForm({ step, config, set }: FormProps) {
   const { t } = useTranslation();
   const error = useFieldError(step.id);
+  // A fixed chat is picked from recent chats; a template (``{{ ... }}``)
+  // target keeps the variable editor.
+  const [asVariable, setAsVariable] = useState(() =>
+    str(config.target_id).includes('{{'),
+  );
+  const targetToggle = (
+    <Button
+      type="button"
+      variant="link"
+      size="sm"
+      className="h-auto p-0 text-xs"
+      onClick={() => setAsVariable((value) => !value)}
+    >
+      {asVariable
+        ? t('sessionSelector.pickChat')
+        : t('sessionSelector.useVariable')}
+    </Button>
+  );
   return (
     <>
       <Field label={t('workflows.send.bot')} hint={t('workflows.send.botHint')}>
@@ -929,24 +949,56 @@ export function SendForm({ step, config, set }: FormProps) {
           onChange={(next) => set({ bot_uuid: next })}
         />
       </Field>
-      <Field label={t('workflows.send.targetType')}>
-        <OptionSelect
-          value={str(config.target_type) || 'group'}
-          onChange={(value) => set({ target_type: value })}
-          options={[
-            { value: 'group', label: t('workflows.send.group') },
-            { value: 'person', label: t('workflows.send.person') },
-          ]}
-        />
-      </Field>
-      <Field label={t('workflows.send.targetId')} error={error('target_id')}>
-        <TemplateField
-          stepId={step.id}
-          value={str(config.target_id)}
-          onChange={(value) => set({ target_id: value })}
-          invalid={Boolean(error('target_id'))}
-        />
-      </Field>
+      {asVariable ? (
+        <>
+          <Field label={t('workflows.send.targetType')}>
+            <OptionSelect
+              value={str(config.target_type) || 'group'}
+              onChange={(value) => set({ target_type: value })}
+              options={[
+                { value: 'group', label: t('workflows.send.group') },
+                { value: 'person', label: t('workflows.send.person') },
+              ]}
+            />
+          </Field>
+          <Field
+            label={t('workflows.send.targetId')}
+            error={error('target_id')}
+            action={targetToggle}
+          >
+            <TemplateField
+              stepId={step.id}
+              value={str(config.target_id)}
+              onChange={(value) => set({ target_id: value })}
+              invalid={Boolean(error('target_id'))}
+            />
+          </Field>
+        </>
+      ) : (
+        <Field
+          label={t('workflows.send.targetType')}
+          error={error('target_id')}
+          action={targetToggle}
+        >
+          <SessionSelector
+            ariaLabel={t('workflows.send.targetType')}
+            botUuids={config.bot_uuid ? [str(config.bot_uuid)] : []}
+            value={
+              str(config.target_id)
+                ? `${str(config.target_type) || 'group'}_${str(config.target_id)}`
+                : ''
+            }
+            onChange={(value) => {
+              const target = splitSession(value);
+              set(
+                target
+                  ? { target_type: target.type, target_id: target.id }
+                  : { target_id: '' },
+              );
+            }}
+          />
+        </Field>
+      )}
       <Field
         label={t('workflows.reply.text')}
         error={error('content') ?? error('text')}
