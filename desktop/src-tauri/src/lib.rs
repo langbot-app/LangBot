@@ -5,6 +5,7 @@
 mod instance;
 mod lbctl;
 mod settings;
+mod sysproxy;
 mod telemetry;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -243,6 +244,7 @@ async fn save_settings(
     app: AppHandle,
     changes: Vec<ConfigChange>,
     env: Vec<settings::EnvVar>,
+    pass_system_proxy: Option<bool>,
     restart: bool,
 ) -> Result<SaveResult, String> {
     for change in &changes {
@@ -269,6 +271,9 @@ async fn save_settings(
     }
     let result = async {
         settings::save_env(&app, env)?;
+        if let Some(on) = pass_system_proxy {
+            settings::set_pass_system_proxy(&app, on)?;
+        }
         let mut warnings = Vec::new();
         for (key, value) in &rendered {
             warnings.extend(lbctl::sysconfig_set(&app, key, value).await?);

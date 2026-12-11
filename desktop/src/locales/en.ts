@@ -73,6 +73,12 @@ const en: Dict = {
     updateAvailable: (v: string) => `${v} is available`,
     upgrade: 'Upgrade',
     upgradeHint: 'Upgrading stops LangBot, backs up its data and starts it again.',
+    systemProxyTitle: 'System proxy',
+    systemProxy: 'Pass the system proxy to LangBot',
+    systemProxyHint:
+      'When on, the desktop app reads the OS proxy settings (for example Clash "System Proxy") and passes them as HTTP_PROXY / HTTPS_PROXY to the installer and LangBot, so downloads, mirror speed tests, model APIs and chat platforms all use the same path. A proxy you set under environment variables takes precedence. Restart LangBot to apply.',
+    systemProxyDetected: 'Detected:',
+    systemProxyNone: 'No system proxy detected',
     networkTitle: 'Network',
     proxyHttp: 'HTTP proxy',
     proxyHttps: 'HTTPS proxy',

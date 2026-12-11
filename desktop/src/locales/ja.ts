@@ -73,6 +73,12 @@ const ja: Dict = {
     updateAvailable: (v: string) => `${v} にアップグレードできます`,
     upgrade: 'アップグレード',
     upgradeHint: 'アップグレード時は LangBot を停止してデータをバックアップし、完了後に自動で起動します。',
+    systemProxyTitle: 'システムプロキシ',
+    systemProxy: 'システムプロキシを LangBot に渡す',
+    systemProxyHint:
+      'オンにすると、OS のプロキシ設定（Clash の「システムプロキシ」など）を HTTP_PROXY / HTTPS_PROXY としてインストーラーと LangBot に渡します。依存パッケージのダウンロード、ミラーの速度測定、モデルやプラットフォームへのアクセスがすべて同じ経路になります。環境変数で指定したプロキシが優先されます。反映には LangBot の再起動が必要です。',
+    systemProxyDetected: '検出：',
+    systemProxyNone: 'システムプロキシは検出されていません',
     networkTitle: 'ネットワーク',
     proxyHttp: 'HTTP プロキシ',
     proxyHttps: 'HTTPS プロキシ',

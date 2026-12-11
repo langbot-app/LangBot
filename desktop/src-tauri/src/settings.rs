@@ -52,6 +52,10 @@ pub struct EnvVar {
 struct DesktopSettings {
     #[serde(default)]
     env: Vec<EnvVar>,
+    /// Pass the OS proxy to lbctl, uv and LangBot as *_PROXY variables.
+    /// None = default (on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pass_system_proxy: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -62,6 +66,9 @@ pub struct RuntimeSettings {
     config_exists: bool,
     config_path: String,
     env: Vec<EnvVar>,
+    pass_system_proxy: bool,
+    /// The OS proxy as detected right now (empty when none).
+    system_proxy: crate::sysproxy::SystemProxy,
     port: Option<u16>,
     endpoint: Option<String>,
     version: Option<String>,
@@ -88,6 +95,36 @@ pub fn env(app: &AppHandle) -> Vec<EnvVar> {
     load(app).env
 }
 
+pub fn pass_system_proxy(app: &AppHandle) -> bool {
+    load(app).pass_system_proxy.unwrap_or(true)
+}
+
+pub fn set_pass_system_proxy(app: &AppHandle, on: bool) -> Result<(), String> {
+    let mut settings = load(app);
+    settings.pass_system_proxy = Some(on);
+    write(app, &settings)
+}
+
+fn write(app: &AppHandle, settings: &DesktopSettings) -> Result<(), String> {
+    let path = settings_file(app).ok_or("no app config directory")?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())
+}
+
+/// Variables every lbctl call gets for the network path: the system proxy
+/// when passing it is on, otherwise a marker telling lbctl not to use it.
+/// The user's own environment variables are applied after these and win.
+pub fn proxy_env(app: &AppHandle) -> Vec<(String, String)> {
+    if pass_system_proxy(app) {
+        crate::sysproxy::detect().env()
+    } else {
+        vec![("LBCTL_SYSTEM_PROXY".into(), "off".into())]
+    }
+}
+
 pub fn validate_env(vars: &[EnvVar]) -> Result<Vec<EnvVar>, String> {
     let mut clean = Vec::new();
     for var in vars {
@@ -109,14 +146,9 @@ pub fn validate_env(vars: &[EnvVar]) -> Result<Vec<EnvVar>, String> {
 }
 
 pub fn save_env(app: &AppHandle, vars: Vec<EnvVar>) -> Result<(), String> {
-    let path = settings_file(app).ok_or("no app config directory")?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let mut settings = load(app);
     settings.env = vars;
-    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    write(app, &settings)
 }
 
 fn lookup<'a>(root: &'a serde_yaml::Value, key: &str) -> Option<&'a serde_yaml::Value> {
@@ -142,6 +174,8 @@ pub fn read(app: &AppHandle) -> RuntimeSettings {
         config_exists: parsed.is_some(),
         config_path: path.to_string_lossy().into_owned(),
         env: env(app),
+        pass_system_proxy: pass_system_proxy(app),
+        system_proxy: crate::sysproxy::detect(),
         port: record.as_ref().map(|r| r.port),
         endpoint: record.as_ref().map(|r| r.endpoint.clone()),
         version: record.as_ref().map(|r| r.core_version.clone()),

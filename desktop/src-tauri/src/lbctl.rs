@@ -45,7 +45,10 @@ struct EnvelopeError {
 pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_json::Value, String> {
     let mut argv: Vec<String> = args.to_vec();
     argv.extend(["--output".into(), "json".into()]);
-    let mut envs: Vec<(String, String)> = settings::env(app).into_iter().map(|v| (v.name, v.value)).collect();
+    // Network path first (system proxy or the "off" marker), then the user's
+    // own variables, which override it, then the UI language.
+    let mut envs: Vec<(String, String)> = settings::proxy_env(app);
+    envs.extend(settings::env(app).into_iter().map(|v| (v.name, v.value)));
     envs.extend(language_env());
     let (mut rx, child) = app
         .shell()

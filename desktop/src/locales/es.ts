@@ -76,6 +76,12 @@ const es: Dict = {
     updateAvailable: (v: string) => `Hay disponible ${v}`,
     upgrade: 'Actualizar',
     upgradeHint: 'La actualización detiene LangBot, hace una copia de sus datos y lo vuelve a iniciar.',
+    systemProxyTitle: 'Proxy del sistema',
+    systemProxy: 'Pasar el proxy del sistema a LangBot',
+    systemProxyHint:
+      'Si está activado, la app lee el proxy del sistema (por ejemplo, el «System Proxy» de Clash) y lo pasa como HTTP_PROXY / HTTPS_PROXY al instalador y a LangBot, para que descargas, pruebas de velocidad de espejos, API de modelos y plataformas usen la misma ruta. Un proxy que definas en las variables de entorno tiene prioridad. Reinicia LangBot para aplicarlo.',
+    systemProxyDetected: 'Detectado:',
+    systemProxyNone: 'No se detectó ningún proxy del sistema',
     networkTitle: 'Red',
     proxyHttp: 'Proxy HTTP',
     proxyHttps: 'Proxy HTTPS',

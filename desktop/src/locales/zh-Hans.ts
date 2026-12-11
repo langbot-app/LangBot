@@ -72,6 +72,12 @@ const zhHans = {
     updateAvailable: (v: string) => `可升级到 ${v}`,
     upgrade: '升级',
     upgradeHint: '升级会先停止 LangBot 并备份数据，完成后自动启动。',
+    systemProxyTitle: '系统代理',
+    systemProxy: '把系统代理传给 LangBot',
+    systemProxyHint:
+      '开启后，桌面版会读取系统代理设置（例如 Clash 的「系统代理」），以 HTTP_PROXY / HTTPS_PROXY 传给安装工具和 LangBot：下载依赖、测速选源、访问模型和平台都走同一条路。环境变量里手动填的代理优先。改动后需重启 LangBot 生效。',
+    systemProxyDetected: '检测到：',
+    systemProxyNone: '当前没有检测到系统代理',
     networkTitle: '网络',
     proxyHttp: 'HTTP 代理',
     proxyHttps: 'HTTPS 代理',

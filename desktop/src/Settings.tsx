@@ -16,6 +16,8 @@ interface RuntimeSettings {
   config_exists: boolean;
   config_path: string;
   env: EnvVar[];
+  pass_system_proxy: boolean;
+  system_proxy: { http: string | null; https: string | null; socks: string | null; bypass: string[] };
   port: number | null;
   endpoint: string | null;
   version: string | null;
@@ -40,6 +42,7 @@ interface Form {
   box: BoxMode;
   boxBackend: string;
   env: EnvVar[];
+  passSystemProxy: boolean;
 }
 
 function str(value: unknown): string {
@@ -59,6 +62,7 @@ function toForm(settings: RuntimeSettings): Form {
     box: !enabled ? 'off' : backend === 'host' ? 'host' : backend === 'docker' ? 'docker' : 'other',
     boxBackend: backend,
     env: settings.env.map((e) => ({ ...e })),
+    passSystemProxy: settings.pass_system_proxy,
   };
 }
 
@@ -118,7 +122,8 @@ export default function Settings({
 
   const changes = useMemo(() => (initial && form ? diff(initial, form) : []), [initial, form]);
   const envChanged = !!initial && !!form && envKey(initial.env) !== envKey(form.env);
-  const dirty = changes.length > 0 || envChanged;
+  const proxyChanged = !!initial && !!form && initial.passSystemProxy !== form.passSystemProxy;
+  const dirty = changes.length > 0 || envChanged || proxyChanged;
   const running = status.phase === 'running';
   const installed = status.phase !== 'not_installed';
   const busy = !['running', 'stopped'].includes(status.phase);
@@ -133,6 +138,7 @@ export default function Settings({
       const result = await invoke<{ warnings: string[]; restarted: boolean }>('save_settings', {
         changes,
         env: form.env,
+        passSystemProxy: proxyChanged ? form.passSystemProxy : null,
         restart: true,
       });
       await load();
@@ -175,6 +181,24 @@ export default function Settings({
         ) : (
           <>
             <VersionSection version={settings.version} busy={busy} />
+
+            <fieldset disabled={saving} className="contents">
+              <Section title={s.systemProxyTitle}>
+                <Toggle
+                  label={s.systemProxy}
+                  hint={s.systemProxyHint}
+                  checked={form.passSystemProxy}
+                  onChange={(v) => set('passSystemProxy', v)}
+                />
+                <p className="rounded-md bg-muted px-2.5 py-1.5 font-mono text-[11px] break-all text-muted-foreground">
+                  {(() => {
+                    const p = settings.system_proxy;
+                    const shown = [p.https ?? p.http, p.socks].filter(Boolean);
+                    return shown.length ? `${s.systemProxyDetected} ${shown.join(' · ')}` : s.systemProxyNone;
+                  })()}
+                </p>
+              </Section>
+            </fieldset>
 
             {!settings.config_exists && (
               <div className="flex gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed">

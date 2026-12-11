@@ -32,6 +32,10 @@ The gear icon (or the tray's "Runtime settings") opens a settings page:
 
 Saving while LangBot runs restarts it. Anything else: "Open config.yaml". Not editable here yet: the HTTP port and the plugin PyPI index (both live in lbctl's deployment record and are re-applied as environment variables on every start).
 
+## System proxy
+
+Apps started from Finder / the Start menu get no `*_PROXY` variables, but uv (reqwest) on macOS and Windows still uses the OS proxy, while lbctl's Go mirror probe does not. Settings → System proxy → "Pass the system proxy to LangBot" (default on) reads the OS proxy (`scutil --proxy`, the Windows Internet Settings registry key) and passes it as `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (loopback always bypassed) to every lbctl call, so lbctl's probe, uv and LangBot use the same path. Off: Desktop passes `LBCTL_SYSTEM_PROXY=off` (honored by lbctl from LANG-989 on). Proxy variables set under Environment variables win. Code: `src-tauri/src/sysproxy.rs`.
+
 ## Migrating an existing instance
 
 When other lbctl-managed instances exist (`lbctl list`, minus deleted ones and Desktop's own), the welcome card and Runtime settings offer "Migrate to Desktop". The dialog previews `lbctl migrate --from <dir> --to <desktop> --dry-run` (driver, versions, files/size, warnings) once Desktop is installed; otherwise Desktop installs first. The operation runs `lbctl migrate ... --yes --verbose` (lbctl ≥ v0.6.11): it stops both instances, backs up Desktop's data, copies, fixes the config, turns off the source's autostart (the source is kept), starts Desktop, and rolls back on failure.

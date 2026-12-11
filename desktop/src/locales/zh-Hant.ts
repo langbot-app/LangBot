@@ -73,6 +73,12 @@ const zhHant: Dict = {
     updateAvailable: (v: string) => `可升級到 ${v}`,
     upgrade: '升級',
     upgradeHint: '升級會先停止 LangBot 並備份資料，完成後自動啟動。',
+    systemProxyTitle: '系統代理',
+    systemProxy: '把系統代理傳給 LangBot',
+    systemProxyHint:
+      '開啟後，桌面版會讀取系統代理設定（例如 Clash 的「系統代理」），以 HTTP_PROXY / HTTPS_PROXY 傳給安裝工具和 LangBot：下載相依套件、測速選來源、存取模型和平台都走同一條路。環境變數裡手動填的代理優先。修改後需重新啟動 LangBot 生效。',
+    systemProxyDetected: '偵測到：',
+    systemProxyNone: '目前沒有偵測到系統代理',
     networkTitle: '網路',
     proxyHttp: 'HTTP 代理',
     proxyHttps: 'HTTPS 代理',

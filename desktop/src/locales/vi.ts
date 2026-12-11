@@ -73,6 +73,12 @@ const vi: Dict = {
     updateAvailable: (v: string) => `Có bản ${v}`,
     upgrade: 'Nâng cấp',
     upgradeHint: 'Khi nâng cấp, LangBot sẽ dừng, sao lưu dữ liệu rồi khởi động lại.',
+    systemProxyTitle: 'Proxy hệ thống',
+    systemProxy: 'Chuyển proxy hệ thống cho LangBot',
+    systemProxyHint:
+      'Khi bật, ứng dụng đọc cài đặt proxy của hệ thống (ví dụ "System Proxy" của Clash) và chuyển dưới dạng HTTP_PROXY / HTTPS_PROXY cho trình cài đặt và LangBot, để việc tải gói, đo tốc độ mirror, gọi mô hình và nền tảng đều đi cùng một đường. Proxy bạn đặt trong biến môi trường được ưu tiên. Khởi động lại LangBot để áp dụng.',
+    systemProxyDetected: 'Phát hiện:',
+    systemProxyNone: 'Không phát hiện proxy hệ thống',
     networkTitle: 'Mạng',
     proxyHttp: 'Proxy HTTP',
     proxyHttps: 'Proxy HTTPS',

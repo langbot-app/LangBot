@@ -73,6 +73,12 @@ const th: Dict = {
     updateAvailable: (v: string) => `มีเวอร์ชัน ${v}`,
     upgrade: 'อัปเกรด',
     upgradeHint: 'การอัปเกรดจะหยุด LangBot สำรองข้อมูล แล้วเริ่มใหม่',
+    systemProxyTitle: 'พร็อกซีของระบบ',
+    systemProxy: 'ส่งพร็อกซีของระบบให้ LangBot',
+    systemProxyHint:
+      'เมื่อเปิด แอปจะอ่านการตั้งค่าพร็อกซีของระบบ (เช่น System Proxy ของ Clash) แล้วส่งเป็น HTTP_PROXY / HTTPS_PROXY ให้ตัวติดตั้งและ LangBot เพื่อให้การดาวน์โหลด การทดสอบความเร็วมิเรอร์ และการเรียกโมเดลกับแพลตฟอร์มใช้เส้นทางเดียวกัน พร็อกซีที่กำหนดในตัวแปรสภาพแวดล้อมมีลำดับก่อน ต้องรีสตาร์ต LangBot จึงจะมีผล',
+    systemProxyDetected: 'ตรวจพบ:',
+    systemProxyNone: 'ไม่พบพร็อกซีของระบบ',
     networkTitle: 'เครือข่าย',
     proxyHttp: 'พร็อกซี HTTP',
     proxyHttps: 'พร็อกซี HTTPS',
