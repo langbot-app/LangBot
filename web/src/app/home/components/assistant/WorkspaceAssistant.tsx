@@ -1460,32 +1460,40 @@ function AssistantPanel({
                       return (
                         <div
                           key={index}
+                          data-testid="assistant-approval-item"
                           className={`space-y-2 rounded-lg border p-3 ${
                             isDangerous
                               ? 'border-destructive/40 bg-destructive/5'
                               : 'bg-muted/30'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              {isWorkspaceCall && opLabel ? (
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-sm font-semibold">
-                                    {opLabel}
-                                  </span>
-                                  {opLabel === opId && (
-                                    <span className="text-xs text-muted-foreground font-mono">
-                                      ({opId})
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <p className="text-sm font-medium">
-                                  {t(`assistant.operations.${call.name}`, {
-                                    defaultValue: call.name,
-                                  })}
-                                </p>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 items-start gap-1.5">
+                              {conversation.status === 'checkpoint' && (
+                                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                                  {index + 1}.
+                                </span>
                               )}
+                              <div className="min-w-0">
+                                {isWorkspaceCall && opLabel ? (
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-sm font-semibold">
+                                      {opLabel}
+                                    </span>
+                                    {opLabel === opId && (
+                                      <span className="text-xs text-muted-foreground font-mono">
+                                        ({opId})
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <p className="text-sm font-medium">
+                                    {t(`assistant.operations.${call.name}`, {
+                                      defaultValue: call.name,
+                                    })}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                             {risk && (
                               <Badge
