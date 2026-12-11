@@ -2448,3 +2448,194 @@ test('a checkpoint pause after plan writes ran asks about steps outside the plan
       }),
     );
 });
+
+const checkpointWrite = (operationId: string, label: string) => ({
+  name: 'workspace_call',
+  arguments: { operation_id: operationId, arguments: { uuid: 'x1' } },
+  operation: { id: operationId, label: { en_US: label }, risk: 'write' },
+});
+
+test('a checkpoint pause the server calls outside the plan says so without guessing', async ({
+  page,
+}) => {
+  await showChat(page, {
+    revision: 4,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    checkpoint_reason: 'out_of_plan_or_dangerous',
+    messages: [{ role: 'user', content: 'Add a pipeline and clean up' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'pipeline.create', arguments: {} },
+      },
+    ],
+    pending: [checkpointWrite('pipeline.create', 'Create pipeline')],
+  });
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  // No write ran earlier in this turn, so only the server's reason can say this.
+  await expect(
+    assistant.getByText('Confirm steps outside the plan'),
+  ).toBeVisible({ timeout: 15000 });
+  await expect(assistant.getByText('Approve this plan')).toHaveCount(0);
+});
+
+test('a checkpoint the server calls the first plan keeps its plan card after earlier writes', async ({
+  page,
+}) => {
+  await showChat(page, {
+    revision: 5,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    checkpoint_reason: 'initial_plan',
+    messages: [
+      { role: 'user', content: 'Rename my bot and tidy up' },
+      {
+        role: 'tool',
+        content: '{}',
+        tool: {
+          name: 'workspace_call',
+          arguments: { operation_id: 'bot.update' },
+          result: { ok: true },
+          write: true,
+          auto_approved: true,
+        },
+      },
+    ],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'pipeline.update', arguments: {} },
+      },
+    ],
+    pending: [checkpointWrite('pipeline.update', 'Update Chat')],
+  });
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  // The explicit reason wins over the transcript heuristic.
+  await expect(assistant.getByText('Approve this plan')).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(
+    assistant.getByText('Confirm steps outside the plan'),
+  ).toHaveCount(0);
+});
+
+test('a write the member confirmed is not labelled as auto-run', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 6,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    checkpoint_reason: 'initial_plan',
+    messages: [{ role: 'user', content: 'Rename my bot' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.update', arguments: { uuid: 'b1' } },
+      },
+    ],
+    pending: [checkpointWrite('bot.update', 'Update bot')],
+  });
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      state.current = {
+        ...state.current,
+        revision: 7,
+        status: 'ready',
+        pending: [],
+        checkpoint_plan: null,
+        checkpoint_reason: null,
+        messages: [
+          { role: 'user', content: 'Rename my bot' },
+          {
+            role: 'tool',
+            content: '{}',
+            tool: {
+              name: 'workspace_call',
+              arguments: { operation_id: 'bot.update' },
+              result: { ok: true },
+              write: true,
+            },
+          },
+          { role: 'assistant', content: 'Renamed.' },
+        ],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  // The panel polls the conversation, so the card is replaced while it waits.
+  await assistant
+    .getByRole('button', { name: 'Confirm and execute' })
+    .click({ force: true });
+  await expect(assistant.getByText('Renamed.', { exact: true })).toBeVisible({
+    timeout: 15000,
+  });
+  await assistant.getByTestId('assistant-steps').click();
+  // The member approved this call, so it must not claim it ran on its own.
+  await expect(assistant.getByText('Auto-run')).toHaveCount(0);
+});
+
+test('a message sent during a checkpoint pause continues instead of approving', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 3,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    checkpoint_reason: 'initial_plan',
+    messages: [{ role: 'user', content: 'Tidy up my workspace' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'pipeline.update', arguments: {} },
+      },
+    ],
+    pending: [checkpointWrite('pipeline.update', 'Update Chat')],
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 4,
+        status: 'ready',
+        pending: [],
+        checkpoint_plan: null,
+        checkpoint_reason: null,
+        messages: [
+          { role: 'user', content: 'Actually keep it' },
+          { role: 'assistant', content: 'Kept it.' },
+        ],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await assistant
+    .getByLabel('Describe your application…')
+    .fill('Actually keep it');
+  await assistant.getByRole('button', { name: 'Send' }).click();
+  await expect(assistant.getByText('Kept it.', { exact: true })).toBeVisible();
+  expect(turn).toMatchObject({ revision: 3, text: 'Actually keep it' });
+  expect(turn).not.toHaveProperty('approved');
+  expect(turn).not.toHaveProperty('confirm_dangerous');
+});

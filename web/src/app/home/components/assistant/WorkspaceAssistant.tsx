@@ -292,6 +292,16 @@ function writeStorage(key: string, value: string) {
   }
 }
 
+/** Whether a write already ran since the member last spoke in this conversation. */
+function wroteSomethingSinceUserSpoke(messages: Conversation['messages']) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role === 'user') return false;
+    if (message.tool?.write) return true;
+  }
+  return false;
+}
+
 const ASSISTANT_WIDTH_STORAGE_KEY = 'langbot-assistant-width';
 const ASSISTANT_OPEN_STORAGE_KEY = 'langbot-assistant-open';
 const WIDTH_MIN = 320;
@@ -473,18 +483,15 @@ function AssistantPanel({
   const awaitingApproval =
     conversation?.status === 'approval' ||
     conversation?.status === 'checkpoint';
-  // In checkpoint mode a write only runs once a plan is approved, so writes that
-  // already ran since the user last spoke mean this pause is for steps outside it.
+  // The server names the pause when it can. Older servers only say `checkpoint`,
+  // where writes that already ran since the user last spoke are the one signal
+  // that a plan was approved earlier and this pause is for steps outside it.
+  const checkpointReason = conversation?.checkpoint_reason;
   const pausedOutsidePlan =
     conversation?.status === 'checkpoint' &&
-    (() => {
-      for (let i = conversation.messages.length - 1; i >= 0; i--) {
-        const message = conversation.messages[i];
-        if (message.role === 'user') return false;
-        if (message.tool?.write) return true;
-      }
-      return false;
-    })();
+    (checkpointReason
+      ? checkpointReason !== 'initial_plan'
+      : wroteSomethingSinceUserSpoke(conversation.messages));
   const [dangerConfirmed, setDangerConfirmed] = useState(false);
   const needsDangerConfirm =
     awaitingApproval &&

@@ -61,6 +61,12 @@ export type Conversation = {
   /** Writes approved in Checkpoint mode; matching later calls run on their own. */
   checkpoint_plan?:
     { name: string; arguments: Record<string, unknown> }[] | null;
+  /**
+   * Why a Checkpoint pause waits for the member. `initial_plan` asks to approve
+   * a plan before anything runs; `out_of_plan_or_dangerous` asks again for steps
+   * the approved plan does not cover. Absent on servers that only report `status`.
+   */
+  checkpoint_reason?: 'initial_plan' | 'out_of_plan_or_dangerous' | null;
   /** The member's ratings by turn; only in a conversation read by itself. */
   feedback?: Record<string, TurnFeedback>;
   /** Messages sent while it works, not read yet. */
