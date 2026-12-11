@@ -354,6 +354,7 @@ class CLISandboxBackend(BaseSandboxBackend):
         )
 
         start_task = None
+        startup_timeout = False
         try:
             await self._prepare_artifacts(container_name, spec)
             start_task = asyncio.create_task(
@@ -361,6 +362,7 @@ class CLISandboxBackend(BaseSandboxBackend):
             )
             result = await asyncio.shield(start_task)
             if result.timed_out:
+                startup_timeout = True
                 raise BoxError(
                     self._format_cli_error(
                         "Sandbox container startup timed out"
@@ -382,12 +384,10 @@ class CLISandboxBackend(BaseSandboxBackend):
                 cleanup_confirmed = cleanup.return_code == 0 and not cleanup.timed_out
             self._artifact_roots.pop(container_name, None)
             shutil.rmtree(artifact_root)
-            if cleanup_confirmed and not isinstance(
-                startup_error, asyncio.CancelledError
-            ):
+            if cleanup_confirmed and startup_timeout:
                 raise BoxStartupCleanedError(
                     self._format_cli_error(
-                        "Sandbox container startup failed and was cleaned up"
+                        f"{startup_error}; sandbox container startup was cleaned up"
                     )
                 ) from None
             raise
