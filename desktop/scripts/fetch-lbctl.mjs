@@ -11,7 +11,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PINNED_VERSION = 'v0.6.11';
+const PINNED_VERSION = 'v0.6.12';
 
 const ASSETS = {
   'aarch64-apple-darwin': 'lbctl_darwin_arm64',

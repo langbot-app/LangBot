@@ -34,7 +34,7 @@ Saving while LangBot runs restarts it. Anything else: "Open config.yaml". Not ed
 
 ## System proxy
 
-Apps started from Finder / the Start menu get no `*_PROXY` variables, but uv (reqwest) on macOS and Windows still uses the OS proxy, while lbctl's Go mirror probe does not. Settings → System proxy → "Pass the system proxy to LangBot" (default on) reads the OS proxy (`scutil --proxy`, the Windows Internet Settings registry key) and passes it as `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (loopback always bypassed) to every lbctl call, so lbctl's probe, uv and LangBot use the same path. Off: Desktop passes `LBCTL_SYSTEM_PROXY=off` (honored by lbctl from LANG-989 on). Proxy variables set under Environment variables win. Code: `src-tauri/src/sysproxy.rs`.
+Apps started from Finder / the Start menu get no `*_PROXY` variables, but uv (reqwest) on macOS and Windows still uses the OS proxy, while lbctl's Go mirror probe does not. Settings → System proxy → "Pass the system proxy to LangBot" (default on) reads the OS proxy (`scutil --proxy`, the Windows Internet Settings registry key) and passes it as `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (loopback always bypassed) to every lbctl call, so lbctl's probe, uv and LangBot use the same path. Off: Desktop passes `LBCTL_SYSTEM_PROXY=off` (honored by lbctl v0.6.12+: direct probes, `NO_PROXY=*` for uv, no proxy variables for Core). Proxy variables set under Environment variables win. Code: `src-tauri/src/sysproxy.rs`.
 
 ## Migrating an existing instance
 
