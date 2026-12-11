@@ -402,6 +402,9 @@ const zhHans = {
       planTitle: '确认这个计划',
       planHint:
         '批准后，计划内的修改会自动执行；危险或计划外的操作仍会暂停等你确认。',
+      outsidePlanTitle: '计划外的步骤需要确认',
+      outsidePlanHint:
+        '计划内的修改已自动执行。下面的步骤不在已批准的计划中或有危险，需要你再次确认。',
     },
     feedback: {
       up: '有帮助',

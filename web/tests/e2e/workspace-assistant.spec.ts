@@ -2365,3 +2365,86 @@ test('Auto runs its work but still stops at the choices it needs', async ({
     choices: { model: 'model-two' },
   });
 });
+
+test('a checkpoint pause after plan writes ran asks about steps outside the plan', async ({
+  page,
+}) => {
+  const call = (name: string) => ({
+    name: 'workspace_call',
+    arguments: {
+      operation_id: 'pipeline.delete',
+      arguments: { pipeline_uuid: name },
+    },
+  });
+  const state = await showChat(page, {
+    revision: 8,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    messages: [
+      { role: 'user', content: 'Replace the old pipeline' },
+      {
+        role: 'tool',
+        content: '{}',
+        tool: {
+          name: 'workspace_call',
+          arguments: { operation_id: 'pipeline.create' },
+          result: { ok: true },
+          write: true,
+          auto_approved: true,
+        },
+      },
+    ],
+    checkpoint_plan: [call('p-old')],
+    pending: [
+      {
+        ...call('p-old'),
+        operation: {
+          id: 'pipeline.delete',
+          label: { en_US: 'Delete pipeline' },
+          risk: 'dangerous',
+        },
+      },
+    ],
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 9,
+        status: 'ready',
+        pending: [],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(
+    assistant.getByText('Confirm steps outside the plan'),
+  ).toBeVisible();
+  await expect(assistant.getByText('Approve this plan')).toHaveCount(0);
+  const confirm = assistant.getByRole('button', {
+    name: 'Confirm and execute',
+  });
+  await expect(confirm).toBeDisabled();
+  await assistant
+    .getByLabel(/I understand this operation is dangerous/)
+    .check();
+  await confirm.click();
+  await expect
+    .poll(() => turn)
+    .toEqual(
+      expect.objectContaining({
+        revision: 8,
+        approved: true,
+        confirm_dangerous: true,
+      }),
+    );
+});

@@ -473,6 +473,18 @@ function AssistantPanel({
   const awaitingApproval =
     conversation?.status === 'approval' ||
     conversation?.status === 'checkpoint';
+  // In checkpoint mode a write only runs once a plan is approved, so writes that
+  // already ran since the user last spoke mean this pause is for steps outside it.
+  const pausedOutsidePlan =
+    conversation?.status === 'checkpoint' &&
+    (() => {
+      for (let i = conversation.messages.length - 1; i >= 0; i--) {
+        const message = conversation.messages[i];
+        if (message.role === 'user') return false;
+        if (message.tool?.write) return true;
+      }
+      return false;
+    })();
   const [dangerConfirmed, setDangerConfirmed] = useState(false);
   const needsDangerConfirm =
     awaitingApproval &&
@@ -1428,13 +1440,17 @@ function AssistantPanel({
                 <Card className="gap-3 rounded-xl py-3 shadow-none">
                   <CardHeader className="px-3">
                     <CardTitle className="text-sm leading-snug">
-                      {conversation.status === 'checkpoint'
-                        ? t('assistant.approvalMode.planTitle')
-                        : t('assistant.review')}
+                      {conversation.status !== 'checkpoint'
+                        ? t('assistant.review')
+                        : pausedOutsidePlan
+                          ? t('assistant.approvalMode.outsidePlanTitle')
+                          : t('assistant.approvalMode.planTitle')}
                     </CardTitle>
                     {conversation.status === 'checkpoint' && (
                       <CardDescription className="text-xs">
-                        {t('assistant.approvalMode.planHint')}
+                        {pausedOutsidePlan
+                          ? t('assistant.approvalMode.outsidePlanHint')
+                          : t('assistant.approvalMode.planHint')}
                       </CardDescription>
                     )}
                   </CardHeader>
