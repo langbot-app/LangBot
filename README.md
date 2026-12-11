@@ -7,23 +7,19 @@
 
 <a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
 
-<h3>Production-grade platform for building agentic IM bots.</h3>
-<h4>Quickly build, debug, and ship AI bots to Slack, Discord, Telegram, WeChat, and more.</h4>
+<h3>AI agents that work in your chats.</h3>
+<h4>Bring AI assistants into Slack, Discord, Telegram, WeChat, QQ, Lark and other chat apps to look after your community, take routine work off your team and answer customer questions. Open source: host it yourself or use it online.</h4>
 
 English / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/langbot-app/LangBot)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
-<img src="https://img.shields.io/badge/python-3.11%20~%203.14-blue.svg" alt="python">
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
 <a href="https://langbot.app">Website</a> ｜
-<a href="https://langbot.app/docs/en/insight/features">Features</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">Docs</a> ｜
-<a href="https://langbot.app/docs/en/tags/readme">API</a> ｜
-<a href="https://cloud.langbot.app">Cloud</a> ｜
-<a href="https://space.langbot.app">Plugin Market</a> ｜
+<a href="https://cloud.langbot.app">Use Online</a> ｜
+<a href="https://space.langbot.app/market">Extension Marketplace</a> ｜
 <a href="https://langbot.featurebase.app/roadmap">Roadmap</a>
 
 </div>
@@ -32,47 +28,32 @@ English / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本�
 
 ---
 
-## What is LangBot?
-
-LangBot is an **open-source, production-grade platform** for building AI-powered instant messaging bots. It connects Large Language Models (LLMs) to any chat platform, enabling you to create intelligent agents that can converse, execute tasks, and integrate with your existing workflows.
-
 <p align="center">
-<img src="res/langbot-overview.png" alt="LangBot web dashboard with a workflow editor and live debug chat — monitoring, workflows, models and conversations in one place" width="720"/>
+<img src="res/langbot-overview.png" alt="LangBot web dashboard showing the workflow editor, live debug chat, monitoring, and model settings" width="720"/>
 </p>
 
-### Key Capabilities
+## What LangBot Can Do
 
-- **AI Conversations & Agents** — Multi-turn dialogues, tool calling, multi-modal support, streaming output. Built-in RAG (knowledge base) with deep integration to [Dify](https://dify.ai), [Coze](https://coze.com), [n8n](https://n8n.io), [Langflow](https://langflow.org), [Deerflow](https://deerflow.tech), [Weknora](https://weknora.weixin.qq.com).
-- **Workflows (Beta)** — Arrange fixed steps on a visual canvas: start from a message, command, schedule, platform event or webhook, then classify, call a model, Agent or API, store data and reply. Describe it in one sentence and the Workspace assistant builds it on the canvas, tests it and switches it on for you. [Learn more](https://langbot.app/docs/en/usage/workflows)
-- **Universal IM Platform Support** — One codebase for Discord, Telegram, Slack, LINE, QQ, WeChat, WeCom, Lark, DingTalk, KOOK.
-- **Production-Ready** — Access control, rate limiting, sensitive word filtering, comprehensive monitoring, and exception handling. Trusted by enterprises.
-- **Plugin Ecosystem** — Hundreds of plugins, event-driven architecture, component extensions, and [MCP protocol](https://modelcontextprotocol.io/) support.
-- **Web Management Panel** — Configure, manage, and monitor your bots through an intuitive browser interface. No YAML editing required.
-- **Multi-Pipeline Architecture** — Different bots for different scenarios, with comprehensive monitoring and exception handling.
-
-[→ Learn more about all features](https://langbot.app/docs/en/insight/features)
-
-📍 Practical guides: [deploy a multi-platform AI bot in 5 minutes](https://langbot.app/en/blog/deploy-ai-bot-in-5-minutes/), [connect DeepSeek to WeChat, Discord, and Telegram](https://langbot.app/en/blog/connect-deepseek-to-wechat/), [run a Dify Agent in Discord, Telegram, and Slack](https://langbot.app/en/blog/dify-agent-discord-telegram-slack/), and [build an n8n-powered chatbot](https://langbot.app/en/blog/n8n-multi-platform-ai-chatbot/).
+- **Look after your community**: Answer questions, join discussions and help keep order in Discord, Telegram or QQ groups. When new members ask where to begin, the bot replies using your community docs. See [deploy a multi-platform AI bot in 5 minutes](https://langbot.app/en/blog/deploy-ai-bot-in-5-minutes/) and [connect DeepSeek to WeChat, Discord, and Telegram](https://langbot.app/en/blog/connect-deepseek-to-wechat/).
+- **Help your team**: Connect to Slack, Lark, DingTalk or WeCom so teammates can search internal docs, summarize discussions or handle routine requests inside chat. Already built an agent in Dify? Connect it straight to your channels by following [run a Dify Agent in Discord, Telegram, and Slack](https://langbot.app/en/blog/dify-agent-discord-telegram-slack/).
+- **Automate routine tasks**: Run scheduled reminders, event sign-ups and alert forwarding as workflows triggered by time or platform events. You can connect existing n8n flows or build steps on LangBot's visual canvas; see [build an n8n-powered chatbot](https://langbot.app/en/blog/n8n-multi-platform-ai-chatbot/).
+- **Answer customer questions**: Put your product guides, FAQs and pricing into a knowledge base so the bot answers common questions in WeCom customer service or a WeChat Official Account.
 
 ---
 
-## 😎 Stay Updated
-
-Click the Star and Watch buttons in the top-right corner of the repository to get the latest updates.
-
-![star gif](https://langbot.app/star.gif)
-
 ## Quick Start
 
-### ☁️ LangBot Cloud (Recommended)
+Getting started takes three steps: pick a chat app, choose an AI, and send a test message.
 
-[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://space.langbot.app/cloud)
+### LangBot Cloud (Recommended)
 
-[space.langbot.app/cloud](https://space.langbot.app/cloud)
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
 
-Zero deployment, ready to use.
+[cloud.langbot.app](https://cloud.langbot.app)
 
-### One-Line Install (Recommended for Self-Hosting)
+No code to write and no server to rent. The free tier includes LangBot Models so you do not need your own API key, and platforms like QQ connect with a QR scan.
+
+### One-Line Self-Hosting
 
 macOS / Linux:
 
@@ -86,7 +67,7 @@ Windows (PowerShell):
 irm https://langbot.app/install.ps1 | iex
 ```
 
-> Installs [lbctl](https://github.com/langbot-app/langbot-cli) (the LangBot CLI), then deploys LangBot — natively by default, with Python set up automatically, or with Docker. No admin rights needed. When it finishes, open http://localhost:5300. Upgrade later with `lbctl upgrade`.
+This installs [lbctl](https://github.com/langbot-app/langbot-cli), the LangBot CLI, and starts LangBot natively (Python is set up automatically) or with Docker. No admin rights are required. When it finishes, open `http://localhost:5300`. Run `lbctl upgrade` whenever you want to update.
 
 ### Docker Compose
 
@@ -96,89 +77,94 @@ cd LangBot/docker
 docker compose --profile all up -d
 ```
 
-
-### One-Click Cloud Deploy
+### More Deployment Options
 
 [![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/en-US/templates/ZKTBDH)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-**More options:** [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manual](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
+See the docs for [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manual](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
 
 ---
 
-## Supported Platforms
+## Stay Updated
 
-| Platform | Status | Notes |
-|----------|--------|-------|
-| Discord | ✅ | Official |
-| Telegram | ✅ | Official |
-| Slack | ✅ | Official |
-| LINE | ✅ | Official |
-| QQ | ✅ | Personal & Official API (Channel, DM, Group) |
-| WeCom | ✅ | Enterprise WeChat, External CS, AI Bot |
-| WeChat | ✅ | Personal & Official Account |
-| Lark | ✅ | Official |
-| DingTalk | ✅ | Official |
-| KOOK | ✅ | Official |
-| Satori | ✅ |  |
-| Email | ✅ | Matrix, Satori |
-| Matrix | ✅ | Supports multiple bridged platforms such as Signal, WhatsApp, Messenger, iMessage, Mattermost, Google Chat, IRC, XMPP, Zulip, and more |
+Click Star and Watch in the top-right corner of the [repository](https://github.com/langbot-app/LangBot) to follow new releases and updates.
+
+![star gif](https://langbot.app/star.gif)
 
 ---
 
-## Supported LLMs & Integrations
+## Supported Chat Apps
 
-| Provider                                                                                                          | Type         | Status |
-| ----------------------------------------------------------------------------------------------------------------- | ------------ | ------ |
-| [OpenAI](https://platform.openai.com/)                                                                            | LLM          | ✅     |
-| [Anthropic](https://www.anthropic.com/)                                                                           | LLM          | ✅     |
-| [DeepSeek](https://www.deepseek.com/)                                                                             | LLM          | ✅     |
-| [Google Gemini](https://aistudio.google.com/prompts/new_chat)                                                     | LLM          | ✅     |
-| [xAI](https://x.ai/)                                                                                              | LLM          | ✅     |
-| [Moonshot](https://www.moonshot.cn/)                                                                              | LLM          | ✅     |
-| [Zhipu AI](https://open.bigmodel.cn/)                                                                             | LLM          | ✅     |
-| [Ollama](https://ollama.com/)                                                                                     | Local LLM    | ✅     |
-| [LM Studio](https://lmstudio.ai/)                                                                                 | Local LLM    | ✅     |
-| [Dify](https://dify.ai)                                                                                           | LLMOps       | ✅     |
-| [MCP](https://modelcontextprotocol.io/)                                                                           | Protocol     | ✅     |
-| [SiliconFlow](https://siliconflow.cn/)                                                                            | Gateway      | ✅     |
-| [Aliyun Bailian](https://bailian.console.aliyun.com/)                                                             | Gateway      | ✅     |
-| [Volc Engine Ark](https://console.volcengine.com/ark/region:ark+cn-beijing/model?vendor=Bytedance&view=LIST_VIEW) | Gateway      | ✅     |
-| [ModelScope](https://modelscope.cn/docs/model-service/API-Inference/intro)                                        | Gateway      | ✅     |
-| [GiteeAI](https://ai.gitee.com/)                                                                                  | Gateway      | ✅     |
-| [CompShare](https://www.compshare.cn/?ytag=GPU_YY-gh_langbot)                                                     | GPU Platform | ✅     |
-| [PPIO](https://ppinfra.com/user/register?invited_by=QJKFYD&utm_source=github_langbot)                             | GPU Platform | ✅     |
-| [ShengSuanYun](https://www.shengsuanyun.com/?from=CH_KYIPP758)                                                    | GPU Platform | ✅     |
-| [接口 AI](https://jiekou.ai/)                                                                                     | Gateway      | ✅     |
-| [302.AI](https://share.302ai.cn/SuTG99)                                                                             | Gateway      | ✅     |
-| [Qiniu](https://www.qiniu.com/ai/agent)                                                                           | Gateway      | ✅     |
+### Officially Maintained
 
-[→ View all integrations](https://langbot.app/docs/en/insight/features)
+| Platform | Notes |
+|---|---|
+| Discord | Official support |
+| Telegram | Official support |
+| Slack | Official support |
+| LINE | Official support |
+| QQ | Personal account and Official Bot (channels, DMs, group chats) |
+| WeChat | Personal WeChat and Official Account |
+| WeCom | App messages, Customer Service, AI Bot |
+| Lark | Official support |
+| DingTalk | Official support |
+
+### Community Maintained
+
+These adapters are maintained by the community and sit outside official testing coverage:
+
+- **KOOK**
+- **Matrix** (can bridge to Signal, WhatsApp and more)
+- **Mattermost**
+- **Satori**
+
+For per-platform details such as streaming and media support, see [Platform Features](https://langbot.app/docs/en/insight/platform-features).
 
 ---
 
-## Why LangBot?
+## Supported AI Models and Tools
 
-| Use Case                    | How LangBot Helps                                                                          |
-| --------------------------- | ------------------------------------------------------------------------------------------ |
-| **Customer Support**        | Deploy AI agents to Slack/Discord/Telegram that answer questions using your knowledge base |
-| **Internal Tools**          | Connect n8n/Dify workflows to WeCom/DingTalk for automated business processes              |
-| **Community Management**    | Moderate QQ/Discord groups with AI-powered content filtering and interaction               |
-| **Multi-Platform Presence** | One bot, all platforms. Manage from a single dashboard                                     |
+Connect major cloud models including OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Qwen / Alibaba Cloud Bailian, Zhipu, Moonshot and xAI, or run local models through Ollama and LM Studio. You can also plug in existing apps from Dify, Coze, n8n and Langflow, and connect external tools over MCP.
+
+See the full list of supported providers in the [documentation](https://langbot.app/docs/en/insight/features).
 
 ---
 
-## Built for AI Agents 🤖
+## Capabilities
 
-LangBot is **agent-friendly by design** — your coding agents (Claude Code, Codex, Copilot, Cursor, …) can operate, extend, and deploy LangBot with first-class support:
+- **In the chat apps people already use**: Nobody has to switch tools or install a new app, and you manage all chat apps from one dashboard.
+- **Works with the AI you already have**: Choose a model directly, connect an existing Dify, Coze or n8n app, or load your own documents into a knowledge base.
+- **Workflows for repeatable tasks**: Tell the Workspace assistant what you want to automate, and it builds the flow on the canvas, runs a test and enables it after you confirm.
 
-- **MCP Server** — LangBot exposes a built-in [Model Context Protocol](https://modelcontextprotocol.io/) endpoint at `/mcp`, mirroring the HTTP API so an agent can manage bots, pipelines, plugins, and models programmatically. Authenticate with the same API key (set a global key in `config.yaml` or use a per-user key) — no login flow required. Configure it in the Web panel's **API & MCP** tab.
-- **CLI (`lbctl`)** — The standalone [LangBot CLI](https://github.com/langbot-app/langbot-cli) lets agents manage a running LangBot Workspace from a terminal through the Service API. It uses an API key and supports bots, pipelines, knowledge bases, models, plugins, skills, and MCP servers. See the CLI repository for installation and commands.
-- **In-repo Skills** — The [`skills/`](skills/) directory is the **single source of truth** for working with LangBot: plugin development, core development, end-to-end testing, deployment, and operating the LangBot / LangBot Space MCP servers. Point your agent at this directory and it knows how to build.
-- **AGENTS.md** — Every repo ships an [`AGENTS.md`](AGENTS.md) (symlinked to `CLAUDE.md`) describing architecture, conventions, and the rule that API changes must keep the MCP server and skills in sync.
-- **`llms.txt`** — Machine-readable project context for LLMs is published on the website.
+Conversations support multi-turn context, tool calling, images and files, streaming responses and an isolated code sandbox. You manage bots, processors (Chat / Agent / Workflow) and knowledge bases from the web dashboard without editing config files by hand, and invite teammates to collaborate. To add more capabilities, install plugins, MCP servers and Skills from the [extension marketplace](https://space.langbot.app/market), or write your own plugin. More details are in [Features](https://langbot.app/docs/en/insight/features).
 
-> **Cloud / Marketplace:** [LangBot Space](https://space.langbot.app) also exposes an MCP server so agents can search and inspect the plugin / MCP / skill marketplace, authenticated with a Personal Access Token.
+### Built for Business and Team Operations
+
+- **Reliable runtime**: Exception handling, rate limiting, access control and sensitive-word filtering.
+- **Observability**: Message history, model call logs, usage and success-rate monitoring, and alerts.
+- **Role-based collaboration**: Multi-user workspaces with fixed roles (configuration, daily operations, read-only) and member invitations, so nobody has to share an admin password.
+- **Data export**: Authorized members can export message records, model call logs and user feedback to CSV.
+- **Open source and support**: Licensed under Apache 2.0 for commercial use, with enterprise support available when your team needs direct backing.
+
+---
+
+## Let AI Agents Deploy and Manage LangBot
+
+If you use coding agents such as Claude Code, Codex or Cursor, copy this prompt so the agent can install, configure and verify LangBot for you:
+
+```text
+Read https://langbot.app/llms.txt first and follow its official guidance to help me deploy and use LangBot, install the LangBot CLI, and configure and manage my instance with the CLI. Adapt to my goals and environment, reuse an existing instance when possible, and verify a real message and reply on my target chat app. Reply in English.
+```
+
+The repository and tooling also expose structured interfaces for agents:
+
+- **Built-in MCP Server**: Exposes an `/mcp` endpoint authenticated with an API key (configured under **API & MCP** in the web dashboard) for managing bots, processors, plugins and models.
+- **CLI (`lbctl`)**: The standalone [LangBot CLI](https://github.com/langbot-app/langbot-cli) lets agents operate a running instance from the terminal through the Service API.
+- **In-repo `skills/`**: The [`skills/`](skills/) directory covers plugin development, core development, end-to-end testing, deployment and MCP usage.
+- **`AGENTS.md`**: Ships in the repository ([`AGENTS.md`](AGENTS.md)) with architecture notes and development conventions.
+- **`llms.txt`**: Machine-readable instructions for AI agents at `https://langbot.app/llms.txt`.
+- **LangBot Space MCP Server**: [LangBot Space](https://space.langbot.app) provides an MCP server (authenticated with a Personal Access Token) so agents can search and inspect plugins, MCP servers and Skills in the extension marketplace.
 
 ---
 
@@ -199,3 +185,9 @@ Thanks to all [contributors](https://github.com/langbot-app/LangBot/graphs/contr
 </a>
 
 [Documentation source](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs archive](https://github.com/langbot-app/langbot-docs)
+
+<!--
+## For Code Agents
+
+If you're a code agent based on LLM, you should read [AGENTS.md](AGENTS.md) to understand the project structure and development process before you start any development.
+-->

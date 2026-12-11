@@ -162,6 +162,10 @@ CONTEXT_ACTIONS = frozenset(
     'run_cancel_ack',
 }
 
+if hasattr(PluginAction, 'REGISTER_RUN_OUTPUT'):
+    CONTEXT_ACTIONS |= {PluginAction.REGISTER_RUN_OUTPUT.value}
+
+
 APPLICATION_ACTIONS = frozenset(
     action.value
     for action in (

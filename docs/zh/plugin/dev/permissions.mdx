@@ -169,3 +169,5 @@ WebUI 使用以下接口，你也可以用成员令牌调用：
 - 插件列表和详情接口的返回中包含 `permission_status`，其中有 `compatibility_mode` 和 `pending_confirmation`。
 
 对应的 Application API 操作是 `plugin.permissions.get` 和 `plugin.permissions.update`。LangBot 的 MCP 服务提供 `get_plugin_permissions` 和 `revoke_plugin_permissions`；使用 API Key 认证的 MCP 客户端不能确认新的授权。
+
+会话推送链接：`bot.push_webhook.list` 仅向工作区助手提供不含凭据的元数据。创建、修改、轮换、测试和删除属于管理操作，不是可授予插件的权限。

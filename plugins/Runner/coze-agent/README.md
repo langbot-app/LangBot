@@ -116,3 +116,7 @@ Provider conversation/session persistence remains Runner-owned. Configuration mi
 ## Dedicated runtime placement
 
 This release is unsigned and dedicated. Historical shared-runtime notes in [SHARED_RUNTIME.md](SHARED_RUNTIME.md) do not grant shared-worker eligibility.
+
+Current-run attachments are uploaded to Coze as bytes and referenced by their file IDs in user messages. The v3 chat message contract defines assistant answers as text. The file detail endpoint returns upload metadata. Text links in answers remain text. [Coze message types](https://docs.coze.cn/developer_guides_message_type) · [File details](https://docs.coze.cn/developer_guides_retrieve_files)
+
+To return a generated file, configure an upstream workflow node on the existing langbot-assets-enabled gateway to call deliver_output_bytes(filename, content_base64, mime_type, upload_id) with the current run_token. Supply the selected bytes encoded as base64 (up to 512 KiB per file), reusing the same upload_id on retries. LangBot delivers the file to its authorized reply target after the provider confirms completion. Set output-files-enabled: false to keep the other gateway tools while disabling file returns.

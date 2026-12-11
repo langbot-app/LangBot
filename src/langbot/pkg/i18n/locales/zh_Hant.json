@@ -1,4 +1,5 @@
 {
+  "LangBot push test": "LangBot 推送測試",
   "Regenerating reply": "正在重新產生回覆",
   "Last turn removed": "已刪除最後一輪問答",
   "Switched to {model} for this session": "已切換為 {model}（僅限目前對話）",

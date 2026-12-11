@@ -5,6 +5,7 @@ This module provides a minimal Langflow API client that doesn't depend on LangBo
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import typing
@@ -54,6 +55,62 @@ class AsyncLangflowClient:
         self.api_key = api_key
         self.base_url = endpoint(base_url).rstrip("/")
         self.timeout = timeout
+
+    def _file_url(self, operation, flow_id):
+        from urllib.parse import quote
+
+        if not isinstance(flow_id, str) or not flow_id or flow_id in {".", ".."} or "/" in flow_id or "\\" in flow_id:
+            raise LangflowAPIError("Invalid Langflow ID for file transfer")
+        return f"{self.base_url}/api/v1/files/{operation}/{quote(flow_id, safe='')}"
+
+    @deadline
+    async def upload_input(self, flow_id, item):
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=self.timeout) as client:
+            response = await limited_post(
+                client,
+                self._file_url("upload", flow_id),
+                LangflowAPIError,
+                headers={"x-api-key": self.api_key},
+                files={"file": (item.name, item.content, item.mime_type)},
+            )
+        if not response.is_success:
+            raise LangflowAPIError(f"Langflow file upload failed (HTTP {response.status_code})")
+        data = response.json()
+        path = data.get("file_path")
+        if data.get("flow_id") != flow_id or not _scoped_filename(flow_id, path):
+            raise LangflowAPIError("Langflow did not confirm a file in the configured flow")
+        return path
+
+    async def collect_files(self, outputs, result, flow_id, session_id, input_paths):
+        from urllib.parse import quote
+
+        from langbot_plugin.api.agent_tools.remote_outputs import read_output_bytes
+
+        if result.get("session_id") != session_id:
+            return
+        input_names = {_scoped_filename(flow_id, path) for path in input_paths}
+        records = []
+        for message in current_machine_messages(result, flow_id, session_id):
+            for path in message.get("files") or []:
+                name = _scoped_filename(flow_id, path.get("path") if isinstance(path, dict) else path)
+                if name and name not in input_names and name not in records:
+                    records.append(name)
+        if not records:
+            return
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=self.timeout) as client:
+            for name in records:
+                url = self._file_url("download", flow_id) + "/" + quote(name, safe="")
+                async with (
+                    asyncio.timeout(self.timeout),
+                    client.stream(
+                        "GET", url, headers={"x-api-key": self.api_key, "Accept-Encoding": "identity"}
+                    ) as response,
+                ):
+                    if not response.is_success:
+                        raise LangflowAPIError(f"Langflow file download failed (HTTP {response.status_code})")
+                    content = await read_output_bytes(response)
+                    mime_type = response.headers.get("content-type", "application/octet-stream").split(";", 1)[0]
+                await outputs.add(name, content, mime_type=mime_type, source_id=f"{flow_id}/{session_id}/{name}")
 
     def _get_headers(self) -> dict[str, str]:
         """Get common request headers."""
@@ -186,6 +243,34 @@ class AsyncLangflowClient:
                     f"Langflow HTTP error: {e.response.status_code}",
                     code="langflow.http_error",
                 ) from None
+
+
+def current_machine_messages(result, flow_id, session_id):
+    if result.get("session_id") != session_id:
+        return
+    for group in result.get("outputs") or []:
+        if not isinstance(group, dict):
+            continue
+        for component in group.get("outputs") or []:
+            results = component.get("results") if isinstance(component, dict) else None
+            message = results.get("message") if isinstance(results, dict) else None
+            if (
+                isinstance(message, dict)
+                and not message.get("error")
+                and message.get("sender") == "Machine"
+                and message.get("flow_id") == flow_id
+                and message.get("session_id") == session_id
+            ):
+                yield message
+
+
+def _scoped_filename(flow_id, path):
+    if not isinstance(path, str) or "\\" in path or path.count("/") != 1:
+        return None
+    scope, name = path.split("/")
+    if scope not in {flow_id, "flow-" + flow_id} or not name or name in {".", ".."} or any(c in name for c in "%?#:"):
+        return None
+    return name
 
 
 def extract_message_from_response(response_data: dict[str, typing.Any]) -> str:

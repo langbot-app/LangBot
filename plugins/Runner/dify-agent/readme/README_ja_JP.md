@@ -2,6 +2,10 @@
 
 `remove-think`（真偽値、既定値 `false`）は未完了の内容を含む think タグ内の推論を非表示にします。`app-type` は `chatflow` もサポートします。
 
+## ファイルの送受信
+
+Dify のアシスタントが出力したファイルイベント、または成功したワークフローの出力に含まれる Dify ファイル型を元の会話に返信できます。メッセージ本文のリンクや入力ファイルは自動送信しません。ダウンロードには設定済み Dify API と同一オリジンの署名付き `/files/tools/<id>.<ext>`、`/files/<id>/file-preview` または `image-preview` を使用します。API キーの転送やリダイレクトは行いません。`output-files-enabled=false` で停止できます。`response-mode` の既定値は `streaming` で、最終 JSON を返すアプリには `blocking` を指定できます。最終 JSON にファイル一覧がない場合、同じユーザーと会話の直近 20 件から今回のメッセージ ID に一致するファイル記録を参照します。
+
 ## 概要
 
 Dify アプリを LangBot Runner として実行します。

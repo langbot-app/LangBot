@@ -94,6 +94,7 @@ Config keys in `data/config.yaml` / `src/langbot/templates/config.yaml`: `plugin
 - Conversation payload columns, including new ones, must use `MediaReferenceText` and persist image references only. See the [media persistence contract](ARCHITECTURE.md#persistence-and-configuration).
 - Interactive session lists use `SessionSummaryReader` to read only `monitoring_sessions`; `SessionSummaryWriter` maintains summaries in the source transaction. Historical initialization completes before writers start, never in requests or application background tasks. Follow the [conversation summary contract](ARCHITECTURE.md#conversation-summary-boundary) and keep `uv run pytest --required-suite session_summary` passing.
 - User-facing behavior changes update `docs/` (zh/en/ja) in the same pass; internal contract changes update the matching `dev-docs/` note.
+- Public product copy (README files, the docs home and features pages, `docs.json` description, `context7.json`, MCP `INSTRUCTIONS`) follows the positioning in [`langbot-marketing/skills/langbot-positioning`](https://github.com/langbot-app/langbot-marketing/tree/main/skills/langbot-positioning) (private; Multica workspace skill `langbot-positioning`). `README.md` and `README_CN.md` are the sources; when they change, update the other `README_*.md` translations in the same PR.
 - Code comments and docstrings must be English. Commit message format: `<type>(<scope>): <subject>`.
 - Keep compatibility and security in mind; LangBot serves both self-hosted/community and toB deployments.
 

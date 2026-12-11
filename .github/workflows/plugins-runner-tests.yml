@@ -97,6 +97,13 @@ jobs:
         working-directory: plugins/Runner/LocalAgent
         run: |
           "$LOCALAGENT_TEST_PYTHON" -m ruff format --check .
+      - name: Test local file delivery with the in-tree SDK
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/local-file-sdk
+        run: >-
+          uv run --project ../../sdk --python 3.12 python -m pytest -q
+          tests/test_codex_local_outputs.py tests/test_acp_local_outputs.py tests/test_claude_local_outputs.py
+          --junitxml="${RUNNER_EVIDENCE_DIR}/local-files.xml"
       - name: All Runner tests, including isolated plugin suites (LocalAgent, RunnerDemo, shared agents)
         run: uv run --no-sync python -m pytest --junitxml="${RUNNER_EVIDENCE_DIR}/runner.xml"
       # Generic pkg/test module names require a fresh pytest interpreter.

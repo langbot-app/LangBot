@@ -5,12 +5,13 @@ import json
 import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from weakref import WeakKeyDictionary
 
 import pytest
 import quart
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 
 from langbot.pkg.api.http.controller.groups.knowledge.base import KnowledgeBaseRouterGroup
 from langbot.pkg.api.http.controller.groups.pipelines.pipelines import PipelinesRouterGroup
@@ -29,7 +30,7 @@ WRITES = tuple(('POST', f'/api/v1/{root}') for root in ROOTS[:-1]) + (
     ('POST', '/api/v1/user/auth'),
     ('PUT', '/api/v1/workspaces/current/language'),
 )
-FUZZ = settings(max_examples=20, deadline=None, derandomize=True)
+FUZZ = scaled_settings(max_examples=20, deadline=None, derandomize=True)
 TEXT = st.text(alphabet=st.characters(blacklist_categories=('Cs',)), max_size=96)
 # All generated bodies are invalid JSON or valid JSON with a non-object root.
 BODY = st.one_of(
@@ -149,13 +150,21 @@ async def test_invalid_auth_cannot_reach_protected_services(root, header):
 @given(identifier=st.one_of(TEXT, st.uuids().map(str)))
 @example(identifier='../../etc/passwd')
 @example(identifier='\x00\u202e../')
+@example(identifier='/0')
 async def test_wrong_workspace_and_crafted_paths_are_isolated(root, identifier):
     client, protected = await make_client()
     # A valid token with a different Workspace must be denied before resource lookup.
-    response = await client.get(
-        f'/api/v1/{root}/{quote(identifier, safe="")}',
-        headers={'Authorization': 'Bearer valid-token', 'X-Workspace-Id': '22222222-2222-4222-8222-222222222222'},
-    )
+    headers = {'Authorization': 'Bearer valid-token', 'X-Workspace-Id': '22222222-2222-4222-8222-222222222222'}
+    response = await client.get(f'/api/v1/{root}/{quote(identifier, safe="")}', headers=headers)
+    if response.status_code == 308:
+        # Werkzeug merge_slashes normalizes encoded leading slashes (e.g. '/0') with a 308 before routing.
+        await assert_clean(response, {308})
+        assert not protected.mock_calls
+        location = response.headers.get('Location')
+        assert location
+        parsed = urlsplit(location)
+        target = parsed.path + (f'?{parsed.query}' if parsed.query else '')
+        response = await client.get(target, headers=headers)
     await assert_clean(response, {401, 403, 404})
     assert not protected.mock_calls
 

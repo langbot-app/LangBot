@@ -1,4 +1,5 @@
 {
+  "LangBot push test": "Проверка отправки LangBot",
   "Regenerating reply": "Ответ генерируется заново",
   "Last turn removed": "Последний обмен удалён",
   "Switched to {model} for this session": "Для текущего сеанса выбрана модель {model}",

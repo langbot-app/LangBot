@@ -3,8 +3,8 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = '0068_line_legacy_upgrade'
-down_revision = '0067_remove_think_runner_only'
+revision = '0069_line_legacy_upgrade'
+down_revision = '0068_session_push_webhooks'
 branch_labels = None
 depends_on = None
 

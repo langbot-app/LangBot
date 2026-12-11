@@ -7,22 +7,20 @@
 
 <a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
 
-<h3>Платформа производственного уровня для создания агентных IM-ботов.</h3>
-<h4>Быстро создавайте, отлаживайте и развертывайте ИИ-ботов в Slack, Discord, Telegram, WeChat и других платформах.</h4>
+<h3>ИИ-агенты, которые работают в ваших чатах</h3>
+<h4>Подключите ИИ-ассистентов к Slack, Discord, Telegram, WeChat, QQ, Lark и другим мессенджерам, чтобы они помогали с сообществом, снимали с команды рутину и отвечали на вопросы клиентов. Открытый исходный код: разверните у себя или пользуйтесь онлайн.</h4>
 
 [English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / Русский / [Tiếng Việt](README_VI.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/langbot-app/LangBot)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
-<img src="https://img.shields.io/badge/python-3.11%20~%203.14-blue.svg" alt="python">
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
-<a href="https://langbot.app">Главная</a> ｜
-<a href="https://langbot.app/docs/en/insight/features">Возможности</a> ｜
+<a href="https://langbot.app">Сайт</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">Документация</a> ｜
-<a href="https://langbot.app/docs/en/tags/readme">API</a> ｜
-<a href="https://space.langbot.app">Магазин плагинов</a> ｜
+<a href="https://cloud.langbot.app">Онлайн-версия</a> ｜
+<a href="https://space.langbot.app/market">Маркетплейс расширений</a> ｜
 <a href="https://langbot.featurebase.app/roadmap">Дорожная карта</a>
 
 </div>
@@ -31,47 +29,32 @@
 
 ---
 
-## Что такое LangBot?
-
-LangBot — это **платформа с открытым исходным кодом производственного уровня** для создания ИИ-ботов в мессенджерах. Она связывает большие языковые модели (LLM) с любой чат-платформой, позволяя создавать интеллектуальных агентов, которые могут вести диалоги, выполнять задачи и интегрироваться с вашими существующими рабочими процессами.
-
 <p align="center">
-<img src="res/langbot-overview.png" alt="Веб-панель LangBot с редактором рабочих процессов и живым отладочным чатом — мониторинг, процессы и диалоги в одном месте" width="720"/>
+<img src="res/langbot-overview.png" alt="Веб-панель LangBot: редактор сценариев, отладочный чат, мониторинг и настройки моделей" width="720"/>
 </p>
 
-### Ключевые возможности
+## Что умеет LangBot
 
-- **ИИ-диалоги и агенты** — Многораундовые диалоги, вызов инструментов, мультимодальная поддержка, потоковый вывод. Встроенная реализация RAG (база знаний) с глубокой интеграцией в [Dify](https://dify.ai), [Coze](https://coze.com), [n8n](https://n8n.io), [Langflow](https://langflow.org), [Deerflow](https://deerflow.tech), [Weknora](https://weknora.weixin.qq.com).
-- **Рабочие процессы (Beta)** — Выстраивайте фиксированные шаги на визуальном холсте: начните с сообщения, команды, расписания, события платформы или вебхука, затем классифицируйте, вызывайте модель, агента или API, сохраняйте данные и отвечайте. Опишите задачу одним предложением — помощник Workspace сам соберёт процесс на холсте, проверит и включит его. [Подробнее](https://langbot.app/docs/en/usage/workflows)
-- **Универсальная поддержка IM-платформ** — Единая кодовая база для Discord, Telegram, Slack, LINE, QQ, WeChat, WeCom, Lark, DingTalk, KOOK.
-- **Готовность к продакшену** — Контроль доступа, ограничение скорости, фильтрация чувствительных слов, комплексный мониторинг и обработка исключений. Проверено в корпоративной среде.
-- **Экосистема плагинов** — Сотни плагинов, событийно-ориентированная архитектура, расширения компонентов и поддержка [протокола MCP](https://modelcontextprotocol.io/).
-- **Веб-панель управления** — Настраивайте, управляйте и мониторьте ваших ботов через интуитивный браузерный интерфейс. Ручное редактирование YAML не требуется.
-- **Мультиконвейерная архитектура** — Разные боты для разных сценариев с комплексным мониторингом и обработкой исключений.
-
-[→ Подробнее обо всех возможностях](https://langbot.app/docs/en/insight/features)
-
-📍 Практические руководства: [развернуть мультиплатформенного ИИ-бота за 5 минут](https://langbot.app/en/blog/deploy-ai-bot-in-5-minutes/), [подключить DeepSeek к WeChat, Discord и Telegram](https://langbot.app/en/blog/connect-deepseek-to-wechat/), [запустить Dify Agent в Discord, Telegram и Slack](https://langbot.app/en/blog/dify-agent-discord-telegram-slack/) и [создать чат-бота на n8n](https://langbot.app/en/blog/n8n-multi-platform-ai-chatbot/).
+- **Помогать сообществу**: Отвечает на вопросы, поддерживает разговор и напоминает о правилах в группах Discord, Telegram или QQ. Когда новичок спрашивает, с чего начать, бот отвечает по материалам вашего сообщества. См. [развернуть мультиплатформенного ИИ-бота за 5 минут](https://langbot.app/en/blog/deploy-ai-bot-in-5-minutes/) и [подключить DeepSeek к WeChat, Discord и Telegram](https://langbot.app/en/blog/connect-deepseek-to-wechat/).
+- **Помогать команде**: Подключите его к Slack, Lark, DingTalk или WeCom, и коллеги смогут искать внутренние документы, подводить итоги обсуждений и решать повседневные задачи прямо в чате. Если у вас уже есть агент в Dify, подключите его к своим каналам — см. [запуск агента Dify в Discord, Telegram и Slack](https://langbot.app/en/blog/dify-agent-discord-telegram-slack/).
+- **Автоматизировать рутину**: Превратите напоминания по расписанию, запись участников и пересылку оповещений в сценарии, которые запускаются по времени или по событию. Можно подключить готовые процессы n8n или собрать шаги на визуальном холсте LangBot — см. [чат-бот на n8n](https://langbot.app/en/blog/n8n-multi-platform-ai-chatbot/).
+- **Отвечать на вопросы клиентов**: Загрузите руководства по продукту, частые вопросы и цены в базу знаний, и бот будет отвечать на типовые вопросы в службе поддержки WeCom или в официальном аккаунте WeChat.
 
 ---
 
-## 😎 Оставайтесь в курсе
-
-Нажмите кнопки Star и Watch в правом верхнем углу репозитория, чтобы получать последние обновления.
-
-![star gif](https://langbot.app/star.gif)
-
 ## Быстрый старт
 
-### ☁️ LangBot Cloud (Рекомендуется)
+Начать можно в три шага: выберите мессенджер, выберите ИИ и отправьте тестовое сообщение.
+
+### LangBot Cloud (рекомендуем)
 
 [![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
 
 [cloud.langbot.app](https://cloud.langbot.app)
 
-Без развёртывания, готово к использованию.
+Не нужно писать код и арендовать сервер. В бесплатный тариф входит LangBot Models, поэтому собственный ключ API не нужен, а такие платформы, как QQ, подключаются по QR-коду.
 
-### Установка одной командой (рекомендуется для self-hosting)
+### Установка у себя одной командой
 
 macOS / Linux:
 
@@ -85,7 +68,7 @@ Windows (PowerShell):
 irm https://langbot.app/install.ps1 | iex
 ```
 
-> Устанавливает [lbctl](https://github.com/langbot-app/langbot-cli) (CLI LangBot) и разворачивает LangBot: по умолчанию нативно, с автоматической настройкой Python, или через Docker. Права администратора не нужны. После завершения откройте http://localhost:5300. Обновление — `lbctl upgrade`.
+Команда устанавливает [lbctl](https://github.com/langbot-app/langbot-cli) — CLI для LangBot — и запускает LangBot нативно (Python подготавливается автоматически) или через Docker. Права администратора не нужны. После установки откройте `http://localhost:5300`. Для обновления выполните `lbctl upgrade`.
 
 ### Docker Compose
 
@@ -95,88 +78,94 @@ cd LangBot/docker
 docker compose --profile all up -d
 ```
 
-
-### Облачное развертывание одним кликом
+### Другие способы развертывания
 
 [![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/en-US/templates/ZKTBDH)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-**Другие варианты:** [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Ручная установка](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
+Подробнее в документации: [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Вручную](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
 
 ---
 
-## Поддерживаемые платформы
+## Следите за обновлениями
 
-| Платформа | Статус | Примечания |
-|-----------|--------|------------|
-| Discord | ✅ | Официальный |
-| Telegram | ✅ | Официальный |
-| Slack | ✅ | Официальный |
-| LINE | ✅ | Официальный |
-| QQ | ✅ | Личный и официальный API (Канал, ЛС, Группа) |
-| WeCom | ✅ | Корпоративный WeChat, внешний CS, AI-бот |
-| WeChat | ✅ | Личный и официальный аккаунт |
-| Lark | ✅ | Официальный |
-| DingTalk | ✅ | Официальный |
-| KOOK | ✅ | Официальный |
-| Satori | ✅ |  |
-| Email | ✅ | Matrix, Satori |
-| Matrix | ✅ | Поддерживает несколько платформ через мосты, включая Signal, WhatsApp, Messenger, iMessage, Mattermost, Google Chat, IRC, XMPP, Zulip и другие |
+Нажмите Star и Watch в правом верхнем углу [репозитория](https://github.com/langbot-app/LangBot), чтобы узнавать о новых версиях и обновлениях.
+
+![star gif](https://langbot.app/star.gif)
 
 ---
 
-## Поддерживаемые LLM и интеграции
+## Поддерживаемые мессенджеры
 
-| Провайдер | Тип | Статус |
-|-----------|-----|--------|
-| [OpenAI](https://platform.openai.com/) | LLM | ✅ |
-| [Anthropic](https://www.anthropic.com/) | LLM | ✅ |
-| [DeepSeek](https://www.deepseek.com/) | LLM | ✅ |
-| [Google Gemini](https://aistudio.google.com/prompts/new_chat) | LLM | ✅ |
-| [xAI](https://x.ai/) | LLM | ✅ |
-| [Moonshot](https://www.moonshot.cn/) | LLM | ✅ |
-| [Zhipu AI](https://open.bigmodel.cn/) | LLM | ✅ |
-| [Ollama](https://ollama.com/) | Локальный LLM | ✅ |
-| [LM Studio](https://lmstudio.ai/) | Локальный LLM | ✅ |
-| [Dify](https://dify.ai) | LLMOps | ✅ |
-| [MCP](https://modelcontextprotocol.io/) | Протокол | ✅ |
-| [SiliconFlow](https://siliconflow.cn/) | Шлюз | ✅ |
-| [Aliyun Bailian](https://bailian.console.aliyun.com/) | Шлюз | ✅ |
-| [Volc Engine Ark](https://console.volcengine.com/ark/region:ark+cn-beijing/model?vendor=Bytedance&view=LIST_VIEW) | Шлюз | ✅ |
-| [ModelScope](https://modelscope.cn/docs/model-service/API-Inference/intro) | Шлюз | ✅ |
-| [GiteeAI](https://ai.gitee.com/) | Шлюз | ✅ |
-| [302.AI](https://share.302ai.cn/SuTG99) | Шлюз | ✅ |
-| [接口 AI](https://jiekou.ai/) | Шлюз | ✅ |
-| [CompShare](https://www.compshare.cn/?ytag=GPU_YY-gh_langbot) | Платформа GPU | ✅ |
-| [PPIO](https://ppinfra.com/user/register?invited_by=QJKFYD&utm_source=github_langbot) | Платформа GPU | ✅ |
-| [ShengSuanYun](https://www.shengsuanyun.com/?from=CH_KYIPP758) | Платформа GPU | ✅ |
-| [Qiniu](https://www.qiniu.com/ai/agent) | Шлюз | ✅ |
+### Официальная поддержка
 
-[→ Смотреть все интеграции](https://langbot.app/docs/en/insight/features)
+| Платформа | Примечание |
+|---|---|
+| Discord | Официальная поддержка |
+| Telegram | Официальная поддержка |
+| Slack | Официальная поддержка |
+| LINE | Официальная поддержка |
+| QQ | Личный аккаунт и официальный бот (каналы, личные сообщения, группы) |
+| WeChat | Личный WeChat и официальный аккаунт |
+| WeCom | Сообщения приложений, служба поддержки, ИИ-бот |
+| Lark | Официальная поддержка |
+| DingTalk | Официальная поддержка |
+
+### Поддержка сообщества
+
+Эти адаптеры поддерживает сообщество, официальные тесты их не покрывают:
+
+- **KOOK**
+- **Matrix** (мосты в Signal, WhatsApp и другие)
+- **Mattermost**
+- **Satori**
+
+Подробности по каждой платформе — в разделе [Возможности платформ](https://langbot.app/docs/en/insight/platform-features).
 
 ---
 
-## Почему LangBot?
+## Какие ИИ можно подключить
 
-| Сценарий использования | Как помогает LangBot |
-|------------------------|----------------------|
-| **Поддержка клиентов** | Разверните ИИ-агентов в Slack/Discord/Telegram, которые отвечают на вопросы, используя вашу базу знаний |
-| **Внутренние инструменты** | Подключите рабочие процессы n8n/Dify к WeCom/DingTalk для автоматизации бизнес-процессов |
-| **Управление сообществом** | Модерируйте группы QQ/Discord с помощью ИИ-фильтрации контента и взаимодействия |
-| **Мультиплатформенное присутствие** | Один бот — все платформы. Управляйте из единой панели |
+Подключайте основные облачные модели — OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Qwen / Alibaba Cloud Bailian, Zhipu, Moonshot и xAI — или запускайте локальные модели через Ollama и LM Studio. Готовые приложения из Dify, Coze, n8n и Langflow тоже подключаются, а внешние инструменты — через MCP.
+
+Полный список провайдеров — в [документации](https://langbot.app/docs/en/insight/features).
 
 ---
 
-## Создано для ИИ-агентов 🤖
+## Возможности
 
-LangBot **дружелюбен к агентам по своей архитектуре** —— ваши кодинг-агенты (Claude Code, Codex, Copilot, Cursor и др.) могут управлять, расширять и развёртывать LangBot с первоклассной поддержкой:
+- **В мессенджерах, которыми уже пользуются**: Никому не нужно менять инструменты или ставить новое приложение, а все мессенджеры управляются из одной панели.
+- **С ИИ, который у вас уже есть**: Выберите модель, подключите готовое приложение Dify, Coze или n8n или загрузите свои документы в базу знаний.
+- **Сценарии для повторяющихся задач**: Расскажите ассистенту рабочего пространства, что нужно автоматизировать: он соберет сценарий на холсте, проверит его и включит после вашего подтверждения.
 
-- **MCP-сервер** —— LangBot предоставляет встроенную конечную точку [Model Context Protocol](https://modelcontextprotocol.io/) по адресу `/mcp`, зеркалирующую HTTP API, чтобы агент мог программно управлять ботами, пайплайнами, плагинами и моделями. Аутентификация той же API-ключом (задайте глобальный ключ в `config.yaml` или используйте пользовательский ключ) —— без процедуры входа. Настраивается на вкладке **API & MCP** веб-панели.
-- **Skills в репозитории** —— Каталог [`skills/`](skills/) является **единственным источником истины** для работы с LangBot: разработка плагинов, разработка ядра, сквозное тестирование, развёртывание и работа с MCP-серверами LangBot / LangBot Space. Направьте агента в этот каталог, и он будет знать, как собирать.
-- **AGENTS.md** —— Каждый репозиторий содержит [`AGENTS.md`](AGENTS.md) (символическая ссылка на `CLAUDE.md`), описывающий архитектуру, соглашения и правило: изменения API должны синхронизировать MCP-сервер и skills.
-- **`llms.txt`** —— Машиночитаемый контекст проекта для LLM опубликован на сайте.
+Диалоги поддерживают контекст на несколько ходов, вызов инструментов, изображения и файлы, потоковые ответы и изолированную песочницу для кода. Ботами, обработчиками (чат / агент / сценарий) и базами знаний вы управляете в веб-панели без ручного редактирования конфигов и можете приглашать коллег. Для новых возможностей устанавливайте плагины, MCP-серверы и Skills из [маркетплейса расширений](https://space.langbot.app/market) или пишите свои плагины. Подробнее — в разделе [Возможности](https://langbot.app/docs/en/insight/features).
 
-> **Облако / Маркетплейс:** [LangBot Space](https://space.langbot.app) также предоставляет MCP-сервер, чтобы агенты могли искать и просматривать маркетплейс плагинов / MCP / skills, аутентифицируясь с помощью Personal Access Token.
+### Для рабочих задач бизнеса и команд
+
+- **Стабильная работа**: Обработка исключений, ограничение частоты запросов, контроль доступа и фильтрация запрещенных слов.
+- **Наблюдаемость**: История сообщений, журналы вызовов моделей, мониторинг использования и доли успешных ответов, оповещения.
+- **Работа по ролям**: Многопользовательские рабочие пространства с фиксированными ролями (настройка, ежедневная работа, только чтение) и приглашениями — без общего пароля администратора.
+- **Экспорт данных**: Участники с нужными правами могут выгрузить в CSV историю сообщений, журналы вызовов моделей и отзывы пользователей.
+- **Открытый код и поддержка**: Лицензия Apache 2.0, коммерческое использование разрешено; при необходимости доступна корпоративная поддержка.
+
+---
+
+## Доверьте развертывание и управление ИИ-агенту
+
+Если вы пользуетесь агентами для программирования, например Claude Code, Codex или Cursor, скопируйте этот запрос — агент сам установит, настроит и проверит LangBot:
+
+```text
+Сначала прочитай https://langbot.app/llms.txt и по официальной инструкции оттуда помоги мне развернуть и использовать LangBot: установи LangBot CLI, настрой экземпляр и управляй им через CLI. Учитывай мои цели и окружение, используй уже существующий экземпляр, если он есть, и в конце проверь настоящее сообщение и ответ в нужном мессенджере. Отвечай мне на русском.
+```
+
+Репозиторий и инструменты тоже готовы к работе с агентами:
+
+- **Встроенный MCP-сервер**: Эндпоинт `/mcp` с аутентификацией по ключу API (настраивается в разделе **API & MCP** веб-панели) для управления ботами, обработчиками, плагинами и моделями.
+- **CLI (`lbctl`)**: Отдельный [LangBot CLI](https://github.com/langbot-app/langbot-cli) позволяет агентам управлять работающим экземпляром из терминала через Service API.
+- **`skills/` в репозитории**: Каталог [`skills/`](skills/) описывает разработку плагинов и ядра, сквозное тестирование, развертывание и работу с MCP.
+- **`AGENTS.md`**: В репозитории есть [`AGENTS.md`](AGENTS.md) с описанием архитектуры и правил разработки.
+- **`llms.txt`**: Инструкции для ИИ-агентов опубликованы по адресу `https://langbot.app/llms.txt`.
+- **MCP-сервер LangBot Space**: [LangBot Space](https://space.langbot.app) предоставляет MCP-сервер (аутентификация по Personal Access Token) для поиска и просмотра плагинов, MCP-серверов и Skills в маркетплейсе.
 
 ---
 
@@ -184,13 +173,13 @@ LangBot **дружелюбен к агентам по своей архитек�
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&label=Discord)](https://discord.gg/wdNEHETs87)
 
-- [Сообщество Discord](https://discord.gg/wdNEHETs87)
+- [Сообщество в Discord](https://discord.gg/wdNEHETs87)
 
 ---
 
 ## Участники
 
-Спасибо всем [участникам](https://github.com/langbot-app/LangBot/graphs/contributors), которые помогли сделать LangBot лучше:
+Спасибо всем [участникам](https://github.com/langbot-app/LangBot/graphs/contributors), которые помогают делать LangBot лучше:
 
 <a href="https://github.com/langbot-app/LangBot/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=langbot-app/LangBot" />

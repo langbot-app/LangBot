@@ -72,6 +72,14 @@ spec:
         field: advanced-settings
         operator: eq
         value: true
+    - name: output-files-enabled
+      label: {en_US: Allow run-scoped file returns, zh_Hans: 允许本轮回传文件}
+      description:
+        en_US: An authorized upstream workflow can return selected bytes through its enabled LangBot MCP gateway.
+        zh_Hans: 上游工作流可以通过已启用的 LangBot MCP 网关回传本轮选定文件。
+      type: boolean
+      default: true
+      required: false
     - name: timeout
       label:
         en_US: Timeout
@@ -149,7 +157,7 @@ spec:
     streaming: true
     tool_calling: true
     knowledge_retrieval: true
-    multimodal_input: false
+    multimodal_input: true
     interrupt: false
   permissions:
     tools:

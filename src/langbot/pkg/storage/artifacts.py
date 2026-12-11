@@ -700,11 +700,20 @@ class ArtifactService:
                 )
 
     async def create_run_output(self, context, filename, content, mime_type):
-        owner = 'run_output', await self._authorize_run(context)
+        owner = 'run_output', await self._authorize_run(context, output=True)
         return await self._create_owned(context, owner, filename, content, mime_type, DEFAULT_TTL_SECONDS)
 
+    async def authorize_output_delivery(self, context):
+        await self._authorize_run(context, output=True)
+
+    async def get_run_output_metadata(self, context, artifact_id):
+        """Revalidate the original output on an upload retry without loading its bytes."""
+        owner = 'run_output', await self._authorize_run(context, output=True)
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+            return self._public(await self._row(uow, context, artifact_id, owner, run_read=True))
+
     async def read_run_output(self, context, artifact_id, *, max_bytes=MAX_ARTIFACT_BYTES):
-        owner = 'run_output', await self._authorize_run(context)
+        owner = 'run_output', await self._authorize_run(context, output=True)
         return await self._read_owned(context, owner, artifact_id, max_bytes, run_read=True)
 
     async def commit_run_outputs(
@@ -724,10 +733,10 @@ class ArtifactService:
             else:
                 manager_context = await self.resolve_manager_context(context, manager_context)
             manager = await self._authorize(manager_context, write=True)
-            owner = 'run_output', await self._authorize_run(context)
+            owner = 'run_output', await self._authorize_run(context, output=True)
             # Authorize the whole batch before pinning; lock order prevents reversed-batch deadlocks.
             rows = await self._rows(uow, context, sorted(artifact_ids), owner, lock=True, run_read=True)
-            await self._require_run_lease(uow, context, owner[1])
+            await self._require_run_lease(uow, context, owner[1], output=True)
             for artifact_id, row in rows.items():
                 if row['manager_type'] is not None and (row['manager_type'], row['manager_id']) != manager:
                     raise ArtifactError('artifact_manager_conflict', 'Artifact has a different manager', 409)
@@ -770,21 +779,24 @@ class ArtifactService:
                     .values(manager_type=manager[0], manager_id=manager[1], expires_at=None)
                 )
             # The locked rows supply the response; a released publication must not be pinned again.
-            await self._require_run_lease(uow, context, owner[1])
+            await self._require_run_lease(uow, context, owner[1], output=True)
             return [
                 self._public(dict(rows[key], expires_at=None) if rows[key]['manager_type'] is None else rows[key])
                 for key in artifact_ids
             ]
 
-    async def _authorize_run(self, context):
+    async def _authorize_run(self, context, *, output=False):
         run_id = self._run_owner(context)[1]
         await self.content._validate(context)
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
-            await self._require_run_lease(uow, context, run_id)
+            await self._require_run_lease(uow, context, run_id, output=output)
         return run_id
 
-    async def _require_run_lease(self, uow, context, run_id):
-        if not (await uow.execute(sa.select(self._live_run(context.workspace_uuid, run_id)))).scalar_one():
+    async def _require_run_lease(self, uow, context, run_id, *, output=False):
+        lease = self._live_run(context.workspace_uuid, run_id)
+        if output:
+            lease = lease.where(AgentRun.cancel_requested_at.is_(None))
+        if not (await uow.execute(sa.select(lease))).scalar_one():
             raise ArtifactError('artifact_run_not_active', 'Artifact access requires an active run lease', 403)
 
     async def expire_run_outputs(self, context):
@@ -866,7 +878,7 @@ class ArtifactService:
                 context, owner_type='artifact', owner=artifact_id, key=artifact_id, value=content
             )
             if owner[0] == 'run_output':
-                await self._require_run_lease(uow, context, owner[1])
+                await self._require_run_lease(uow, context, owner[1], output=True)
             await uow.execute(
                 sa.insert(Artifact).values(
                     id=artifact_id,

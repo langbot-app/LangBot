@@ -210,6 +210,16 @@ async def test_input_content_forwarding_uses_trusted_identity_scope_and_cancella
             {"items": []},
         ),
         (
+            PluginToRuntimeAction.REGISTER_RUN_OUTPUT,
+            {
+                "filename": "report.txt",
+                "upload_id": "report",
+                "content_base64": "b2s=",
+                "mime_type": "text/plain",
+            },
+            {"file": {"id": "file-1"}},
+        ),
+        (
             PluginToRuntimeAction.READ_RUN_FILE,
             {"file_id": "file-1", "mode": "text"},
             {"contents": []},

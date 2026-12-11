@@ -222,6 +222,7 @@ with `enable_all_plugins=false` denies its AI-callable tools, while allowing its
 | `get_pipeline_extensions` / `update_pipeline_extensions` | Read or completely replace extension bindings; all lists and switches required |
 | `run_pipeline` | One fresh-session turn; requires `runtime.operate`, executes configured models/tools, never auto-retry an unknown outcome |
 | `get_monitoring_*` tools | Bounded Workspace records and existing message/session details, each following its ApplicationAPI operation schema |
+| `get_monitoring_session_candidates` | Find configuration targets by `q` (launcher ID, user ID or sender name), `bot_ids` or `types`. Results group member/topic sessions by bot and launcher; `total` counts matches before pagination. |
 | `get_sandbox_status` / `list_sandbox_sessions` / `list_sandbox_errors` | Read status (`resource.view`), sessions/errors (`audit.view`); managed sandbox admission still applies |
 
 Mutating tools (`create_*`, `update_*`) take a JSON object matching the same

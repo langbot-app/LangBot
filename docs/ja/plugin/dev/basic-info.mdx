@@ -120,7 +120,7 @@ metadata:
 spec:
   config:
     - name: github_token  # 必須; 設定項目名、プラグイン内での取得に使用
-      type: string  # 必須; 設定項目タイプ、string、integer、float、boolean、select、prompt-editor、llm-model-selector、bot-selector、tools-selectorなどをサポート
+      type: string  # 必須; 設定項目タイプ、string、integer、float、boolean、select、prompt-editor、llm-model-selector、bot-selector、session-selector、tools-selectorなどをサポート
       label:  # 必須; 設定項目表示名、多言語サポート。言語コードはRFC 4646標準に従います。
         en_US: Github Token
         zh_Hans: Github Token
@@ -346,6 +346,55 @@ Botセレクター。設定されたBotを選択できるBotセレクターを�
 bot_uuid = self.get_config()['bot']
 print(bot_uuid)  # 出力: '550e8400-e29b-41d4-a716-446655440000'
 ```
+
+### type: session-selector / session-multi-selector
+
+チャット選択。ボットの最近のチャット（ボットごとにグループ化、ID やユーザー名で検索可能）から選ぶか、手動で入力します。`session-selector` は 1 つのチャットを文字列で、`session-multi-selector` は複数のチャットを文字列の配列で保存します。値は個人チャットが `person_<ユーザー ID>`、グループが `group_<グループ ID>` で、メッセージポリシーのアクセスリストやモニタリングと同じ形式です。
+
+```yaml
+- name: bot
+  type: bot-selector
+  ...
+- name: notify_chat
+  type: session-selector
+  bot_field: bot             # 任意。bot フィールドで選んだボットのチャットだけを表示
+  session_types: [group]     # 任意。person、group、または両方（既定は両方）
+  ...
+- name: watched_chats
+  type: session-multi-selector
+  allow_wildcard: true       # 任意。group_*、person_*、*_<ユーザー ID> も受け付ける（既定 false）
+  default: []
+  ...
+```
+
+| 属性 | 意味 |
+| --- | --- |
+| `bot_field` | 同じフォーム内の `bot-selector` フィールドの name。そこでボットを選ぶまでは、すべてのボットのチャットが表示されます。 |
+| `session_types` | 選べるチャットの種類：`person`、`group`、または両方（既定）。 |
+| `allow_wildcard` | ワイルドカードを受け付けるか：`group_*`（すべてのグループ）、`person_*`（すべての個人チャット）、`*_<ユーザー ID>`（そのユーザーのすべてのチャット）。既定は `false`。 |
+
+グループ名はまだ保存されていないため、グループは ID と最後に発言した人で表示されます。
+
+プラグインでは SDK のヘルパーで値を解析します。
+
+```python
+from langbot_plugin.utils.session import parse_session
+
+kind, target_id = parse_session(self.get_config()['notify_chat'])
+# ('group', '123456')。それ以外の形式は ValueError
+await self.plugin.send_message(
+    bot_uuid=self.get_config()['bot'],
+    target_type=kind,
+    target_id=target_id,
+    message_chain=chain,
+)
+```
+
+`parse_session(value, allow_wildcard=True)` はワイルドカードも受け付けます。`format_session(kind, id)` で値を組み立てられます。
+
+<Warning>
+これらの型に対応していない LangBot では、普通のテキストボックスとして表示されます。`session-selector` はそれでも使えます（ユーザーが `group_123456` と入力）が、`session-multi-selector` はリストを保存できません。`session-multi-selector` を使う場合は、`metadata.compatibility.langbot.min` に対応した最初の LangBot バージョン（4.12.1 より後のリリース）を宣言してください。
+</Warning>
 
 ### type: tools-selector
 

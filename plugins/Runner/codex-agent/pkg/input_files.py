@@ -95,8 +95,10 @@ async def _write(ctx: RunnerContext, api: typing.Any, attachment: typing.Any, di
     path = directory / _safe_name(attachment.name, attachment.ref)
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     size = 0
+    # Cleanup belongs to the invocation that won exclusive creation.
+    fd = os.open(path, flags, 0o600)
     try:
-        with os.fdopen(os.open(path, flags, 0o600), "wb") as handle:
+        with os.fdopen(fd, "wb") as handle:
             async with contextlib.aclosing(_chunks(ctx, api, attachment)) as chunks:
                 async for data in chunks:
                     await asyncio.to_thread(handle.write, data)

@@ -192,7 +192,7 @@ export default function StepPanel({ id }: { id: string }) {
           </>
         ) : Form ? (
           <>
-            <Form step={step} config={step.config} set={set} />
+            <Form key={step.id} step={step} config={step.config} set={set} />
             {(step.type === 'reply' || step.type === 'send') && (
               <Attachments step={step} config={step.config} set={set} />
             )}

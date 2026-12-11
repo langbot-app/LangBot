@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from langbot_plugin.box.errors import BoxValidationError
 
 from langbot.pkg.agent.runner import orchestrator as orchestrator_module
+from langbot.pkg.agent.runner.output_files import register_run_output
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
 from langbot.pkg.box.runner import RunBoxBinding, RunnerBoxService
@@ -34,11 +35,13 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
 @pytest.mark.parametrize('cleanup_times_out', [False, True])
+@pytest.mark.parametrize('source', ['box', 'runner'])
 async def test_finalization_drains_export_and_rejects_queued_file_actions(
     artifact_replicas,
     clean_agent_state,
     monkeypatch,
     cleanup_times_out,
+    source,
 ):
     if cleanup_times_out:
         await_cleanup = orchestrator_module._await_run_cleanup
@@ -87,10 +90,17 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
             self.contexts.append(kwargs['context'])
             run_id = kwargs['context']['run_id']
             await seed_run(case.a.app, context, run_id)
-            object.__setattr__(query, '_box_binding', RunBoxBinding(run_id, 'finalizing-box', {}, run_id))
-            jobs.append(asyncio.create_task(api.export_files(query, ['/workspace/inflight.txt'])))
+            if source == 'box':
+                object.__setattr__(query, '_box_binding', RunBoxBinding(run_id, 'finalizing-box', {}, run_id))
+
+            async def submit(name):
+                if source == 'box':
+                    return await api.export_files(query, [f'/workspace/{name}'])
+                return await register_run_output(case.a.app, query, run_id, name, 'YQ==', 'text/plain', name)
+
+            jobs.append(asyncio.create_task(submit('inflight.txt')))
             await staged.wait()
-            jobs.append(asyncio.create_task(api.export_files(query, ['/workspace/queued.txt'])))
+            jobs.append(asyncio.create_task(submit('queued.txt')))
             await asyncio.sleep(0)
             yield {'type': 'run.completed', 'data': {'finish_reason': 'stop'}}
 
@@ -135,9 +145,12 @@ async def test_finalization_drains_export_and_rejects_queued_file_actions(
                 )
             ).scalar_one()
         assert count == 0
-        box.collect_selected_files.assert_awaited_once()
+        if source == 'box':
+            box.collect_selected_files.assert_awaited_once()
+        else:
+            box.collect_selected_files.assert_not_awaited()
         box.clear_selected_files.assert_not_awaited()
-        if cleanup_times_out:
+        if cleanup_times_out or source == 'runner':
             application.box_service.cleanup_run_files.assert_not_awaited()
         else:
             application.box_service.cleanup_run_files.assert_awaited_once_with(query)

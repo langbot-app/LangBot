@@ -155,6 +155,53 @@ class PreProcessor(stage.PipelineStage):
             return True
         return hasattr(type(persistence_mgr), 'get_db_engine')
 
+    async def _reset_expired_runner_context(self, query: pipeline_query.Query, session: typing.Any) -> None:
+        """Drop conversation-scoped Runner state after idle expiry.
+
+        Matches plugin ``CREATE_NEW_CONVERSATION``: reset inside the caller's
+        tenant unit of work, using the conversation id the Runner will read.
+        ``reset_conversation`` also clears the session command-model override.
+        """
+        from ...agent.runner.context_reset import get_reset_generation, reset_conversation
+        from ...agent.runner.query_entry_adapter import QueryEntryAdapter
+        from ...persistence.session_summary_contract import conversation_scope
+
+        if not self._has_declared_db_engine():
+            return
+
+        # Expiry runs before process() assigns query.session. reset_conversation
+        # writes using_conversation and _command_model_uuid there, so attach the
+        # cached session that already holds the pipeline lock. conversation.uuid
+        # was cleared first, so the adapter uses the stable scope id.
+        if getattr(query, 'session', None) is None:
+            query.session = session
+
+        conversation_id = QueryEntryAdapter._build_conversation_context(query).conversation_id
+        if not conversation_id:
+            return
+
+        execution_context = get_query_execution_context(query)
+        await reset_conversation(self.ap, query, conversation_id)
+        # Keep the locked cache session aligned when query.session is a copy.
+        session.using_conversation = None
+        session._command_model_uuid = None
+
+        # get_session drops a cached session when this marker no longer matches
+        # the generation stored for session key[-1] (conversation_scope). That
+        # would replace the session that already holds the pipeline lock.
+        # Sync only when the id we just reset is that key.
+        session_key = getattr(session, '_langbot_session_key', None)
+        cached_conversation_id = session_key[-1] if session_key else conversation_scope(query)
+        if conversation_id != cached_conversation_id:
+            return
+        generation = await get_reset_generation(
+            self.ap.persistence_mgr.get_db_engine(),
+            execution_context.workspace_uuid,
+            query.bot_uuid,
+            conversation_id,
+        )
+        object.__setattr__(session, '_context_generation', generation)
+
     async def _load_runner_history_messages(
         self,
         runner_id: str | None,
@@ -265,7 +312,12 @@ class PreProcessor(stage.PipelineStage):
                     self.ap.logger.info(
                         f'Conversation({query.query_id}) is expired (idle: {conversation_idle_time}s), create new conversation'
                     )
+                    # Conversation.uuid is not the Runner state key. Clear it for
+                    # legacy readers, then reset the id QueryEntryAdapter actually
+                    # uses (the stable session id when uuid is empty).
                     conversation.uuid = None
+                    await self._reset_expired_runner_context(query, session)
+                    session.using_conversation = None
 
         # Treat every preprocess pass as a conversation activity update. This
         # makes future expiry checks use the latest incoming message/preprocess

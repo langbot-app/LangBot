@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/th-TH';
 import pluginPermissions from './plugin-permissions/th-TH';
 import pluginCompat from './plugin-compat/th-TH';
 import pluginWebhooks from './plugin-webhooks/th-TH';
+import sessionPush from './session-push/th-TH';
 const thTH = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: 'วันที่สมัคร: {{date}}',
     latestQuota: 'โควตาล่าสุดของแผนนี้',
@@ -285,6 +287,39 @@ const thTH = {
     assistant: {
       title: 'ผู้ช่วย',
       description: 'สิ่งที่ผู้ช่วยของพื้นที่ทำงานเก็บจากบทสนทนา',
+    },
+  },
+  sessionSelector: {
+    placeholder: 'เลือกแชท',
+    search: 'ค้นหาด้วย ID หรือชื่อ…',
+    searchPerson: 'ค้นหาผู้ใช้ด้วย ID หรือชื่อ…',
+    add: 'เพิ่มแชท',
+    clear: 'ล้าง',
+    remove: 'ลบ {{value}}',
+    groupTitle: 'กลุ่ม {{id}}',
+    personTitle: 'ผู้ใช้ {{id}}',
+    lastSender: 'ล่าสุด: {{name}}',
+    wildcards: 'ไวลด์การ์ด',
+    allPersons: 'แชทส่วนตัวทั้งหมด',
+    allGroups: 'กลุ่มทั้งหมด',
+    userEverywhere: 'ผู้ใช้ {{id}} ในทุกแชท',
+    manual: 'ป้อนเอง',
+    useManual: 'ใช้ “{{value}}”',
+    manualHint: 'พิมพ์ person_<ID ผู้ใช้> หรือ group_<ID กลุ่ม> แล้วกด Enter',
+    manualHintBare: 'พิมพ์ ID แล้วกด Enter',
+    manualHintWildcard:
+      'พิมพ์ person_<ID>, group_<ID>, group_*, person_* หรือ *_<ID ผู้ใช้> แล้วกด Enter',
+    noMatches: 'ไม่พบแชทที่ตรงกัน',
+    noSessions: 'ยังไม่มีแชท จะแสดงที่นี่เมื่อมีคนส่งข้อความถึงบอท',
+    loadError: 'โหลดแชทล่าสุดไม่สำเร็จ',
+    useVariable: 'ใช้ตัวแปร',
+    pickChat: 'เลือกแชท',
+    errors: {
+      format: 'ใช้รูปแบบ person_<ID> หรือ group_<ID>',
+      bareId: 'ป้อน ID ที่ไม่มีช่องว่าง',
+      wildcard: 'ที่นี่ไม่รองรับไวลด์การ์ด',
+      personOnly: 'ที่นี่เลือกได้เฉพาะแชทส่วนตัว',
+      groupOnly: 'ที่นี่เลือกได้เฉพาะกลุ่ม',
     },
   },
   proactive: {
@@ -933,16 +968,12 @@ const thTH = {
     noBots: 'สร้างบอทก่อนเพื่อส่งข้อความ',
     sendTo: 'ส่งถึง',
     targetHint:
-      'ID กลุ่มหรือ ID ผู้ใช้บนแพลตฟอร์มของบอท ตามที่แสดงในการตรวจสอบ',
-    targetType: 'ประเภทเป้าหมาย',
+      'เลือกแชทที่บอทนี้เคยคุย หรือพิมพ์ person_<ID ผู้ใช้> / group_<ID กลุ่ม>',
     targetGroup: 'กลุ่ม',
     targetPerson: 'บุคคล',
     targetId: 'ID เป้าหมาย',
-    targetIdPlaceholder: 'ID กลุ่มหรือผู้ใช้',
     message: 'ข้อความ',
     messagePlaceholder: 'เช่น ประชุมประจำสัปดาห์จะเริ่มในอีก 10 นาที',
-    recentChats: 'แชตล่าสุด',
-    noRecentChats: 'ไม่มีแชตล่าสุดสำหรับบอทนี้',
     inChat: 'ในแชต',
     handledBy: 'จัดการโดย',
     handledByRoute: 'สิ่งที่ตอบแชตนี้ตามปกติ',
@@ -1750,6 +1781,7 @@ const thTH = {
           blacklistSummary: 'บล็อก {{count}} แชท',
           whitelistSummary: 'เฉพาะ {{count}} แชท',
           whitelistEmpty: 'รายการว่าง จะไม่ตอบแชทใดเลย',
+          note: 'หมายเหตุ (ไม่บังคับ)',
           format:
             'รูปแบบ: แชทส่วนตัว person_<id ผู้ใช้> กลุ่ม group_<id กลุ่ม>; person_* / group_* = แชทส่วนตัวทั้งหมด / กลุ่มทั้งหมด',
         },
@@ -4378,6 +4410,7 @@ const thTH = {
     invitationRevoked: 'เพิกถอนคำเชิญแล้ว',
     invitationRevokeFailed: 'เพิกถอนคำเชิญไม่สำเร็จ',
     acceptInvitation: 'ยอมรับคำเชิญ',
+    invitationSentTo: 'คำเชิญนี้ส่งถึง {{email}} โปรดกรอกอีเมลนั้น',
     invitedToWorkspace: 'คุณได้รับเชิญเข้าร่วม {{workspace}}',
     checkingInvitation: 'กำลังตรวจสอบคำเชิญนี้...',
     invitationMissing: 'ลิงก์คำเชิญนี้ขาดข้อมูลที่จำเป็น',

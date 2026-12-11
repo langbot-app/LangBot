@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/zh-Hant';
 import pluginPermissions from './plugin-permissions/zh-Hant';
 import pluginCompat from './plugin-compat/zh-Hant';
 import pluginWebhooks from './plugin-webhooks/zh-Hant';
+import sessionPush from './session-push/zh-Hant';
 const zhHant = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: '訂閱日期：{{date}}',
     latestQuota: '該方案最新配額',
@@ -272,6 +274,39 @@ const zhHant = {
     assistant: {
       title: '助手',
       description: '工作區助手的會話記錄如何保存',
+    },
+  },
+  sessionSelector: {
+    placeholder: '選擇會話',
+    search: '依 ID 或名稱搜尋…',
+    searchPerson: '依 ID 或名稱搜尋使用者…',
+    add: '新增會話',
+    clear: '清除',
+    remove: '移除 {{value}}',
+    groupTitle: '群組 {{id}}',
+    personTitle: '使用者 {{id}}',
+    lastSender: '最近：{{name}}',
+    wildcards: '萬用字元',
+    allPersons: '所有私聊',
+    allGroups: '所有群組',
+    userEverywhere: '使用者 {{id}}（任意會話）',
+    manual: '手動輸入',
+    useManual: '使用「{{value}}」',
+    manualHint: '輸入 person_<使用者 ID> 或 group_<群組 ID> 後按 Enter。',
+    manualHintBare: '輸入 ID 後按 Enter。',
+    manualHintWildcard:
+      '輸入 person_<ID>、group_<ID>、group_*、person_* 或 *_<使用者 ID> 後按 Enter。',
+    noMatches: '沒有符合的會話。',
+    noSessions: '還沒有會話。有人傳訊息給機器人後會出現在這裡。',
+    loadError: '無法載入最近會話。',
+    useVariable: '使用變數',
+    pickChat: '選擇會話',
+    errors: {
+      format: '格式應為 person_<ID> 或 group_<ID>。',
+      bareId: '請輸入不含空格的 ID。',
+      wildcard: '這裡不支援萬用字元。',
+      personOnly: '這裡只能選擇私聊。',
+      groupOnly: '這裡只能選擇群組。',
     },
   },
   proactive: {
@@ -892,16 +927,13 @@ const zhHant = {
     selectBot: '選擇機器人',
     noBots: '請先創建一個機器人才能發送消息。',
     sendTo: '發送到',
-    targetHint: '機器人所在平台的群號或用戶 ID，可在監控頁面中查看。',
-    targetType: '對象類型',
+    targetHint:
+      '選擇該機器人聊過的會話，或手動輸入 person_<使用者 ID> / group_<群組 ID>。',
     targetGroup: '群',
     targetPerson: '個人',
     targetId: '對象 ID',
-    targetIdPlaceholder: '群號或用戶 ID',
     message: '消息內容',
     messagePlaceholder: '例如：週會 10 分鐘後開始。',
-    recentChats: '最近的會話',
-    noRecentChats: '這個機器人最近沒有會話。',
     inChat: '在哪個聊天',
     handledBy: '由谁處理',
     handledByRoute: '按機器人平時的處理方式',
@@ -1688,6 +1720,7 @@ const zhHant = {
           blacklistSummary: '封鎖 {{count}} 個會話',
           whitelistSummary: '只允許 {{count}} 個會話',
           whitelistEmpty: '名單為空，不會回覆任何會話',
+          note: '備註（可選）',
           format:
             '會話格式：私聊 person_帳號，群聊 group_群號；person_* / group_* 表示所有私聊 / 所有群聊。',
         },
@@ -4204,6 +4237,7 @@ const zhHant = {
     invitationRevoked: '邀請已撤銷',
     invitationRevokeFailed: '撤銷邀請失敗',
     acceptInvitation: '接受邀請',
+    invitationSentTo: '此邀請寄送至 {{email}}，請填寫該電子郵件地址。',
     invitedToWorkspace: '你已受邀加入 {{workspace}}',
     checkingInvitation: '正在驗證邀請…',
     invitationMissing: '此邀請連結缺少必要資訊。',

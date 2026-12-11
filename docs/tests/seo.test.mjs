@@ -188,34 +188,35 @@ test("localized config examples use locale-appropriate YAML comments", async () 
 });
 
 
-test("guide preserves the introduction and adds ordered navigation plus a copyable AI prompt", async () => {
+test("guide leads with entry points, goal-based navigation and a copyable AI prompt", async () => {
   const sections = {
-    zh: ["能用它做什么", "从这里开始", "让 AI Agent 帮你部署和使用"],
-    en: ["What You Can Build", "Start Here", "Let an AI agent help you deploy and use LangBot"],
-    ja: ["何ができるか", "はじめに", "AI エージェントに導入・利用を手伝ってもらう"],
+    zh: ["从这里开始", "按目标找文档", "让 AI Agent 帮你部署和使用"],
+    en: ["Start Here", "Find Docs by Goal", "Let an AI agent help you deploy and use LangBot"],
+    ja: ["はじめに", "目的別にドキュメントを探す", "AI エージェントに導入・利用を手伝ってもらう"],
   };
-  for (const [locale, [useCases, start, title]] of Object.entries(sections)) {
+  for (const [locale, [start, goals, title]] of Object.entries(sections)) {
     const guide = await readFile(new URL(`${locale}/insight/guide.mdx`, repoRoot), "utf8");
-    const overview = guide.indexOf(`## ${useCases}`);
-    const navigation = guide.indexOf(`## ${start}`);
+    const entry = guide.indexOf(`## ${start}`);
+    const navigation = guide.indexOf(`## ${goals}`);
     const assistant = guide.indexOf(`<Tip title="${title}">`);
-    assert.ok(overview > 0 && navigation > overview && assistant > navigation);
+    assert.ok(entry > 0 && navigation > entry && assistant > navigation);
     assert.ok(guide.includes(`/images/${locale === "zh" ? "zh" : "en"}/insight/dashboard-overview.png`));
-    assert.match(guide.slice(navigation, assistant), /^1\. /m);
-    assert.match(guide.slice(navigation, assistant), /^5\. /m);
-    assert.doesNotMatch(guide, /^### \d+\.|127\.0\.0\.1:5300|<Steps>/m);
+    assert.ok(guide.slice(entry, navigation).includes("https://cloud.langbot.app"));
+    assert.ok(guide.includes(`/${locale}/usage/workspace-assistant`));
+    assert.doesNotMatch(guide, /^### \d+\.|127\.0\.0\.1:5300|<Steps>|生产级|production-grade/m);
     const prompt = guide.slice(assistant).match(/```text\n([\s\S]*?)\n```/);
     assert.ok(prompt, `${locale}: missing copyable prompt`);
     assert.ok(prompt[1].includes("https://langbot.app/llms.txt"));
     assert.ok(prompt[1].includes("CLI"));
     assert.doesNotMatch(prompt[1], /https:\/\/langbot.app\/docs\//);
-    for (const page of ["insight/features", "insight/platform-features", "usage/platforms/readme", "usage/models/readme", "usage/pipelines/readme"]) {
+    for (const page of ["insight/features", "insight/platform-features", "usage/platforms/readme", "usage/models/readme", "usage/workflows"]) {
       await readFile(new URL(`${locale}/${page}.mdx`, repoRoot), "utf8");
     }
-    for (const [, href] of guide.matchAll(/(?<!!)\]\((\/[^)]+)\)/g)) {
+    for (const [, raw] of guide.matchAll(/(?<!!)\]\((\/[^)]+)\)/g)) {
+      const href = raw.split("#")[0];
       if (href.startsWith("/images/")) continue;
       assert.ok(href.startsWith(`/${locale}/`), `cross-locale guide link: ${href}`);
-      await readFile(new URL(`${href.slice(1)}.mdx`, repoRoot), "utf8");
+      await readFile(new URL(`${href.slice(1)}.mdx`, repoRoot), "utf8").catch(() => readFile(new URL(`${href.slice(1)}/index.mdx`, repoRoot), "utf8"));
     }
   }
 });

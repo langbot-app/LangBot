@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/ru-RU';
 import pluginPermissions from './plugin-permissions/ru-RU';
 import pluginCompat from './plugin-compat/ru-RU';
 import pluginWebhooks from './plugin-webhooks/ru-RU';
+import sessionPush from './session-push/ru-RU';
 const ruRU = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: 'Дата подписки: {{date}}',
     latestQuota: 'Актуальные квоты этого плана',
@@ -294,6 +296,40 @@ const ruRU = {
     assistant: {
       title: 'Ассистент',
       description: 'Что рабочий ассистент сохраняет из своих диалогов',
+    },
+  },
+  sessionSelector: {
+    placeholder: 'Выберите чат',
+    search: 'Поиск по ID или имени…',
+    searchPerson: 'Поиск пользователей по ID или имени…',
+    add: 'Добавить чат',
+    clear: 'Очистить',
+    remove: 'Удалить {{value}}',
+    groupTitle: 'Группа {{id}}',
+    personTitle: 'Пользователь {{id}}',
+    lastSender: 'последний: {{name}}',
+    wildcards: 'Шаблоны',
+    allPersons: 'Все личные чаты',
+    allGroups: 'Все группы',
+    userEverywhere: 'Пользователь {{id}} в любом чате',
+    manual: 'Ввести вручную',
+    useManual: 'Использовать «{{value}}»',
+    manualHint:
+      'Введите person_<ID пользователя> или group_<ID группы> и нажмите Enter.',
+    manualHintBare: 'Введите ID и нажмите Enter.',
+    manualHintWildcard:
+      'Введите person_<ID>, group_<ID>, group_*, person_* или *_<ID пользователя> и нажмите Enter.',
+    noMatches: 'Нет подходящих чатов.',
+    noSessions: 'Чатов пока нет. Они появятся, когда кто-нибудь напишет боту.',
+    loadError: 'Не удалось загрузить недавние чаты.',
+    useVariable: 'Использовать переменную',
+    pickChat: 'Выбрать чат',
+    errors: {
+      format: 'Используйте person_<ID> или group_<ID>.',
+      bareId: 'Введите ID без пробелов.',
+      wildcard: 'Шаблоны здесь не поддерживаются.',
+      personOnly: 'Здесь можно выбрать только личные чаты.',
+      groupOnly: 'Здесь можно выбрать только группы.',
     },
   },
   proactive: {
@@ -957,16 +993,12 @@ const ruRU = {
     noBots: 'Сначала создайте бота, чтобы отправлять сообщения.',
     sendTo: 'Кому отправить',
     targetHint:
-      'ID группы или пользователя на платформе бота, как показано в разделе «Мониторинг».',
-    targetType: 'Тип получателя',
+      'Выберите чат, в котором общался этот бот, или введите person_<ID пользователя> / group_<ID группы>.',
     targetGroup: 'Группа',
     targetPerson: 'Человек',
     targetId: 'ID получателя',
-    targetIdPlaceholder: 'ID группы или пользователя',
     message: 'Сообщение',
     messagePlaceholder: 'напр. Еженедельная встреча начнётся через 10 минут.',
-    recentChats: 'Недавние чаты',
-    noRecentChats: 'Нет недавних чатов у этого бота.',
     inChat: 'В чате',
     handledBy: 'Обрабатывает',
     handledByRoute: 'Тот, кто обычно отвечает в этом чате',
@@ -1800,6 +1832,7 @@ const ruRU = {
           blacklistSummary: 'Заблокировано чатов: {{count}}',
           whitelistSummary: 'Только чатов: {{count}}',
           whitelistEmpty: 'Список пуст: бот никому не отвечает',
+          note: 'Примечание (необязательно)',
           format:
             'Формат: person_<id пользователя> для личных чатов, group_<id группы> для групп; person_* / group_* — все личные чаты / все группы.',
         },
@@ -4508,6 +4541,8 @@ const ruRU = {
     invitationRevoked: 'Приглашение отозвано',
     invitationRevokeFailed: 'Не удалось отозвать приглашение',
     acceptInvitation: 'Принять приглашение',
+    invitationSentTo:
+      'Приглашение отправлено на {{email}}. Введите этот адрес.',
     invitedToWorkspace: 'Вас пригласили в {{workspace}}',
     checkingInvitation: 'Проверка приглашения...',
     invitationMissing:

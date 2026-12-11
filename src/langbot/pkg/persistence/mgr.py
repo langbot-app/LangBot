@@ -34,6 +34,7 @@ from .tenant_uow import (
     TENANT_SETTING,
     TENANT_TABLE_COLUMNS,
     PUBLIC_MEDIA_KEY_SETTING,
+    PUSH_TOKEN_SETTING,
     PUBLIC_MEDIA_POLICY_NAME,
     CrossScopeTransactionError,
     DIRECTORY_INSTANCE_SETTING,
@@ -65,6 +66,7 @@ _ALEMBIC_TENANT_TABLES = {
     'agents',
     'bots',
     'bot_admins',
+    'session_push_webhooks',
     'binary_storages',
     'content_objects',
     'content_aliases',
@@ -1554,6 +1556,11 @@ class PersistenceManager:
             ),
             'check_expression': None,
         }
+        policies['session_push_webhooks']['langbot_push_token_read'] = {
+            'command': 'r',
+            'using_expression': f'((token)::text = {setting(PUSH_TOKEN_SETTING)})',
+            'check_expression': None,
+        }
 
         directory_setting = setting(DIRECTORY_INSTANCE_SETTING)
         workspace_expression = (
@@ -1787,6 +1794,9 @@ class PersistenceManager:
     def public_media_uow(self, key: str) -> TenantUnitOfWork:
         """Read only the exact, explicitly published media object requested by its URL."""
         return self._scoped_uow(PersistenceScope.public_media(key))
+
+    def push_token_uow(self, token: str) -> TenantUnitOfWork:
+        return self._scoped_uow(PersistenceScope.push_token(token))
 
     def current_session(self) -> sqlalchemy_asyncio.AsyncSession | None:
         """Return the transaction-bound session for the current task, if any."""

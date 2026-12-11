@@ -64,3 +64,7 @@ Provider conversation/session persistence remains Runner-owned. Configuration mi
 ## Dedicated runtime placement
 
 This release is unsigned and dedicated. Historical shared-runtime notes in [SHARED_RUNTIME.md](SHARED_RUNTIME.md) do not grant shared-worker eligibility.
+
+The Runner uploads input bytes to Tbox and passes the resulting file IDs to chat as IMAGE, AUDIO, VIDEO or FILE according to the MIME type. Each upload is limited to 10 MiB. Format support depends on the published Tbox application.
+
+In streaming mode an image header selects the current successful Tbox answer by application, conversation, message and lane. When the Host authorizes delivery, the Runner returns PNG, JPEG, GIF or WebP bytes (10 MiB per image). Downloads use api.tbox.cn by default. For an application using a provider CDN, set output-image-hosts to its exact HTTPS hostname. Set output-files-enabled: false to disable delivery. Text links, non-streaming results and generated documents have no image delivery contract.

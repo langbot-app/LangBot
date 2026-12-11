@@ -728,3 +728,25 @@ async def test_call_tool_serializes_mcp_content_elements(host, monkeypatch, run_
     assert value[0]['text'] == 'hello'
     assert value[1]['type'] == 'image_base64'
     host.ap.tool_mgr.execute_func_call.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_register_run_output_execution_requires_frozen_capability(host, monkeypatch):
+    from langbot.pkg.plugin import box_actions
+
+    query = SimpleNamespace()
+    authorization = {'workspace_id': host.binding.workspace_uuid, 'available_apis': {'run_outputs': False}}
+    session = {'authorization': authorization, 'execution_query': query, 'plugin_identity': 'author-a/plugin-a'}
+    stub_run(monkeypatch, session)
+    payload = {'filename': 'result.txt', 'mime_type': 'text/plain', 'content_base64': 'YWJj', 'upload_id': 'report'}
+    write = AsyncMock(return_value={'file': {'id': 'local-handle'}})
+    monkeypatch.setattr(box_actions, 'register_run_output', write)
+    run = ExecutionAPIContext(host.binding, run_id='owned-run')
+    for context in (ExecutionAPIContext(host.binding), run):
+        with pytest.raises(ApplicationAPIException):
+            await host.api.invoke('execution.register_run_output', context, payload)
+    write.assert_not_awaited()
+    authorization['available_apis']['run_outputs'] = True
+    result = await host.api.invoke('execution.register_run_output', run, payload)
+    assert result['file']['id'] == 'local-handle'
+    write.assert_awaited_once_with(host.ap, query, 'owned-run', 'result.txt', 'YWJj', 'text/plain', 'report')

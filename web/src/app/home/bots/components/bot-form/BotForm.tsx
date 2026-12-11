@@ -1700,6 +1700,7 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
                       scope={policyScope}
                       onScopeChange={setPolicyScope}
                       adapter={currentAdapter}
+                      botUuid={initBotId}
                     />
                   </TabsContent>
                 </Tabs>

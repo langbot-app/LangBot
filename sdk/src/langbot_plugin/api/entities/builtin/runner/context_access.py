@@ -37,6 +37,9 @@ class ContextAPICapabilities(pydantic.BaseModel):
     box: bool = False
     """Whether invocation Box binding and file APIs are available."""
 
+    run_outputs: bool = False
+    """Whether the live run can register selected output bytes without a Box."""
+
     input_attachments: bool = False
     """Whether input attachment bytes can be read by ref with read_input_attachment."""
 

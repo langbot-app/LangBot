@@ -130,7 +130,10 @@ function getValueSchema(spec: DynamicFormValueSpec) {
     case DynamicFormItemType.TOOLS_SELECTOR:
       return z.array(z.string());
     case DynamicFormItemType.BOT_SELECTOR:
+    case DynamicFormItemType.SESSION_SELECTOR:
       return z.string();
+    case DynamicFormItemType.SESSION_MULTI_SELECTOR:
+      return z.array(z.string());
     case DynamicFormItemType.MODEL_FALLBACK_SELECTOR:
       return z.object({
         primary: z.string(),
@@ -722,6 +725,8 @@ function DynamicFormFieldList({
           .flatMap((item) => [
             item.show_if?.field,
             item.disable_if?.field,
+            // Session selectors list the chats of the bot chosen there.
+            item.bot_field,
             ...(item.disabled_tooltip_overrides ?? []).map(
               (rule) => rule.when.field,
             ),

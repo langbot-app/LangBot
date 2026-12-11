@@ -169,3 +169,5 @@ WebUI は次のエンドポイントを使っており、メンバーのトー�
 - プラグインの一覧・詳細のレスポンスには、`compatibility_mode` と `pending_confirmation` を含む `permission_status` があります。
 
 対応する Application API の操作は `plugin.permissions.get` と `plugin.permissions.update` です。LangBot の MCP サーバーは `get_plugin_permissions` と `revoke_plugin_permissions` を提供しています。API キーで認証された MCP クライアントは新しい許可を確認できません。
+
+会話のプッシュリンク：`bot.push_webhook.list` はワークスペースアシスタント専用で、認証情報を含まないメタデータのみを返します。作成・更新・ローテーション・テスト・削除は管理操作であり、プラグインには許可されません。

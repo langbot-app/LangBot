@@ -397,3 +397,5 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | 工作区时区 | `workspace.timezone.get`<br/>`workspace.workspace.timezone.get()` | 读 | `workspace.view` |
 
 `workspace.language.get` 返回 `{"language": "zh_Hans", "supported_languages": [...]}`。`language` 是工作区设置中的消息语言（默认 `en_US`），与成员个人的 WebUI 语言无关。插件和 Agent 可据此本地化回复与生成内容；修改语言仍只能由成员操作。
+
+会话推送链接：`bot.push_webhook.list` 仅向工作区助手提供不含凭据的元数据。创建、修改、轮换、测试和删除属于管理操作，不是可授予插件的权限。

@@ -6,10 +6,12 @@ runner can be distributed without importing LangBot core modules.
 
 from __future__ import annotations
 
+import asyncio
 import codecs
 import json
 import typing
 from collections.abc import AsyncGenerator
+from urllib.parse import quote
 
 import httpx
 
@@ -78,6 +80,83 @@ class AsyncDeerFlowClient:
             self.headers["Authorization"] = auth_header
         elif api_key:
             self.headers["Authorization"] = f"Bearer {api_key}"
+
+    def _thread_url(self, thread_id):
+        if (
+            not isinstance(thread_id, str)
+            or not thread_id
+            or thread_id in {".", ".."}
+            or "/" in thread_id
+            or "\\" in thread_id
+        ):
+            raise DeerFlowAPIError("Invalid DeerFlow file thread ID")
+        return f"{self.api_base}/api/threads/{quote(thread_id, safe='')}"
+
+    @deadline
+    async def upload_input(self, thread_id, item, timeout):
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=timeout) as client:
+            response = await limited_post(
+                client,
+                self._thread_url(thread_id) + "/uploads",
+                DeerFlowAPIError,
+                headers=self.headers,
+                files={"files": (item.name, item.content, item.mime_type)},
+            )
+        if not response.is_success:
+            raise DeerFlowAPIError(f"DeerFlow file upload failed (HTTP {response.status_code})")
+        result = response.json()
+        files = result.get("files", [])
+        if not result.get("success") or len(files) != 1:
+            raise DeerFlowAPIError("DeerFlow did not confirm the input file")
+        path = files[0].get("virtual_path")
+        if (
+            not isinstance(path, str)
+            or not path.startswith("/mnt/user-data/uploads/")
+            or any(part in {"", ".", ".."} for part in path.split("/")[1:])
+        ):
+            raise DeerFlowAPIError("DeerFlow returned an invalid upload path")
+        return path
+
+    async def collect_presented(self, outputs, thread_id, update, timeout):
+        from langbot_plugin.api.agent_tools.remote_outputs import read_output_bytes
+
+        # Values are cumulative and include prior runs. Only the tools node's
+        # current update from a successful present_files call selects a path.
+        delta = update.get("tools") if isinstance(update, dict) else None
+        if not isinstance(delta, dict) or not isinstance(delta.get("artifacts"), list):
+            return
+        if not any(
+            isinstance(m, dict)
+            and m.get("type") == "tool"
+            and m.get("tool_call_id")
+            and m.get("name") in (None, "present_files")
+            and m.get("content") == "Successfully presented files"
+            for m in delta.get("messages", [])
+        ):
+            return
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=timeout) as client:
+            for path in delta["artifacts"]:
+                if (
+                    not isinstance(path, str)
+                    or not path.startswith("/mnt/user-data/outputs/")
+                    or "\\" in path
+                    or any(part in {"", ".", ".."} for part in path.split("/")[1:])
+                ):
+                    raise DeerFlowAPIError("DeerFlow presented an invalid output path")
+                url = self._thread_url(thread_id) + "/artifacts/" + quote(path.lstrip("/"), safe="/")
+                async with (
+                    asyncio.timeout(timeout),
+                    client.stream(
+                        "GET", url, headers={**self.headers, "Accept-Encoding": "identity"}, params={"download": "true"}
+                    ) as response,
+                ):
+                    if not response.is_success:
+                        raise DeerFlowAPIError(f"DeerFlow artifact download failed (HTTP {response.status_code})")
+                    content = await read_output_bytes(response)
+                    mime_type = response.headers.get("content-type", "application/octet-stream").split(";", 1)[0]
+                await outputs.add(
+                    path.rsplit("/", 1)[-1], content, mime_type=mime_type, source_id=f"{thread_id}/{path}"
+                )
 
     @deadline
     async def create_thread(self, timeout: float = 20) -> dict[str, typing.Any]:

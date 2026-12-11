@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/ja-JP';
 import pluginPermissions from './plugin-permissions/ja-JP';
 import pluginCompat from './plugin-compat/ja-JP';
 import pluginWebhooks from './plugin-webhooks/ja-JP';
+import sessionPush from './session-push/ja-JP';
 const jaJP = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: '契約日：{{date}}',
     latestQuota: 'このプランの最新の利用枠',
@@ -299,6 +301,41 @@ const jaJP = {
     assistant: {
       title: 'アシスタント',
       description: 'ワークスペースアシスタントの会話記録の保存方法',
+    },
+  },
+  sessionSelector: {
+    placeholder: 'チャットを選択',
+    search: 'ID または名前で検索…',
+    searchPerson: 'ID または名前でユーザーを検索…',
+    add: 'チャットを追加',
+    clear: 'クリア',
+    remove: '{{value}} を削除',
+    groupTitle: 'グループ {{id}}',
+    personTitle: 'ユーザー {{id}}',
+    lastSender: '最新: {{name}}',
+    wildcards: 'ワイルドカード',
+    allPersons: 'すべての個人チャット',
+    allGroups: 'すべてのグループ',
+    userEverywhere: 'ユーザー {{id}}（すべてのチャット）',
+    manual: '手動入力',
+    useManual: '「{{value}}」を使用',
+    manualHint:
+      'person_<ユーザー ID> または group_<グループ ID> を入力して Enter。',
+    manualHintBare: 'ID を入力して Enter。',
+    manualHintWildcard:
+      'person_<ID>、group_<ID>、group_*、person_*、*_<ユーザー ID> を入力して Enter。',
+    noMatches: '一致するチャットがありません。',
+    noSessions:
+      'まだチャットがありません。ボットにメッセージが届くとここに表示されます。',
+    loadError: '最近のチャットを読み込めませんでした。',
+    useVariable: '変数を使う',
+    pickChat: 'チャットを選ぶ',
+    errors: {
+      format: 'person_<ID> または group_<ID> の形式で入力してください。',
+      bareId: '空白を含まない ID を入力してください。',
+      wildcard: 'ここではワイルドカードは使えません。',
+      personOnly: 'ここでは個人チャットのみ選択できます。',
+      groupOnly: 'ここではグループのみ選択できます。',
     },
   },
   proactive: {
@@ -957,16 +994,12 @@ const jaJP = {
     noBots: 'メッセージを送るには先にボットを作成してください。',
     sendTo: '送信先',
     targetHint:
-      'ボットのプラットフォーム上のグループ ID またはユーザー ID（モニタリングで確認できます）。',
-    targetType: '送信先の種類',
+      'このボットが会話したチャットを選ぶか、person_<ユーザー ID> / group_<グループ ID> を入力します。',
     targetGroup: 'グループ',
     targetPerson: '個人',
     targetId: '送信先 ID',
-    targetIdPlaceholder: 'グループ ID またはユーザー ID',
     message: 'メッセージ',
     messagePlaceholder: '例：10 分後に定例会議が始まります。',
-    recentChats: '最近の会話',
-    noRecentChats: 'このボットの最近の会話はありません。',
     inChat: 'どのチャットで',
     handledBy: '処理するもの',
     handledByRoute: 'このチャットにいつも返信している処理',
@@ -1790,6 +1823,7 @@ const jaJP = {
           blacklistSummary: '{{count}} 件の会話をブロック',
           whitelistSummary: '{{count}} 件の会話のみ',
           whitelistEmpty: 'リストが空のため、どの会話にも返信しません',
+          note: 'メモ（任意）',
           format:
             '会話の形式：個別チャットは person_ユーザーID、グループは group_グループID。person_* / group_* はすべての個別チャット / グループ。',
         },
@@ -4495,6 +4529,8 @@ const jaJP = {
     invitationRevoked: '招待を取り消しました',
     invitationRevokeFailed: '招待の取り消しに失敗しました',
     acceptInvitation: '招待を承認',
+    invitationSentTo:
+      'この招待は {{email}} 宛てに送信されました。そのメールアドレスを入力してください。',
     invitedToWorkspace: '{{workspace}} に招待されました',
     checkingInvitation: '招待を確認しています...',
     invitationMissing: 'この招待リンクには必要な情報がありません。',

@@ -66,6 +66,7 @@ async def test_mcp_server_exposes_bot_event_route_tools():
     assert 'list_bot_event_route_statuses' in tool_names
     assert 'test_bot_event_route' not in tool_names
     assert 'list_processors' in tool_names
+    assert 'get_monitoring_session_candidates' in tool_names
     assert 'list_agents' not in tool_names
     assert 'get_workspace_message_language' in tool_names
     language_tool = next(tool for tool in tools if tool.name == 'set_workspace_message_language')

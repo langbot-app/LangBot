@@ -1,4 +1,5 @@
 {
+  "LangBot push test": "ทดสอบการส่งข้อความ LangBot",
   "Regenerating reply": "กำลังสร้างคำตอบใหม่",
   "Last turn removed": "ลบการโต้ตอบครั้งล่าสุดแล้ว",
   "Switched to {model} for this session": "เปลี่ยนเป็น {model} สำหรับเซสชันนี้แล้ว",

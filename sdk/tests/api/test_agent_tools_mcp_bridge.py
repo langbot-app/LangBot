@@ -719,6 +719,44 @@ def test_agent_run_mcp_access_uses_custom_external_tools() -> None:
     asyncio.run(run_probe())
 
 
+def test_gateway_lists_custom_tools_only_for_the_registered_run() -> None:
+    async def check() -> None:
+        api, ctx = FakeRunAPI(), _ctx()
+        with_custom = AgentRunMCPAccess(
+            api, ctx, mode="gateway", tools=CustomExternalTools(api, ctx)
+        )
+        ordinary = AgentRunMCPAccess(api, ctx, mode="gateway")
+        with_custom.start()
+        ordinary.start()
+        try:
+            custom, plain = with_custom.handle, ordinary.handle
+            gateway = custom.gateway
+            listing = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+            for token, expected in (
+                (custom.token, True),
+                (plain.token, False),
+                ("", False),
+            ):
+                response = gateway.handle_http_mcp_request(listing, header_token=token)
+                assert (
+                    "ask_user_question"
+                    in {tool["name"] for tool in response["result"]["tools"]}
+                ) == expected
+            with_custom.stop()
+            assert (
+                gateway.handle_http_mcp_request(listing, header_token=custom.token)[
+                    "error"
+                ]["code"]
+                == -32000
+            )
+        finally:
+            with_custom.stop()
+            ordinary.stop()
+            gateway.stop()
+
+    asyncio.run(check())
+
+
 def test_agent_run_mcp_access_disabled_and_gateway_mode() -> None:
     async def run_probe() -> None:
         disabled = AgentRunMCPAccess(FakeRunAPI(), _authorized_ctx(), enabled=False)

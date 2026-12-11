@@ -6,6 +6,10 @@ on:
   pull_request:
     paths:
       - 'sdk/**'
+      - 'plugins/Runner/codex-agent/**'
+      - 'plugins/Runner/acp-agent-runner/**'
+      - 'plugins/Runner/claude-code-agent/**'
+      - 'plugins/Runner/tests/test_*_local_outputs.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - 'scripts/build/generate_plugin_workspace_api.py'
@@ -28,6 +32,7 @@ concurrency:
 jobs:
   windows-host:
     name: Windows host Box
+    needs: scope
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
@@ -35,14 +40,23 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --python 3.12 pytest -qs tests/box/test_windows_host_backend.py
+      - if: needs.scope.outputs.sdk_suite == 'true'
+        run: uv run --python 3.12 pytest -qs tests/box/test_windows_host_backend.py
         working-directory: sdk
-      - run: uv run --python 3.12 pytest -q tests/unit_tests/provider/test_tool_manager_native.py -k host_executes
+      - name: Test local coding Runner file delivery on Windows
+        # Use the in-tree SDK environment and resolve the Runner suite's own tests package.
+        working-directory: plugins/Runner
+        run: >-
+          uv run --project ../../sdk --python 3.12 python -m pytest -q
+          tests/test_codex_local_outputs.py tests/test_acp_local_outputs.py tests/test_claude_local_outputs.py
+      - if: needs.scope.outputs.sdk_suite == 'true'
+        run: uv run --python 3.12 pytest -q tests/unit_tests/provider/test_tool_manager_native.py -k host_executes
 
   scope:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.matrix.outputs.versions }}
+      sdk_suite: ${{ steps.matrix.outputs.sdk_suite }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
@@ -55,8 +69,14 @@ jobs:
       - id: matrix
         shell: bash
         env:
+          CHANGED_PATHS: ${{ steps.changes.outputs.changed_paths || '[]' }}
           FULL: ${{ github.event_name != 'pull_request' || steps.changes.outputs.compatibility == 'true' || steps.changes.outputs.packaging == 'true' }}
         run: |
+          if jq -e 'length > 0 and all(.[]; startswith("plugins/Runner/"))' <<< "$CHANGED_PATHS" >/dev/null; then
+            echo 'sdk_suite=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'sdk_suite=true' >> "$GITHUB_OUTPUT"
+          fi
           versions='["3.12"]'
           if [[ "$FULL" == true ]]; then
             versions='["3.10","3.11","3.12","3.13","3.14"]'
@@ -66,6 +86,7 @@ jobs:
   unit-tests:
     name: Unit Tests
     needs: scope
+    if: needs.scope.outputs.sdk_suite == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -85,21 +106,38 @@ jobs:
       - name: Run tests with coverage
         env:
           PYTHON_VERSION: ${{ matrix.python-version }}
+          MIN_COVERAGE: '84'
         run: |
           uv run --python "$PYTHON_VERSION" pytest \
             --ignore=tests/packaging \
             --cov=langbot_plugin \
             --cov-report=term-missing \
-            --cov-fail-under=84 \
+            --cov-precision=2 \
+            --cov-report=json:"$RUNNER_TEMP/sdk-coverage.json" \
+            --cov-fail-under="$MIN_COVERAGE" \
             --junitxml="$RUNNER_TEMP/sdk-unit.xml"
+          # Coverage rounding affects --fail-under. Compare the actual covered and total counts.
+          python - "$RUNNER_TEMP/sdk-coverage.json" "$MIN_COVERAGE" <<'PY'
+          import json, sys
+          from pathlib import Path
+          totals = json.loads(Path(sys.argv[1]).read_text())["totals"]
+          covered = totals["covered_lines"] + totals["covered_branches"]
+          total = totals["num_statements"] + totals["num_branches"]
+          if not total or 100 * covered < int(sys.argv[2]) * total:
+              sys.exit(f"SDK coverage {covered}/{total} is below {sys.argv[2]}%")
+          PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: sdk-unit-${{ matrix.python-version }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/sdk-unit.xml
+          path: |
+            ${{ runner.temp }}/sdk-unit.xml
+            ${{ runner.temp }}/sdk-coverage.json
 
   sdk-checks:
     name: SDK lint, type, protocol and package
+    needs: scope
+    if: needs.scope.outputs.sdk_suite == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:

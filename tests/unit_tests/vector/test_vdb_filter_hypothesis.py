@@ -19,7 +19,8 @@ from uuid import UUID
 import chromadb
 import pytest
 from chromadb.config import Settings
-from hypothesis import example, given, settings, strategies as st
+from hypothesis import example, given, strategies as st
+from tests.utils.hypothesis_profiles import scaled_settings
 from qdrant_client import AsyncQdrantClient
 from sqlalchemy import create_engine, delete, select, text
 
@@ -35,8 +36,8 @@ from langbot.pkg.vector.vdbs.pgvector_db import (
 from langbot.pkg.vector.vdbs.qdrant import QdrantVectorDatabase, _build_qdrant_filter
 from langbot.pkg.vector.vdbs.valkey_search import ValkeySearchVectorDatabase
 
-FAST = settings(max_examples=20, deadline=None, derandomize=True)
-BUILDERS = settings(max_examples=40, deadline=None, derandomize=True)
+FAST = scaled_settings(max_examples=20, deadline=None, derandomize=True)
+BUILDERS = scaled_settings(max_examples=40, deadline=None, derandomize=True)
 # Include punctuation deliberately, as unrestricted text rarely hits every delimiter.
 STRINGS = st.text(
     alphabet=st.one_of(st.characters(categories=('L', 'N', 'So')), st.sampled_from(list(' "\'\\[]{}*%|@:;(),.-_!'))),

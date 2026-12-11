@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import sys
+import tomllib
 import types
 from pathlib import Path
 
@@ -1406,6 +1407,7 @@ def test_codex_file_change_approval_uses_cached_item_details() -> None:
     assert request.kind == "confirmation"
     assert "config.yaml" in str(request.description)
     assert "README.md" in str(request.description)
+    assert "Reply 1 to approve once or 2 to reject." in str(request.fallback_text)
     assert continuation["approval_category"] == "file_change"
     assert len(continuation["approval_fingerprint"]) == 64
 
@@ -1636,17 +1638,26 @@ def test_codex_app_server_accepts_json_lines_larger_than_asyncio_default(tmp_pat
     assert events[-1]["type"] == "run.completed"
 
 
+def test_codex_http_mcp_config() -> None:
+    module = _load_plugin_module("codex-agent", "pkg/native_cli.py", "native_cli_http")
+    url = "http://127.0.0.1:1234/mcp"
+    headers = {"Authorization": "Bearer fixture-token", "X-LangBot-Agent-MCP-Token": "fixture-token"}
+    for supplied, expected in [
+        (headers, {"url": url, "http_headers": headers}),
+        ({}, {"url": url}),
+    ]:
+        server = module.AgentMCPServerConfig.http(name="langbot_agent", url=url, headers=supplied)
+        assert module._mcp_server_to_config(server) == expected
+        config = tomllib.loads(module._mcp_config_toml(module._mcp_servers_config([server], [])))
+        assert config["mcp_servers"]["langbot_agent"] == expected
+
+
 def test_codex_remote_mcp_config_is_not_embedded_in_ssh_command() -> None:
     module = _load_plugin_module("codex-agent", "pkg/native_cli.py", "native_cli_remote")
-    mcp_toml = module._mcp_config_toml(
-        {
-            "langbot": {
-                "type": "http",
-                "url": "http://127.0.0.1:1234/mcp",
-                "headers": {"Authorization": "Bearer remote-secret-token"},
-            }
-        }
+    server = module.AgentMCPServerConfig.http(
+        name="langbot", url="http://127.0.0.1:1234/mcp", headers={"Authorization": "Bearer remote-secret-token"}
     )
+    mcp_toml = module._mcp_config_toml(module._mcp_servers_config([server], []))
 
     command = module._remote_shell_command(
         "/workspace",
@@ -1829,6 +1840,33 @@ def test_dify_runner_only_reuses_dify_uuid_conversation_id() -> None:
 
     ctx.state.conversation = {"external.conversation_id": "person_websocket_local_session"}
     assert runner._get_external_conversation_id(ctx) == ""
+
+
+def test_coze_runner_ignores_host_seeded_local_conversation_id() -> None:
+    module = _load_runner_module("coze-agent")
+    runner = object.__new__(module.DefaultRunner)
+
+    ctx = types.SimpleNamespace(
+        state=types.SimpleNamespace(
+            conversation={"external.conversation_id": "person_session-230e2c91"},
+        ),
+        conversation=types.SimpleNamespace(
+            conversation_id="person_session-230e2c91",
+            session_id="person_session-230e2c91",
+        ),
+    )
+    assert runner._get_external_conversation_id(ctx) is None
+
+    # Pre-reset conversation_id may differ from reset-stable session_id; both are local.
+    ctx.state.conversation = {"external.conversation_id": "person_session-stable"}
+    ctx.conversation = types.SimpleNamespace(
+        conversation_id="person_session-ephemeral",
+        session_id="person_session-stable",
+    )
+    assert runner._get_external_conversation_id(ctx) is None
+
+    ctx.state.conversation = {"external.conversation_id": "coze-conv-123"}
+    assert runner._get_external_conversation_id(ctx) == "coze-conv-123"
 
 
 def test_acp_runner_only_prepends_foreground_guidance_for_claude_code() -> None:

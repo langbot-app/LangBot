@@ -155,7 +155,7 @@ class AgentLoop:
 
     async def _execute_tool_batch(
         self,
-        pending_tool_calls: typing.Iterable[typing.Any],
+        pending_tool_calls: typing.Iterable[ToolCallRequest],
         last_model_turn: ModelTurnResult | None,
     ) -> typing.AsyncGenerator[AgentLoopEvent, None]:
         self._last_tool_batch_terminates = False
@@ -200,14 +200,13 @@ class AgentLoop:
 
     async def _complete_tool_loop_limit(
         self,
-        pending_tool_calls: typing.Iterable[typing.Any],
+        pending_tool_calls: typing.Iterable[ToolCallRequest],
         last_model_turn: ModelTurnResult | None,
         *,
         streaming: bool,
     ) -> typing.AsyncGenerator[AgentLoopEvent, None]:
         tool_results: list[Message] = []
-        for raw_call in pending_tool_calls:
-            request = ToolCallRequest.from_raw(raw_call)
+        for request in pending_tool_calls:
             tool_result = Message(
                 role="tool",
                 tool_call_id=request.id,
