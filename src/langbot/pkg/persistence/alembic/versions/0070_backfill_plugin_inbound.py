@@ -14,6 +14,13 @@ def backfill(connection):
     inspector = sa.inspect(connection)
     if not all(inspector.has_table(table) for table in ('workspace_metadata', 'workspace_message_usage_daily')):
         return
+    if (
+        connection.execute(
+            sa.text('SELECT 1 FROM workspace_message_usage_daily WHERE message_count > 0 LIMIT 1')
+        ).first()
+        is None
+    ):
+        return
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     connection.execute(
         sa.text("""
