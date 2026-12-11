@@ -21,6 +21,7 @@ description: "各消息平台是否允许机器人主动发消息（定时任务
 | Discord | 可以 | 发到机器人有权限的频道；用户不接受私信时私信会失败；每个机器人每秒 50 次请求。 | [Rate limits](https://docs.discord.com/developers/topics/rate-limits) |
 | Slack | 可以 | 机器人需在频道中；每个频道约每秒 1 条。 | [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage) |
 | LINE | 受限 | 只能发给加了好友且没有屏蔽账号的用户；主动推送占用 LINE 套餐的每月额度（日本免费方案每月 200 条），回复不计数。 | [Pricing](https://developers.line.biz/en/docs/messaging-api/pricing/) |
+| WhatsApp | 受限 | 只能在 24 小时客服窗口内发送自由格式消息，窗口由用户的每条消息开启；窗口之外只能发送已审核通过的模板消息，适配器可以发送已配置的回退模板。 | [非模板消息定价](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages.md) |
 | KOOK | 可以 | 每个开发者账号每天最多 10000 条，所有机器人共用。 | [速率限制](https://developer.kookapp.cn/doc/rate-limit) |
 | OneBot（NapCat 等） | 可以 | 非官方客户端，没有公开限额，但频繁主动发消息可能导致 QQ 账号被风控。 | — |
 | 个人微信（非官方协议） | 可以 | 非官方协议，主动发消息可能导致微信账号受限。 | — |
