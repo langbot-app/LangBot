@@ -104,7 +104,7 @@ def object_store(image, credentials):
 
 
 @contextlib.contextmanager
-def mounted(binary, meta, parent, name):
+def mounted(binary, meta, parent, name, *, mount_options=()):
     target = parent / name
     target.mkdir()
     started = time.monotonic()
@@ -116,6 +116,7 @@ def mounted(binary, meta, parent, name):
                 '--no-usage-report',
                 '--cache-dir',
                 str(parent / (name + '-cache')),
+                *mount_options,
                 meta.url,
                 str(target),
             ],

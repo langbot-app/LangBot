@@ -4,6 +4,16 @@ on:
   pull_request:
     paths:
       - '.github/workflows/box-cold-recovery.yml'
+      - 'sdk/src/langbot_plugin/box/**'
+      - 'src/langbot/pkg/box/assistant.py'
+      - 'src/langbot/pkg/box/connector.py'
+      - 'src/langbot/pkg/box/checkpoints.py'
+      - 'sdk/tests/box/test_juicefs_workspace.py'
+      - 'tests/unit_tests/box/test_juicefs_workspace.py'
+      - 'sdk/tests/e2e/test_juicefs_workspace_live.py'
+      - 'sdk/tests/box/test_runtime.py'
+      - 'sdk/tests/box/test_durable_workspace.py'
+      - 'tools/verify_junit.py'
       - 'scripts/probes/box_lazy_workspace.py'
       - 'scripts/probes/box_workspace_fixture.py'
       - 'dev-docs/review/box-lazy-workspace-probe.md'
@@ -24,6 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
+      SPACE__DISABLE_TELEMETRY: 'true'
       MINIO_IMAGE: langbot/cold-recovery-minio:ci
       POSTGRES_IMAGE: postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
     steps:
@@ -53,6 +64,15 @@ jobs:
           echo "79648a0a67145bf42ca4e8336578c13a5bbc9a0bd34df340b3b93dac1e975247  $RUNNER_TEMP/$archive" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" juicefs
           uv sync --dev --frozen --python 3.12
+      - name: Verify Box Runtime on isolated JuiceFS mounts
+        working-directory: sdk
+        env:
+          LANGBOT_TEST_JUICEFS: ${{ runner.temp }}/juicefs
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          ../.venv/bin/python -m pytest -q tests/e2e/test_juicefs_workspace_live.py \
+            --junitxml="$RUNNER_TEMP/juicefs-runtime.xml"
+          ../.venv/bin/python ../tools/verify_junit.py "$RUNNER_TEMP/juicefs-runtime.xml"
       - name: Recover a populated workspace on a fresh client
         run: |
           mkdir -p "$RUNNER_TEMP/workspaces"
@@ -73,6 +93,7 @@ jobs:
         with:
           name: box-cold-workspace-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/juicefs-runtime.xml
             ${{ runner.temp }}/cold-recovery.json
             ${{ runner.temp }}/packages.txt
           if-no-files-found: warn
