@@ -1,0 +1,111 @@
+"""Cooperative ownership of a managed E2B session by an active Runner invocation."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import uuid
+
+from langbot_plugin.box.errors import BoxValidationError
+
+logger = logging.getLogger(__name__)
+
+
+class ManagedBoxTurn:
+    """Only the Runtime grants a hold, scoped to an existing session generation."""
+
+    def __init__(self, run_id, action_context):
+        self.run_id = run_id
+        self.context = action_context
+        self.id = uuid.uuid4().hex
+        self.lock = asyncio.Lock()
+        self.closed = False
+        self.receipts: set[tuple[str, str, str]] = set()
+        self._uncertain: set[tuple[str, str, str]] = set()
+        self._suspended: tuple[str, str] | None = None
+
+    @classmethod
+    def for_run(cls, box, query, run_id, context):
+        if getattr(query, '_sandbox_backend', None) != 'e2b' or not getattr(box, 'managed_admission_required', False):
+            return None
+        if not all(
+            callable(getattr(box.client, method, None)) for method in ('retain_managed_turn', 'finish_managed_turn')
+        ):
+            return None
+        return cls(run_id, box._action_context(context))
+
+    def track(self, session_id, generation):
+        # A timeout can replace global while this invocation is still running.
+        self.receipts = {item for item in self.receipts if item[0] != session_id or item[1] == generation}
+        self.receipts.add((session_id, generation, self.id))
+        self._suspended = None
+
+    async def bind(self, client, run_id, session_id, generation):
+        async with self.lock:
+            if self.closed or self.run_id != run_id:
+                raise BoxValidationError('The Box turn has ended')
+            await self._retain(client, session_id, generation)
+
+    async def _retain(self, client, session_id, generation):
+        receipt = (session_id, generation, self.id)
+        if receipt in self.receipts:
+            return
+        # A cancelled or timed-out RPC may have registered the hold. Never use
+        # an unconfirmed receipt to bind, but release it during finalization.
+        self._uncertain.add(receipt)
+        retained = await client.retain_managed_turn(*receipt, self.context)
+        self._uncertain.discard(receipt)
+        if not retained:
+            raise BoxValidationError('The managed Box session is no longer available')
+        self.track(session_id, generation)
+
+    async def _release(self, client):
+        for receipt in self.receipts | self._uncertain:
+            try:
+                await client.finish_managed_turn(*receipt, self.context)
+            except Exception as exc:
+                # The Runtime's idle/admission cleanup still applies. An uncertain wait
+                # release can be retried at finalization without releasing a newer hold.
+                logger.warning('Managed Box turn release failed (%s)', type(exc).__name__)
+            else:
+                self.receipts.discard(receipt)
+                self._uncertain.discard(receipt)
+
+    async def _resume(self, client):
+        if self._suspended is None:
+            return
+        session, self._suspended = self._suspended, None
+        try:
+            await self._retain(client, *session)
+        except Exception as exc:
+            # A callback must not renew an expired grant or replace a stale session.
+            # A later actual operation still validates admission and generation.
+            logger.warning('Managed Box turn registration failed (%s)', type(exc).__name__)
+
+    async def finish(self, client):
+        self.closed = True
+        async with self.lock:
+            # A disconnected Runner can finish while its interaction is still pending.
+            # File cleanup may have woken the VM, so release it again in that case.
+            await self._resume(client)
+            await self._release(client)
+
+    @contextlib.asynccontextmanager
+    async def waiting(self, client):
+        # The first of several concurrent interactions to return reclaims the hold.
+        async with self.lock:
+            if not self.closed:
+                for session_id, generation, token in self.receipts:
+                    if token == self.id:
+                        self._suspended = (session_id, generation)
+                        self.id = uuid.uuid4().hex
+                        break
+                if self._suspended:
+                    await self._release(client)
+        try:
+            yield
+        finally:
+            async with self.lock:
+                if not self.closed:
+                    await self._resume(client)

@@ -21,7 +21,7 @@ from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
 from .errors import BoxError, BoxValidationError
-from .e2b_recovery import E2BCreateRejected, MANAGED_OWNER
+from .e2b_recovery import E2BCreateRejected, MANAGED_OWNER, managed_sandbox_states
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -583,11 +583,92 @@ class E2BSandboxBackend(BaseSandboxBackend):
         return {"api_key": options["api_key"], "api_url": config.api_url}
 
     async def start_managed_session(self, spec: BoxSpec, owner: str) -> BoxSessionInfo:
-        return await self._create_session(
+        session = await self._create_session(
             spec,
             timeout=_resolve_sandbox_timeout(spec, durable=False),
             metadata={MANAGED_OWNER: owner},
         )
+        session._e2b_managed_owner = owner
+        return session
+
+    async def _managed_state(
+        self, session: BoxSessionInfo, *, include_pausing: bool = False
+    ) -> str | None:
+        owner = session._e2b_managed_owner
+        if not owner:
+            raise BoxError("Missing managed E2B owner")
+        try:
+            states = await asyncio.wait_for(
+                managed_sandbox_states(
+                    self.recovery_connection(),
+                    owner,
+                    include_pausing=include_pausing,
+                    expected_id=session.backend_session_id,
+                ),
+                timeout=15,
+            )
+        except Exception as exc:
+            raise BoxError(
+                f"Cannot verify managed E2B state ({type(exc).__name__})"
+            ) from None
+        if not states:
+            return None
+        state = states.get(session.backend_session_id)
+        if state not in ("running", "paused"):
+            raise BoxError("Cannot confirm the managed E2B sandbox identity and state")
+        return state
+
+    async def pause_managed_session(self, session: BoxSessionInfo) -> None:
+        """A lost reply can still leave the sandbox paused. Never replace it."""
+        if not _check_e2b_available() or not session._e2b_managed_owner:
+            raise BoxError("Managed E2B pause is unavailable")
+        try:
+            paused = await _AsyncSandbox.pause(
+                sandbox_id=session.backend_session_id,
+                request_timeout=15,
+                **self.recovery_connection(),
+            )
+        except Exception:
+            paused = None
+        # E2B 2.21 returns the ID for both success and conflict. Later SDKs
+        # return True for success, False for conflict. Check ambiguous outcomes.
+        if (
+            paused is not True
+            and await self._managed_state(session, include_pausing=True) != "paused"
+        ):
+            raise BoxError("The managed E2B sandbox is not confirmed paused")
+
+    async def resume_managed_session(self, session: BoxSessionInfo) -> None:
+        """Reconnect the original VM without creating a replacement on error."""
+        if not _check_e2b_available() or not session._e2b_managed_owner:
+            raise BoxError("Managed E2B resume is unavailable")
+        sandbox_id = session.backend_session_id
+        options = self._connection_kwargs(sandbox_id)
+        if session._e2b_timeout_sec is not None:
+            options["timeout"] = session._e2b_timeout_sec
+        try:
+            await self._connect_session(session, request_timeout=30, **options)
+        except Exception as exc:
+            raise BoxError(
+                f"Cannot resume managed E2B sandbox ({type(exc).__name__})"
+            ) from None
+
+    @staticmethod
+    async def _connect_session(session: BoxSessionInfo, **options):
+        # Commands, transfers and quota checks each get their own SDK handle.
+        # Verify the target before passing credentials or files to the guest.
+        managed = session._e2b_managed_owner is not None
+        if managed:
+            options["debug"] = False
+        sandbox = await _AsyncSandbox.connect(
+            sandbox_id=session.backend_session_id, **options
+        )
+        if (
+            managed
+            and getattr(sandbox, "sandbox_id", None) != session.backend_session_id
+        ):
+            raise BoxError("E2B resumed a different sandbox")
+        return sandbox
 
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
         return await self._create_session(
@@ -814,10 +895,8 @@ class E2BSandboxBackend(BaseSandboxBackend):
         sandbox = None
         key = self._begin_active_operation(session, session._e2b_timeout_sec, 30)
         try:
-            sandbox = await _AsyncSandbox.connect(
-                sandbox_id=session.backend_session_id,
-                request_timeout=30,
-                **connect_kwargs,
+            sandbox = await self._connect_session(
+                session, request_timeout=30, **connect_kwargs
             )
             await self._run_e2b_checked(
                 sandbox,
@@ -956,9 +1035,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         key = self._begin_active_operation(session, idle_timeout, spec.timeout_sec)
         try:
             try:
-                sandbox = await _AsyncSandbox.connect(
-                    sandbox_id=session.backend_session_id, **connect_kwargs
-                )
+                sandbox = await self._connect_session(session, **connect_kwargs)
             except Exception as exc:
                 raise BoxError(
                     f"Failed to connect to E2B sandbox: {self._safe_error(exc)}"
@@ -1039,10 +1116,8 @@ class E2BSandboxBackend(BaseSandboxBackend):
         sandbox = None
         key = self._begin_active_operation(session, session._e2b_timeout_sec, 30)
         try:
-            sandbox = await _AsyncSandbox.connect(
-                sandbox_id=session.backend_session_id,
-                request_timeout=30,
-                **connect_kwargs,
+            sandbox = await self._connect_session(
+                session, request_timeout=30, **connect_kwargs
             )
             result = await sandbox.commands.run(
                 "python3 -I -c " + shlex.quote(script),
@@ -1733,9 +1808,39 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
 
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         """Probe the remote sandbox rather than trusting stale local metadata."""
+        owner = session._e2b_managed_owner
         if not _check_e2b_available():
+            if owner:
+                raise BoxError("Cannot verify managed E2B liveness without the SDK")
             return False
         from e2b import SandboxState
+
+        if owner:
+            from e2b import SandboxNotFoundException
+
+            # Some deployments disable GET /sandboxes/{id}. A matching listing
+            # is sufficient. A list miss alone must never trigger replacement.
+            if await self._managed_state(session) is not None:
+                return True
+            try:
+                info = await _AsyncSandbox.get_info(
+                    sandbox_id=session.backend_session_id,
+                    request_timeout=10,
+                    **self.recovery_connection(),
+                )
+            except SandboxNotFoundException:
+                return False
+            except Exception as exc:
+                raise BoxError(
+                    f"Cannot verify managed E2B liveness ({type(exc).__name__})"
+                ) from None
+            if (
+                info.sandbox_id != session.backend_session_id
+                or (info.metadata or {}).get(MANAGED_OWNER) != owner
+                or info.state not in (SandboxState.RUNNING, SandboxState.PAUSED)
+            ):
+                raise BoxError("Cannot verify managed E2B liveness")
+            return True
 
         try:
             info = await _AsyncSandbox.get_info(

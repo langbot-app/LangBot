@@ -171,6 +171,27 @@ class _RuntimeSession:
     owned_workspace: tuple[str, int, int] | None = None
     durable_turns: set[str] | None = None
     recovery_owner: str | None = None
+    managed_turns: set[str] | None = None
+    pause_timer: asyncio.TimerHandle | None = None
+    # Also true on an ambiguous provider response, when the slot remains charged.
+    needs_resume: bool = False
+
+    def cancel_pause(self) -> None:
+        if self.pause_timer is not None:
+            self.pause_timer.cancel()
+            self.pause_timer = None
+
+    def register_managed_turn(self, turn_id: str | None) -> None:
+        if self.managed_turns is None:
+            return
+        self.cancel_pause()
+        if not turn_id or (
+            turn_id not in self.managed_turns and len(self.managed_turns) >= 256
+        ):
+            # A legacy caller has no matching release. Keep TTL semantics until deletion.
+            self.managed_turns = None
+        else:
+            self.managed_turns.add(turn_id)
 
     def register_turn(self, turn_id: str | None) -> None:
         if self.durable_turns is None or turn_id in self.durable_turns:
@@ -337,6 +358,7 @@ class BoxRuntime:
             weakref.WeakValueDictionary()
         )
         self._closing_sessions: dict[str, _RuntimeSession] = {}
+        self._paused_session_ids: set[str] = set()
         self._session_leases: collections.Counter[str] = collections.Counter()
         self._creating_session_tasks: dict[str, asyncio.Task] = {}
         self._failed_start_workspaces: dict[
@@ -574,6 +596,11 @@ class BoxRuntime:
         if not isinstance(raw_config, dict):
             return {}
         sanitized = dict(raw_config)
+        idle = sanitized.get("managed_turn_idle_sec", 2)
+        if type(idle) is not int or not -1 <= idle <= 300:
+            raise ValueError(
+                "box.managed_turn_idle_sec must be an integer between -1 and 300"
+            )
         for key in _DEPRECATED_TOP_LEVEL_BOX_KEYS:
             if key in sanitized:
                 sanitized.pop(key, None)
@@ -656,6 +683,14 @@ class BoxRuntime:
     @property
     def admission_required(self) -> bool:
         return bool(self._admission_policy.required)
+
+    @property
+    def managed_turn_release(self) -> bool:
+        return (
+            self.admission_required
+            and self.admission_policy.required_backend == "e2b"
+            and self._box_config.get("managed_turn_idle_sec", 2) >= 0
+        )
 
     @property
     def network_workspace(self) -> bool:
@@ -825,7 +860,9 @@ class BoxRuntime:
         return {
             "size_bytes": storage_total_bytes(directories),
             "directories": directories,
-            "active_sessions": len(sessions),
+            "active_sessions": sum(
+                s.info.session_id not in self._paused_session_ids for s in sessions
+            ),
             "managed_processes": managed_processes,
         }
 
@@ -870,6 +907,8 @@ done
                 }
             )
         async with runtime_session.lock:
+            if runtime_session.needs_resume:
+                return {}  # Storage diagnostics must never wake a sandbox.
             if runtime_session.closing:
                 raise BoxSessionNotFoundError(
                     f"session {runtime_session.info.session_id} is being deleted"
@@ -1603,6 +1642,7 @@ done
                         self._active_exec_counts[spec.session_id] = remaining
                     else:
                         self._active_exec_counts.pop(spec.session_id, None)
+                        self._schedule_managed_pause(session)
 
                     if (
                         session.closing
@@ -1846,6 +1886,7 @@ done
                     workdir=DEFAULT_BOX_MOUNT_PATH,
                     **{field: getattr(session.info, field) for field in fields},
                 )
+                await self._resume_managed_session(session, action_context)
                 result = await session.backend.exec(session.info, spec)
                 if not result.ok:
                     raise BoxError(f"Run IO cleanup failed: {result.stderr[-1000:]}")
@@ -1854,6 +1895,7 @@ done
                 self._session_leases[session_id] -= 1
                 if self._session_leases[session_id] <= 0:
                     self._session_leases.pop(session_id, None)
+                    self._schedule_managed_pause(session)
 
     async def _transfer_file(
         self,
@@ -1916,6 +1958,7 @@ done
                         raise BoxValidationError(
                             "File transfer cannot access additional mounts"
                         )
+                await self._resume_managed_session(session, action_context)
                 backend = session.backend
                 if directory_archive:
                     return await backend.download_directory(
@@ -1940,6 +1983,7 @@ done
                 self._session_leases[session_id] -= 1
                 if self._session_leases[session_id] <= 0:
                     self._session_leases.pop(session_id, None)
+                    self._schedule_managed_pause(session)
 
     def start_background_reaper(self) -> None:
         if (
@@ -2071,11 +2115,157 @@ done
                     resolved.session_id, action_context, digests, owner
                 )
                 result = self._session_to_dict(session.info)
+                if spec.managed_turn_id and spec.managed_turn_id in (
+                    session.managed_turns or ()
+                ):
+                    result["managed_turn_tracked"] = True
                 if spec.durable_turn_id and spec.durable_turn_id in (
                     session.durable_turns or ()
                 ):
                     result["durable_turn_tracked"] = True
                 return result
+
+    def _managed_turn_session_locked(
+        self, session_id: str, generation: str, turn_id: str, context: ActionContext
+    ) -> _RuntimeSession | None:
+        self._require_admission_locked(context)
+        if session_id != namespace_session_id(
+            context, self.admission_policy.logical_session_id
+        ):
+            raise BoxAdmissionError("Invalid managed turn placement")
+        if (
+            not isinstance(turn_id, str)
+            or len(turn_id) != 32
+            or any(c not in "0123456789abcdef" for c in turn_id)
+        ):
+            raise BoxValidationError("Invalid managed turn ID")
+        session = self._sessions.get(session_id)
+        if (
+            session is None
+            or session.closing
+            or session.info.session_generation != generation
+            or session.managed_turns is None
+        ):
+            return None
+        return session
+
+    async def retain_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        """Claim an existing generation without waking it just for a binding."""
+        async with self._lock:
+            session = self._managed_turn_session_locked(
+                session_id, generation, turn_id, action_context
+            )
+            if session is None:
+                return False
+            session.register_managed_turn(turn_id)
+            return True
+
+    async def finish_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        """Acknowledge only the caller's release. Provider I/O runs off the reply path."""
+        async with self._lock:
+            session = self._managed_turn_session_locked(
+                session_id, generation, turn_id, action_context
+            )
+            if (
+                session is None
+                or not session.managed_turns
+                or turn_id not in session.managed_turns
+            ):
+                return False
+            session.managed_turns.remove(turn_id)
+            self._schedule_managed_pause(session)
+            return True
+
+    def _can_pause_managed(self, session: _RuntimeSession) -> bool:
+        sid = session.info.session_id
+        return (
+            session.managed_turns == set()
+            and not session.closing
+            and not session.needs_resume
+            and session.pause_timer is None
+            and self.managed_turn_release
+            and not self._shutdown_in_progress
+            and self._sessions.get(sid) is session
+            and not self._active_exec_counts.get(sid)
+            and not self._session_leases.get(sid)
+            and not any(mp.is_running for mp in session.managed_processes.values())
+        )
+
+    def _schedule_managed_pause(self, session: _RuntimeSession) -> None:
+        if not self._can_pause_managed(session):
+            return
+
+        def on_idle() -> None:
+            session.pause_timer = None
+            self._track_background_task(
+                asyncio.create_task(self._pause_managed_session(session))
+            )
+
+        session.pause_timer = asyncio.get_running_loop().call_later(
+            self._box_config.get("managed_turn_idle_sec", 2), on_idle
+        )
+
+    async def _pause_managed_session(self, session: _RuntimeSession) -> None:
+        sid = session.info.session_id
+        async with session.lock:
+            async with self._lock:
+                grant = self._admission_grants.get(session.workspace_key)
+                if (
+                    not self._can_pause_managed(session)
+                    or grant is None
+                    or grant.is_expired()
+                ):
+                    return
+                session.needs_resume = True
+                session.liveness_checked_at = None
+            try:
+                await asyncio.wait_for(
+                    session.backend.pause_managed_session(session.info), timeout=35
+                )
+            except Exception as exc:
+                self.logger.warning(
+                    "Managed E2B pause unconfirmed, retaining slot (%s)",
+                    type(exc).__name__,
+                )
+                return
+            async with self._lock:
+                if self._sessions.get(sid) is session and not session.closing:
+                    self._paused_session_ids.add(sid)
+
+    async def _resume_managed_session(
+        self, session: _RuntimeSession, context: ActionContext
+    ) -> None:
+        """Caller holds session.lock. Reserve capacity before any possibly successful connect."""
+        if not session.needs_resume:
+            return
+        sid = session.info.session_id
+        async with self._lock:
+            self._require_admission_locked(context)
+            if self._sessions.get(sid) is not session or session.closing:
+                raise BoxSessionNotFoundError("Managed session is no longer available")
+            if sid in self._paused_session_ids:
+                if self._occupied_session_slots() >= self.max_sessions:
+                    raise BoxCapacityExceededError("Box session capacity reached")
+                self._paused_session_ids.remove(sid)
+        await session.backend.resume_managed_session(session.info)
+        async with self._lock:
+            self._require_admission_locked(context)
+            if self._sessions.get(sid) is not session or session.closing:
+                raise BoxSessionNotFoundError("Managed session is no longer available")
+            session.needs_resume = False
+            session.liveness_checked_at = time.monotonic()
 
     async def finish_durable_turn(
         self, session_id: str, generation: str, turn_id: str
@@ -2861,6 +3051,7 @@ done
         )
         return (
             len(self._sessions)
+            - len(self._paused_session_ids)
             + len(self._closing_session_tasks)
             + len(self._failed_start_workspaces)
             + self._e2b_recovery.pending_count
@@ -2873,9 +3064,12 @@ done
             await self.require_sandbox_admission(action_context)
         async with self._lock:
             workspace = (action_context.instance_uuid, action_context.workspace_uuid)
-            used = len(
-                self._workspace_reserved_sessions.get(workspace, ())
-            ) + self._e2b_recovery.workspace_slots(workspace)
+            reserved = self._workspace_reserved_sessions.get(workspace, ())
+            used = (
+                len(reserved)
+                - len(self._paused_session_ids.intersection(reserved))
+                + self._e2b_recovery.workspace_slots(workspace)
+            )
             limit = self.max_sessions
             if self.admission_required:
                 limit = min(
@@ -2905,7 +3099,7 @@ done
             "session_ttl_sec": self.session_ttl_sec,
             "features": ["durable_workspace", "durable_turn_release"]
             if self.network_workspace and not self.admission_required
-            else [],
+            else (["managed_turn_release"] if self.managed_turn_release else []),
             "limits": {
                 "max_sessions": self.max_sessions,
                 "max_managed_processes": self.max_managed_processes,
@@ -3100,10 +3294,18 @@ done
                     )
                     probe_started = time.perf_counter()
                     try:
-                        if probe_due:
+                        if existing.needs_resume:
+                            async with existing.lock:
+                                await self._resume_managed_session(
+                                    existing, action_context
+                                )
+                            alive = True
+                        elif probe_due:
                             try:
                                 alive = await backend.is_session_alive(existing.info)
                             except Exception as exc:
+                                if existing.recovery_owner is not None:
+                                    raise
                                 alive = False
                                 self.logger.warning(
                                     "LangBot Box session liveness probe failed: "
@@ -3140,6 +3342,9 @@ done
                             ):
                                 existing.register_turn(
                                     spec.durable_turn_id if register_turn else None
+                                )
+                                existing.register_managed_turn(
+                                    spec.managed_turn_id if register_turn else None
                                 )
                             if track_active_exec:
                                 self._active_exec_counts[spec.session_id] += 1
@@ -3255,6 +3460,14 @@ done
                             lock=asyncio.Lock(),
                             workspace_key=workspace_key,
                             recovery_owner=recovery_owner,
+                            managed_turns=(
+                                {spec.managed_turn_id}
+                                if recovery_owner
+                                and self.managed_turn_release
+                                and register_turn
+                                and spec.managed_turn_id
+                                else None
+                            ),
                             extra_mounts_key=_compute_extra_mounts_key(
                                 spec,
                                 content_addressed_mounts=backend.content_addressed_mounts,
@@ -3620,6 +3833,7 @@ done
         self._managed_process_session_ids.discard(session_id)
         if runtime_session is not None:
             runtime_session.closing = True
+            runtime_session.cancel_pause()
             if runtime_session.workspace_key is not None:
                 workspace_session_ids = self._session_ids_by_workspace.get(
                     runtime_session.workspace_key
@@ -3723,6 +3937,7 @@ done
                     self._closing_session_tasks.pop(session_id, None)
                     self._closing_sessions.pop(session_id, None)
                     if cleaned_up:
+                        self._paused_session_ids.discard(session_id)
                         self._release_workspace_slot_locked(
                             runtime_session.workspace_key, session_id
                         )
@@ -3920,9 +4135,13 @@ done
         result = info.model_dump(mode="json")
         result["host_path"] = None
         session = self._sessions.get(info.session_id)
+        if session and session.managed_turns is not None and self.managed_turn_release:
+            result["managed_turn_supported"] = True
         result["status"] = (
             "closing"
             if session and session.closing
+            else "paused"
+            if info.session_id in self._paused_session_ids
             else "running"
             if self._active_exec_counts.get(info.session_id, 0)
             else "idle"

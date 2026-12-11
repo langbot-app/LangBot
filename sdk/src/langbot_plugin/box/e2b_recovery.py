@@ -47,6 +47,60 @@ class _Receipt:
     sandbox: str | None = None
 
 
+async def managed_sandbox_states(
+    connection: dict[str, str],
+    owner: str,
+    *,
+    include_pausing: bool = False,
+    expected_id: str | None = None,
+) -> dict[str, str | None]:
+    # CubeSandbox can omit fields required by the SDK's SandboxInfo model.
+    # Read only ownership, ID and state, never connect to a paused guest.
+    headers = {"X-API-Key": connection["api_key"]}
+    params = {
+        "metadata": f"{MANAGED_OWNER}={owner}",
+        "state": "running,paused,pausing" if include_pausing else "running,paused",
+        "limit": "100",
+    }
+    matches = {}
+    async with httpx.AsyncClient(
+        base_url=connection["api_url"], headers=headers, timeout=10
+    ) as client:
+        while True:
+            reply = await client.get("v2/sandboxes", params=params)
+            # CubeSandbox folds pausing into paused unless explicitly requested.
+            # E2B itself understands only running and paused.
+            if (
+                include_pausing
+                and reply.status_code in (400, 422)
+                and "nextToken" not in params
+            ):
+                include_pausing = False
+                params["state"] = "running,paused"
+                continue
+            reply.raise_for_status()
+            rows = reply.json()
+            if not isinstance(rows, list):
+                raise BoxError("Invalid E2B sandbox listing")
+            for item in rows:
+                if (item.get("metadata") or {}).get(MANAGED_OWNER) != owner:
+                    if expected_id and item.get("sandboxID") == expected_id:
+                        raise BoxError("E2B sandbox owner changed")
+                    continue
+                sandbox_id = item["sandboxID"]
+                if not isinstance(sandbox_id, str) or not sandbox_id:
+                    raise BoxError("Invalid E2B sandbox ID")
+                if sandbox_id in matches and matches[sandbox_id] != item.get("state"):
+                    raise BoxError("Inconsistent E2B sandbox state")
+                matches[sandbox_id] = item.get("state")
+            token = reply.headers.get("x-next-token")
+            if not token:
+                break
+            params["nextToken"] = token
+
+    return matches
+
+
 class ManagedE2BRecovery:
     """The BoxIdentity lock grants exclusive use of this Runtime's journal.
 
@@ -232,36 +286,7 @@ class ManagedE2BRecovery:
 
     @staticmethod
     async def _owned_ids(record: _Receipt) -> set[str]:
-        # CubeSandbox can omit fields required by the SDK's SandboxInfo model.
-        # Read only ownership and ID, never connect to a paused guest.
-        headers = {"X-API-Key": record.connection["api_key"]}
-        params = {
-            "metadata": f"{MANAGED_OWNER}={record.owner}",
-            "state": "running,paused",
-            "limit": "100",
-        }
-        matches = set()
-        async with httpx.AsyncClient(
-            base_url=record.connection["api_url"], headers=headers, timeout=10
-        ) as client:
-            while True:
-                reply = await client.get("v2/sandboxes", params=params)
-                reply.raise_for_status()
-                rows = reply.json()
-                if not isinstance(rows, list):
-                    raise BoxError("Invalid E2B sandbox listing")
-                for item in rows:
-                    if (item.get("metadata") or {}).get(MANAGED_OWNER) == record.owner:
-                        sandbox_id = item["sandboxID"]
-                        if not isinstance(sandbox_id, str) or not sandbox_id:
-                            raise BoxError("Invalid E2B sandbox ID")
-                        matches.add(sandbox_id)
-                token = reply.headers.get("x-next-token")
-                if not token:
-                    break
-                params["nextToken"] = token
-
-        return matches
+        return set(await managed_sandbox_states(record.connection, record.owner))
 
     async def _remove(self, record: _Receipt) -> bool:
         from e2b import AsyncSandbox

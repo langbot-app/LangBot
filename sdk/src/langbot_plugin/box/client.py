@@ -212,6 +212,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     def __init__(self, logger: logging.Logger):
         self._logger = logger
         self._handler: Handler | None = None
+        self._managed_turn_release = False
 
     @property
     def handler(self) -> Handler:
@@ -221,6 +222,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
 
     def set_handler(self, handler: Handler | None) -> None:
         self._handler = handler
+        self._managed_turn_release = False
 
     async def _call(
         self,
@@ -526,6 +528,44 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             action_context=action_context,
         )
 
+    async def retain_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        result = await self._call(
+            LangBotToBoxAction.RETAIN_MANAGED_TURN,
+            {
+                "session_id": session_id,
+                "session_generation": generation,
+                "turn_id": turn_id,
+            },
+            timeout=10.0,
+            action_context=action_context,
+        )
+        return result["retained"]
+
+    async def finish_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        result = await self._call(
+            LangBotToBoxAction.FINISH_MANAGED_TURN,
+            {
+                "session_id": session_id,
+                "session_generation": generation,
+                "turn_id": turn_id,
+            },
+            timeout=10.0,
+            action_context=action_context,
+        )
+        return result["released"]
+
     async def finish_durable_turn(
         self,
         session_id: str,
@@ -643,6 +683,8 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     ) -> dict:
         data = spec.model_dump(mode="json")
         # Older peers reject unknown spec fields; only an opted-in create carries this ID.
+        if spec.managed_turn_id and self._managed_turn_release:
+            data["managed_turn_id"] = spec.managed_turn_id
         if spec.durable_turn_id:
             data["durable_turn_id"] = spec.durable_turn_id
         return await self._call(
@@ -732,7 +774,9 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         )
 
     async def init(self, config: dict) -> None:
-        prepare_chunks = getattr(self.handler, "_prepare_box_file_chunks", None)
+        self._managed_turn_release = False
+        handler = self.handler
+        prepare_chunks = getattr(handler, "_prepare_box_file_chunks", None)
         configure_chunks = getattr(self.handler, "_configure_box_file_chunks", None)
         can_offer_chunks = callable(prepare_chunks) and callable(configure_chunks)
         supports_binary = (
@@ -810,6 +854,8 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             raise BoxRuntimeCompatibilityError(
                 "Network workspaces require an updated Box Runtime"
             )
+        if self._handler is handler:
+            self._managed_turn_release = result.get("managed_turn_release") is True
 
     async def cleanup_run_files(
         self,

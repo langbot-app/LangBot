@@ -86,7 +86,8 @@ async def test_durable_pause_uses_provider_state(
             with pytest.raises(BoxError, match="not confirmed paused"):
                 await backend.stop_session(session)
 
-    expected = [("POST", sandbox_path + "/pause")]
-    if pause_status == 409:
-        expected.append(("GET", sandbox_path))
-    assert calls == expected
+    assert calls[0] == ("POST", sandbox_path + "/pause")
+    # E2B 2.21 returns the sandbox ID for both 204 and 409, so even a 204
+    # requires verification. Later SDKs return an unambiguous True on success.
+    if pause_status == 409 or len(calls) > 1:
+        assert calls[1:] == [("GET", sandbox_path)]

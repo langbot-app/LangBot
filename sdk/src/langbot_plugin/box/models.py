@@ -400,6 +400,9 @@ class BoxSpec(pydantic.BaseModel):
     durable_turn_id: str | None = pydantic.Field(
         default=None, pattern=r"^[a-f0-9]{32}$", exclude=True
     )
+    managed_turn_id: str | None = pydantic.Field(
+        default=None, pattern=r"^[a-f0-9]{32}$", exclude=True
+    )
     workspace_max_sessions: int | None = pydantic.Field(
         default=None, ge=1, le=1024, strict=True
     )
@@ -627,6 +630,7 @@ class BoxSessionInfo(pydantic.BaseModel):
     _durable_owner: str | None = pydantic.PrivateAttr(default=None)
     _durable_purge: bool = pydantic.PrivateAttr(default=False)
     _e2b_timeout_sec: int | None = pydantic.PrivateAttr(default=None)
+    _e2b_managed_owner: str | None = pydantic.PrivateAttr(default=None)
 
     session_id: str
     backend_name: str

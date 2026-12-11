@@ -425,6 +425,8 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.GET_SESSION.value,
             LangBotToBoxAction.GET_SESSIONS.value,
             LangBotToBoxAction.DELETE_SESSION.value,
+            LangBotToBoxAction.RETAIN_MANAGED_TURN.value,
+            LangBotToBoxAction.FINISH_MANAGED_TURN.value,
             LangBotToBoxAction.FINISH_DURABLE_TURN.value,
             LangBotToBoxAction.DELETE_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.GET_DURABLE_WORKSPACE.value,
@@ -614,7 +616,9 @@ class BoxServerHandler(Handler):
             result["capacity"] = await self._runtime.get_capacity(
                 self._action_context()
             )
-            result["active_sessions"] = len(sessions)
+            result["active_sessions"] = sum(
+                s.get("status") != "paused" for s in sessions
+            )
             result["managed_processes"] = sum(
                 int(session.get("managed_process_count") or 0) for session in sessions
             )
@@ -795,6 +799,26 @@ class BoxServerHandler(Handler):
             physical_session_id = self._session_id(data["session_id"])
             await self._runtime.delete_session(physical_session_id)
             return ActionResponse.success({"deleted": data["session_id"]})
+
+        @self.action(LangBotToBoxAction.RETAIN_MANAGED_TURN)
+        async def retain_managed_turn(data: dict[str, Any]) -> ActionResponse:
+            retained = await self._runtime.retain_managed_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+                self._action_context(),
+            )
+            return ActionResponse.success({"retained": retained})
+
+        @self.action(LangBotToBoxAction.FINISH_MANAGED_TURN)
+        async def finish_managed_turn(data: dict[str, Any]) -> ActionResponse:
+            released = await self._runtime.finish_managed_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+                self._action_context(),
+            )
+            return ActionResponse.success({"released": released})
 
         @self.action(LangBotToBoxAction.FINISH_DURABLE_TURN)
         async def finish_durable_turn(data: dict[str, Any]) -> ActionResponse:
@@ -1038,6 +1062,11 @@ class BoxServerHandler(Handler):
                     "network_workspace": self._runtime.network_workspace,
                     "directory_archive": True,
                     "artifact_cache_preflight": True,
+                    **(
+                        {"managed_turn_release": True}
+                        if getattr(self._runtime, "managed_turn_release", False) is True
+                        else {}
+                    ),
                     **({"file_chunk_256k": True} if large_chunks else {}),
                     **(
                         {"file_chunk_max_bytes": negotiated_max}
