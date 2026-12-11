@@ -1975,3 +1975,167 @@ test('files handed over can be downloaded from the answer', async ({
   await assistant.getByRole('button', { name: /Run a command/ }).click();
   await expect(assistant.getByText('$ python3 report.py')).toBeVisible();
 });
+
+test('the approval mode is chosen per conversation and switching never approves', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 3,
+    status: 'approval',
+    approval_mode: 'pre_approval',
+    messages: [
+      { role: 'user', content: 'Clean up old bots' },
+      {
+        role: 'tool',
+        content: '{}',
+        tool: {
+          name: 'workspace_call',
+          arguments: { operation_id: 'bot.update' },
+          result: { ok: true },
+          write: true,
+          auto_approved: true,
+        },
+      },
+    ],
+    pending: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.delete', arguments: { uuid: 'b1' } },
+        operation: {
+          id: 'bot.delete',
+          label: { en_US: 'Delete bot' },
+          risk: 'dangerous',
+        },
+      },
+    ],
+  });
+  const switched: Record<string, unknown>[] = [];
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test/approval-mode',
+    (route) => {
+      expect(route.request().method()).toBe('PATCH');
+      const body = route.request().postDataJSON();
+      switched.push(body);
+      state.current = {
+        ...state.current,
+        revision: (state.current.revision as number) + 1,
+        approval_mode: body.approval_mode,
+      };
+      return route.fulfill({ json: { code: 0, data: state.current } });
+    },
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: (state.current.revision as number) + 1,
+        status: 'ready',
+        pending: [],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await assistant.getByTestId('assistant-steps').click();
+  await expect(assistant.getByText('Auto-run')).toBeVisible();
+  const mode = assistant.getByRole('button', { name: 'Approval mode' });
+  await expect(mode).toHaveText(/Pre-approval/);
+
+  await mode.click();
+  await page.getByRole('menuitemradio', { name: /Checkpoint/ }).click();
+  await expect(mode).toHaveText(/Checkpoint/);
+  expect(switched).toEqual([{ revision: 3, approval_mode: 'checkpoint' }]);
+  // The waiting batch is still waiting for its own answer.
+  expect(turn).toBeNull();
+
+  const confirm = assistant.getByRole('button', {
+    name: 'Confirm and execute',
+  });
+  await expect(confirm).toBeDisabled();
+  await assistant
+    .getByLabel(/I understand this operation is dangerous/)
+    .check();
+  await confirm.click();
+  await expect
+    .poll(() => turn)
+    .toMatchObject({
+      revision: 4,
+      approved: true,
+      confirm_dangerous: true,
+    });
+});
+
+test('a new conversation starts in the mode picked last; older servers keep it read-only', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    withAssistant: true,
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'langbot-assistant:workspace-playwright:account-playwright:approval-mode',
+      'auto',
+    );
+  });
+  let created: unknown = null;
+  let turn: Record<string, unknown> | null = null;
+  // An older server ignores the body and leaves approval_mode out.
+  const legacy = {
+    ...chat,
+    model_uuid: 'llm-valid',
+    model_name: 'Assistant model',
+  };
+  await page.route('**/api/v1/assistant/conversations', (route) => {
+    if (route.request().method() === 'POST') {
+      created = route.request().postDataJSON();
+      return route.fulfill({ json: { code: 0, data: legacy } });
+    }
+    return route.fulfill({ json: { code: 0, data: { conversations: [] } } });
+  });
+  await page.route(
+    '**/api/v1/assistant/conversations/assistant-test',
+    (route) => route.fulfill({ json: { code: 0, data: legacy } }),
+  );
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body:
+          JSON.stringify({
+            kind: 'completed',
+            data: {
+              ...legacy,
+              revision: 1,
+              messages: [
+                { role: 'user', content: 'Hello' },
+                { role: 'assistant', content: 'Hi there.' },
+              ],
+            },
+          }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const mode = assistant.getByRole('button', { name: 'Approval mode' });
+  await expect(mode).toHaveText(/Auto/);
+  await expect(mode).toBeEnabled();
+  await assistant.getByRole('textbox').fill('Hello');
+  await assistant.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(assistant.getByText('Hi there.')).toBeVisible();
+  expect(created).toEqual({ approval_mode: 'auto' });
+  expect(turn).not.toHaveProperty('approval_mode');
+  await expect(mode).toBeDisabled();
+});

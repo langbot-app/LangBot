@@ -384,6 +384,22 @@ const zhHans = {
     close: '关闭',
   },
   assistant: {
+    approvalMode: {
+      label: '审批模式',
+      auto: '自动',
+      autoDescription:
+        '自动执行所有步骤（包括修改），只在需要你决策方案时停下。',
+      pre_approval: '预先审批',
+      pre_approvalDescription: '每次修改前先征求同意，危险操作需要再次确认。',
+      checkpoint: '检查点',
+      checkpointDescription:
+        '先由你批准计划。计划内的修改自动执行，危险或计划外的步骤会停下等你。',
+      unsupported: '当前服务端尚不支持审批模式。',
+      saveFailed: '切换审批模式失败。',
+      autoApproved: '已自动执行',
+      autoApprovedHint: '根据审批模式未经询问直接执行。',
+      confirmDangerous: '我了解此操作有危险，且可能无法撤销。',
+    },
     feedback: {
       up: '有帮助',
       down: '没帮助',
