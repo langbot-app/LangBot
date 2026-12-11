@@ -54,7 +54,12 @@ pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_js
         .envs(envs)
         .spawn()
         .map_err(|e| format!("failed to run lbctl: {e}"))?;
-    *RUNNING.lock().unwrap() = Some(child.pid());
+    // Only lifecycle operations are cancelled on quit; quick reads (list,
+    // plans, version) must not overwrite the PID of an install in flight.
+    let tracked = !matches!(op, "list" | "migrate_plan" | "version" | "check_update");
+    if tracked {
+        *RUNNING.lock().unwrap() = Some(child.pid());
+    }
     let mut stdout = Vec::new();
     let mut stderr_tail: Vec<String> = Vec::new();
     let mut code = None;
@@ -76,7 +81,9 @@ pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_js
             _ => {}
         }
     }
-    *RUNNING.lock().unwrap() = None;
+    if tracked {
+        *RUNNING.lock().unwrap() = None;
+    }
     envelope_result(&stdout, code, &stderr_tail)
 }
 
@@ -108,9 +115,14 @@ pub fn dir_args(action: &str) -> Vec<String> {
     vec![action.into(), "--dir".into(), instance::dir().to_string_lossy().into_owned()]
 }
 
+/// Source instance (name or directory) for the next "migrate" operation,
+/// set by the `migrate` command right before it starts the operation.
+pub static MIGRATE_FROM: Mutex<Option<String>> = Mutex::new(None);
+
 pub async fn perform(app: &AppHandle, op: &str) -> Result<(), String> {
     match op {
         "install" => install(app).await,
+        "migrate" => migrate(app).await,
         "start" => call(app, op, &dir_args("start")).await.map(drop),
         "stop" | "quit" => call(app, op, &dir_args("stop")).await.map(drop),
         "restart" => call(app, op, &dir_args("restart")).await.map(drop),
@@ -122,6 +134,74 @@ pub async fn perform(app: &AppHandle, op: &str) -> Result<(), String> {
         }
         other => Err(format!("unknown operation {other}")),
     }
+}
+
+/// Installs Desktop first when needed, then `lbctl migrate` from the chosen
+/// instance: stops it, backs up Desktop's data, copies, starts Desktop and
+/// rolls back on failure (all inside lbctl).
+async fn migrate(app: &AppHandle) -> Result<(), String> {
+    let from = MIGRATE_FROM.lock().unwrap().clone().ok_or("no source instance selected")?;
+    if instance::read_installed(&instance::dir()).is_none() {
+        install(app).await?;
+    }
+    let args: Vec<String> = vec![
+        "migrate".into(),
+        "--from".into(),
+        from,
+        "--to".into(),
+        instance::dir().to_string_lossy().into_owned(),
+        "--yes".into(),
+        "--verbose".into(),
+    ];
+    call(app, "migrate", &args).await.map(drop)
+}
+
+/// Other lbctl-managed instances on this machine (`lbctl list`), Desktop's own
+/// instance excluded.
+pub async fn list_instances(app: &AppHandle) -> Result<Vec<serde_json::Value>, String> {
+    let data = call(app, "list", &["list".to_string()]).await?;
+    let own = instance::dir();
+    Ok(data
+        .get("instances")
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| {
+                    // lbctl's registry can still list instances whose
+                    // directory was deleted; offer only ones that exist.
+                    let installed = item.get("status").and_then(|v| v.as_str()) != Some("not_installed");
+                    item.get("dir")
+                        .and_then(|d| d.as_str())
+                        .map(std::path::Path::new)
+                        .map(|d| installed && d.join("deployment.yaml").is_file() && !same_path(d, &own))
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// `lbctl migrate --dry-run`: what migrating `from` into Desktop would do.
+/// Needs Desktop installed (the target must exist).
+pub async fn migrate_plan(app: &AppHandle, from: &str) -> Result<serde_json::Value, String> {
+    let args: Vec<String> = vec![
+        "migrate".into(),
+        "--from".into(),
+        from.into(),
+        "--to".into(),
+        instance::dir().to_string_lossy().into_owned(),
+        "--dry-run".into(),
+    ];
+    call(app, "migrate_plan", &args).await
 }
 
 /// `lbctl sysconfig set <key> <value>`; returns lbctl's warnings (for

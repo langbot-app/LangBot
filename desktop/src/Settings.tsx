@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { AlertTriangle, ArrowLeft, Check, FileCog, FolderOpen, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRightLeft, Check, FileCog, FolderOpen, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { t } from './i18n';
 import type { Status } from './useDesktop';
@@ -89,7 +89,15 @@ function envKey(env: EnvVar[]) {
   return JSON.stringify(env.filter((e) => e.name.trim()).map((e) => [e.name.trim(), e.value]));
 }
 
-export default function Settings({ status, onBack }: { status: Status; onBack: () => void }) {
+export default function Settings({
+  status,
+  onBack,
+  onMigrate,
+}: {
+  status: Status;
+  onBack: () => void;
+  onMigrate: () => void;
+}) {
   const [settings, setSettings] = useState<RuntimeSettings | null>(null);
   const [initial, setInitial] = useState<Form | null>(null);
   const [form, setForm] = useState<Form | null>(null);
@@ -271,6 +279,15 @@ export default function Settings({ status, onBack }: { status: Status; onBack: (
                 </div>
               </Section>
             </fieldset>
+
+            <Section title={t.migrate.sectionTitle} hint={t.migrate.sectionHint}>
+              <div>
+                <SmallButton onClick={onMigrate} disabled={busy}>
+                  <ArrowRightLeft className="size-3.5" />
+                  {t.migrate.open}
+                </SmallButton>
+              </div>
+            </Section>
 
             <TelemetrySection />
 

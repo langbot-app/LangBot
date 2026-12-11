@@ -39,7 +39,7 @@ struct AppState {
 
 #[derive(Serialize, Clone)]
 struct Status {
-    /// not_installed | installing | starting | running | stopping | stopped | upgrading | restarting | configuring
+    /// not_installed | installing | starting | running | stopping | stopped | upgrading | restarting | configuring | migrating
     phase: String,
     version: Option<String>,
     endpoint: Option<String>,
@@ -60,6 +60,7 @@ fn compute_status(app: &AppHandle, state: &AppState) -> Status {
             "upgrade" => "upgrading",
             "restart" => "restarting",
             "configure" => "configuring",
+            "migrate" => "migrating",
             _ => "starting",
         }
         .to_string()
@@ -122,6 +123,11 @@ fn run_op_from(app: &AppHandle, op: &str, source: &str) -> Result<(), String> {
         let _ = lbctl::take_failed_step();
         let result = lbctl::perform(&app, &op).await;
         let mut event = telemetry::Event::ok(&op).with("source", source.as_str());
+        if op == "migrate" {
+            let driver = MIGRATE_DRIVER.lock().unwrap().take().unwrap_or_default();
+            let driver = if driver.contains("docker") { "docker" } else if driver.is_empty() { "" } else { "native" };
+            event = event.with("migrate_from_driver", driver);
+        }
         event.duration_ms = started.elapsed().as_millis() as u64;
         if let Err(message) = &result {
             event.outcome = "error";
@@ -133,7 +139,7 @@ fn run_op_from(app: &AppHandle, op: &str, source: &str) -> Result<(), String> {
         telemetry::send(&app, event);
         let state = app.state::<AppState>();
         match &result {
-            Ok(()) if matches!(op.as_str(), "install" | "start" | "restart" | "upgrade") => {
+            Ok(()) if matches!(op.as_str(), "install" | "start" | "restart" | "upgrade" | "migrate") => {
                 *state.starting_since.lock().unwrap() = Some(Instant::now());
             }
             Ok(()) => {
@@ -184,6 +190,28 @@ fn upgrade(app: AppHandle) -> Result<(), String> {
 fn get_settings(app: AppHandle) -> settings::RuntimeSettings {
     settings::read(&app)
 }
+
+#[tauri::command]
+async fn list_instances(app: AppHandle) -> Result<Vec<serde_json::Value>, String> {
+    lbctl::list_instances(&app).await
+}
+
+#[tauri::command]
+async fn migrate_plan(app: AppHandle, from: String) -> Result<serde_json::Value, String> {
+    lbctl::migrate_plan(&app, &from).await
+}
+
+/// Starts migrating `from` (an instance dir from `list_instances`) into
+/// Desktop. `driver` is only reported with telemetry.
+#[tauri::command]
+fn migrate(app: AppHandle, from: String, driver: Option<String>, source: Option<String>) -> Result<(), String> {
+    *lbctl::MIGRATE_FROM.lock().unwrap() = Some(from);
+    *MIGRATE_DRIVER.lock().unwrap() = driver;
+    run_op_from(&app, "migrate", source.as_deref().unwrap_or("panel"))
+}
+
+/// Source driver of the migration in flight, for telemetry.
+static MIGRATE_DRIVER: Mutex<Option<String>> = Mutex::new(None);
 
 #[tauri::command]
 fn get_telemetry(app: AppHandle) -> bool {
@@ -516,7 +544,10 @@ pub fn run() {
             check_update,
             open_config_file,
             get_telemetry,
-            set_telemetry
+            set_telemetry,
+            list_instances,
+            migrate_plan,
+            migrate
         ])
         .setup(|app| {
             build_tray(app.handle())?;

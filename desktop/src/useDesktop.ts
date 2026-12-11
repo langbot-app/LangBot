@@ -12,7 +12,8 @@ export type Phase =
   | 'stopped'
   | 'upgrading'
   | 'restarting'
-  | 'configuring';
+  | 'configuring'
+  | 'migrating';
 
 export interface Status {
   phase: Phase;
@@ -23,7 +24,7 @@ export interface Status {
   app_version: string;
 }
 
-export type Op = 'install' | 'start' | 'stop' | 'restart' | 'upgrade';
+export type Op = 'install' | 'start' | 'stop' | 'restart' | 'upgrade' | 'migrate';
 
 interface LogEvent {
   op: string;
@@ -90,7 +91,7 @@ export function useDesktop() {
   }, [refresh]);
 
   const run = useCallback(
-    async (op: Op) => {
+    async (op: Op, args?: Record<string, unknown>) => {
       setActionError(null);
       setOpLog([]);
       setDoneSteps(0);
@@ -99,7 +100,7 @@ export function useDesktop() {
       setDownloads({ started: 0, done: 0 });
       setOpStartedAt(Date.now());
       try {
-        await invoke(op);
+        await invoke(op, args);
       } catch (error) {
         setActionError(String(error));
       }

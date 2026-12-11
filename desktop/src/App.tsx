@@ -13,6 +13,7 @@ import {
   Loader2,
   Play,
   RotateCw,
+  ArrowRightLeft,
   Settings2,
   Square,
   X,
@@ -21,9 +22,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import logo from './assets/logo.png';
 import { t } from './i18n';
 import Settings from './Settings';
+import MigrateDialog, { useOtherInstances } from './MigrateDialog';
 import { useCoreLogLine, useDesktop, useElapsed, type Phase } from './useDesktop';
 
-const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting', 'configuring'];
+const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting', 'configuring', 'migrating'];
 
 export default function App() {
   const { status, opLog, doneSteps, failedStep, opStartedAt, actionError, live, downloads, run, call } = useDesktop();
@@ -32,7 +34,7 @@ export default function App() {
   // While Core boots (first-start health check, start, restart, upgrade)
   // lbctl is silent, so show the newest Core log line instead.
   const coreLine = useCoreLogLine(
-    (phase === 'installing' && doneSteps >= 5) || phase === 'starting' || phase === 'restarting' || phase === 'upgrading',
+    (phase === 'installing' && doneSteps >= 5) || phase === 'starting' || phase === 'restarting' || phase === 'upgrading' || phase === 'migrating',
   );
   const elapsed = useElapsed(opStartedAt, busy);
   const error = actionError ?? status?.last_error ?? null;
@@ -46,8 +48,28 @@ export default function App() {
     };
   }, []);
 
+  const [migrateFrom, setMigrateFrom] = useState<'panel' | 'settings' | null>(null);
+  const others = useOtherInstances(phase === 'not_installed');
+  const migratable = (others ?? []).filter((i) => !i.migrated_to);
+  const migrateDialog = migrateFrom && status && (
+    <MigrateDialog
+      installed={status.phase !== 'not_installed'}
+      source={migrateFrom}
+      onClose={() => setMigrateFrom(null)}
+      onStart={(args) => {
+        setView('main');
+        run('migrate', args);
+      }}
+    />
+  );
+
   if (view === 'settings' && status) {
-    return <Settings status={status} onBack={() => setView('main')} />;
+    return (
+      <>
+        <Settings status={status} onBack={() => setView('main')} onMigrate={() => setMigrateFrom('settings')} />
+        {migrateDialog}
+      </>
+    );
   }
 
   return (
@@ -92,6 +114,29 @@ export default function App() {
             <p className="mt-3 truncate text-xs text-muted-foreground" title={status.instance_dir}>
               {t.installHint}{status.instance_dir}
             </p>
+            {migratable.length > 0 && (
+              <div className="mt-4 rounded-lg border border-primary/25 bg-primary/5 p-3">
+                <p className="text-sm font-medium">{t.migrate.found(migratable.length)}</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t.migrate.foundHint}</p>
+                <button
+                  type="button"
+                  onClick={() => setMigrateFrom('panel')}
+                  className="mt-2.5 inline-flex h-8 items-center gap-1.5 rounded-lg border border-primary/30 bg-card px-3 text-xs font-medium text-primary hover:bg-primary/10"
+                >
+                  <ArrowRightLeft className="size-3.5" />
+                  {t.migrate.open}
+                </button>
+              </div>
+            )}
+          </Card>
+        ) : phase === 'migrating' ? (
+          <Card>
+            <StatusLine phase="migrating" extra={opStartedAt ? t.elapsed(elapsed) : undefined} />
+            <p className="mt-1.5 text-sm text-muted-foreground">{t.migrate.steps[2]}</p>
+            <div className="mt-2">
+              <LiveDetail text={coreLine || live} />
+            </div>
+            <LogPanel lines={opLog} defaultOpen />
           </Card>
         ) : phase === 'installing' ? (
           <Card>
@@ -199,6 +244,7 @@ export default function App() {
         <FooterLink onClick={() => call('open_link', { url: 'https://docs.langbot.app' })}>{t.footerDocs}</FooterLink>
         <FooterLink onClick={() => call('open_link', { url: 'https://space.langbot.app' })}>{t.footerMarket}</FooterLink>
       </footer>
+      {migrateDialog}
     </div>
   );
 }

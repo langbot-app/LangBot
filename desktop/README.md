@@ -32,6 +32,10 @@ The gear icon (or the tray's "Runtime settings") opens a settings page:
 
 Saving while LangBot runs restarts it. Anything else: "Open config.yaml". Not editable here yet: the HTTP port and the plugin PyPI index (both live in lbctl's deployment record and are re-applied as environment variables on every start).
 
+## Migrating an existing instance
+
+When other lbctl-managed instances exist (`lbctl list`, minus deleted ones and Desktop's own), the welcome card and Runtime settings offer "Migrate to Desktop". The dialog previews `lbctl migrate --from <dir> --to <desktop> --dry-run` (driver, versions, files/size, warnings) once Desktop is installed; otherwise Desktop installs first. The operation runs `lbctl migrate ... --yes --verbose` (lbctl ≥ v0.6.11): it stops both instances, backs up Desktop's data, copies, fixes the config, turns off the source's autostart (the source is kept), starts Desktop, and rolls back on failure.
+
 ## Usage telemetry
 
 The launcher reports anonymous `desktop_event` records to `https://space.langbot.app/api/v1/telemetry` (contract: LANG-987): `app_launch`, `install`, `start`, `stop`, `restart`, `upgrade`, `configure`, `check_update`, `open_dashboard`, `open_browser`, `cloud_cta_click`, `quit`, each with outcome, duration and where it came from (panel / tray / startup / settings). Every record carries a random per-install id, app / Core / lbctl versions, OS, arch and locale. Failures add lbctl's failed step and error text with the home directory replaced by `~`; `configure` adds only the names of changed keys. No chat content, config values or paths.
