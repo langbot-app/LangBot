@@ -328,16 +328,6 @@ export function draftFromTask(task?: ScheduledTask | null): ScheduleDraft {
   };
 }
 
-type ExistingScheduleForEdit = Pick<
-  ScheduledTask,
-  | 'owner_type'
-  | 'owner_ref'
-  | 'owner_key'
-  | 'owner_plugin_id'
-  | 'action_type'
-  | 'action_spec'
->;
-
 /** Actions the editor shows read-only; editing keeps them exactly. */
 export const PRESERVED_ACTION_TYPES: ScheduleActionType[] = [
   'plugin_handler',
@@ -375,77 +365,101 @@ export function cadencePayload(draft: Cadence): Record<string, unknown> {
   return { schedule_type: 'cron', cron_expression: draftCron(draft), timezone };
 }
 
-export function buildSchedulePayload(
-  draft: ScheduleDraft,
-  existing?: ExistingScheduleForEdit,
-): Record<string, unknown> {
-  const schedule: Record<string, unknown> = {
-    name: draft.name.trim(),
-    description: draft.description,
-  };
-
-  // A workflow's start step owns its cadence and action.
-  if (existing?.owner_type === 'workflow') return schedule;
-
-  Object.assign(schedule, cadencePayload(draft));
-  schedule.timeout_seconds =
-    Math.max(1, Number(draft.timeout_minutes) || 5) * 60;
-  schedule.retry_policy = {
-    max_attempts: Math.min(3, Math.max(0, Number(draft.max_attempts) || 0)),
-  };
-  schedule.misfire_policy = draft.catch_up ? 'fire_once' : 'skip';
-
-  if (existing && keepsAction(existing)) {
-    schedule.action_type = existing.action_type;
-    schedule.action_spec = existing.action_spec;
-    return schedule;
-  }
+function actionPayload(draft: ScheduleDraft): Record<string, unknown> {
+  const action_type = draft.action_type;
 
   const target = {
     target_type: draft.target_type,
     target_id: draft.target_id.trim(),
   };
   if (draft.action_type === 'conversation') {
-    schedule.action_type = 'conversation';
-    schedule.action_spec = {
-      type: 'conversation',
-      bot_uuid: draft.bot_uuid,
-      target,
-      processor:
-        draft.processor_mode === 'agent'
-          ? { mode: 'agent', agent_uuid: draft.agent_uuid }
-          : { mode: 'route' },
-      instruction: draft.prompt_template,
-      allow_skip: draft.allow_skip,
+    return {
+      action_type,
+      action_spec: {
+        type: 'conversation',
+        bot_uuid: draft.bot_uuid,
+        target,
+        processor:
+          draft.processor_mode === 'agent'
+            ? { mode: 'agent', agent_uuid: draft.agent_uuid }
+            : { mode: 'route' },
+        instruction: draft.prompt_template,
+        allow_skip: draft.allow_skip,
+      },
     };
-  } else if (draft.action_type === 'agent') {
-    schedule.action_type = 'agent';
-    schedule.action_spec = {
-      type: 'agent',
-      agent_uuid: draft.agent_uuid,
-      prompt_template: draft.prompt_template,
-      conversation_mode: 'isolated',
-      response_delivery: { mode: 'none', condition: 'always' },
+  }
+  if (draft.action_type === 'agent') {
+    return {
+      action_type,
+      action_spec: {
+        type: 'agent',
+        agent_uuid: draft.agent_uuid,
+        prompt_template: draft.prompt_template,
+        conversation_mode: 'isolated',
+        response_delivery: { mode: 'none', condition: 'always' },
+      },
     };
-  } else {
-    schedule.action_type = 'bot_message';
-    schedule.action_spec = {
+  }
+  return {
+    action_type,
+    action_spec: {
       type: 'bot_message',
       bot_uuid: draft.bot_uuid,
       target,
       message_chain: [{ type: 'Plain', text: draft.message }],
-    };
-  }
-  return schedule;
+    },
+  };
+}
+
+function definitionPayload(draft: ScheduleDraft, actionReadOnly: boolean) {
+  return {
+    ...cadencePayload(draft),
+    timeout_seconds: Math.max(1, Number(draft.timeout_minutes) || 5) * 60,
+    retry_policy: {
+      max_attempts: Math.min(3, Math.max(0, Number(draft.max_attempts) || 0)),
+    },
+    misfire_policy: draft.catch_up ? 'fire_once' : 'skip',
+    ...(actionReadOnly ? {} : actionPayload(draft)),
+  };
+}
+
+export function buildSchedulePayload(
+  draft: ScheduleDraft,
+  existing?: ScheduledTask,
+): Record<string, unknown> {
+  const metadata = { name: draft.name.trim(), description: draft.description };
+  // A workflow's start step owns its cadence and action.
+  if (existing?.owner_type === 'workflow') return metadata;
+
+  const actionReadOnly = !!existing && keepsAction(existing);
+  const definition = definitionPayload(draft, actionReadOnly);
+  if (!existing) return { ...metadata, ...definition };
+
+  // The editor can display a rounded interval or a simplified action. Compare
+  // with the initial form so untouched fields keep their stored values.
+  const initial: Record<string, unknown> = definitionPayload(
+    draftFromTask(existing),
+    actionReadOnly,
+  );
+  const changes = Object.entries(definition).filter(
+    ([key, value]) => JSON.stringify(value) !== JSON.stringify(initial[key]),
+  );
+  return { ...metadata, ...Object.fromEntries(changes) };
 }
 
 /** First problem that keeps the draft from being saved, as an i18n key. */
 export function draftProblem(
   draft: ScheduleDraft,
-  existing?: ExistingScheduleForEdit | null,
+  existing?: ScheduledTask | null,
 ): string | null {
   if (!draft.name.trim()) return 'schedules.errors.name';
   if (existing?.owner_type === 'workflow') return null;
+  const changes = existing ? buildSchedulePayload(draft, existing) : null;
+  if (
+    changes &&
+    Object.keys(changes).every((key) => key === 'name' || key === 'description')
+  )
+    return null;
   if (draft.frequency === 'weekly' && !draft.weekdays.length)
     return 'schedules.errors.weekdays';
   if (draft.frequency === 'once') {
