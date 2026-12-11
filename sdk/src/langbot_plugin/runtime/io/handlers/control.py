@@ -205,11 +205,18 @@ class ControlConnectionHandler(handler.Handler):
         async def remove_plugin_installation(
             data: dict[str, Any],
         ) -> handler.ActionResponse:
-            RemovePluginInstallationRequest.model_validate(data)
+            request = RemovePluginInstallationRequest.model_validate(data)
             binding = self.current_action_context
             if not isinstance(binding, InstallationBinding):  # pragma: no cover
                 raise ValueError("REMOVE_PLUGIN_INSTALLATION requires binding")
-            result = await self.context.plugin_mgr.remove_plugin_installation(binding)
+            if request.tombstone:
+                result = await self.context.plugin_mgr.remove_plugin_installation(
+                    binding, tombstone=True
+                )
+            else:
+                result = await self.context.plugin_mgr.remove_plugin_installation(
+                    binding
+                )
             return handler.ActionResponse.success(result)
 
         @self.action(LangBotToRuntimeAction.LIST_PLUGINS)

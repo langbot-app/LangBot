@@ -70,6 +70,22 @@ class WorkspaceService:
             raise WorkspaceInvariantError('LangBot instance UUID is empty')
         return instance_uuid
 
+    async def record_plugin_activity(self, workspace_uuid: str) -> None:
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        cutoff = now - datetime.timedelta(hours=1)
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
+            await uow.execute(
+                sqlalchemy.update(Workspace)
+                .where(
+                    Workspace.uuid == workspace_uuid,
+                    Workspace.instance_uuid == self.instance_uuid,
+                    sqlalchemy.or_(
+                        Workspace.plugin_member_active_at.is_(None), Workspace.plugin_member_active_at <= cutoff
+                    ),
+                )
+                .values(plugin_member_active_at=now, updated_at=Workspace.updated_at)
+            )
+
     async def get_workspace(
         self,
         workspace_uuid: str,

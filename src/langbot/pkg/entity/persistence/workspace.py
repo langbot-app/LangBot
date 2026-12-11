@@ -85,6 +85,8 @@ def _new_uuid() -> str:
 
 class Workspace(Base):
     __tablename__ = 'workspaces'
+    plugin_member_active_at = sqlalchemy.Column(sqlalchemy.DateTime, nullable=True)
+    plugin_tombstone_notice_at = sqlalchemy.Column(sqlalchemy.DateTime, nullable=True)
 
     uuid = sqlalchemy.Column(sqlalchemy.String(36), primary_key=True, default=_new_uuid)
     instance_uuid = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)

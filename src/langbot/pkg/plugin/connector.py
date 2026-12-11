@@ -421,7 +421,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if entry is None or entry[0] != self._workspace_sync_revision:
             return None
         settings = entry[1]
-        desired_ids = {setting.installation_uuid for setting in settings}
+        runtime_settings = [setting for setting in settings if not getattr(setting, 'tombstoned_at', None)]
+        desired_ids = {setting.installation_uuid for setting in runtime_settings}
         workspace_ids = self._workspace_installations.get(execution_context.workspace_uuid, set())
         if desired_ids != workspace_ids:
             return None
@@ -432,7 +433,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         }
         if desired_ids != known_ids:
             return None
-        for setting in settings:
+        for setting in runtime_settings:
             desired = self._known_desired_states.get(setting.installation_uuid)
             if desired is None or setting.installation_uuid in self._installation_failures:
                 return None
@@ -554,6 +555,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 sqlalchemy.select(persistence_plugin.PluginSetting).where(
                     persistence_plugin.PluginSetting.workspace_uuid == workspace_uuid,
                     persistence_plugin.PluginSetting.installation_uuid == installation_uuid,
+                    persistence_plugin.PluginSetting.tombstoned_at.is_(None),
                 )
             )
             setting = result.scalar_one_or_none()
@@ -846,6 +848,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             settings = await self._load_workspace_settings(execution_context)
         desired_states: list[PluginInstallationDesiredState] = []
         for setting in settings:
+            if getattr(setting, 'tombstoned_at', None):
+                continue
             binding = self._binding_from_setting(execution_context, setting)
             runtime_handler = getattr(self, 'handler', None)
             if runtime_handler is not None:
@@ -1117,6 +1121,14 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 self._execution_from_binding(binding) for binding in projected_bindings
             )
             self._schedule_marketplace_upgrade()
+            from .tombstone import options, sweep_loop
+
+            if (
+                getattr(getattr(self.ap, 'deployment', None), 'mode', None) == 'cloud'
+                and options(self.ap).get('enabled')
+                and getattr(self, '_tombstone_task', None) is None
+            ):
+                self._tombstone_task = asyncio.create_task(sweep_loop(self.ap), name='plugin-tombstone-sweep')
             return
 
         if self.runtime_profile == 'oss_dev':
@@ -1298,7 +1310,10 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 changed = True
                 previous = self._known_desired_states.get(installation_uuid)
                 if previous is not None:
-                    await runtime_handler.remove_plugin_installation(previous.binding)
+                    if getattr(settings_by_uuid.get(installation_uuid), 'tombstoned_at', None):
+                        await runtime_handler.remove_plugin_installation(previous.binding, tombstone=True)
+                    else:
+                        await runtime_handler.remove_plugin_installation(previous.binding)
                     runtime_handler.unregister_installation_binding(previous.binding)
                     self._known_desired_states.pop(installation_uuid, None)
                     self._installation_failures.pop(installation_uuid, None)
@@ -1573,6 +1588,11 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
 
     async def aclose(self) -> None:
         self._closing = True
+        sweep_task = getattr(self, '_tombstone_task', None)
+        if sweep_task is not None:
+            sweep_task.cancel()
+            await asyncio.gather(sweep_task, return_exceptions=True)
+            self._tombstone_task = None
         self._generation += 1
         reconnect_task = self._reconnect_task
         self._reconnect_task = None
@@ -1738,7 +1758,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             )
         for setting in settings:
             plugin_id = f'{setting.plugin_author}/{setting.plugin_name}'
-            if not include_disabled and not setting.enabled:
+            if getattr(setting, 'tombstoned_at', None) or (not include_disabled and not setting.enabled):
                 continue
             if include_plugins is not None and plugin_id not in include_plugins:
                 continue
@@ -1761,6 +1781,10 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         settings = await self._load_workspace_settings(execution_context)
         for setting in settings:
             if setting.plugin_author == plugin_author and setting.plugin_name == plugin_name:
+                if require_enabled and getattr(setting, 'tombstoned_at', None):
+                    raise ValueError(
+                        f'Plugin {plugin_author}/{plugin_name} was unloaded due to inactivity. Reinstall it in the workspace.'
+                    )
                 if require_enabled and not setting.enabled:
                     from ..api.application.plugin_permissions import fail
 
@@ -3000,10 +3024,9 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         settings_by_plugin_id = {f'{setting.plugin_author}/{setting.plugin_name}': setting for setting in settings}
         for setting in settings:
             plugin_id = f'{setting.plugin_author}/{setting.plugin_name}'
-            if (
-                plugin_id not in seen_plugin_ids
-                and not setting.enabled
-                and (setting.install_info or {}).get('_manifest')
+            if plugin_id not in seen_plugin_ids and (
+                getattr(setting, 'tombstoned_at', None)
+                or (not setting.enabled and (setting.install_info or {}).get('_manifest'))
             ):
                 plugins.append(self._pending_plugin_info(setting))
                 seen_plugin_ids.add(plugin_id)
@@ -3011,6 +3034,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
 
         plugins_by_id = {}
         for plugin in plugins:
+            plugin.setdefault('tombstone', None)
             metadata = plugin.get('manifest', {}).get('manifest', {}).get('metadata', {})
             plugin_id = f'{metadata.get("author", "")}/{metadata.get("name", "")}'
             plugins_by_id[plugin_id] = plugin
@@ -3125,7 +3149,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
     async def get_plugin_info(self, author: str, plugin_name: str) -> dict[str, Any] | None:
         try:
             _, setting = await self._setting_for_plugin(author, plugin_name)
-            if not setting.enabled:
+            if not setting.enabled or getattr(setting, 'tombstoned_at', None):
                 info = self._pending_plugin_info(setting)
                 info['compatibility'] = compatibility(info['manifest']['manifest'])
                 from ..api.application.plugin_permissions import permission_status
@@ -3168,24 +3192,36 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
 
     @staticmethod
     def _pending_plugin_info(setting) -> dict[str, Any]:
-        manifest = (setting.install_info or {}).get('_manifest', {})
+        manifest = (setting.install_info or {}).get('_manifest') or {
+            'metadata': {'author': setting.plugin_author, 'name': setting.plugin_name}
+        }
+        timestamp = getattr(setting, 'tombstoned_at', None)
         return {
             'manifest': {
                 'manifest': manifest,
                 'owner': f'{setting.plugin_author}/{setting.plugin_name}',
                 'rel_path': 'manifest.yaml',
             },
-            'enabled': False,
+            'enabled': setting.enabled if timestamp else False,
             'debug': False,
             'priority': setting.priority,
             'plugin_config': setting.config,
             'components': [],
-            'status': 'pending_confirmation',
+            'status': 'tombstoned' if timestamp else 'pending_confirmation',
+            'tombstone': {
+                'tombstoned_at': timestamp.isoformat() + 'Z',
+                'reason': setting.tombstone_reason,
+                'idle_days': setting.tombstone_idle_days,
+            }
+            if timestamp
+            else None,
             'install_source': setting.install_source,
             'install_info': {},
         }
 
     async def activate_permission_installation(self, context, setting) -> None:
+        if getattr(setting, 'tombstoned_at', None):
+            return
         execution = await self.require_workspace_context(context)
         if (
             self.runtime_profile == 'oss_dev'
@@ -3238,6 +3274,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if result.rowcount != 1:
             raise RuntimeError('Plugin configuration changed concurrently')
         self._invalidate_workspace_caches(execution_context.workspace_uuid)
+        if getattr(setting, 'tombstoned_at', None):
+            return {}
         binding = InstallationBinding(
             instance_uuid=execution_context.instance_uuid,
             workspace_uuid=execution_context.workspace_uuid,
@@ -3862,6 +3900,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 'The Runner plugin is not installed in this Workspace. Open Plugins to install it; '
                 'if installation failed, check the installation task and runtime logs, then retry.'
             ) from None
+        if getattr(setting, 'tombstoned_at', None):
+            from .errors import PluginTombstonedError
+
+            raise PluginTombstonedError(
+                'The Runner plugin was unloaded due to inactivity. Open Plugins in the workspace to reinstall it.'
+            )
         if not setting.enabled:
             from ..api.application.plugin_permissions import permission_status
 

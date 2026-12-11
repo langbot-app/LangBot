@@ -256,6 +256,13 @@ class RouterGroup(abc.ABC):
                 quart.g.request_context = request_context
                 from langbot_plugin.utils.log import workspace_id
 
+                if (
+                    request_context
+                    and request_context.principal.principal_type in (PrincipalType.ACCOUNT, PrincipalType.API_KEY)
+                    and getattr(getattr(self.ap, 'deployment', None), 'mode', None) == 'cloud'
+                ):
+                    await self.ap.workspace_service.record_plugin_activity(request_context.workspace_uuid)
+
                 workspace_id.set(request_context.workspace_uuid if request_context else '-')
                 observed_at = time.monotonic()
                 try:
