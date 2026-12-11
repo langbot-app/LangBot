@@ -370,14 +370,63 @@ fn show_dashboard(app: &AppHandle, source: Option<String>) -> Result<(), String>
         return window.set_focus().map_err(|e| e.to_string());
     }
     let parsed = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    let local_origin = parsed.origin();
+    let opener = app.clone();
     WebviewWindowBuilder::new(app, "dashboard", WebviewUrl::External(parsed))
         .title("LangBot")
         .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 600.0)
         .center()
+        .initialization_script(&dashboard_init_script(app))
+        // The window only ever shows the local LangBot. Anything else, above
+        // all Space / LangBot Account OAuth, opens in the system browser,
+        // where the user is signed in and third-party sign-in providers work
+        // (they refuse embedded WebViews).
+        .on_navigation(move |target| {
+            if target.origin() == local_origin || matches!(target.scheme(), "about" | "data" | "blob") {
+                return true;
+            }
+            if matches!(target.scheme(), "http" | "https" | "mailto") {
+                let _ = opener.opener().open_url(target.as_str(), None::<&str>);
+            }
+            false
+        })
         .build()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// Injected into the LangBot window before the WebUI loads. Marks the page as
+/// running inside Desktop (the WebUI switches Space OAuth to the system
+/// browser + handoff flow when it sees this) and turns `target=_blank` links
+/// and `window.open` to other sites into plain navigations, which the
+/// navigation guard above sends to the system browser. WKWebView would
+/// otherwise ignore them silently.
+fn dashboard_init_script(app: &AppHandle) -> String {
+    let marker = serde_json::json!({ "version": app.package_info().version.to_string() });
+    format!(
+        r#"(function () {{
+  window.__LANGBOT_DESKTOP__ = Object.freeze({marker});
+  var external = function (href) {{
+    try {{ return new URL(href, location.href).origin !== location.origin; }} catch (e) {{ return false; }}
+  }};
+  document.addEventListener('click', function (event) {{
+    var link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+    if (!link || event.defaultPrevented) return;
+    // A WebView has no tabs: new-tab links load here (local) or reach the
+    // navigation guard (external, which opens the system browser).
+    if (link.target === '_blank' || external(link.href)) {{
+      event.preventDefault();
+      location.href = link.href;
+    }}
+  }}, true);
+  var open = window.open;
+  window.open = function (url) {{
+    if (url && external(String(url))) {{ location.href = String(url); return null; }}
+    return open.apply(window, arguments);
+  }};
+}})();"#
+    )
 }
 
 #[tauri::command]
