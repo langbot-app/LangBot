@@ -27,6 +27,7 @@ Current acceptance report: [EBA Adapter Acceptance Report](./acceptance-report.m
 | Slack | Migrated; private text and outbound/API plugin E2E verified | [Slack](./slack.md) |
 | WeCom Customer Service | Migrated; customer-side UI text plugin E2E verified, inbound media and platform-API live coverage pending | [WeCom Customer Service](./wecomcs.md) |
 | Kook | Migrated; unit/mocked converter and API coverage only, live acceptance pending | [Kook](./kook.md) |
+| WhatsApp | Partial; unit coverage written but not yet run, no live or plugin E2E evidence | [WhatsApp](./whatsapp.md) |
 
 ## Native streaming: first frame in group replies
 
@@ -45,12 +46,12 @@ These notifications observe adapter events without consuming them. Availability 
 | --- | --- |
 | MessageDeleted | OneBot v11, Discord, Lark, LINE, Slack, WeCom Customer Service |
 | MessageEdited | Discord, Slack, Telegram |
-| MessageReactionReceived | Discord, Lark, QQ Official, Slack, Telegram |
+| MessageReactionReceived | Discord, Lark, QQ Official, Slack, Telegram, WhatsApp |
 | GroupMemberJoined / GroupMemberLeft / BotInvitedToGroup / BotRemovedFromGroup | Discord, Lark, LINE, OneBot v11, QQ Official, Slack, Telegram |
 | GroupMemberBanned | OneBot v11, Telegram |
 | BotMuted / BotUnmuted | Telegram |
 | FeedbackReceived | DingTalk, WeComBot |
-| PlatformSpecificEventReceived | DingTalk, KOOK, Lark, LINE, Official Account, OneBot v11, QQ Official, Slack, Telegram, WeCom, WeComBot, WeCom Customer Service |
+| PlatformSpecificEventReceived | DingTalk, KOOK, Lark, LINE, Official Account, OneBot v11, QQ Official, Slack, Telegram, WeCom, WeComBot, WeCom Customer Service, WhatsApp |
 
 ## Documentation Checklist
 
