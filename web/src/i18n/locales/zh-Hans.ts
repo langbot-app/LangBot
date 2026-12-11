@@ -186,6 +186,7 @@ const zhHans = {
     unsaved: '未保存',
     configureE2b: '配置 E2B',
     e2bModes: {
+      platformCheckHint: '仅检查连通性，不创建沙箱，也不扣积分。',
       title: 'E2B 来源模式',
       platformTitle: 'LangBot 官方云沙箱',
       platformDesc: '平台托管 CubeSandbox，免填密钥，按秒扣除工作区积分。',

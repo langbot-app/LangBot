@@ -194,11 +194,15 @@ const esES = {
     unsaved: 'Sin guardar',
     configureE2b: 'Configurar E2B',
     e2bModes: {
+      platformCheckHint:
+        'Solo comprueba la conexión. No se crea ningún sandbox ni se descuentan créditos.',
       title: 'Origen de credenciales E2B',
       platformTitle: 'Sandbox oficial de LangBot',
-      platformDesc: 'CubeSandbox administrado con facturación por segundo con créditos.',
+      platformDesc:
+        'CubeSandbox administrado con facturación por segundo con créditos.',
       customTitle: 'E2B propio (BYO)',
-      customDesc: 'Usa tu propio endpoint y clave E2B; sin consumo de créditos.',
+      customDesc:
+        'Usa tu propio endpoint y clave E2B; sin consumo de créditos.',
       platformSummary:
         'Especificación base: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
       platformPolicy:

@@ -193,11 +193,14 @@ const ruRU = {
     unsaved: 'Не сохранено',
     configureE2b: 'Настроить E2B',
     e2bModes: {
+      platformCheckHint:
+        'Проверяется только подключение. Песочница не создаётся, кредиты не списываются.',
       title: 'Источник учетных данных E2B',
       platformTitle: 'Официальная песочница LangBot',
       platformDesc: 'Управляемый CubeSandbox с посекундным списанием кредитов.',
       customTitle: 'Свой E2B (BYO)',
-      customDesc: 'Используйте собственный URL и ключ E2B без списания кредитов.',
+      customDesc:
+        'Используйте собственный URL и ключ E2B без списания кредитов.',
       platformSummary:
         'Базовая конфигурация: {{cpus}} vCPU / {{gib}} GiB · Тариф: {{perSec}} кред./с ({{perHour}} кред./ч)',
       platformPolicy:

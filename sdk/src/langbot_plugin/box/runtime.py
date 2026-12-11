@@ -27,6 +27,7 @@ from langbot_plugin.runtime.event_loop_monitor import EventLoopLagMonitor
 from langbot_plugin.runtime.bounded_executor import (
     blocking_work_scope,
     run_blocking_with_backpressure,
+    run_blocking_cleanup,
 )
 
 from .backend import BaseSandboxBackend, CLISandboxBackend, DockerBackend
@@ -68,6 +69,7 @@ from .models import (
     SandboxAdmissionRevocation,
     SandboxUsageRecord,
 )
+from .usage import SandboxUsageOutbox
 from .tenancy import (
     box_namespace,
     box_runtime_namespace,
@@ -175,9 +177,9 @@ class _RuntimeSession:
     active_started_at: float = dataclasses.field(default_factory=time.time)
     billed_up_to: float = 0.0
     billing_window_index: int = 0
-    cpus: float = 1.0
-    memory_mb: int = 512
-    credential_source: str = "local"
+    sandbox_config_revision: int | None = None
+    confirmed_at: float = 0.0
+    usage_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
     template: str = ""
     juicefs: JuiceFSWorkspace | None = None
     durable_turns: set[str] | None = None
@@ -384,9 +386,7 @@ class BoxRuntime:
         self._active_exec_counts: collections.Counter[str] = collections.Counter()
         self._closing_session_tasks: dict[str, asyncio.Task[None]] = {}
         self._background_tasks: set[asyncio.Task] = set()
-        self._pending_usage_records: collections.deque[SandboxUsageRecord] = (
-            collections.deque(maxlen=10_000)
-        )
+        self._checkpoint_task: asyncio.Task | None = None
         self._identity = BoxIdentity(
             logger,
             instance_id
@@ -400,6 +400,9 @@ class BoxRuntime:
         self.instance_id = self._identity.instance_id
         self._e2b_recovery = ManagedE2BRecovery(
             self._identity.data_dir, self.instance_id, logger
+        )
+        self._usage_outbox = SandboxUsageOutbox(
+            self._identity.data_dir, self.instance_id
         )
         self._artifact_cache: ArtifactCache | None = None
         self._artifact_cache_init_lock = asyncio.Lock()
@@ -728,6 +731,15 @@ class BoxRuntime:
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
     ) -> None:
+        if spec.credential_source == "platform" and (
+            spec.backend != "e2b"
+            or spec.e2b_config is None
+            or spec.sandbox_config_revision is None
+            or spec.durable_workspace is not None
+        ):
+            raise BoxAdmissionError(
+                "Platform usage requires a versioned, ephemeral E2B connection"
+            )
         if spec.durable_workspace and (self.admission_required or context is None):
             raise BoxValidationError(
                 "Durable workspaces require a self-hosted Box with private network workspaces"
@@ -1100,8 +1112,7 @@ done
             and spec.credential_source != "platform"
         )
         platform_e2b = (
-            policy.required_backend == "e2b"
-            and spec.credential_source == "platform"
+            policy.required_backend == "e2b" and spec.credential_source == "platform"
         )
         if spec.network != BoxNetworkMode.OFF and not byo_e2b:
             raise BoxAdmissionError("Managed sandbox network access is disabled")
@@ -2127,9 +2138,14 @@ done
                 self._e2b_recovery.retry()
                 cleanup_tasks: list[asyncio.Task[None]]
                 async with self._lock:
-                    self._emit_active_usage_checkpoints_locked()
                     cleanup_tasks = self._reap_expired_admissions_locked()
                     cleanup_tasks.extend(await self._reap_expired_sessions_locked())
+                # Provider calls must not block admission expiry or hold the registry lock.
+                if self._checkpoint_task is None or self._checkpoint_task.done():
+                    self._checkpoint_task = asyncio.create_task(
+                        self.emit_active_usage_checkpoints()
+                    )
+                    self._track_background_task(self._checkpoint_task)
                 await self._wait_for_session_cleanups(cleanup_tasks)
                 await self.reap_artifact_cache()
             except asyncio.CancelledError:
@@ -2138,6 +2154,10 @@ done
                 self.logger.warning(
                     f"LangBot Box background reaper failed: {exc}", exc_info=True
                 )
+
+    async def finalize_usage(self) -> None:
+        """Stop sessions and commit final windows while the control channel is still available."""
+        await self.shutdown(release_identity=False)
 
     async def shutdown(self, *, release_identity: bool = True):
         self._shutdown_in_progress = True
@@ -3103,6 +3123,7 @@ done
             details = readiness.get("backend", {}).get("details", {})
             return {
                 **({"shell": details["shell"]} if "shell" in details else {}),
+                "sandbox_billing_version": 1,
                 "name": readiness.get("backend", {}).get("name"),
                 "available": bool(readiness.get("ready", False)),
                 "readiness": readiness,
@@ -3352,11 +3373,20 @@ done
                             existing is not None
                             and self.admission_required
                             and existing.backend.name == "e2b"
-                            and existing.backend.connection_config != spec.e2b_config
+                            and (
+                                existing.backend.connection_config != spec.e2b_config
+                                or existing.info.credential_source
+                                != spec.credential_source
+                                or (
+                                    spec.credential_source == "platform"
+                                    and (existing.info.cpus, existing.info.memory_mb)
+                                    != (spec.cpus, spec.memory_mb)
+                                )
+                            )
                         ):
                             if spec.expected_session_generation is not None:
                                 raise BoxSessionConflictError(
-                                    "Bound Box E2B credentials changed; acquire a new Box"
+                                    "Bound Box E2B configuration changed; acquire a new Box"
                                 )
                             cleanup_task = self._drop_session_locked(spec.session_id)
                         elif existing is not None:
@@ -3422,7 +3452,15 @@ done
                             alive = True
                         elif probe_due:
                             try:
-                                alive = await backend.is_session_alive(existing.info)
+                                if existing.info.credential_source == "platform":
+                                    async with existing.usage_lock:
+                                        alive = await self._confirm_usage(
+                                            existing, time.time()
+                                        )
+                                else:
+                                    alive = await backend.is_session_alive(
+                                        existing.info
+                                    )
                             except Exception as exc:
                                 if existing.recovery_owner is not None:
                                     raise
@@ -3565,6 +3603,14 @@ done
 
                     async def start_session():
                         nonlocal admission_error
+                        if spec.credential_source == "platform":
+                            if not self._identity.persistent:
+                                raise BoxError(
+                                    "Platform metering requires persistent Box storage"
+                                )
+                            await run_blocking_with_backpressure(
+                                self._usage_outbox.ensure_writable
+                            )
                         recovery_owner = None
                         if spec.durable_workspace:
                             info = await backend.start_durable_session(
@@ -3615,12 +3661,12 @@ done
                             active_started_at=started_ts,
                             billed_up_to=started_ts,
                             billing_window_index=0,
-                            cpus=spec.cpus,
-                            memory_mb=spec.memory_mb,
-                            credential_source=spec.credential_source,
+                            confirmed_at=started_ts,
+                            sandbox_config_revision=spec.sandbox_config_revision,
                             template=(
                                 spec.e2b_config.template
-                                if spec.e2b_config is not None and spec.e2b_config.template
+                                if spec.e2b_config is not None
+                                and spec.e2b_config.template
                                 else info.image
                             ),
                             juicefs=juicefs,
@@ -3922,16 +3968,19 @@ done
                 cleanup_tasks.append(cleanup_task)
         return cleanup_tasks
 
-    def _emit_session_usage(
+    async def _emit_session_usage(
         self,
         runtime_session: _RuntimeSession,
         *,
         now: float | None = None,
         final: bool = False,
     ) -> SandboxUsageRecord | None:
-        if runtime_session.credential_source != "platform":
+        if runtime_session.info.credential_source != "platform":
             return None
-        if runtime_session.workspace_key is None or not runtime_session.workspace_key[1]:
+        if (
+            runtime_session.workspace_key is None
+            or not runtime_session.workspace_key[1]
+        ):
             return None
         ts = time.time() if now is None else now
         window_start = runtime_session.billed_up_to or runtime_session.active_started_at
@@ -3949,7 +3998,9 @@ done
                 runtime_session.billed_up_to = ts
             return None
 
-        generation = runtime_session.info.session_generation or runtime_session.info.session_id
+        generation = (
+            runtime_session.info.session_generation or runtime_session.info.session_id
+        )
         window_index = runtime_session.billing_window_index
         record = SandboxUsageRecord(
             event_id=f"sbx:{generation}:{window_index}",
@@ -3957,40 +4008,83 @@ done
             session_id=runtime_session.info.session_id,
             sandbox_id=runtime_session.info.backend_session_id,
             template=runtime_session.template,
-            cpus=runtime_session.cpus,
-            memory_mb=runtime_session.memory_mb,
+            cpus=runtime_session.info.cpus,
+            memory_mb=runtime_session.info.memory_mb,
+            sandbox_config_revision=runtime_session.sandbox_config_revision,
             duration_seconds=duration,
             window_index=window_index,
             credential_source="platform",
             started_at=dt.datetime.fromtimestamp(window_start, tz=_UTC).isoformat(),
             ended_at=dt.datetime.fromtimestamp(window_end, tz=_UTC).isoformat(),
         )
-        runtime_session.billing_window_index = window_index + 1
-        runtime_session.billed_up_to = window_end
-        self._pending_usage_records.append(record)
+
+        def commit_window():
+            # The usage lock stays held through the durable commit, even on cancellation.
+            self._usage_outbox.append(record)
+            runtime_session.billing_window_index = window_index + 1
+            runtime_session.billed_up_to = window_end
+
+        await run_blocking_cleanup(commit_window)
         return record
 
-    def _emit_active_usage_checkpoints_locked(self, now: float | None = None) -> None:
-        ts = time.time() if now is None else now
-        for session in self._sessions.values():
-            if not session.closing:
-                self._emit_session_usage(session, now=ts, final=False)
+    async def _confirm_usage(self, session: _RuntimeSession, now: float) -> bool:
+        from .e2b_backend import E2BSandboxBackend
 
-    def peek_usage_records(self, limit: int = 200) -> list[dict]:
-        bounded = max(1, min(int(limit), 500))
-        records = list(self._pending_usage_records)[:bounded]
-        return [record.model_dump(mode="json") for record in records]
+        if not isinstance(session.backend, E2BSandboxBackend):
+            raise BoxValidationError("Platform usage requires the E2B backend")
+        if not await session.backend.confirm_platform_allocation(session.info):
+            return False
+        session.confirmed_at = max(session.confirmed_at, now)
+        return True
+
+    async def emit_active_usage_checkpoints(self, now: float | None = None) -> None:
+        ts = time.time() if now is None else now
+        sessions = [
+            s
+            for s in self._sessions.values()
+            if s.info.credential_source == "platform"
+            and not s.closing
+            and ts - s.billed_up_to >= 60
+        ]
+
+        async def checkpoint(session: _RuntimeSession):
+            try:
+                async with session.usage_lock:
+                    if session.closing:
+                        return
+                    try:
+                        running = await self._confirm_usage(session, ts)
+                    except BoxValidationError as exc:
+                        self.logger.warning(
+                            "Retiring unverified sandbox %s: %s",
+                            session.info.session_id,
+                            exc,
+                        )
+                        running = False
+                    if running:
+                        await self._emit_session_usage(session, now=ts)
+                        return
+                    # A missing or paused sandbox is no longer billable.
+                    async with self._lock:
+                        if self._sessions.get(session.info.session_id) is session:
+                            self._drop_session_locked(session.info.session_id)
+            except Exception as exc:
+                self.logger.warning(
+                    "Sandbox usage checkpoint failed for %s: %s",
+                    session.info.session_id,
+                    exc,
+                )
+
+        for start in range(0, len(sessions), 16):
+            await asyncio.gather(
+                *(checkpoint(session) for session in sessions[start : start + 16])
+            )
+
+    def peek_usage_records(self, limit: int = 200, offset: int = 0) -> list[dict]:
+        return self._usage_outbox.peek(limit, offset)
 
     def ack_usage_records(self, event_ids: list[str]) -> int:
-        if not event_ids:
-            return 0
-        acked = set(event_ids)
-        before = len(self._pending_usage_records)
-        self._pending_usage_records = collections.deque(
-            (r for r in self._pending_usage_records if r.event_id not in acked),
-            maxlen=10_000,
-        )
-        return before - len(self._pending_usage_records)
+        return self._usage_outbox.ack(event_ids)
 
     def _reap_completed_processes(self) -> None:
         """Bound retained diagnostics without one sleeping task per process."""
@@ -4112,8 +4206,22 @@ done
                     f"backend_session_id={runtime_session.info.backend_session_id} "
                     f"backend={runtime_session.info.backend_name}"
                 )
-                self._emit_session_usage(runtime_session, final=True)
-                await backend.stop_session(runtime_session.info)
+                if runtime_session.info.credential_source == "platform":
+                    async with runtime_session.usage_lock:
+                        try:
+                            await self._confirm_usage(runtime_session, time.time())
+                        except BoxError as exc:
+                            self.logger.warning(
+                                "Unconfirmed sandbox stop for %s: %s", session_id, exc
+                            )
+                        await backend.stop_session(runtime_session.info)
+                        await self._emit_session_usage(
+                            runtime_session,
+                            now=runtime_session.confirmed_at,
+                            final=True,
+                        )
+                else:
+                    await backend.stop_session(runtime_session.info)
                 if process_error is not None:
                     raise BoxError(
                         f"Failed to terminate managed processes in session {session_id}"

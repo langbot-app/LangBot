@@ -189,6 +189,8 @@ const viVN = {
     unsaved: 'Chưa lưu',
     configureE2b: 'Cấu hình E2B',
     e2bModes: {
+      platformCheckHint:
+        'Chỉ kiểm tra kết nối, không tạo sandbox hay trừ credit.',
       title: 'Nguồn thông tin E2B',
       platformTitle: 'Sandbox chính thức của LangBot',
       platformDesc: 'CubeSandbox do nền tảng quản lý, tính credit theo giây.',

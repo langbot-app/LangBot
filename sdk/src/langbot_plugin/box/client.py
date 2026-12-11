@@ -58,6 +58,15 @@ class BoxRuntimeClient(abc.ABC):
     @abc.abstractmethod
     async def get_backend_info(self) -> dict: ...
 
+    async def finalize_usage(self) -> None:
+        raise NotImplementedError
+
+    async def peek_usage_records(self, limit: int = 200, offset: int = 0) -> list[dict]:
+        raise NotImplementedError
+
+    async def ack_usage_records(self, event_ids: list[str]) -> int:
+        raise NotImplementedError
+
     async def get_backends(
         self,
         *,
@@ -907,14 +916,18 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             timeout=30.0,
         )
 
-    async def peek_usage_records(self, limit: int = 200) -> list[dict]:
+    async def finalize_usage(self) -> None:
+        await self._call(LangBotToBoxAction.FINALIZE_USAGE, {}, timeout=60.0)
+
+    async def peek_usage_records(self, limit: int = 200, offset: int = 0) -> list[dict]:
         data = await self._call(
             LangBotToBoxAction.PEEK_USAGE_RECORDS,
-            {"limit": limit},
+            {"limit": limit, "offset": offset},
             timeout=30.0,
         )
-        records = data.get("records") if isinstance(data, dict) else []
-        return list(records) if isinstance(records, list) else []
+        if not isinstance(data, dict) or not isinstance(data.get("records"), list):
+            raise BoxError("Invalid sandbox usage queue response")
+        return data["records"]
 
     async def ack_usage_records(self, event_ids: list[str]) -> int:
         data = await self._call(

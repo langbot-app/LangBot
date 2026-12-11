@@ -84,7 +84,9 @@ records over HTTP with the `p0_permissions` suite.
 
 ## Workspace operations
 
-Workspace sandbox reset is `workspace.sandbox.reset`, available to members, API keys and support administrators with `workspace.update` through `DELETE /api/v1/workspaces/current/sandbox`. It atomically removes this Workspace's backend, private E2B configuration and limit overrides. Repeated reset is supported. In-flight tasks retain their snapshots. The operation has `exposure='none'`, so MCP, Workspace assistant and plugin tools do not acquire it. The SDK proxy catalog is unchanged. `lbctl` requires `workspace.view` for its independent readback.
+The `workspace.sandbox.update`, `.check` and `.test` operations accept an optional `e2b_source` through HTTP and MCP. Use `platform` without a draft for the managed sandbox, or `workspace` with a draft or saved BYO credentials. Selecting the platform keeps saved workspace credentials. Both platform checks are read-only. Only a workspace connection test can create a temporary sandbox. The settings response exposes pricing and availability in `platform_sandbox` without returning platform endpoints or keys.
+
+Workspace sandbox reset is `workspace.sandbox.reset`, available to members, API keys and support administrators with `workspace.update` through `DELETE /api/v1/workspaces/current/sandbox`. It atomically removes this Workspace's backend, credential source, private E2B configuration and limit overrides. Repeated reset is supported. In-flight tasks retain their snapshots. The operation has `exposure='none'`, so MCP, Workspace assistant and plugin tools do not acquire it. The SDK proxy catalog is unchanged. `lbctl` requires `workspace.view` for its independent readback.
 
 The CLI capability response also advertises the existing `plugin.permissions.get` operation. Permission approval continues to use the existing account-only confirmation path. `lbctl` reads requested/effective permissions and directs the user to the WebUI extensions page in the selected Workspace.
 

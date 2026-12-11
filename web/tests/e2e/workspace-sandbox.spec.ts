@@ -6,7 +6,7 @@ import {
 
 async function setup(
   page: Page,
-  mode: 'owner' | 'viewer' | 'unavailable' = 'owner',
+  mode: 'owner' | 'viewer' | 'unavailable' | 'platform' = 'owner',
 ) {
   const workspace = makeWorkspaceEntry(
     'sandbox-workspace',
@@ -23,7 +23,12 @@ async function setup(
     workspaces: [workspace],
   });
   let backend =
-    mode === 'viewer' ? 'e2b' : mode === 'unavailable' ? 'nsjail' : 'docker';
+    mode === 'viewer' || mode === 'platform'
+      ? 'e2b'
+      : mode === 'unavailable'
+        ? 'nsjail'
+        : 'docker';
+  let source = mode === 'platform' ? 'deployment' : 'workspace';
   let config = {
     api_url: 'http://e2b-api.test:3000',
     sandbox_url: 'http://e2b-proxy.test:3001',
@@ -46,15 +51,17 @@ async function setup(
   await page.route('**/api/v1/workspaces/current/sandbox**', async (route) => {
     const request = route.request();
     if (request.method() === 'POST') {
-      const draft = request.postDataJSON().e2b;
-      (request.url().endsWith('/test') ? runs : checks).push(draft);
-      e2bAvailable = draft.api_key !== 'invalid';
+      const body = request.postDataJSON();
+      (request.url().endsWith('/test') ? runs : checks).push(body);
+      e2bAvailable = body.e2b?.api_key !== 'invalid';
       reason = e2bAvailable ? null : 'authentication_failed';
     }
     if (request.method() === 'PUT') {
       expect(request.headers()['x-workspace-id']).toBe('sandbox-workspace');
       const body = request.postDataJSON();
       writes.push(body);
+      if (body.e2b_source)
+        source = body.e2b_source === 'platform' ? 'deployment' : 'workspace';
       backend = body.backend;
       limits = body.limits || limits;
       if (body.e2b)
@@ -95,8 +102,20 @@ async function setup(
           e2b: {
             ...config,
             api_key_configured: mode !== 'unavailable' || writes.length > 0,
-            source: 'workspace',
+            source,
           },
+          platform_sandbox:
+            mode === 'platform'
+              ? {
+                  ready: true,
+                  default_cpus: 0.5,
+                  memory_mb_per_vcpu: 1027,
+                  credits_per_vcpu_second: 10,
+                  credits_per_gib_second: 5,
+                  min_charge_seconds: 10,
+                  min_balance_credits: 5001,
+                }
+              : undefined,
           backends: [
             {
               name: 'docker',
@@ -128,6 +147,54 @@ async function setup(
   await page.goto('/home?action=showExecutionEnvironmentSettings');
   return { writes, checks, runs, backend: () => backend };
 }
+
+test('platform checks are read-only and switching sources keeps the saved BYO credentials private', async ({
+  page,
+}) => {
+  const state = await setup(page, 'platform');
+  const platform = page.getByRole('radio', {
+    name: /LangBot Official Sandbox/,
+  });
+  const custom = page.getByRole('radio', { name: /Custom E2B/ });
+  const save = page.getByRole('button', { name: 'Save changes', exact: true });
+  await expect(platform).toHaveAttribute('aria-checked', 'true');
+  // 0.5 vCPU at 1027 MiB/vCPU rounds to 514 MiB before pricing.
+  await expect(page.getByText(/5\.41 credits\/hr/)).toBeVisible();
+  await expect(
+    page.getByText(/Minimum balance: 1\.0002 credits/),
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Test connection', exact: true })
+    .click();
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible();
+  expect(state.checks).toEqual([{ e2b_source: 'platform' }]);
+  expect(state.runs).toHaveLength(0);
+  await custom.click();
+  await expect(page.getByText('Connected', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('API Key', { exact: true })).toHaveValue('');
+  await save.click();
+  await expect(custom).toContainText('Active');
+  expect(state.writes[0]).toEqual({
+    backend: 'e2b',
+    e2b_source: 'workspace',
+    limits: {},
+  });
+  await page.getByLabel('API Key', { exact: true }).fill('unsubmitted-key');
+  await platform.click();
+  await save.click();
+  await expect(platform).toContainText('Active');
+  expect(state.writes[1]).toEqual({
+    backend: 'e2b',
+    e2b_source: 'platform',
+    limits: {},
+  });
+  expect(state.checks).toEqual([
+    { e2b_source: 'platform' },
+    { e2b_source: 'workspace' },
+    { e2b_source: 'platform' },
+  ]);
+  expect(state.runs).toHaveLength(0);
+});
 
 test('selection and E2B drafts require explicit confirmation; failed checks do not save', async ({
   page,

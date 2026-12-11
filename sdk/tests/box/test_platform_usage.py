@@ -1,0 +1,257 @@
+"""Exercise platform compute accounting with the real E2B client and a local API."""
+
+from __future__ import annotations
+
+import datetime as dt
+import inspect
+import logging
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from e2b import AsyncSandbox
+
+from langbot_plugin.box import e2b_backend
+from langbot_plugin.box.actions import LangBotToBoxAction
+from langbot_plugin.box.client import ActionRPCBoxClient
+from langbot_plugin.box.errors import (
+    BoxError,
+    BoxSessionConflictError,
+    BoxSessionNotFoundError,
+)
+from langbot_plugin.box.models import BoxSpec, SandboxAdmissionGrant
+from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.box.server import BoxServerHandler
+from langbot_plugin.entities.io.context import ActionContext
+
+
+_LOG = logging.getLogger(__name__)
+_CONTEXT = ActionContext(
+    instance_uuid="host-a", workspace_uuid="ws-1", placement_generation=1
+)
+
+
+@pytest.fixture
+async def provider(monkeypatch):
+    monkeypatch.setattr(e2b_backend, "_AsyncSandbox", AsyncSandbox)
+    monkeypatch.setattr(e2b_backend, "_e2b_available", True)
+    state = {"cpuCount": 2, "memoryMB": 4096, "state": "running"}
+    calls = []
+    sandbox = dict(
+        templateID="base", sandboxID="test-sbx", clientID="client", envdVersion="0.3.1"
+    )
+
+    async def handle(request):
+        calls.append(
+            (request.method, await request.json() if request.method == "POST" else None)
+        )
+        if request.method == "POST":
+            return web.json_response(sandbox, status=201)
+        if request.method == "DELETE":
+            state.update(state.pop("next_size", {}))
+            return web.Response(status=204)
+        if state["state"] == "gone":
+            return web.json_response({"code": 404, "message": "gone"}, status=404)
+        return web.json_response(
+            dict(
+                **sandbox,
+                **state,
+                startedAt="2026-01-01T00:00:00Z",
+                endAt="2026-01-01T01:00:00Z",
+                diskSizeMB=1024,
+            )
+        )
+
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", handle)
+    async with TestServer(app) as server:
+        base = str(server.make_url("/")).rstrip("/")
+        spec = BoxSpec(
+            session_id="s",
+            backend="e2b",
+            image="base",
+            cpus=2.0,
+            memory_mb=4096,
+            credential_source="platform",
+            sandbox_config_revision=9,
+            e2b_config={"api_url": base, "sandbox_url": base, "api_key": "test-key"},
+        )
+        yield state, calls, spec
+
+
+async def test_usage_survives_restart_and_rpc_finalization(
+    provider, tmp_path, monkeypatch
+):
+    _, calls, spec = provider
+    runtime = BoxRuntime(_LOG, data_dir=tmp_path)
+    await runtime.create_session(spec, action_context=_CONTEXT)
+    assert calls[0][0] == "POST"
+    if "cpu_count" in inspect.signature(AsyncSandbox.create).parameters:
+        assert calls[0][1]["cpuCount"] == 2
+        assert calls[0][1]["memoryMB"] == 4096
+    assert calls[1][0] == "GET"
+
+    started = runtime._sessions["s"].active_started_at
+    await runtime.emit_active_usage_checkpoints(now=started + 62.25)
+    await runtime.create_session(
+        spec.model_copy(update={"sandbox_config_revision": 10}), action_context=_CONTEXT
+    )
+    monkeypatch.setattr("langbot_plugin.box.runtime.time.time", lambda: started + 67.5)
+
+    handler = BoxServerHandler(
+        MagicMock(),
+        runtime,
+        host_control_authenticated=True,
+        trusted_instance_uuid="host-a",
+    )
+
+    async def call(action, data, **kwargs):
+        handler.validate_inbound_action_context(action.value, kwargs["action_context"])
+        return (await handler.actions[action.value](data)).data
+
+    client = ActionRPCBoxClient(_LOG)
+    client.set_handler(MagicMock(call_action=AsyncMock(side_effect=call)))
+    await client.finalize_usage()
+    assert calls[-1][0] == "DELETE"
+    first, last = await client.peek_usage_records()
+    assert [first["duration_seconds"], last["duration_seconds"]] == [62, 6]
+    assert first["sandbox_config_revision"] == last["sandbox_config_revision"] == 9
+    assert await client.peek_usage_records(limit=1, offset=1) == [last]
+    assert await client.ack_usage_records([last["event_id"]]) == 1
+    await runtime.shutdown()
+
+    recovered = BoxRuntime(_LOG, data_dir=tmp_path)
+    assert recovered.peek_usage_records() == [first]
+    other = BoxRuntime(_LOG, data_dir=tmp_path, instance_id="other")
+    assert other.peek_usage_records() == []
+    assert recovered.ack_usage_records([last["event_id"]]) == 0
+    assert recovered.ack_usage_records([first["event_id"]]) == 1
+    assert recovered.peek_usage_records() == []
+
+
+@pytest.mark.parametrize(
+    "field,value", [("cpuCount", 1), ("memoryMB", 2048), ("state", "gone")]
+)
+async def test_unverified_size_is_retired_before_use(provider, tmp_path, field, value):
+    state, calls, spec = provider
+    state[field] = value
+    runtime = BoxRuntime(_LOG, data_dir=tmp_path)
+    with pytest.raises(BoxError):
+        await runtime.create_session(spec, action_context=_CONTEXT)
+    assert [method for method, _ in calls] == ["POST", "GET", "DELETE"]
+    assert runtime.get_sessions() == []
+    assert runtime.peek_usage_records() == []
+
+
+@pytest.mark.parametrize("state_name", ["gone", "paused"])
+async def test_retired_provider_session_stops_billing(provider, tmp_path, state_name):
+    state, calls, spec = provider
+    runtime = BoxRuntime(_LOG, data_dir=tmp_path)
+    await runtime.create_session(spec, action_context=_CONTEXT)
+    session = runtime._sessions["s"]
+    await runtime.emit_active_usage_checkpoints(now=session.active_started_at + 60)
+    state["state"] = state_name
+    await runtime.emit_active_usage_checkpoints(now=session.active_started_at + 120)
+    await runtime.finalize_usage()
+    assert [row["duration_seconds"] for row in runtime.peek_usage_records()] == [60]
+    assert calls[-1][0] == "DELETE"
+
+
+async def test_bound_session_is_not_recreated_when_provider_loses_it(
+    provider, tmp_path
+):
+    state, calls, spec = provider
+    runtime = BoxRuntime(_LOG, data_dir=tmp_path)
+    await runtime.create_session(spec, action_context=_CONTEXT)
+    session = runtime._sessions["s"]
+    session.liveness_checked_at = None
+    state["state"] = "gone"
+    bound = spec.model_copy(
+        update={"expected_session_generation": session.info.session_generation}
+    )
+    with pytest.raises(BoxSessionNotFoundError):
+        await runtime.create_session(bound, action_context=_CONTEXT)
+    assert sum(method == "POST" for method, _ in calls) == 1
+    assert runtime.peek_usage_records() == []
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        LangBotToBoxAction.FINALIZE_USAGE,
+        LangBotToBoxAction.PEEK_USAGE_RECORDS,
+        LangBotToBoxAction.ACK_USAGE_RECORDS,
+    ],
+)
+async def test_usage_controls_require_authenticated_host(action):
+    handler = BoxServerHandler(
+        MagicMock(),
+        BoxRuntime(_LOG),
+        host_control_authenticated=False,
+        trusted_instance_uuid="host-a",
+    )
+    with pytest.raises(PermissionError):
+        handler.validate_inbound_action_context(action.value, None)
+
+
+async def test_resize_replaces_only_unbound_managed_sandbox(provider, tmp_path):
+    state, calls, spec = provider
+    runtime = BoxRuntime(_LOG, data_dir=tmp_path)
+    runtime.init(
+        {"backend": "e2b", "admission": {"required": True, "required_backend": "e2b"}}
+    )
+    assert (await runtime.get_backend_info())["sandbox_billing_version"] == 1
+    await runtime.upsert_sandbox_admission_grant(
+        SandboxAdmissionGrant(
+            instance_uuid=_CONTEXT.instance_uuid,
+            workspace_uuid=_CONTEXT.workspace_uuid,
+            execution_generation=1,
+            entitlement_revision=1,
+            expires_at=dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=180),
+            max_sessions=1,
+            max_managed_processes=0,
+        )
+    )
+    initial = await runtime.create_session(spec, _CONTEXT)
+    resized = spec.model_copy(
+        update={"cpus": 1.0, "memory_mb": 2048, "sandbox_config_revision": 10}
+    )
+    with pytest.raises(BoxSessionConflictError):
+        await runtime.create_session(
+            resized.model_copy(
+                update={"expected_session_generation": initial["session_generation"]}
+            ),
+            _CONTEXT,
+        )
+    assert sum(method == "POST" for method, _ in calls) == 1
+    state["next_size"] = {"cpuCount": 1, "memoryMB": 2048}
+    current = await runtime.create_session(resized, _CONTEXT)
+    assert current["session_generation"] != initial["session_generation"]
+    await runtime.finalize_usage()
+    assert [row["sandbox_config_revision"] for row in runtime.peek_usage_records()] == [
+        9,
+        10,
+    ]
+
+
+async def test_outbox_write_failure_does_not_advance_window(
+    provider, tmp_path, monkeypatch
+):
+    _, _, spec = provider
+    runtime = BoxRuntime(_LOG, data_dir=tmp_path)
+    await runtime.create_session(spec, _CONTEXT)
+    session = runtime._sessions["s"]
+    started = session.active_started_at
+    with monkeypatch.context() as m:
+        m.setattr(
+            runtime._usage_outbox, "append", MagicMock(side_effect=OSError("disk full"))
+        )
+        await runtime.emit_active_usage_checkpoints(now=started + 63)
+    assert runtime.peek_usage_records() == []
+    assert session.billed_up_to == started
+    await runtime.emit_active_usage_checkpoints(now=started + 75)
+    assert [
+        (r["window_index"], r["duration_seconds"]) for r in runtime.peek_usage_records()
+    ] == [(0, 75)]
+    await runtime.finalize_usage()

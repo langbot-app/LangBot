@@ -187,6 +187,8 @@ const thTH = {
     unsaved: 'ยังไม่บันทึก',
     configureE2b: 'ตั้งค่า E2B',
     e2bModes: {
+      platformCheckHint:
+        'ตรวจสอบการเชื่อมต่อเท่านั้น ไม่มีการสร้างแซนด์บ็อกซ์หรือหักเครดิต',
       title: 'แหล่งข้อมูลรับรอง E2B',
       platformTitle: 'แซนด์บ็อกซ์ทางการของ LangBot',
       platformDesc: 'CubeSandbox ที่จัดการโดยแพลตฟอร์ม คิดเครดิตรายวินาที',

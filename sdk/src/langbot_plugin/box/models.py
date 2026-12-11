@@ -418,6 +418,7 @@ class BoxSpec(pydantic.BaseModel):
     pids_limit: int = 128
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
+    sandbox_config_revision: int | None = pydantic.Field(default=None, ge=1)
     credential_source: Literal["platform", "workspace", "local"] = "local"
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -671,6 +672,7 @@ class SandboxUsageRecord(pydantic.BaseModel):
     memory_mb: int
     duration_seconds: int
     window_index: int = 0
+    sandbox_config_revision: int | None = None
     credential_source: Literal["platform", "workspace", "local"] = "local"
     started_at: str
     ended_at: str

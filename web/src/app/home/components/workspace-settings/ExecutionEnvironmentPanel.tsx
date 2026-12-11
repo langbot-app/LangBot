@@ -71,6 +71,16 @@ const SANDBOX_LABELS: Record<string, string> = {
 
 const DEFAULT_E2B_API_URL = 'https://api.e2b.app';
 const DEFAULT_E2B_SANDBOX_URL = 'https://sandbox.e2b.app';
+const CREDITS_PER_DISPLAY_CREDIT = 5000;
+
+function activeSource(
+  settings: WorkspaceSandboxSettings | null,
+): E2BSourceMode {
+  return settings?.e2b?.source !== 'workspace' &&
+    settings?.platform_sandbox?.ready
+    ? 'platform'
+    : 'workspace';
+}
 
 function renderBackendIcon(name: string) {
   switch (name) {
@@ -147,13 +157,7 @@ export default function ExecutionEnvironmentPanel({
         template: settings.e2b?.template || 'base',
         api_key: '',
       });
-      const initialMode: E2BSourceMode =
-        settings.e2b?.source === 'workspace'
-          ? 'workspace'
-          : settings.platform_sandbox?.ready
-            ? 'platform'
-            : 'workspace';
-      setE2bMode(initialMode);
+      setE2bMode(activeSource(settings));
       setE2bReady(
         settings.backends.some(
           (item) =>
@@ -235,12 +239,15 @@ export default function ExecutionEnvironmentPanel({
     draftBackend !== (sandbox?.effective_backend || '');
 
   const platformReady = Boolean(sandbox?.platform_sandbox?.ready);
-  const activeE2bMode: E2BSourceMode =
-    sandbox?.e2b?.source === 'workspace'
-      ? 'workspace'
-      : platformReady
-        ? 'platform'
-        : 'workspace';
+  const activeE2bMode = activeSource(sandbox);
+  const platformSelected = e2bMode === 'platform' && platformReady;
+  const targetSource =
+    draftBackend === 'e2b' && sandbox?.platform_sandbox ? e2bMode : undefined;
+  const checkHint = t(
+    platformSelected
+      ? 'workspaceSandbox.e2bModes.platformCheckHint'
+      : 'workspaceSandbox.checkHint',
+  );
 
   const e2bModeDirty =
     draftBackend === 'e2b' && platformReady && e2bMode !== activeE2bMode;
@@ -254,6 +261,12 @@ export default function ExecutionEnvironmentPanel({
       Boolean(e2bDraft.api_key));
 
   const e2bDirty = e2bMode === 'workspace' && e2bFieldsDirty;
+  const e2bPayload =
+    draftBackend === 'e2b' &&
+    !platformSelected &&
+    (e2bFieldsDirty || !sandbox?.e2b?.api_key_configured)
+      ? e2bDraft
+      : undefined;
 
   const sandboxDirty =
     limitsDirty || switchingBackend || e2bModeDirty || e2bDirty;
@@ -331,6 +344,10 @@ export default function ExecutionEnvironmentPanel({
 
   function editE2b(field: keyof E2BConfigInput, value: string) {
     setE2bDraft((current) => ({ ...current, [field]: value }));
+    resetE2bCheck();
+  }
+
+  function resetE2bCheck() {
     setE2bReady(false);
     setDetectedBackends((current) =>
       current.map((item) =>
@@ -339,6 +356,7 @@ export default function ExecutionEnvironmentPanel({
               ...item,
               available: false,
               template_validated: false,
+              template_validation: undefined,
               reason: 'not_checked',
             }
           : item,
@@ -353,20 +371,27 @@ export default function ExecutionEnvironmentPanel({
       setCheckingSandbox(true);
     }
     try {
-      const targetSource: E2BSourceMode | undefined =
-        draftBackend === 'e2b' && platformReady ? e2bMode : undefined;
       const result =
-        testRun && draftBackend === 'e2b'
-          ? await backendClient.testWorkspaceSandbox(
-              e2bMode === 'workspace' ? e2bDraft : undefined,
-              targetSource,
-            )
-          : await backendClient.getWorkspaceSandbox(true);
+        testRun && !platformSelected
+          ? await backendClient.testWorkspaceSandbox(e2bDraft, targetSource)
+          : draftBackend === 'e2b' && (testRun || sandboxDirty)
+            ? await backendClient.checkWorkspaceSandbox(
+                e2bPayload,
+                targetSource,
+              )
+            : await backendClient.getWorkspaceSandbox(true);
+      if (!testRun && !sandboxDirty) {
+        setSandbox(result);
+        resetSandboxDraft(result);
+        return;
+      }
       setDetectedBackends(result.backends);
       setE2bReady(
         result.backends.some(
           (item) =>
-            item.name === 'e2b' && item.available && item.template_validated,
+            item.name === 'e2b' &&
+            item.available &&
+            ((testRun && platformSelected) || item.template_validated),
         ),
       );
     } catch {
@@ -381,14 +406,6 @@ export default function ExecutionEnvironmentPanel({
   async function saveSandbox() {
     setSavingSandbox(true);
     try {
-      const targetSource: E2BSourceMode | undefined =
-        draftBackend === 'e2b' && platformReady ? e2bMode : undefined;
-      const e2bPayload =
-        draftBackend === 'e2b' &&
-        e2bMode === 'workspace' &&
-        (e2bFieldsDirty || !sandbox?.e2b?.api_key_configured)
-          ? e2bDraft
-          : undefined;
       // Preflight performs read-only checks only; saving never creates a sandbox.
       const checked =
         draftBackend === 'e2b'
@@ -458,7 +475,8 @@ export default function ExecutionEnvironmentPanel({
 
   const showE2bFeedback =
     e2bReady ||
-    selectedEnvironment?.template_validation === 'unsupported' ||
+    (!platformSelected &&
+      selectedEnvironment?.template_validation === 'unsupported') ||
     (!e2bReady &&
       selectedReasonText &&
       selectedEnvironment?.reason !== 'missing_credentials' &&
@@ -546,7 +564,7 @@ export default function ExecutionEnvironmentPanel({
     <>
       <PanelBody className="space-y-4">
         {sandbox?.backend &&
-          !detectedBackends.some(
+          !sandbox.backends.some(
             (item) => item.name === sandbox.backend && item.available,
           ) && (
             <div
@@ -675,13 +693,13 @@ export default function ExecutionEnvironmentPanel({
                     <button
                       type="button"
                       className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                      aria-label={t('workspaceSandbox.checkHint')}
+                      aria-label={checkHint}
                     >
                       <HelpCircle className="size-3.5" />
                     </button>
                   </TooltipTrigger>
                   <TooltipContent className="max-w-xs">
-                    {t('workspaceSandbox.checkHint')}
+                    {checkHint}
                   </TooltipContent>
                 </Tooltip>
                 {e2bReady && (
@@ -718,7 +736,9 @@ export default function ExecutionEnvironmentPanel({
                   </span>
                 </TooltipTrigger>
                 <TooltipContent className="max-w-xs">
-                  {t('workspaceSandbox.testRunCost')}
+                  {platformSelected
+                    ? checkHint
+                    : t('workspaceSandbox.testRunCost')}
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -756,8 +776,13 @@ export default function ExecutionEnvironmentPanel({
                         type="button"
                         role="radio"
                         aria-checked={isSelected}
-                        disabled={savingSandbox || !canUpdate || !e2bConfigurable}
-                        onClick={() => setE2bMode(option.mode)}
+                        disabled={busy || !canUpdate || !e2bConfigurable}
+                        onClick={() => {
+                          if (!isSelected) {
+                            setE2bMode(option.mode);
+                            resetE2bCheck();
+                          }
+                        }}
                         className={cn(
                           'flex flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                           isSelected
@@ -790,16 +815,19 @@ export default function ExecutionEnvironmentPanel({
                   <div className="space-y-1.5 rounded-md border bg-muted/30 p-3 text-xs">
                     {(() => {
                       const ps = sandbox.platform_sandbox;
-                      const gib = Number(
-                        ((ps.default_cpus * ps.memory_mb_per_vcpu) / 1024).toFixed(2),
+                      const memoryMb = Math.max(
+                        256,
+                        Math.round(ps.default_cpus * ps.memory_mb_per_vcpu),
                       );
-                      const perSec = (
+                      const gib = memoryMb / 1024;
+                      const rate =
                         (ps.default_cpus * ps.credits_per_vcpu_second +
                           gib * ps.credits_per_gib_second) /
-                        5000
-                      ).toFixed(4);
-                      const perHour = (Number(perSec) * 3600).toFixed(2);
-                      const minBalance = (ps.min_balance_credits / 5000).toFixed(2);
+                        CREDITS_PER_DISPLAY_CREDIT;
+                      const perSec = Number(rate.toPrecision(6));
+                      const perHour = (rate * 3600).toFixed(2);
+                      const minBalance =
+                        ps.min_balance_credits / CREDITS_PER_DISPLAY_CREDIT;
                       const notice = ps.display_notice?.trim() || '';
                       const rulesUrl = ps.billing_rules_url?.trim() || '';
                       const safeRulesUrl =
@@ -812,7 +840,7 @@ export default function ExecutionEnvironmentPanel({
                           <div className="font-medium text-foreground">
                             {t('workspaceSandbox.e2bModes.platformSummary', {
                               cpus: ps.default_cpus,
-                              gib,
+                              gib: Number(gib.toFixed(3)),
                               perSec,
                               perHour,
                             })}
@@ -836,7 +864,9 @@ export default function ExecutionEnvironmentPanel({
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
                               >
-                                {t('workspaceSandbox.e2bModes.billingRulesLink')}
+                                {t(
+                                  'workspaceSandbox.e2bModes.billingRulesLink',
+                                )}
                                 <ExternalLink className="size-3" />
                               </a>
                             </div>
@@ -851,165 +881,171 @@ export default function ExecutionEnvironmentPanel({
 
             {(!platformReady || e2bMode === 'workspace') && (
               <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="e2b-api-url" className="text-xs">
-                    {t('workspaceSandbox.apiUrl')}
-                  </Label>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                        aria-label={t('workspaceSandbox.e2bHints.apiUrl')}
-                      >
-                        <HelpCircle className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      {t('workspaceSandbox.e2bHints.apiUrl')}
-                    </TooltipContent>
-                  </Tooltip>
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor="e2b-api-url" className="text-xs">
+                      {t('workspaceSandbox.apiUrl')}
+                    </Label>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
+                          aria-label={t('workspaceSandbox.e2bHints.apiUrl')}
+                        >
+                          <HelpCircle className="size-3.5" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        {t('workspaceSandbox.e2bHints.apiUrl')}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <Input
+                    id="e2b-api-url"
+                    type="url"
+                    value={e2bDraft.api_url}
+                    placeholder={DEFAULT_E2B_API_URL}
+                    onChange={(event) => editE2b('api_url', event.target.value)}
+                    disabled={
+                      savingSandbox ||
+                      checkingSandbox ||
+                      testingE2b ||
+                      !canUpdate ||
+                      !e2bConfigurable
+                    }
+                  />
                 </div>
-                <Input
-                  id="e2b-api-url"
-                  type="url"
-                  value={e2bDraft.api_url}
-                  placeholder={DEFAULT_E2B_API_URL}
-                  onChange={(event) => editE2b('api_url', event.target.value)}
-                  disabled={
-                    savingSandbox ||
-                    checkingSandbox ||
-                    testingE2b ||
-                    !canUpdate ||
-                    !e2bConfigurable
-                  }
-                />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="e2b-sandbox-url" className="text-xs">
-                    {t('workspaceSandbox.sandboxUrl')}
-                  </Label>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                        aria-label={t('workspaceSandbox.e2bHints.sandboxUrl')}
-                      >
-                        <HelpCircle className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      {t('workspaceSandbox.e2bHints.sandboxUrl')}
-                    </TooltipContent>
-                  </Tooltip>
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor="e2b-sandbox-url" className="text-xs">
+                      {t('workspaceSandbox.sandboxUrl')}
+                    </Label>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
+                          aria-label={t('workspaceSandbox.e2bHints.sandboxUrl')}
+                        >
+                          <HelpCircle className="size-3.5" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        {t('workspaceSandbox.e2bHints.sandboxUrl')}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <Input
+                    id="e2b-sandbox-url"
+                    type="url"
+                    value={e2bDraft.sandbox_url}
+                    placeholder={DEFAULT_E2B_SANDBOX_URL}
+                    onChange={(event) =>
+                      editE2b('sandbox_url', event.target.value)
+                    }
+                    disabled={
+                      savingSandbox ||
+                      checkingSandbox ||
+                      testingE2b ||
+                      !canUpdate ||
+                      !e2bConfigurable
+                    }
+                  />
                 </div>
-                <Input
-                  id="e2b-sandbox-url"
-                  type="url"
-                  value={e2bDraft.sandbox_url}
-                  placeholder={DEFAULT_E2B_SANDBOX_URL}
-                  onChange={(event) =>
-                    editE2b('sandbox_url', event.target.value)
-                  }
-                  disabled={
-                    savingSandbox ||
-                    checkingSandbox ||
-                    testingE2b ||
-                    !canUpdate ||
-                    !e2bConfigurable
-                  }
-                />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="e2b-api-key" className="text-xs">
-                    API Key
-                  </Label>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                        aria-label={t('workspaceSandbox.e2bHints.apiKey')}
-                      >
-                        <HelpCircle className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      {t('workspaceSandbox.e2bHints.apiKey')}
-                    </TooltipContent>
-                  </Tooltip>
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor="e2b-api-key" className="text-xs">
+                      API Key
+                    </Label>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
+                          aria-label={t('workspaceSandbox.e2bHints.apiKey')}
+                        >
+                          <HelpCircle className="size-3.5" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        {t('workspaceSandbox.e2bHints.apiKey')}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <Input
+                    id="e2b-api-key"
+                    type="password"
+                    autoComplete="new-password"
+                    value={e2bDraft.api_key || ''}
+                    placeholder={t(
+                      sandbox?.e2b?.api_key_configured
+                        ? 'workspaceSandbox.keyConfigured'
+                        : 'workspaceSandbox.keyRequired',
+                    )}
+                    onChange={(event) => editE2b('api_key', event.target.value)}
+                    disabled={
+                      savingSandbox ||
+                      checkingSandbox ||
+                      testingE2b ||
+                      !canUpdate ||
+                      !e2bConfigurable
+                    }
+                  />
                 </div>
-                <Input
-                  id="e2b-api-key"
-                  type="password"
-                  autoComplete="new-password"
-                  value={e2bDraft.api_key || ''}
-                  placeholder={t(
-                    sandbox?.e2b?.api_key_configured
-                      ? 'workspaceSandbox.keyConfigured'
-                      : 'workspaceSandbox.keyRequired',
-                  )}
-                  onChange={(event) => editE2b('api_key', event.target.value)}
-                  disabled={
-                    savingSandbox ||
-                    checkingSandbox ||
-                    testingE2b ||
-                    !canUpdate ||
-                    !e2bConfigurable
-                  }
-                />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <Label htmlFor="e2b-template" className="text-xs">
-                    {t('workspaceSandbox.template')}
-                  </Label>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
-                        aria-label={t('workspaceSandbox.e2bHints.template')}
-                      >
-                        <HelpCircle className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      {t('workspaceSandbox.e2bHints.template')}
-                    </TooltipContent>
-                  </Tooltip>
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor="e2b-template" className="text-xs">
+                      {t('workspaceSandbox.template')}
+                    </Label>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          className="inline-flex text-muted-foreground transition-colors hover:text-foreground"
+                          aria-label={t('workspaceSandbox.e2bHints.template')}
+                        >
+                          <HelpCircle className="size-3.5" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        {t('workspaceSandbox.e2bHints.template')}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <Input
+                    id="e2b-template"
+                    value={e2bDraft.template}
+                    placeholder="base"
+                    onChange={(event) =>
+                      editE2b('template', event.target.value)
+                    }
+                    disabled={
+                      savingSandbox ||
+                      checkingSandbox ||
+                      testingE2b ||
+                      !canUpdate ||
+                      !e2bConfigurable
+                    }
+                  />
                 </div>
-                <Input
-                  id="e2b-template"
-                  value={e2bDraft.template}
-                  placeholder="base"
-                  onChange={(event) => editE2b('template', event.target.value)}
-                  disabled={
-                    savingSandbox ||
-                    checkingSandbox ||
-                    testingE2b ||
-                    !canUpdate ||
-                    !e2bConfigurable
-                  }
-                />
               </div>
-            </div>
             )}
 
             {showE2bFeedback && (
               <div className="space-y-1 text-xs text-muted-foreground">
-                {e2bReady && (
+                {e2bReady && !platformSelected && (
                   <p className="text-emerald-600 dark:text-emerald-400">
                     {t('workspaceSandbox.templateVerified')}
                   </p>
                 )}
-                {selectedEnvironment?.template_validation === 'unsupported' && (
-                  <p role="status">{t('workspaceSandbox.queryUnsupported')}</p>
-                )}
+                {!platformSelected &&
+                  selectedEnvironment?.template_validation ===
+                    'unsupported' && (
+                    <p role="status">
+                      {t('workspaceSandbox.queryUnsupported')}
+                    </p>
+                  )}
                 {!e2bReady &&
                   selectedReasonText &&
                   selectedEnvironment?.reason !== 'missing_credentials' &&

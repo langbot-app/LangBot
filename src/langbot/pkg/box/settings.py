@@ -26,7 +26,9 @@ async def get_settings(ap, workspace_uuid: str) -> dict:
     if getattr(ap, 'persistence_mgr', None) is None:
         return {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
     async with ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
-        values = await get_workspace_metadata_map(uow, workspace_uuid, (BACKEND_KEY, E2B_KEY, E2B_SOURCE_KEY, LIMITS_KEY))
+        values = await get_workspace_metadata_map(
+            uow, workspace_uuid, (BACKEND_KEY, E2B_KEY, E2B_SOURCE_KEY, LIMITS_KEY)
+        )
     return {
         'backend': values.get(BACKEND_KEY),
         'e2b': json.loads(values[E2B_KEY]) if values.get(E2B_KEY) else None,

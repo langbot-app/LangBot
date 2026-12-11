@@ -184,6 +184,7 @@ const zhHant = {
     unsaved: '尚未儲存',
     configureE2b: '設定 E2B',
     e2bModes: {
+      platformCheckHint: '僅檢查連線，不會建立沙箱或扣除積分。',
       title: 'E2B 來源模式',
       platformTitle: 'LangBot 官方雲沙盒',
       platformDesc: '平台託管 CubeSandbox，免填金鑰，按秒扣除工作區積分。',
