@@ -2329,6 +2329,7 @@ source = { editable = "sdk" }
 dependencies = [
     { name = "aiofiles" },
     { name = "aiohttp" },
+    { name = "cryptography" },
     { name = "dotenv" },
     { name = "e2b" },
     { name = "httpx" },
@@ -2351,6 +2352,7 @@ dependencies = [
 requires-dist = [
     { name = "aiofiles", specifier = ">=24.1.0" },
     { name = "aiohttp", specifier = ">=3.9.0" },
+    { name = "cryptography", specifier = ">=43" },
     { name = "dotenv", specifier = ">=0.9.9" },
     { name = "e2b", specifier = ">=2.15" },
     { name = "httpx", specifier = ">=0.28.1" },

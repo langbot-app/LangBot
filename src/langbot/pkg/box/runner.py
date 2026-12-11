@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import contextlib
 import base64
 import hashlib
 import mimetypes
@@ -39,6 +40,7 @@ class RunBoxBinding:
     import_scopes: set[str] = field(default_factory=set)
     closing: bool = False
     timed_out_reset: bool = False
+    needs_file_cleanup: bool = True
 
     def __post_init__(self):
         if self.outputs is None:
@@ -200,6 +202,27 @@ async def exported_message(ap, query, file_ids: list[str], *, consume: bool = Fa
 ASSISTANT_WORKSPACE = 'assistant'
 
 
+async def acquire_run_session(box, context, query, spec, backend):
+    """Register the same run both on initial acquisition and after a command timeout."""
+    turn = getattr(query, '_managed_box_turn', None)
+    async with turn.lock if turn else contextlib.nullcontext():
+        if getattr(query, '_run_files_closing', False) or (turn and turn.closed):
+            raise BoxValidationError(t('Run file access has ended.'))
+        if turn:
+            spec['managed_turn_id'] = turn.id
+        result = await box.create_session(
+            context,
+            spec,
+            selected_backend=backend,
+            selected_e2b_config=getattr(query, '_sandbox_e2b_config', None),
+            selected_limits=getattr(query, '_sandbox_limits', None),
+            query=query,
+        )
+        if turn and result.get('managed_turn_tracked'):
+            turn.track(result['session_id'], result['session_generation'])
+    return result
+
+
 class RunnerBoxService:
     def __init__(self, box):
         self.box = box
@@ -256,14 +279,7 @@ class RunnerBoxService:
             raise BoxValidationError('Only the Box image can be specified; resource limits are Host-owned')
         spec = {'session_id': session_id, **request.options}
         backend = getattr(query, '_sandbox_backend', None) if query is not None else None
-        result = await self.box.create_session(
-            context,
-            spec,
-            selected_backend=backend,
-            selected_e2b_config=getattr(query, '_sandbox_e2b_config', None) if query is not None else None,
-            selected_limits=getattr(query, '_sandbox_limits', None) if query is not None else None,
-            query=query,
-        )
+        result = await acquire_run_session(self.box, context, query, spec, backend)
         return self.public_session(result)
 
     async def bind(self, context, query, run_id, box_id, *, durable=None):
@@ -295,12 +311,6 @@ class RunnerBoxService:
         backend = getattr(query, '_sandbox_backend', None)
         if backend is not None and item.get('backend_name') != backend:
             raise BoxValidationError('Box does not match the task sandbox backend')
-        current = getattr(query, '_box_binding', None)
-        if current is not None:
-            binding_for(query)
-            if current.run_id != run_id or current.session_id != box_id:
-                raise BoxValidationError('A run cannot change its Box after binding')
-            return self.binding_info(current)
         fields = ('image', 'network', 'cpus', 'memory_mb', 'pids_limit', 'read_only_rootfs', 'persistent')
         spec = {key: item[key] for key in fields if key in item}
         if backend is not None:
@@ -323,12 +333,23 @@ class RunnerBoxService:
             raise BoxValidationError(
                 'Box Runtime does not expose session generations; upgrade Core and Box Runtime together'
             )
+        turn = getattr(query, '_managed_box_turn', None)
+        managed = bool(turn and item.get('managed_turn_supported') and not durable)
+        if managed:
+            await turn.bind(self.box.client, run_id, box_id, generation)
+        current = getattr(query, '_box_binding', None)
+        if current is not None:
+            binding_for(query)
+            if current.run_id != run_id or current.session_id != box_id:
+                raise BoxValidationError('A run cannot change its Box after binding')
+            return self.binding_info(current)
         binding = RunBoxBinding(
             run_id,
             box_id,
             spec,
             run_id,
             session_generation=generation,
+            needs_file_cleanup=not managed,
             outputs=outputs_for(query, run_id=run_id, create=True),
         )
         object.__setattr__(query, '_box_binding', binding)

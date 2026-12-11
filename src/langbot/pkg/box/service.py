@@ -566,6 +566,10 @@ class BoxService:
         from .runner import binding_for
 
         binding = binding_for(query, allow_closed=True)
+        # Binding a paused VM alone creates no inbox, outbox or snapshot.
+        # Never wake it just to delete directories this run could not have written.
+        if not binding.needs_file_cleanup and not binding.import_scopes:
+            return
         context = self._query_execution_context(query)
 
         async def clean_scopes():
@@ -691,7 +695,7 @@ class BoxService:
 
     async def _recover_timed_out_binding(self, query: pipeline_query.Query, binding) -> None:
         """Re-acquire the run's bound Box session after Runtime tore it down on command timeout."""
-        from .runner import binding_for
+        from .runner import acquire_run_session, binding_for
 
         async with binding.lock:
             binding_for(query)
@@ -704,13 +708,8 @@ class BoxService:
                 if key not in ('backend', 'e2b_config', 'expected_session_generation')
             }
             reacquire_spec['session_id'] = binding.session_id
-            recreated = await self.create_session(
-                execution_context,
-                reacquire_spec,
-                selected_backend=binding.spec.get('backend'),
-                selected_e2b_config=getattr(query, '_sandbox_e2b_config', None),
-                selected_limits=getattr(query, '_sandbox_limits', None),
-                query=query,
+            recreated = await acquire_run_session(
+                self, execution_context, query, reacquire_spec, binding.spec.get('backend')
             )
             generation = recreated.get('session_generation')
             if not isinstance(generation, str) or not generation:
@@ -806,6 +805,8 @@ class BoxService:
         rpc_started = time.perf_counter()
         artifact_prepare_ms = 0.0
         artifact_cache_miss = False
+        # Mark before sending: even a lost RPC reply can leave files behind.
+        binding.needs_file_cleanup = True
         try:
             try:
                 result = await self.client.execute(
@@ -1049,6 +1050,7 @@ class BoxService:
             for name, data in files:
                 path = f'{target_dir}/{name}'
                 written.append(path)
+                binding.needs_file_cleanup = True
                 await self.client.upload_file(
                     binding.session_id,
                     path,

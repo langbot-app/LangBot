@@ -212,6 +212,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     def __init__(self, logger: logging.Logger):
         self._logger = logger
         self._handler: Handler | None = None
+        self._managed_turn_release = False
 
     @property
     def handler(self) -> Handler:
@@ -221,6 +222,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
 
     def set_handler(self, handler: Handler | None) -> None:
         self._handler = handler
+        self._managed_turn_release = False
 
     async def _call(
         self,
@@ -526,15 +528,145 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             action_context=action_context,
         )
 
+    async def retain_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        result = await self._call(
+            LangBotToBoxAction.RETAIN_MANAGED_TURN,
+            {
+                "session_id": session_id,
+                "session_generation": generation,
+                "turn_id": turn_id,
+            },
+            timeout=10.0,
+            action_context=action_context,
+        )
+        return result["retained"]
+
+    async def finish_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        result = await self._call(
+            LangBotToBoxAction.FINISH_MANAGED_TURN,
+            {
+                "session_id": session_id,
+                "session_generation": generation,
+                "turn_id": turn_id,
+            },
+            timeout=10.0,
+            action_context=action_context,
+        )
+        return result["released"]
+
+    async def finish_durable_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        result = await self._call(
+            LangBotToBoxAction.FINISH_DURABLE_TURN,
+            {
+                "session_id": session_id,
+                "session_generation": generation,
+                "turn_id": turn_id,
+            },
+            timeout=30.0,
+            action_context=action_context,
+        )
+        return result["suspended"]
+
     async def delete_durable_workspace(
-        self, spec: BoxSpec, action_context: ActionContext | None = None
-    ) -> None:
-        await self._call(
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext | None = None,
+        *,
+        only_if_asleep=False,
+    ) -> bool:
+        payload = spec.model_dump(mode="json")
+        if only_if_asleep:
+            payload["only_if_asleep"] = True
+        result = await self._call(
             LangBotToBoxAction.DELETE_DURABLE_WORKSPACE,
-            spec.model_dump(mode="json"),
+            payload,
             timeout=180.0,
             action_context=action_context,
         )
+        return result.get("deleted", True)
+
+    async def workspace_checkpoint(
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext,
+        *,
+        known=(),
+        archive=None,
+        identity=False,
+        attempt="",
+        first=True,
+        last=True,
+        abort=False,
+        verify=False,
+    ):
+        file_key = "ft1_" + uuid.uuid4().hex + uuid.uuid4().hex
+        restore = archive is not None
+        if identity or abort:
+            receipt = await self._call(
+                LangBotToBoxAction.WORKSPACE_CHECKPOINT,
+                {
+                    "spec": spec.model_dump(mode="json"),
+                    "restore": False,
+                    "identity": identity,
+                    "abort": abort,
+                    "attempt": attempt,
+                    "known": [],
+                    "file_key": file_key,
+                },
+                action_context=action_context,
+            )
+            return receipt["writer"], receipt["limit"]
+        try:
+            if restore:
+                await self.handler.send_file(
+                    archive, "", action_context=action_context, file_key=file_key
+                )
+            receipt = await self._call(
+                LangBotToBoxAction.WORKSPACE_CHECKPOINT,
+                {
+                    "spec": spec.model_dump(mode="json"),
+                    "known": list(known),
+                    "restore": restore,
+                    **({"verify": True} if verify else {}),
+                    "attempt": attempt,
+                    "first": first,
+                    "last": last,
+                    "file_key": file_key,
+                },
+                action_context=action_context,
+                timeout=180.0,
+            )
+            if not restore:
+                archive = await self.handler.read_local_file(
+                    file_key, action_context=action_context
+                )
+            if receipt.get("sha256") != hashlib.sha256(archive).hexdigest():
+                raise BoxError(
+                    "Workspace checkpoint transfer failed integrity verification"
+                )
+            return receipt["writer"], archive
+        finally:
+            await self._cleanup_file_transfer(
+                file_key, action_context, local=not restore
+            )
 
     async def get_durable_workspace(
         self, name: str, action_context: ActionContext | None = None
@@ -549,9 +681,15 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     async def create_session(
         self, spec: BoxSpec, action_context: ActionContext | None = None
     ) -> dict:
+        data = spec.model_dump(mode="json")
+        # Older peers reject unknown spec fields; only an opted-in create carries this ID.
+        if spec.managed_turn_id and self._managed_turn_release:
+            data["managed_turn_id"] = spec.managed_turn_id
+        if spec.durable_turn_id:
+            data["durable_turn_id"] = spec.durable_turn_id
         return await self._call(
             LangBotToBoxAction.CREATE_SESSION,
-            spec.model_dump(mode="json"),
+            data,
             # Backend session startup may run a full sandbox/container create
             # path. The Docker backend itself allows up to 30s, so the RPC
             # client must wait longer than the backend's own operation limit.
@@ -636,7 +774,9 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         )
 
     async def init(self, config: dict) -> None:
-        prepare_chunks = getattr(self.handler, "_prepare_box_file_chunks", None)
+        self._managed_turn_release = False
+        handler = self.handler
+        prepare_chunks = getattr(handler, "_prepare_box_file_chunks", None)
         configure_chunks = getattr(self.handler, "_configure_box_file_chunks", None)
         can_offer_chunks = callable(prepare_chunks) and callable(configure_chunks)
         supports_binary = (
@@ -714,6 +854,8 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             raise BoxRuntimeCompatibilityError(
                 "Network workspaces require an updated Box Runtime"
             )
+        if self._handler is handler:
+            self._managed_turn_release = result.get("managed_turn_release") is True
 
     async def cleanup_run_files(
         self,

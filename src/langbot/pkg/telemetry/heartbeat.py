@@ -47,6 +47,9 @@ class WorkspaceResourceSnapshot(typing.TypedDict):
     workflow_count: int
     workflow_enabled_count: int
     workflow_table_count: int
+    schedule_count: int
+    schedule_active_count: int
+    schedule_reminder_count: int
     adapters: list[str]
     execution_generation: int
 
@@ -104,8 +107,38 @@ async def _workspace_agent_kind_counts(ap: core_app.Application, workspace_uuid:
             counts[key] = int(counted.scalar() or 0)
     except Exception:
         counts = {}
+    if counts:
+        try:
+            counts.update(await _workspace_schedule_counts(ap, workspace_uuid))
+        except Exception:
+            pass
     _agent_count_cache[workspace_uuid] = (now + _AGENT_COUNT_CACHE_TTL_SECONDS, dict(counts))
     return counts
+
+
+# Scheduled tasks by who owns them: chat reminders are counted apart from the
+# tasks members, plugins and workflow schedules configure.
+_SCHEDULE_COUNTS = ('schedule', 'schedule_active', 'schedule_reminder')
+
+
+async def _workspace_schedule_counts(ap: core_app.Application, workspace_uuid: str) -> dict[str, int]:
+    from ..entity.persistence.schedule import ScheduledTask
+
+    task = ScheduledTask
+    live = task.status != 'archived'
+    configured = sqlalchemy.and_(live, task.owner_type != 'conversation')
+    active = sqlalchemy.and_(configured, task.status == 'active', task.enabled.is_(True), task.manual_paused.is_(False))
+    reminder = sqlalchemy.and_(live, task.owner_type == 'conversation')
+    statement = sqlalchemy.select(
+        *(sqlalchemy.func.sum(sqlalchemy.case((condition, 1), else_=0)) for condition in (configured, active, reminder))
+    ).where(task.workspace_uuid == workspace_uuid)
+    tenant_uow = getattr(ap.persistence_mgr, 'tenant_uow', None)
+    if callable(tenant_uow):
+        async with tenant_uow(workspace_uuid):
+            row = (await ap.persistence_mgr.execute_async(statement)).one()
+    else:
+        row = (await ap.persistence_mgr.execute_async(statement)).one()
+    return {key: int(value or 0) for key, value in zip(_SCHEDULE_COUNTS, row)}
 
 
 def _message_policy_counts(bots):
@@ -211,6 +244,9 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
             'workflow_count': -1,
             'workflow_enabled_count': -1,
             'workflow_table_count': -1,
+            'schedule_count': -1,
+            'schedule_active_count': -1,
+            'schedule_reminder_count': -1,
             'adapters': [],
             'execution_generation': binding.placement_generation,
         }
@@ -255,6 +291,8 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
             resource['workflow_count'] = int(agent_counts.get('workflow', -1))
             resource['workflow_enabled_count'] = int(agent_counts.get('workflow_enabled', -1))
             resource['workflow_table_count'] = int(agent_counts.get('workflow_table', -1))
+            for key in _SCHEDULE_COUNTS:
+                resource[f'{key}_count'] = int(agent_counts.get(key, -1))
     return list(counts.values())
 
 
@@ -361,6 +399,8 @@ async def build_heartbeat_payload(
         features['workflow_count'] = int(agent_counts.get('workflow', -1)) if agent_counts else -1
         features['workflow_enabled_count'] = int(agent_counts.get('workflow_enabled', -1)) if agent_counts else -1
         features['workflow_table_count'] = int(agent_counts.get('workflow_table', -1)) if agent_counts else -1
+        for key in _SCHEDULE_COUNTS:
+            features[f'{key}_count'] = int(agent_counts.get(key, -1)) if agent_counts else -1
 
     if workspace_resource is not None:
         features.update({key: value for key, value in workspace_resource.items() if key != 'workspace_uuid'})

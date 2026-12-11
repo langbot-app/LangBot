@@ -247,6 +247,7 @@ class AgentRunOrchestrator:
         object.__setattr__(execution_query, '_sandbox_limits', adapter_context.get('_sandbox_limits', {}))
         object.__setattr__(execution_query, '_sandbox_mcp_sessions', adapter_context.get('_sandbox_mcp_sessions'))
 
+        from ...box.managed_turn import ManagedBoxTurn
         from ...box.runner import prepare_input_files
 
         event = event.model_copy(deep=True)
@@ -454,6 +455,11 @@ class AgentRunOrchestrator:
                 await self.ap.monitoring_service.link_execution_message(
                     get_query_execution_context(execution_query), monitoring_id, run_id, event.event_id
                 )
+            turn = ManagedBoxTurn.for_run(
+                getattr(self.ap, 'box_service', None), execution_query, run_id, execution_context
+            )
+            if turn:
+                object.__setattr__(execution_query, '_managed_box_turn', turn)
             await self._session_registry.register(
                 run_id=run_id,
                 runner_id=descriptor.id,
@@ -953,6 +959,15 @@ class AgentRunOrchestrator:
                         self.ap.logger,
                         f'Failed to clean transient Box files for run {run_id}',
                     )
+            turn = getattr(execution_query, '_managed_box_turn', None)
+            if turn is not None and turn.run_id == run_id:
+                turn_cancellation = await _await_run_cleanup(
+                    lambda: turn.finish(self.ap.box_service.client),
+                    self.ap.logger,
+                    f'Failed to release managed Box for run {run_id}',
+                )
+                cleanup_cancellation = cleanup_cancellation or turn_cancellation
+                object.__delattr__(execution_query, '_managed_box_turn')
             if outputs is not None and outputs.run_id == run_id:
 
                 async def expire_output_files():

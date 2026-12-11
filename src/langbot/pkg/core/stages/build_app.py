@@ -457,6 +457,9 @@ class BuildAppStage(stage.BootingStage):
                 )
 
         ap.scheduler_mgr.alert_notifier = schedule_alert
+        from ...api.http.service.schedule_usage import run_observer as schedule_run_observer
+
+        ap.scheduler_mgr.run_observer = schedule_run_observer(ap)
         await agent_run_orchestrator_inst.interaction_manager.store.cancel_orphaned_pending(set())
 
         ctrl = controller.Controller(ap)

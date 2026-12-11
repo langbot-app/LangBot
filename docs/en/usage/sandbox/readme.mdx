@@ -83,7 +83,7 @@ Set `box.enabled: false`. Everything that depends on the sandbox (built-in tools
 The Workspace assistant has a sandbox of its own to run code, work with files and write and build plugins. The box icon at the top of the assistant panel shows its state, size and settings.
 
 - There is one per Workspace, shared by every member who can use the assistant: **members see each other's files**. Plugins, Agents and workflows do not see it.
-- Files in `/workspace` and installed packages are kept, also across restarts. After 10 idle minutes it goes to sleep and wakes up when used again.
+- Files in `/workspace` and installed packages are kept, also across restarts. After the last assistant turn using the sandbox finishes, the Box Runtime releases its active slot when no command, transfer, or managed process is running. The next turn reopens the workspace. The 10-minute idle timeout remains in effect if early release is unavailable.
 - When a Workspace has not used its assistant sandbox for 30 days, the hourly maintenance deletes its files. Set the number of days with `box.assistant_sandbox_retention_days`; `0` keeps them.
 - Network access is on by default; an administrator can turn it off in the panel. A command may take 120 seconds, and one runs at a time.
 - The limit is 2 GB unless the disk quota under **Settings → Workspace → Execution → Workspace limits** sets another. When it is full, ask the assistant to tidy up, or have an administrator **empty the sandbox**, which cannot be undone.
@@ -93,6 +93,14 @@ The Workspace assistant has a sandbox of its own to run code, work with files an
 It needs Docker, nsjail or E2B with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
 
 With Docker and nsjail the files are below `.langbot-durable-workspaces` in the working directory of Box Runtime: include it in backups, and keep it on a persistent volume in container deployments. With E2B they are in the paused sandbox.
+
+### Restore an assistant workspace on another Runtime
+
+On a self-hosted POSIX Docker or nsjail Runtime, enable `box.assistant_workspace_checkpoints: true`. Hourly maintenance saves recently used workspaces after their sessions have gone idle. A workspace administrator can also call `POST /api/v1/assistant/sandbox/checkpoint` while the workspace is asleep. The tenant's private ContentStore keeps the latest successful manifest and changed files. A hard shutdown can lose edits made after that checkpoint.
+
+On a new placement generation, the first assistant tool call restores a missing workspace. To transfer ownership manually within the same generation, call `POST /api/v1/assistant/sandbox/restore`. A destination with different local files rejects the restore. After takeover, the previous Runtime cannot publish a newer version. Reset and retention cleanup clear the saved contents as well. Checkpoints stay private to the workspace.
+
+The workspace quota covers the entire snapshot, with at most 16,384 entries. Each file plus the manifest must fit in one RPC transfer (20 MiB by default). Directories, empty directories, file permissions and safe relative links to existing files or directories inside the tree are supported. Hard links, external symlinks, special files and unreadable inputs cause the checkpoint to fail while preserving the local tree and previous revision. Restored files are owned by the destination Runtime user.
 
 ## Workspace sandbox settings
 

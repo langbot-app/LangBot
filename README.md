@@ -13,6 +13,7 @@
 English / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
+[![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
@@ -20,7 +21,7 @@ English / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本�
 <a href="https://langbot.app/docs/en/insight/guide">Docs</a> ｜
 <a href="https://cloud.langbot.app">Use Online</a> ｜
 <a href="https://space.langbot.app/market">Extension Marketplace</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">Roadmap</a>
+<a href="https://langbot.app/en/roadmap">Roadmap</a>
 
 </div>
 
