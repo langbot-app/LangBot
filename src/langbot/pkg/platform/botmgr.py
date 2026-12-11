@@ -765,20 +765,20 @@ class RuntimeBot:
                 data={'group_name': cls._get_entity_name(group)},
             )
 
-        message_id = getattr(event, 'message_id', None)
-        if message_id:
-            return SubjectContext(
-                subject_type='message',
-                subject_id=str(message_id),
-                data={},
-            )
-
         feedback_id = getattr(event, 'feedback_id', None)
         if feedback_id:
             return SubjectContext(
                 subject_type='feedback',
                 subject_id=str(feedback_id),
                 data={'message_id': getattr(event, 'message_id', None)},
+            )
+
+        message_id = getattr(event, 'message_id', None)
+        if message_id:
+            return SubjectContext(
+                subject_type='message',
+                subject_id=str(message_id),
+                data={},
             )
 
         action = getattr(event, 'action', None)
