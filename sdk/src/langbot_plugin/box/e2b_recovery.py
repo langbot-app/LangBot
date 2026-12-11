@@ -32,6 +32,10 @@ MANAGED_OWNER = "langbot-managed-owner"
 _CREATE_GRACE_SEC = 300
 
 
+class E2BCreateRejected(BoxError):
+    """The provider refused the request before allocating a sandbox."""
+
+
 @dataclass
 class _Receipt:
     owner: str
@@ -155,6 +159,9 @@ class ManagedE2BRecovery:
             info = await backend.start_managed_session(spec, receipt.owner)
             receipt.sandbox = info.backend_session_id
             await run_blocking_with_backpressure(self._save, receipt)
+        except E2BCreateRejected as exc:
+            await self.forget(receipt.owner)
+            raise BoxError(str(exc)) from None
         except BaseException:
             self._pending[receipt.owner] = receipt.scope
             self._slots[receipt.scope] += 1

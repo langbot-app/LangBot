@@ -21,7 +21,7 @@ from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
 from .errors import BoxError, BoxValidationError
-from .e2b_recovery import MANAGED_OWNER
+from .e2b_recovery import E2BCreateRejected, MANAGED_OWNER
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -314,7 +314,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         return True
 
     @staticmethod
-    def _failure_reason(exc: Exception, stage: str) -> str:
+    def _provider_status(exc: Exception) -> int | None:
         status = getattr(exc, "status_code", None)
         if isinstance(exc, httpx.HTTPStatusError):
             status = exc.response.status_code
@@ -322,7 +322,16 @@ class E2BSandboxBackend(BaseSandboxBackend):
             match = re.match(r"^(401|403|404|429)(?::|\s)", str(exc))
             if match:
                 status = int(match.group(1))
-        if status == 401 or type(exc).__name__ == "AuthenticationException":
+        if type(exc).__name__ == "AuthenticationException":
+            return 401
+        if type(exc).__name__ == "RateLimitException":
+            return 429
+        return status
+
+    @staticmethod
+    def _failure_reason(exc: Exception, stage: str) -> str:
+        status = E2BSandboxBackend._provider_status(exc)
+        if status == 401:
             return "authentication_failed"
         if status == 403:
             return "permission_denied"
@@ -332,7 +341,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 if stage in ("template_query_failed", "template_creation_failed")
                 else "resource_not_found"
             )
-        if status == 429 or type(exc).__name__ == "RateLimitException":
+        if status == 429:
             return (
                 "capacity_limited"
                 if stage == "template_creation_failed"
@@ -655,9 +664,13 @@ class E2BSandboxBackend(BaseSandboxBackend):
         try:
             sandbox = await _AsyncSandbox.create(**create_kwargs)
         except Exception as exc:
-            raise BoxError(
-                f"Failed to create E2B sandbox: {self._safe_error(exc)}"
-            ) from None
+            message = f"Failed to create E2B sandbox: {self._safe_error(exc)}"
+            # A rejected credential cannot list sandboxes either. Enqueuing
+            # it would permanently occupy this workspace's only slot.
+            rejected = (400, 401, 403, 404, 405, 422, 429)
+            if MANAGED_OWNER in metadata and self._provider_status(exc) in rejected:
+                raise E2BCreateRejected(message) from None
+            raise BoxError(message) from None
 
         session = self._session_info(spec, sandbox.sandbox_id)
         session._e2b_timeout_sec = timeout

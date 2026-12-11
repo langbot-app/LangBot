@@ -421,3 +421,33 @@ async def test_concurrent_tokenless_runtime_uses_one_private_key(tmp_path, monke
     assert len(provider.rows) == 4
     await _stop(await _start(tmp_path))
     assert not provider.rows
+
+
+@pytest.mark.parametrize(
+    "error",
+    [e2b.AuthenticationException("unauthorized"), e2b.SandboxException("403: denied")],
+)
+async def test_rejected_key_does_not_block_the_corrected_key(
+    tmp_path, monkeypatch, error
+):
+    from langbot_plugin.box.errors import BoxError
+
+    provider = _Provider(monkeypatch)
+    runtime = await _start(tmp_path)
+    ctx = _context()
+
+    async def reject(**kwargs):
+        raise error
+
+    try:
+        monkeypatch.setattr(e2b.AsyncSandbox, "create", reject)
+        with pytest.raises(BoxError, match="Failed to create"):
+            await _create(runtime, ctx, E2BConnectionConfig(api_key="wrong-key"))
+        assert (await runtime.get_capacity(ctx))["used"] == 0
+        assert not runtime._e2b_recovery._owners()
+        assert not provider.calls
+        monkeypatch.setattr(e2b.AsyncSandbox, "create", provider.create)
+        await _create(runtime, ctx, E2BConnectionConfig(api_key="corrected"))
+        assert (await runtime.get_capacity(ctx))["used"] == 1
+    finally:
+        await _stop(runtime)
