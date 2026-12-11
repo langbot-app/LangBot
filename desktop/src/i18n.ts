@@ -1,298 +1,129 @@
-const zh = {
-  beta: 'Beta',
-  phase: {
-    not_installed: '未安装',
-    installing: '正在安装',
-    starting: '正在启动',
-    running: '运行中',
-    stopping: '正在停止',
-    stopped: '已停止',
-    upgrading: '正在升级',
-    restarting: '正在重启',
-    configuring: '正在应用设置',
-    migrating: '正在迁移',
-  },
-  migrate: {
-    found: (n: number) => `这台电脑上还有 ${n} 个用 lbctl 部署的 LangBot`,
-    foundHint: '可以把它的数据（账号、机器人、流水线、插件、知识库）迁移到桌面版，并停止旧实例。',
-    open: '迁移到桌面版',
-    title: '从已有实例迁移',
-    intro: '把用 lbctl 部署的 LangBot（原生或 Docker）的数据迁移到桌面版。',
-    steps: [
-      '停止旧实例，并关闭它的开机自启（旧实例会保留，不会删除）',
-      '备份桌面版现有数据',
-      '复制旧实例的数据到桌面版，启动并检查是否正常',
-      '失败时自动恢复桌面版数据并重新启动旧实例',
-    ],
-    none: '没有找到其他用 lbctl 部署的实例。',
-    loading: '正在查找…',
-    pick: '选择要迁移的实例',
-    port: '端口',
-    status: { running: '运行中', stopped: '已停止', unknown: '未知', not_installed: '未安装' } as Record<string, string>,
-    migrated: '已迁移过',
-    planLoading: '正在检查…',
-    planFiles: (files: number, size: string) => `将复制 ${files} 个文件，约 ${size}`,
-    planVersion: (from: string, to: string) => `版本 ${from} → 桌面版 ${to}`,
-    planDriver: (d: string): string => (d.includes('docker') ? 'Docker 部署' : '原生部署'),
-    installFirst: '桌面版还没安装，会先自动安装（约 3–6 分钟），然后迁移。',
-    replaceWarn: '桌面版当前的数据会被旧实例的数据替换（迁移前会先备份）。',
-    confirm: '开始迁移',
-    cancel: '取消',
-    sectionTitle: '迁移已有实例',
-    sectionHint: '把之前用 lbctl 部署的 LangBot 数据迁移过来，并停止旧实例。',
-  },
-  settings: {
-    title: '运行设置',
-    back: '返回',
-    notInstalled: '安装 LangBot 后即可修改运行设置。',
-    noConfig: 'LangBot 首次启动后才会生成配置文件，启动一次后再来修改。',
-    versionTitle: 'LangBot 版本',
-    current: '当前版本',
-    checkUpdate: '检查更新',
-    checking: '正在检查…',
-    upToDate: '已是最新版本',
-    updateAvailable: (v: string) => `可升级到 ${v}`,
-    upgrade: '升级',
-    upgradeHint: '升级会先停止 LangBot 并备份数据，完成后自动启动。',
-    networkTitle: '网络',
-    proxyHttp: 'HTTP 代理',
-    proxyHttps: 'HTTPS 代理',
-    proxyHint: '访问模型接口或海外平台需要代理时填写，例如 http://127.0.0.1:7890。留空表示不使用代理。',
-    webhookPrefix: 'Webhook 回调地址',
-    webhookHint: '企业微信、公众号等需要公网回调的平台会用它拼接回调 URL。用内网穿透时填穿透后的公网地址。',
-    githubMirror: 'GitHub 镜像加速',
-    githubMirrorHint: '从 GitHub 安装插件时自动选用镜像，国内网络建议开启。',
-    boxTitle: '沙箱（Box）',
-    boxHint: 'Agent 执行命令、技能和 stdio MCP 都运行在 Box 里。',
-    boxHost: '本机',
-    boxDocker: 'Docker',
-    boxOff: '关闭',
-    boxHostWarn: '本机模式没有隔离：命令以当前系统用户身份运行，能读写你的文件。不要在不可信的群聊中开放执行类能力。',
-    boxDockerWarn: '需要先安装并启动 Docker Desktop。',
-    boxOffWarn: '关闭后 Agent 不能执行命令，stdio MCP 也不可用。',
-    pluginTitle: '插件',
-    toolTimeout: '工具调用超时（秒）',
-    envTitle: '环境变量（高级）',
-    envHint: '启动 LangBot 时注入，可覆盖任意配置项，例如 BOX__BACKEND=docker、HTTPS_PROXY=…',
-    envAdd: '添加变量',
-    envName: '名称',
-    envValue: '值',
-    privacyTitle: '使用数据',
-    telemetry: '发送匿名使用数据',
-    telemetryHint: '只上报启动器的操作和成败（如安装、启动、点击 Cloud），用于改进桌面版；不包含聊天内容、配置值和文件路径。',
-    fileTitle: '配置文件',
-    openConfig: '打开 config.yaml',
-    openData: '打开数据文件夹',
-    fileHint: '其他配置请直接编辑 config.yaml，保存后重启 LangBot 生效。',
-    readonlyTitle: '实例信息',
-    port: '端口',
-    instanceDir: '实例目录',
-    save: '保存',
-    saveRestart: '保存并重启 LangBot',
-    saving: '正在保存…',
-    saved: '已保存',
-    savedRestarted: '已保存，LangBot 正在重启',
-    savedNextStart: '已保存，下次启动 LangBot 时生效',
-    unsaved: '有未保存的修改',
-  },
-  welcomeTitle: '在这台电脑上运行 LangBot',
-  welcomeBody: '一键安装，自动准备 Python 运行环境，无需 Docker。首次安装需要联网下载约 300 MB，通常 3–6 分钟。',
-  install: '安装并启动',
-  installHint: '安装位置：',
-  steps: [
-    '检查环境',
-    '下载 uv',
-    '安装 Python 3.12',
-    '安装 LangBot',
-    '启动服务',
-    '初始化并检查健康状态',
-  ],
-  downloadCounter: (done: number, total: number) => `已下载 ${done} / ${total} 个依赖包`,
-  slowHint: '首次启动需要初始化数据库，可能要几分钟，请保持窗口打开。',
-  startingBody: '正在启动 LangBot，通常需要 10–30 秒。',
-  stoppedBody: 'LangBot 已停止，你的机器人目前离线。',
-  runningBody: '你的机器人正在这台电脑上运行。',
-  open: '打开 LangBot',
-  openBrowser: '在浏览器中打开',
-  start: '启动',
-  stop: '停止',
-  restart: '重启',
-  address: '地址',
-  version: '版本',
-  copy: '复制',
-  copied: '已复制',
-  logs: '日志',
-  showLogs: '查看日志',
-  hideLogs: '收起日志',
-  logsFolder: '日志文件夹',
-  dataFolder: '数据文件夹',
-  errorTitle: '操作失败',
-  retry: '重试',
-  cloudTitle: '需要 7×24 小时在线？',
-  cloudBody:
-    '桌面版只在这台电脑开机时运行，关机、睡眠或断网后机器人就会离线。正式上线的机器人推荐使用 LangBot Cloud：免部署，开箱即用，全天在线。',
-  cloudCta: '试试 LangBot Cloud',
-  footerDocs: '文档',
-  footerMarket: '插件市场',
-  openSettings: '运行设置',
-  elapsed: (s: number) => `${s} 秒`,
-};
+import { useSyncExternalStore } from 'react';
+import en from './locales/en';
+import es from './locales/es';
+import ja from './locales/ja';
+import ru from './locales/ru';
+import th from './locales/th';
+import vi from './locales/vi';
+import zhHans, { type Dict } from './locales/zh-Hans';
+import zhHant from './locales/zh-Hant';
 
-type Dict = typeof zh;
+/** UI languages, the same set the LangBot web UI ships. */
+export const LANGUAGES = [
+  { code: 'zh-Hans', label: '简体中文' },
+  { code: 'zh-Hant', label: '繁體中文' },
+  { code: 'en', label: 'English' },
+  { code: 'ja', label: '日本語' },
+  { code: 'es', label: 'Español' },
+  { code: 'ru', label: 'Русский' },
+  { code: 'th', label: 'ไทย' },
+  { code: 'vi', label: 'Tiếng Việt' },
+] as const;
+export type Language = (typeof LANGUAGES)[number]['code'];
 
-const en: Dict = {
-  beta: 'Beta',
-  phase: {
-    not_installed: 'Not installed',
-    installing: 'Installing',
-    starting: 'Starting',
-    running: 'Running',
-    stopping: 'Stopping',
-    stopped: 'Stopped',
-    upgrading: 'Upgrading',
-    restarting: 'Restarting',
-    configuring: 'Applying settings',
-    migrating: 'Migrating',
-  },
-  migrate: {
-    found: (n: number) => `Found ${n} other LangBot ${n === 1 ? 'instance' : 'instances'} deployed with lbctl on this computer`,
-    foundHint: 'Move its data (accounts, bots, pipelines, plugins, knowledge bases) into the desktop app and stop the old instance.',
-    open: 'Migrate to Desktop',
-    title: 'Migrate an existing instance',
-    intro: 'Move the data of a LangBot deployed with lbctl (native or Docker) into the desktop app.',
-    steps: [
-      'Stop the old instance and turn off its autostart (it is kept, not deleted)',
-      "Back up the desktop app's current data",
-      'Copy the old data into the desktop app, start it and check it is healthy',
-      "On failure, restore the desktop app's data and restart the old instance",
-    ],
-    none: 'No other instances deployed with lbctl were found.',
-    loading: 'Looking…',
-    pick: 'Choose the instance to migrate',
-    port: 'Port',
-    status: { running: 'Running', stopped: 'Stopped', unknown: 'Unknown', not_installed: 'Not installed' } as Record<string, string>,
-    migrated: 'Already migrated',
-    planLoading: 'Checking…',
-    planFiles: (files: number, size: string) => `Copies ${files} files, about ${size}`,
-    planVersion: (from: string, to: string) => `Version ${from} → Desktop ${to}`,
-    planDriver: (d: string) => (d.includes('docker') ? 'Docker deployment' : 'Native deployment'),
-    installFirst: 'The desktop app is not installed yet; it installs first (3–6 minutes), then migrates.',
-    replaceWarn: "The desktop app's current data is replaced by the old instance's data (backed up first).",
-    confirm: 'Start migration',
-    cancel: 'Cancel',
-    sectionTitle: 'Migrate an existing instance',
-    sectionHint: 'Bring over a LangBot you deployed with lbctl and stop the old instance.',
-  },
-  settings: {
-    title: 'Runtime settings',
-    back: 'Back',
-    notInstalled: 'Install LangBot first to change its runtime settings.',
-    noConfig: 'LangBot writes its config file on the first start. Start it once, then come back.',
-    versionTitle: 'LangBot version',
-    current: 'Current',
-    checkUpdate: 'Check for updates',
-    checking: 'Checking…',
-    upToDate: 'Up to date',
-    updateAvailable: (v: string) => `${v} is available`,
-    upgrade: 'Upgrade',
-    upgradeHint: 'Upgrading stops LangBot, backs up its data and starts it again.',
-    networkTitle: 'Network',
-    proxyHttp: 'HTTP proxy',
-    proxyHttps: 'HTTPS proxy',
-    proxyHint: 'Set when model APIs or chat platforms need a proxy, e.g. http://127.0.0.1:7890. Leave empty for none.',
-    webhookPrefix: 'Webhook base URL',
-    webhookHint: 'Platforms that call back over the internet build their callback URL from this. Use your tunnel\'s public address.',
-    githubMirror: 'GitHub mirrors',
-    githubMirrorHint: 'Use a mirror when installing plugins from GitHub. Helps on networks in mainland China.',
-    boxTitle: 'Sandbox (Box)',
-    boxHint: 'Agent commands, skills and stdio MCP servers run in Box.',
-    boxHost: 'This computer',
-    boxDocker: 'Docker',
-    boxOff: 'Off',
-    boxHostWarn: 'No isolation: commands run as your user and can read and write your files. Do not expose execution tools to untrusted group chats.',
-    boxDockerWarn: 'Requires Docker Desktop to be installed and running.',
-    boxOffWarn: 'Agents cannot run commands, and stdio MCP servers are unavailable.',
-    pluginTitle: 'Plugins',
-    toolTimeout: 'Tool call timeout (seconds)',
-    envTitle: 'Environment variables (advanced)',
-    envHint: 'Passed to LangBot when it starts and can override any config key, e.g. BOX__BACKEND=docker, HTTPS_PROXY=…',
-    envAdd: 'Add variable',
-    envName: 'Name',
-    envValue: 'Value',
-    privacyTitle: 'Usage data',
-    telemetry: 'Send anonymous usage data',
-    telemetryHint: 'Only launcher actions and whether they worked (install, start, Cloud clicks), to improve the desktop app. No chat content, config values or file paths.',
-    fileTitle: 'Config file',
-    openConfig: 'Open config.yaml',
-    openData: 'Open data folder',
-    fileHint: 'For anything else, edit config.yaml and restart LangBot.',
-    readonlyTitle: 'Instance',
-    port: 'Port',
-    instanceDir: 'Instance folder',
-    save: 'Save',
-    saveRestart: 'Save and restart LangBot',
-    saving: 'Saving…',
-    saved: 'Saved',
-    savedRestarted: 'Saved. LangBot is restarting',
-    savedNextStart: 'Saved. Applies the next time LangBot starts',
-    unsaved: 'Unsaved changes',
-  },
-  welcomeTitle: 'Run LangBot on this computer',
-  welcomeBody:
-    'One-click install. The Python runtime is set up for you, no Docker needed. The first install downloads about 300 MB and usually takes 3–6 minutes.',
-  install: 'Install and start',
-  installHint: 'Install location: ',
-  steps: [
-    'Check prerequisites',
-    'Download uv',
-    'Install Python 3.12',
-    'Install LangBot',
-    'Start service',
-    'Initialize and check health',
-  ],
-  downloadCounter: (done: number, total: number) => `${done} / ${total} packages downloaded`,
-  slowHint: 'The first start initializes the database and can take a few minutes. Keep this window open.',
-  startingBody: 'Starting LangBot, usually 10–30 seconds.',
-  stoppedBody: 'LangBot is stopped, so your bots are offline.',
-  runningBody: 'Your bots are running on this computer.',
-  open: 'Open LangBot',
-  openBrowser: 'Open in browser',
-  start: 'Start',
-  stop: 'Stop',
-  restart: 'Restart',
-  address: 'Address',
-  version: 'Version',
-  copy: 'Copy',
-  copied: 'Copied',
-  logs: 'Logs',
-  showLogs: 'Show logs',
-  hideLogs: 'Hide logs',
-  logsFolder: 'Logs folder',
-  dataFolder: 'Data folder',
-  errorTitle: 'Something went wrong',
-  retry: 'Retry',
-  cloudTitle: 'Need your bot online 24/7?',
-  cloudBody:
-    'The desktop app only runs while this computer is on. Shut it down, let it sleep or lose network, and your bots go offline. For bots in production, use LangBot Cloud: nothing to deploy, ready out of the box, online around the clock.',
-  cloudCta: 'Try LangBot Cloud',
-  footerDocs: 'Docs',
-  footerMarket: 'Marketplace',
-  openSettings: 'Runtime settings',
-  elapsed: (s: number) => `${s}s`,
-};
+const DICTS: Record<Language, Dict> = { 'zh-Hans': zhHans, 'zh-Hant': zhHant, en, ja, es, ru, th, vi };
+const LANGUAGE_KEY = 'langbot-desktop.language';
+const THEME_KEY = 'langbot-desktop.theme';
 
-export const t: Dict = navigator.language.toLowerCase().startsWith('zh') ? zh : en;
+/** Best match for a BCP 47 tag such as navigator.language. */
+export function matchLanguage(tag: string): Language {
+  const value = tag.toLowerCase();
+  if (value.startsWith('zh')) {
+    return /hant|-tw|-hk|-mo/.test(value) ? 'zh-Hant' : 'zh-Hans';
+  }
+  const base = value.split(/[-_]/)[0];
+  return (LANGUAGES.find((l) => l.code === base)?.code as Language | undefined) ?? 'en';
+}
+
+function storedLanguage(): Language | null {
+  const value = localStorage.getItem(LANGUAGE_KEY);
+  return value && value in DICTS ? (value as Language) : null;
+}
+
+let language: Language = storedLanguage() ?? matchLanguage(navigator.language);
+let current: Dict = DICTS[language];
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
 /**
- * lbctl step titles from `--output json` stderr, in install order. lbctl
- * localizes them from LANG / AppleLanguages, so each step lists the English
- * title and lbctl's zh catalog entry (v0.6.9 internal/i18n/extra.go).
+ * A view of the current dictionary that follows language switches. Nested
+ * plain objects are wrapped too, so `const s = t.settings` taken at module load
+ * still reads the active language; arrays and functions are returned as is.
  */
-export const LBCTL_STEPS: string[][] = [
-  ['Check prerequisites', '检查前置条件'],
-  ['Download uv', '下载 uv'],
-  ['Install Python 3.12', '安装 Python 3.12'],
-  ['Install LangBot packages', '安装 LangBot 依赖'],
-  ['Start service', '启动服务'],
-  ['Check service health', '检查服务健康'],
-];
+function live<T extends object>(get: () => T): T {
+  return new Proxy({} as T, {
+    get(_, key) {
+      const value = (get() as Record<PropertyKey, unknown>)[key];
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        return live(() => (get() as Record<PropertyKey, object>)[key]);
+      }
+      return value;
+    },
+    has: (_, key) => key in get(),
+    ownKeys: () => Reflect.ownKeys(get()),
+    getOwnPropertyDescriptor: (_, key) => Reflect.getOwnPropertyDescriptor(get(), key),
+  });
+}
+
+export const t: Dict = live(() => current);
+
+export function getLanguage(): Language {
+  return language;
+}
+
+export function setLanguage(next: Language) {
+  if (!(next in DICTS) || next === language) return;
+  language = next;
+  current = DICTS[next];
+  localStorage.setItem(LANGUAGE_KEY, next);
+  document.documentElement.lang = next;
+  emit();
+}
+
+/** Re-renders the caller when the language changes. */
+export function useLanguage(): Language {
+  return useSyncExternalStore(subscribe, getLanguage);
+}
+
+/** lbctl only localizes to Chinese or English. */
+export function lbctlLanguage(lang: Language = language): 'zh' | 'en' {
+  return lang.startsWith('zh') ? 'zh' : 'en';
+}
+
+export type Theme = 'system' | 'light' | 'dark';
+let theme: Theme = ((): Theme => {
+  const value = localStorage.getItem(THEME_KEY);
+  return value === 'light' || value === 'dark' ? value : 'system';
+})();
+
+function applyTheme() {
+  const root = document.documentElement;
+  if (theme === 'system') delete root.dataset.theme;
+  else root.dataset.theme = theme;
+}
+applyTheme();
+document.documentElement.lang = language;
+
+export function getTheme(): Theme {
+  return theme;
+}
+
+export function setTheme(next: Theme) {
+  theme = next;
+  if (next === 'system') localStorage.removeItem(THEME_KEY);
+  else localStorage.setItem(THEME_KEY, next);
+  applyTheme();
+  emit();
+}
+
+export function useTheme(): Theme {
+  return useSyncExternalStore(subscribe, getTheme);
+}

@@ -464,20 +464,54 @@ fn stop_before_exit(app: &AppHandle) {
     }
 }
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+/// Tray labels by menu id. Defaults follow the OS language until the panel
+/// sends its own (in the language picked in Settings) via `set_ui_prefs`.
+fn default_tray_labels() -> std::collections::HashMap<String, String> {
     let zh = instance::prefers_chinese();
-    let t = |zh_text: &'static str, en_text: &'static str| if zh { zh_text } else { en_text };
-    let panel = MenuItem::with_id(app, "panel", t("打开控制面板", "Open control panel"), true, None::<&str>)?;
-    let dashboard = MenuItem::with_id(app, "dashboard", t("打开 LangBot", "Open LangBot"), true, None::<&str>)?;
-    let start = MenuItem::with_id(app, "start", t("启动", "Start"), true, None::<&str>)?;
-    let stop = MenuItem::with_id(app, "stop", t("停止", "Stop"), true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, "settings", t("运行设置", "Runtime settings"), true, None::<&str>)?;
-    let cloud = MenuItem::with_id(app, "cloud", t("需要 24 小时在线？试试 LangBot Cloud", "Need 24/7 uptime? Try LangBot Cloud"), true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", t("退出（停止 LangBot）", "Quit (stops LangBot)"), true, None::<&str>)?;
+    [
+        ("panel", "打开控制面板", "Open control panel"),
+        ("dashboard", "打开 LangBot", "Open LangBot"),
+        ("start", "启动", "Start"),
+        ("stop", "停止", "Stop"),
+        ("settings", "设置", "Settings"),
+        ("cloud", "需要 24 小时在线？试试 LangBot Cloud", "Need 24/7 uptime? Try LangBot Cloud"),
+        ("quit", "退出（停止 LangBot）", "Quit (stops LangBot)"),
+    ]
+    .into_iter()
+    .map(|(id, zh_text, en_text)| (id.to_string(), (if zh { zh_text } else { en_text }).to_string()))
+    .collect()
+}
+
+fn tray_menu(app: &AppHandle, labels: &std::collections::HashMap<String, String>) -> tauri::Result<Menu<tauri::Wry>> {
+    let fallback = default_tray_labels();
+    let label = |id: &str| labels.get(id).or_else(|| fallback.get(id)).cloned().unwrap_or_default();
+    let panel = MenuItem::with_id(app, "panel", label("panel"), true, None::<&str>)?;
+    let dashboard = MenuItem::with_id(app, "dashboard", label("dashboard"), true, None::<&str>)?;
+    let start = MenuItem::with_id(app, "start", label("start"), true, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", label("stop"), true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", label("settings"), true, None::<&str>)?;
+    let cloud = MenuItem::with_id(app, "cloud", label("cloud"), true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", label("quit"), true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&panel, &dashboard, &sep1, &start, &stop, &settings_item, &sep2, &cloud, &sep3, &quit_item])?;
+    Menu::with_items(app, &[&panel, &dashboard, &sep1, &start, &stop, &settings_item, &sep2, &cloud, &sep3, &quit_item])
+}
+
+/// Language and tray labels chosen in the panel. Rebuilds the tray menu and
+/// tells lbctl which language to report errors and steps in (zh or en).
+#[tauri::command]
+fn set_ui_prefs(app: AppHandle, tray_labels: std::collections::HashMap<String, String>, lbctl_language: String) -> Result<(), String> {
+    lbctl::set_language(&lbctl_language);
+    let menu = tray_menu(&app, &tray_labels).map_err(|e| e.to_string())?;
+    if let Some(tray) = app.tray_by_id("main") {
+        tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = tray_menu(app, &default_tray_labels())?;
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("bundle icon"))
         .tooltip("LangBot")
@@ -547,7 +581,8 @@ pub fn run() {
             set_telemetry,
             list_instances,
             migrate_plan,
-            migrate
+            migrate,
+            set_ui_prefs
         ])
         .setup(|app| {
             build_tray(app.handle())?;

@@ -45,7 +45,8 @@ struct EnvelopeError {
 pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_json::Value, String> {
     let mut argv: Vec<String> = args.to_vec();
     argv.extend(["--output".into(), "json".into()]);
-    let envs: Vec<(String, String)> = settings::env(app).into_iter().map(|v| (v.name, v.value)).collect();
+    let mut envs: Vec<(String, String)> = settings::env(app).into_iter().map(|v| (v.name, v.value)).collect();
+    envs.extend(language_env());
     let (mut rx, child) = app
         .shell()
         .sidecar("lbctl")
@@ -113,6 +114,19 @@ pub async fn version(app: &AppHandle) -> Option<String> {
 
 pub fn dir_args(action: &str) -> Vec<String> {
     vec![action.into(), "--dir".into(), instance::dir().to_string_lossy().into_owned()]
+}
+
+/// Language lbctl reports errors and step titles in ("zh" or "en"), set from
+/// the panel's language. Empty: lbctl decides from LANG / the OS.
+static LANGUAGE: Mutex<String> = Mutex::new(String::new());
+
+pub fn set_language(lang: &str) {
+    *LANGUAGE.lock().unwrap() = if lang == "zh" || lang == "en" { lang.to_string() } else { String::new() };
+}
+
+fn language_env() -> Option<(String, String)> {
+    let lang = LANGUAGE.lock().unwrap().clone();
+    (!lang.is_empty()).then(|| ("LBCTL_LANG".to_string(), lang))
 }
 
 /// Source instance (name or directory) for the next "migrate" operation,

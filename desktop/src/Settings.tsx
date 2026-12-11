@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { AlertTriangle, ArrowLeft, ArrowRightLeft, Check, FileCog, FolderOpen, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { t } from './i18n';
+import { LANGUAGES, setLanguage, setTheme, t, useLanguage, useTheme, type Language, type Theme } from './i18n';
 import type { Status } from './useDesktop';
 
 const s = t.settings;
@@ -163,6 +163,7 @@ export default function Settings({
       </header>
 
       <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-4 [&>*]:shrink-0">
+        <AppearanceSection />
         {!installed ? (
           <Section>
             <p className="text-sm text-muted-foreground">{s.notInstalled}</p>
@@ -348,6 +349,45 @@ export default function Settings({
         </footer>
       )}
     </div>
+  );
+}
+
+/** Launcher language and theme; applied immediately, stored locally. */
+function AppearanceSection() {
+  const language = useLanguage();
+  const theme = useTheme();
+  const a = t.appearance;
+  return (
+    <Section title={a.title}>
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs font-medium">{a.language}</span>
+        <select
+          value={language}
+          onChange={(e) => setLanguage(e.target.value as Language)}
+          className="h-8 rounded-md border border-border bg-background px-2 text-[13px] outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+        >
+          {LANGUAGES.map((l) => (
+            <option key={l.code} value={l.code}>
+              {l.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs font-medium">{a.theme}</span>
+        <div className="w-56">
+          <Segmented
+            value={theme}
+            options={[
+              { value: 'system', label: a.themeSystem },
+              { value: 'light', label: a.themeLight },
+              { value: 'dark', label: a.themeDark },
+            ]}
+            onChange={(v) => setTheme(v as Theme)}
+          />
+        </div>
+      </div>
+    </Section>
   );
 }
 

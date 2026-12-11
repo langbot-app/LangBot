@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LBCTL_STEPS } from './i18n';
 
 export type Phase =
   | 'not_installed'
@@ -32,6 +31,9 @@ interface LogEvent {
 }
 
 const MAX_LOG_LINES = 300;
+/** Phases of `lbctl install` (native): prerequisites, uv, Python, packages,
+ * service, health. */
+const INSTALL_PHASES = 6;
 
 /** Status polling plus the live lbctl step log of the current operation. */
 export function useDesktop() {
@@ -46,6 +48,7 @@ export function useDesktop() {
   const [live, setLive] = useState('');
   const [downloads, setDownloads] = useState({ started: 0, done: 0 });
   const mounted = useRef(true);
+  const stepCount = useRef(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -73,12 +76,17 @@ export function useDesktop() {
           if (pkg === 'started') setDownloads((d) => ({ ...d, started: d.started + 1 }));
           if (pkg === 'done') setDownloads((d) => ({ ...d, done: d.done + 1 }));
         }
+        // lbctl install prints one ✓/✗ line per phase, always in the same
+        // order, and localizes the titles; count lines instead of matching
+        // titles so every UI language works. Later lines of the same
+        // operation (autostart, start) are past the six phases and ignored.
         if (event.payload.op === 'install' && match) {
-          const title = match[2].trim();
-          const index = LBCTL_STEPS.findIndex((names) => names.includes(title));
-          if (index >= 0) {
-            if (match[1] === '✓') setDoneSteps((done) => Math.max(done, index + 1));
-            else setFailedStep(index);
+          const index = Math.min(stepCount.current, INSTALL_PHASES - 1);
+          if (match[1] === '✓') {
+            stepCount.current = Math.min(INSTALL_PHASES, stepCount.current + 1);
+            setDoneSteps(stepCount.current);
+          } else if (stepCount.current < INSTALL_PHASES) {
+            setFailedStep(index);
           }
         }
       }),
@@ -96,6 +104,7 @@ export function useDesktop() {
       setOpLog([]);
       setDoneSteps(0);
       setFailedStep(null);
+      stepCount.current = 0;
       setLive('');
       setDownloads({ started: 0, done: 0 });
       setOpStartedAt(Date.now());

@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import logo from './assets/logo.png';
-import { t } from './i18n';
+import { lbctlLanguage, t, useLanguage, useTheme } from './i18n';
 import Settings from './Settings';
 import MigrateDialog, { useOtherInstances } from './MigrateDialog';
 import { useCoreLogLine, useDesktop, useElapsed, type Phase } from './useDesktop';
@@ -28,6 +28,13 @@ import { useCoreLogLine, useDesktop, useElapsed, type Phase } from './useDesktop
 const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting', 'configuring', 'migrating'];
 
 export default function App() {
+  // Re-render everything on a language or theme switch (t reads the active
+  // language), and keep the tray menu and lbctl's language in step.
+  const language = useLanguage();
+  useTheme();
+  useEffect(() => {
+    invoke('set_ui_prefs', { trayLabels: { ...t.tray }, lbctlLanguage: lbctlLanguage(language) }).catch(() => {});
+  }, [language]);
   const { status, opLog, doneSteps, failedStep, opStartedAt, actionError, live, downloads, run, call } = useDesktop();
   const phase = status?.phase;
   const busy = phase ? BUSY.includes(phase) : false;
