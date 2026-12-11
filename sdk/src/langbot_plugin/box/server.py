@@ -1063,6 +1063,12 @@ class BoxServerHandler(Handler):
                     "directory_archive": True,
                     "artifact_cache_preflight": True,
                     **(
+                        {"juicefs_workspace": True}
+                        if getattr(self._runtime, "workspace_storage", None)
+                        == "juicefs"
+                        else {}
+                    ),
+                    **(
                         {"managed_turn_release": True}
                         if getattr(self._runtime, "managed_turn_release", False) is True
                         else {}
