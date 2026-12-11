@@ -5,6 +5,7 @@
 mod instance;
 mod lbctl;
 mod settings;
+mod telemetry;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -99,6 +100,11 @@ fn status(app: AppHandle, state: State<'_, AppState>) -> Status {
 /// Runs one lbctl lifecycle operation in the background. Returns an error
 /// immediately if another operation is still running.
 fn run_op(app: &AppHandle, op: &str) -> Result<(), String> {
+    run_op_from(app, op, "panel")
+}
+
+/// `run_op`, recording where the action came from (panel / tray / startup).
+fn run_op_from(app: &AppHandle, op: &str, source: &str) -> Result<(), String> {
     let state = app.state::<AppState>();
     {
         let mut busy = state.busy.lock().unwrap();
@@ -110,8 +116,21 @@ fn run_op(app: &AppHandle, op: &str) -> Result<(), String> {
     *state.last_error.lock().unwrap() = None;
     let app = app.clone();
     let op = op.to_string();
+    let source = source.to_string();
     tauri::async_runtime::spawn(async move {
+        let started = Instant::now();
+        let _ = lbctl::take_failed_step();
         let result = lbctl::perform(&app, &op).await;
+        let mut event = telemetry::Event::ok(&op).with("source", source.as_str());
+        event.duration_ms = started.elapsed().as_millis() as u64;
+        if let Err(message) = &result {
+            event.outcome = "error";
+            event.error = Some(message.as_str());
+            if let Some(step) = lbctl::take_failed_step() {
+                event = event.with("failed_step", step);
+            }
+        }
+        telemetry::send(&app, event);
         let state = app.state::<AppState>();
         match &result {
             Ok(()) if matches!(op.as_str(), "install" | "start" | "restart" | "upgrade") => {
@@ -166,6 +185,16 @@ fn get_settings(app: AppHandle) -> settings::RuntimeSettings {
     settings::read(&app)
 }
 
+#[tauri::command]
+fn get_telemetry(app: AppHandle) -> bool {
+    telemetry::enabled(&app)
+}
+
+#[tauri::command]
+fn set_telemetry(app: AppHandle, enabled: bool) {
+    telemetry::set_enabled(&app, enabled);
+}
+
 #[derive(serde::Deserialize)]
 struct ConfigChange {
     key: String,
@@ -194,6 +223,7 @@ async fn save_settings(
         }
     }
     let env = settings::validate_env(&env)?;
+    let env_count = env.len();
     let rendered: Vec<(String, String)> = changes
         .iter()
         .map(|c| settings::sysconfig_arg(&c.value).map(|v| (c.key.clone(), v)))
@@ -225,6 +255,16 @@ async fn save_settings(
         Ok::<_, String>(SaveResult { warnings, restarted })
     }
     .await;
+    let changed_keys: Vec<serde_json::Value> = rendered.iter().map(|(k, _)| k.clone().into()).collect();
+    let mut event = telemetry::Event::ok("configure")
+        .with("source", "settings")
+        .with("changed_keys", changed_keys)
+        .with("env_count", env_count as u64);
+    if let Err(message) = &result {
+        event.outcome = "error";
+        event.error = Some(message.as_str());
+    }
+    telemetry::send(&app, event);
     *state.busy.lock().unwrap() = None;
     let _ = app.emit("status", compute_status(&app, &state));
     result
@@ -242,7 +282,14 @@ struct UpdateInfo {
 async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
     let mut args = lbctl::dir_args("upgrade");
     args.push("--dry-run".into());
-    let data = lbctl::call(&app, "check_update", &args).await?;
+    let data = lbctl::call(&app, "check_update", &args).await;
+    let mut event = telemetry::Event::ok("check_update").with("source", "settings");
+    if let Err(message) = &data {
+        event.outcome = "error";
+        event.error = Some(message.as_str());
+    }
+    telemetry::send(&app, event);
+    let data = data?;
     let field = |name: &str| data.get(name).and_then(|v| v.as_str()).map(String::from);
     let current = field("source_version");
     let latest = field("latest_version").or_else(|| field("target_version"));
@@ -273,8 +320,9 @@ fn endpoint() -> Result<String, String> {
 /// Opens the LangBot web UI in its own app window. The window loads a remote
 /// (localhost) URL and is not listed in any capability, so it has no IPC.
 #[tauri::command]
-fn open_dashboard(app: AppHandle) -> Result<(), String> {
+fn open_dashboard(app: AppHandle, source: Option<String>) -> Result<(), String> {
     let url = endpoint()?;
+    telemetry::send(&app, telemetry::Event::ok("open_dashboard").with("source", source.unwrap_or_else(|| "panel".into())));
     if let Some(window) = app.get_webview_window("dashboard") {
         let _ = window.unminimize();
         window.show().map_err(|e| e.to_string())?;
@@ -292,13 +340,15 @@ fn open_dashboard(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_in_browser(app: AppHandle) -> Result<(), String> {
+fn open_in_browser(app: AppHandle, source: Option<String>) -> Result<(), String> {
     let url = endpoint()?;
+    telemetry::send(&app, telemetry::Event::ok("open_browser").with("source", source.unwrap_or_else(|| "panel".into())));
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn open_cloud(app: AppHandle) -> Result<(), String> {
+fn open_cloud(app: AppHandle, source: Option<String>) -> Result<(), String> {
+    telemetry::send(&app, telemetry::Event::ok("cloud_cta_click").with("source", source.unwrap_or_else(|| "panel".into())));
     app.opener().open_url(CLOUD_URL, None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -338,7 +388,7 @@ fn show_main(app: &AppHandle) {
 
 fn quit(app: &AppHandle) {
     let installed = instance::read_record(&instance::dir()).is_some();
-    if !installed || run_op(app, "quit").is_err() {
+    if !installed || run_op_from(app, "quit", "tray").is_err() {
         // Nothing to stop, or another operation is running: exit now and let
         // the RunEvent::Exit handler stop LangBot synchronously.
         app.exit(0);
@@ -400,23 +450,23 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "panel" => show_main(app),
             "dashboard" => {
-                if open_dashboard(app.clone()).is_err() {
+                if open_dashboard(app.clone(), Some("tray".into())).is_err() {
                     show_main(app);
                 }
             }
             "start" => {
-                let _ = run_op(app, "start");
+                let _ = run_op_from(app, "start", "tray");
                 show_main(app);
             }
             "stop" => {
-                let _ = run_op(app, "stop");
+                let _ = run_op_from(app, "stop", "tray");
             }
             "settings" => {
                 show_main(app);
                 let _ = app.emit_to("main", "open-settings", ());
             }
             "cloud" => {
-                let _ = open_cloud(app.clone());
+                let _ = open_cloud(app.clone(), Some("tray".into()));
             }
             "quit" => quit(app),
             _ => {}
@@ -452,7 +502,9 @@ pub fn run() {
             get_settings,
             save_settings,
             check_update,
-            open_config_file
+            open_config_file,
+            get_telemetry,
+            set_telemetry
         ])
         .setup(|app| {
             build_tray(app.handle())?;
@@ -461,9 +513,17 @@ pub fn run() {
             let handle = app.handle().clone();
             if let Some(record) = instance::read_installed(&instance::dir()) {
                 if !instance::healthy(record.port) {
-                    let _ = run_op(&handle, "start");
+                    let _ = run_op_from(&handle, "start", "startup");
                 }
             }
+            // app_launch after learning the bundled lbctl version.
+            let launch = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Some(version) = lbctl::version(&launch).await {
+                    telemetry::set_lbctl_version(&version);
+                }
+                telemetry::send(&launch, telemetry::Event::ok("app_launch").with("source", "startup"));
+            });
             Ok(())
         })
         .on_window_event(|window, event| {

@@ -17,6 +17,14 @@ use crate::{instance, settings};
 /// PID of the lbctl call in flight, so quitting can cancel it.
 static RUNNING: Mutex<Option<u32>> = Mutex::new(None);
 
+/// `data.step` of the last failed lbctl envelope (e.g. "install_package"),
+/// reported with failure telemetry.
+static FAILED_STEP: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn take_failed_step() -> Option<String> {
+    FAILED_STEP.lock().unwrap().take()
+}
+
 #[derive(Deserialize)]
 struct Envelope {
     ok: bool,
@@ -75,10 +83,12 @@ pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_js
 fn envelope_result(stdout: &[u8], code: Option<i32>, stderr_tail: &[String]) -> Result<serde_json::Value, String> {
     match serde_json::from_slice::<Envelope>(stdout) {
         Ok(envelope) if envelope.ok => Ok(envelope.data),
-        Ok(envelope) => Err(envelope
-            .error
-            .map(|e| e.message)
-            .unwrap_or_else(|| "lbctl reported a failure".into())),
+        Ok(envelope) => {
+            if let Some(step) = envelope.data.get("step").and_then(|v| v.as_str()) {
+                *FAILED_STEP.lock().unwrap() = Some(step.to_string());
+            }
+            Err(envelope.error.map(|e| e.message).unwrap_or_else(|| "lbctl reported a failure".into()))
+        }
         Err(_) if code == Some(0) => Ok(serde_json::Value::Null),
         Err(_) => Err(format!(
             "lbctl exited with code {}: {}",
@@ -86,6 +96,12 @@ fn envelope_result(stdout: &[u8], code: Option<i32>, stderr_tail: &[String]) -> 
             stderr_tail.join("\n")
         )),
     }
+}
+
+/// Version of the bundled lbctl (`lbctl version`), for telemetry.
+pub async fn version(app: &AppHandle) -> Option<String> {
+    let data = call(app, "version", &["version".to_string()]).await.ok()?;
+    data.get("version").and_then(|v| v.as_str()).map(String::from)
 }
 
 pub fn dir_args(action: &str) -> Vec<String> {

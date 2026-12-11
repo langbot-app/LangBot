@@ -32,6 +32,12 @@ The gear icon (or the tray's "Runtime settings") opens a settings page:
 
 Saving while LangBot runs restarts it. Anything else: "Open config.yaml". Not editable here yet: the HTTP port and the plugin PyPI index (both live in lbctl's deployment record and are re-applied as environment variables on every start).
 
+## Usage telemetry
+
+The launcher reports anonymous `desktop_event` records to `https://space.langbot.app/api/v1/telemetry` (contract: LANG-987): `app_launch`, `install`, `start`, `stop`, `restart`, `upgrade`, `configure`, `check_update`, `open_dashboard`, `open_browser`, `cloud_cta_click`, `quit`, each with outcome, duration and where it came from (panel / tray / startup / settings). Every record carries a random per-install id, app / Core / lbctl versions, OS, arch and locale. Failures add lbctl's failed step and error text with the home directory replaced by `~`; `configure` adds only the names of changed keys. No chat content, config values or paths.
+
+Off switch: the "Send anonymous usage data" toggle in Runtime settings, or `LANGBOT_TELEMETRY=0`. `LANGBOT_DESKTOP_TELEMETRY_URL` points it elsewhere for testing. Code: `src-tauri/src/telemetry.rs`.
+
 ## Develop
 
 Prerequisites: Node 22, Rust stable, and on Linux the Tauri system packages (`libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`).

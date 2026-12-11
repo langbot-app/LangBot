@@ -272,6 +272,8 @@ export default function Settings({ status, onBack }: { status: Status; onBack: (
               </Section>
             </fieldset>
 
+            <TelemetrySection />
+
             <Section title={s.fileTitle} hint={s.fileHint}>
               <div className="flex flex-wrap gap-2">
                 <SmallButton onClick={() => invoke('open_config_file').catch((e) => setNotice({ kind: 'error', text: String(e) }))}>
@@ -329,6 +331,28 @@ export default function Settings({ status, onBack }: { status: Status; onBack: (
         </footer>
       )}
     </div>
+  );
+}
+
+/** Applies immediately; it only concerns the launcher, not LangBot. */
+function TelemetrySection() {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    invoke<boolean>('get_telemetry').then(setOn).catch(() => setOn(null));
+  }, []);
+  if (on === null) return null;
+  return (
+    <Section title={s.privacyTitle}>
+      <Toggle
+        label={s.telemetry}
+        hint={s.telemetryHint}
+        checked={on}
+        onChange={(v) => {
+          setOn(v);
+          invoke('set_telemetry', { enabled: v }).catch(() => setOn(!v));
+        }}
+      />
+    </Section>
   );
 }
 
