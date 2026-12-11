@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
-use crate::instance;
+use crate::{instance, settings};
 
 /// PID of the lbctl call in flight, so quitting can cancel it.
 static RUNNING: Mutex<Option<u32>> = Mutex::new(None);
@@ -20,6 +20,8 @@ static RUNNING: Mutex<Option<u32>> = Mutex::new(None);
 #[derive(Deserialize)]
 struct Envelope {
     ok: bool,
+    #[serde(default)]
+    data: serde_json::Value,
     error: Option<EnvelopeError>,
 }
 
@@ -29,15 +31,19 @@ struct EnvelopeError {
 }
 
 /// Runs `lbctl <args> --output json`, streaming stderr lines to the panel as
-/// `lbctl-log` events. Returns the error message from the envelope on failure.
-async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<(), String> {
+/// `lbctl-log` events. Returns the envelope's `data` on success and its error
+/// message on failure. Launcher environment variables are passed along so
+/// they reach Core whenever lbctl starts it.
+pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_json::Value, String> {
     let mut argv: Vec<String> = args.to_vec();
     argv.extend(["--output".into(), "json".into()]);
+    let envs: Vec<(String, String)> = settings::env(app).into_iter().map(|v| (v.name, v.value)).collect();
     let (mut rx, child) = app
         .shell()
         .sidecar("lbctl")
         .map_err(|e| format!("lbctl is missing from this build: {e}"))?
         .args(argv)
+        .envs(envs)
         .spawn()
         .map_err(|e| format!("failed to run lbctl: {e}"))?;
     *RUNNING.lock().unwrap() = Some(child.pid());
@@ -66,14 +72,14 @@ async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<(), String> 
     envelope_result(&stdout, code, &stderr_tail)
 }
 
-fn envelope_result(stdout: &[u8], code: Option<i32>, stderr_tail: &[String]) -> Result<(), String> {
+fn envelope_result(stdout: &[u8], code: Option<i32>, stderr_tail: &[String]) -> Result<serde_json::Value, String> {
     match serde_json::from_slice::<Envelope>(stdout) {
-        Ok(envelope) if envelope.ok => Ok(()),
+        Ok(envelope) if envelope.ok => Ok(envelope.data),
         Ok(envelope) => Err(envelope
             .error
             .map(|e| e.message)
             .unwrap_or_else(|| "lbctl reported a failure".into())),
-        Err(_) if code == Some(0) => Ok(()),
+        Err(_) if code == Some(0) => Ok(serde_json::Value::Null),
         Err(_) => Err(format!(
             "lbctl exited with code {}: {}",
             code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()),
@@ -82,28 +88,44 @@ fn envelope_result(stdout: &[u8], code: Option<i32>, stderr_tail: &[String]) -> 
     }
 }
 
-fn dir_args(action: &str) -> Vec<String> {
+pub fn dir_args(action: &str) -> Vec<String> {
     vec![action.into(), "--dir".into(), instance::dir().to_string_lossy().into_owned()]
 }
 
 pub async fn perform(app: &AppHandle, op: &str) -> Result<(), String> {
     match op {
         "install" => install(app).await,
-        "start" => call(app, op, &dir_args("start")).await,
-        "stop" | "quit" => call(app, op, &dir_args("stop")).await,
-        "restart" => call(app, op, &dir_args("restart")).await,
+        "start" => call(app, op, &dir_args("start")).await.map(drop),
+        "stop" | "quit" => call(app, op, &dir_args("stop")).await.map(drop),
+        "restart" => call(app, op, &dir_args("restart")).await.map(drop),
         "upgrade" => {
             let mut args = dir_args("upgrade");
             args.push("--yes".into());
-            call(app, op, &args).await
+            call(app, op, &args).await.map(drop)
         }
         other => Err(format!("unknown operation {other}")),
     }
 }
 
+/// `lbctl sysconfig set <key> <value>`; returns lbctl's warnings (for
+/// example an environment variable that overrides the key).
+pub async fn sysconfig_set(app: &AppHandle, key: &str, value: &str) -> Result<Vec<String>, String> {
+    let mut args = vec!["sysconfig".to_string(), "set".into(), key.into(), value.into()];
+    args.extend(["--dir".into(), instance::dir().to_string_lossy().into_owned(), "--yes".into()]);
+    let data = call(app, "configure", &args).await?;
+    Ok(data
+        .get("warnings")
+        .and_then(|w| w.as_array())
+        .map(|w| w.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default())
+}
+
 async fn install(app: &AppHandle) -> Result<(), String> {
-    let port = instance::pick_port(5300, &[]).ok_or("no free port near 5300")?;
-    let debug_port = instance::pick_port(5401, &[port]).ok_or("no free port near 5401")?;
+    // 5400/5401/5410 are Plugin Runtime and Box ports of any native LangBot;
+    // never hand them out as another role, or a later instance collides.
+    const RESERVED: [u16; 3] = [5400, 5401, 5410];
+    let port = instance::pick_port(5300, &RESERVED).ok_or("no free port near 5300")?;
+    let debug_port = instance::pick_port(5401, &[port, 5400, 5410]).ok_or("no free port near 5401")?;
     let dir = instance::dir();
     instance::set_install_pending(&dir, true);
     let mut args = dir_args("install");
@@ -213,5 +235,5 @@ pub fn run_blocking(app: &AppHandle, action: &[&str], timeout: Duration) -> Resu
     if let Some(mut out) = child.stdout.take() {
         let _ = out.read_to_end(&mut stdout);
     }
-    envelope_result(&stdout, status.code(), &[])
+    envelope_result(&stdout, status.code(), &[]).map(drop)
 }

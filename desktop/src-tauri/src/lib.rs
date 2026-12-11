@@ -4,6 +4,7 @@
 
 mod instance;
 mod lbctl;
+mod settings;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -37,7 +38,7 @@ struct AppState {
 
 #[derive(Serialize, Clone)]
 struct Status {
-    /// not_installed | installing | starting | running | stopping | stopped | upgrading | restarting
+    /// not_installed | installing | starting | running | stopping | stopped | upgrading | restarting | configuring
     phase: String,
     version: Option<String>,
     endpoint: Option<String>,
@@ -57,6 +58,7 @@ fn compute_status(app: &AppHandle, state: &AppState) -> Status {
             "stop" | "quit" => "stopping",
             "upgrade" => "upgrading",
             "restart" => "restarting",
+            "configure" => "configuring",
             _ => "starting",
         }
         .to_string()
@@ -157,6 +159,109 @@ fn restart(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn upgrade(app: AppHandle) -> Result<(), String> {
     run_op(&app, "upgrade")
+}
+
+#[tauri::command]
+fn get_settings(app: AppHandle) -> settings::RuntimeSettings {
+    settings::read(&app)
+}
+
+#[derive(serde::Deserialize)]
+struct ConfigChange {
+    key: String,
+    value: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct SaveResult {
+    warnings: Vec<String>,
+    restarted: bool,
+}
+
+/// Applies config.yaml changes through `lbctl sysconfig set`, stores the
+/// launcher environment variables, then restarts LangBot when asked and it
+/// is running. Holds the busy slot so no lifecycle operation interleaves.
+#[tauri::command]
+async fn save_settings(
+    app: AppHandle,
+    changes: Vec<ConfigChange>,
+    env: Vec<settings::EnvVar>,
+    restart: bool,
+) -> Result<SaveResult, String> {
+    for change in &changes {
+        if !settings::EDITABLE_KEYS.contains(&change.key.as_str()) {
+            return Err(format!("{} cannot be changed here", change.key));
+        }
+    }
+    let env = settings::validate_env(&env)?;
+    let rendered: Vec<(String, String)> = changes
+        .iter()
+        .map(|c| settings::sysconfig_arg(&c.value).map(|v| (c.key.clone(), v)))
+        .collect::<Result<_, _>>()?;
+    if instance::read_record(&instance::dir()).is_none() {
+        return Err("LangBot is not installed".into());
+    }
+    let state = app.state::<AppState>();
+    {
+        let mut busy = state.busy.lock().unwrap();
+        if let Some(current) = busy.as_deref() {
+            return Err(format!("busy: {current}"));
+        }
+        *busy = Some("configure".into());
+    }
+    let result = async {
+        settings::save_env(&app, env)?;
+        let mut warnings = Vec::new();
+        for (key, value) in &rendered {
+            warnings.extend(lbctl::sysconfig_set(&app, key, value).await?);
+        }
+        let running = instance::read_record(&instance::dir()).is_some_and(|r| instance::healthy(r.port));
+        let restarted = restart && running;
+        if restarted {
+            *state.busy.lock().unwrap() = Some("restart".into());
+            lbctl::call(&app, "restart", &lbctl::dir_args("restart")).await?;
+            *state.starting_since.lock().unwrap() = Some(Instant::now());
+        }
+        Ok::<_, String>(SaveResult { warnings, restarted })
+    }
+    .await;
+    *state.busy.lock().unwrap() = None;
+    let _ = app.emit("status", compute_status(&app, &state));
+    result
+}
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    current: Option<String>,
+    latest: Option<String>,
+    available: bool,
+}
+
+/// `lbctl upgrade --dry-run`: which Core release an upgrade would install.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
+    let mut args = lbctl::dir_args("upgrade");
+    args.push("--dry-run".into());
+    let data = lbctl::call(&app, "check_update", &args).await?;
+    let field = |name: &str| data.get(name).and_then(|v| v.as_str()).map(String::from);
+    let current = field("source_version");
+    let latest = field("latest_version").or_else(|| field("target_version"));
+    let available = matches!((&current, &latest), (Some(c), Some(l)) if c != l);
+    Ok(UpdateInfo { current, latest, available })
+}
+
+/// Opens config.yaml in the default editor; falls back to revealing it.
+#[tauri::command]
+fn open_config_file(app: AppHandle) -> Result<(), String> {
+    let path = settings::config_path();
+    if !path.is_file() {
+        return Err("config.yaml does not exist yet; start LangBot once first".into());
+    }
+    let text = path.to_string_lossy().into_owned();
+    if app.opener().open_path(text.clone(), None::<&str>).is_ok() {
+        return Ok(());
+    }
+    app.opener().reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
 fn endpoint() -> Result<String, String> {
@@ -280,12 +385,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let dashboard = MenuItem::with_id(app, "dashboard", t("打开 LangBot", "Open LangBot"), true, None::<&str>)?;
     let start = MenuItem::with_id(app, "start", t("启动", "Start"), true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", t("停止", "Stop"), true, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, "settings", t("运行设置", "Runtime settings"), true, None::<&str>)?;
     let cloud = MenuItem::with_id(app, "cloud", t("需要 24 小时在线？试试 LangBot Cloud", "Need 24/7 uptime? Try LangBot Cloud"), true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", t("退出（停止 LangBot）", "Quit (stops LangBot)"), true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&panel, &dashboard, &sep1, &start, &stop, &sep2, &cloud, &sep3, &quit_item])?;
+    let menu = Menu::with_items(app, &[&panel, &dashboard, &sep1, &start, &stop, &settings_item, &sep2, &cloud, &sep3, &quit_item])?;
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("bundle icon"))
         .tooltip("LangBot")
@@ -304,6 +410,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             }
             "stop" => {
                 let _ = run_op(app, "stop");
+            }
+            "settings" => {
+                show_main(app);
+                let _ = app.emit_to("main", "open-settings", ());
             }
             "cloud" => {
                 let _ = open_cloud(app.clone());
@@ -338,7 +448,11 @@ pub fn run() {
             open_cloud,
             open_link,
             open_folder,
-            log_tail
+            log_tail,
+            get_settings,
+            save_settings,
+            check_update,
+            open_config_file
         ])
         .setup(|app| {
             build_tray(app.handle())?;
