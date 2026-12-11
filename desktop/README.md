@@ -53,6 +53,7 @@ The beta is not code-signed (macOS bundles are ad-hoc signed only).
 
 - macOS: the first open is blocked ("Apple cannot verify..."). Open **System Settings → Privacy & Security** and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/LangBot.app`.
 - Windows: SmartScreen shows "Windows protected your PC". Click **More info → Run anyway**.
+- Windows: the first LangBot start may show a Windows Security prompt asking whether `python.exe` may use public networks. Local use works either way; allowing it is only needed to reach LangBot from other devices. On organization-managed PCs the Allow button can be disabled; just close the prompt.
 
 ## Known limits
 
@@ -60,4 +61,5 @@ The beta is not code-signed (macOS bundles are ad-hoc signed only).
 - About 500 MB of RAM while running.
 - Box uses lbctl's native default, the host backend: agent commands run as the current user without a sandbox.
 - macOS apps launched from Finder get a minimal `PATH`, so stdio MCP servers that need `node`/`npx` may not find them.
+- Desktop can run next to an existing lbctl native instance (needs lbctl with langbot-cli#82). It picks its own HTTP and Plugin Runtime debug ports. If that instance already holds the Box port 5410, Desktop still runs, but stdio MCP servers inside Box are unavailable.
 - No auto-update of the app yet. `lbctl upgrade` (exposed as the `upgrade` command) upgrades Core.

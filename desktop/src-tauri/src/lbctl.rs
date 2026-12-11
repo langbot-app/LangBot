@@ -91,8 +91,11 @@ pub async fn perform(app: &AppHandle, op: &str) -> Result<(), String> {
 }
 
 async fn install(app: &AppHandle) -> Result<(), String> {
-    let port = instance::pick_port(5300, &[]).ok_or("no free port near 5300")?;
-    let debug_port = instance::pick_port(5401, &[port]).ok_or("no free port near 5401")?;
+    // 5400/5401/5410 are Plugin Runtime and Box ports of any native LangBot;
+    // never hand them out as another role, or a later instance collides.
+    const RESERVED: [u16; 3] = [5400, 5401, 5410];
+    let port = instance::pick_port(5300, &RESERVED).ok_or("no free port near 5300")?;
+    let debug_port = instance::pick_port(5401, &[port, 5400, 5410]).ok_or("no free port near 5401")?;
     let mut args = dir_args("install");
     args.extend([
         "--driver".into(),
