@@ -200,6 +200,7 @@ class TestListPlugins:
         assert result == [
             {
                 'manifest': {'manifest': {'metadata': {'author': 'test', 'name': 'plugin'}}},
+                'tombstone': None,
                 'compatibility': {'status': 'unspecified', 'current': __version__, 'min': None, 'max': None},
             }
         ]

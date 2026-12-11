@@ -258,10 +258,13 @@ class RouterGroup(abc.ABC):
 
                 if (
                     request_context
-                    and request_context.principal.principal_type in (PrincipalType.ACCOUNT, PrincipalType.API_KEY)
                     and getattr(getattr(self.ap, 'deployment', None), 'mode', None) == 'cloud'
+                    and request_context.principal.principal_type in (PrincipalType.ACCOUNT, PrincipalType.API_KEY)
                 ):
-                    await self.ap.workspace_service.record_plugin_activity(request_context.workspace_uuid)
+                    try:
+                        await self.ap.workspace_service.record_plugin_activity(request_context.workspace_uuid)
+                    except Exception as exc:
+                        self.quart_app.logger.warning('Workspace plugin activity write failed: %s', type(exc).__name__)
 
                 workspace_id.set(request_context.workspace_uuid if request_context else '-')
                 observed_at = time.monotonic()

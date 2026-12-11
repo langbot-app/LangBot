@@ -15,7 +15,9 @@ def upgrade():
         existing = {column['name'] for column in inspector.get_columns('workspaces')}
         if 'plugin_activity_observed_since' not in existing:
             baseline = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(' ')
-            op.add_column('workspaces', sa.Column('plugin_activity_observed_since', sa.DateTime, server_default=baseline))
+            op.add_column(
+                'workspaces', sa.Column('plugin_activity_observed_since', sa.DateTime, server_default=baseline)
+            )
     if not inspector.has_table('plugin_settings'):
         return
     existing = {column['name'] for column in inspector.get_columns('plugin_settings')}
@@ -29,6 +31,13 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_column('workspaces', 'plugin_activity_observed_since')
-    for name in ('tombstone_idle_days', 'tombstone_reason', 'tombstoned_at'):
-        op.drop_column('plugin_settings', name)
+    inspector = sa.inspect(op.get_bind())
+    for table, columns in (
+        ('workspaces', ('plugin_activity_observed_since',)),
+        ('plugin_settings', ('tombstone_idle_days', 'tombstone_reason', 'tombstoned_at')),
+    ):
+        if inspector.has_table(table):
+            existing = {column['name'] for column in inspector.get_columns(table)}
+            for name in columns:
+                if name in existing:
+                    op.drop_column(table, name)

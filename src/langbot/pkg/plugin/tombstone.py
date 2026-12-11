@@ -170,7 +170,7 @@ async def restore(ap, execution, target=None):
         raise ValueError('No Cloud workspace entitlement')
     limit = snapshot.limit('plugins.max')
     async with ap.persistence_mgr.tenant_uow(scope) as uow:
-        workspace = await workspace_row(uow, scope)
+        await workspace_row(uow, scope)
         rows = (
             await uow.session.scalars(sa.select(Setting).where(Setting.workspace_uuid == scope).with_for_update())
         ).all()
@@ -214,7 +214,7 @@ async def restore(ap, execution, target=None):
                 await ap.plugin_connector._wait_for_installed_plugin_ready(author, name, None)
     except Exception:
         async with ap.persistence_mgr.tenant_uow(scope) as uow:
-            workspace = await workspace_row(uow, scope)
+            await workspace_row(uow, scope)
             for installation, revision, _, _, _, timestamp, reason, days in restoring:
                 result = await uow.execute(
                     sa.update(Setting)

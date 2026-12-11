@@ -469,6 +469,7 @@ async def test_oss_local_only_owner_requires_space_binding_for_langbot_models(sp
 async def test_cloud_workspace_owner_is_always_space_bound_after_login(space_oauth_api):
     application, client = space_oauth_api
     application.deployment.mode = 'cloud'
+    application.workspace_service.record_plugin_activity = AsyncMock(side_effect=RuntimeError('activity unavailable'))
     application.user_service.get_workspace_owner = AsyncMock(return_value=None)
     application.space_service.get_credits = AsyncMock()
     application.cloud_model_catalog_service = SimpleNamespace(
@@ -488,6 +489,7 @@ async def test_cloud_workspace_owner_is_always_space_bound_after_login(space_oau
         'is_workspace_owner': True,
     }
     application.space_service.get_credits.assert_not_awaited()
+    application.workspace_service.record_plugin_activity.assert_awaited_once_with(WORKSPACE_UUID)
 
 
 @pytest.mark.asyncio
