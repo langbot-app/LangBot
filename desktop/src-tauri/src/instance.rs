@@ -126,11 +126,19 @@ fn sys_locale_is_chinese() -> bool {
 
 #[cfg(target_os = "macos")]
 fn sys_locale_is_chinese() -> bool {
+    // `defaults` prints `(\n    "en-US",\n    "zh-Hans-CN"\n)`. Only the first
+    // (preferred) language counts, matching the panel's navigator.language.
     std::process::Command::new("defaults")
         .args(["read", "-g", "AppleLanguages"])
         .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("zh"))
-        .unwrap_or(false)
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split(|c: char| c == '(' || c == ')' || c == ',' || c == '\n')
+                .map(|item| item.trim().trim_matches('"').to_lowercase())
+                .find(|item| !item.is_empty())
+        })
+        .is_some_and(|first| first.starts_with("zh"))
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
