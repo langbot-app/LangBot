@@ -17,6 +17,7 @@ import dataclasses
 import functools
 import hashlib
 import json
+import logging
 import re
 import time
 import traceback
@@ -3106,7 +3107,9 @@ class RuntimeBot:
                     try:
                         await self.ap.workspace_service.record_inbound(self.workspace_uuid)
                     except Exception as exc:
-                        await self.logger.warning(f'Workspace inbound timestamp write failed: {type(exc).__name__}')
+                        logging.getLogger(__name__).warning(
+                            'Workspace inbound timestamp write failed: %s', type(exc).__name__
+                        )
                 with language_scope(await get_workspace_language(self.ap, self.workspace_uuid)):
                     tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
                     cloud_runtime = (
