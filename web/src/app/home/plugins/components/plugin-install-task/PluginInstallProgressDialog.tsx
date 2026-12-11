@@ -16,12 +16,14 @@ import {
   XCircle,
   Loader2,
   RefreshCcw,
+  RotateCcw,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   usePluginInstallTasks,
   InstallStage,
   PluginInstallTask,
+  RESTORE_ALL_PLUGIN_NAME,
   pluginTaskKey,
 } from './PluginInstallTaskContext';
 import PluginPermissions from '@/app/home/plugins/components/PluginPermissions';
@@ -34,6 +36,18 @@ type StageConfig = {
 };
 
 function getStages(task: PluginInstallTask): StageConfig[] {
+  if (task.operation === 'restore') {
+    return [
+      {
+        key: InstallStage.INSTALLING_DEPS,
+        i18nKey: 'pluginTombstone.restoringStage',
+      },
+      {
+        key: InstallStage.LAUNCHING,
+        i18nKey: 'plugins.installProgress.activating',
+      },
+    ];
+  }
   return [
     ...(task.operation === 'upgrade'
       ? [
@@ -198,6 +212,9 @@ function TaskProgressContent({
   // while running, and a single result banner when done / failed.
   // MCP / Skill have no plugin stages, so they use a generic label.
   const isPlugin = task.extensionType === 'plugin';
+  // A restore brings back an install the user already set up (permissions
+  // were granted before it was unloaded), so it has no review or next steps.
+  const isRestore = task.operation === 'restore';
   const [pendingConfirmation, setPendingConfirmation] = useState<
     boolean | null
   >(task.pendingConfirmation ?? null);
@@ -206,7 +223,7 @@ function TaskProgressContent({
   // right after, so re-reading it can briefly fail or lag; trust the grant.
   const [grantedHere, setGrantedHere] = useState(false);
   useEffect(() => {
-    if (!isDone || !isPlugin) return;
+    if (!isDone || !isPlugin || isRestore) return;
     let cancelled = false;
     setPendingConfirmation(task.pendingConfirmation ?? null);
     setInstalledPlugin(null);
@@ -241,9 +258,13 @@ function TaskProgressContent({
     return () => {
       cancelled = true;
     };
-  }, [isDone, isPlugin, task.pluginName, task.pendingConfirmation]);
+  }, [isDone, isPlugin, isRestore, task.pluginName, task.pendingConfirmation]);
   const needsReview =
-    isDone && isPlugin && !grantedHere && pendingConfirmation !== false;
+    isDone &&
+    isPlugin &&
+    !isRestore &&
+    !grantedHere &&
+    pendingConfirmation !== false;
   // The next steps come from the installed manifest. A plugin awaiting
   // permissions is not started yet and reports no components, so after the
   // grant re-read it until the restarted plugin is up and lists them.
@@ -309,7 +330,9 @@ function TaskProgressContent({
         ? t('addExtension.installStage.installed')
         : task.operation === 'upgrade'
           ? t('plugins.installProgress.updateComplete')
-          : t('plugins.installProgress.installComplete');
+          : isRestore
+            ? t('pluginTombstone.restoreComplete')
+            : t('plugins.installProgress.installComplete');
     return (
       <NextStepBanner
         tone={needsReview ? 'attention' : 'success'}
@@ -326,7 +349,12 @@ function TaskProgressContent({
             />
           </div>
         )}
-        {isPlugin && !needsReview && (
+        {isRestore && (
+          <p className="-mt-1 px-3 pb-2.5 pl-10 text-xs text-muted-foreground">
+            {t('pluginTombstone.restoreCompleteDescription')}
+          </p>
+        )}
+        {isPlugin && !isRestore && !needsReview && (
           <PluginInstallFollowUp
             plugin={installedPlugin}
             onNavigate={() => setSelectedTaskId(null)}
@@ -389,7 +417,11 @@ export default function PluginInstallProgressDialog() {
 
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) || null;
   const TitleIcon =
-    selectedTask?.operation === 'upgrade' ? RefreshCcw : Download;
+    selectedTask?.operation === 'upgrade'
+      ? RefreshCcw
+      : selectedTask?.operation === 'restore'
+        ? RotateCcw
+        : Download;
   const open = !!selectedTask;
 
   const handleClose = () => {
@@ -423,9 +455,15 @@ export default function PluginInstallProgressDialog() {
                   ? t('plugins.installProgress.updateTitle', {
                       name: selectedTask.pluginName,
                     })
-                  : t('plugins.installProgress.title', {
-                      name: selectedTask.pluginName,
-                    })
+                  : selectedTask.operation === 'restore'
+                    ? selectedTask.pluginName === RESTORE_ALL_PLUGIN_NAME
+                      ? t('pluginTombstone.restoreAllTitle')
+                      : t('pluginTombstone.restoreTitle', {
+                          name: selectedTask.pluginName,
+                        })
+                    : t('plugins.installProgress.title', {
+                        name: selectedTask.pluginName,
+                      })
                 : t('plugins.installProgress.titleGeneric')}
             </span>
           </DialogTitle>
