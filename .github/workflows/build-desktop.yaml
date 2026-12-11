@@ -30,11 +30,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
             target: aarch64-apple-darwin
             bundles: app,dmg
             artifact: langbot-desktop-macos-arm64
-          - os: macos-14
+          - os: macos-latest
             target: x86_64-apple-darwin
             bundles: app,dmg
             artifact: langbot-desktop-macos-x64
