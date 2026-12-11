@@ -24,6 +24,7 @@ def test_monitoring_and_usage_clocks_are_scoped_to_instance():
         conn.exec_driver_sql(
             "INSERT INTO workspace_message_usage_daily VALUES ('usage','2020-01-07',1),('later_mon','2020-01-03',1),('later_usage','2020-01-04',1)"
         )
+        conn.exec_driver_sql("INSERT INTO monitoring_messages VALUES ('empty',NULL)")
         start = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
         migration.backfill(conn)
 

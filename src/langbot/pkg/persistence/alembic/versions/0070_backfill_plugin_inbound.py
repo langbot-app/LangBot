@@ -32,6 +32,8 @@ def backfill(connection):
         )
         activity = []
         for workspace, first, last in rows:
+            if first is None or workspace is None:
+                continue
             day = min(datetime.fromisoformat(str(first)).date(), now.date())
             first_by_workspace[workspace] = min(day, first_by_workspace.get(workspace, day))
             if last is not None:
