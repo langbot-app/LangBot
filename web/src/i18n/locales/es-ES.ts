@@ -415,6 +415,24 @@ const esES = {
     close: 'Cerrar',
   },
   assistant: {
+    approvalMode: {
+      label: 'Modo de aprobación',
+      auto: 'Automático',
+      autoDescription:
+        'Ejecuta todos los pasos, incluidos los cambios, y solo se detiene cuando debes elegir un plan.',
+      pre_approval: 'Aprobación previa',
+      pre_approvalDescription:
+        'Pregunta antes de cada cambio. Las operaciones peligrosas requieren una confirmación adicional.',
+      checkpoint: 'Punto de control',
+      checkpointDescription:
+        'Primero apruebas un plan. Los cambios del plan se ejecutan solos; los pasos peligrosos o fuera del plan se detienen.',
+      unsupported: 'Este servidor aún no admite modos de aprobación.',
+      saveFailed: 'No se pudo cambiar el modo de aprobación.',
+      autoApproved: 'Ejecutado automáticamente',
+      autoApprovedHint: 'Se ejecutó sin preguntar por el modo de aprobación.',
+      confirmDangerous:
+        'Entiendo que esta operación es peligrosa y puede no ser reversible.',
+    },
     feedback: {
       up: 'Útil',
       down: 'No útil',

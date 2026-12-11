@@ -24,6 +24,8 @@ export type AssistantTool = {
   result: unknown;
   /** Whether it changes something. */
   write?: boolean;
+  /** A write the approval mode let run without asking. */
+  auto_approved?: boolean;
   /** Name of the Workspace operation it calls. */
   label?: I18nObject;
 };
@@ -140,9 +142,21 @@ export default function AssistantToolResult({
             )}
           />
           <span className="min-w-0 truncate">{label}</span>
+          {tool?.auto_approved && (
+            <Badge
+              variant="outline"
+              className="ml-auto shrink-0 px-1.5 py-0 text-[11px] font-normal"
+              title={t('assistant.approvalMode.autoApprovedHint')}
+            >
+              {t('assistant.approvalMode.autoApproved')}
+            </Badge>
+          )}
           <Badge
             variant={failed ? 'destructive' : 'secondary'}
-            className="ml-auto px-1.5 py-0 text-[11px] font-normal"
+            className={cn(
+              'px-1.5 py-0 text-[11px] font-normal',
+              !tool?.auto_approved && 'ml-auto',
+            )}
           >
             {tool && t(`assistant.${status}`)}
           </Badge>

@@ -383,6 +383,22 @@ const zhHant = {
     close: '關閉',
   },
   assistant: {
+    approvalMode: {
+      label: '審批模式',
+      auto: '自動',
+      autoDescription:
+        '自動執行所有步驟（包括修改），只在需要你決策方案時停下。',
+      pre_approval: '預先審批',
+      pre_approvalDescription: '每次修改前先徵求同意，危險操作需要再次確認。',
+      checkpoint: '檢查點',
+      checkpointDescription:
+        '先由你批准計畫。計畫內的修改自動執行，危險或計畫外的步驟會停下等你。',
+      unsupported: '目前伺服器尚不支援審批模式。',
+      saveFailed: '切換審批模式失敗。',
+      autoApproved: '已自動執行',
+      autoApprovedHint: '依審批模式未經詢問直接執行。',
+      confirmDangerous: '我了解此操作有危險，且可能無法復原。',
+    },
     feedback: {
       up: '有幫助',
       down: '沒幫助',

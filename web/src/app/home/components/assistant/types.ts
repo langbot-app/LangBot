@@ -36,6 +36,9 @@ export type Rating = 'up' | 'down';
 
 export type TurnFeedback = { rating: Rating; note?: string | null };
 
+/** Proposed contract: what waits for the member, enforced by the server. */
+export type ApprovalMode = 'auto' | 'pre_approval' | 'checkpoint';
+
 export type Conversation = {
   uuid: string;
   revision: number;
@@ -46,6 +49,8 @@ export type Conversation = {
   error: string | null;
   model_name: string | null;
   model_uuid: string | null;
+  /** Absent on servers that do not support approval modes yet. */
+  approval_mode?: ApprovalMode;
   /** The member's ratings by turn; only in a conversation read by itself. */
   feedback?: Record<string, TurnFeedback>;
   /** Messages sent while it works, not read yet. */
