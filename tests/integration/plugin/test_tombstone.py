@@ -73,6 +73,7 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
     old = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - datetime.timedelta(days=4)
     async with sessions.begin() as session:
         session.add(Workspace(uuid=scope, instance_uuid='instance', name='Test', slug='test', created_at=old))
+        await session.flush()
         for name in ('shared', 'dedicated'):
             session.add(
                 PluginSetting(

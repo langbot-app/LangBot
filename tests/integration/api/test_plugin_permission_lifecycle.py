@@ -290,6 +290,8 @@ def instance(request):
         PYTHONNOUSERSITE='1',
     )
     command = [sys.executable, '-m', 'langbot']
+    if getattr(request, 'param', None) == 'tombstone':
+        command = [sys.executable, str(ROOT / 'tests/fixtures/tombstone_instance.py')]
     metadata = {
         'command': command,
         'ports': ports,
@@ -385,6 +387,30 @@ def test_oss_tombstone_policy_without_subscription(instance):
     assert response.status_code == 200
     policy = response.json()['data']['policy']
     assert policy['idle_tombstone_days'] == 3 and policy['upgrade_url'] is None
+    name = 'idle-probe'
+    instance.install(name, '0.1.0', ['stats.basic'])
+    assert instance.change(name, ['stats.basic'], confirm=True).status_code == 200
+    assert instance.call(name, wait_ready=True).json()['data']['ok']
+    private = instance.directory / 'instance'
+    (private / 'age-fixture').touch()
+    deadline = time.monotonic() + 60
+    while not (private / 'scan-count').exists() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert (private / 'scan-count').read_text() == '1'
+    response = instance.request('restore idle plugin', 'POST', f'/api/v1/plugins/permissionse2e/{name}/restore')
+    task_id = response.json()['data']['task_id']
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        task = instance.request(
+            'poll restore', 'GET', f'/api/v1/system/tasks/{task_id}', identity='api_key', record=False
+        ).json()['data']
+        if task['status'] in {'succeeded', 'failed', 'cancelled'}:
+            assert task['status'] == 'succeeded', task
+            break
+        time.sleep(0.3)
+    else:
+        pytest.fail('Restore timed out')
+    assert instance.call(name, wait_ready=True).json()['data']['ok']
 
 
 @pytest.mark.contract('permission_lifecycle')

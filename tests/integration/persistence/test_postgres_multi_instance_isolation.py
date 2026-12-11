@@ -9,6 +9,7 @@ import logging
 import os
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -458,25 +459,42 @@ async def _assert_database_scope_contract(manager: PersistenceManager) -> None:
 @pytest.mark.contract('multi_instance_isolation')
 async def test_plugin_tombstones_remain_tenant_scoped(manager_pair):
     from langbot.pkg.persistence.plugin_idle import active_at, touch
+    from langbot.pkg.operation_trace.service import WorkspaceSettingsService
+    from langbot.pkg.plugin import tombstone
 
     manager, other, _ = manager_pair
     for scope in (WORKSPACE_A, WORKSPACE_B):
         await _seed_workspace(manager, scope, scope[-2:])
     async with manager.tenant_uow(WORKSPACE_A) as uow:
-        timestamp = dt.datetime.now(dt.UTC).replace(tzinfo=None)
-        changed = await uow.execute(
-            sa.update(PluginSetting).values(
-                tombstoned_at=timestamp, tombstone_reason='workspace_idle', tombstone_idle_days=3
-            )
-        )
-        assert changed.rowcount == 1
+        timestamp = dt.datetime.now(dt.UTC).replace(tzinfo=None) - dt.timedelta(days=4)
         await touch(uow, WORKSPACE_A, timestamp)
+    execution = SimpleNamespace(workspace_uuid=WORKSPACE_A)
+    app = SimpleNamespace(
+        deployment=SimpleNamespace(mode='cloud'),
+        persistence_mgr=manager,
+        workspace_settings_service=WorkspaceSettingsService,
+        instance_config=SimpleNamespace(data={'plugin': {'tombstone': {'enabled': True}}}),
+        entitlement_resolver=SimpleNamespace(
+            resolve=AsyncMock(
+                return_value=SimpleNamespace(
+                    limits={'plugins.idle_tombstone_days': 3},
+                    limit=lambda _: 2,
+                )
+            )
+        ),
+        plugin_connector=AsyncMock(),
+    )
+    assert await tombstone.sweep_one(app, execution, dry_run=False) == 1
     async with other.tenant_uow(WORKSPACE_B) as uow:
         assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() is None
         assert await active_at(uow, WORKSPACE_A) is None
     async with other.tenant_uow(WORKSPACE_A) as uow:
-        assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() == timestamp
+        assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() is not None
         assert await active_at(uow, WORKSPACE_A) == timestamp
+    await tombstone.restore(app, execution)
+    assert await tombstone.sweep_one(app, execution, dry_run=True) == 0
+    async with other.tenant_uow(WORKSPACE_A) as uow:
+        assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() is None
 
 
 @pytest.mark.contract('multi_instance_isolation')
