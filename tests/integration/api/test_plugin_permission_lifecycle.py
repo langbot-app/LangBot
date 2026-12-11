@@ -251,7 +251,7 @@ def instance(request):
     create_test_directories(private)
     config = yaml.safe_load(config_path.read_text())
     config['api']['host'] = '127.0.0.1'
-    if getattr(request, 'param', None) == 'tombstone':
+    if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
         config['plugin']['tombstone'] = {'enabled': True, 'dry_run': False}
     config['system']['jwt']['secret'] = secrets.token_urlsafe(32)
     config['plugin'].update(
@@ -290,7 +290,7 @@ def instance(request):
         PYTHONNOUSERSITE='1',
     )
     command = [sys.executable, '-m', 'langbot']
-    if getattr(request, 'param', None) == 'tombstone':
+    if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
         command = [sys.executable, str(ROOT / 'tests/fixtures/tombstone_instance.py')]
     metadata = {
         'command': command,
@@ -381,8 +381,8 @@ def test_oss_plugin_tombstone_policy_is_absent(instance):
 
 
 @pytest.mark.contract('permission_lifecycle')
-@pytest.mark.parametrize('instance', ['tombstone'], indirect=True)
-def test_oss_tombstone_policy_without_subscription(instance):
+@pytest.mark.parametrize(('instance', 'days'), [('tombstone', 4), ('recent-monitoring', 1)], indirect=['instance'])
+def test_oss_tombstone_policy_without_subscription(instance, days):
     response = instance.request('read manually enabled policy', 'GET', '/api/v1/plugins/tombstone')
     assert response.status_code == 200
     policy = response.json()['data']['policy']
@@ -392,11 +392,14 @@ def test_oss_tombstone_policy_without_subscription(instance):
     assert instance.change(name, ['stats.basic'], confirm=True).status_code == 200
     assert instance.call(name, wait_ready=True).json()['data']['ok']
     private = instance.directory / 'instance'
-    (private / 'age-fixture').touch()
+    (private / 'age-fixture').write_text(str(days))
     deadline = time.monotonic() + 60
     while not (private / 'scan-count').exists() and time.monotonic() < deadline:
         time.sleep(0.2)
-    assert (private / 'scan-count').read_text() == '1'
+    assert int((private / 'scan-count').read_text()) == int(days >= 3)
+    if days < 3:
+        assert instance.call(name, wait_ready=True).json()['data']['ok']
+        return
     response = instance.request('restore idle plugin', 'POST', f'/api/v1/plugins/permissionse2e/{name}/restore')
     task_id = response.json()['data']['task_id']
     deadline = time.monotonic() + 120
