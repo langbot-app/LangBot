@@ -478,9 +478,9 @@ function NavItems({
       _taskId: number,
       success: boolean,
       _error?: string,
-      operation?: 'install' | 'upgrade',
+      operation?: 'install' | 'upgrade' | 'restore',
     ) => {
-      if (success && operation === 'upgrade') {
+      if (success && (operation === 'upgrade' || operation === 'restore')) {
         refreshSidebarPlugins();
       }
     };

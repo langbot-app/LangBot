@@ -15,6 +15,8 @@ import {
   Puzzle,
   Upload,
   ShieldAlert,
+  PowerOff,
+  RotateCcw,
 } from 'lucide-react';
 import { getCloudServiceClientSync, systemInfo } from '@/app/infra/http';
 import { useInstalledPluginIcon } from '@/app/infra/hooks/useInstalledPluginIcon';
@@ -39,6 +41,8 @@ type ExtensionCardComponentProps = {
   onUpgradeClick?: (cardVO: ExtensionCardVO) => void;
   /** Upload a debug-connected plugin to LangBot Space. */
   onUploadToSpace?: (cardVO: ExtensionCardVO) => void;
+  /** Reinstall a plugin that was unloaded for Workspace inactivity. */
+  onRestoreClick?: (cardVO: ExtensionCardVO) => void;
 };
 
 export default function ExtensionCardComponent({
@@ -47,6 +51,7 @@ export default function ExtensionCardComponent({
   onDeleteClick,
   onUpgradeClick,
   onUploadToSpace,
+  onRestoreClick,
 }: ExtensionCardComponentProps) {
   const { t } = useTranslation();
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -71,6 +76,7 @@ export default function ExtensionCardComponent({
   // Debug plugins can always be uploaded to LangBot Space; surface the same
   // persistent red-dot reminder as an available plugin update.
   const hasSpaceUpload = cardVO.type === 'plugin' && !!cardVO.debug;
+  const tombstoned = cardVO.type === 'plugin' && !!cardVO.tombstone;
 
   const getTypeLabel = (type: ExtensionType) => {
     switch (type) {
@@ -121,6 +127,16 @@ export default function ExtensionCardComponent({
         </Badge>
         {renderTypeBadge(cardVO.type)}
         <PluginCompatibilityBadge compatibility={cardVO.compatibility} />
+        {tombstoned && (
+          <Badge
+            variant="outline"
+            className="flex-shrink-0 gap-1 border-amber-500/60 bg-amber-500/10 text-[0.7rem] text-amber-700 dark:text-amber-300"
+            data-testid="plugin-tombstoned-badge"
+          >
+            <PowerOff className="size-3" />
+            {t('pluginTombstone.status')}
+          </Badge>
+        )}
         {!cardVO.debug && (
           <>
             {cardVO.install_source === 'github' && (
@@ -237,6 +253,7 @@ export default function ExtensionCardComponent({
           cardVO.debug
             ? 'border-amber-500/40 dark:border-amber-500/35 hover:border-amber-500/70 dark:hover:border-amber-500/60'
             : '',
+          tombstoned && 'border-dashed bg-muted/40',
         )}
         onClick={() => onCardClick()}
       >
@@ -279,13 +296,21 @@ export default function ExtensionCardComponent({
         >
           {showFallback ? (
             <div className="w-16 h-16 flex-shrink-0 flex items-center justify-center">
-              <FallbackIcon className="w-12 h-12 text-blue-500" />
+              <FallbackIcon
+                className={cn(
+                  'w-12 h-12 text-blue-500',
+                  tombstoned && 'text-muted-foreground',
+                )}
+              />
             </div>
           ) : (
             <img
               src={iconSrc}
               alt="extension icon"
-              className="w-16 h-16 rounded-[8%] flex-shrink-0"
+              className={cn(
+                'w-16 h-16 rounded-[8%] flex-shrink-0',
+                tombstoned && 'opacity-50 grayscale',
+              )}
               onError={() => setIconFailed(true)}
             />
           )}
@@ -303,6 +328,26 @@ export default function ExtensionCardComponent({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-center">
+              {tombstoned && onRestoreClick && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="text-amber-600 hover:bg-amber-500/10 hover:text-amber-700 dark:text-amber-400"
+                      aria-label={t('pluginTombstone.restore')}
+                      data-testid="plugin-tombstone-card-restore"
+                      onClick={() => onRestoreClick(cardVO)}
+                    >
+                      <RotateCcw className="size-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="left">
+                    {t('pluginTombstone.restore')}
+                  </TooltipContent>
+                </Tooltip>
+              )}
               {cardVO.type === 'plugin' &&
                 cardVO.permission_status?.pending_confirmation && (
                   <Tooltip>
@@ -342,6 +387,19 @@ export default function ExtensionCardComponent({
                   </div>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent>
+                  {tombstoned && onRestoreClick && (
+                    <DropdownMenuItem
+                      className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRestoreClick(cardVO);
+                        setDropdownOpen(false);
+                      }}
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>{t('pluginTombstone.restore')}</span>
+                    </DropdownMenuItem>
+                  )}
                   {cardVO.type === 'plugin' && cardVO.debug && (
                     <DropdownMenuItem
                       className="relative flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"
@@ -377,6 +435,7 @@ export default function ExtensionCardComponent({
                       </DropdownMenuItem>
                     )}
                   {cardVO.type === 'plugin' &&
+                    !tombstoned &&
                     cardVO.install_source === 'marketplace' && (
                       <DropdownMenuItem
                         className="flex flex-row items-center justify-start gap-[0.4rem] cursor-pointer"

@@ -7,7 +7,10 @@ export interface Plugin {
     pending_confirmation: boolean;
   };
   // The runtime moves unmounted → mounted → initialized; initialized is ready.
-  status: 'initialized' | 'mounted' | 'unmounted';
+  // `tombstoned` = stopped and uninstalled after the Workspace went idle; its
+  // config and data are kept until the user restores it.
+  status: 'initialized' | 'mounted' | 'unmounted' | 'tombstoned';
+  tombstone?: PluginTombstone | null;
   priority: number;
   plugin_config: object;
   manifest: {
@@ -20,6 +23,28 @@ export interface Plugin {
   components: PluginComponent[];
   /** Declared LangBot range vs. this Core; informational only. */
   compatibility?: PluginCompatibility;
+}
+
+/** Why and when an installed plugin was unloaded for Workspace inactivity. */
+export interface PluginTombstone {
+  tombstoned_at: string;
+  reason: string;
+  idle_days: number | null;
+}
+
+/** Idle-cleanup policy for the Workspace; `null` when it does not apply. */
+export interface PluginIdlePolicy {
+  idle_tombstone_days: number;
+  last_active_at: string;
+  tombstone_eligible_at: string;
+  /** Subscription page; `null` on self-hosted installs (no upgrade CTA). */
+  upgrade_url: string | null;
+}
+
+export interface PluginTombstoneInfo {
+  policy: PluginIdlePolicy | null;
+  /** When plugins were last unloaded; `null` once the notice is dismissed. */
+  notice_at: string | null;
 }
 
 export interface PluginComponent {

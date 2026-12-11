@@ -3,11 +3,13 @@ import wxoaMenu from './wxoa-menu/en-US';
 import pipelineMigration from './pipeline-migration/en-US';
 import pluginPermissions from './plugin-permissions/en-US';
 import pluginCompat from './plugin-compat/en-US';
+import pluginTombstone from './plugin-tombstone/en-US';
 import pluginWebhooks from './plugin-webhooks/en-US';
 import sessionPush from './session-push/en-US';
 const enUS = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
