@@ -183,6 +183,29 @@ pub async fn list_instances(app: &AppHandle) -> Result<Vec<serde_json::Value>, S
         .unwrap_or_default())
 }
 
+/// HTTP and Plugin Runtime debug ports of every instance lbctl knows about
+/// (running or not), except Desktop's own.
+async fn registered_ports(app: &AppHandle) -> Vec<u16> {
+    let Ok(data) = call(app, "list", &["list".to_string()]).await else {
+        return Vec::new();
+    };
+    let own = instance::dir();
+    let mut ports = Vec::new();
+    for item in data.get("instances").and_then(|v| v.as_array()).into_iter().flatten() {
+        let dir = item.get("dir").and_then(|d| d.as_str()).map(std::path::PathBuf::from);
+        if dir.as_deref().is_some_and(|d| same_path(d, &own)) {
+            continue;
+        }
+        if let Some(port) = item.get("port").and_then(|p| p.as_u64()).and_then(|p| u16::try_from(p).ok()) {
+            ports.push(port);
+        }
+        if let Some(debug) = dir.as_deref().and_then(instance::recorded_debug_port) {
+            ports.push(debug);
+        }
+    }
+    ports
+}
+
 fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
@@ -221,8 +244,14 @@ async fn install(app: &AppHandle) -> Result<(), String> {
     // 5400/5401/5410 are Plugin Runtime and Box ports of any native LangBot;
     // never hand them out as another role, or a later instance collides.
     const RESERVED: [u16; 3] = [5400, 5401, 5410];
-    let port = instance::pick_port(5300, &RESERVED).ok_or("no free port near 5300")?;
-    let debug_port = instance::pick_port(5401, &[port, 5400, 5410]).ok_or("no free port near 5401")?;
+    // A port that is free right now may still belong to a *stopped* lbctl
+    // instance; lbctl refuses to register a second instance on the same
+    // endpoint ("Registration conflict"), so skip every registered port too.
+    let mut avoid: Vec<u16> = RESERVED.to_vec();
+    avoid.extend(registered_ports(app).await);
+    let port = instance::pick_port(5300, &avoid).ok_or("no free port near 5300")?;
+    avoid.push(port);
+    let debug_port = instance::pick_port(5401, &avoid).ok_or("no free port near 5401")?;
     let dir = instance::dir();
     instance::set_install_pending(&dir, true);
     let mut args = dir_args("install");

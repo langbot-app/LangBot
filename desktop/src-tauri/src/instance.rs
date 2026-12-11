@@ -83,6 +83,14 @@ pub fn read_installed(dir: &Path) -> Option<Record> {
     read_record(dir)
 }
 
+/// Plugin Runtime debug port recorded by lbctl ≥ v0.6.10 (`native_debug_port`,
+/// omitted when it is the default 5401).
+pub fn recorded_debug_port(dir: &Path) -> Option<u16> {
+    let text = std::fs::read_to_string(dir.join("deployment.yaml")).ok()?;
+    let value: serde_yaml::Value = serde_yaml::from_str(&text).ok()?;
+    value.get("native_debug_port").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok())
+}
+
 /// `GET /healthz` on the local Core with a short timeout.
 pub fn healthy(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
