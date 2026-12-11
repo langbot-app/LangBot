@@ -4,7 +4,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = '0068_assistant_approval_mode'
-down_revision = '0067_remove_think_runner_only'
+down_revision = '0070_backfill_plugin_inbound'
 branch_labels = None
 depends_on = None
 
