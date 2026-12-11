@@ -1038,3 +1038,11 @@ def test_turn_input_accepts_up_to_ten_setup_plan_choices():
     assert parsed.choices == choices
     ten_choices = {f'field_{i}': f'option_{i}' for i in range(10)}
     assert TurnInput.model_validate({'revision': 1, 'choices': ten_choices}).choices == ten_choices
+
+
+def test_checkpoint_plan_consumes_one_exact_occurrence():
+    item = {'name': 'workspace_call', 'arguments': {'operation_id': 'pipeline.create', 'arguments': {'name': 'x'}}}
+    other = {'name': 'workspace_call', 'arguments': {'operation_id': 'pipeline.create', 'arguments': {'name': 'y'}}}
+    assert AssistantService._consume_plan_item([item, item, other], item) == [item, other]
+    assert AssistantService._consume_plan_item([item], other) == [item]
+    assert AssistantService._consume_plan_item([item], item) is None
