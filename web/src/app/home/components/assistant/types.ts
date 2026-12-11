@@ -42,7 +42,14 @@ export type ApprovalMode = 'auto' | 'pre_approval' | 'checkpoint';
 export type Conversation = {
   uuid: string;
   revision: number;
-  status: 'ready' | 'running' | 'approval' | 'choice' | 'paused' | 'failed';
+  status:
+    | 'ready'
+    | 'running'
+    | 'approval'
+    | 'checkpoint'
+    | 'choice'
+    | 'paused'
+    | 'failed';
   messages: Message[];
   pending: PendingCall[];
   choice_plan: SetupPlan | null;
@@ -51,6 +58,9 @@ export type Conversation = {
   model_uuid: string | null;
   /** Absent on servers that do not support approval modes yet. */
   approval_mode?: ApprovalMode;
+  /** Writes approved in Checkpoint mode; matching later calls run on their own. */
+  checkpoint_plan?:
+    { name: string; arguments: Record<string, unknown> }[] | null;
   /** The member's ratings by turn; only in a conversation read by itself. */
   feedback?: Record<string, TurnFeedback>;
   /** Messages sent while it works, not read yet. */

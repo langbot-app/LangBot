@@ -432,6 +432,9 @@ const esES = {
       autoApprovedHint: 'Se ejecutó sin preguntar por el modo de aprobación.',
       confirmDangerous:
         'Entiendo que esta operación es peligrosa y puede no ser reversible.',
+      planTitle: 'Aprobar este plan',
+      planHint:
+        'Los cambios de este plan se ejecutarán solos. Los pasos peligrosos o no planificados seguirán esperando tu confirmación.',
     },
     feedback: {
       up: 'Útil',

@@ -426,6 +426,9 @@ const enUS = {
       autoApprovedHint: 'Ran without asking because of the approval mode.',
       confirmDangerous:
         'I understand this operation is dangerous and may not be reversible.',
+      planTitle: 'Approve this plan',
+      planHint:
+        'Writes in this plan then run on their own. Dangerous or unplanned steps still stop for you.',
     },
     feedback: {
       up: 'Helpful',

@@ -54,6 +54,7 @@ import {
   Card,
   CardContent,
   CardFooter,
+  CardDescription,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
@@ -468,9 +469,14 @@ function AssistantPanel({
   const modeSupported =
     !conversation || conversation.approval_mode !== undefined;
   const approvalMode = conversation?.approval_mode ?? preferredMode;
+  // Checkpoint mode pauses with the plan to approve; it is answered like an approval.
+  const awaitingApproval =
+    conversation?.status === 'approval' ||
+    conversation?.status === 'checkpoint';
   const [dangerConfirmed, setDangerConfirmed] = useState(false);
   const needsDangerConfirm =
-    conversation?.status === 'approval' &&
+    awaitingApproval &&
+    !!conversation &&
     conversation.approval_mode !== undefined &&
     conversation.pending.some((call) => call.operation?.risk === 'dangerous');
   useEffect(() => {
@@ -564,7 +570,7 @@ function AssistantPanel({
   useEffect(() => {
     if (!conversation || conversation.status === 'running') return;
     const save =
-      conversation.status === 'approval'
+      conversation.status === 'approval' || conversation.status === 'checkpoint'
         ? conversation.pending.find((call) => call.name === 'save_workflow')
         : undefined;
     if (save?.arguments.workflow_uuid)
@@ -1082,8 +1088,7 @@ function AssistantPanel({
     }
   }
 
-  const waiting =
-    conversation?.status === 'approval' || conversation?.status === 'choice';
+  const waiting = awaitingApproval || conversation?.status === 'choice';
   const ratingOf = (turn: string) =>
     turn in localFeedback
       ? localFeedback[turn]
@@ -1255,7 +1260,8 @@ function AssistantPanel({
                       <span className="block truncate">
                         {session.status === 'running'
                           ? '◌ '
-                          : session.status === 'approval'
+                          : session.status === 'approval' ||
+                              session.status === 'checkpoint'
                             ? '… '
                             : ''}
                         {session.title || t('assistant.newChat')}
@@ -1418,12 +1424,19 @@ function AssistantPanel({
                   </span>
                 </div>
               ))}
-              {conversation?.status === 'approval' && (
+              {conversation && awaitingApproval && (
                 <Card className="gap-3 rounded-xl py-3 shadow-none">
                   <CardHeader className="px-3">
                     <CardTitle className="text-sm leading-snug">
-                      {t('assistant.review')}
+                      {conversation.status === 'checkpoint'
+                        ? t('assistant.approvalMode.planTitle')
+                        : t('assistant.review')}
                     </CardTitle>
+                    {conversation.status === 'checkpoint' && (
+                      <CardDescription className="text-xs">
+                        {t('assistant.approvalMode.planHint')}
+                      </CardDescription>
+                    )}
                   </CardHeader>
                   <CardContent className="space-y-3 px-3">
                     {conversation.pending.map((call, index) => {
