@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from langbot.pkg.utils import constants
-from langbot_plugin.box.errors import BoxAdmissionError
+from langbot_plugin.box.errors import BoxAdmissionError, BoxRuntimeUnavailableError
 
 from langbot.pkg.cloud.entitlements import EntitlementUnavailableError
 from ...authz import Permission
@@ -50,6 +50,10 @@ class BoxRouterGroup(group.RouterGroup):
                 sessions = await self.ap.box_service.get_sessions(request_context)
             except (BoxAdmissionError, EntitlementUnavailableError) as exc:
                 return self.http_status(403, 'managed_sandbox_unavailable', str(exc))
+            except BoxRuntimeUnavailableError as exc:
+                # An enabled but unreachable Box is an observable state (see
+                # /status), not a server fault: no traceback, no 500.
+                return self.http_status(503, 'box_unavailable', str(exc))
             return self.success(data=sessions)
 
         @self.route(

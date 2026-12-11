@@ -26,6 +26,7 @@ from langbot.pkg.pipeline.entities import StageProcessResult, ResultType
 from langbot.pkg.platform.adapters.websocket.adapter import WebSocketAdapter
 from langbot.pkg.platform.sources.websocket_adapter import WebSocketSession
 from langbot.pkg.cloud.entitlements import EntitlementUnavailableError
+from langbot_plugin.box.errors import BoxRuntimeUnavailableError
 from .test_monitoring_tenancy import service as service, WORKSPACE_A, WORKSPACE_B, _context, _record_message
 
 pytestmark = pytest.mark.asyncio
@@ -106,6 +107,14 @@ async def test_http_api_key_diagnostics_are_scoped_bounded_and_permission_checke
     response = await client.get('/api/v1/box/status', headers={'X-API-Key': 'a'})
     assert response.status_code == 403
     assert (await response.get_json())['code'] == 'managed_sandbox_unavailable'
+    # An enabled but unreachable Box is polled by the monitoring dashboard;
+    # it must answer 503 box_unavailable without an "Unhandled HTTP error".
+    ap.box_service.get_sessions.side_effect = BoxRuntimeUnavailableError('Sandbox is unavailable')
+    ap.logger.error.reset_mock()
+    response = await client.get('/api/v1/box/sessions', headers={'X-API-Key': 'a'})
+    assert response.status_code == 503
+    assert (await response.get_json())['code'] == 'box_unavailable'
+    ap.logger.error.assert_not_called()
 
 
 def runtime_app(monitoring_service):

@@ -33,7 +33,13 @@ from .export_errors import export_error, script_export_error, transport_export_e
 from ..telemetry import features as telemetry_features
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
-from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxSessionNotFoundError, BoxValidationError
+from langbot_plugin.box.errors import (
+    BoxAdmissionError,
+    BoxError,
+    BoxRuntimeUnavailableError,
+    BoxSessionNotFoundError,
+    BoxValidationError,
+)
 from langbot_plugin.box.models import (
     BUILTIN_PROFILES,
     BoxExecutionResult,
@@ -418,7 +424,7 @@ class BoxService:
         self, execution_context: ExecutionContext, selection: WorkspaceSandboxSelection | None = None
     ) -> None:
         if not self._available:
-            raise BoxError(
+            raise BoxRuntimeUnavailableError(
                 'Box runtime is not available. Configure an available Box backend before using Box features.'
             )
         if self._cloud_managed:
@@ -1429,7 +1435,7 @@ class BoxService:
             return []
         execution_context = await self.require_workspace_sandbox(context)
         if not self._available:
-            raise RuntimeError('Sandbox is unavailable; inspect sandbox status')
+            raise BoxRuntimeUnavailableError('Sandbox is unavailable; inspect sandbox status')
         return await self.client.get_sessions(action_context=self._action_context(execution_context))
 
     async def get_storage_analysis(self, context: TenantContext) -> dict:
