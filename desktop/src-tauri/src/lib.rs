@@ -319,17 +319,25 @@ fn endpoint() -> Result<String, String> {
 
 /// Opens the LangBot web UI in its own app window. The window loads a remote
 /// (localhost) URL and is not listed in any capability, so it has no IPC.
+///
+/// Must stay `async`: sync commands run on the main thread, and on Windows
+/// `WebviewWindowBuilder::build()` there deadlocks waiting for the event loop
+/// (blank WebView2 window, frozen panel; LANG-985).
 #[tauri::command]
-fn open_dashboard(app: AppHandle, source: Option<String>) -> Result<(), String> {
+async fn open_dashboard(app: AppHandle, source: Option<String>) -> Result<(), String> {
+    show_dashboard(&app, source)
+}
+
+fn show_dashboard(app: &AppHandle, source: Option<String>) -> Result<(), String> {
     let url = endpoint()?;
-    telemetry::send(&app, telemetry::Event::ok("open_dashboard").with("source", source.unwrap_or_else(|| "panel".into())));
+    telemetry::send(app, telemetry::Event::ok("open_dashboard").with("source", source.unwrap_or_else(|| "panel".into())));
     if let Some(window) = app.get_webview_window("dashboard") {
         let _ = window.unminimize();
         window.show().map_err(|e| e.to_string())?;
         return window.set_focus().map_err(|e| e.to_string());
     }
     let parsed = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(&app, "dashboard", WebviewUrl::External(parsed))
+    WebviewWindowBuilder::new(app, "dashboard", WebviewUrl::External(parsed))
         .title("LangBot")
         .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 600.0)
@@ -450,9 +458,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "panel" => show_main(app),
             "dashboard" => {
-                if open_dashboard(app.clone(), Some("tray".into())).is_err() {
-                    show_main(app);
-                }
+                // Off the event-loop thread, like the async command (Windows deadlock).
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if show_dashboard(&app, Some("tray".into())).is_err() {
+                        show_main(&app);
+                    }
+                });
             }
             "start" => {
                 let _ = run_op_from(app, "start", "tray");
