@@ -63,7 +63,7 @@ Sent as headers:
 |--------|---------|
 | `X-LB-Timestamp` | Unix seconds. Rejected if more than **±300s** from server time. |
 | `X-LB-Signature` | `sha256=<hex>` over `"{timestamp}." + body`. |
-| `X-LB-Idempotency-Key` | *(optional, inbound)* dedup key; a repeat returns `409`. |
+| `X-LB-Idempotency-Key` | Optional inbound key. Repeating an accepted key returns `409`. After a busy session or capacity rejection, retry the unaccepted message with the same key. |
 
 Verify outbound callbacks the same way, using the **outbound** secret (or the inbound secret if left blank).
 

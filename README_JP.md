@@ -7,23 +7,22 @@
 
 <a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
 
-<h3>AIエージェント搭載IMボットを構築するための本番グレードプラットフォーム。</h3>
-<h4>Slack、Discord、Telegram、WeChat などに AI ボットを素早く構築、デバッグ、デプロイ。</h4>
+<h3>AI が、チャットの中で働く</h3>
+<h4>LINE、Slack、Discord、Telegram、WeChat などのチャットアプリに AI アシスタントを導入して、コミュニティの対応、チームの細かな仕事、お客様からの質問への回答を任せられます。オープンソースで、自分でホストすることも、オンラインですぐに使うこともできます。</h4>
 
 [English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / 日本語 / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/langbot-app/LangBot)
+[![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
+[![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask%20AI-1f6feb)](https://deepwiki.com/langbot-app/LangBot)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
-<img src="https://img.shields.io/badge/python-3.11%20~%203.14-blue.svg" alt="python">
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
 <a href="https://langbot.app">ホーム</a> ｜
-<a href="https://langbot.app/docs/ja/insight/features">機能</a> ｜
 <a href="https://langbot.app/docs/ja/insight/guide">ドキュメント</a> ｜
-<a href="https://langbot.app/docs/ja/tags/readme">API</a> ｜
-<a href="https://space.langbot.app">プラグインマーケット</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">ロードマップ</a>
+<a href="https://cloud.langbot.app">オンラインで使う</a> ｜
+<a href="https://space.langbot.app/market">拡張マーケット</a> ｜
+<a href="https://langbot.app/ja/roadmap">ロードマップ</a>
 
 </div>
 
@@ -31,47 +30,32 @@
 
 ---
 
-## LangBot とは？
-
-LangBot は、AI搭載のインスタントメッセージングボットを構築するための**オープンソースの本番グレードプラットフォーム**です。大規模言語モデル（LLM）をあらゆるチャットプラットフォームに接続し、会話、タスク実行、既存のワークフローとの統合が可能なインテリジェントエージェントを作成できます。
-
 <p align="center">
-<img src="res/langbot-overview.png" alt="LangBot Web 管理パネル：ダッシュボードとチャットデバッグ — 監視、モデル、会話をひとつの画面で" width="720"/>
+<img src="res/langbot-overview.png" alt="ワークフローキャンバス、モデル設定、監視、チャットデバッグを備えた LangBot の Web 管理画面" width="720"/>
 </p>
 
-### 主な機能
+## LangBot でできること
 
-- **AI対話とエージェント** — マルチターン対話、ツール呼び出し、マルチモーダル対応、ストリーミング出力。RAG（ナレッジベース）を内蔵し、[Dify](https://dify.ai)、[Coze](https://coze.com)、[n8n](https://n8n.io)、[Langflow](https://langflow.org)、[Deerflow](https://deerflow.tech)、[Weknora](https://weknora.weixin.qq.com) と深く統合。
-- **ワークフロー（Beta）** — ビジュアルなキャンバスで決まった手順を組み立てる：メッセージ、コマンド、スケジュール、プラットフォームイベント、Webhook から始め、分類、モデル・Agent・API の呼び出し、データ保存、返信へ。一文で説明すれば、ワークスペースアシスタントがキャンバス上で組み立て、テストし、有効化まで自動で行います。[詳しく見る](https://langbot.app/docs/ja/usage/workflows)
-- **ユニバーサルIMプラットフォーム対応** — 単一のコードベースで Discord、Telegram、Slack、LINE、QQ、WeChat、WeCom、Lark、DingTalk、KOOK に対応。
-- **本番環境対応** — アクセス制御、レート制限、センシティブワードフィルタリング、包括的な監視、例外処理を搭載。エンタープライズの信頼に応える品質。
-- **プラグインエコシステム** — 数百のプラグイン、イベント駆動アーキテクチャ、コンポーネント拡張、[MCPプロトコル](https://modelcontextprotocol.io/)対応。
-- **Web管理パネル** — 直感的なブラウザインターフェースからボットの設定、管理、監視が可能。YAML編集は不要。
-- **マルチパイプラインアーキテクチャ** — 異なるシナリオに異なるボットを配置し、包括的な監視と例外処理を実現。
-
-[→ すべての機能について詳しく見る](https://langbot.app/docs/ja/insight/features)
-
-📍 実践ガイド: [5分でマルチプラットフォームAIボットをデプロイ](https://langbot.app/en/blog/deploy-ai-bot-in-5-minutes/)、[DeepSeekをWeChat・Discord・Telegramに接続](https://langbot.app/en/blog/connect-deepseek-to-wechat/)、[Dify AgentをDiscord・Telegram・Slackで動かす](https://langbot.app/en/blog/dify-agent-discord-telegram-slack/)、[n8n連携チャットボットを構築](https://langbot.app/en/blog/n8n-multi-platform-ai-chatbot/)。
+- **コミュニティの対応**：Discord、Telegram、LINE のグループで質問に答え、会話に加わり、ルールを案内します。新しく入った人が何から始めればいいか聞いてきたときも、コミュニティの資料をもとに答えます。[5 分で複数プラットフォームに AI ボットをデプロイする](https://langbot.app/ja/blog/deploy-ai-bot-in-5-minutes/)や[DeepSeek を WeChat・Discord・Telegram につなぐ](https://langbot.app/ja/blog/connect-deepseek-to-wechat/)も参考にしてください。
+- **チームのアシスタント**：Slack、Lark、DingTalk などにつなぐと、社内ドキュメントの検索や議論の要約、日々の依頼をチャットの中で手伝います。Dify で作ったエージェントがあれば、そのままチャンネルにつなげます。[Dify エージェントを Discord・Telegram・Slack で動かす](https://langbot.app/ja/blog/dify-agent-discord-telegram-slack/)を参照してください。
+- **定型作業の自動化**：定期リマインダー、参加受付、アラート転送のような繰り返しの作業をワークフローにして、時刻やイベントをきっかけに自動で動かします。既存の n8n フローをつなぐことも、キャンバスで新しく組むこともできます。[n8n で複数プラットフォーム対応の AI チャットボットを作る](https://langbot.app/ja/blog/n8n-multi-platform-ai-chatbot/)を参照してください。
+- **お客様からの質問への回答**：製品ガイド、よくある質問、料金表をナレッジベースに入れておくと、WeCom のカスタマーサービスや WeChat 公式アカウントで価格や機能、よくある質問に答えます。
 
 ---
 
-## 😎 最新情報を入手
-
-リポジトリの右上にある Star と Watch ボタンをクリックして、最新の更新を取得してください。
-
-![star gif](https://langbot.app/star.gif)
-
 ## クイックスタート
 
-### ☁️ LangBot Cloud（推奨）
+始め方は 3 ステップです。チャットアプリを選び、AI を選び、メッセージを送って試します。
+
+### オンラインで使う（おすすめ）
 
 [![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
 
 [cloud.langbot.app](https://cloud.langbot.app)
 
-デプロイ不要、すぐに使えます。
+コードを書く必要も、サーバーを用意する必要もありません。無料プランでは LangBot Models をそのまま使えるので、自分のモデル API キーは不要です。QQ などは QR コードを読み取るだけで接続できます。
 
-### ワンラインインストール（セルフホスト推奨）
+### 1 行のコマンドでセルフホスト
 
 macOS / Linux:
 
@@ -85,7 +69,7 @@ Windows (PowerShell):
 irm https://langbot.app/install.ps1 | iex
 ```
 
-> [lbctl](https://github.com/langbot-app/langbot-cli)（LangBot CLI）をインストールし、LangBot をデプロイします。デフォルトはネイティブ実行（Python は自動セットアップ）、Docker も選択可能で、管理者権限は不要です。完了後 http://localhost:5300 にアクセスしてください。アップグレードは `lbctl upgrade` で。
+このコマンドは LangBot の CLI である [lbctl](https://github.com/langbot-app/langbot-cli) をインストールし、LangBot を起動します。標準ではネイティブ方式で動かし、Python も自動で用意します。Docker を選ぶこともでき、管理者権限は必要ありません。完了したら `http://localhost:5300` を開いてください。アップデートは `lbctl upgrade` で行えます。
 
 ### Docker Compose
 
@@ -95,88 +79,94 @@ cd LangBot/docker
 docker compose --profile all up -d
 ```
 
+### その他のデプロイ方法
 
-### ワンクリッククラウドデプロイ
-
-[![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/en-US/templates/ZKTBDH)
+[![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/ja-JP/templates/ZKTBDH)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-**その他:** [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [手動デプロイ](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
+ほかの方法はドキュメントを参照してください： [Docker](https://langbot.app/docs/ja/deploy/langbot/docker) · [手動デプロイ](https://langbot.app/docs/ja/deploy/langbot/manual) · [宝塔パネル](https://langbot.app/docs/ja/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/ja/deploy/langbot/kubernetes)
 
 ---
 
-## 対応プラットフォーム
+## 最新情報を受け取る
 
-| プラットフォーム | ステータス | 備考 |
-|----------|--------|-------|
-| Discord | ✅ | 公式 |
-| Telegram | ✅ | 公式 |
-| Slack | ✅ | 公式 |
-| LINE | ✅ | 公式 |
-| QQ | ✅ | 個人・公式API（チャンネル・DM・グループ） |
-| WeCom | ✅ | 企業WeChat、外部CS、AIボット |
-| WeChat | ✅ | 個人・公式アカウント |
-| Lark | ✅ | 公式 |
-| DingTalk | ✅ | 公式 |
-| KOOK | ✅ | 公式 |
-| Satori | ✅ |  |
-| Email | ✅ | Matrix、Satori |
-| Matrix | ✅ | Signal、WhatsApp、Messenger、iMessage、Mattermost、Google Chat、IRC、XMPP、Zulip など複数のブリッジ先プラットフォームに対応 |
+[リポジトリ](https://github.com/langbot-app/LangBot)の右上にある Star と Watch を押しておくと、新しいリリースや重要な更新を受け取れます。
+
+![star gif](https://langbot.app/star.gif)
 
 ---
 
-## 対応LLMと統合
+## 対応チャットアプリ
 
-| プロバイダー | タイプ | ステータス |
-|----------|------|--------|
-| [OpenAI](https://platform.openai.com/) | LLM | ✅ |
-| [Anthropic](https://www.anthropic.com/) | LLM | ✅ |
-| [DeepSeek](https://www.deepseek.com/) | LLM | ✅ |
-| [Google Gemini](https://aistudio.google.com/prompts/new_chat) | LLM | ✅ |
-| [xAI](https://x.ai/) | LLM | ✅ |
-| [Moonshot](https://www.moonshot.cn/) | LLM | ✅ |
-| [Zhipu AI](https://open.bigmodel.cn/) | LLM | ✅ |
-| [Ollama](https://ollama.com/) | ローカルLLM | ✅ |
-| [LM Studio](https://lmstudio.ai/) | ローカルLLM | ✅ |
-| [Dify](https://dify.ai) | LLMOps | ✅ |
-| [MCP](https://modelcontextprotocol.io/) | プロトコル | ✅ |
-| [SiliconFlow](https://siliconflow.cn/) | ゲートウェイ | ✅ |
-| [Aliyun Bailian](https://bailian.console.aliyun.com/) | ゲートウェイ | ✅ |
-| [Volc Engine Ark](https://console.volcengine.com/ark/region:ark+cn-beijing/model?vendor=Bytedance&view=LIST_VIEW) | ゲートウェイ | ✅ |
-| [ModelScope](https://modelscope.cn/docs/model-service/API-Inference/intro) | ゲートウェイ | ✅ |
-| [GiteeAI](https://ai.gitee.com/) | ゲートウェイ | ✅ |
-| [CompShare](https://www.compshare.cn/?ytag=GPU_YY-gh_langbot) | GPUプラットフォーム | ✅ |
-| [PPIO](https://ppinfra.com/user/register?invited_by=QJKFYD&utm_source=github_langbot) | GPUプラットフォーム | ✅ |
-| [ShengSuanYun](https://www.shengsuanyun.com/?from=CH_KYIPP758) | GPUプラットフォーム | ✅ |
-| [接口 AI](https://jiekou.ai/) | ゲートウェイ | ✅ |
-| [302.AI](https://share.302ai.cn/SuTG99) | ゲートウェイ | ✅ |
-| [Qiniu](https://www.qiniu.com/ai/agent) | ゲートウェイ | ✅ |
+### 公式メンテナンス
 
-[→ すべての統合を表示](https://langbot.app/docs/en/insight/features)
+| プラットフォーム | 備考 |
+|---|---|
+| Discord | 公式サポート |
+| Telegram | 公式サポート |
+| Slack | 公式サポート |
+| LINE | 公式サポート |
+| QQ | 個人アカウント、公式ボット（チャンネル、DM、グループ） |
+| WeChat | 個人 WeChat、公式アカウント |
+| WeCom | アプリメッセージ、カスタマーサービス、AI ボット |
+| Lark | 公式サポート |
+| DingTalk | 公式サポート |
+
+### コミュニティメンテナンス
+
+以下のアダプターはコミュニティがメンテナンスしており、公式テストの対象外です：
+
+- **KOOK**
+- **Matrix**（Signal、WhatsApp などとブリッジ可能）
+- **Mattermost**
+- **Satori**
+
+プラットフォームごとの対応状況は[プラットフォーム機能一覧](https://langbot.app/docs/ja/insight/platform-features)を参照してください。
 
 ---
 
-## なぜ LangBot？
+## 接続できる AI
 
-| ユースケース | LangBot の活用方法 |
-|----------|-------------------|
-| **カスタマーサポート** | ナレッジベースを活用して質問に回答するAIエージェントをSlack/Discord/Telegramにデプロイ |
-| **社内ツール** | n8n/Difyのワークフローを WeCom/DingTalk に接続し、業務プロセスを自動化 |
-| **コミュニティ管理** | AI搭載のコンテンツフィルタリングとインタラクションでQQ/Discordグループをモデレーション |
-| **マルチプラットフォーム展開** | 1つのボットで全プラットフォームに対応。単一のダッシュボードから管理 |
+OpenAI、Anthropic Claude、Google Gemini、DeepSeek、Qwen / Alibaba Cloud Bailian、Zhipu、Moonshot、xAI などの主要なモデルに接続でき、Ollama や LM Studio でローカルモデルも動かせます。Dify、Coze、n8n、Langflow で作ったアプリやフローもそのままつなげ、MCP で外部ツールも使えます。
+
+対応プロバイダーの一覧は[ドキュメント](https://langbot.app/docs/ja/insight/features)にあります。
 
 ---
 
-## AI エージェントのために 🤖
+## 機能の概要
 
-LangBot は **設計段階からエージェントフレンドリー** です。お使いのコーディングエージェント（Claude Code、Codex、Copilot、Cursor など）が、ファーストクラスのサポートで LangBot を操作・拡張・デプロイできます：
+- **いつものチャットアプリの中で**：メンバーにツールを乗り換えてもらう必要も、新しいアプリを入れてもらう必要もありません。すべてのチャットアプリのボットを 1 つの管理画面で扱えます。
+- **今使っている AI をそのままつなぐ**：モデルを選ぶだけで使え、Dify、Coze、n8n で作ったアプリもつなげます。資料をナレッジベースに入れれば、その内容をもとに答えます。
+- **決まった作業はワークフローに**：ワークスペースでやりたいことを伝えると、ワークスペースアシスタントがキャンバスにフローを組んで試し、確認後に有効にします。
 
-- **MCP サーバー** —— LangBot は組み込みの [Model Context Protocol](https://modelcontextprotocol.io/) エンドポイント `/mcp` を公開し、HTTP API とミラーリングされているため、エージェントがボット・パイプライン・プラグイン・モデルをプログラム的に管理できます。同じ API キーで認証（`config.yaml` でグローバルキーを設定、またはユーザーキーを使用）—— ログインフロー不要。Web パネルの **API & MCP** タブで設定します。
-- **リポジトリ内 Skills** —— [`skills/`](skills/) ディレクトリは LangBot を扱うための**唯一の信頼できる情報源**です：プラグイン開発、コア開発、E2E テスト、デプロイ、LangBot / LangBot Space MCP サーバーの操作。エージェントをこのディレクトリに向ければ、構築方法を理解します。
-- **AGENTS.md** —— すべてのリポジトリに [`AGENTS.md`](AGENTS.md)（`CLAUDE.md` へのシンボリックリンク）があり、アーキテクチャ・規約、そして「API 変更時は MCP サーバーと skills を同期する」というルールを記述しています。
-- **`llms.txt`** —— LLM 向けの機械可読なプロジェクトコンテキストを公式サイトで公開しています。
+会話は複数ターンの文脈、ツール呼び出し、画像やファイルの送受信、ストリーミング出力、隔離されたコードサンドボックスに対応しています。ボット、プロセッサー（チャット / エージェント / ワークフロー）、ナレッジベースはすべて Web 管理画面から操作でき、設定ファイルを手で書く必要はありません。チームで共同管理もできます。必要に応じて[拡張マーケット](https://space.langbot.app/market)からプラグイン、MCP、Skills を追加したり、自分でプラグインを作ったりできます。詳しくは[機能ドキュメント](https://langbot.app/docs/ja/insight/features)を参照してください。
 
-> **クラウド / マーケット：** [LangBot Space](https://space.langbot.app) も MCP サーバーを公開しており、エージェントが Personal Access Token で認証してプラグイン / MCP / Skill マーケットを検索・確認できます。
+### 業務で使うための機能
+
+- **安定した運用**：例外処理、レート制限、アクセス制御、禁止ワードのフィルタリング。
+- **可観測性**：メッセージ履歴とモデル呼び出しログ、利用量と成功率の監視、アラート。
+- **役割ごとの共同作業**：複数ユーザーのワークスペースと固定ロール（設定、日常運用、閲覧のみ）、メンバー招待。管理者パスワードを共有する必要はありません。
+- **データのエクスポート**：権限のあるメンバーは、メッセージ履歴、モデル呼び出しログ、ユーザーフィードバックを CSV で書き出せます。
+- **オープンソースとサポート**：Apache 2.0 ライセンスで商用利用も可能です。公式のサポートが必要な場合はエンタープライズサポートも用意しています。
+
+---
+
+## AI エージェントに導入と利用を任せる
+
+Claude Code、Codex、Cursor などのコーディングエージェントを使っているなら、次のプロンプトを渡してください。インストール、設定、実際のメッセージでの確認まで進めてくれます：
+
+```text
+まず https://langbot.app/llms.txt を読み、その公式ガイドに従って LangBot の導入と利用を手伝ってください。LangBot CLI をインストールし、CLI でインスタンスを設定・管理してください。私の目的と環境に合わせて進め、既存のインスタンスがあれば再利用し、最後に対象のチャットアプリで実際のメッセージと返信を確認してください。日本語で対応してください。
+```
+
+リポジトリとツールも AI エージェント向けに整えています：
+
+- **組み込み MCP Server**：`/mcp` エンドポイントを API キーで認証します。Web 管理画面の「API と MCP」で設定し、ボット、プロセッサー、プラグイン、モデルを管理できます。
+- **CLI（`lbctl`）**：独立した [LangBot CLI](https://github.com/langbot-app/langbot-cli) で、エージェントがターミナルから Service API 経由で実行中のインスタンスを操作できます。
+- **リポジトリ内の `skills/`**：[`skills/`](skills/) ディレクトリに、プラグイン開発、コア開発、E2E テスト、デプロイ、MCP Server の操作ガイドがあります。
+- **`AGENTS.md`**：リポジトリに [`AGENTS.md`](AGENTS.md) があり、構成と開発ルールを説明しています。
+- **`llms.txt`**：AI エージェント向けのガイドを `https://langbot.app/llms.txt` で公開しています。
+- **LangBot Space MCP Server**：[LangBot Space](https://space.langbot.app) の MCP Server（Personal Access Token で認証）で、拡張マーケットのプラグイン、MCP、Skills を検索・確認できます。
 
 ---
 
@@ -190,7 +180,7 @@ LangBot は **設計段階からエージェントフレンドリー** です。
 
 ## コントリビューター
 
-LangBot をより良くするために貢献してくださったすべての[コントリビューター](https://github.com/langbot-app/LangBot/graphs/contributors)に感謝します:
+LangBot に協力してくれたすべての[コントリビューター](https://github.com/langbot-app/LangBot/graphs/contributors)に感謝します：
 
 <a href="https://github.com/langbot-app/LangBot/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=langbot-app/LangBot" />

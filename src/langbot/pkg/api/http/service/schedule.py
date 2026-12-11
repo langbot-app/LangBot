@@ -11,6 +11,7 @@ from ....schedule.parser import ScheduleSpec, parse_schedule
 from ....schedule.schemas import validate_action_spec
 from ....persistence.repositories.schedule import SchedulerRepository
 from ....api.context import PrincipalType, RequestContext
+from . import schedule_usage
 from .tenant import TenantContext, require_workspace_uuid
 
 
@@ -312,6 +313,7 @@ class ScheduleService:
         await self._check_conversation(context, values)
         row = await self.repository.create_task(workspace_uuid, values)
         await self._audit(workspace_uuid, 'create', _value(row, 'uuid'))
+        schedule_usage.task_changed(self.ap, context, workspace_uuid, 'create', row)
         return _dump(row)
 
     async def _workspace_timezone(self, workspace_uuid: str) -> str:
@@ -410,6 +412,7 @@ class ScheduleService:
         row = await self.repository.update_task(workspace_uuid, schedule_uuid, values)
         if row is not None:
             await self._audit(workspace_uuid, 'update', schedule_uuid)
+            schedule_usage.task_changed(self.ap, context, workspace_uuid, 'update', row)
         return _dump(row) if row is not None else None
 
     @staticmethod
@@ -495,6 +498,8 @@ class ScheduleService:
                 values['user_overridden_schedule'] = True
             row = await self.repository.update_task(workspace_uuid, _value(existing, 'uuid'), values)
         await self._audit(workspace_uuid, 'self_upsert', _value(row, 'uuid'))
+        if existing is None:
+            schedule_usage.task_changed(self.ap, context, workspace_uuid, 'create', row)
         return _dump(row)
 
     async def schedule_once_self_schedule(self, context: TenantContext, key: str, schedule_data: dict) -> dict:
@@ -521,7 +526,9 @@ class ScheduleService:
         workspace_uuid, _, row = await self._self_task(context, key)
         if row is None:
             return None
-        return _dump(await self.repository.pause_task(workspace_uuid, row.uuid))
+        paused = await self.repository.pause_task(workspace_uuid, row.uuid)
+        schedule_usage.task_changed(self.ap, context, workspace_uuid, 'pause', paused)
+        return _dump(paused)
 
     async def resume_self_schedule(
         self, context: TenantContext, key: str, run_at: dt.datetime | None = None
@@ -533,7 +540,12 @@ class ScheduleService:
 
     async def delete_self_schedule(self, context: TenantContext, key: str) -> bool:
         workspace_uuid, _, row = await self._self_task(context, key)
-        return False if row is None else await self.repository.delete_task(workspace_uuid, row.uuid)
+        if row is None:
+            return False
+        deleted = await self.repository.delete_task(workspace_uuid, row.uuid)
+        if deleted:
+            schedule_usage.task_changed(self.ap, context, workspace_uuid, 'delete', row)
+        return deleted
 
     async def trigger_self_schedule(self, context: TenantContext, key: str) -> dict | None:
         workspace_uuid, _, row = await self._self_task(context, key)
@@ -553,6 +565,7 @@ class ScheduleService:
         row = await self.repository.pause_task(workspace_uuid, schedule_uuid)
         if row is not None:
             await self._audit(workspace_uuid, 'pause', schedule_uuid)
+            schedule_usage.task_changed(self.ap, context, workspace_uuid, 'pause', row)
         return _dump(row) if row is not None else None
 
     async def resume_schedule(
@@ -590,6 +603,7 @@ class ScheduleService:
         row = await self.repository.resume_task(workspace_uuid, schedule_uuid, **kwargs)
         if row is not None:
             await self._audit(workspace_uuid, 'resume', schedule_uuid)
+            schedule_usage.task_changed(self.ap, context, workspace_uuid, 'resume', row)
         return _dump(row) if row is not None else None
 
     async def archive_schedule(self, context: TenantContext, schedule_uuid: str) -> dict | None:
@@ -597,13 +611,16 @@ class ScheduleService:
         row = await self.repository.archive_task(workspace_uuid, schedule_uuid, reason='user_archived')
         if row is not None:
             await self._audit(workspace_uuid, 'archive', schedule_uuid)
+            schedule_usage.task_changed(self.ap, context, workspace_uuid, 'archive', row)
         return _dump(row) if row is not None else None
 
     async def delete_schedule(self, context: TenantContext, schedule_uuid: str) -> bool:
         workspace_uuid = require_workspace_uuid(context)
+        existing = await self.repository.get_task(workspace_uuid, schedule_uuid)
         deleted = await self.repository.delete_task(workspace_uuid, schedule_uuid)
         if deleted:
             await self._audit(workspace_uuid, 'delete', schedule_uuid)
+            schedule_usage.task_changed(self.ap, context, workspace_uuid, 'delete', existing)
         return deleted
 
     async def preview_schedule(self, context: TenantContext, schedule_data: dict, count: int = 5) -> dict:
@@ -678,6 +695,7 @@ class ScheduleService:
                         run = refreshed
         if run is not None:
             await self._audit(workspace_uuid, 'trigger', schedule_uuid, detail={'run_uuid': _value(run, 'uuid')})
+            schedule_usage.task_changed(self.ap, context, workspace_uuid, 'trigger', task)
         return _dump(run) if run is not None else None
 
     async def list_runs(self, context: TenantContext, schedule_uuid: str, limit: int = 50) -> list[dict]:
@@ -704,6 +722,9 @@ class ScheduleService:
                 schedule_uuid,
                 detail={'run_uuid': run_uuid},
             )
+            workspace_uuid = require_workspace_uuid(context)
+            task = await self.repository.get_task(workspace_uuid, schedule_uuid)
+            schedule_usage.task_changed(self.ap, context, workspace_uuid, 'cancel_run', task)
         return _dump(row) if row is not None else None
 
     # Short names are convenient for direct callers and preserve the service

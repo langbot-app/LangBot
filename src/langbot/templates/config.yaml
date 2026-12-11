@@ -494,6 +494,9 @@ box:
         # Runtime-owned immutable package cache; active session mounts stay pinned.
         max_artifact_cache_bytes: 268435456
         artifact_cache_ttl_sec: 300
+    # Managed E2B only. After the last Agent releases its turn, wait this many
+    # seconds before pausing. Set -1 for TTL only or 0 for immediate pause.
+    managed_turn_idle_sec: 2
     # Cloud v2 overrides these values through the instance config/environment.
     # OSS keeps admission disabled and preserves the existing multi-session
     # local behavior. These limits are Runtime-owned and cannot be relaxed by
@@ -530,6 +533,8 @@ box:
     # this many days, the hourly maintenance deletes those files. 0 keeps them.
     # Can be written via BOX__ASSISTANT_SANDBOX_RETENTION_DAYS.
     assistant_sandbox_retention_days: 30
+    # Enable private checkpoints and restore on first access after a placement hand-off.
+    assistant_workspace_checkpoints: false
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.
         image: ''  # Custom local sandbox image. Leave empty to use the profile default.
@@ -555,7 +560,8 @@ box:
         cgroup_v1_parent: ''
     e2b:
         api_key: ''  # Can also be set via E2B_API_KEY env var.
-        api_url: ''  # Custom API URL for self-hosted deployments.
+        api_url: ''  # Custom API URL (or bare domain) for self-hosted deployments; can also be set via E2B_API_URL env var.
+        sandbox_url: ''  # Custom sandbox proxy URL for self-hosted deployments (e.g. CubeSandbox); can also be set via E2B_SANDBOX_URL env var.
         template: ''  # Default template ID (e.g. 'base', 'python-3.11').
 space:
     # Space service URL for OAuth and API

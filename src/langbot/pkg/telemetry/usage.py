@@ -61,6 +61,11 @@ SCHEMA = {
     'assistant.output': ('type', 'action'),
     'assistant.approval': ('decision',),
     'assistant.feedback': ('rating',),
+    'schedule.run': ('action', 'owner', 'trigger', 'outcome', 'reason'),
+    'schedule.size': ('action', 'dur', 'lag'),
+    'schedule.circuit': ('action',),
+    'schedule.manage': ('op', 'action', 'cadence', 'by'),
+    'schedule.reminder': ('op', 'cadence', 'by'),
 }
 # How a workflow run started: a message, command, platform event, schedule, webhook, or another processor.
 WORKFLOW_TRIGGERS = ('message', 'command', 'event', 'schedule', 'webhook', 'workflow')
@@ -70,6 +75,23 @@ WORKFLOW_STEPS = (
     'start agent tool operation call llm classify extract knowledge random code history tts asr platform '
     'condition remember set transform reply ask send http handoff loop delay table'
 ).split()
+# What a scheduled task does when it is due (schedule/schemas.py ActionSpec types).
+SCHEDULE_ACTIONS = ('agent', 'bot_message', 'conversation', 'workflow', 'plugin_handler', 'box_script')
+# Why a scheduled run did not complete: the codes the scheduler and its executors set.
+SCHEDULE_REASONS = (
+    'agent_execution_failed agent_not_found agent_skipped blocking bot_disabled bot_not_found '
+    'bot_not_running bot_unavailable box_disabled box_error box_unavailable circuit_open '
+    'consumer_cancelled delivery_failed execution_binding_unavailable executor_error '
+    'executor_unavailable host_lease_expired host_shutdown invalid_action_spec invalid_box_request '
+    'misfire_grace_exceeded needs_rebind no_route outbound_blocked output_delivery_failed '
+    'partial_target_failure plugin_disabled plugin_uninstalled policy_restricted processor_not_found '
+    'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported '
+    'runtime_disconnected runtime_error script_failed session_banned stop stop_command '
+    'task_concurrency_limit task_not_active timeout user_archived user_cancelled '
+    'workflow_delivery_failed workflow_disabled workflow_failed workflow_invalid workflow_not_found '
+    'workflow_service_unavailable workflow_start_deleted workspace_concurrency_limit'
+).split()
+SCHEDULE_CADENCES = ('once', 'interval', 'cron')
 ALERT_ENUMS = {
     'enabled': ('yes', 'no'),
     'channel': ('auto', 'instance', 'space', 'off'),
@@ -125,6 +147,26 @@ METRIC_ENUMS = {
     'assistant.output': {'action': ('create', 'update', 'delete')},
     'assistant.approval': {'decision': ('approved', 'declined', 'superseded')},
     'assistant.feedback': {'rating': ('up', 'down')},
+    'schedule.run': {
+        'action': SCHEDULE_ACTIONS,
+        'owner': ('user', 'plugin', 'workflow', 'conversation'),
+        'trigger': ('schedule', 'manual', 'retry'),
+        'outcome': ('ok', 'failed', 'skipped', 'misfired', 'cancelled', 'interrupted'),
+        'reason': ('', *SCHEDULE_REASONS),
+    },
+    'schedule.size': {'action': SCHEDULE_ACTIONS, 'dur': SPAN, 'lag': ('', *SPAN)},
+    'schedule.circuit': {'action': SCHEDULE_ACTIONS},
+    'schedule.manage': {
+        'op': ('create', 'update', 'pause', 'resume', 'archive', 'delete', 'trigger', 'cancel_run', 'self_upsert'),
+        'action': SCHEDULE_ACTIONS,
+        'cadence': SCHEDULE_CADENCES,
+        'by': ('webui', 'assistant', 'api', 'plugin', 'agent'),
+    },
+    'schedule.reminder': {
+        'op': ('create', 'cancel', 'pause', 'resume'),
+        'cadence': ('', *SCHEDULE_CADENCES),
+        'by': ('agent', 'command', 'webui', 'api', 'assistant'),
+    },
 }
 # Ids LangBot defines itself; callers check them against their catalog.
 CODES = {'detail', 'tool', 'operation', 'skill'}

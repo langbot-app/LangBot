@@ -140,7 +140,7 @@ def maybe_schedule(ap, workspace_uuid: str, *, used: int, limit: int, usage_date
 async def _warn(ap, workspace_uuid: str, *, used: int, limit: int, usage_date: datetime.date) -> None:
     try:
         if not await _claim(ap, workspace_uuid, usage_date):
-            _settle(workspace_uuid, usage_date)
+            # The winning task may still fail delivery and release its claim.
             return
         status = await send_warning(ap, workspace_uuid, used=used, limit=limit, usage_date=usage_date)
         if status == 'failed':

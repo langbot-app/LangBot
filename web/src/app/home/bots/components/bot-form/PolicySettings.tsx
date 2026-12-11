@@ -22,6 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { SessionMultiSelector } from '@/app/home/components/session-select/SessionSelect';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -54,6 +55,19 @@ function list(value: unknown): string[] {
 function num(value: unknown, fallback = 0): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+type AccessNote = { entry: string; note: string };
+
+function accessNotes(value: unknown): AccessNote[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (item): item is AccessNote =>
+      item != null &&
+      typeof item === 'object' &&
+      typeof item.entry === 'string' &&
+      typeof item.note === 'string',
+  );
 }
 
 /** Chips plus an input; Enter or the add button appends a value. */
@@ -200,7 +214,10 @@ export default function PolicySettings({
   onWrite,
   disabled,
   streamingNote,
+  botUuid,
 }: {
+  /** The bot whose recent chats the access list offers. */
+  botUuid?: string;
   policy: MessagePolicy;
   neutral: MessagePolicy;
   onWrite: Write;
@@ -208,6 +225,7 @@ export default function PolicySettings({
   streamingNote: string;
 }) {
   const { t } = useTranslation();
+  const [editingEmptyBlacklist, setEditingEmptyBlacklist] = useState(false);
   const stage = (section: MessagePolicySectionName, name: string): Values => ({
     ...((neutral[section]?.[name] as Values) ?? {}),
     ...((policy[section]?.[name] as Values) ?? {}),
@@ -259,10 +277,14 @@ export default function PolicySettings({
   const accessMode = String(access.mode ?? 'blacklist');
   const blacklist = list(access.blacklist);
   const whitelist = list(access.whitelist);
+  const activeList = accessMode === 'whitelist' ? whitelist : blacklist;
+  const notesKey =
+    accessMode === 'whitelist' ? 'whitelist-notes' : 'blacklist-notes';
+  const notes = accessNotes(access[notesKey]);
   const accessChoice =
     accessMode === 'whitelist'
       ? 'whitelist'
-      : blacklist.length
+      : blacklist.length || editingEmptyBlacklist
         ? 'blacklist'
         : 'everyone';
   const accessSummary =
@@ -406,8 +428,13 @@ export default function PolicySettings({
             disabled={disabled}
             onValueChange={(value) => {
               if (!value) return;
+              setEditingEmptyBlacklist(value === 'blacklist');
               if (value === 'everyone')
-                setAccess({ mode: 'blacklist', blacklist: [] });
+                setAccess({
+                  mode: 'blacklist',
+                  blacklist: [],
+                  'blacklist-notes': [],
+                });
               else setAccess({ mode: value });
             }}
           >
@@ -426,18 +453,44 @@ export default function PolicySettings({
               <p className="text-xs text-muted-foreground">
                 {t(k('access.format'))}
               </p>
-              <ListInput
-                mono
-                value={accessChoice === 'whitelist' ? whitelist : blacklist}
+              <SessionMultiSelector
+                className="max-w-lg"
+                botUuids={botUuid ? [botUuid] : []}
+                allowWildcard
                 disabled={disabled}
-                placeholder="group_123456"
+                value={activeList}
                 onChange={(next) =>
-                  setAccess(
-                    accessChoice === 'whitelist'
-                      ? { whitelist: next }
-                      : { blacklist: next },
-                  )
+                  setAccess({
+                    [accessChoice]: next,
+                    [notesKey]: notes.filter((item) =>
+                      next.includes(item.entry),
+                    ),
+                  })
                 }
+                renderExtra={(entry) => (
+                  <Input
+                    id={`access-note-${entry}`}
+                    aria-label={`${t(k('access.note'))}: ${entry}`}
+                    placeholder={t(k('access.note'))}
+                    className="h-7 min-w-0 flex-1 text-sm"
+                    disabled={disabled}
+                    value={
+                      notes.find((item) => item.entry === entry)?.note ?? ''
+                    }
+                    onChange={(event) => {
+                      const note = event.target.value;
+                      const rest = notes.filter((item) => item.entry !== entry);
+                      // Keep notes in list order so typing does not reorder them.
+                      const next = note ? [...rest, { entry, note }] : rest;
+                      next.sort(
+                        (a, b) =>
+                          activeList.indexOf(a.entry) -
+                          activeList.indexOf(b.entry),
+                      );
+                      setAccess({ [notesKey]: next });
+                    }}
+                  />
+                )}
               />
             </div>
           )}

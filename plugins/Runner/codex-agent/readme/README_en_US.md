@@ -42,6 +42,7 @@ Run Codex CLI as a LangBot Runner.
 | `sandbox-mode` | `select` | No | `danger-full-access` |
 | `knowledge-bases` | `knowledge-base-multi-selector` | No | `[]` |
 | `langbot-assets-enabled` | `boolean` | No | true |
+| `local-output-files-enabled` | `boolean` | No | false |
 | `mcp-bridge-transport` | `select` | No | `auto` |
 | `mcp-servers-json` | `string` | No | `[]` |
 
@@ -132,6 +133,10 @@ Agent configurations sharing an external account are separate security tenants.
 ## Attachments
 
 With `location=local`, attachments of the current and quoted message are written to `<workspace>/.langbot-attachments/` and Codex receives their paths. Files can be up to 100 MiB on a LangBot version with chunked attachment reads, and up to 10 MiB on older versions. They are kept for at most 7 days; above 2 GiB, older files are removed first. `remote-ssh` and `daemon` do not transfer files.
+
+In a trusted or OS-isolated workspace with `location: local` and the default resource bridge, Codex can return files when the SDK, Host and run's reply authorization support delivery. Ask it to save `summary.xlsx` in the run's output directory and select it with `deliver_output_file`. Selected files are delivered on success. The limits are 10 MiB per file and 100 files or 50 MiB per run. Set `local-output-files-enabled: false` to disable delivery. Processes sharing an OS account retain its filesystem access. Use separate accounts or containers for mutually untrusted workspaces.
+
+The Runner preapproves only `deliver_output_file` on its built-in MCP server in the temporary run configuration. This works with Codex's `approval-policy: never`. Operator-configured endpoints, tool policies and project overrides retain their own approval rules.
 
 ## Session prompt
 

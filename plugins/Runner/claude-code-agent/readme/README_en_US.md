@@ -38,8 +38,15 @@ Run Claude Code CLI as a LangBot Runner.
 | `dangerously-skip-permissions` | `boolean` | No | true |
 | `knowledge-bases` | `knowledge-base-multi-selector` | No | `[]` |
 | `langbot-assets-enabled` | `boolean` | No | true |
+| `local-output-files-enabled` | `boolean` | No | true |
 | `mcp-bridge-transport` | `select` | No | `auto` |
 | `mcp-servers-json` | `string` | No | `[]` |
+
+## Files in local mode
+
+With LangBot tools enabled and the current run authorized to read attachments, Claude receives paths to the original files in the configured workspace. This also works for an attachment-only message.
+
+When a run can deliver files, Claude receives a separate output directory and the `deliver_output_file` tool. Ask it to write a file there and select it by filename. Only selected files are returned when the run succeeds. Set `local-output-files-enabled` to false to turn off file return while continuing to receive attachments. These local file features require SDK support and apply to `location=local`.
 
 ## Host permissions
 

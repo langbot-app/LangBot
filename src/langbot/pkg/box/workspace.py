@@ -123,7 +123,12 @@ class BoxWorkspaceSession:
             selected_backend=self.selected_backend,
             selected_e2b_config=self.selected_e2b_config,
             selected_limits=self.selected_limits,
+            on_session_resolved=self._bind_session_id,
         )
+
+    def _bind_session_id(self, session_id: str) -> None:
+        # Execution can allocate the session even if the command later fails.
+        self.session_id = session_id
 
     async def execute_for_query(
         self,

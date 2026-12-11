@@ -1,13 +1,35 @@
 ---
-title: "欢迎访问 LangBot 文档"
-description: "LangBot 是开源的大模型机器人平台，将 Discord、Telegram、微信、Slack 等连接到 GPT、Claude、Gemini、DeepSeek 与 Dify。从这里开始。"
+title: "LangBot 文档"
+description: "让 AI 在对话里干活。把 AI 助手接进微信、QQ、飞书、钉钉、Slack、Discord 等聊天软件，照看社群、分担团队杂事、回答客户问题。开源，支持自部署或在线使用。"
 ---
 
-LangBot 是一个**开源、生产级**的大语言模型（LLM）原生即时通信机器人平台。它把 OpenAI、Anthropic、Gemini、DeepSeek 等大模型，以及 Dify、Coze、n8n 等 Agent 平台，一站式接入 QQ、微信、企业微信、飞书、钉钉、Discord、Telegram、Slack 等全球主流即时通信平台。内置 Agent、RAG 知识库、MCP、技能（Skills）与代码沙箱，并提供开箱即用的 Web 管理面板——无需手写配置文件，几分钟即可让你的 AI 机器人上线。
+让 AI 在对话里干活。LangBot 把 AI 助手接进微信、QQ、飞书、钉钉、Slack、Discord 等聊天软件，帮你照看社群、分担团队杂事、回答客户问题。它是开源软件，可以自己部署，也可以直接在线用。
 
-![LangBot Web 管理面板仪表盘：实时监控消息量、模型调用、成功率、活跃会话与流量趋势](/images/zh/insight/dashboard-overview.png)
+![LangBot Web 管理后台，包含工作流画布、模型配置、监控统计和对话调试](/images/zh/insight/dashboard-overview.png)
 
-**4.12 新增：工作流（Beta）。** 说一句需求，工作区助手会在画布上全自动搭好、自测并启用。详见[工作流](/zh/usage/workflows)。
+## 从这里开始
+
+选聊天软件、选一个 AI、发条消息试试，三步就能跑起来：
+
+| 方式 | 适合谁 | 入口 |
+|---|---|---|
+| 在线使用（推荐） | 不想写代码、不想买服务器，免费版直接用 LangBot Models | [前往 LangBot Cloud](https://cloud.langbot.app) |
+| 自己部署 | 想跑在自己电脑或服务器上，支持一行命令和 Docker | [查看安装指南](/zh/deploy/langbot/one-line) |
+| 让 AI 帮我部署 | 平时用 Claude Code、Codex、Cursor 等编程助手 | [复制给 AI 的提示词](#让-ai-帮你部署和使用) |
+
+## 按目标找文档
+
+- 把 AI 接进我们的群或团队聊天：[配置聊天平台](/zh/usage/platforms/readme)
+- 选一个模型：[配置模型](/zh/usage/models/readme)
+- 用我们自己的资料回答：[使用知识库](/zh/usage/knowledge/readme)
+- 让它定时或按事件做事：[使用工作流](/zh/usage/workflows)
+- 已经有 Dify / n8n / Coze 应用：[查看集成指南](/zh/recipes)
+- 加插件、MCP、Skills：[插件介绍](/zh/plugin/plugin-intro) · [MCP](/zh/usage/mcp/readme) · [Skills](/zh/usage/skills/readme)
+- 开发插件或参与开发：[插件开发教程](/zh/plugin/dev/tutor) · [核心开发环境](/zh/develop/dev-config)
+
+## 工作流
+
+4.12 新增了工作流（Beta），适合把定时提醒、报名登记、告警转发这类固定步骤搭在画布上自动跑，详见[工作流文档](/zh/usage/workflows)。
 
 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "12px" }}>
 <img src="/images/workflows/wf-07-assistant-drafting.png" alt="助手正在搭建工作流" />
@@ -15,43 +37,22 @@ LangBot 是一个**开源、生产级**的大语言模型（LLM）原生即时�
 <img src="/images/workflows/wf-08-test-run.png" alt="试运行" />
 </div>
 
-## 能用它做什么
+## 工作区助手
 
-- **智能客服 / 企业助手**：把基于知识库的 AI Agent 部署到微信、企微、飞书、钉钉，自动回答用户与员工的问题。
-- **社群运营**：在 QQ、Discord、Telegram 群里提供 AI 驱动的问答、内容审核与互动。
-- **工作流接入**：把已有的 Dify / n8n / Coze 工作流直接接到聊天平台，无需重写业务逻辑。
-- **多平台触达**：一个机器人，覆盖所有平台，通过统一面板集中管理。
+进入工作区后，可以直接在右下角向工作区助手描述目标，它会查看现有的模型、机器人和处理器，需要时从扩展市场安装插件，逐步把机器人创建好并接上。涉及密钥填写和平台扫码的步骤会在配置页完成，最后记得在真实的聊天软件里发一条消息验证回复效果。确认操作、附件和会话记录等细节见[工作区助手](/zh/usage/workspace-assistant)。
 
-## 使用工作区助手搭建 IM 机器人
-
-进入工作区后，可以向右下角的工作区助手描述目标，例如“帮我搭建一个飞书群里的知识库问答助手，只在被 @ 时回复”。助手会查看现有模型、适配器、Agent/流水线和插件；缺少知识库引擎、LocalAgent 或其他所需能力时，会搜索插件市场并发起安装，安装后继续配置。随后助手会询问你选择用于机器人的模型，逐步创建所需资源并连接消息路由。助手对话使用的模型与目标机器人的模型是两项独立设置。
-
-每次安装插件、修改权限或创建资源时，先核对助手展示的操作参数再确认。插件安装可能在后台继续；完成后可在同一会话中让助手接着配置。平台扫码、OAuth 授权和密钥填写通过机器人配置页完成，助手会给出新建机器人的入口；不要把密钥发到聊天中。最后在实际 IM 平台发送消息验证连接和回复，助手的配置检查不能代替真实消息测试。
-
-助手会保留完整对话和操作记录，并整理较早的内容供模型继续参考。它不会因为固定的 16 次检查而停止；如果连续重复同一项检查，会暂停并保留进度，供你在原会话中继续。助手可按需读取工作区已安装的技能；仓库中的操作技能也可先预览，再经你确认安装。
-
-你也可以将 JSON、YAML、TXT、CSV、DOCX、XLSX、PDF 文件或 PNG、JPEG、GIF、WebP 图片拖入输入框，或点击模型选择框旁的回形针选择附件。文本和文档会提取文本后随消息发送；图片会显示预览并作为图像内容发送给所选模型。每条消息最多 5 个附件，总大小最多 10 MiB；文本文件最大 1 MiB，文档和图片最大 5 MiB。支持 DOCX、XLSX（不支持旧版 XLS）和未加密、最多 100 页的 PDF；Office 文件不会执行宏或公式，PDF/Office 文件仅发送提取出的文本，不会将页面或工作表渲染成图片。
-
-## 从这里开始
-
-按下面的顺序了解 LangBot，再根据需要深入对应文档。
-
-1. **了解功能与平台**：阅读[功能概览](/zh/insight/features)与[平台支持](/zh/insight/platform-features)，确认 LangBot 是否适合你的场景。
-2. **选择部署方式**：使用 [LangBot Cloud](https://space.langbot.app/cloud) 免去自建服务，或用[一行命令安装](/zh/deploy/langbot/one-line)自行部署（推荐），也可以使用 [Docker Compose](/zh/deploy/langbot/docker)。
-3. **连接机器人与模型**：查看[配置机器人](/zh/usage/platforms/readme)、[配置对话模型](/zh/usage/models/readme)和[聊天](/zh/usage/pipelines/readme)，了解如何把聊天平台与 AI 能力连接起来。
-4. **丰富机器人的能力**：通过[知识库](/zh/usage/knowledge/readme)、[插件](/zh/plugin/plugin-intro)、[MCP](/zh/usage/mcp/readme)与[技能](/zh/usage/skills/readme)扩展机器人。
-5. **参考实践或参与开发**：从[实践文章](/zh/articles/index)寻找思路，或阅读[插件开发](/zh/plugin/dev/tutor)与[核心开发环境](/zh/develop/dev-config)。
-
-遇到问题时，可以查阅[故障排除](/zh/insight/troubleshooting)，或到[社区](/zh/insight/community)交流。
+## 让 AI 帮你部署和使用
 
 <Tip title="让 AI Agent 帮你部署和使用">
-将下面的提示词复制给你的 AI 助手。它会从官方文档开始，结合你的环境与目标协助操作。
+把下面的提示词复制给你的 AI 助手，它会先读官方文档，再按你的目标和环境操作。
 
 ```text
 请先阅读 https://langbot.app/llms.txt ，按照其中的官方指引帮助我部署和使用 LangBot，安装 LangBot CLI，并通过 CLI 配置和管理实例。结合我的目标和环境执行，优先复用已有实例，最后验证目标聊天平台上的真实消息回复。请用中文与我沟通。
 ```
 </Tip>
 
+遇到问题时，可以先看[故障排除](/zh/insight/troubleshooting)，或到[社区](/zh/insight/community)交流。
+
 <Info>
-这是 LangBot 4.0 的文档，3.0 文档请[访问](https://v3.langbot.app/docs)。
+这是 4.0 文档，3.0 文档请访问 [https://v3.langbot.app/docs](https://v3.langbot.app/docs)。
 </Info>

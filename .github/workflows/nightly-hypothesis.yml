@@ -1,0 +1,119 @@
+name: Nightly Hypothesis Fuzz
+
+on:
+  workflow_call:
+    inputs:
+      scale:
+        description: 'Multiplier for Hypothesis max_examples in nightly profile'
+        type: string
+        default: '8'
+      step_scale:
+        description: 'Multiplier for Hypothesis stateful_step_count in nightly profile'
+        type: string
+        default: '2'
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: 'Multiplier for Hypothesis max_examples in nightly profile'
+        type: string
+        default: '8'
+      step_scale:
+        description: 'Multiplier for Hypothesis stateful_step_count in nightly profile'
+        type: string
+        default: '2'
+      seed:
+        description: 'Optional Hypothesis seed to reproduce a specific nightly run'
+        type: string
+        default: ''
+      targets:
+        description: 'Space-separated pytest target paths'
+        type: string
+        default: 'tests/unit_tests'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-hypothesis-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+env:
+  SPACE__DISABLE_TELEMETRY: 'true'
+
+jobs:
+  hypothesis-fuzz:
+    name: Hypothesis property & state-machine fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+
+      - name: Restore Hypothesis example database
+        uses: actions/cache@v4
+        with:
+          path: .hypothesis/examples
+          key: hypothesis-examples-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            hypothesis-examples-${{ github.ref_name }}-
+            hypothesis-examples-master-
+
+      - name: Run scaled Hypothesis property and state-machine suites
+        env:
+          HYPOTHESIS_PROFILE: nightly
+          HYPOTHESIS_SCALE: ${{ inputs.scale || '8' }}
+          HYPOTHESIS_STEP_SCALE: ${{ inputs.step_scale || '2' }}
+          HYPOTHESIS_SEED_INPUT: ${{ inputs.seed || '' }}
+          TARGETS_INPUT: ${{ inputs.targets || 'tests/unit_tests' }}
+        run: |
+          set -euo pipefail
+          read -r -a targets <<< "$TARGETS_INPUT"
+          args=(
+            -m hypothesis
+            --hypothesis-profile=nightly
+            --hypothesis-show-statistics
+            --tb=short
+            -rs
+            --junitxml=nightly-hypothesis-results.xml
+          )
+          if [[ -n "$HYPOTHESIS_SEED_INPUT" ]]; then
+            args+=(--hypothesis-seed="$HYPOTHESIS_SEED_INPUT")
+          fi
+          {
+            echo "## Nightly Hypothesis Fuzz"
+            echo ""
+            echo "- Profile: \`$HYPOTHESIS_PROFILE\`"
+            echo "- Example scale: \`${HYPOTHESIS_SCALE}x\`"
+            echo "- Stateful step scale: \`${HYPOTHESIS_STEP_SCALE}x\`"
+            echo "- Targets: \`$TARGETS_INPUT\`"
+            if [[ -n "$HYPOTHESIS_SEED_INPUT" ]]; then
+              echo "- Seed: \`$HYPOTHESIS_SEED_INPUT\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          uv run --no-sync pytest "${targets[@]}" "${args[@]}"
+
+      - name: Upload Hypothesis results and examples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-hypothesis-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            nightly-hypothesis-results.xml
+            .hypothesis/examples

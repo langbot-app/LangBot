@@ -6,6 +6,12 @@
 
 Credentials and provider identifiers are opaque: `api-key`, `auth-header`, `assistant-id`, and `model-name` keep explicit whitespace and empty values. A nonempty `auth-header` overrides Bearer `api-key`. Invalid string/boolean/integer types fail with a field-only configuration error rather than being substituted.
 
+## Files in a conversation
+
+LangBot uploads this message’s approved original attachments to the DeerFlow thread and gives the agent the virtual paths returned by the upload API. To return a file, the agent must call `present_files` on a file under `/mnt/user-data/outputs/`. The Runner reads successful tool updates from this run. Existing thread artifacts, files mentioned in text and failed tool calls do not select a file.
+
+File return is enabled by default when the Host grants it for the run. Set `output-files-enabled` to false to turn off file return independently of input attachments. File transfer requires an SDK and service version supporting the APIs above.
+
 ## Overview
 
 Run a DeerFlow LangGraph agent as a LangBot Runner.

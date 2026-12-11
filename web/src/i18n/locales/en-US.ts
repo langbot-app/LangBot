@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/en-US';
 import pluginPermissions from './plugin-permissions/en-US';
 import pluginCompat from './plugin-compat/en-US';
 import pluginWebhooks from './plugin-webhooks/en-US';
+import sessionPush from './session-push/en-US';
 const enUS = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: 'Subscribed on {{date}}',
     latestQuota: 'Latest quotas for this plan',
@@ -295,6 +297,39 @@ const enUS = {
     assistant: {
       title: 'Assistant',
       description: 'What the workspace assistant keeps of its conversations',
+    },
+  },
+  sessionSelector: {
+    placeholder: 'Select a chat',
+    search: 'Search by ID or name…',
+    searchPerson: 'Search users by ID or name…',
+    add: 'Add chat',
+    clear: 'Clear',
+    remove: 'Remove {{value}}',
+    groupTitle: 'Group {{id}}',
+    personTitle: 'User {{id}}',
+    lastSender: 'last: {{name}}',
+    wildcards: 'Wildcards',
+    allPersons: 'All private chats',
+    allGroups: 'All groups',
+    userEverywhere: 'User {{id}} in any chat',
+    manual: 'Enter manually',
+    useManual: 'Use “{{value}}”',
+    manualHint: 'Type person_<user ID> or group_<group ID> and press Enter.',
+    manualHintBare: 'Type an ID and press Enter.',
+    manualHintWildcard:
+      'Type person_<ID>, group_<ID>, group_*, person_* or *_<user ID> and press Enter.',
+    noMatches: 'No matching chats.',
+    noSessions: 'No chats yet. They appear here once someone messages the bot.',
+    loadError: 'Could not load recent chats.',
+    useVariable: 'Use a variable',
+    pickChat: 'Pick a chat',
+    errors: {
+      format: 'Use person_<ID> or group_<ID>.',
+      bareId: 'Enter an ID without spaces.',
+      wildcard: 'Wildcards are not allowed here.',
+      personOnly: 'Only private chats can be chosen here.',
+      groupOnly: 'Only groups can be chosen here.',
     },
   },
   proactive: {
@@ -954,16 +989,12 @@ const enUS = {
     noBots: 'Create a bot first to send messages.',
     sendTo: 'Send to',
     targetHint:
-      "The group ID or user ID on the bot's platform, as shown in Monitoring.",
-    targetType: 'Target type',
+      'Pick a chat this bot has talked in, or type person_<user ID> / group_<group ID>.',
     targetGroup: 'Group',
     targetPerson: 'Person',
     targetId: 'Target ID',
-    targetIdPlaceholder: 'Group or user ID',
     message: 'Message',
     messagePlaceholder: 'e.g. Weekly meeting starts in 10 minutes.',
-    recentChats: 'Recent chats',
-    noRecentChats: 'No recent chats for this bot.',
     inChat: 'In chat',
     handledBy: 'Handled by',
     handledByRoute: 'Whatever normally answers this chat',
@@ -1783,6 +1814,7 @@ const enUS = {
           blacklistSummary: '{{count}} chat(s) blocked',
           whitelistSummary: 'Only {{count}} chat(s)',
           whitelistEmpty: 'The list is empty: no chat gets replies',
+          note: 'Note (optional)',
           format:
             'Chat format: person_<user id> for private chats, group_<group id> for groups; person_* / group_* match all private chats / all groups.',
         },
@@ -4463,6 +4495,8 @@ const enUS = {
     invitationRevoked: 'Invitation revoked',
     invitationRevokeFailed: 'Failed to revoke invitation',
     acceptInvitation: 'Accept invitation',
+    invitationSentTo:
+      'This invitation was sent to {{email}}. Enter that address.',
     invitedToWorkspace: 'You were invited to {{workspace}}',
     checkingInvitation: 'Checking this invitation...',
     invitationMissing: 'This invitation link is missing required information.',

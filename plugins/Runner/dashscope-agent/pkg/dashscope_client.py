@@ -113,7 +113,7 @@ class DashScopeClient:
         except (RuntimeError, ValueError):
             raise DashScopeAPIError("DashScope vendor worker failed") from None
 
-    async def iter_agent(self, prompt, session_id="", enable_thinking=True, biz_params=None):
+    async def iter_agent(self, prompt, session_id="", enable_thinking=True, biz_params=None, *, image_list=None):
         kwargs = dict(
             api_key=self.api_key,
             app_id=self.app_id,
@@ -124,6 +124,8 @@ class DashScopeClient:
             enable_thinking=enable_thinking,
             has_thoughts=enable_thinking,
         )
+        if image_list:
+            kwargs["image_list"] = image_list
         if biz_params:
             kwargs["biz_params"] = biz_params
         async with aclosing(self._call(kwargs)) as stream:

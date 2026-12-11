@@ -108,3 +108,7 @@ Migrated from `dashscope-app-api` in LangBot.
 ## Dedicated runtime placement
 
 This release is unsigned and dedicated. Historical shared-runtime notes in [SHARED_RUNTIME.md](SHARED_RUNTIME.md) do not grant shared-worker eligibility.
+
+For vision-enabled Agent applications, the Runner passes Host-approved PNG, JPEG, GIF and WebP originals as data URLs in the Application API image_list (10 MiB combined). The workflow mode keeps its configured business inputs. This adapter does not upload arbitrary documents to a Bailian workspace: document Q&A requires a file upload lease and a session file ID. Download links from Agent 2.0 tools and workflow-specific JSON are returned as application content. Knowledge-base document references identify sources. [Application API](https://help.aliyun.com/en/model-studio/new-agent-application-api-reference) · [Document Q&A](https://help.aliyun.com/en/model-studio/file-q-a)
+
+To return a generated file, configure an upstream workflow node on the existing langbot-assets-enabled gateway to call deliver_output_bytes(filename, content_base64, mime_type, upload_id) with the current run_token. Supply the selected bytes encoded as base64 (up to 512 KiB per file), reusing the same upload_id on retries. LangBot delivers the file to its authorized reply target after the provider confirms completion. Set output-files-enabled: false to keep the other gateway tools while disabling file returns.

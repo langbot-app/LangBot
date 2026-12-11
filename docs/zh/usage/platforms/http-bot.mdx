@@ -63,7 +63,7 @@ signature      = "sha256=" + hex(HMAC_SHA256(secret, signing_string))
 |--------|------|
 | `X-LB-Timestamp` | Unix 秒级时间戳。与服务端相差超过 **±300 秒**则拒绝。 |
 | `X-LB-Signature` | `sha256=<hex>`，对 `"{timestamp}." + body` 计算。 |
-| `X-LB-Idempotency-Key` | （可选，入站）幂等键；相同键重复提交返回 `409`。 |
+| `X-LB-Idempotency-Key` | 可选的入站幂等键。重复提交已受理的键返回 `409`。如果因会话忙或容量不足而未受理，可用原键重试。 |
 
 校验出站回调时同理，使用**出站密钥**（留空则用入站密钥）。
 

@@ -1,30 +1,15 @@
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { History, Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
-import { Input } from '@/components/ui/input';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import { backendClient } from '@/app/infra/http';
 import type { Agent, Bot } from '@/app/infra/entities/api';
 import {
   BotOption,
   ProcessorOption,
 } from '@/app/home/components/entity-select/EntityOptions';
-import { formatDateTime, sessionTarget, type ScheduleDraft } from './helpers';
+import { type ScheduleDraft } from './helpers';
+import { SessionSelector } from '@/app/home/components/session-select/SessionSelect';
+import { splitSession } from '@/app/home/components/session-select/session-value';
 import { ACTION_ICONS, Choice, Field } from './parts';
 import ProactiveNotice from '@/app/home/components/proactive/ProactiveNotice';
 
@@ -34,114 +19,6 @@ type Set = <K extends keyof ScheduleDraft>(
   key: K,
   value: ScheduleDraft[K],
 ) => void;
-
-/** Chats this bot talked in recently, to pick a target without typing IDs. */
-function RecentChats({
-  botUuid,
-  onPick,
-}: {
-  botUuid: string;
-  onPick: (target: { target_type: string; target_id: string }) => void;
-}) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [sessions, setSessions] = useState<
-    Array<{ type: string; id: string; label: string; last: string }>
-  >([]);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!open || !botUuid) return;
-    let cancelled = false;
-    setLoading(true);
-    backendClient
-      .getBotSessions(botUuid, { limit: 50, offset: 0 })
-      .then(({ sessions: rows }) => {
-        if (cancelled) return;
-        const seen = new Set<string>();
-        const items = [];
-        for (const row of rows) {
-          const target = sessionTarget(row.session_id);
-          if (!target) continue;
-          const key = `${target.target_type}_${target.target_id}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          items.push({
-            type: target.target_type,
-            id: target.target_id,
-            label:
-              target.target_type === 'person' && row.user_name
-                ? row.user_name
-                : target.target_id,
-            last: row.last_activity,
-          });
-        }
-        setSessions(items);
-      })
-      .catch(() => setSessions([]))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [botUuid, open]);
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          className="shrink-0"
-          disabled={!botUuid}
-          title={t('schedules.recentChats')}
-        >
-          <History className="size-4" />
-          <span className="hidden sm:inline">{t('schedules.recentChats')}</span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-80 p-0" align="end">
-        <Command>
-          <CommandList className="max-h-72">
-            {loading ? (
-              <div className="flex justify-center p-4">
-                <Loader2 className="size-4 animate-spin text-muted-foreground" />
-              </div>
-            ) : (
-              <>
-                <CommandEmpty>{t('schedules.noRecentChats')}</CommandEmpty>
-                <CommandGroup>
-                  {sessions.map((item) => (
-                    <CommandItem
-                      key={`${item.type}_${item.id}`}
-                      value={`${item.type}_${item.id} ${item.label}`}
-                      onSelect={() => {
-                        onPick({ target_type: item.type, target_id: item.id });
-                        setOpen(false);
-                      }}
-                    >
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate">
-                          {item.type === 'group'
-                            ? t('schedules.targetGroup')
-                            : t('schedules.targetPerson')}{' '}
-                          · {item.label}
-                        </span>
-                        <span className="truncate text-xs text-muted-foreground">
-                          {item.label !== item.id && `${item.id} · `}
-                          {formatDateTime(item.last)}
-                        </span>
-                      </span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              </>
-            )}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
-  );
-}
 
 /** "What to do" for schedules created on this page. */
 export default function ActionFields({
@@ -260,31 +137,18 @@ export default function ActionFields({
             }
             hint={t('schedules.targetHint')}
           >
-            <div className="flex gap-2">
-              <Choice
-                className="w-24 shrink-0"
-                label={t('schedules.targetType')}
-                value={draft.target_type}
-                onChange={(value) => set('target_type', value)}
-                options={[
-                  { value: 'group', label: t('schedules.targetGroup') },
-                  { value: 'person', label: t('schedules.targetPerson') },
-                ]}
-              />
-              <Input
-                aria-label={t('schedules.targetId')}
-                value={draft.target_id}
-                placeholder={t('schedules.targetIdPlaceholder')}
-                onChange={(event) => set('target_id', event.target.value)}
-              />
-              <RecentChats
-                botUuid={draft.bot_uuid}
-                onPick={(target) => {
-                  set('target_type', target.target_type);
-                  set('target_id', target.target_id);
-                }}
-              />
-            </div>
+            <SessionSelector
+              ariaLabel={t('schedules.targetId')}
+              botUuids={draft.bot_uuid ? [draft.bot_uuid] : []}
+              value={
+                draft.target_id ? `${draft.target_type}_${draft.target_id}` : ''
+              }
+              onChange={(value) => {
+                const target = splitSession(value);
+                if (target) set('target_type', target.type);
+                set('target_id', target?.id ?? '');
+              }}
+            />
           </Field>
         </div>
       )}

@@ -177,6 +177,7 @@ class PluginConnectionHandler(handler.Handler):
                     PluginToRuntimeAction.REQUEST_INTERACTION,
                     PluginToRuntimeAction.READ_INPUT_ATTACHMENT_CONTENT,
                     PluginToRuntimeAction.EXPORT_BOX_FILES,
+                    PluginToRuntimeAction.REGISTER_RUN_OUTPUT,
                     PluginToRuntimeAction.READ_RUN_FILE,
                     PluginToRuntimeAction.COMMIT_RUN_FILES,
                 }
@@ -954,6 +955,14 @@ class PluginConnectionHandler(handler.Handler):
         async def export_box_files(data: dict[str, Any]) -> handler.ActionResponse:
             return await forward_agent_action(
                 PluginToRuntimeAction.EXPORT_BOX_FILES,
+                data,
+                LONG_RUNNING_OPERATION_TIMEOUT,
+            )
+
+        @self.action(PluginToRuntimeAction.REGISTER_RUN_OUTPUT)
+        async def register_run_output(data: dict[str, Any]) -> handler.ActionResponse:
+            return await forward_agent_action(
+                PluginToRuntimeAction.REGISTER_RUN_OUTPUT,
                 data,
                 LONG_RUNNING_OPERATION_TIMEOUT,
             )

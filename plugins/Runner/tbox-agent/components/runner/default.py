@@ -5,6 +5,7 @@ Real Tbox (蚂蚁百宝箱) API integration supporting chat with multimodal inpu
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -19,6 +20,7 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
+from pkg.output_images import TboxImages
 from pkg.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
 from pkg.scoped_identity import scoped_identity
 from pkg.tbox_client import (
@@ -217,7 +219,7 @@ class DefaultRunner(Runner):
 
     Features:
     - Streaming and non-streaming responses
-    - Multimodal input (image uploads)
+    - Multimodal input (image, audio, video and file uploads)
     - Stateful session via conversation_id
     - Thinking content with ࿏...viewport tags
 
@@ -339,26 +341,15 @@ class DefaultRunner(Runner):
                     or "application/octet-stream"
                 )
 
-                # Tbox primarily supports images
-                if content_type.startswith("image/"):
-                    file_id = await client.upload_file(file_bytes, file_name)
-                    if file_id:
-                        uploaded_files.append(
-                            {
-                                "file_id": file_id,
-                                "type": "image",
-                            }
-                        )
-                    else:
-                        raise TboxAPIError(
-                            f"Tbox file upload response missing file id for {file_name}",
-                            code="tbox.input_error",
-                        )
-                elif content_type:
+                media_type = content_type.split("/", 1)[0].lower()
+                file_type = media_type if media_type in {"image", "audio", "video"} else "file"
+                file_id = await client.upload_file(file_bytes, file_name)
+                if not file_id:
                     raise TboxAPIError(
-                        f"Tbox only supports image attachments, got {content_type}",
+                        f"Tbox file upload response missing file id for {file_name}",
                         code="tbox.input_error",
                     )
+                uploaded_files.append({"file_id": file_id, "type": file_type})
             except TboxAPIError as e:
                 if e.code in {"tbox.input_error", "tbox.timeout"}:
                     raise
@@ -414,13 +405,25 @@ class DefaultRunner(Runner):
             # Upload files if present. Multimodal inputs must not silently
             # degrade to text-only when provider upload fails.
             files = await self._upload_input_files(ctx, client)
+            images = None
+            if is_stream and ctx.config.get("output-files-enabled", True) is True:
+                try:
+                    from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs
+                except ModuleNotFoundError as exc:
+                    if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
+                        raise
+                else:
+                    if outputs := RemoteOutputs.for_run(ctx):
+                        images = TboxImages(outputs)
 
             # Own every delegated generator through downstream backpressure/close.
             async with aclosing(
-                self._run_chat(ctx, client, app_id, user_id, input_text, conversation_id, files, is_stream)
+                self._run_chat(ctx, client, app_id, user_id, input_text, conversation_id, files, is_stream, images)
             ) as results:
-                async for result in results:
-                    yield result
+                outgoing = images.outputs.finish(ctx, results, error_prefix="tbox") if images else results
+                async with aclosing(outgoing):
+                    async for result in outgoing:
+                        yield result
         except TboxAPIError as e:
             yield RunnerResult.run_failed(
                 ctx.run_id,
@@ -448,6 +451,7 @@ class DefaultRunner(Runner):
         conversation_id: str | None,
         files: list[dict[str, typing.Any]],
         is_stream: bool,
+        images=None,
     ) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run chat with Tbox.
 
@@ -478,6 +482,8 @@ class DefaultRunner(Runner):
                 chunk_type = chunk.get("type", "")
                 usage = _usage_from_payload(chunk, chunk.get("payload"), chunk.get("data")) or usage
 
+                if images:
+                    images.observe(chunk)
                 if is_stream:
                     # Handle streaming chunks
                     if chunk_type == "chunk":
@@ -539,6 +545,7 @@ class DefaultRunner(Runner):
                             MessageChunk(
                                 role="assistant",
                                 content=pending_content,
+                                all_content=pending_content,
                                 is_final=False,
                             ),
                         )
@@ -578,6 +585,7 @@ class DefaultRunner(Runner):
                         MessageChunk(
                             role="assistant",
                             content=result,
+                            all_content=result,
                             is_final=True,
                         ),
                     )
@@ -593,9 +601,22 @@ class DefaultRunner(Runner):
                 MessageChunk(
                     role="assistant",
                     content=pending_content,
+                    all_content=pending_content,
                     is_final=True,
                 ),
             )
+
+        if images and images.lanes:
+            if conversation_id and images.conversation_id != conversation_id:
+                raise TboxAPIError("Tbox returned a different conversation", code="tbox.output_unavailable")
+            try:
+                async with asyncio.timeout(client.timeout):
+                    await images.register(client, app_id, ctx.config.get("output-image-hosts") or "")
+            except TimeoutError:
+                raise TboxAPIError(
+                    "Returning the current Tbox image timed out", code="tbox.output_unavailable"
+                ) from None
+            has_response = True
 
         if not has_response:
             raise TboxAPIError(

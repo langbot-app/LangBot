@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/es-ES';
 import pluginPermissions from './plugin-permissions/es-ES';
 import pluginCompat from './plugin-compat/es-ES';
 import pluginWebhooks from './plugin-webhooks/es-ES';
+import sessionPush from './session-push/es-ES';
 const esES = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: 'Fecha de suscripción: {{date}}',
     latestQuota: 'Cuotas más recientes de este plan',
@@ -299,6 +301,40 @@ const esES = {
       title: 'Asistente',
       description:
         'Qué conserva el asistente del espacio de trabajo de sus conversaciones',
+    },
+  },
+  sessionSelector: {
+    placeholder: 'Selecciona un chat',
+    search: 'Buscar por ID o nombre…',
+    searchPerson: 'Buscar usuarios por ID o nombre…',
+    add: 'Añadir chat',
+    clear: 'Borrar',
+    remove: 'Quitar {{value}}',
+    groupTitle: 'Grupo {{id}}',
+    personTitle: 'Usuario {{id}}',
+    lastSender: 'último: {{name}}',
+    wildcards: 'Comodines',
+    allPersons: 'Todos los chats privados',
+    allGroups: 'Todos los grupos',
+    userEverywhere: 'Usuario {{id}} en cualquier chat',
+    manual: 'Introducir a mano',
+    useManual: 'Usar «{{value}}»',
+    manualHint:
+      'Escribe person_<ID de usuario> o group_<ID de grupo> y pulsa Intro.',
+    manualHintBare: 'Escribe un ID y pulsa Intro.',
+    manualHintWildcard:
+      'Escribe person_<ID>, group_<ID>, group_*, person_* o *_<ID de usuario> y pulsa Intro.',
+    noMatches: 'No hay chats que coincidan.',
+    noSessions: 'Aún no hay chats. Aparecerán cuando alguien escriba al bot.',
+    loadError: 'No se pudieron cargar los chats recientes.',
+    useVariable: 'Usar una variable',
+    pickChat: 'Elegir un chat',
+    errors: {
+      format: 'Usa person_<ID> o group_<ID>.',
+      bareId: 'Introduce un ID sin espacios.',
+      wildcard: 'Aquí no se permiten comodines.',
+      personOnly: 'Aquí solo se pueden elegir chats privados.',
+      groupOnly: 'Aquí solo se pueden elegir grupos.',
     },
   },
   proactive: {
@@ -961,16 +997,12 @@ const esES = {
     noBots: 'Crea primero un bot para enviar mensajes.',
     sendTo: 'Enviar a',
     targetHint:
-      'El ID del grupo o del usuario en la plataforma del bot, tal como se muestra en Monitorización.',
-    targetType: 'Tipo de destino',
+      'Elige un chat en el que haya hablado este bot o escribe person_<ID de usuario> / group_<ID de grupo>.',
     targetGroup: 'Grupo',
     targetPerson: 'Persona',
     targetId: 'ID de destino',
-    targetIdPlaceholder: 'ID de grupo o de usuario',
     message: 'Mensaje',
     messagePlaceholder: 'p. ej. La reunión semanal empieza en 10 minutos.',
-    recentChats: 'Chats recientes',
-    noRecentChats: 'No hay chats recientes para este bot.',
     inChat: 'En el chat',
     handledBy: 'Gestionado por',
     handledByRoute: 'Lo que normalmente responde a este chat',
@@ -1817,6 +1849,7 @@ const esES = {
           blacklistSummary: '{{count}} chat(s) bloqueados',
           whitelistSummary: 'Solo {{count}} chat(s)',
           whitelistEmpty: 'La lista está vacía: ningún chat recibe respuesta',
+          note: 'Nota (opcional)',
           format:
             'Formato: person_<id de usuario> para chats privados, group_<id de grupo> para grupos; person_* / group_* = todos los privados / todos los grupos.',
         },
@@ -4540,6 +4573,8 @@ const esES = {
     invitationRevoked: 'Invitación revocada',
     invitationRevokeFailed: 'Error al revocar la invitación',
     acceptInvitation: 'Aceptar invitación',
+    invitationSentTo:
+      'Esta invitación se envió a {{email}}. Introduce esa dirección.',
     invitedToWorkspace: 'Te invitaron a {{workspace}}',
     checkingInvitation: 'Comprobando esta invitación...',
     invitationMissing:

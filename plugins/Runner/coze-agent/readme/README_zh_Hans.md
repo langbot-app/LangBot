@@ -63,3 +63,7 @@ Explicit `legacy-session` preserves native provider identity using trusted Host 
 missing identity fails before any upstream request, never falls back to the sender or business params.
 `legacy-session` uses `conversation.launcher_type` (`group`/`person`) plus `_` plus the exact `conversation.launcher_id`. Host must project the Query launcher for Coze into those fields, including interaction/resume runs. Older Hosts that leave these fields empty must be upgraded.
 Provider conversation/session persistence remains Runner-owned. Configuration migration does not import old conversation IDs, threads, transcripts, pending forms or files; finish/cancel pending work or perform a separately authorized state migration. Changing identity on an existing stored provider conversation requires an explicit reset/migration decision.
+
+本轮授权的输入附件会将原件上传到扣子，并在用户消息中传入扣子文件 ID。v3 对话协议把助手的 answer 定义为文本；文件详情接口返回上传文件的元数据。回复正文中的链接保留为文本。[消息类型](https://docs.coze.cn/developer_guides_message_type) · [文件详情](https://docs.coze.cn/developer_guides_retrieve_files)
+
+若需要回传上游生成的文件，在已有的 langbot-assets-enabled 资源桥上配置一个工作流节点调用 deliver_output_bytes(filename, content_base64, mime_type, upload_id)，同时传入本轮 run_token。直接提供选定文件的 Base64 编码原件，每件最多 512 KiB，同一文件重试要复用 upload_id。LangBot 只在上游确认成功完成且本轮获准回复后交付到原会话。设置 output-files-enabled: false 可关闭回传，保留其他网关工具。

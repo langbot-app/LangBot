@@ -7,23 +7,22 @@
 
 <a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
 
-<h3>Plateforme de niveau production pour construire des bots de messagerie instantanée avec agents IA.</h3>
-<h4>Créez, déboguez et déployez rapidement des bots IA sur Slack, Discord, Telegram, WeChat et plus.</h4>
+<h3>Des agents IA qui travaillent dans vos conversations</h3>
+<h4>Intégrez des assistants IA à Slack, Discord, Telegram, WeChat, QQ, Lark et d'autres messageries pour animer votre communauté, décharger votre équipe des tâches courantes et répondre aux questions des clients. Open source : hébergez-le vous-même ou utilisez-le en ligne.</h4>
 
 [English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / Français / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/langbot-app/LangBot)
+[![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
+[![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask%20AI-1f6feb)](https://deepwiki.com/langbot-app/LangBot)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
-<img src="https://img.shields.io/badge/python-3.11%20~%203.14-blue.svg" alt="python">
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 
-<a href="https://langbot.app">Accueil</a> ｜
-<a href="https://langbot.app/docs/en/insight/features">Fonctionnalités</a> ｜
+<a href="https://langbot.app">Site web</a> ｜
 <a href="https://langbot.app/docs/en/insight/guide">Documentation</a> ｜
-<a href="https://langbot.app/docs/en/tags/readme">API</a> ｜
-<a href="https://space.langbot.app">Marché des Plugins</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">Feuille de Route</a>
+<a href="https://cloud.langbot.app">Utiliser en ligne</a> ｜
+<a href="https://space.langbot.app/market">Marketplace d'extensions</a> ｜
+<a href="https://langbot.app/en/roadmap">Feuille de route</a>
 
 </div>
 
@@ -31,47 +30,32 @@
 
 ---
 
-## Qu'est-ce que LangBot ?
-
-LangBot est une **plateforme open-source de niveau production** pour créer des bots de messagerie instantanée alimentés par l'IA. Elle connecte les grands modèles de langage (LLMs) à n'importe quelle plateforme de chat, vous permettant de créer des agents intelligents capables de converser, d'exécuter des tâches et de s'intégrer à vos workflows existants.
-
 <p align="center">
-<img src="res/langbot-overview.png" alt="Tableau de bord web LangBot avec un chat de débogage en direct : supervision, modèles et conversations au même endroit" width="720"/>
+<img src="res/langbot-overview.png" alt="Tableau de bord web de LangBot avec l'éditeur de workflows, le chat de débogage, le suivi et les réglages des modèles" width="720"/>
 </p>
 
-### Capacités Clés
+## Ce que fait LangBot
 
-- **Conversations IA & Agents** — Dialogues multi-tours, appels d'outils, support multimodal, sortie en streaming. RAG (base de connaissances) intégré avec intégration profonde de [Dify](https://dify.ai), [Coze](https://coze.com), [n8n](https://n8n.io), [Langflow](https://langflow.org), [Deerflow](https://deerflow.tech), [Weknora](https://weknora.weixin.qq.com).
-- **Workflows (Bêta)** — Organisez des étapes fixes sur un canevas visuel : partez d'un message, d'une commande, d'une planification, d'un événement de plateforme ou d'un webhook, puis classez, appelez un modèle, un Agent ou une API, stockez des données et répondez. Décrivez-le en une phrase et l'assistant du Workspace le construit sur le canevas, le teste et l'active pour vous. [En savoir plus](https://langbot.app/docs/en/usage/workflows)
-- **Support Universel des Plateformes de MI** — Un seul code pour Discord, Telegram, Slack, LINE, QQ, WeChat, WeCom, Lark, DingTalk, KOOK.
-- **Prêt pour la Production** — Contrôle d'accès, limitation de débit, filtrage de mots sensibles, surveillance complète et gestion des exceptions. Approuvé par les entreprises.
-- **Écosystème de Plugins** — Des centaines de plugins, architecture événementielle, extensions de composants, et support du [protocole MCP](https://modelcontextprotocol.io/).
-- **Panneau de Gestion Web** — Configurez, gérez et surveillez vos bots via une interface navigateur intuitive. Aucune édition de YAML requise.
-- **Architecture Multi-Pipeline** — Différents bots pour différents scénarios, avec surveillance complète et gestion des exceptions.
-
-[→ En savoir plus sur toutes les fonctionnalités](https://langbot.app/docs/en/insight/features)
-
-📍 Guides pratiques : [déployer un bot IA multiplateforme en 5 minutes](https://langbot.app/en/blog/deploy-ai-bot-in-5-minutes/), [connecter DeepSeek à WeChat, Discord et Telegram](https://langbot.app/en/blog/connect-deepseek-to-wechat/), [exécuter un Dify Agent dans Discord, Telegram et Slack](https://langbot.app/en/blog/dify-agent-discord-telegram-slack/) et [créer un chatbot avec n8n](https://langbot.app/en/blog/n8n-multi-platform-ai-chatbot/).
+- **Animer votre communauté**: Il répond aux questions, participe aux échanges et aide à faire respecter les règles dans les groupes Discord, Telegram ou QQ. Quand un nouveau membre demande par où commencer, il répond à partir de la documentation de votre communauté. Voir [déployer un bot IA multiplateforme en 5 minutes](https://langbot.app/en/blog/deploy-ai-bot-in-5-minutes/) et [connecter DeepSeek à WeChat, Discord et Telegram](https://langbot.app/en/blog/connect-deepseek-to-wechat/).
+- **Aider votre équipe**: Connectez-le à Slack, Lark, DingTalk ou WeCom pour que vos collègues cherchent dans la documentation interne, résument des discussions ou traitent les demandes courantes sans quitter la messagerie. Vous avez déjà un agent dans Dify ? Branchez-le directement sur vos canaux en suivant [faire tourner un agent Dify sur Discord, Telegram et Slack](https://langbot.app/en/blog/dify-agent-discord-telegram-slack/).
+- **Automatiser les tâches répétitives**: Transformez les rappels programmés, les inscriptions et le transfert d'alertes en workflows déclenchés à heure fixe ou par un événement. Vous pouvez reprendre des flux n8n existants ou construire les étapes sur le canevas de LangBot ; voir [créer un chatbot avec n8n](https://langbot.app/en/blog/n8n-multi-platform-ai-chatbot/).
+- **Répondre aux questions des clients**: Mettez vos guides produit, votre FAQ et vos tarifs dans une base de connaissances : le bot répond aux questions courantes dans le service client WeCom ou sur un compte officiel WeChat.
 
 ---
 
-## 😎 Restez à Jour
+## Démarrage rapide
 
-Cliquez sur les boutons Star et Watch dans le coin supérieur droit du dépôt pour obtenir les dernières mises à jour.
+Trois étapes suffisent : choisissez une messagerie, choisissez une IA, puis envoyez un message de test.
 
-![star gif](https://langbot.app/star.gif)
-
-## Démarrage Rapide
-
-### ☁️ LangBot Cloud (Recommandé)
+### LangBot Cloud (recommandé)
 
 [![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
 
 [cloud.langbot.app](https://cloud.langbot.app)
 
-Sans déploiement, prêt à utiliser.
+Pas de code à écrire ni de serveur à louer. L'offre gratuite inclut LangBot Models, vous n'avez donc pas besoin de votre propre clé d'API, et des plateformes comme QQ se connectent en scannant un QR code.
 
-### Installation en une ligne (recommandée pour l'auto-hébergement)
+### Auto-hébergement en une commande
 
 macOS / Linux:
 
@@ -85,7 +69,7 @@ Windows (PowerShell):
 irm https://langbot.app/install.ps1 | iex
 ```
 
-> Installe [lbctl](https://github.com/langbot-app/langbot-cli) (la CLI de LangBot) puis déploie LangBot : en natif par défaut, avec Python configuré automatiquement, ou avec Docker. Aucun droit administrateur requis. Une fois terminé, visitez http://localhost:5300. Mettez à jour ensuite avec `lbctl upgrade`.
+Cette commande installe [lbctl](https://github.com/langbot-app/langbot-cli), la CLI de LangBot, puis lance LangBot en mode natif (Python est préparé automatiquement) ou avec Docker. Aucun droit administrateur n'est nécessaire. Une fois terminé, ouvrez `http://localhost:5300`. Pour mettre à jour, lancez `lbctl upgrade`.
 
 ### Docker Compose
 
@@ -95,88 +79,94 @@ cd LangBot/docker
 docker compose --profile all up -d
 ```
 
-
-### Déploiement Cloud en un Clic
+### Autres modes de déploiement
 
 [![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/en-US/templates/ZKTBDH)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-**Plus d'options :** [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manuel](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
+Voir la documentation : [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manuel](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
 
 ---
 
-## Plateformes Supportées
+## Rester informé
 
-| Plateforme | Statut | Notes |
-|----------|--------|-------|
-| Discord | ✅ | Officiel |
-| Telegram | ✅ | Officiel |
-| Slack | ✅ | Officiel |
-| LINE | ✅ | Officiel |
-| QQ | ✅ | Personnel & API Officielle (Canal, DM, Groupe) |
-| WeCom | ✅ | WeChat Entreprise, CS Externe, AI Bot |
-| WeChat | ✅ | Personnel & Compte Officiel |
-| Lark | ✅ | Officiel |
-| DingTalk | ✅ | Officiel |
-| KOOK | ✅ | Officiel |
-| Satori | ✅ |  |
-| Email | ✅ | Matrix, Satori |
-| Matrix | ✅ | Prend en charge plusieurs plateformes via ponts, comme Signal, WhatsApp, Messenger, iMessage, Mattermost, Google Chat, IRC, XMPP, Zulip, etc. |
+Cliquez sur Star et Watch en haut à droite du [dépôt](https://github.com/langbot-app/LangBot) pour suivre les nouvelles versions et les mises à jour.
+
+![star gif](https://langbot.app/star.gif)
 
 ---
 
-## LLMs et Intégrations Supportés
+## Messageries prises en charge
 
-| Fournisseur | Type | Statut |
-|----------|------|--------|
-| [OpenAI](https://platform.openai.com/) | LLM | ✅ |
-| [Anthropic](https://www.anthropic.com/) | LLM | ✅ |
-| [DeepSeek](https://www.deepseek.com/) | LLM | ✅ |
-| [Google Gemini](https://aistudio.google.com/prompts/new_chat) | LLM | ✅ |
-| [xAI](https://x.ai/) | LLM | ✅ |
-| [Moonshot](https://www.moonshot.cn/) | LLM | ✅ |
-| [Zhipu AI](https://open.bigmodel.cn/) | LLM | ✅ |
-| [Ollama](https://ollama.com/) | LLM Local | ✅ |
-| [LM Studio](https://lmstudio.ai/) | LLM Local | ✅ |
-| [Dify](https://dify.ai) | LLMOps | ✅ |
-| [MCP](https://modelcontextprotocol.io/) | Protocole | ✅ |
-| [SiliconFlow](https://siliconflow.cn/) | Passerelle | ✅ |
-| [Aliyun Bailian](https://bailian.console.aliyun.com/) | Passerelle | ✅ |
-| [Volc Engine Ark](https://console.volcengine.com/ark/region:ark+cn-beijing/model?vendor=Bytedance&view=LIST_VIEW) | Passerelle | ✅ |
-| [ModelScope](https://modelscope.cn/docs/model-service/API-Inference/intro) | Passerelle | ✅ |
-| [GiteeAI](https://ai.gitee.com/) | Passerelle | ✅ |
-| [接口 AI](https://jiekou.ai/) | Passerelle | ✅ |
-| [302.AI](https://share.302ai.cn/SuTG99) | Passerelle | ✅ |
-| [CompShare](https://www.compshare.cn/?ytag=GPU_YY-gh_langbot) | Plateforme GPU | ✅ |
-| [PPIO](https://ppinfra.com/user/register?invited_by=QJKFYD&utm_source=github_langbot) | Plateforme GPU | ✅ |
-| [ShengSuanYun](https://www.shengsuanyun.com/?from=CH_KYIPP758) | Plateforme GPU | ✅ |
-| [Qiniu](https://www.qiniu.com/ai/agent) | Passerelle | ✅ |
+### Maintenues officiellement
 
-[→ Voir toutes les intégrations](https://langbot.app/docs/en/insight/features)
+| Plateforme | Remarques |
+|---|---|
+| Discord | Support officiel |
+| Telegram | Support officiel |
+| Slack | Support officiel |
+| LINE | Support officiel |
+| QQ | Compte personnel et bot officiel (salons, messages privés, groupes) |
+| WeChat | WeChat personnel et compte officiel |
+| WeCom | Messages d'application, service client, bot IA |
+| Lark | Support officiel |
+| DingTalk | Support officiel |
+
+### Maintenues par la communauté
+
+Ces adaptateurs sont maintenus par la communauté et ne font pas partie des tests officiels :
+
+- **KOOK**
+- **Matrix** (passerelles possibles vers Signal, WhatsApp et d'autres)
+- **Mattermost**
+- **Satori**
+
+Pour le détail de chaque plateforme, voir [Fonctionnalités par plateforme](https://langbot.app/docs/en/insight/platform-features).
 
 ---
 
-## Pourquoi LangBot ?
+## Modèles et outils d'IA
 
-| Cas d'Usage | Comment LangBot Aide |
-|----------|-------------------|
-| **Support Client** | Déployez des agents IA sur Slack/Discord/Telegram qui répondent aux questions en utilisant votre base de connaissances |
-| **Outils Internes** | Connectez les workflows n8n/Dify à WeCom/DingTalk pour automatiser vos processus métier |
-| **Gestion de Communauté** | Modérez les groupes QQ/Discord avec un filtrage de contenu et des interactions alimentés par l'IA |
-| **Présence Multi-plateforme** | Un seul bot, toutes les plateformes. Gérez tout depuis un tableau de bord unique |
+Connectez les principaux modèles cloud, dont OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Qwen / Alibaba Cloud Bailian, Zhipu, Moonshot et xAI, ou faites tourner des modèles locaux avec Ollama et LM Studio. Vous pouvez aussi brancher des applications existantes de Dify, Coze, n8n et Langflow, et des outils externes via MCP.
+
+La liste complète des fournisseurs est dans la [documentation](https://langbot.app/docs/en/insight/features).
 
 ---
 
-## Conçu pour les agents IA 🤖
+## Fonctionnalités
 
-LangBot est **agent-friendly par conception** —— vos agents de codage (Claude Code, Codex, Copilot, Cursor, …) peuvent exploiter, étendre et déployer LangBot avec un support de premier ordre :
+- **Dans les messageries que tout le monde utilise déjà**: Personne n'a à changer d'outil ni à installer une nouvelle application, et vous gérez toutes les messageries depuis un seul tableau de bord.
+- **Avec l'IA que vous avez déjà**: Choisissez un modèle, connectez une application Dify, Coze ou n8n existante, ou chargez vos documents dans une base de connaissances.
+- **Des workflows pour les tâches répétitives**: Dites à l'assistant de l'espace de travail ce que vous voulez automatiser : il construit le flux sur le canevas, le teste et l'active une fois que vous avez validé.
 
-- **Serveur MCP** —— LangBot expose un endpoint [Model Context Protocol](https://modelcontextprotocol.io/) intégré sur `/mcp`, reflétant l'API HTTP pour qu'un agent gère bots, pipelines, plugins et modèles de façon programmatique. Authentifiez-vous avec la même clé API (définissez une clé globale dans `config.yaml` ou utilisez une clé par utilisateur) —— sans flux de connexion. Configurez-le dans l'onglet **API & MCP** du panneau web.
-- **Skills dans le dépôt** —— Le répertoire [`skills/`](skills/) est la **source unique de vérité** pour travailler avec LangBot : développement de plugins, développement du cœur, tests de bout en bout, déploiement et exploitation des serveurs MCP de LangBot / LangBot Space. Pointez votre agent vers ce répertoire et il saura construire.
-- **AGENTS.md** —— Chaque dépôt fournit un [`AGENTS.md`](AGENTS.md) (lien symbolique vers `CLAUDE.md`) décrivant l'architecture, les conventions et la règle selon laquelle les changements d'API doivent garder le serveur MCP et les skills synchronisés.
-- **`llms.txt`** —— Le contexte projet lisible par machine pour les LLM est publié sur le site web.
+Les conversations gèrent le contexte sur plusieurs tours, l'appel d'outils, les images et les fichiers, les réponses en streaming et un bac à sable de code isolé. Bots, processeurs (Chat / Agent / Workflow) et bases de connaissances se gèrent depuis le tableau de bord web, sans écrire de fichiers de configuration à la main, et vous pouvez inviter vos collègues. Pour aller plus loin, installez des plugins, des serveurs MCP et des Skills depuis le [marketplace d'extensions](https://space.langbot.app/market), ou écrivez votre propre plugin. Plus de détails dans [Fonctionnalités](https://langbot.app/docs/en/insight/features).
 
-> **Cloud / Marketplace :** [LangBot Space](https://space.langbot.app) expose également un serveur MCP pour que les agents recherchent et inspectent le marketplace de plugins / MCP / skills, authentifiés avec un Personal Access Token.
+### Pour l'usage en entreprise et en équipe
+
+- **Fonctionnement stable**: Gestion des exceptions, limitation de débit, contrôle d'accès et filtrage des mots sensibles.
+- **Observabilité**: Historique des messages, journaux des appels aux modèles, suivi de l'usage et du taux de réussite, et alertes.
+- **Collaboration par rôles**: Espaces de travail multi-utilisateurs avec des rôles fixes (configuration, exploitation quotidienne, lecture seule) et des invitations, sans partager le mot de passe administrateur.
+- **Export des données**: Les membres autorisés peuvent exporter en CSV l'historique des messages, les journaux des appels aux modèles et les retours des utilisateurs.
+- **Open source et support**: Licence Apache 2.0, usage commercial autorisé, avec un support entreprise disponible si votre équipe en a besoin.
+
+---
+
+## Laissez un agent IA déployer et gérer LangBot
+
+Si vous utilisez des agents de code comme Claude Code, Codex ou Cursor, copiez cette consigne pour qu'il installe, configure et vérifie LangBot à votre place :
+
+```text
+Lis d'abord https://langbot.app/llms.txt et suis son guide officiel pour m'aider à déployer et utiliser LangBot, installer la CLI LangBot, puis configurer et gérer mon instance avec la CLI. Adapte-toi à mes objectifs et à mon environnement, réutilise une instance existante si possible, et vérifie un vrai message et sa réponse sur la messagerie visée. Réponds-moi en français.
+```
+
+Le dépôt et les outils proposent aussi des interfaces pour les agents :
+
+- **Serveur MCP intégré**: Point d'accès `/mcp` authentifié par clé d'API (à configurer dans **API & MCP** du tableau de bord) pour gérer bots, processeurs, plugins et modèles.
+- **CLI (`lbctl`)**: La [CLI LangBot](https://github.com/langbot-app/langbot-cli) permet aux agents de piloter une instance en cours depuis le terminal via la Service API.
+- **`skills/` dans le dépôt**: Le dossier [`skills/`](skills/) couvre le développement de plugins et du cœur, les tests de bout en bout, le déploiement et l'usage de MCP.
+- **`AGENTS.md`**: Fourni dans le dépôt ([`AGENTS.md`](AGENTS.md)), avec des notes d'architecture et les conventions de développement.
+- **`llms.txt`**: Instructions pour les agents IA sur `https://langbot.app/llms.txt`.
+- **Serveur MCP de LangBot Space**: [LangBot Space](https://space.langbot.app) fournit un serveur MCP (authentifié par Personal Access Token) pour rechercher et consulter les plugins, serveurs MCP et Skills du marketplace.
 
 ---
 

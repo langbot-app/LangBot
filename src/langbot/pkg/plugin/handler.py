@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import aclosing
+from functools import partial
 
 import asyncio
 import inspect
@@ -1159,7 +1160,7 @@ class RuntimeConnectionHandler(handler.Handler):
         disconnect_callback: typing.Callable[[], typing.Coroutine[typing.Any, typing.Any, bool]],
         ap: app.Application,
     ):
-        super().__init__(connection, disconnect_callback)
+        super().__init__(connection, disconnect_callback, cancel_active_tasks_on_close=True)
         self.ap = ap
         self.supports_event_batch = False
         self._outbound_installation_context: contextvars.ContextVar[InstallationBinding | None | object] = (
@@ -1497,15 +1498,18 @@ class RuntimeConnectionHandler(handler.Handler):
                 return error
             output_lock = None
             output_lock_acquired = False
+            before_delivery = None
             try:
                 if data.get('file_ids') is not None:
-                    from ..box.runner import exported_message, binding_for, mark_exported_files
+                    from ..agent.runner.output_files import authorize_output_delivery
+                    from ..box.runner import exported_message, outputs_for, mark_exported_files
 
-                    query = _resolve_action_query(data, session, self.ap, action_context)
-                    output_lock = binding_for(query).lock
+                    query = _resolve_action_query({}, session, self.ap, action_context)
+                    output_lock = outputs_for(query, run_id=data['run_id']).lock
                     await output_lock.acquire()
                     output_lock_acquired = True
                     files = await exported_message(self.ap, query, data['file_ids'])
+                    before_delivery = partial(authorize_output_delivery, self.ap, query)
                     data = {**data, 'params': {**(data.get('params') or {}), 'message': files.model_dump(mode='json')}}
                 tool_name, parameters, message = resolve_platform_api_call(
                     session, data.get('bot_uuid'), data['action'], data.get('params') or {}, data.get('context_tool')
@@ -1525,6 +1529,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     tool_name,
                     parameters,
                     message_chain=message,
+                    **({'before_delivery': before_delivery} if before_delivery is not None else {}),
                 )
                 if data.get('file_ids') is not None:
                     mark_exported_files(query, data['file_ids'])
@@ -1629,6 +1634,8 @@ class RuntimeConnectionHandler(handler.Handler):
 
         @self.action(PluginToRuntimeAction.REQUEST_INTERACTION)
         async def request_interaction(data: dict[str, Any]) -> handler.ActionResponse:
+            from ..agent.runner.interaction_store import InteractionStoreError
+
             action_context, _ = await self._require_plugin_action_context()
             session, error = await _validate_agent_run_session(
                 data.get('run_id'), data.get('caller_plugin_identity'), self.ap, 'request_interaction'
@@ -1659,7 +1666,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     target_id=data.get('target_id'),
                 )
                 return handler.ActionResponse.success(data=result)
-            except (ValueError, KeyError, TypeError, pydantic.ValidationError) as exc:
+            except (InteractionStoreError, ValueError, KeyError, TypeError, pydantic.ValidationError) as exc:
                 return handler.ActionResponse.error(str(exc))
 
         @self.action(PluginToRuntimeAction.GET_LLM_MODELS)

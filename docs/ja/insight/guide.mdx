@@ -1,13 +1,35 @@
 ---
-title: "LangBotドキュメントへようこそ"
-description: "LangBot は Discord・Telegram・WeChat・Slack 等を GPT・Claude・Gemini・DeepSeek・Dify に接続するオープンソース LLM ボットプラットフォーム。"
+title: "LangBot ドキュメント"
+description: "AI が、チャットの中で働く。LINE、Slack、Discord、WeChat などに AI アシスタントをつなぎ、コミュニティ運営やチーム業務、顧客対応を任せられます。オープンソースで、セルフホストもオンライン利用も可能です。"
 ---
 
-LangBotは、**オープンソースで本番運用に耐える**、LLM ネイティブのインスタントメッセージングボットプラットフォームです。OpenAI、Anthropic、Gemini、DeepSeek などの大規模言語モデルや、Dify、Coze、n8n などの Agent プラットフォームを、LINE、Slack、Discord、Telegram、QQ、WeChat、企業微信、Lark、DingTalk といった主要メッセージングプラットフォームに接続します。Agent、RAG ナレッジベース、MCP、スキル（Skills）、コードサンドボックスを内蔵し、すぐに使える Web 管理パネルを提供——設定ファイルを手書きする必要はなく、数分で AI ボットを公開できます。
+AI が、チャットの中で働く。LangBot は LINE、Slack、Discord、WeChat、QQ、Lark などのチャットアプリに AI アシスタントをつなぎ、コミュニティ運営、チームの日常業務、顧客対応を手伝います。オープンソースで公開されており、セルフホストでもオンライン版でも利用できます。
 
-![LangBot Web 管理パネルのダッシュボード：メッセージ量、モデル呼び出し、成功率、アクティブセッション、トラフィック傾向をリアルタイム監視](/images/en/insight/dashboard-overview.png)
+![LangBot Web 管理画面：ワークフロー編集、ライブデバッグチャット、監視、モデル設定](/images/en/insight/dashboard-overview.png)
 
-**4.12 の新機能：ワークフロー（Beta）。** 一文で伝えれば、ワークスペースアシスタントがキャンバス上で組み立て、テストし、有効化まで行います。詳しくは[ワークフロー](/ja/usage/workflows)。
+## はじめに
+
+チャットアプリを選び、AI を選び、テストメッセージを送るだけの 3 ステップで始められます。
+
+| 方法 | 向いている方 | 案内先 |
+|---|---|---|
+| オンラインで使う（おすすめ） | コード不要・サーバー不要。無料プランで LangBot Models をすぐ利用可能 | [LangBot Cloud を開く](https://cloud.langbot.app) |
+| セルフホストする | 自分の PC やサーバーにワンライン導入や Docker で構築したい方 | [インストール手順を見る](/ja/deploy/langbot/one-line) |
+| AI に導入を任せる | Claude Code、Codex、Cursor などの AI エージェントを使っている方 | [プロンプトをコピーする](#ai-エージェントに導入と利用を手伝ってもらう) |
+
+## 目的別にドキュメントを探す
+
+- グループやチームチャットに AI をつなぐ：[チャットアプリを接続する](/ja/usage/platforms/readme)
+- モデルを選ぶ：[モデルを設定する](/ja/usage/models/readme)
+- 自分たちの資料をもとに回答させる：[ナレッジベースを使う](/ja/usage/knowledge/readme)
+- 定期実行やイベント連携を自動化する：[ワークフローを使う](/ja/usage/workflows)
+- 既存の Dify / n8n / Coze アプリをつなぐ：[連携レシピを見る](/ja/recipes)
+- プラグイン・MCP・Skills を追加する：[プラグイン紹介](/ja/plugin/plugin-intro) · [MCP](/ja/usage/mcp/readme) · [Skills](/ja/usage/skills/readme)
+- プラグイン開発や本体開発に参加する：[プラグイン開発ガイド](/ja/plugin/dev/tutor) · [コア開発環境](/ja/develop/dev-config)
+
+## ワークフロー
+
+4.12 で追加されたワークフロー（Beta）では、定時リマインダーや申込受付、アラート転送などをキャンバス上で組んで自動化できます。詳しくは[ワークフロー](/ja/usage/workflows)をご覧ください。
 
 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "12px" }}>
 <img src="/images/workflows/wf-07-assistant-drafting.png" alt="アシスタントがワークフローを組み立て中" />
@@ -15,39 +37,22 @@ LangBotは、**オープンソースで本番運用に耐える**、LLM ネイ�
 <img src="/images/workflows/wf-08-test-run.png" alt="テスト実行" />
 </div>
 
-## 何ができるか
+## ワークスペースアシスタント
 
-- **AI カスタマーサービス / 企業アシスタント**：ナレッジベースに基づく AI エージェントを LINE、Slack、Lark、企業微信、DingTalk に展開し、顧客や従業員の質問に自動応答。
-- **コミュニティ運営**：Discord、Telegram、QQ グループで AI による Q&A、コンテンツモデレーション、インタラクションを提供。
-- **ワークフロー統合**：既存の Dify / n8n / Coze ワークフローをそのままチャットプラットフォームに接続。ビジネスロジックの書き直しは不要。
-- **マルチプラットフォーム到達**：1 つのボットですべてのプラットフォームをカバーし、統一パネルから集中管理。
+ワークスペース右下のワークスペースアシスタントにやりたいことを伝えると、既存のリソースを確認し、必要に応じて拡張マーケットからプラグインを導入しながら、ボットの作成と接続を順に進めてくれます。シークレットの入力や QR コードの読み取りは設定ページで行い、最後は実際のチャットアプリでメッセージを送って返信を確認してください。操作の確認、添付ファイル、会話履歴などの詳細は[ワークスペースアシスタント](/ja/usage/workspace-assistant)を参照してください。
 
-## Workspace Assistant で IM ボットを構築する
-
-Workspace の右下にあるアシスタントに、作りたいものを一文で伝えられます。例：「Lark のグループで、メンションされたときだけ回答するナレッジベース付きアシスタントを作成して」。アシスタントは既存のモデル、アダプター、Agent／Pipeline、プラグインを確認します。ナレッジベースエンジンや LocalAgent など必要な機能がない場合は Marketplace を検索し、インストールを提案してから設定を続けます。ボット用モデルの選択を求めた後、必要なリソースとメッセージルートを設定します。管理用の会話モデルはボット用モデルとは別です。
-
-プラグインのインストール、権限変更、リソース作成では、表示された引数を確認してから承認してください。インストールがバックグラウンドで続く場合は、完了後に同じ会話から再開できます。QR コードの読み取り、OAuth 認証、秘密情報の入力は、アシスタントが示すボット設定ページで行います。認証情報をチャットに送らないでください。最後に実際の IM 上でメッセージを送って接続と返信を確認してください。設定の確認だけでは実動作を証明できません。
-
-会話と操作の履歴はすべて保存され、古い内容はモデル向けに整理されます。固定の 16 回制限で作業が中断されることはありません。同じ確認が続いた場合は進捗を保存して一時停止し、同じ会話から再開できます。関連する Workspace のスキルを読み込み、リポジトリの運用スキルはプレビューと承認後にインストールできます。
-
-JSON、YAML、TXT、CSV、DOCX、XLSX、PDF ファイル、または PNG・JPEG・GIF・WebP 画像を入力欄にドラッグするか、モデル選択の横にあるクリップから選択できます。テキストと文書は抽出したテキストとして送信され、画像はプレビュー表示され、選択中のモデルに画像として送信されます。1 メッセージあたり最大 5 件、合計 10 MiB まで添付できます。テキストは各 1 MiB、文書と画像は各 5 MiB までです。DOCX、XLSX（旧形式 XLS は非対応）、および 100 ページ以下の暗号化されていない PDF に対応します。Office のマクロや数式は実行されません。PDF と Office ファイルはテキストのみ抽出され、ページやシートは画像化されません。
-
-## はじめに
-
-次の順序で LangBot の全体像をつかみ、必要なガイドへ進んでください。
-
-1. **機能と対応プラットフォームを知る**：[機能概要](/ja/insight/features)と[プラットフォーム対応状況](/ja/insight/platform-features)で、用途に合うか確認できます。
-2. **導入方法を選ぶ**：サーバーを自分で管理しないなら [LangBot Cloud](https://space.langbot.app/cloud)、セルフホストするなら[ワンラインインストール](/ja/deploy/langbot/one-line)（推奨）または [Docker Compose](/ja/deploy/langbot/docker) のガイドへ。
-3. **ボットとモデルを接続する**：[ボット設定](/ja/usage/platforms/readme)、[モデル設定](/ja/usage/models/readme)、[チャット](/ja/usage/pipelines/readme)で、チャットプラットフォームと AI 機能のつなぎ方を確認できます。
-4. **ボットの機能を拡張する**：[ナレッジベース](/ja/usage/knowledge/readme)、[プラグイン](/ja/plugin/plugin-intro)、[MCP](/ja/usage/mcp/readme)、[スキル](/ja/usage/skills/readme)を活用できます。
-5. **活用例を探す・開発に参加する**：[活用記事](/ja/articles/index)でアイデアを探すか、[プラグイン開発](/ja/plugin/dev/tutor)と[コア開発環境](/ja/develop/dev-config)をご覧ください。
-
-困ったときは[トラブルシューティング](/ja/insight/troubleshooting)を確認するか、[コミュニティ](/ja/insight/community)で相談してください。
+## AI エージェントに導入と利用を手伝ってもらう
 
 <Tip title="AI エージェントに導入・利用を手伝ってもらう">
 以下のプロンプトを AI アシスタントにコピーしてください。公式ドキュメントを読み、環境と目的に合った方法でサポートします。
 
 ```text
-まず https://langbot.app/llms.txt を読み、公式の手順に従って LangBot の導入と利用、LangBot CLI のインストール、CLI によるインスタンスの設定と管理を手伝ってください。目的と環境に合わせ、既存のインスタンスがあれば再利用し、最後に対象のチャットプラットフォームで実際のメッセージと返信を確認してください。日本語で説明してください。
+まず https://langbot.app/llms.txt を読み、公式の手順に従って LangBot の導入と利用、LangBot CLI のインストール、CLI によるインスタンスの設定と管理を手伝ってください。目的と環境に合わせ、既存のインスタンスがあれば再利用し、最後に対象のチャットプラットフォームで実際のメッセージと返信を確認してください。日本語で対応してください。
 ```
 </Tip>
+
+問題が起きた場合は[トラブルシューティング](/ja/insight/troubleshooting)を確認するか、[コミュニティ](/ja/insight/community)で質問できます。
+
+<Info>
+これは 4.0 のドキュメントです。3.0 のドキュメントは [https://v3.langbot.app/docs](https://v3.langbot.app/docs) をご覧ください。
+</Info>

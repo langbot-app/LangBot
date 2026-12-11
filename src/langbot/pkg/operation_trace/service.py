@@ -32,6 +32,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 import typing
 
@@ -53,6 +54,7 @@ if typing.TYPE_CHECKING:
     from ..core import app
 
 logger = logging.getLogger(__name__)
+_SURROGATES = re.compile(r'[\ud800-\udfff]')
 
 
 #: Cheap process-wide gate for the Core route wrapper. It is a module-level
@@ -1730,6 +1732,12 @@ class WorkspaceSettingsService:
         """Persist one queued trace. Never raises (auditing is best effort)."""
 
         try:
+            # JSON inputs can contain lone surrogates. Normalize text before
+            # computing either hash so the signed fields match the stored row.
+            for field in ('summary', 'detail', 'changes', 'resource_id', '_dedupe_material'):
+                value = record_fields.get(field)
+                if isinstance(value, str) and not value.isascii():
+                    record_fields[field] = _SURROGATES.sub('\ufffd', value)
             workspace_uuid = record_fields['workspace_uuid']
             # The writer drains the queue outside any request, so it has to carry
             # its own Workspace scope: cloud runtime refuses unscoped access and

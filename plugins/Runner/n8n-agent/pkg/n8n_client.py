@@ -82,6 +82,8 @@ class AsyncN8nClient:
             trust_env=False,
         ) as client:
             headers = self._build_headers(auth_type, auth_config)
+            if getattr(self, "read_files", False):
+                headers["Accept-Encoding"] = "identity"
             auth = self._build_auth(auth_type, auth_config)
 
             try:
@@ -116,6 +118,24 @@ class AsyncN8nClient:
                         # This waits for response headers, not workflow completion.
                         return
 
+                    from .files import response_file
+
+                    file = response_file(response.headers)
+                    if file is not None:
+                        if not getattr(self, "read_files", False):
+                            yield {"type": "unavailable_file"}
+                            return
+                        from langbot_plugin.api.agent_tools.remote_outputs import read_output_bytes
+
+                        filename, mime_type = file
+                        yield {
+                            "type": "file",
+                            "filename": filename,
+                            "mime_type": mime_type,
+                            "content": await read_output_bytes(response),
+                            "source_id": "response",
+                        }
+                        return
                     async for event in self._parse_response(response):
                         yield event
 
@@ -256,6 +276,12 @@ class AsyncN8nClient:
             except Exception as e:
                 logger.warning(f"Failed to process chunk: {e}")
 
+        mime_type = getattr(response, "headers", {}).get("content-type", "").split(";", 1)[0].strip().lower()
+        declares_json = mime_type == "application/json" or mime_type.endswith("+json")
+        # A declared JSON response must never fall back to sending a partial envelope as text.
+        if buffer.strip() and declares_json:
+            raise N8nAPIError("n8n returned incomplete JSON", code="n8n.response_invalid")
+
         # Process remaining buffer after stream ends
         if buffer:
             try:
@@ -284,6 +310,36 @@ class AsyncN8nClient:
 
         # If no streaming chunks were received, parse as non-streaming JSON
         if chunk_idx == 0:
+            try:
+                body = json.loads(full_text)
+            except (ValueError, TypeError):
+                if declares_json:
+                    raise N8nAPIError("n8n returned invalid JSON", code="n8n.response_invalid") from None
+                body = None
+            from .files import has_binary_files
+
+            rows = body if isinstance(body, list) else [body]
+            if any(has_binary_files(row) for row in rows):
+                has_text = False
+                for index, row in enumerate(rows):
+                    if not isinstance(row, dict):
+                        continue
+                    if has_binary_files(row) and getattr(self, "read_files", False):
+                        from .files import files_from_item
+
+                        try:
+                            for item in files_from_item(row):
+                                yield {"type": "file", **item, "source_id": f"{index}/{item['source_id']}"}
+                        except ValueError as exc:
+                            raise N8nAPIError(str(exc), code="n8n.invalid_file") from None
+                    inner = row.get("json") if isinstance(row.get("json"), dict) else {}
+                    text = row.get(self.output_key) or inner.get(self.output_key)
+                    if isinstance(text, str) and text:
+                        has_text = True
+                        yield {"type": "json", "content": text}
+                if not getattr(self, "read_files", False) and not has_text:
+                    yield {"type": "unavailable_file"}
+                return
             output_content = self._extract_output(full_text)
             yield {
                 "type": "json",

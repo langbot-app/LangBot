@@ -32,6 +32,7 @@ from .backend import BaseSandboxBackend, CLISandboxBackend, DockerBackend
 from .artifact_cache import ArtifactCache
 from .host_backend import HostProcessBackend
 from .identity import BoxIdentity
+from .e2b_recovery import ManagedE2BRecovery
 from .nsjail_backend import NsjailBackend
 from .errors import (
     BoxAdmissionError,
@@ -168,6 +169,39 @@ class _RuntimeSession:
     closing: bool = False
     idle_ttl_sec: int | None = None
     owned_workspace: tuple[str, int, int] | None = None
+    durable_turns: set[str] | None = None
+    recovery_owner: str | None = None
+    managed_turns: set[str] | None = None
+    pause_timer: asyncio.TimerHandle | None = None
+    # Also true on an ambiguous provider response, when the slot remains charged.
+    needs_resume: bool = False
+
+    def cancel_pause(self) -> None:
+        if self.pause_timer is not None:
+            self.pause_timer.cancel()
+            self.pause_timer = None
+
+    def register_managed_turn(self, turn_id: str | None) -> None:
+        if self.managed_turns is None:
+            return
+        self.cancel_pause()
+        if not turn_id or (
+            turn_id not in self.managed_turns and len(self.managed_turns) >= 256
+        ):
+            # A legacy caller has no matching release. Keep TTL semantics until deletion.
+            self.managed_turns = None
+        else:
+            self.managed_turns.add(turn_id)
+
+    def register_turn(self, turn_id: str | None) -> None:
+        if self.durable_turns is None or turn_id in self.durable_turns:
+            return
+        # Legacy users do not announce when they finish. Unreleased turn IDs
+        # (e.g. a lost Core) are bounded; the regular idle timeout still applies.
+        if not turn_id or len(self.durable_turns) >= 256:
+            self.durable_turns = None
+        else:
+            self.durable_turns.add(turn_id)
 
 
 def _compute_extra_mounts_key(
@@ -318,10 +352,13 @@ class BoxRuntime:
         self._session_operation_locks: weakref.WeakValueDictionary[
             str, asyncio.Lock
         ] = weakref.WeakValueDictionary()
+        # Per-attempt immutable metadata only; never keep file bytes between RPCs.
+        self._checkpoint_plans: dict[str, tuple[str, int, bytes]] = {}
         self._durable_owner_locks: weakref.WeakValueDictionary[tuple, asyncio.Lock] = (
             weakref.WeakValueDictionary()
         )
         self._closing_sessions: dict[str, _RuntimeSession] = {}
+        self._paused_session_ids: set[str] = set()
         self._session_leases: collections.Counter[str] = collections.Counter()
         self._creating_session_tasks: dict[str, asyncio.Task] = {}
         self._failed_start_workspaces: dict[
@@ -345,6 +382,9 @@ class BoxRuntime:
             data_dir,
         )
         self.instance_id = self._identity.instance_id
+        self._e2b_recovery = ManagedE2BRecovery(
+            self._identity.data_dir, self.instance_id, logger
+        )
         self._artifact_cache: ArtifactCache | None = None
         self._artifact_cache_init_lock = asyncio.Lock()
         self.max_artifact_cache_bytes = _bounded_runtime_limit(
@@ -427,6 +467,12 @@ class BoxRuntime:
 
             await self._artifact_work(cleanup_staging)
 
+        if self._can_cleanup_orphans:
+            try:
+                await self._e2b_recovery.restore()
+            except BaseException:
+                self._identity.release()
+                raise
         self.start_background_reaper()
         self.event_loop_monitor.start()
 
@@ -550,6 +596,11 @@ class BoxRuntime:
         if not isinstance(raw_config, dict):
             return {}
         sanitized = dict(raw_config)
+        idle = sanitized.get("managed_turn_idle_sec", 2)
+        if type(idle) is not int or not -1 <= idle <= 300:
+            raise ValueError(
+                "box.managed_turn_idle_sec must be an integer between -1 and 300"
+            )
         for key in _DEPRECATED_TOP_LEVEL_BOX_KEYS:
             if key in sanitized:
                 sanitized.pop(key, None)
@@ -634,6 +685,14 @@ class BoxRuntime:
         return bool(self._admission_policy.required)
 
     @property
+    def managed_turn_release(self) -> bool:
+        return (
+            self.admission_required
+            and self.admission_policy.required_backend == "e2b"
+            and self._box_config.get("managed_turn_idle_sec", 2) >= 0
+        )
+
+    @property
     def network_workspace(self) -> bool:
         return True
 
@@ -705,10 +764,14 @@ class BoxRuntime:
         self, context: ActionContext, name: str
     ) -> tuple[str, int, int]:
         path = self._durable_path(context, name)
+        self._checkpoint_plans.pop(path.name, None)
         path.mkdir(mode=0o700, exist_ok=True)
         info = os.stat(path, follow_symlinks=False)
         if not stat.S_ISDIR(info.st_mode):
             raise BoxValidationError("Durable workspace is not a directory")
+        if self._box_config.get("assistant_workspace_checkpoints") is True:
+            # Changes between two sleeps share a single marker. It is never mounted in the sandbox.
+            path.with_suffix(".checkpoint-activity").write_text(uuid.uuid4().hex)
         return str(path), info.st_dev, info.st_ino
 
     @property
@@ -797,7 +860,9 @@ class BoxRuntime:
         return {
             "size_bytes": storage_total_bytes(directories),
             "directories": directories,
-            "active_sessions": len(sessions),
+            "active_sessions": sum(
+                s.info.session_id not in self._paused_session_ids for s in sessions
+            ),
             "managed_processes": managed_processes,
         }
 
@@ -842,6 +907,8 @@ done
                 }
             )
         async with runtime_session.lock:
+            if runtime_session.needs_resume:
+                return {}  # Storage diagnostics must never wake a sandbox.
             if runtime_session.closing:
                 raise BoxSessionNotFoundError(
                     f"session {runtime_session.info.session_id} is being deleted"
@@ -1575,6 +1642,7 @@ done
                         self._active_exec_counts[spec.session_id] = remaining
                     else:
                         self._active_exec_counts.pop(spec.session_id, None)
+                        self._schedule_managed_pause(session)
 
                     if (
                         session.closing
@@ -1818,6 +1886,7 @@ done
                     workdir=DEFAULT_BOX_MOUNT_PATH,
                     **{field: getattr(session.info, field) for field in fields},
                 )
+                await self._resume_managed_session(session, action_context)
                 result = await session.backend.exec(session.info, spec)
                 if not result.ok:
                     raise BoxError(f"Run IO cleanup failed: {result.stderr[-1000:]}")
@@ -1826,6 +1895,7 @@ done
                 self._session_leases[session_id] -= 1
                 if self._session_leases[session_id] <= 0:
                     self._session_leases.pop(session_id, None)
+                    self._schedule_managed_pause(session)
 
     async def _transfer_file(
         self,
@@ -1888,6 +1958,7 @@ done
                         raise BoxValidationError(
                             "File transfer cannot access additional mounts"
                         )
+                await self._resume_managed_session(session, action_context)
                 backend = session.backend
                 if directory_archive:
                     return await backend.download_directory(
@@ -1912,11 +1983,13 @@ done
                 self._session_leases[session_id] -= 1
                 if self._session_leases[session_id] <= 0:
                     self._session_leases.pop(session_id, None)
+                    self._schedule_managed_pause(session)
 
     def start_background_reaper(self) -> None:
         if (
             self.session_ttl_sec <= 0
             and not self.admission_required
+            and not self._e2b_recovery.pending_count
             and self._artifact_cache is None
             and not any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
@@ -1941,6 +2014,7 @@ done
         while (
             self.session_ttl_sec > 0
             or self.admission_required
+            or self._e2b_recovery.pending_count
             or self._artifact_cache is not None
             or any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
@@ -1963,6 +2037,7 @@ done
             except asyncio.TimeoutError:
                 pass
             try:
+                self._e2b_recovery.retry()
                 cleanup_tasks: list[asyncio.Task[None]]
                 async with self._lock:
                     cleanup_tasks = self._reap_expired_admissions_locked()
@@ -2006,6 +2081,7 @@ done
             self._background_tasks.clear()
         finally:
             if release_identity:
+                await self._e2b_recovery.stop()
                 self._identity.release()
             self._shutdown_in_progress = False
 
@@ -2028,7 +2104,7 @@ done
             owner,
         ):
             session = await self._get_or_create_session(
-                resolved, action_context=action_context
+                resolved, action_context=action_context, register_turn=True
             )
             async with session.lock:
                 if session.closing:
@@ -2038,7 +2114,189 @@ done
                 await self._pin_session_artifacts(
                     resolved.session_id, action_context, digests, owner
                 )
-                return self._session_to_dict(session.info)
+                result = self._session_to_dict(session.info)
+                if spec.managed_turn_id and spec.managed_turn_id in (
+                    session.managed_turns or ()
+                ):
+                    result["managed_turn_tracked"] = True
+                if spec.durable_turn_id and spec.durable_turn_id in (
+                    session.durable_turns or ()
+                ):
+                    result["durable_turn_tracked"] = True
+                return result
+
+    def _managed_turn_session_locked(
+        self, session_id: str, generation: str, turn_id: str, context: ActionContext
+    ) -> _RuntimeSession | None:
+        self._require_admission_locked(context)
+        if session_id != namespace_session_id(
+            context, self.admission_policy.logical_session_id
+        ):
+            raise BoxAdmissionError("Invalid managed turn placement")
+        if (
+            not isinstance(turn_id, str)
+            or len(turn_id) != 32
+            or any(c not in "0123456789abcdef" for c in turn_id)
+        ):
+            raise BoxValidationError("Invalid managed turn ID")
+        session = self._sessions.get(session_id)
+        if (
+            session is None
+            or session.closing
+            or session.info.session_generation != generation
+            or session.managed_turns is None
+        ):
+            return None
+        return session
+
+    async def retain_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        """Claim an existing generation without waking it just for a binding."""
+        async with self._lock:
+            session = self._managed_turn_session_locked(
+                session_id, generation, turn_id, action_context
+            )
+            if session is None:
+                return False
+            session.register_managed_turn(turn_id)
+            return True
+
+    async def finish_managed_turn(
+        self,
+        session_id: str,
+        generation: str,
+        turn_id: str,
+        action_context: ActionContext,
+    ) -> bool:
+        """Acknowledge only the caller's release. Provider I/O runs off the reply path."""
+        async with self._lock:
+            session = self._managed_turn_session_locked(
+                session_id, generation, turn_id, action_context
+            )
+            if (
+                session is None
+                or not session.managed_turns
+                or turn_id not in session.managed_turns
+            ):
+                return False
+            session.managed_turns.remove(turn_id)
+            self._schedule_managed_pause(session)
+            return True
+
+    def _can_pause_managed(self, session: _RuntimeSession) -> bool:
+        sid = session.info.session_id
+        return (
+            session.managed_turns == set()
+            and not session.closing
+            and not session.needs_resume
+            and session.pause_timer is None
+            and self.managed_turn_release
+            and not self._shutdown_in_progress
+            and self._sessions.get(sid) is session
+            and not self._active_exec_counts.get(sid)
+            and not self._session_leases.get(sid)
+            and not any(mp.is_running for mp in session.managed_processes.values())
+        )
+
+    def _schedule_managed_pause(self, session: _RuntimeSession) -> None:
+        if not self._can_pause_managed(session):
+            return
+
+        def on_idle() -> None:
+            session.pause_timer = None
+            self._track_background_task(
+                asyncio.create_task(self._pause_managed_session(session))
+            )
+
+        session.pause_timer = asyncio.get_running_loop().call_later(
+            self._box_config.get("managed_turn_idle_sec", 2), on_idle
+        )
+
+    async def _pause_managed_session(self, session: _RuntimeSession) -> None:
+        sid = session.info.session_id
+        async with session.lock:
+            async with self._lock:
+                grant = self._admission_grants.get(session.workspace_key)
+                if (
+                    not self._can_pause_managed(session)
+                    or grant is None
+                    or grant.is_expired()
+                ):
+                    return
+                session.needs_resume = True
+                session.liveness_checked_at = None
+            try:
+                await asyncio.wait_for(
+                    session.backend.pause_managed_session(session.info), timeout=35
+                )
+            except Exception as exc:
+                self.logger.warning(
+                    "Managed E2B pause unconfirmed, retaining slot (%s)",
+                    type(exc).__name__,
+                )
+                return
+            async with self._lock:
+                if self._sessions.get(sid) is session and not session.closing:
+                    self._paused_session_ids.add(sid)
+
+    async def _resume_managed_session(
+        self, session: _RuntimeSession, context: ActionContext
+    ) -> None:
+        """Caller holds session.lock. Reserve capacity before any possibly successful connect."""
+        if not session.needs_resume:
+            return
+        sid = session.info.session_id
+        async with self._lock:
+            self._require_admission_locked(context)
+            if self._sessions.get(sid) is not session or session.closing:
+                raise BoxSessionNotFoundError("Managed session is no longer available")
+            if sid in self._paused_session_ids:
+                if self._occupied_session_slots() >= self.max_sessions:
+                    raise BoxCapacityExceededError("Box session capacity reached")
+                self._paused_session_ids.remove(sid)
+        await session.backend.resume_managed_session(session.info)
+        async with self._lock:
+            self._require_admission_locked(context)
+            if self._sessions.get(sid) is not session or session.closing:
+                raise BoxSessionNotFoundError("Managed session is no longer available")
+            session.needs_resume = False
+            session.liveness_checked_at = time.monotonic()
+
+    async def finish_durable_turn(
+        self, session_id: str, generation: str, turn_id: str
+    ) -> bool:
+        """Release this turn's interest and sleep only an exclusively tracked, quiescent workspace."""
+        async with self._lock:
+            session = self._sessions.get(session_id)
+            if (
+                session is None
+                or session.info.session_generation != generation
+                or not session.durable_turns
+                or turn_id not in session.durable_turns
+            ):
+                return False
+            session.durable_turns.remove(turn_id)
+            if (
+                session.durable_turns
+                or session.closing
+                or session.lock.locked()
+                or self._active_exec_counts.get(session_id)
+                or self._session_leases.get(session_id)
+                or any(
+                    process.is_running for process in session.managed_processes.values()
+                )
+            ):
+                return False
+            cleanup = self._drop_session_locked(session_id)
+        if cleanup is None:
+            return False
+        await self._wait_for_session_cleanup(session_id, cleanup)
+        return True
 
     async def delete_session(self, session_id: str) -> None:
         # Serialize against a session that is still being created. Otherwise a
@@ -2062,7 +2320,7 @@ done
         config = getattr(backend, "connection_config", None)
         # Templates and sandbox proxies share the service/account owner namespace.
         return (
-            backend.name,
+            "local-files" if backend.name in {"docker", "nsjail"} else backend.name,
             config.api_url
             if config is not None
             else getattr(backend, "_api_url", None),
@@ -2079,9 +2337,152 @@ done
             self._durable_owner_locks[key] = lock
         return lock
 
+    async def workspace_checkpoint(
+        self,
+        spec,
+        context,
+        known,
+        payload=None,
+        *,
+        identity=False,
+        attempt="",
+        first=True,
+        last=True,
+        abort=False,
+        verify=False,
+    ):
+        """Capture or hydrate a sleeping local durable workspace under its acquisition lock."""
+        from . import workspace_checkpoint as snapshots
+
+        if (
+            not spec.durable_workspace
+            or os.name != "posix"
+            or not self._can_cleanup_orphans
+        ):
+            raise BoxValidationError(
+                "Checkpoint requires an exclusively owned POSIX Box data directory"
+            )
+        self._validate_network_spec(spec, context)
+        backend = await self._get_backend(spec.backend, spec.e2b_config)
+        if backend.name not in {"docker", "nsjail"}:
+            raise BoxValidationError(
+                "Checkpoint requires a Docker or nsjail durable workspace"
+            )
+        key = self._durable_owner_key(backend, context, spec.durable_workspace)
+        async with self._durable_owner_lock(key):
+            active = any(
+                s.workspace_key == (context.instance_uuid, context.workspace_uuid)
+                and s.info.durable_workspace == spec.durable_workspace
+                for sessions in (self._sessions, self._closing_sessions)
+                for s in sessions.values()
+            )
+            if active and not (identity or abort):
+                raise BoxValidationError(
+                    "Wait for the durable workspace to sleep before checkpoint or restore"
+                )
+            path = self._durable_path(context, spec.durable_workspace)
+            limit = min(self.max_rpc_file_bytes, snapshots.MAX_CHECKPOINT_BYTES)
+            quota = (spec.workspace_quota_mb or 64) * 1024 * 1024
+
+            plan = self._checkpoint_plans.get(path.name)
+            capturing = not (identity or abort or payload is not None)
+            frozen = None
+            if capturing:
+                if attempt and not first:
+                    if not plan or plan[:2] != (attempt, context.placement_generation):
+                        raise BoxValidationError(
+                            "Checkpoint capture expired or the workspace was reopened; retry capture"
+                        )
+                    frozen = plan[2] or None
+                self._checkpoint_plans.pop(path.name, None)
+            elif abort:
+                if plan and plan[0] == attempt:
+                    self._checkpoint_plans.pop(path.name, None)
+            elif not identity:
+                self._checkpoint_plans.pop(path.name, None)
+            pending = None
+
+            def transfer():
+                nonlocal pending
+                # This token belongs to the private Runtime volume, outside the mounted workspace.
+                stamp = path.with_suffix(".checkpoint-writer")
+                writer = snapshots.read_writer(stamp)
+                if len(writer) != 32:
+                    raise BoxError("Invalid checkpoint writer identity")
+                if abort:
+                    snapshots.discard_stage(path, attempt)
+                if identity or abort:
+                    activity = path.with_suffix(".checkpoint-activity")
+                    return writer, dict(
+                        limit=limit,
+                        verify_existing=True,
+                        awake=active,
+                        exists=path.is_dir(),
+                        activity=activity.read_text() if activity.is_file() else None,
+                    )
+                if payload is None:
+                    archive, pending = snapshots.capture_page(
+                        path,
+                        set(known),
+                        limit,
+                        quota,
+                        self.max_workspace_entries,
+                        frozen,
+                    )
+                    return writer, archive
+                if verify:
+                    entries, blobs = snapshots.decode(
+                        payload, limit, quota, self.max_workspace_entries
+                    )
+                    if blobs:
+                        raise ValueError(
+                            "Workspace verification only accepts a manifest"
+                        )
+                    snapshots.verify_tree(
+                        path, entries, limit, quota, self.max_workspace_entries
+                    )
+                    return writer, None
+                snapshots.hydrate(
+                    path,
+                    payload,
+                    limit,
+                    quota,
+                    self.max_workspace_entries,
+                    attempt,
+                    first,
+                    last,
+                )
+                return writer, None
+
+            result = await self._artifact_work(transfer)
+            if attempt and pending is not None:
+                # A stalled caller cannot retain unbounded manifests. Evicted clients retry
+                # with a fresh scan; insertion order gives oldest-first eviction.
+                if len(pending) > snapshots.MAX_CHECKPOINT_BYTES:
+                    # A near-limit manifest plus inode metadata may exceed the cache budget.
+                    # Keep a cursor but fall back to scanning for these exceptional trees.
+                    pending = b""
+                while self._checkpoint_plans and (
+                    len(self._checkpoint_plans) >= max(1, self.max_sessions)
+                    or sum(len(x[2]) for x in self._checkpoint_plans.values())
+                    + len(pending)
+                    > snapshots.MAX_CHECKPOINT_BYTES
+                ):
+                    self._checkpoint_plans.pop(next(iter(self._checkpoint_plans)))
+                self._checkpoint_plans[path.name] = (
+                    attempt,
+                    context.placement_generation,
+                    pending,
+                )
+            return result
+
     async def delete_durable_workspace(
-        self, spec: BoxSpec, action_context: ActionContext
-    ) -> None:
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext,
+        *,
+        only_if_asleep=False,
+    ) -> bool:
         """Delete a durable workspace with everything in it.
 
         Remote backends can delete directly; local backends remove files in a session.
@@ -2093,7 +2494,22 @@ done
         backend = await self._get_backend(spec.backend, spec.e2b_config)
         owner_key = self._durable_owner_key(backend, context, spec.durable_workspace)
         async with self._durable_owner_lock(owner_key):
+            if only_if_asleep and any(
+                s.workspace_key == (context.instance_uuid, context.workspace_uuid)
+                and s.info.durable_workspace == spec.durable_workspace
+                for sessions in (self._sessions, self._closing_sessions)
+                for s in sessions.values()
+            ):
+                return False
+            self._checkpoint_plans.pop(owner_key[-1], None)
             await self._delete_durable_workspace(spec, context, backend, owner_key)
+            if backend.name in {"docker", "nsjail"}:
+                from .workspace_checkpoint import discard_stage
+
+                path = self._durable_path(context, spec.durable_workspace)
+                await self._artifact_work(discard_stage, path, None)
+                path.with_suffix(".checkpoint-activity").unlink(missing_ok=True)
+            return True
 
     async def _delete_durable_workspace(
         self,
@@ -2625,16 +3041,35 @@ done
                 result["managed_process"] = managed_processes["default"]
         return result
 
+    def _occupied_session_slots(self) -> int:
+        # A start task outlives publication of its session or cleanup fence.
+        starting = sum(
+            sid not in self._sessions
+            and sid not in self._closing_session_tasks
+            and sid not in self._failed_start_workspaces
+            for sid in self._creating_session_tasks
+        )
+        return (
+            len(self._sessions)
+            - len(self._paused_session_ids)
+            + len(self._closing_session_tasks)
+            + len(self._failed_start_workspaces)
+            + self._e2b_recovery.pending_count
+            + starting
+        )
+
     async def get_capacity(self, action_context: ActionContext) -> dict:
         """Return effective capacity; admission still runs atomically during create."""
         if self.admission_required:
             await self.require_sandbox_admission(action_context)
         async with self._lock:
-            failed = sum(
-                key == (action_context.instance_uuid, action_context.workspace_uuid)
-                for _, key in self._failed_start_workspaces.values()
+            workspace = (action_context.instance_uuid, action_context.workspace_uuid)
+            reserved = self._workspace_reserved_sessions.get(workspace, ())
+            used = (
+                len(reserved)
+                - len(self._paused_session_ids.intersection(reserved))
+                + self._e2b_recovery.workspace_slots(workspace)
             )
-            used = len(self._workspace_session_ids_locked(action_context)) + failed
             limit = self.max_sessions
             if self.admission_required:
                 limit = min(
@@ -2644,9 +3079,7 @@ done
                 0,
                 min(
                     limit - used,
-                    self.max_sessions
-                    - len(self._sessions)
-                    - len(self._failed_start_workspaces),
+                    self.max_sessions - self._occupied_session_slots(),
                 ),
             )
             return {"limit": limit, "used": used, "remaining": remaining}
@@ -2655,7 +3088,7 @@ done
         backend_info = await self.get_backend_info()
         return {
             "backend": backend_info,
-            "active_sessions": len(self._sessions),
+            "active_sessions": self._occupied_session_slots(),
             "managed_processes": sum(
                 1
                 for session_id in self._managed_process_session_ids
@@ -2664,9 +3097,9 @@ done
                 if mp.is_running
             ),
             "session_ttl_sec": self.session_ttl_sec,
-            "features": ["durable_workspace"]
+            "features": ["durable_workspace", "durable_turn_release"]
             if self.network_workspace and not self.admission_required
-            else [],
+            else (["managed_turn_release"] if self.managed_turn_release else []),
             "limits": {
                 "max_sessions": self.max_sessions,
                 "max_managed_processes": self.max_managed_processes,
@@ -2681,6 +3114,7 @@ done
         spec: BoxSpec,
         *,
         track_active_exec: bool = False,
+        register_turn: bool = False,
         action_context: ActionContext | None = None,
     ) -> _RuntimeSession:
         context = None
@@ -2709,11 +3143,13 @@ done
                 return await self._acquire_session(
                     spec,
                     track_active_exec=track_active_exec,
+                    register_turn=register_turn,
                     action_context=action_context,
                 )
         return await self._acquire_session(
             spec,
             track_active_exec=track_active_exec,
+            register_turn=register_turn,
             action_context=action_context,
         )
 
@@ -2723,6 +3159,7 @@ done
         backend: BaseSandboxBackend | None = None,
         *,
         track_active_exec: bool = False,
+        register_turn: bool = False,
         action_context: ActionContext | None = None,
     ) -> _RuntimeSession:
         context = (
@@ -2766,7 +3203,9 @@ done
                             )
                         if (
                             spec.session_id not in self._sessions
-                            and len(workspace_session_ids) >= grant.max_sessions
+                            and len(workspace_session_ids)
+                            + self._e2b_recovery.workspace_slots(grant.workspace_key)
+                            >= grant.max_sessions
                         ):
                             raise BoxAdmissionError(
                                 "Sandbox admission session limit reached"
@@ -2855,10 +3294,18 @@ done
                     )
                     probe_started = time.perf_counter()
                     try:
-                        if probe_due:
+                        if existing.needs_resume:
+                            async with existing.lock:
+                                await self._resume_managed_session(
+                                    existing, action_context
+                                )
+                            alive = True
+                        elif probe_due:
                             try:
                                 alive = await backend.is_session_alive(existing.info)
                             except Exception as exc:
+                                if existing.recovery_owner is not None:
+                                    raise
                                 alive = False
                                 self.logger.warning(
                                     "LangBot Box session liveness probe failed: "
@@ -2889,6 +3336,16 @@ done
                         current = self._sessions.get(spec.session_id)
                         if current is existing and not existing.closing and alive:
                             existing.info.last_used_at = dt.datetime.now(_UTC)
+                            if (
+                                register_turn
+                                or spec.expected_session_generation is None
+                            ):
+                                existing.register_turn(
+                                    spec.durable_turn_id if register_turn else None
+                                )
+                                existing.register_managed_turn(
+                                    spec.managed_turn_id if register_turn else None
+                                )
                             if track_active_exec:
                                 self._active_exec_counts[spec.session_id] += 1
                             self.logger.info(
@@ -2928,13 +3385,7 @@ done
                             raise BoxCapacityExceededError(
                                 "Workspace Box session capacity reached"
                             )
-                    if (
-                        len(self._sessions)
-                        + len(self._creating_session_tasks)
-                        + len(self._closing_session_tasks)
-                        + len(self._failed_start_workspaces)
-                        >= self.max_sessions
-                    ):
+                    if self._occupied_session_slots() >= self.max_sessions:
                         raise BoxCapacityExceededError(
                             f"Box session capacity reached ({self.max_sessions})"
                         )
@@ -2979,14 +3430,26 @@ done
 
                     async def start_session():
                         nonlocal admission_error
-                        info = (
-                            await backend.start_durable_session(
+                        recovery_owner = None
+                        if spec.durable_workspace:
+                            info = await backend.start_durable_session(
                                 backend_spec,
                                 self._durable_owner(context, spec.durable_workspace),
                             )
-                            if spec.durable_workspace
-                            else await backend.start_session(backend_spec)
-                        )
+                        elif (
+                            self.admission_required
+                            and backend.name == "e2b"
+                            and hasattr(backend, "start_managed_session")
+                        ):
+                            if not self._can_cleanup_orphans:
+                                raise BoxRuntimeUnavailableError(
+                                    "Managed E2B requires a locked Box data directory"
+                                )
+                            info, recovery_owner = await self._e2b_recovery.start(
+                                backend, backend_spec, context
+                            )
+                        else:
+                            info = await backend.start_session(backend_spec)
                         info.durable_workspace = spec.durable_workspace
                         info.session_generation = uuid.uuid4().hex
                         info._admission_required = self.admission_required
@@ -2996,6 +3459,15 @@ done
                             backend=backend,
                             lock=asyncio.Lock(),
                             workspace_key=workspace_key,
+                            recovery_owner=recovery_owner,
+                            managed_turns=(
+                                {spec.managed_turn_id}
+                                if recovery_owner
+                                and self.managed_turn_release
+                                and register_turn
+                                and spec.managed_turn_id
+                                else None
+                            ),
                             extra_mounts_key=_compute_extra_mounts_key(
                                 spec,
                                 content_addressed_mounts=backend.content_addressed_mounts,
@@ -3003,6 +3475,13 @@ done
                             liveness_checked_at=time.monotonic(),
                             idle_ttl_sec=spec.idle_ttl_sec,
                             owned_workspace=owned_workspace,
+                            durable_turns=(
+                                {spec.durable_turn_id}
+                                if register_turn
+                                and spec.durable_workspace
+                                and spec.durable_turn_id
+                                else None
+                            ),
                         )
                         async with self._lock:
                             if self.admission_required:
@@ -3264,6 +3743,9 @@ done
             if session is None:
                 self._expirable_session_ids.discard(session_id)
                 continue
+            if session.closing and session.recovery_owner is not None:
+                expired_session_ids.append(session_id)
+                continue
             ttl = (
                 session.idle_ttl_sec
                 if session.idle_ttl_sec is not None
@@ -3351,6 +3833,7 @@ done
         self._managed_process_session_ids.discard(session_id)
         if runtime_session is not None:
             runtime_session.closing = True
+            runtime_session.cancel_pause()
             if runtime_session.workspace_key is not None:
                 workspace_session_ids = self._session_ids_by_workspace.get(
                     runtime_session.workspace_key
@@ -3420,6 +3903,10 @@ done
                     await backend.remove_owned_workspace(
                         runtime_session.info, runtime_session.owned_workspace
                     )
+                if runtime_session.recovery_owner is not None:
+                    await self._e2b_recovery.confirm_stopped(
+                        runtime_session.recovery_owner, runtime_session.workspace_key
+                    )
                 cleaned_up = True
         except Exception as exc:
             self.logger.warning(
@@ -3434,6 +3921,12 @@ done
                     if not cleaned_up:
                         # Retain the fence and resources for the next acquire/delete.
                         self._sessions[session_id] = runtime_session
+                        if (
+                            runtime_session.recovery_owner is not None
+                            or runtime_session.idle_ttl_sec is not None
+                            or not runtime_session.info.persistent
+                        ):
+                            self._expirable_session_ids.add(session_id)
                         if runtime_session.workspace_key is not None:
                             self._session_ids_by_workspace.setdefault(
                                 runtime_session.workspace_key, set()
@@ -3443,9 +3936,11 @@ done
                         )
                     self._closing_session_tasks.pop(session_id, None)
                     self._closing_sessions.pop(session_id, None)
-                    self._release_workspace_slot_locked(
-                        runtime_session.workspace_key, session_id
-                    )
+                    if cleaned_up:
+                        self._paused_session_ids.discard(session_id)
+                        self._release_workspace_slot_locked(
+                            runtime_session.workspace_key, session_id
+                        )
 
     async def _wait_for_session_cleanups(
         self, cleanup_tasks: list[asyncio.Task[None]]
@@ -3640,9 +4135,13 @@ done
         result = info.model_dump(mode="json")
         result["host_path"] = None
         session = self._sessions.get(info.session_id)
+        if session and session.managed_turns is not None and self.managed_turn_release:
+            result["managed_turn_supported"] = True
         result["status"] = (
             "closing"
             if session and session.closing
+            else "paused"
+            if info.session_id in self._paused_session_ids
             else "running"
             if self._active_exec_counts.get(info.session_id, 0)
             else "idle"

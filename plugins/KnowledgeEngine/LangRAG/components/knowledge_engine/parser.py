@@ -148,7 +148,7 @@ class FileParser:
             import markdown
             from bs4 import BeautifulSoup
 
-            md_content = file_bytes.decode('utf-8', errors='ignore')
+            md_content = self._decode_text(file_bytes)
             html_content = markdown.markdown(
                 md_content, extensions=['extra', 'codehilite', 'tables', 'toc', 'fenced_code']
             )
@@ -189,7 +189,7 @@ class FileParser:
         def _parse_html_sync():
             from bs4 import BeautifulSoup
 
-            html_content = file_bytes.decode('utf-8', errors='ignore')
+            html_content = self._decode_text(file_bytes)
             soup = BeautifulSoup(html_content, 'html.parser')
             for script_or_style in soup(['script', 'style']):
                 script_or_style.decompose()

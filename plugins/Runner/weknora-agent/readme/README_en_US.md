@@ -6,6 +6,12 @@
 
 `agent-id` is optional in both modes. When omitted, `chat` uses `builtin-quick-answer` and `agent` uses `builtin-smart-reasoning`; an explicit empty value omits the provider ID. Explicit saved IDs are never replaced. `knowledge-base-ids` are remote WeKnora IDs in both modes, not LangBot knowledge base UUIDs.
 
+## Files in a conversation
+
+Both Agent and knowledge chat pass authorized originals in the current request. Supported images use WeKnora’s inline image field and documents use its inline document field (up to five documents). In Agent mode, generated files arrive after the assistant completes. LangBot downloads them by session, assistant message and artifact index. Knowledge references and links in the answer remain part of the normal response.
+
+File return is enabled by default when the Host grants it for the run. Set `output-files-enabled` to false to turn off file return independently of input attachments. File transfer requires an SDK and service version supporting the APIs above.
+
 ## Overview
 
 Run a WeKnora agent or knowledge-base chat app as a LangBot Runner.

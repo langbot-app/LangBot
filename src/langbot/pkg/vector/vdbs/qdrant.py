@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List
 
 from qdrant_client import AsyncQdrantClient, models
 from langbot.pkg.core import app
 from langbot.pkg.vector.vdb import VectorDatabase, remember_bounded_set, runtime_cache_limit
 from langbot.pkg.vector.filter_utils import normalize_filter
+
+
+def _qdrant_equality(field: str, value: Any) -> models.FieldCondition:
+    if isinstance(value, float):
+        return models.FieldCondition(key=field, range=models.Range(gte=value, lte=value))
+    return models.FieldCondition(key=field, match=models.MatchValue(value=value))
 
 
 def _build_qdrant_filter(filter_dict: dict[str, Any]) -> models.Filter:
@@ -15,14 +22,19 @@ def _build_qdrant_filter(filter_dict: dict[str, Any]) -> models.Filter:
     must_not: list[models.Condition] = []
 
     for field, op, value in triples:
-        if op == '$eq':
-            must.append(models.FieldCondition(key=field, match=models.MatchValue(value=value)))
-        elif op == '$ne':
-            must_not.append(models.FieldCondition(key=field, match=models.MatchValue(value=value)))
-        elif op == '$in':
-            must.append(models.FieldCondition(key=field, match=models.MatchAny(any=value)))
-        elif op == '$nin':
-            must_not.append(models.FieldCondition(key=field, match=models.MatchAny(any=value)))
+        operands = value if op in ('$in', '$nin') else (value,)
+        if any(isinstance(item, float) and not math.isfinite(item) for item in operands):
+            raise ValueError(f'Qdrant filter {field} {op} requires finite float values')
+        if op in ('$eq', '$ne'):
+            (must if op == '$eq' else must_not).append(_qdrant_equality(field, value))
+        elif op in ('$in', '$nin'):
+            # MatchAny accepts string or integer lists. Use a nested OR when
+            # any member needs a range or the list has incompatible types.
+            if all(type(item) is str for item in value) or all(type(item) is int for item in value):
+                condition = models.FieldCondition(key=field, match=models.MatchAny(any=value))
+            else:
+                condition = models.Filter(should=[_qdrant_equality(field, item) for item in value])
+            (must if op == '$in' else must_not).append(condition)
         elif op in ('$gt', '$gte', '$lt', '$lte'):
             range_kwargs: dict[str, Any] = {}
             if op == '$gt':

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import os
 import random
@@ -161,6 +162,10 @@ class MessagePolicyRuntime:
         """Bind this policy to a query and expose it through ``query.pipeline_config``."""
         object.__setattr__(query, '_message_policy', self)
         object.__setattr__(query, '_listener_plugins', schema.enabled_plugins(self.policy))
+        if getattr(query, '_raw_pipeline_config', None) is None:
+            raw_config = config if isinstance(config, dict) else query.pipeline_config
+            if isinstance(raw_config, dict):
+                object.__setattr__(query, '_raw_pipeline_config', copy.deepcopy(raw_config))
         query.pipeline_config = self.overlay(query.pipeline_config if config is None else config)
 
     @property

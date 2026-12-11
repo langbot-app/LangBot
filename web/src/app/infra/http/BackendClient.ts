@@ -23,6 +23,10 @@ import type {
   WorkspaceSandboxSettings,
   E2BConfigInput,
 } from '@/app/infra/entities/workspace';
+import type {
+  SessionCandidate,
+  SessionPushWebhook,
+} from '@/app/infra/entities/session';
 import { BaseHttpClient, type RequestConfig } from './BaseHttpClient';
 import { notifyAfterModelConfigurationChange } from './modelConfigEvents';
 import type { ComponentManifest } from '@/app/infra/entities/common';
@@ -161,6 +165,8 @@ import type {
   MessageQuota,
   Workspace,
   WorkspaceInvitation,
+  WorkspaceInvitationPreview,
+  WorkspacePreview,
   WorkspaceInvitationDelivery,
   WorkspaceMembership,
   WorkspaceBootstrapResponse,
@@ -1199,6 +1205,31 @@ export class BackendClient extends BaseHttpClient {
     return this.get(`/api/v1/monitoring/sessions?${queryParams.toString()}`);
   }
 
+  /** Sessions the workspace's bots have talked in, for session selectors. */
+  public getSessionCandidates(options: {
+    botIds?: string[];
+    q?: string;
+    types?: string[];
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    candidates: SessionCandidate[];
+    total: number;
+    limit: number;
+    offset: number;
+  }> {
+    const queryParams = new URLSearchParams();
+    for (const botId of options.botIds ?? [])
+      queryParams.append('botId', botId);
+    for (const type of options.types ?? []) queryParams.append('types', type);
+    if (options.q) queryParams.append('q', options.q);
+    queryParams.append('limit', String(options.limit ?? 50));
+    queryParams.append('offset', String(options.offset ?? 0));
+    return this.get(
+      `/api/v1/monitoring/session-candidates?${queryParams.toString()}`,
+    );
+  }
+
   public resetSessionContext(
     botId: string,
     sessionId: string,
@@ -1357,6 +1388,75 @@ export class BackendClient extends BaseHttpClient {
 
   public getPlugin(author: string, name: string): Promise<ApiRespPlugin> {
     return this.get(`/api/v1/plugins/${author}/${name}`);
+  }
+
+  public getSessionPushWebhooks(
+    botId: string,
+    sessionId?: string,
+  ): Promise<{ items: SessionPushWebhook[] }> {
+    return this.get(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks`,
+      sessionId ? { session_id: sessionId } : undefined,
+    );
+  }
+
+  public createSessionPushWebhook(
+    botId: string,
+    body: {
+      name: string;
+      session_id?: string;
+      target_type: 'person' | 'group';
+      target_id: string;
+      secret_enabled?: boolean;
+      keywords?: string[];
+    },
+  ): Promise<SessionPushWebhook> {
+    return this.post(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks`,
+      body,
+    );
+  }
+
+  public updateSessionPushWebhook(
+    botId: string,
+    hookId: string,
+    body: {
+      name?: string;
+      enabled?: boolean;
+      secret_enabled?: boolean;
+      keywords?: string[];
+    },
+  ): Promise<SessionPushWebhook> {
+    return this.put(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}`,
+      body,
+    );
+  }
+
+  public rotateSessionPushWebhook(
+    botId: string,
+    hookId: string,
+    resetSecret = false,
+  ): Promise<SessionPushWebhook> {
+    return this.post(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}/rotate`,
+      { reset_secret: resetSecret },
+    );
+  }
+
+  public deleteSessionPushWebhook(botId: string, hookId: string) {
+    return this.delete(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}`,
+    );
+  }
+
+  public testSessionPushWebhook(
+    botId: string,
+    hookId: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    return this.post(
+      `/api/v1/platform/bots/${encodeURIComponent(botId)}/push-webhooks/${encodeURIComponent(hookId)}/test`,
+    );
   }
 
   public getPluginWebhooks(
@@ -2541,9 +2641,10 @@ export class BackendClient extends BaseHttpClient {
     );
   }
 
-  public inspectWorkspaceInvitation(
-    token: string,
-  ): Promise<{ invitation: WorkspaceInvitation; workspace: Workspace }> {
+  public inspectWorkspaceInvitation(token: string): Promise<{
+    invitation: WorkspaceInvitationPreview;
+    workspace: WorkspacePreview;
+  }> {
     return this.post(
       '/api/v1/invitations/inspect',
       { token },

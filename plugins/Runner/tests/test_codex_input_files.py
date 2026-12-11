@@ -203,3 +203,24 @@ def test_follow_up_attachments_are_never_confused_with_the_active_run():
 
     (prompt,) = asyncio.run(steering._pull_followup_prompts(API(), "all"))
     assert "were not received" in prompt and acknowledged == ["d"]
+
+
+@pytest.mark.asyncio
+async def test_shared_input_reader_can_select_only_protocol_attachments(tmp_path):
+    shared = pytest.importorskip("langbot_plugin.api.agent_tools.local_inputs")
+    document, image = _attachment("att-1", "sheet.xlsx"), _attachment("att-2", "chart.png")
+    ctx, api = _ctx(document, image), _API(b"original")
+    config = {"location": "local", "workspace": str(tmp_path)}
+    (entry,) = await shared.local_attachment_entries(ctx, lambda: api, config, attachments=[document])
+    assert Path(entry["path"]).read_bytes() == b"original" and entry["name"] == "sheet.xlsx"
+    assert api.calls == [("att-1", 0)]
+    assert ctx.input.attachments == [document, image]
+
+
+def test_repeated_attachment_keeps_the_first_file_on_older_sdk(tmp_path):
+    item = _attachment()
+    api = _API(b"original")
+    first, duplicate = _deliver(_ctx(item, item), api, tmp_path)
+    assert "unavailable" in duplicate and "path" not in duplicate
+    assert Path(first["path"]).read_bytes() == b"original"
+    assert api.calls == [(item.ref, 0)]

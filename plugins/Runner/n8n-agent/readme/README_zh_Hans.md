@@ -4,6 +4,12 @@
 
 n8n 工作流 Agent 将 n8n Webhook 工作流接入 LangBot 运行器。插件把当前输入和会话标识发送到 Webhook，支持 Basic、JWT 和自定义 Header 鉴权，并可向工作流注入短期 LangBot 资产 token。
 
+## 文件收发
+
+有权读取的附件会在请求 JSON 中保留原有 `attachments` 元信息，并增加 `binary[ref]`，含 `data`（base64）、`fileName`、`mimeType`。n8n 的 Code 节点可返回 `[{ json: {}, binary: $json.body.binary }]`，交给后续使用二进制数据的节点。最多 20 个附件、单件 10 MiB、合计 50 MiB。只使用引用或通过现有 LangBot 网关按需读取时，可设 `input-files-enabled=false`。
+
+回传 Excel 时，在 **Respond to Webhook** 节点选择 **Binary File**，可用响应头 `Content-Disposition: attachment; filename="summary.xlsx"` 命名。Runner 在运行获准时读取响应体（最大 10 MiB）并发回原会话。较小文件也可以随 JSON 返回，例如 `{"binary":{"out":{"fileName":"summary.xlsx","mimeType":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","data":"<base64>"}}}`；此方式沿用现有 1 Mi 字符的 JSON 上限。n8n 存储 ID 不能代替内联文件内容。设置 `output-files-enabled=false` 可关闭回传；`response-handling=ignore` 仍直接关闭响应，不读取正文。
+
 ## 运行器 ID
 
 `plugin:langbot-team/N8nAgent/default`

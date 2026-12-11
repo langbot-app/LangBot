@@ -88,6 +88,7 @@ class SchedulerEngine:
         registry: ExecutorRegistry | None = None,
         admission_checker: Callable[[str], bool | Awaitable[bool]] | None = None,
         alert_notifier: Callable[[str, str, Mapping[str, Any]], Any] | None = None,
+        run_observer: Callable[..., Any] | None = None,
         max_concurrent_claims: int = 16,
         max_concurrent_executions: int = 64,
         horizon_seconds: float = HORIZON_SECONDS,
@@ -104,6 +105,8 @@ class SchedulerEngine:
         self.registry = registry or ExecutorRegistry()
         self.admission_checker = admission_checker or allow_all_admission
         self.alert_notifier = alert_notifier
+        # Told about every finished run (product telemetry); must not affect the run.
+        self.run_observer = run_observer
         self.horizon_seconds = float(horizon_seconds)
         self.loader_interval_seconds = float(loader_interval_seconds)
         self.startup_timeout_seconds = float(startup_timeout_seconds)
@@ -308,21 +311,18 @@ class SchedulerEngine:
                 run = claim(entry.workspace_uuid, entry.task_uuid, entry.schedule_version, entry.due_utc, **kwargs)
             if inspect.isawaitable(run):
                 run = await run
-        if run is None or self._value(run, 'status') != 'running':
+        if run is None:
+            return None
+        if self._value(run, 'status') != 'running':
+            # Skipped or misfired at claim time: no action ran.
+            if self._value(run, 'status') in {'skipped', 'misfired'}:
+                self._observe(task_record, run, self._value(run, 'status'), self._value(run, 'status_reason'))
             return None
         return await self.execute_run(run, task_record)
 
     async def execute_run(self, run: Any, task: Any = None) -> ScheduledExecutionResult:
-        try:
-            await self._exec_sem.acquire()
-        except asyncio.CancelledError:
-            # A successful claim owns a workspace counter even while waiting for an execution slot.
-            await self._interrupt(run, task)
-            raise
-        try:
-            return await self._execute_run(run, task)
-        finally:
-            self._exec_sem.release()
+        async with contextlib.AsyncExitStack() as slots:
+            return await self._execute_run(run, task, slots)
 
     async def _interrupt(self, run: Any, task: Any) -> None:
         result = ScheduledExecutionResult(
@@ -332,7 +332,24 @@ class SchedulerEngine:
             error_code='interrupted',
         )
         workspace_uuid = self._value(run, 'workspace_uuid', self._value(task, 'workspace_uuid', ''))
-        await asyncio.shield(self._complete(workspace_uuid, run, result))
+        await asyncio.shield(self._complete(workspace_uuid, run, result, task=task))
+
+    def _observe(
+        self,
+        task: Any,
+        run: Any,
+        status: str,
+        reason: str | None,
+        *,
+        seconds: float | None = None,
+        circuit_opened: bool = False,
+    ) -> None:
+        if self.run_observer is None:
+            return
+        try:
+            self.run_observer(task, run, status, reason, seconds=seconds, circuit_opened=circuit_opened)
+        except Exception:
+            self.logger.debug('scheduled run observer failed', exc_info=True)
 
     def _next_run_at(self, task: Any, due: dt.datetime, now: dt.datetime) -> dt.datetime | None:
         if task is None:
@@ -372,7 +389,7 @@ class SchedulerEngine:
         async with scope(context.workspace_uuid) if callable(scope) else contextlib.nullcontext():
             return await self.registry.execute(action_type, context)
 
-    async def _execute_run(self, run: Any, task: Any) -> ScheduledExecutionResult:
+    async def _execute_run(self, run: Any, task: Any, slots: contextlib.AsyncExitStack) -> ScheduledExecutionResult:
         workspace_uuid = self._value(run, 'workspace_uuid', self._value(task, 'workspace_uuid', ''))
         task_uuid = self._value(run, 'task_uuid', self._value(task, 'uuid', ''))
         action_type = self._value(task, 'action_type', '')
@@ -394,9 +411,14 @@ class SchedulerEngine:
             timezone=str(self._value(task, 'timezone', 'UTC') or 'UTC'),
         )
         run_uuid = context.run_uuid
-        action = asyncio.ensure_future(
-            asyncio.wait_for(self._run_action(action_type, context), timeout=context.timeout_seconds)
-        )
+        started = asyncio.get_running_loop().time()
+
+        async def execute_action():
+            # Queued claims are cancellable. The timeout starts when the action gets its slot.
+            await slots.enter_async_context(self._exec_sem)
+            return await asyncio.wait_for(self._run_action(action_type, context), timeout=context.timeout_seconds)
+
+        action = asyncio.create_task(execute_action())
         if run_uuid:
             self._running_actions[run_uuid] = action
         try:
@@ -406,6 +428,9 @@ class SchedulerEngine:
             outer_cancelled = current is not None and current.cancelling() > 0
             if run_uuid in self._user_cancelled and not outer_cancelled:
                 # The run row is already ``cancelled``; only stop here.
+                self._observe(
+                    task, run, 'cancelled', 'user_cancelled', seconds=asyncio.get_running_loop().time() - started
+                )
                 return ScheduledExecutionResult(status='cancelled', status_reason='user_cancelled')
             await self._interrupt(run, task)
             raise
@@ -426,7 +451,9 @@ class SchedulerEngine:
             if run_uuid:
                 self._running_actions.pop(run_uuid, None)
                 self._user_cancelled.discard(run_uuid)
-        if await self._complete(workspace_uuid, run, result):
+        if await self._complete(
+            workspace_uuid, run, result, task=task, seconds=asyncio.get_running_loop().time() - started
+        ):
             await self._maybe_retry(task, run, result)
         return result
 
@@ -452,7 +479,15 @@ class SchedulerEngine:
         worker.add_done_callback(self._in_flight.discard)
         return worker
 
-    async def _complete(self, workspace_uuid: str, run: Any, result: ScheduledExecutionResult) -> bool:
+    async def _complete(
+        self,
+        workspace_uuid: str,
+        run: Any,
+        result: ScheduledExecutionResult,
+        *,
+        task: Any = None,
+        seconds: float | None = None,
+    ) -> bool:
         """Persist the outcome; False when the run had already left ``running``."""
         complete = getattr(self.repository, 'complete_run', None)
         if not callable(complete):
@@ -481,7 +516,10 @@ class SchedulerEngine:
             notified = self.alert_notifier(workspace_uuid, 'circuit_open', details)
             if inspect.isawaitable(notified):
                 await notified
-        return bool(self._value(outcome, '_completion_applied', True))
+        applied = bool(self._value(outcome, '_completion_applied', True))
+        if applied:
+            self._observe(task, run, status, result.status_reason, seconds=seconds, circuit_opened=bool(circuit_opened))
+        return applied
 
     async def _maybe_retry(self, task: Any, run: Any, result: ScheduledExecutionResult) -> None:
         if task is None or result.error_bucket != ErrorBucket.TEMPORARY_UNAVAILABLE:

@@ -71,6 +71,30 @@ def _invitation_payload(invitation: WorkspaceInvitation) -> dict[str, typing.Any
     }
 
 
+def _mask_invitation_email(email: str) -> str:
+    """Hint which address an invitation targets without disclosing it."""
+    local, sep, domain = (email or '').partition('@')
+    if not sep or not local or not domain:
+        return '***'
+    return f'{local[0]}***@{domain}'
+
+
+def _invitation_preview_payload(invitation: WorkspaceInvitation) -> dict[str, typing.Any]:
+    return {
+        'masked_email': _mask_invitation_email(invitation.normalized_email),
+        'role': invitation.role,
+        'status': invitation.status,
+        'expires_at': invitation.expires_at.isoformat(),
+    }
+
+
+def _workspace_preview_payload(workspace: Workspace) -> dict[str, typing.Any]:
+    return {
+        'name': workspace.name,
+        'slug': workspace.slug,
+    }
+
+
 @group.group_class('workspaces', '/api/v1/workspaces')
 class WorkspacesRouterGroup(group.RouterGroup):
     async def _run_in_workspace_uow(
@@ -551,8 +575,8 @@ class InvitationsRouterGroup(group.RouterGroup):
             )
             return self.success(
                 data={
-                    'invitation': _invitation_payload(invitation),
-                    'workspace': _workspace_payload(workspace),
+                    'invitation': _invitation_preview_payload(invitation),
+                    'workspace': _workspace_preview_payload(workspace),
                 }
             )
 

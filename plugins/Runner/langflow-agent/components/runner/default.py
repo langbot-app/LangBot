@@ -171,6 +171,24 @@ class DefaultRunner(Runner):
         return bool(ctx.runtime.metadata.get("streaming_supported", True))
 
     async def run(self, ctx: RunnerContext) -> typing.AsyncGenerator[RunnerResult, None]:
+        from contextlib import aclosing
+
+        try:
+            from langbot_plugin.api.agent_tools.remote_outputs import RemoteOutputs, iter_remote_inputs
+        except ModuleNotFoundError as exc:
+            if exc.name != "langbot_plugin.api.agent_tools.remote_outputs":
+                raise
+            outputs = None
+            iter_remote_inputs = None
+        else:
+            outputs = RemoteOutputs.for_run(ctx, enabled=(ctx.config or {}).get("output-files-enabled", True) is True)
+        events = self._run(ctx, outputs, iter_remote_inputs)
+        outgoing = outputs.finish(ctx, events, error_prefix="langflow") if outputs is not None else events
+        async with aclosing(events), aclosing(outgoing):
+            async for result in outgoing:
+                yield result
+
+    async def _run(self, ctx: RunnerContext, outputs, iter_remote_inputs) -> typing.AsyncGenerator[RunnerResult, None]:
         """Run the Langflow flow.
 
         Streams RunnerResult.message_delta chunks for streaming,
@@ -212,6 +230,14 @@ class DefaultRunner(Runner):
             }
 
         try:
+            paths = []
+            file_component = (ctx.config or {}).get("input-file-component")
+            if file_component and iter_remote_inputs is not None and ctx.input.attachments:
+                if config["langbot_assets_enabled"] and file_component == config["asset_gateway_input_name"]:
+                    raise LangflowAPIError("Use a separate Read File component for message attachments")
+                paths = [await client.upload_input(config["flow_id"], item) async for item in iter_remote_inputs(ctx)]
+                if paths:
+                    tweaks = {**tweaks, file_component: {**tweaks.get(file_component, {}), "path": paths}}
             accumulated_content = ""
             message_count = 0
             has_response = False
@@ -226,9 +252,26 @@ class DefaultRunner(Runner):
                 session_id=session_id,
                 stream=is_stream,
             ):
-                # Extract message content from response
-                message_text = extract_message_from_response(data)
-                if not message_text and not is_stream:
+                if is_stream and data.get("event") == "error":
+                    raise LangflowAPIError("Langflow reported an execution error")
+                final = (data.get("data") or {}).get("result") if is_stream and data.get("event") == "end" else None
+                if not is_stream:
+                    final = data
+                if outputs is not None and isinstance(final, dict):
+                    await client.collect_files(outputs, final, config["flow_id"], session_id, paths)
+                message_text = extract_message_from_response(final if isinstance(final, dict) else data)
+                if not message_text and isinstance(final, dict):
+                    from pkg.langflow_client import current_machine_messages
+
+                    message_text = next(
+                        (
+                            m["text"]
+                            for m in current_machine_messages(final, config["flow_id"], session_id)
+                            if isinstance(m.get("text"), str) and m["text"]
+                        ),
+                        "",
+                    )
+                if not message_text and not is_stream and not (outputs is not None and outputs.file_ids):
                     # Native non-streaming flows also expose structured outputs.
                     message_text = json.dumps(data, ensure_ascii=False, indent=2)
 
@@ -245,6 +288,7 @@ class DefaultRunner(Runner):
                                 MessageChunk(
                                     role="assistant",
                                     content=accumulated_content,
+                                    all_content=accumulated_content,
                                     is_final=False,
                                 ),
                             )
@@ -265,6 +309,7 @@ class DefaultRunner(Runner):
                         MessageChunk(
                             role="assistant",
                             content=accumulated_content,
+                            all_content=accumulated_content,
                             is_final=True,
                         ),
                     )
@@ -277,7 +322,7 @@ class DefaultRunner(Runner):
                     yield RunnerResult.message_completed(ctx.run_id, message)
                 has_response = True
 
-            if not has_response:
+            if not has_response and not (outputs is not None and outputs.file_ids):
                 raise LangflowAPIError(
                     "Langflow API returned no response",
                     code="langflow.api_error",

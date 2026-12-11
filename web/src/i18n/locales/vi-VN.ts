@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/vi-VN';
 import pluginPermissions from './plugin-permissions/vi-VN';
 import pluginCompat from './plugin-compat/vi-VN';
 import pluginWebhooks from './plugin-webhooks/vi-VN';
+import sessionPush from './session-push/vi-VN';
 const viVN = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: 'Ngày đăng ký: {{date}}',
     latestQuota: 'Hạn mức mới nhất của gói này',
@@ -291,6 +293,41 @@ const viVN = {
       title: 'Trợ lý',
       description:
         'Những gì trợ lý không gian làm việc lưu lại từ các cuộc hội thoại',
+    },
+  },
+  sessionSelector: {
+    placeholder: 'Chọn cuộc trò chuyện',
+    search: 'Tìm theo ID hoặc tên…',
+    searchPerson: 'Tìm người dùng theo ID hoặc tên…',
+    add: 'Thêm cuộc trò chuyện',
+    clear: 'Xóa',
+    remove: 'Gỡ {{value}}',
+    groupTitle: 'Nhóm {{id}}',
+    personTitle: 'Người dùng {{id}}',
+    lastSender: 'gần nhất: {{name}}',
+    wildcards: 'Ký tự đại diện',
+    allPersons: 'Tất cả trò chuyện riêng',
+    allGroups: 'Tất cả nhóm',
+    userEverywhere: 'Người dùng {{id}} ở mọi cuộc trò chuyện',
+    manual: 'Nhập thủ công',
+    useManual: 'Dùng “{{value}}”',
+    manualHint:
+      'Nhập person_<ID người dùng> hoặc group_<ID nhóm> rồi nhấn Enter.',
+    manualHintBare: 'Nhập ID rồi nhấn Enter.',
+    manualHintWildcard:
+      'Nhập person_<ID>, group_<ID>, group_*, person_* hoặc *_<ID người dùng> rồi nhấn Enter.',
+    noMatches: 'Không có cuộc trò chuyện phù hợp.',
+    noSessions:
+      'Chưa có cuộc trò chuyện. Chúng sẽ xuất hiện khi có người nhắn cho bot.',
+    loadError: 'Không tải được các cuộc trò chuyện gần đây.',
+    useVariable: 'Dùng biến',
+    pickChat: 'Chọn cuộc trò chuyện',
+    errors: {
+      format: 'Dùng person_<ID> hoặc group_<ID>.',
+      bareId: 'Nhập ID không có khoảng trắng.',
+      wildcard: 'Không hỗ trợ ký tự đại diện ở đây.',
+      personOnly: 'Ở đây chỉ chọn được trò chuyện riêng.',
+      groupOnly: 'Ở đây chỉ chọn được nhóm.',
     },
   },
   proactive: {
@@ -946,16 +983,12 @@ const viVN = {
     noBots: 'Hãy tạo bot trước để gửi tin nhắn.',
     sendTo: 'Gửi đến',
     targetHint:
-      'ID nhóm hoặc ID người dùng trên nền tảng của bot, như hiển thị trong Giám sát.',
-    targetType: 'Loại đích',
+      'Chọn một cuộc trò chuyện bot này đã tham gia, hoặc nhập person_<ID người dùng> / group_<ID nhóm>.',
     targetGroup: 'Nhóm',
     targetPerson: 'Cá nhân',
     targetId: 'ID đích',
-    targetIdPlaceholder: 'ID nhóm hoặc người dùng',
     message: 'Tin nhắn',
     messagePlaceholder: 'vd. Cuộc họp tuần bắt đầu sau 10 phút.',
-    recentChats: 'Chat gần đây',
-    noRecentChats: 'Bot này chưa có chat gần đây.',
     inChat: 'Trong chat',
     handledBy: 'Xử lý bởi',
     handledByRoute: 'Bất kỳ thứ gì thường trả lời chat này',
@@ -1781,6 +1814,7 @@ const viVN = {
           blacklistSummary: 'Đã chặn {{count}} cuộc trò chuyện',
           whitelistSummary: 'Chỉ {{count}} cuộc trò chuyện',
           whitelistEmpty: 'Danh sách trống: không trả lời ai',
+          note: 'Ghi chú (không bắt buộc)',
           format:
             'Định dạng: person_<id người dùng> cho chat riêng, group_<id nhóm> cho nhóm; person_* / group_* = mọi chat riêng / mọi nhóm.',
         },
@@ -4439,6 +4473,8 @@ const viVN = {
     invitationRevoked: 'Đã thu hồi lời mời',
     invitationRevokeFailed: 'Không thể thu hồi lời mời',
     acceptInvitation: 'Chấp nhận lời mời',
+    invitationSentTo:
+      'Lời mời này được gửi đến {{email}}. Hãy nhập địa chỉ đó.',
     invitedToWorkspace: 'Bạn được mời vào {{workspace}}',
     checkingInvitation: 'Đang kiểm tra lời mời này...',
     invitationMissing: 'Liên kết mời này thiếu thông tin bắt buộc.',

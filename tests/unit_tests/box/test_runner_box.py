@@ -595,3 +595,96 @@ async def test_bound_upload_import_uses_authorized_bytes_and_preserves_initial_d
     with pytest.raises(FileNotFoundError):
         await api.import_attachments(query, [other_asset['id']])
     api.box.materialize_inbound_attachments.assert_awaited_once()
+
+
+@pytest.mark.parametrize('local_first', [False, True])
+@pytest.mark.asyncio
+async def test_box_and_runner_outputs_share_handles_lock_and_budget(artifact_store, local_first, monkeypatch):
+    from langbot.pkg.agent.runner import output_files
+
+    api = service()
+    await artifact_store(api.box.ap, _CONTEXT)
+    await seed_run(api.box.ap, _CONTEXT, 'run')
+    query = SimpleNamespace(_execution_context=_CONTEXT, variables={})
+    session = await api.acquire(_CONTEXT, {'reuse_key': 'global'})
+
+    async def upload(key):
+        return (
+            await output_files.register_run_output(api.box.ap, query, 'run', 'remote.txt', 'YQ==', 'text/plain', key)
+        )['file']
+
+    if local_first:
+        remote = await upload('remote')
+    await api.bind(_CONTEXT, query, 'run', session['id'])
+    if not local_first:
+        remote = await upload('remote')
+    api.box.collect_selected_files = AsyncMock(return_value=[{'name': 'box.txt', 'type': 'File', 'base64': 'Yg=='}])
+    result = await api.export_files(query, ['/workspace/box.txt'])
+    box_file = next(row for row in result['items'] if row['name'] == 'box.txt')
+    assert query._box_binding.lock is query._run_outputs.lock
+    assert remote['id'] in query._box_binding.exported
+    assert box_file['id'] in query._run_outputs.exported
+    chain = await exported_message(api.box.ap, query, [box_file['id'], remote['id']], consume=True)
+    assert [item.name for item in chain] == ['box.txt', 'remote.txt']
+    monkeypatch.setattr(output_files, 'MAX_RUN_OUTPUT_BYTES', 2)
+    with pytest.raises(BoxValidationError, match='limit'):
+        await upload('another')
+    assert (await upload('remote'))['id'] == remote['id']
+
+
+@pytest.mark.parametrize(
+    ('auto', 'target', 'tools', 'publication', 'expected'),
+    [
+        (False, {}, [], None, False),
+        (True, {}, [], None, False),
+        (False, {'target_id': 'g', 'target_type': 'group'}, [], None, False),
+        (True, {'target_id': 'g', 'target_type': 'group'}, [], None, True),
+        (False, {}, [{'tool_name': 'event_reply', 'tool_type': 'platform'}], None, False),
+        (
+            False,
+            {'target_id': 'g', 'target_type': 'group'},
+            [{'tool_name': 'event_reply', 'tool_type': 'plugin'}],
+            None,
+            False,
+        ),
+        (
+            False,
+            {'target_id': 'g', 'target_type': 'group'},
+            [{'tool_name': 'event_reply', 'tool_type': 'platform', 'operations': ['read']}],
+            None,
+            False,
+        ),
+        (
+            False,
+            {'target_id': 'g', 'target_type': 'group'},
+            [{'tool_name': 'event_reply', 'tool_type': 'platform', 'operations': ['call']}],
+            None,
+            True,
+        ),
+        (False, {}, [], {'producer_id': 'a'}, True),
+    ],
+)
+def test_local_output_grant_requires_a_delivery_destination(auto, target, tools, publication, expected):
+    from langbot.pkg.agent.runner.output_files import can_register_outputs
+
+    assert can_register_outputs({'automatic_reply': auto, 'reply_target': target}, tools, publication) is expected
+
+
+def test_boxless_output_registry_must_match_the_active_run_without_an_explicit_id():
+    from langbot.pkg.agent.runner.output_files import RunOutputs, outputs_for
+
+    stale = RunOutputs('old-run')
+    query = SimpleNamespace(_output_run_id='current-run', _run_outputs=stale)
+    with pytest.raises(BoxValidationError, match='does not belong'):
+        outputs_for(query)
+    assert query._run_outputs is stale
+
+
+def test_bound_run_refuses_two_output_registries_even_for_the_same_run_id():
+    from langbot.pkg.agent.runner.output_files import RunOutputs, outputs_for
+
+    binding = RunBoxBinding('run', 'box', {}, 'run')
+    query = SimpleNamespace(_box_binding=binding, _run_outputs=RunOutputs('run'))
+    with pytest.raises(BoxValidationError, match='does not belong'):
+        outputs_for(query, run_id='run', allow_closed=True)
+    assert query._run_outputs is not binding.outputs

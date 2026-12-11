@@ -122,7 +122,11 @@ class UserRouterGroup(group.RouterGroup):
             if await self.ap.user_service.is_initialized():
                 return self.fail(1, 'System already initialized')
 
-            json_data = await quart.request.json
+            json_data = await quart.request.get_json(silent=True)
+            if not isinstance(json_data, dict) or not all(
+                isinstance(json_data.get(field), str) and json_data[field] for field in ('user', 'password')
+            ):
+                return self.http_status(400, -1, 'Invalid request parameters')
 
             user_email = json_data['user']
             password = json_data['password']
@@ -133,6 +137,8 @@ class UserRouterGroup(group.RouterGroup):
                 return self.http_status(409, exc.code, str(exc))
             except PublicRegistrationClosedError:
                 return self.http_status(409, 'registration_closed', 'System already initialized')
+            except ValueError:
+                return self.http_status(400, -1, 'Invalid request parameters')
 
             return self.success()
 

@@ -62,7 +62,7 @@ jobs:
         run: |
           uv venv "$RUNNER_TEMP/langrag-released"
           uv pip install --python "$RUNNER_TEMP/langrag-released/bin/python" \
-            "$RELEASED_SDK_WHEEL" -r KnowledgeEngine/LangRAG/requirements.txt
+            "$RELEASED_SDK_WHEEL" hypothesis -r KnowledgeEngine/LangRAG/requirements.txt
       - name: LangRAG released SDK import smoke
         working-directory: plugins/KnowledgeEngine/LangRAG
         run: |

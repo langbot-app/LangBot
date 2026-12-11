@@ -11,6 +11,20 @@ metadata:
 spec:
   usages: [agent]
   config:
+    - name: input-file-component
+      type: string
+      required: false
+      default: ''
+      label:
+        en_US: Read File component ID for input attachments
+        zh_Hans: 接收附件的 Read File 组件 ID
+    - name: output-files-enabled
+      type: boolean
+      required: false
+      default: true
+      label:
+        en_US: Return generated files
+        zh_Hans: 回传本轮生成的文件
     - name: base-url
       label:
         en_US: Base URL

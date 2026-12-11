@@ -564,6 +564,11 @@ def monitoring_queries(suite, row):
     count_endpoints(row, 'monitoring_endpoints_probed')
 
 
+def mask_email(email):
+    local, _, domain = email.partition('@')
+    return f'{local[0]}***@{domain}'
+
+
 def offline_invitation(client, path):
     email = unique_name() + '@example.test'
     try:
@@ -573,7 +578,12 @@ def offline_invitation(client, path):
         require(created['delivery']['status'] == 'link_only', 'Unexpected invitation delivery')
         inspected = client.api('POST', '/api/v1/invitations/inspect', {'token': token})
         require(
-            inspected['invitation'] == created['invitation'] and inspected['invitation']['normalized_email'] == email,
+            inspected['invitation']
+            == {
+                'masked_email': mask_email(created['invitation']['normalized_email']),
+                **{key: created['invitation'][key] for key in ('role', 'status', 'expires_at')},
+            }
+            and set(inspected['workspace']) == {'name', 'slug'},
             'Invitation inspection differs from the issued invitation',
         )
     finally:

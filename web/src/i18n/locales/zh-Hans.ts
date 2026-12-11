@@ -4,10 +4,12 @@ import pipelineMigration from './pipeline-migration/zh-Hans';
 import pluginPermissions from './plugin-permissions/zh-Hans';
 import pluginCompat from './plugin-compat/zh-Hans';
 import pluginWebhooks from './plugin-webhooks/zh-Hans';
+import sessionPush from './session-push/zh-Hans';
 const zhHans = {
   pluginPermissions,
   pluginCompat,
   pluginWebhooks,
+  sessionPush,
   planRevision: {
     subscribedOn: '订阅日期：{{date}}',
     latestQuota: '该计划最新配额',
@@ -273,6 +275,39 @@ const zhHans = {
     assistant: {
       title: '助手',
       description: '工作区助手的会话记录如何保存',
+    },
+  },
+  sessionSelector: {
+    placeholder: '选择会话',
+    search: '按 ID 或名称搜索…',
+    searchPerson: '按 ID 或名称搜索用户…',
+    add: '添加会话',
+    clear: '清除',
+    remove: '移除 {{value}}',
+    groupTitle: '群 {{id}}',
+    personTitle: '用户 {{id}}',
+    lastSender: '最近：{{name}}',
+    wildcards: '通配',
+    allPersons: '所有私聊',
+    allGroups: '所有群',
+    userEverywhere: '用户 {{id}}（任意会话）',
+    manual: '手动输入',
+    useManual: '使用“{{value}}”',
+    manualHint: '输入 person_<用户 ID> 或 group_<群 ID> 后按回车。',
+    manualHintBare: '输入 ID 后按回车。',
+    manualHintWildcard:
+      '输入 person_<ID>、group_<ID>、group_*、person_* 或 *_<用户 ID> 后按回车。',
+    noMatches: '没有匹配的会话。',
+    noSessions: '还没有会话。有人给机器人发消息后会出现在这里。',
+    loadError: '最近会话加载失败。',
+    useVariable: '使用变量',
+    pickChat: '选择会话',
+    errors: {
+      format: '格式应为 person_<ID> 或 group_<ID>。',
+      bareId: '请输入不含空格的 ID。',
+      wildcard: '这里不支持通配。',
+      personOnly: '这里只能选择私聊。',
+      groupOnly: '这里只能选择群。',
     },
   },
   proactive: {
@@ -897,16 +932,13 @@ const zhHans = {
     selectBot: '选择机器人',
     noBots: '请先创建一个机器人才能发送消息。',
     sendTo: '发送到',
-    targetHint: '机器人所在平台的群号或用户 ID，可在监控页面中查看。',
-    targetType: '对象类型',
+    targetHint:
+      '选择该机器人聊过的会话，或手动输入 person_<用户 ID> / group_<群 ID>。',
     targetGroup: '群',
     targetPerson: '个人',
     targetId: '对象 ID',
-    targetIdPlaceholder: '群号或用户 ID',
     message: '消息内容',
     messagePlaceholder: '例如：周会 10 分钟后开始。',
-    recentChats: '最近的会话',
-    noRecentChats: '这个机器人最近没有会话。',
     inChat: '在哪个聊天',
     handledBy: '由谁处理',
     handledByRoute: '按机器人平时的处理方式',
@@ -1693,6 +1725,7 @@ const zhHans = {
           blacklistSummary: '屏蔽 {{count}} 个会话',
           whitelistSummary: '只允许 {{count}} 个会话',
           whitelistEmpty: '名单为空，不会回复任何会话',
+          note: '备注（可选）',
           format:
             '会话格式：私聊 person_QQ号，群聊 group_群号；person_* / group_* 表示所有私聊 / 所有群聊。',
         },
@@ -4196,6 +4229,7 @@ const zhHans = {
     invitationRevoked: '邀请已撤销',
     invitationRevokeFailed: '撤销邀请失败',
     acceptInvitation: '接受邀请',
+    invitationSentTo: '此邀请发送至 {{email}}，请填写该邮箱。',
     invitedToWorkspace: '你已受邀加入 {{workspace}}',
     checkingInvitation: '正在验证邀请…',
     invitationMissing: '此邀请链接缺少必要信息。',

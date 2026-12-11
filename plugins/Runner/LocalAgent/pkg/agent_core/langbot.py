@@ -364,6 +364,11 @@ class LangBotToolExecutor:
         terminate = error is None and _tool_result_terminates(result)
         model_result = _strip_tool_runtime_hints(result) if error is None else result
         if error is None:
+            if isinstance(model_result, str):
+                # Tool strings can contain lone surrogates that UTF-8 transports cannot serialize.
+                text = re.sub(r"[\ud800-\udfff]", "\ufffd", model_result)
+                if text != model_result:
+                    model_result = event_result = text
             structured = split_tool_content(model_result)
             if structured is not None:
                 text, media = structured

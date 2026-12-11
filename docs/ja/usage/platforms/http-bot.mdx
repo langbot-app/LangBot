@@ -63,7 +63,7 @@ signature      = "sha256=" + hex(HMAC_SHA256(secret, signing_string))
 |----------|------|
 | `X-LB-Timestamp` | Unix 秒。サーバー時刻と **±300 秒**以上離れていると拒否。 |
 | `X-LB-Signature` | `"{timestamp}." + body` に対する `sha256=<hex>`。 |
-| `X-LB-Idempotency-Key` | （任意、受信）重複排除キー。再送は `409` を返す。 |
+| `X-LB-Idempotency-Key` | 受信時の任意のキー。受理済みのキーで再送すると `409` を返す。セッションの使用中や容量不足で受理されなかった場合は、同じキーで再送できる。 |
 
 送信コールバックの検証も同様に、**送信シークレット**（空なら受信シークレット）を使用します。
 

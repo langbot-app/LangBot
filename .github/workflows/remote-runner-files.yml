@@ -1,0 +1,66 @@
+name: Remote Runner file exchange
+
+on:
+  pull_request:
+    paths:
+      - 'plugins/Runner/**'
+      - 'sdk/**'
+      - 'src/langbot/pkg/agent/runner/**'
+      - 'src/langbot/pkg/plugin/**'
+      - 'src/langbot/pkg/storage/artifacts.py'
+      - 'tests/e2e/test_remote_runner_file_delivery.py'
+      - 'tests/e2e/test_codex_video_delivery.py'
+      - 'tests/e2e/test_external_runners_protocol_e2e.py'
+      - '.github/workflows/remote-runner-files.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: remote-runner-files-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  file-exchange:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LANGBOT_PLUGIN_WHEELHOUSE: ${{ github.workspace }}/.qa/external-runner-wheels
+      SPACE__DISABLE_TELEMETRY: 'true'
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Core and cache the vendor plugin wheels
+        run: |
+          uv sync --dev --frozen
+          uv pip list --format freeze | grep -E '^[A-Za-z0-9_.-]+==' > "$RUNNER_TEMP/runner-file-constraints.txt"
+          uv run --no-sync python -m pip download --only-binary=:all: --constraint "$RUNNER_TEMP/runner-file-constraints.txt" --dest "$LANGBOT_PLUGIN_WHEELHOUSE" httpx pydantic PyJWT
+          mkdir -p .qa/remote-files
+      - name: Test Dify and n8n workbook delivery through Core and Plugin Runtime
+        run: |
+          uv run --no-sync pytest tests/e2e/test_remote_runner_file_delivery.py --tb=short -q --junitxml=.qa/remote-files/e2e.xml
+          python tools/verify_junit.py .qa/remote-files/e2e.xml
+      - name: Exercise remote service file contracts against the in-tree SDK
+        working-directory: plugins/Runner
+        run: |
+          py="$GITHUB_WORKSPACE/.venv/bin/python"
+          out="$GITHUB_WORKSPACE/.qa/remote-files"
+          "$py" -m pytest -q tests/test_dify_n8n_run_files.py tests/test_self_hosted_file_exchange.py tests/test_vendor_gateway_outputs.py --junitxml="$out/services.xml"
+          "$py" -m pytest -q tbox-agent/tests/test_file_exchange.py --junitxml="$out/tbox.xml"
+          "$py" -m pytest -q dashscope-agent/tests/test_shared_runtime.py::test_agent_passes_only_original_host_images_to_application --junitxml="$out/dashscope.xml"
+          "$py" "$GITHUB_WORKSPACE/tools/verify_junit.py" "$out/services.xml" "$out/tbox.xml" "$out/dashscope.xml"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remote-runner-file-results
+          path: .qa/remote-files/*.xml
+          include-hidden-files: true
+          if-no-files-found: warn

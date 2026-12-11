@@ -59,6 +59,7 @@ def mock_e2b_module():
 
     mock_async_sandbox.get_info = mock.AsyncMock(return_value=SimpleNamespace())
     mock_async_sandbox.set_timeout = mock.AsyncMock()
+    mock_async_sandbox.pause = mock.AsyncMock(return_value=True)
 
     # Mock AsyncSandbox.kill
     mock_async_sandbox.kill = mock.AsyncMock(return_value=True)
@@ -240,6 +241,7 @@ async def test_configure_from_langbot(backend, mock_e2b_module):
         {
             "api_key": "config-api-key",
             "api_url": "http://127.0.0.1:3000",
+            "sandbox_url": "http://127.0.0.1:80",
             "template": "python-3.11",
         }
     )
@@ -248,6 +250,7 @@ async def test_configure_from_langbot(backend, mock_e2b_module):
     # Environment variable takes precedence, so if not set, use config
     assert backend._api_key == "config-api-key"
     assert backend._api_url == "http://127.0.0.1:3000"
+    assert backend._sandbox_url == "http://127.0.0.1:80"
     assert backend._template == "python-3.11"
 
 
@@ -255,12 +258,18 @@ async def test_configure_from_langbot(backend, mock_e2b_module):
 async def test_env_vars_override_config(backend, mock_e2b_module):
     """Environment variables take precedence over config.yaml values."""
     with mock.patch.dict(
-        "os.environ", {"E2B_API_KEY": "env-api-key", "E2B_API_URL": "http://env-url"}
+        "os.environ",
+        {
+            "E2B_API_KEY": "env-api-key",
+            "E2B_API_URL": "http://env-url",
+            "E2B_SANDBOX_URL": "http://env-sandbox-url",
+        },
     ):
         backend.configure(
             {
                 "api_key": "config-api-key",
                 "api_url": "http://config-url",
+                "sandbox_url": "http://config-sandbox-url",
             }
         )
         await backend.initialize()
@@ -268,6 +277,7 @@ async def test_env_vars_override_config(backend, mock_e2b_module):
         # Environment variables should win
         assert backend._api_key == "env-api-key"
         assert backend._api_url == "http://env-url"
+        assert backend._sandbox_url == "http://env-sandbox-url"
 
 
 # ── start_session ─────────────────────────────────────────────────────
@@ -346,15 +356,72 @@ async def test_start_session_with_envs(backend, mock_e2b_module):
 
 @pytest.mark.anyio
 async def test_start_session_with_api_url(backend, mock_e2b_module):
-    """start_session passes domain for CubeSandbox self-deployment."""
+    """start_session passes api_url (not domain) for HTTP(S) self-hosted endpoints."""
     backend._api_key = "dummy"
-    backend._api_url = "http://127.0.0.1:3000"
+    backend._api_url = "http://127.0.0.1:3000/"
+    backend._sandbox_url = "http://127.0.0.1:80/"
     spec = BoxSpec(session_id="sess4", cmd="ls")
+
+    info = await backend.start_session(spec)
+
+    call_kwargs = mock_e2b_module.create.call_args.kwargs
+    assert call_kwargs.get("api_url") == "http://127.0.0.1:3000"
+    assert call_kwargs.get("sandbox_url") == "http://127.0.0.1:80"
+    assert "domain" not in call_kwargs
+
+    # Verify stop_session and is_session_alive forward the same connection kwargs
+    assert await backend.is_session_alive(info) is True
+    mock_e2b_module.get_info.assert_awaited_once_with(
+        sandbox_id="sandbox-test-123",
+        api_key="dummy",
+        api_url="http://127.0.0.1:3000",
+        sandbox_url="http://127.0.0.1:80",
+    )
+
+    await backend.stop_session(info)
+    mock_e2b_module.kill.assert_awaited_once_with(
+        sandbox_id="sandbox-test-123",
+        api_key="dummy",
+        api_url="http://127.0.0.1:3000",
+        sandbox_url="http://127.0.0.1:80",
+    )
+
+
+@pytest.mark.anyio
+async def test_start_session_with_bare_domain_keeps_domain_kwarg(
+    backend, mock_e2b_module
+):
+    """Bare domain without scheme still maps to E2B SDK's domain parameter."""
+    backend._api_key = "dummy"
+    backend._api_url = "sandbox.example.com"
+    spec = BoxSpec(session_id="sess4-domain", cmd="ls")
 
     await backend.start_session(spec)
 
     call_kwargs = mock_e2b_module.create.call_args.kwargs
-    assert call_kwargs.get("domain") == "http://127.0.0.1:3000"
+    assert call_kwargs.get("domain") == "sandbox.example.com"
+    assert "api_url" not in call_kwargs
+
+
+def test_connection_kwargs_resolve_in_real_e2b_connection_config(backend):
+    """Real e2b.ConnectionConfig must resolve HTTP(S) api_url and sandbox_url cleanly."""
+    from e2b.connection_config import ConnectionConfig
+
+    with mock.patch.dict("os.environ", {}, clear=True):
+        backend._api_key = "cs_test_key"
+        backend._api_url = "http://35.206.216.0:3000/"
+        backend._sandbox_url = "http://35.206.216.0/"
+
+        cfg = ConnectionConfig(**backend._connection_kwargs("sbx-123"))
+        assert cfg.api_url == "http://35.206.216.0:3000"
+        assert cfg._sandbox_url == "http://35.206.216.0"
+        assert cfg.headers["E2b-Sandbox-Id"] == "sbx-123"
+
+        backend._api_url = "sandbox.example.com"
+        backend._sandbox_url = None
+        domain_cfg = ConnectionConfig(**backend._connection_kwargs())
+        assert domain_cfg.api_url == "https://api.sandbox.example.com"
+        assert domain_cfg._sandbox_url is None
 
 
 @pytest.mark.anyio
@@ -1254,34 +1321,28 @@ async def test_box_restart_reuses_only_verified_ready_revision(backend, tmp_path
 # ── _check_e2b_available ──────────────────────────────────────────────
 
 
-def test_check_e2b_available_caches_result():
-    """_check_e2b_available caches the import check result."""
-    # Reset the cache
-    import langbot_plugin.box.e2b_backend as e2b_backend
+@pytest.fixture
+def empty_e2b_import_cache(monkeypatch):
+    from langbot_plugin.box import e2b_backend
 
-    e2b_backend._e2b_available = None
+    for field in ("_e2b_available", "_AsyncSandbox", "_CommandResult"):
+        monkeypatch.setattr(e2b_backend, field, None)
 
-    # First call
+
+def test_check_e2b_available_caches_result(empty_e2b_import_cache):
+    """The second check uses the cached SDK without importing it again."""
     with mock.patch.dict("sys.modules", {"e2b": mock.MagicMock()}):
-        result1 = _check_e2b_available()
+        assert _check_e2b_available()
+    with mock.patch(
+        "builtins.__import__", side_effect=AssertionError("unexpected import")
+    ):
+        assert _check_e2b_available()
 
-    # Second call should use cached result
-    result2 = _check_e2b_available()
 
-    assert result1 == result2
-
-
-def test_check_e2b_available_returns_false_on_import_error():
+def test_check_e2b_available_returns_false_on_import_error(empty_e2b_import_cache):
     """_check_e2b_available returns False when import fails."""
-    import langbot_plugin.box.e2b_backend as e2b_backend
-
-    e2b_backend._e2b_available = None
-    e2b_backend._AsyncSandbox = None
-
     with mock.patch("builtins.__import__", side_effect=ImportError("No e2b")):
-        result = _check_e2b_available()
-
-    assert result is False
+        assert not _check_e2b_available()
 
 
 @pytest.mark.anyio

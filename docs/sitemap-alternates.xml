@@ -6196,6 +6196,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/proactive-messages" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/usage/platforms/push-links</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/push-links" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/push-links" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/push-links" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/push-links" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/usage/platforms/push-links</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/push-links" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/push-links" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/push-links" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/push-links" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/usage/platforms/push-links</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/push-links" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/push-links" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/push-links" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/push-links" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/usage/platforms/qq/aiocqhttp/lagrange</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/qq/aiocqhttp/lagrange" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/qq/aiocqhttp/lagrange" />
@@ -6593,6 +6614,27 @@
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/workflows" />
     <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/workflows" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/workflows" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/en/usage/workspace-assistant</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/workspace-assistant" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/usage/workspace-assistant</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/workspace-assistant" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/usage/workspace-assistant</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/workspace-assistant" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/workspace-assistant" />
   </url>
   <url>
     <loc>https://langbot.app/docs/en/workshop/302ai-integration</loc>
