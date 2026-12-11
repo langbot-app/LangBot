@@ -73,5 +73,5 @@ The beta is not code-signed (macOS bundles are ad-hoc signed only).
 - About 500 MB of RAM while running.
 - Box uses lbctl's native default, the host backend: agent commands run as the current user without a sandbox.
 - macOS apps launched from Finder get a minimal `PATH`, so stdio MCP servers that need `node`/`npx` may not find them.
-- Desktop can run next to an existing lbctl native instance (needs lbctl with langbot-cli#82). It picks its own HTTP and Plugin Runtime debug ports. If that instance already holds the Box port 5410, Desktop still runs, but stdio MCP servers inside Box are unavailable.
+- Desktop can run next to an existing lbctl native instance (needs the bundled lbctl v0.6.10 or later). It picks its own HTTP and Plugin Runtime debug ports. If that instance already holds the Box port 5410, Desktop still runs, but stdio MCP servers inside Box are unavailable.
 - No auto-update of the app yet. `lbctl upgrade` (exposed as the `upgrade` command) upgrades Core.
