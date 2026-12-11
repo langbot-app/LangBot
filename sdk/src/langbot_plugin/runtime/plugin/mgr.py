@@ -1281,6 +1281,8 @@ class PluginManager:
     async def remove_plugin_installation(
         self,
         binding: InstallationBinding,
+        *,
+        tombstone: bool = False,
     ) -> dict[str, typing.Any]:
         """Remove exactly the active desired binding and revoke its worker."""
 
@@ -1288,18 +1290,25 @@ class PluginManager:
         lock = self._retain_installation_operation_lock(binding.installation_uuid)
         try:
             async with lock:
-                return await self._remove_plugin_installation_locked(binding)
+                return await self._remove_plugin_installation_locked(
+                    binding, tombstone=tombstone
+                )
         finally:
             self._forget_installation_operation_lock(binding.installation_uuid, lock)
 
     async def _remove_plugin_installation_locked(
         self,
         binding: InstallationBinding,
+        *,
+        tombstone: bool,
     ) -> dict[str, typing.Any]:
         async def remove() -> None:
             removed_binding = self.context.deactivate_installation_binding(binding)
             async with self._installation_lifecycle_semaphore():
-                await self._revoke_installation_runtime(removed_binding)
+                if tombstone:
+                    await self._remove_installation_runtime(removed_binding)
+                else:
+                    await self._revoke_installation_runtime(removed_binding)
             if (
                 self._active_binding_by_uuid.get(removed_binding.installation_uuid)
                 == removed_binding
@@ -2385,6 +2394,36 @@ class PluginManager:
             raise
         finally:
             self._revoke_registration_capability(capability)
+
+    async def _remove_installation_runtime(self, binding: InstallationBinding) -> None:
+        runtime = self._installations.get(binding)
+        await self._revoke_installation_runtime(binding)
+        if runtime is None:
+            return
+        environment = runtime.dependency_environment
+        retired = None
+        if (
+            environment is not None
+            and not any(
+                current != binding
+                and current.artifact_digest == binding.artifact_digest
+                for current in self._active_binding_by_uuid.values()
+            )
+            and environment.root_path.is_dir()
+        ):
+            retired = environment.root_path.with_name(f".retired-{uuid.uuid4().hex}")
+            environment.root_path.rename(retired)
+
+        def clean():
+            for path in (runtime.paths.jail_root_path, runtime.paths.tmp_path):
+                if path.exists():
+                    shutil.rmtree(path)
+            if retired is not None:
+                for directory, _, _ in os.walk(retired):
+                    os.chmod(directory, 0o700)
+                shutil.rmtree(retired)
+
+        await self._run_artifact_store_operation(clean)
 
     async def _revoke_installation_runtime(
         self,
