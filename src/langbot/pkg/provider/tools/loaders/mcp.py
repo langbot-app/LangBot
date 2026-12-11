@@ -238,6 +238,7 @@ class MCPOAuthChallenge:
     """Bearer challenge metadata returned by an OAuth-protected MCP server."""
 
     resource_metadata_url: str | None
+    scope: str | None = None
 
 
 class MCPHeaderConfigError(ValueError):
@@ -255,6 +256,24 @@ class MCPHeaderConfigError(ValueError):
 # Authorization schemes users commonly type as a prefix before pasting a token.
 _AUTH_SCHEME_ONLY = re.compile(r'^(bearer|oauth|basic|token|apikey|api-key)$', re.IGNORECASE)
 _HEADER_CONTROL_CHARS = re.compile(r'[\x00-\x08\x0a-\x1f\x7f]')
+
+
+class _MCPOAuthAuth(httpx.Auth):
+    """Attach a fresh MCP OAuth bearer token to each Streamable HTTP request.
+
+    Headers copied onto the HTTP client at connection time would go stale for
+    long-lived sessions. Going through the service on every request lets the
+    refresh token rotate before the access token expires.
+    """
+
+    def __init__(self, session: RuntimeMCPSession):
+        self._session = session
+
+    async def async_auth_flow(self, request: httpx.Request):
+        token = await self._session._oauth_access_token()
+        if token:
+            request.headers['Authorization'] = f'Bearer {token}'
+        yield request
 
 
 class _TransportReconnect(Exception):
@@ -370,6 +389,7 @@ class RuntimeMCPSession:
         self._resource_cache: dict[tuple[str, int, int | None, bool], dict] = {}
 
         self.status = MCPSessionStatus.CONNECTING
+        self.oauth_challenge: MCPOAuthChallenge | None = None
 
         self._lifecycle_task = None
         self._shutdown_event = asyncio.Event()
@@ -512,7 +532,7 @@ class RuntimeMCPSession:
         sse_transport = await self.exit_stack.enter_async_context(
             sse_client(
                 self.server_config['url'],
-                headers=self._remote_headers(),
+                headers=await self._remote_request_headers(),
                 timeout=self.server_config.get('timeout', 10),
                 sse_read_timeout=self.server_config.get('ssereadtimeout', 30),
                 httpx_client_factory=httpx_client_factory,
@@ -550,10 +570,11 @@ class RuntimeMCPSession:
         client, which the MCP SDK deliberately does not close for callers.
         """
         async with httpx.AsyncClient(
-            headers=self._remote_headers(),
+            headers=await self._remote_request_headers(),
             timeout=self.server_config.get('timeout', 10),
             follow_redirects=True,
             trust_env=self._remote_http_trust_env(),
+            auth=_MCPOAuthAuth(self),
         ) as http_client:
             async with streamable_http_client(
                 self.server_config['url'],
@@ -566,6 +587,32 @@ class RuntimeMCPSession:
 
     async def _init_streamable_http_server(self):
         self.session = await self.exit_stack.enter_async_context(self._streamable_http_session())
+
+    async def _remote_request_headers(self) -> dict[str, str]:
+        """Configured headers plus the current OAuth bearer token, if any.
+
+        OAuth tokens are attached here rather than persisted into the server
+        config, so refresh does not rewrite user-visible settings and static
+        header secrets stay masked by the existing service layer.
+        """
+        headers = self._remote_headers()
+        token = await self._oauth_access_token()
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
+        return headers
+
+    async def _oauth_access_token(self) -> str | None:
+        service = getattr(self.ap, 'mcp_service', None)
+        getter = getattr(service, 'get_oauth_access_token', None)
+        if not callable(getter) or not self.server_uuid:
+            return None
+        try:
+            return await getter(self.execution_context, self.server_config)
+        except Exception as exc:
+            self.ap.logger.warning(
+                f'MCP server {self.server_name}: OAuth token lookup failed: {self._describe_exception(exc)}'
+            )
+            return None
 
     def _remote_headers(self) -> dict[str, str]:
         """Configured request headers with surrounding whitespace removed.
@@ -627,7 +674,9 @@ class RuntimeMCPSession:
             await self._init_streamable_http_server()
             return
         except Exception as e:
-            if self._extract_oauth_challenge(e) is not None:
+            challenge = self._extract_oauth_challenge(e)
+            if challenge is not None:
+                self.oauth_challenge = challenge
                 self.error_phase = MCPSessionErrorPhase.OAUTH_REQUIRED
                 self.ap.logger.info(
                     f'MCP server {self.server_name}: remote server requires OAuth authorization; '
@@ -1092,7 +1141,13 @@ class RuntimeMCPSession:
                 if metadata_match is None:
                     continue
                 resource_metadata_url = metadata_match.group(1) or metadata_match.group(2)
-                return MCPOAuthChallenge(resource_metadata_url=resource_metadata_url)
+                scope_match = re.search(
+                    r'(?:^|,)\s*scope\s*=\s*(?:"([^"]*)"|([^,\s]+))',
+                    header[bearer_match.end() :],
+                    flags=re.IGNORECASE,
+                )
+                scope = (scope_match.group(1) or scope_match.group(2)) if scope_match else None
+                return MCPOAuthChallenge(resource_metadata_url=resource_metadata_url, scope=scope)
         return None
 
     @staticmethod

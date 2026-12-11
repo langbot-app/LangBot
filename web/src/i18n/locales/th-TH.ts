@@ -3683,7 +3683,19 @@ const thTH = {
       'เซิร์ฟเวอร์ MCP ส่งคืน HTTP {{status}} โปรดตรวจสอบข้อกำหนดการเข้าถึงและบันทึกของเซิร์ฟเวอร์',
     oauthAuthorizationRequired: 'ต้องมีการอนุญาต OAuth',
     oauthAuthorizationRequiredSuggestion:
-      'MCP server นี้ต้องเข้าสู่ระบบด้วย OAuth ซึ่งยังไม่รองรับในขณะนี้ หาก server อนุญาต คุณสามารถเพิ่ม Authorization header ด้วยตนเองได้',
+      'เซิร์ฟเวอร์ MCP นี้ต้องเข้าสู่ระบบด้วย OAuth เลือกอนุญาตเพื่อเข้าสู่ระบบและเชื่อมต่อ',
+    oauthTitle: 'การอนุญาต OAuth',
+    oauthDescription: 'อนุญาตให้ LangBot เข้าถึงเซิร์ฟเวอร์ MCP ระยะไกลนี้ โทเค็นจะถูกจัดเก็บแบบเข้ารหัสและรีเฟรชอัตโนมัติ',
+    oauthAuthorize: 'อนุญาต',
+    oauthAuthorizing: 'กำลังรอการอนุญาตจากเบราว์เซอร์...',
+    oauthAuthorized: 'อนุญาตแล้ว',
+    oauthDisconnect: 'ยกเลิกการเชื่อมต่อ',
+    oauthSaveFirst: 'บันทึกเซิร์ฟเวอร์ MCP นี้ก่อนดำเนินการอนุญาต',
+    oauthContinueInBrowser: 'ดำเนินการอนุญาตให้เสร็จในหน้าต่างเบราว์เซอร์',
+    oauthAuthorizationSuccess: 'อนุญาตสำเร็จ',
+    oauthAuthorizationFailed: 'อนุญาตไม่สำเร็จ: ',
+    oauthDisconnected: 'ลบการอนุญาต OAuth แล้ว',
+    oauthDisconnectFailed: 'ลบการอนุญาตไม่สำเร็จ: ',
     boxDisabledStdioRefused:
       'MCP server แบบ stdio ต้องใช้ Sandbox Box ซึ่งถูกปิดใช้งานในการตั้งค่า (box.enabled = false)',
     boxUnavailableStdioRefused:

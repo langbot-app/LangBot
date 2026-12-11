@@ -3548,7 +3548,19 @@ const zhHans = {
       'MCP 服务器返回 HTTP {{status}}，请检查访问要求和服务器日志。',
     oauthAuthorizationRequired: '需要 OAuth 授权',
     oauthAuthorizationRequiredSuggestion:
-      '此 MCP 服务器需要 OAuth 登录。当前尚不支持 OAuth 登录；如果服务器允许，可以手动添加 Authorization 请求头。',
+      '此 MCP 服务器需要 OAuth 登录。点击“授权”登录并连接。',
+    oauthTitle: 'OAuth 授权',
+    oauthDescription: '授权 LangBot 访问此远程 MCP 服务器。令牌会加密保存并自动刷新。',
+    oauthAuthorize: '授权',
+    oauthAuthorizing: '等待浏览器授权...',
+    oauthAuthorized: '已授权',
+    oauthDisconnect: '取消授权',
+    oauthSaveFirst: '请先保存此 MCP 服务器再进行授权。',
+    oauthContinueInBrowser: '请在浏览器窗口中完成授权。',
+    oauthAuthorizationSuccess: '授权成功',
+    oauthAuthorizationFailed: '授权失败：',
+    oauthDisconnected: '已移除 OAuth 授权',
+    oauthDisconnectFailed: '移除授权失败：',
     boxDisabledStdioRefused:
       'Stdio 模式的 MCP 服务器依赖 Box 沙箱，目前已在配置中禁用（box.enabled = false）。',
     boxUnavailableStdioRefused:

@@ -3781,7 +3781,19 @@ const jaJP = {
       'MCP サーバーが HTTP {{status}} を返しました。アクセス要件とサーバーログを確認してください。',
     oauthAuthorizationRequired: 'OAuth 認可が必要です',
     oauthAuthorizationRequiredSuggestion:
-      'この MCP サーバーには OAuth ログインが必要です。現在は OAuth ログインに対応していません。サーバーが許可している場合は、Authorization ヘッダーを手動で追加してください。',
+      'この MCP サーバーには OAuth ログインが必要です。「認可」を選択してログインしてください。',
+    oauthTitle: 'OAuth 認可',
+    oauthDescription: 'LangBot がこのリモート MCP サーバーへアクセスすることを認可します。トークンは暗号化して保存され、自動更新されます。',
+    oauthAuthorize: '認可',
+    oauthAuthorizing: 'ブラウザでの認可を待っています...',
+    oauthAuthorized: '認可済み',
+    oauthDisconnect: '認可を解除',
+    oauthSaveFirst: '認可する前にこの MCP サーバーを保存してください。',
+    oauthContinueInBrowser: 'ブラウザウィンドウで認可を完了してください。',
+    oauthAuthorizationSuccess: '認可に成功しました',
+    oauthAuthorizationFailed: '認可に失敗しました：',
+    oauthDisconnected: 'OAuth 認可を削除しました',
+    oauthDisconnectFailed: '認可の削除に失敗しました：',
     boxDisabledStdioRefused:
       'Stdio モードの MCP サーバーは Box サンドボックスを必要としますが、設定で無効化されています（box.enabled = false）。',
     boxUnavailableStdioRefused:

@@ -1178,6 +1178,31 @@ export type MCPServer =
       updated_at?: string;
     };
 
+export type MCPOAuthConnectionState =
+  | 'connected'
+  | 'expired'
+  | 'disconnected'
+  | 'authorization_pending';
+
+export interface MCPOAuthConnectionStatus {
+  supported: boolean;
+  status: MCPOAuthConnectionState;
+  connected: boolean;
+  authorization_pending: boolean;
+  expires_at?: number | null;
+  resource?: string | null;
+}
+
+export interface ApiRespMCPOAuthStatus {
+  oauth: MCPOAuthConnectionStatus;
+}
+
+export interface ApiRespMCPOAuthAuthorize {
+  authorization_url: string;
+  state: string;
+  redirect_uri: string;
+}
+
 export interface MCPTool {
   name: string;
   description: string;
