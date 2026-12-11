@@ -10,11 +10,13 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
-use crate::instance;
+use crate::{instance, settings};
 
 #[derive(Deserialize)]
 struct Envelope {
     ok: bool,
+    #[serde(default)]
+    data: serde_json::Value,
     error: Option<EnvelopeError>,
 }
 
@@ -24,15 +26,19 @@ struct EnvelopeError {
 }
 
 /// Runs `lbctl <args> --output json`, streaming stderr lines to the panel as
-/// `lbctl-log` events. Returns the error message from the envelope on failure.
-async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<(), String> {
+/// `lbctl-log` events. Returns the envelope's `data` on success and its error
+/// message on failure. Launcher environment variables are passed along so
+/// they reach Core whenever lbctl starts it.
+pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_json::Value, String> {
     let mut argv: Vec<String> = args.to_vec();
     argv.extend(["--output".into(), "json".into()]);
+    let envs: Vec<(String, String)> = settings::env(app).into_iter().map(|v| (v.name, v.value)).collect();
     let (mut rx, _child) = app
         .shell()
         .sidecar("lbctl")
         .map_err(|e| format!("lbctl is missing from this build: {e}"))?
         .args(argv)
+        .envs(envs)
         .spawn()
         .map_err(|e| format!("failed to run lbctl: {e}"))?;
     let mut stdout = Vec::new();
@@ -57,12 +63,12 @@ async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<(), String> 
         }
     }
     match serde_json::from_slice::<Envelope>(&stdout) {
-        Ok(envelope) if envelope.ok => Ok(()),
+        Ok(envelope) if envelope.ok => Ok(envelope.data),
         Ok(envelope) => Err(envelope
             .error
             .map(|e| e.message)
             .unwrap_or_else(|| "lbctl reported a failure".into())),
-        Err(_) if code == Some(0) => Ok(()),
+        Err(_) if code == Some(0) => Ok(serde_json::Value::Null),
         Err(_) => Err(format!(
             "lbctl exited with code {}: {}",
             code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()),
@@ -71,23 +77,36 @@ async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<(), String> 
     }
 }
 
-fn dir_args(action: &str) -> Vec<String> {
+pub fn dir_args(action: &str) -> Vec<String> {
     vec![action.into(), "--dir".into(), instance::dir().to_string_lossy().into_owned()]
 }
 
 pub async fn perform(app: &AppHandle, op: &str) -> Result<(), String> {
     match op {
         "install" => install(app).await,
-        "start" => call(app, op, &dir_args("start")).await,
-        "stop" | "quit" => call(app, op, &dir_args("stop")).await,
-        "restart" => call(app, op, &dir_args("restart")).await,
+        "start" => call(app, op, &dir_args("start")).await.map(drop),
+        "stop" | "quit" => call(app, op, &dir_args("stop")).await.map(drop),
+        "restart" => call(app, op, &dir_args("restart")).await.map(drop),
         "upgrade" => {
             let mut args = dir_args("upgrade");
             args.push("--yes".into());
-            call(app, op, &args).await
+            call(app, op, &args).await.map(drop)
         }
         other => Err(format!("unknown operation {other}")),
     }
+}
+
+/// `lbctl sysconfig set <key> <value>`; returns lbctl's warnings (for
+/// example an environment variable that overrides the key).
+pub async fn sysconfig_set(app: &AppHandle, key: &str, value: &str) -> Result<Vec<String>, String> {
+    let mut args = vec!["sysconfig".to_string(), "set".into(), key.into(), value.into()];
+    args.extend(["--dir".into(), instance::dir().to_string_lossy().into_owned(), "--yes".into()]);
+    let data = call(app, "configure", &args).await?;
+    Ok(data
+        .get("warnings")
+        .and_then(|w| w.as_array())
+        .map(|w| w.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default())
 }
 
 async fn install(app: &AppHandle) -> Result<(), String> {
@@ -115,7 +134,7 @@ async fn install(app: &AppHandle) -> Result<(), String> {
     let _ = call(app, "install", &dir_args_with("autostart", "disable")).await;
     // Disabling launchd autostart can unload the running service; start is a
     // no-op when it is still healthy.
-    call(app, "install", &dir_args("start")).await
+    call(app, "install", &dir_args("start")).await.map(drop)
 }
 
 fn dir_args_with(group: &str, action: &str) -> Vec<String> {

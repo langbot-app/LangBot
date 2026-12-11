@@ -11,7 +11,8 @@ export type Phase =
   | 'stopping'
   | 'stopped'
   | 'upgrading'
-  | 'restarting';
+  | 'restarting'
+  | 'configuring';
 
 export interface Status {
   phase: Phase;
