@@ -406,6 +406,24 @@ const viVN = {
     close: 'Đóng',
   },
   assistant: {
+    approvalMode: {
+      label: 'Chế độ phê duyệt',
+      auto: 'Tự động',
+      autoDescription:
+        'Chạy mọi bước, kể cả thay đổi, và chỉ dừng khi bạn cần chọn phương án.',
+      pre_approval: 'Phê duyệt trước',
+      pre_approvalDescription:
+        'Hỏi trước mỗi thay đổi. Thao tác nguy hiểm cần xác nhận thêm.',
+      checkpoint: 'Điểm kiểm tra',
+      checkpointDescription:
+        'Bạn phê duyệt kế hoạch trước. Thay đổi trong kế hoạch tự chạy; bước nguy hiểm hoặc ngoài kế hoạch sẽ dừng chờ bạn.',
+      unsupported: 'Máy chủ này chưa hỗ trợ chế độ phê duyệt.',
+      saveFailed: 'Không thể đổi chế độ phê duyệt.',
+      autoApproved: 'Đã tự chạy',
+      autoApprovedHint: 'Đã chạy mà không hỏi theo chế độ phê duyệt.',
+      confirmDangerous:
+        'Tôi hiểu thao tác này nguy hiểm và có thể không hoàn tác được.',
+    },
     feedback: {
       up: 'Hữu ích',
       down: 'Không hữu ích',

@@ -409,6 +409,24 @@ const enUS = {
     close: 'Close',
   },
   assistant: {
+    approvalMode: {
+      label: 'Approval mode',
+      auto: 'Auto',
+      autoDescription:
+        'Runs every step, including changes, and only stops when you need to choose a plan.',
+      pre_approval: 'Pre-approval',
+      pre_approvalDescription:
+        'Asks before each change. Dangerous operations need an extra confirmation.',
+      checkpoint: 'Checkpoint',
+      checkpointDescription:
+        'You approve a plan first. Changes in the plan run on their own; dangerous or unplanned steps stop for you.',
+      unsupported: 'This server does not support approval modes yet.',
+      saveFailed: 'Could not change the approval mode.',
+      autoApproved: 'Auto-run',
+      autoApprovedHint: 'Ran without asking because of the approval mode.',
+      confirmDangerous:
+        'I understand this operation is dangerous and may not be reversible.',
+    },
     feedback: {
       up: 'Helpful',
       down: 'Not helpful',
