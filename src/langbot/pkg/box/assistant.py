@@ -8,6 +8,9 @@ nor bind it, and its ``/workspace`` outlives the session that happens to serve i
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
+import dataclasses
 import datetime
 import posixpath
 import uuid
@@ -17,6 +20,7 @@ from types import SimpleNamespace
 import pydantic
 from langbot_plugin.box.errors import BoxError, BoxValidationError
 from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.entities.io.context import ActionContext
 
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
@@ -47,6 +51,16 @@ _PREPARE = (
 )
 
 
+@dataclasses.dataclass
+class _SandboxTurn:
+    id: str = dataclasses.field(default_factory=lambda: uuid.uuid4().hex)
+    # Releases are keyed by generation so retries and later uses release exactly once.
+    receipts: dict[tuple[str, str], ActionContext] = dataclasses.field(default_factory=dict)
+
+
+_current_turn = contextvars.ContextVar('_assistant_sandbox_turn', default=None)
+
+
 class Settings(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra='forbid')
     enabled: bool = True
@@ -64,6 +78,21 @@ class AssistantSandbox:
         self.box = box
         self.ap = box.ap
         self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    @contextlib.asynccontextmanager
+    async def turn(self):
+        turn = _SandboxTurn()
+        token = _current_turn.set(turn)
+        try:
+            yield
+        finally:
+            _current_turn.reset(token)
+            for (session_id, generation), action in turn.receipts.items():
+                try:
+                    await self.box.client.finish_durable_turn(session_id, generation, turn.id, action)
+                except Exception as exc:
+                    # All user-visible work is complete. The Runtime still has its idle timeout.
+                    self.ap.logger.warning('Could not put the assistant sandbox to sleep: %s', type(exc).__name__)
 
     async def settings(self, context) -> Settings:
         if getattr(self.ap, 'persistence_mgr', None) is None:
@@ -97,6 +126,8 @@ class AssistantSandbox:
             return {**result, 'state': 'unsafe'}
         if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in status.get('features', ()):
             return {**result, 'state': 'outdated'}
+        if 'durable_turn_release' in status.get('features', ()):
+            result['supports_turn_release'] = True
         if not settings.enabled:
             return {**result, 'state': 'off'}
         return result
@@ -167,6 +198,72 @@ class AssistantSandbox:
         except Exception as exc:
             self.ap.logger.warning(f'Could not record use of the assistant sandbox: {type(exc).__name__}')
 
+    def _checkpoints_enabled(self):
+        config = getattr(getattr(self.ap, 'instance_config', None), 'data', {}) or {}
+        return (config.get('box') or {}).get('assistant_workspace_checkpoints') is True
+
+    async def checkpoint(self, context, *, restore=False):
+        if not self._checkpoints_enabled():
+            raise BoxValidationError('Assistant workspace checkpoints are disabled')
+        async with self._lock(context):
+            return await self._transfer_checkpoint(context, restore=restore)
+
+    async def _transfer_checkpoint(self, context, *, restore, only_if_dirty=False, expected_revision=None):
+        from .checkpoints import WorkspaceCheckpoints
+
+        execution, spec = await self._spec(context)
+        if self.box.managed_admission_required or spec.backend not in ('docker', 'nsjail'):
+            raise BoxValidationError('Checkpoint requires a self-hosted Docker or nsjail backend')
+        call = getattr(self.box.client, 'workspace_checkpoint', None)
+        if call is None:
+            raise BoxValidationError('Upgrade the Box SDK and Runtime to use checkpoints')
+
+        async def transfer(spec, **params):
+            return await call(spec, self.box._action_context(execution), **params)
+
+        store = WorkspaceCheckpoints(self.ap)
+        if restore:
+            return await store.restore(execution, spec, transfer, expected_revision=expected_revision)
+        writer, info = await transfer(spec, identity=True)
+        if only_if_dirty:
+            _, head = await store.current(execution)
+            if (
+                info['awake']
+                or not info['exists']
+                or not info['activity']
+                or (head and writer != head['writer'])
+                or head.get('activity') == info['activity']
+            ):
+                return
+        return await store.save(execution, spec, transfer, activity=info['activity'])
+
+    async def _delete_workspace(self, execution, spec, *, idle_since=None):
+        action = self.box._action_context(execution)
+
+        async def delete_local():
+            if idle_since is not None and self._checkpoints_enabled() and spec.backend in ('docker', 'nsjail'):
+                return await self.box.client.delete_durable_workspace(spec, action_context=action, only_if_asleep=True)
+            await self.box.client.delete_durable_workspace(spec, action_context=action)
+            return True
+
+        if not self._checkpoints_enabled():
+            if getattr(self.ap, 'storage_mgr', None) is None:
+                return await delete_local()
+            # Disabling future captures must not retain an old snapshot after reset.
+            from .checkpoints import WorkspaceCheckpoints
+
+            old, _ = await WorkspaceCheckpoints(self.ap).current(execution)
+            if old is None:
+                return await delete_local()
+        from .checkpoints import WorkspaceCheckpoints
+
+        identify = getattr(self.box.client, 'workspace_checkpoint', None)
+        if spec.backend in ('docker', 'nsjail') and identify is not None:
+            writer, _ = await identify(spec, action, identity=True)
+        else:
+            writer = uuid.uuid4().hex
+        return await WorkspaceCheckpoints(self.ap).clear(execution, writer, delete_local, idle_since=idle_since)
+
     async def cleanup_idle(self, context, *, now: datetime.datetime | None = None) -> bool:
         """Delete the files of a sandbox nobody used for the retention period; True when deleted.
 
@@ -174,7 +271,7 @@ class AssistantSandbox:
         uses were recorded) starts its period now.
         """
         days = self.retention_days()
-        if days <= 0:
+        if days <= 0 and not self._checkpoints_enabled():
             return False
         state = await self.state(context)
         if state['state'] not in ('ready', 'off'):
@@ -187,11 +284,19 @@ class AssistantSandbox:
                 if kept.get('exists'):
                     await self._set_last_used(context.workspace_uuid, now)
                 return False
-            if now - last_used < datetime.timedelta(days=days):
+            if days <= 0 or now - last_used < datetime.timedelta(days=days):
+                if (
+                    self._checkpoints_enabled()
+                    and state['state'] == 'ready'
+                    and state.get('backend') in ('docker', 'nsjail')
+                ):
+                    await self._transfer_checkpoint(context, restore=False, only_if_dirty=True)
                 return False
             execution, spec = await self._spec(context)
-            await self.box.client.delete_durable_workspace(spec, action_context=self.box._action_context(execution))
-            await self._set_last_used(context.workspace_uuid, None)
+            if not await self._delete_workspace(execution, spec, idle_since=last_used):
+                return False
+            if not self._checkpoints_enabled():
+                await self._set_last_used(context.workspace_uuid, None)
         return True
 
     async def reset(self, context) -> dict:
@@ -201,7 +306,7 @@ class AssistantSandbox:
             raise SandboxUnavailable(state['state'])
         async with self._lock(context):
             execution, spec = await self._spec(context)
-            await self.box.client.delete_durable_workspace(spec, action_context=self.box._action_context(execution))
+            await self._delete_workspace(execution, spec)
         return await self.describe(context)
 
     async def call(self, context, name: str, parameters: dict):
@@ -300,7 +405,25 @@ class AssistantSandbox:
             _sandbox_e2b_config=selection['e2b'],
             _sandbox_limits=selection.get('limits', {}),
         )
+        if self._checkpoints_enabled() and selection['backend'] in ('docker', 'nsjail'):
+            from .checkpoints import WorkspaceCheckpoints
+
+            _, head = await WorkspaceCheckpoints(self.ap).current(execution)
+            if head.get('revision') and 'entries' in head:
+                _, checked_spec = await self._spec(context)
+                writer, kept = await self.box.client.workspace_checkpoint(
+                    checked_spec, self.box._action_context(execution), identity=True
+                )
+                if writer != head['writer'] and (
+                    kept.get('exists') or execution.placement_generation <= head['generation']
+                ):
+                    raise BoxValidationError('A different Runtime owns this checkpoint. Explicit restore is required')
+                if not kept.get('exists'):
+                    await self._transfer_checkpoint(context, restore=True, expected_revision=head['revision'])
         service = RunnerBoxService(self.box)
+        turn = _current_turn.get()
+        if turn is not None and state.get('supports_turn_release') and 'durable_turn_id' in BoxSpec.model_fields:
+            payload['durable_turn_id'] = turn.id
         item = await self.box.create_session(
             execution,
             payload,
@@ -309,6 +432,8 @@ class AssistantSandbox:
             selected_limits=selection.get('limits', {}),
             query=query,
         )
+        if turn is not None and item.get('durable_turn_tracked'):
+            turn.receipts[item['session_id'], item['session_generation']] = self.box._action_context(execution)
         await service.bind(execution, query, run_id, item['session_id'], durable=ASSISTANT_WORKSPACE)
         query._box_binding.spec.update(
             durable_workspace=ASSISTANT_WORKSPACE,
