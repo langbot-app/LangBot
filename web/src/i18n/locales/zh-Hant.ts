@@ -398,6 +398,9 @@ const zhHant = {
       autoApproved: '已自動執行',
       autoApprovedHint: '依審批模式未經詢問直接執行。',
       confirmDangerous: '我了解此操作有危險，且可能無法復原。',
+      planTitle: '確認這個計畫',
+      planHint:
+        '核准後，計畫內的修改會自動執行；危險或計畫外的操作仍會暫停等你確認。',
     },
     feedback: {
       up: '有幫助',

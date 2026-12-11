@@ -399,6 +399,9 @@ const zhHans = {
       autoApproved: '已自动执行',
       autoApprovedHint: '根据审批模式未经询问直接执行。',
       confirmDangerous: '我了解此操作有危险，且可能无法撤销。',
+      planTitle: '确认这个计划',
+      planHint:
+        '批准后，计划内的修改会自动执行；危险或计划外的操作仍会暂停等你确认。',
     },
     feedback: {
       up: '有帮助',

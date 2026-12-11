@@ -423,6 +423,9 @@ const viVN = {
       autoApprovedHint: 'Đã chạy mà không hỏi theo chế độ phê duyệt.',
       confirmDangerous:
         'Tôi hiểu thao tác này nguy hiểm và có thể không hoàn tác được.',
+      planTitle: 'Phê duyệt kế hoạch này',
+      planHint:
+        'Sau đó, các thay đổi trong kế hoạch sẽ tự chạy. Các bước nguy hiểm hoặc ngoài kế hoạch vẫn dừng lại để bạn xác nhận.',
     },
     feedback: {
       up: 'Hữu ích',

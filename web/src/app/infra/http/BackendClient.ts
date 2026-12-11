@@ -762,6 +762,8 @@ export class BackendClient extends BaseHttpClient {
       revision: number;
       text?: string;
       approved?: boolean;
+      /** Required with approved when a pending call is dangerous. */
+      confirm_dangerous?: boolean;
       choices?: Record<string, string>;
       continue_run?: boolean;
       model_uuid?: string;

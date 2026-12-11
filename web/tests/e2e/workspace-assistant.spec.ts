@@ -2139,3 +2139,60 @@ test('a new conversation starts in the mode picked last; older servers keep it r
   expect(turn).not.toHaveProperty('approval_mode');
   await expect(mode).toBeDisabled();
 });
+
+test('a checkpoint pause shows the plan and is approved like any batch', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 5,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    messages: [{ role: 'user', content: 'Rename my bot' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.update', arguments: { uuid: 'b1' } },
+      },
+    ],
+    pending: [
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.update', arguments: { uuid: 'b1' } },
+        operation: {
+          id: 'bot.update',
+          label: { en_US: 'Update bot' },
+          risk: 'write',
+        },
+      },
+    ],
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 6,
+        status: 'ready',
+        pending: [],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(assistant.getByText('Approve this plan')).toBeVisible();
+  await expect(
+    assistant.getByLabel(/I understand this operation is dangerous/),
+  ).toHaveCount(0);
+  await assistant.getByRole('button', { name: 'Confirm and execute' }).click();
+  await expect
+    .poll(() => turn)
+    .toEqual(expect.objectContaining({ revision: 5, approved: true }));
+  expect(turn).not.toHaveProperty('confirm_dangerous');
+});
