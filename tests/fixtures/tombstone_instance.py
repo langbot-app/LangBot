@@ -20,8 +20,8 @@ async def scan_idle_fixture(ap):
         uow.session.add(
             WorkspaceMessageUsageDaily(workspace_uuid=binding.workspace_uuid, usage_date=old, message_count=1)
         )
-        await uow.session.flush()
-        await (await uow.session.connection()).run_sync(migration.backfill)
+    async with ap.persistence_mgr.get_db_engine().begin() as connection:
+        await connection.run_sync(migration.backfill)
     assert await tombstone.sweep_one(ap, execution, dry_run=True) == 1
     count = await tombstone.sweep_one(ap, execution, dry_run=False)
     Path('scan-count').write_text(str(count))

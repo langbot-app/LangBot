@@ -311,7 +311,7 @@ def instance(request):
             (directory / 'instance-metadata.json').write_text(json.dumps(metadata, indent=2))
             print(f'PERMISSION_E2E_ARTIFACTS={directory}', flush=True)
             with httpx.Client(base_url=f'http://127.0.0.1:{ports[0]}', timeout=120, trust_env=False) as client:
-                deadline = time.monotonic() + 180
+                deadline = time.monotonic() + int(os.environ.get('LANGBOT_PERMISSION_STARTUP_TIMEOUT', '180'))
                 while time.monotonic() < deadline:
                     assert process.poll() is None, f'Core exited; inspect {directory.name} logs'
                     try:
