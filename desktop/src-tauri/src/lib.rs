@@ -1,0 +1,340 @@
+//! LangBot Desktop: a tray app that installs and runs a local LangBot through
+//! the bundled `lbctl` sidecar. All install/start/stop/upgrade logic lives in
+//! lbctl's native driver; this shell only drives it and shows the state.
+
+mod instance;
+mod lbctl;
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_opener::OpenerExt;
+
+/// Cloud CTA target. UTM tags let Space attribute sign-ups to the desktop app.
+pub const CLOUD_URL: &str =
+    "https://cloud.langbot.app/?utm_source=langbot_desktop&utm_medium=app&utm_campaign=desktop_beta";
+
+/// Core's first start (migrations + cold bytecode) took ~140 s on a fast
+/// server, so allow a generous window before calling a start a failure.
+const START_GRACE: Duration = Duration::from_secs(600);
+
+#[derive(Default)]
+struct AppState {
+    /// The lbctl operation in flight, if any ("install", "start", ...).
+    busy: Mutex<Option<String>>,
+    /// Set when a start was issued; the UI shows "starting" until healthy.
+    starting_since: Mutex<Option<Instant>>,
+    last_error: Mutex<Option<String>>,
+}
+
+#[derive(Serialize, Clone)]
+struct Status {
+    /// not_installed | installing | starting | running | stopping | stopped | upgrading | restarting
+    phase: String,
+    version: Option<String>,
+    endpoint: Option<String>,
+    instance_dir: String,
+    last_error: Option<String>,
+    app_version: String,
+}
+
+fn compute_status(app: &AppHandle, state: &AppState) -> Status {
+    let dir = instance::dir();
+    let record = instance::read_record(&dir);
+    let busy = state.busy.lock().unwrap().clone();
+    let healthy = record.as_ref().map(|r| instance::healthy(r.port)).unwrap_or(false);
+    let phase = if let Some(op) = busy.as_deref() {
+        match op {
+            "install" => "installing",
+            "stop" | "quit" => "stopping",
+            "upgrade" => "upgrading",
+            "restart" => "restarting",
+            _ => "starting",
+        }
+        .to_string()
+    } else if record.is_none() {
+        "not_installed".to_string()
+    } else if healthy {
+        *state.starting_since.lock().unwrap() = None;
+        "running".to_string()
+    } else {
+        let mut since = state.starting_since.lock().unwrap();
+        match *since {
+            Some(t) if t.elapsed() < START_GRACE => "starting".to_string(),
+            Some(_) => {
+                *since = None;
+                *state.last_error.lock().unwrap() = Some(
+                    "LangBot did not become healthy in time. Open the logs folder to see why.".into(),
+                );
+                "stopped".to_string()
+            }
+            None => "stopped".to_string(),
+        }
+    };
+    Status {
+        phase,
+        version: record.as_ref().map(|r| r.core_version.clone()),
+        endpoint: record.as_ref().map(|r| r.endpoint.clone()),
+        instance_dir: dir.to_string_lossy().into_owned(),
+        last_error: state.last_error.lock().unwrap().clone(),
+        app_version: app.package_info().version.to_string(),
+    }
+}
+
+#[tauri::command]
+fn status(app: AppHandle, state: State<'_, AppState>) -> Status {
+    compute_status(&app, &state)
+}
+
+/// Runs one lbctl lifecycle operation in the background. Returns an error
+/// immediately if another operation is still running.
+fn run_op(app: &AppHandle, op: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    {
+        let mut busy = state.busy.lock().unwrap();
+        if let Some(current) = busy.as_deref() {
+            return Err(format!("busy: {current}"));
+        }
+        *busy = Some(op.to_string());
+    }
+    *state.last_error.lock().unwrap() = None;
+    let app = app.clone();
+    let op = op.to_string();
+    tauri::async_runtime::spawn(async move {
+        let result = lbctl::perform(&app, &op).await;
+        let state = app.state::<AppState>();
+        match &result {
+            Ok(()) if matches!(op.as_str(), "install" | "start" | "restart" | "upgrade") => {
+                *state.starting_since.lock().unwrap() = Some(Instant::now());
+            }
+            Ok(()) => *state.starting_since.lock().unwrap() = None,
+            Err(message) => *state.last_error.lock().unwrap() = Some(message.clone()),
+        }
+        *state.busy.lock().unwrap() = None;
+        let _ = app.emit("op-finished", serde_json::json!({ "op": op, "ok": result.is_ok(), "error": result.err() }));
+        let status = compute_status(&app, &state);
+        let _ = app.emit("status", status);
+        if op == "quit" {
+            app.exit(0);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn install(app: AppHandle) -> Result<(), String> {
+    run_op(&app, "install")
+}
+
+#[tauri::command]
+fn start(app: AppHandle) -> Result<(), String> {
+    run_op(&app, "start")
+}
+
+#[tauri::command]
+fn stop(app: AppHandle) -> Result<(), String> {
+    run_op(&app, "stop")
+}
+
+#[tauri::command]
+fn restart(app: AppHandle) -> Result<(), String> {
+    run_op(&app, "restart")
+}
+
+#[tauri::command]
+fn upgrade(app: AppHandle) -> Result<(), String> {
+    run_op(&app, "upgrade")
+}
+
+fn endpoint() -> Result<String, String> {
+    instance::read_record(&instance::dir())
+        .map(|r| r.endpoint)
+        .ok_or_else(|| "LangBot is not installed".to_string())
+}
+
+/// Opens the LangBot web UI in its own app window. The window loads a remote
+/// (localhost) URL and is not listed in any capability, so it has no IPC.
+#[tauri::command]
+fn open_dashboard(app: AppHandle) -> Result<(), String> {
+    let url = endpoint()?;
+    if let Some(window) = app.get_webview_window("dashboard") {
+        let _ = window.unminimize();
+        window.show().map_err(|e| e.to_string())?;
+        return window.set_focus().map_err(|e| e.to_string());
+    }
+    let parsed = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    WebviewWindowBuilder::new(&app, "dashboard", WebviewUrl::External(parsed))
+        .title("LangBot")
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(900.0, 600.0)
+        .center()
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_in_browser(app: AppHandle) -> Result<(), String> {
+    let url = endpoint()?;
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_cloud(app: AppHandle) -> Result<(), String> {
+    app.opener().open_url(CLOUD_URL, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    // Only our own sites; the panel never needs anything else.
+    let allowed = ["https://langbot.app", "https://docs.langbot.app", "https://space.langbot.app", "https://cloud.langbot.app"];
+    if !allowed.iter().any(|prefix| url == *prefix || url.starts_with(&format!("{prefix}/")) || url.starts_with(&format!("{prefix}?"))) {
+        return Err("link not allowed".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_folder(app: AppHandle, kind: String) -> Result<(), String> {
+    let dir = instance::dir();
+    let path = match kind.as_str() {
+        "logs" => dir.join("logs"),
+        "data" => dir.join("data"),
+        _ => dir,
+    };
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn log_tail(lines: Option<usize>) -> String {
+    instance::log_tail(&instance::dir(), lines.unwrap_or(200))
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn quit(app: &AppHandle) {
+    let installed = instance::read_record(&instance::dir()).is_some();
+    if !installed || run_op(app, "quit").is_err() {
+        app.exit(0);
+    }
+    // Hide windows while LangBot stops; run_op exits the app when done.
+    for (_, window) in app.webview_windows() {
+        let _ = window.hide();
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let zh = instance::prefers_chinese();
+    let t = |zh_text: &'static str, en_text: &'static str| if zh { zh_text } else { en_text };
+    let panel = MenuItem::with_id(app, "panel", t("打开控制面板", "Open control panel"), true, None::<&str>)?;
+    let dashboard = MenuItem::with_id(app, "dashboard", t("打开 LangBot", "Open LangBot"), true, None::<&str>)?;
+    let start = MenuItem::with_id(app, "start", t("启动", "Start"), true, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", t("停止", "Stop"), true, None::<&str>)?;
+    let cloud = MenuItem::with_id(app, "cloud", t("需要 24 小时在线？试试 LangBot Cloud", "Need 24/7 uptime? Try LangBot Cloud"), true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", t("退出（停止 LangBot）", "Quit (stops LangBot)"), true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&panel, &dashboard, &sep1, &start, &stop, &sep2, &cloud, &sep3, &quit_item])?;
+    TrayIconBuilder::with_id("main")
+        .icon(app.default_window_icon().cloned().expect("bundle icon"))
+        .tooltip("LangBot")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "panel" => show_main(app),
+            "dashboard" => {
+                if open_dashboard(app.clone()).is_err() {
+                    show_main(app);
+                }
+            }
+            "start" => {
+                let _ = run_op(app, "start");
+                show_main(app);
+            }
+            "stop" => {
+                let _ = run_op(app, "stop");
+            }
+            "cloud" => {
+                let _ = open_cloud(app.clone());
+            }
+            "quit" => quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            status,
+            install,
+            start,
+            stop,
+            restart,
+            upgrade,
+            open_dashboard,
+            open_in_browser,
+            open_cloud,
+            open_link,
+            open_folder,
+            log_tail
+        ])
+        .setup(|app| {
+            build_tray(app.handle())?;
+            // Opening the app means "I want my bot running": start an
+            // installed but stopped instance right away.
+            let handle = app.handle().clone();
+            if let Some(record) = instance::read_record(&instance::dir()) {
+                if !instance::healthy(record.port) {
+                    let _ = run_op(&handle, "start");
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the panel keeps LangBot running in the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building LangBot Desktop");
+
+    app.run(|app, event| match event {
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show_main(app),
+        RunEvent::ExitRequested { api, code, .. } => {
+            // Last window closed: stay in the tray. Explicit exits carry a code.
+            if code.is_none() {
+                api.prevent_exit();
+            }
+        }
+        _ => {
+            let _ = app;
+        }
+    });
+}

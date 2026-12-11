@@ -1,0 +1,335 @@
+import { invoke } from '@tauri-apps/api/core';
+import {
+  AlertCircle,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Circle,
+  Cloud,
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  Loader2,
+  Play,
+  RotateCw,
+  Square,
+  X,
+} from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import logo from './assets/logo.png';
+import { t } from './i18n';
+import { useDesktop, useElapsed, type Phase } from './useDesktop';
+
+const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting'];
+
+export default function App() {
+  const { status, opLog, doneSteps, failedStep, opStartedAt, actionError, run, call } = useDesktop();
+  const phase = status?.phase;
+  const busy = phase ? BUSY.includes(phase) : false;
+  const elapsed = useElapsed(opStartedAt, busy);
+  const error = actionError ?? status?.last_error ?? null;
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex items-center gap-3 px-5 pt-5 pb-4">
+        <img src={logo} alt="" className="size-9 rounded-[10px]" />
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <h1 className="text-[17px] font-semibold tracking-tight">LangBot</h1>
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+            Desktop {t.beta}
+          </span>
+        </div>
+        {status && <span className="text-xs text-muted-foreground">v{status.app_version}</span>}
+      </header>
+
+      <main className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 pb-4">
+        {!status ? (
+          <Card>
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" />
+            </div>
+          </Card>
+        ) : phase === 'not_installed' ? (
+          <Card>
+            <h2 className="text-base font-semibold">{t.welcomeTitle}</h2>
+            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{t.welcomeBody}</p>
+            <PrimaryButton className="mt-4 w-full" onClick={() => run('install')}>
+              <Play className="size-4" />
+              {t.install}
+            </PrimaryButton>
+            <p className="mt-3 truncate text-xs text-muted-foreground" title={status.instance_dir}>
+              {t.installHint}{status.instance_dir}
+            </p>
+          </Card>
+        ) : phase === 'installing' ? (
+          <Card>
+            <StatusLine phase="installing" extra={opStartedAt ? t.elapsed(elapsed) : undefined} />
+            <ol className="mt-4 flex flex-col gap-2.5">
+              {t.steps.map((label, index) => {
+                const state =
+                  failedStep === index ? 'failed' : index < doneSteps ? 'done' : index === doneSteps ? 'active' : 'todo';
+                return <Step key={label} label={label} state={state} />;
+              })}
+            </ol>
+            {doneSteps >= 4 && <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{t.slowHint}</p>}
+            <LogPanel lines={opLog} />
+          </Card>
+        ) : (
+          <Card>
+            <StatusLine
+              phase={phase!}
+              extra={busy && opStartedAt ? t.elapsed(elapsed) : status.version ?? undefined}
+            />
+            <p className="mt-1.5 text-sm text-muted-foreground">
+              {phase === 'running'
+                ? t.runningBody
+                : phase === 'stopped'
+                  ? t.stoppedBody
+                  : phase === 'starting'
+                    ? t.startingBody
+                    : ''}
+            </p>
+            {phase === 'starting' && elapsed > 30 && (
+              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.slowHint}</p>
+            )}
+
+            {phase === 'running' && status.endpoint && <Address url={status.endpoint} />}
+
+            <div className="mt-4 flex gap-2">
+              {phase === 'running' ? (
+                <>
+                  <PrimaryButton className="flex-1" onClick={() => call('open_dashboard')}>
+                    {t.open}
+                  </PrimaryButton>
+                  <IconButton title={t.openBrowser} onClick={() => call('open_in_browser')}>
+                    <ExternalLink className="size-4" />
+                  </IconButton>
+                  <IconButton title={t.restart} onClick={() => run('restart')}>
+                    <RotateCw className="size-4" />
+                  </IconButton>
+                  <IconButton title={t.stop} onClick={() => run('stop')}>
+                    <Square className="size-4" />
+                  </IconButton>
+                </>
+              ) : phase === 'stopped' ? (
+                <PrimaryButton className="flex-1" onClick={() => run('start')}>
+                  <Play className="size-4" />
+                  {t.start}
+                </PrimaryButton>
+              ) : (
+                <PrimaryButton className="flex-1" disabled>
+                  <Loader2 className="size-4 animate-spin" />
+                  {t.phase[phase!]}
+                </PrimaryButton>
+              )}
+            </div>
+            <LogPanel lines={opLog} fileTail />
+          </Card>
+        )}
+
+        {error && !busy && (
+          <ErrorBanner
+            message={error}
+            onRetry={phase === 'not_installed' ? () => run('install') : phase === 'stopped' ? () => run('start') : undefined}
+            onLogs={() => call('open_folder', { kind: 'logs' })}
+          />
+        )}
+
+        <CloudCard onClick={() => call('open_cloud')} />
+      </main>
+
+      <footer className="flex items-center gap-4 border-t border-border px-5 py-3 text-xs text-muted-foreground">
+        <FooterLink onClick={() => call('open_folder', { kind: 'logs' })}>
+          <FolderOpen className="size-3.5" />
+          {t.logsFolder}
+        </FooterLink>
+        <FooterLink onClick={() => call('open_folder', { kind: 'data' })}>
+          <FolderOpen className="size-3.5" />
+          {t.dataFolder}
+        </FooterLink>
+        <span className="flex-1" />
+        <FooterLink onClick={() => call('open_link', { url: 'https://docs.langbot.app' })}>{t.footerDocs}</FooterLink>
+        <FooterLink onClick={() => call('open_link', { url: 'https://space.langbot.app' })}>{t.footerMarket}</FooterLink>
+      </footer>
+    </div>
+  );
+}
+
+function Card({ children }: { children: ReactNode }) {
+  return <section className="rounded-xl border border-border bg-card p-4 shadow-xs">{children}</section>;
+}
+
+function StatusLine({ phase, extra }: { phase: Phase; extra?: string }) {
+  const color =
+    phase === 'running'
+      ? 'bg-emerald-500'
+      : phase === 'stopped'
+        ? 'bg-zinc-400'
+        : phase === 'not_installed'
+          ? 'bg-zinc-300'
+          : 'bg-amber-500 animate-pulse';
+  return (
+    <div className="flex items-center gap-2">
+      <span className={`size-2 rounded-full ${color}`} />
+      <span className="text-sm font-semibold">{t.phase[phase]}</span>
+      {extra && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{extra}</span>}
+    </div>
+  );
+}
+
+function Step({ label, state }: { label: string; state: 'done' | 'active' | 'todo' | 'failed' }) {
+  return (
+    <li className="flex items-center gap-2.5 text-sm">
+      {state === 'done' ? (
+        <span className="flex size-4 items-center justify-center rounded-full bg-emerald-500 text-white">
+          <Check className="size-3" strokeWidth={3} />
+        </span>
+      ) : state === 'active' ? (
+        <Loader2 className="size-4 animate-spin text-primary" />
+      ) : state === 'failed' ? (
+        <span className="flex size-4 items-center justify-center rounded-full bg-destructive text-white">
+          <X className="size-3" strokeWidth={3} />
+        </span>
+      ) : (
+        <Circle className="size-4 text-border" />
+      )}
+      <span className={state === 'todo' ? 'text-muted-foreground' : state === 'active' ? 'font-medium' : ''}>
+        {label}
+      </span>
+    </li>
+  );
+}
+
+function Address({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mt-3 flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
+      <span className="text-muted-foreground">{t.address}</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{url}</span>
+      <button
+        type="button"
+        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        onClick={() => {
+          navigator.clipboard.writeText(url).then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          });
+        }}
+      >
+        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        {copied ? t.copied : t.copy}
+      </button>
+    </div>
+  );
+}
+
+/** Collapsible log: lbctl step output, plus the Core log tail when asked. */
+function LogPanel({ lines, fileTail = false }: { lines: string[]; fileTail?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [tail, setTail] = useState('');
+  useEffect(() => {
+    if (!open || !fileTail) return;
+    const load = () => invoke<string>('log_tail', { lines: 120 }).then(setTail).catch(() => {});
+    load();
+    const timer = window.setInterval(load, 2000);
+    return () => window.clearInterval(timer);
+  }, [open, fileTail]);
+  const text = [lines.join('\n'), tail].filter(Boolean).join('\n');
+  return (
+    <div className="mt-4">
+      <button
+        type="button"
+        className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <ChevronDown className={`size-3.5 transition-transform ${open ? '' : '-rotate-90'}`} />
+        {open ? t.hideLogs : t.showLogs}
+      </button>
+      {open && (
+        <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-200">
+          {text || '…'}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+function ErrorBanner({ message, onRetry, onLogs }: { message: string; onRetry?: () => void; onLogs: () => void }) {
+  return (
+    <section className="rounded-xl border border-destructive/30 bg-destructive/5 p-3.5">
+      <div className="flex items-start gap-2">
+        <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-destructive">{t.errorTitle}</p>
+          <p className="mt-1 max-h-24 overflow-auto text-xs leading-relaxed break-words whitespace-pre-wrap text-foreground/80">
+            {message}
+          </p>
+          <div className="mt-2 flex gap-3 text-xs">
+            {onRetry && (
+              <button type="button" className="font-medium text-destructive hover:underline" onClick={onRetry}>
+                {t.retry}
+              </button>
+            )}
+            <button type="button" className="text-muted-foreground hover:text-foreground" onClick={onLogs}>
+              {t.logsFolder}
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function CloudCard({ onClick }: { onClick: () => void }) {
+  return (
+    <section className="relative overflow-hidden rounded-xl bg-gradient-to-br from-[#2f6fdb] to-[#4a93e6] p-4 text-white shadow-sm">
+      <Cloud className="pointer-events-none absolute -top-3 -right-3 size-24 text-white/10" strokeWidth={1.5} />
+      <h2 className="relative text-[15px] font-semibold">{t.cloudTitle}</h2>
+      <p className="relative mt-1.5 text-[13px] leading-relaxed text-white/85">{t.cloudBody}</p>
+      <button
+        type="button"
+        onClick={onClick}
+        className="relative mt-3 inline-flex items-center gap-1.5 rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-[#2f6fdb] shadow-sm transition hover:bg-white/90"
+      >
+        {t.cloudCta}
+        <ArrowUpRight className="size-4" />
+      </button>
+    </section>
+  );
+}
+
+function PrimaryButton({
+  children,
+  className = '',
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-60 ${className}`}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+
+function IconButton({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      className="inline-flex size-9 items-center justify-center rounded-lg border border-border bg-card text-foreground/80 transition hover:bg-muted"
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+
+function FooterLink({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" className="flex items-center gap-1 hover:text-foreground" onClick={onClick}>
+      {children}
+    </button>
+  );
+}
