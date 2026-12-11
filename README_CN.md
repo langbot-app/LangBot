@@ -24,7 +24,7 @@
 <a href="https://langbot.app/docs/zh/insight/guide">文档</a> ｜
 <a href="https://cloud.langbot.app">在线使用</a> ｜
 <a href="https://space.langbot.app/market">扩展市场</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">路线图</a>
+<a href="https://langbot.app/zh/roadmap">路线图</a>
 
 </div>
 

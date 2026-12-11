@@ -21,7 +21,7 @@ English / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本�
 <a href="https://langbot.app/docs/en/insight/guide">Docs</a> ｜
 <a href="https://cloud.langbot.app">Use Online</a> ｜
 <a href="https://space.langbot.app/market">Extension Marketplace</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">Roadmap</a>
+<a href="https://langbot.app/en/roadmap">Roadmap</a>
 
 </div>
 
