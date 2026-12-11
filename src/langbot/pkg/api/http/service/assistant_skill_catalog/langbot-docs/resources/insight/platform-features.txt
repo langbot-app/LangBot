@@ -241,3 +241,32 @@ P.S. Not tested
 ## Slack
 
 ## LINE
+
+## WhatsApp
+P.S. Unit-tested only; not verified against a live WhatsApp number
+
+### Receive
+| Feature | Status | Remarks |
+| --- | --- | --- |
+| Receive private messages | ✅ |  |
+| Receive group mention messages | ✅ | Mapped to a group chat; not verified against a live group |
+| Receive group regular messages | ✅ | Mapped to a group chat; not verified against a live group |
+| Receive image messages | ✅ |  |
+| Receive voice messages | ✅ | Audio messages |
+| Receive file messages | ✅ | Documents |
+| Receive rich text messages | ✅ | Media with a caption |
+| Get private message event user name | ✅ | Contact name from the webhook; there is no profile lookup API |
+| Get group message event group name | ❌ | The webhook carries no group name; the group entity is named after the group id |
+| Get group message event sender name | ✅ | Contact name from the webhook |
+
+### Send
+| Feature | Status | Remarks |
+| --- | --- | --- |
+| Reply to private messages | ✅ |  |
+| Reply to group messages | ✅ | Not verified against a live group |
+| Reply with image messages | ✅ |  |
+| Reply with voice messages | ✅ | aac, amr, mpeg, mp4 and ogg (opus) |
+| Reply with file messages | ✅ | Documents |
+| Reply with rich text messages | ❌ | Text and media are sent as separate WhatsApp messages |
+| Send proactive messages | ✅ | Free-form only inside the 24-hour customer service window; outside it approved templates or the configured fallback template |
+| Send streaming response | ❌ | A reply is sent once, complete |
