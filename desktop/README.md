@@ -20,18 +20,6 @@ LangBot Desktop (Tauri v2, system WebView)
 - Lifecycle: after install the app disables lbctl's autostart (LaunchAgent / login item), so LangBot runs while the app runs. Opening the app starts an installed instance; closing the panel keeps it in the tray; "Quit" stops LangBot and exits.
 - "Open LangBot" opens the local web UI in a separate app window. That window loads `http://127.0.0.1:<port>` and has no Tauri IPC permissions (see `src-tauri/capabilities/default.json`).
 
-## Runtime settings
-
-The gear icon (or the tray's "Runtime settings") opens a settings page:
-
-| Setting | Stored in | Applied by |
-| --- | --- | --- |
-| HTTP/HTTPS proxy, webhook base URL, GitHub mirrors, tool call timeout, Box mode (this computer / Docker / off) | `data/config.yaml` keys `proxy.*`, `api.webhook_prefix`, `plugin.github_mirror.enabled`, `plugin.tool_call_timeout_seconds`, `box.enabled` / `box.backend` | `lbctl sysconfig set` (keeps the file layout, reports env overrides) |
-| Environment variables | `settings.json` in the app config directory | passed to every lbctl call; lbctl's process-mode runner (macOS/Windows with autostart off) hands them to Core, Plugin Runtime and Box |
-| LangBot version | lbctl deployment record | "Check for updates" = `lbctl upgrade --dry-run`; "Upgrade" = `lbctl upgrade --yes` |
-
-Saving while LangBot runs restarts it. Anything else: "Open config.yaml". Not editable here yet: the HTTP port and the plugin PyPI index (both live in lbctl's deployment record and are re-applied as environment variables on every start).
-
 ## Develop
 
 Prerequisites: Node 22, Rust stable, and on Linux the Tauri system packages (`libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`).
@@ -65,7 +53,6 @@ The beta is not code-signed (macOS bundles are ad-hoc signed only).
 
 - macOS: the first open is blocked ("Apple cannot verify..."). Open **System Settings → Privacy & Security** and click **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/LangBot.app`.
 - Windows: SmartScreen shows "Windows protected your PC". Click **More info → Run anyway**.
-- Windows: the first LangBot start may show a Windows Security prompt asking whether `python.exe` may use public networks. Local use works either way; allowing it is only needed to reach LangBot from other devices. On organization-managed PCs the Allow button can be disabled; just close the prompt.
 
 ## Known limits
 
@@ -73,5 +60,4 @@ The beta is not code-signed (macOS bundles are ad-hoc signed only).
 - About 500 MB of RAM while running.
 - Box uses lbctl's native default, the host backend: agent commands run as the current user without a sandbox.
 - macOS apps launched from Finder get a minimal `PATH`, so stdio MCP servers that need `node`/`npx` may not find them.
-- Desktop can run next to an existing lbctl native instance (needs lbctl with langbot-cli#82). It picks its own HTTP and Plugin Runtime debug ports. If that instance already holds the Box port 5410, Desktop still runs, but stdio MCP servers inside Box are unavailable.
 - No auto-update of the app yet. `lbctl upgrade` (exposed as the `upgrade` command) upgrades Core.

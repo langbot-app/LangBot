@@ -49,6 +49,40 @@ pub fn read_record(dir: &Path) -> Option<Record> {
     (!record.uninstalled).then_some(record)
 }
 
+/// Marker that a Desktop-driven install started but has not finished. It sits
+/// next to the instance dir (lbctl owns the dir itself). An interrupted or
+/// failed install leaves `deployment.yaml` behind, but the instance cannot
+/// start, so the app must offer "Install" again rather than "Start".
+fn install_pending_marker(dir: &Path) -> PathBuf {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    dir.with_file_name(format!("{name}.install-pending"))
+}
+
+pub fn install_pending(dir: &Path) -> bool {
+    install_pending_marker(dir).exists()
+}
+
+pub fn set_install_pending(dir: &Path, pending: bool) {
+    let marker = install_pending_marker(dir);
+    if pending {
+        if let Some(parent) = marker.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(marker, b"");
+    } else {
+        let _ = std::fs::remove_file(marker);
+    }
+}
+
+/// The record of a fully installed instance; None while an install is
+/// pending or after it was interrupted.
+pub fn read_installed(dir: &Path) -> Option<Record> {
+    if install_pending(dir) {
+        return None;
+    }
+    read_record(dir)
+}
+
 /// `GET /healthz` on the local Core with a short timeout.
 pub fn healthy(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));

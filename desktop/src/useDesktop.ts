@@ -11,8 +11,7 @@ export type Phase =
   | 'stopping'
   | 'stopped'
   | 'upgrading'
-  | 'restarting'
-  | 'configuring';
+  | 'restarting';
 
 export interface Status {
   phase: Phase;
@@ -63,7 +62,8 @@ export function useDesktop() {
         // Step lines look like "  ✓ Download uv   3.8s" / "  ✗ ...".
         const match = line.match(/^\s*([✓✗])\s+(.+?)\s{2,}[\d.]+s\s*$/u);
         if (event.payload.op === 'install' && match) {
-          const index = LBCTL_STEPS.indexOf(match[2].trim());
+          const title = match[2].trim();
+          const index = LBCTL_STEPS.findIndex((names) => names.includes(title));
           if (index >= 0) {
             if (match[1] === '✓') setDoneSteps((done) => Math.max(done, index + 1));
             else setFailedStep(index);

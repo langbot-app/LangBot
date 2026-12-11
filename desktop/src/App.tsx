@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
 import {
   AlertCircle,
   ArrowUpRight,
@@ -13,17 +12,15 @@ import {
   Loader2,
   Play,
   RotateCw,
-  Settings2,
   Square,
   X,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import logo from './assets/logo.png';
 import { t } from './i18n';
-import Settings from './Settings';
 import { useDesktop, useElapsed, type Phase } from './useDesktop';
 
-const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting', 'configuring'];
+const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting'];
 
 export default function App() {
   const { status, opLog, doneSteps, failedStep, opStartedAt, actionError, run, call } = useDesktop();
@@ -31,19 +28,6 @@ export default function App() {
   const busy = phase ? BUSY.includes(phase) : false;
   const elapsed = useElapsed(opStartedAt, busy);
   const error = actionError ?? status?.last_error ?? null;
-  const [view, setView] = useState<'main' | 'settings'>('main');
-
-  // The tray's "Runtime settings" item asks the panel to switch views.
-  useEffect(() => {
-    const off = listen('open-settings', () => setView('settings'));
-    return () => {
-      off.then((f) => f());
-    };
-  }, []);
-
-  if (view === 'settings' && status) {
-    return <Settings status={status} onBack={() => setView('main')} />;
-  }
 
   return (
     <div className="flex h-full flex-col">
@@ -56,14 +40,6 @@ export default function App() {
           </span>
         </div>
         {status && <span className="text-xs text-muted-foreground">v{status.app_version}</span>}
-        <button
-          type="button"
-          title={t.openSettings}
-          onClick={() => setView('settings')}
-          className="-mr-1.5 inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <Settings2 className="size-4" />
-        </button>
       </header>
 
       {/* Children must not shrink: the Cloud card is overflow-hidden, so as a

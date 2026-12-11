@@ -2,7 +2,9 @@
 //! carries one result envelope and stderr carries step lines such as
 //! `  ✓ Install LangBot packages   35.7s`, which are forwarded to the panel.
 
+use std::io::Read;
 use std::process::{Command as StdCommand, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -10,13 +12,14 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
-use crate::{instance, settings};
+use crate::instance;
+
+/// PID of the lbctl call in flight, so quitting can cancel it.
+static RUNNING: Mutex<Option<u32>> = Mutex::new(None);
 
 #[derive(Deserialize)]
 struct Envelope {
     ok: bool,
-    #[serde(default)]
-    data: serde_json::Value,
     error: Option<EnvelopeError>,
 }
 
@@ -26,21 +29,18 @@ struct EnvelopeError {
 }
 
 /// Runs `lbctl <args> --output json`, streaming stderr lines to the panel as
-/// `lbctl-log` events. Returns the envelope's `data` on success and its error
-/// message on failure. Launcher environment variables are passed along so
-/// they reach Core whenever lbctl starts it.
-pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_json::Value, String> {
+/// `lbctl-log` events. Returns the error message from the envelope on failure.
+async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<(), String> {
     let mut argv: Vec<String> = args.to_vec();
     argv.extend(["--output".into(), "json".into()]);
-    let envs: Vec<(String, String)> = settings::env(app).into_iter().map(|v| (v.name, v.value)).collect();
-    let (mut rx, _child) = app
+    let (mut rx, child) = app
         .shell()
         .sidecar("lbctl")
         .map_err(|e| format!("lbctl is missing from this build: {e}"))?
         .args(argv)
-        .envs(envs)
         .spawn()
         .map_err(|e| format!("failed to run lbctl: {e}"))?;
+    *RUNNING.lock().unwrap() = Some(child.pid());
     let mut stdout = Vec::new();
     let mut stderr_tail: Vec<String> = Vec::new();
     let mut code = None;
@@ -62,13 +62,18 @@ pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_js
             _ => {}
         }
     }
-    match serde_json::from_slice::<Envelope>(&stdout) {
-        Ok(envelope) if envelope.ok => Ok(envelope.data),
+    *RUNNING.lock().unwrap() = None;
+    envelope_result(&stdout, code, &stderr_tail)
+}
+
+fn envelope_result(stdout: &[u8], code: Option<i32>, stderr_tail: &[String]) -> Result<(), String> {
+    match serde_json::from_slice::<Envelope>(stdout) {
+        Ok(envelope) if envelope.ok => Ok(()),
         Ok(envelope) => Err(envelope
             .error
             .map(|e| e.message)
             .unwrap_or_else(|| "lbctl reported a failure".into())),
-        Err(_) if code == Some(0) => Ok(serde_json::Value::Null),
+        Err(_) if code == Some(0) => Ok(()),
         Err(_) => Err(format!(
             "lbctl exited with code {}: {}",
             code.map(|c| c.to_string()).unwrap_or_else(|| "?".into()),
@@ -77,44 +82,30 @@ pub async fn call(app: &AppHandle, op: &str, args: &[String]) -> Result<serde_js
     }
 }
 
-pub fn dir_args(action: &str) -> Vec<String> {
+fn dir_args(action: &str) -> Vec<String> {
     vec![action.into(), "--dir".into(), instance::dir().to_string_lossy().into_owned()]
 }
 
 pub async fn perform(app: &AppHandle, op: &str) -> Result<(), String> {
     match op {
         "install" => install(app).await,
-        "start" => call(app, op, &dir_args("start")).await.map(drop),
-        "stop" | "quit" => call(app, op, &dir_args("stop")).await.map(drop),
-        "restart" => call(app, op, &dir_args("restart")).await.map(drop),
+        "start" => call(app, op, &dir_args("start")).await,
+        "stop" | "quit" => call(app, op, &dir_args("stop")).await,
+        "restart" => call(app, op, &dir_args("restart")).await,
         "upgrade" => {
             let mut args = dir_args("upgrade");
             args.push("--yes".into());
-            call(app, op, &args).await.map(drop)
+            call(app, op, &args).await
         }
         other => Err(format!("unknown operation {other}")),
     }
 }
 
-/// `lbctl sysconfig set <key> <value>`; returns lbctl's warnings (for
-/// example an environment variable that overrides the key).
-pub async fn sysconfig_set(app: &AppHandle, key: &str, value: &str) -> Result<Vec<String>, String> {
-    let mut args = vec!["sysconfig".to_string(), "set".into(), key.into(), value.into()];
-    args.extend(["--dir".into(), instance::dir().to_string_lossy().into_owned(), "--yes".into()]);
-    let data = call(app, "configure", &args).await?;
-    Ok(data
-        .get("warnings")
-        .and_then(|w| w.as_array())
-        .map(|w| w.iter().filter_map(|v| v.as_str().map(String::from)).collect())
-        .unwrap_or_default())
-}
-
 async fn install(app: &AppHandle) -> Result<(), String> {
-    // 5400/5401/5410 are Plugin Runtime and Box ports of any native LangBot;
-    // never hand them out as another role, or a later instance collides.
-    const RESERVED: [u16; 3] = [5400, 5401, 5410];
-    let port = instance::pick_port(5300, &RESERVED).ok_or("no free port near 5300")?;
-    let debug_port = instance::pick_port(5401, &[port, 5400, 5410]).ok_or("no free port near 5401")?;
+    let port = instance::pick_port(5300, &[]).ok_or("no free port near 5300")?;
+    let debug_port = instance::pick_port(5401, &[port]).ok_or("no free port near 5401")?;
+    let dir = instance::dir();
+    instance::set_install_pending(&dir, true);
     let mut args = dir_args("install");
     args.extend([
         "--driver".into(),
@@ -134,19 +125,63 @@ async fn install(app: &AppHandle) -> Result<(), String> {
     let _ = call(app, "install", &dir_args_with("autostart", "disable")).await;
     // Disabling launchd autostart can unload the running service; start is a
     // no-op when it is still healthy.
-    call(app, "install", &dir_args("start")).await.map(drop)
+    call(app, "install", &dir_args("start")).await?;
+    instance::set_install_pending(&dir, false);
+    Ok(())
 }
 
 fn dir_args_with(group: &str, action: &str) -> Vec<String> {
     vec![group.into(), action.into(), "--dir".into(), instance::dir().to_string_lossy().into_owned()]
 }
 
-/// Runs `lbctl stop` and waits for it on the calling thread, killing it after
-/// `timeout`. Used while the app is exiting, when the async runtime and the
-/// event loop are going away and `call` can no longer be awaited.
-pub fn stop_blocking(app: &AppHandle, timeout: Duration) -> Result<(), String> {
-    let mut args = dir_args("stop");
-    args.extend(["--output".into(), "json".into()]);
+/// Cancels the lbctl call in flight, if any, and waits up to `wait` for it
+/// to end. lbctl turns SIGTERM into a cancelled context that also kills its
+/// uv/pip process group; Windows has no SIGTERM, so kill the whole tree.
+pub fn cancel_running(wait: Duration) {
+    let deadline = Instant::now() + wait;
+    let mut signalled = None;
+    loop {
+        let Some(pid) = *RUNNING.lock().unwrap() else { return };
+        if Instant::now() >= deadline {
+            return;
+        }
+        if signalled != Some(pid) {
+            signal_terminate(pid);
+            signalled = Some(pid);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(unix)]
+fn signal_terminate(pid: u32) {
+    let _ = StdCommand::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(windows)]
+fn signal_terminate(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let _ = StdCommand::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Runs `lbctl <action...> --dir <instance> --output json` and waits for it on
+/// the calling thread, killing it after `timeout`. Used while the app is
+/// exiting, when the event loop is going away and `call` can't be awaited.
+pub fn run_blocking(app: &AppHandle, action: &[&str], timeout: Duration) -> Result<(), String> {
+    let mut args: Vec<String> = action.iter().map(|a| a.to_string()).collect();
+    args.extend(["--dir".into(), instance::dir().to_string_lossy().into_owned(), "--output".into(), "json".into()]);
     // Converting keeps the sidecar path and, on Windows, CREATE_NO_WINDOW.
     let mut cmd: StdCommand = app
         .shell()
@@ -154,24 +189,29 @@ pub fn stop_blocking(app: &AppHandle, timeout: Duration) -> Result<(), String> {
         .map_err(|e| format!("lbctl is missing from this build: {e}"))?
         .args(args)
         .into();
+    // stdout is one small JSON envelope, well under the pipe buffer.
     let mut child = cmd
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("failed to run lbctl: {e}"))?;
     let deadline = Instant::now() + timeout;
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(format!("lbctl stop exited with {status}")),
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("lbctl stop timed out".into());
+                return Err(format!("lbctl {} timed out", action.join(" ")));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
             Err(e) => return Err(e.to_string()),
         }
+    };
+    let mut stdout = Vec::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = out.read_to_end(&mut stdout);
     }
+    envelope_result(&stdout, status.code(), &[])
 }

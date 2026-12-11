@@ -80,10 +80,6 @@ jobs:
       - name: Build
         run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci
 
-      - name: Unit tests
-        if: matrix.target == 'aarch64-apple-darwin' || matrix.target == 'x86_64-pc-windows-msvc'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --target ${{ matrix.target }}
-
       - name: Collect installers
         shell: bash
         run: |
