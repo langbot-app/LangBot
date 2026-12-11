@@ -6,8 +6,8 @@ metadata:
     en_US: {{ runner_label }}
     zh_Hans: {{ runner_label }}
   description:
-    en_US: {{ runner_description }}
-    zh_Hans: {{ runner_description }}
+    en_US: {{ runner_description | yaml_string }}
+    zh_Hans: {{ runner_description | yaml_string }}
 spec:
   usages: [agent]
   # For a plugin processor, declare usages: [event] and events: ["*"].

@@ -10,11 +10,11 @@ metadata:
   repository: '{{ plugin_repository }}'
   version: 0.1.0
   description:
-    en_US: '{{ plugin_description }}'
-    zh_Hans: '{{ plugin_description }}'
-    th_TH: '{{ plugin_description }}'
-    vi_VN: '{{ plugin_description }}'
-    es_ES: '{{ plugin_description }}'
+    en_US: {{ plugin_description | yaml_string }}
+    zh_Hans: {{ plugin_description | yaml_string }}
+    th_TH: {{ plugin_description | yaml_string }}
+    vi_VN: {{ plugin_description | yaml_string }}
+    es_ES: {{ plugin_description | yaml_string }}
   label:
     en_US: {{ plugin_label }}
     zh_Hans: {{ plugin_label }}

@@ -9,11 +9,11 @@ metadata:
     vi_VN: {{ cmd_label }}
     es_ES: {{ cmd_label }}
   description:
-    en_US: '{{ cmd_description }}'
-    zh_Hans: '{{ cmd_description }}'
-    th_TH: '{{ cmd_description }}'
-    vi_VN: '{{ cmd_description }}'
-    es_ES: '{{ cmd_description }}'
+    en_US: {{ cmd_description | yaml_string }}
+    zh_Hans: {{ cmd_description | yaml_string }}
+    th_TH: {{ cmd_description | yaml_string }}
+    vi_VN: {{ cmd_description | yaml_string }}
+    es_ES: {{ cmd_description | yaml_string }}
 spec:
   # Configuration form for each command processor instance; read via ctx.config.
   config: []
