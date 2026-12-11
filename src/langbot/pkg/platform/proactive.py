@@ -349,6 +349,42 @@ _CATALOG: dict[str, dict] = {
         ],
         'source': 'https://developers.line.biz/en/docs/messaging-api/pricing/',
     },
+    'whatsapp': {
+        'level': 'limited',
+        'notes': [
+            {
+                'en_US': 'Free-form replies are only allowed inside the 24-hour customer service window, '
+                'which opens with every message the user sends.',
+                'zh_Hans': '只能在 24 小时客服窗口内发送自由消息；用户每发来一条消息，窗口都会重新计时。',
+                'zh_Hant': '只能在 24 小時客服視窗內傳送自由訊息；使用者每傳來一則訊息，視窗都會重新計時。',
+                'ja_JP': '自由形式の返信は 24 時間のカスタマーサービスウィンドウ内でのみ可能です。'
+                'ユーザーがメッセージを送るたびにウィンドウは再開します。',
+                'es_ES': 'Las respuestas de formato libre solo se permiten dentro de la ventana de servicio '
+                'al cliente de 24 horas, que se abre con cada mensaje del usuario.',
+                'ru_RU': 'Сообщения в свободной форме разрешены только в 24-часовом окне обслуживания '
+                'клиентов, которое открывается каждым сообщением пользователя.',
+                'th_TH': 'ข้อความแบบอิสระส่งได้เฉพาะภายในหน้าต่างบริการลูกค้า 24 ชั่วโมง ซึ่งเปิดใหม่ทุกครั้งที่ผู้ใช้ส่งข้อความ',
+                'vi_VN': 'Tin nhắn tự do chỉ được gửi trong cửa sổ chăm sóc khách hàng 24 giờ, '
+                'mở lại mỗi khi người dùng gửi tin nhắn.',
+            },
+            {
+                'en_US': 'Outside that window only approved template messages can be sent; '
+                'a free-form message can never start a conversation.',
+                'zh_Hans': '窗口之外只能发送已审核通过的模板消息；自由消息不能用来发起对话。',
+                'zh_Hant': '視窗之外只能傳送已審核通過的範本訊息；自由訊息不能用來發起對話。',
+                'ja_JP': 'ウィンドウ外では承認済みテンプレートメッセージのみ送信でき、'
+                '自由形式のメッセージで会話を開始することはできません。',
+                'es_ES': 'Fuera de esa ventana solo se pueden enviar plantillas aprobadas; '
+                'un mensaje de formato libre nunca puede iniciar una conversación.',
+                'ru_RU': 'Вне окна можно отправлять только одобренные шаблонные сообщения; '
+                'сообщение в свободной форме не может начать диалог.',
+                'th_TH': 'นอกหน้าต่างนั้นส่งได้เฉพาะข้อความเทมเพลตที่อนุมัติแล้ว ข้อความแบบอิสระไม่สามารถเริ่มการสนทนาได้',
+                'vi_VN': 'Ngoài cửa sổ đó chỉ có thể gửi tin nhắn mẫu đã được phê duyệt; '
+                'tin nhắn tự do không thể mở đầu cuộc trò chuyện.',
+            },
+        ],
+        'source': 'https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages.md',
+    },
     'kook': {
         'level': 'yes',
         'notes': [
