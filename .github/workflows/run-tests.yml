@@ -583,7 +583,7 @@ jobs:
             -q --tb=short --junitxml=box-release-results.xml
           python tools/verify_junit.py box-checkpoint-results.xml box-release-results.xml
 
-      - name: Verify E2B turn release, provider receipts and capacity
+      - name: Verify E2B turn release, restart cleanup and capacity
         run: |
           uv run --no-sync pytest -q --tb=short --junitxml=box-e2b-core.xml \
             tests/unit_tests/box/test_e2b_turn_lifecycle.py
@@ -591,7 +591,8 @@ jobs:
           "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q --tb=short --junitxml=../box-e2b-sdk.xml \
             tests/box/test_durable_workspace.py::test_e2b_uncertain_pause_verifies_the_exact_sandbox \
             tests/box/test_durable_workspace.py::test_e2b_slot_remains_occupied_until_pause_is_confirmed \
-            tests/box/test_e2b_pause_http.py
+            tests/box/test_e2b_pause_http.py \
+            tests/box/test_managed_e2b_recovery.py
           cd ..
           python tools/verify_junit.py box-e2b-core.xml box-e2b-sdk.xml
 

@@ -32,6 +32,7 @@ from .backend import BaseSandboxBackend, CLISandboxBackend, DockerBackend
 from .artifact_cache import ArtifactCache
 from .host_backend import HostProcessBackend
 from .identity import BoxIdentity
+from .e2b_recovery import ManagedE2BRecovery
 from .nsjail_backend import NsjailBackend
 from .errors import (
     BoxAdmissionError,
@@ -169,6 +170,7 @@ class _RuntimeSession:
     idle_ttl_sec: int | None = None
     owned_workspace: tuple[str, int, int] | None = None
     durable_turns: set[str] | None = None
+    recovery_owner: str | None = None
 
     def register_turn(self, turn_id: str | None) -> None:
         if self.durable_turns is None or turn_id in self.durable_turns:
@@ -358,6 +360,9 @@ class BoxRuntime:
             data_dir,
         )
         self.instance_id = self._identity.instance_id
+        self._e2b_recovery = ManagedE2BRecovery(
+            self._identity.data_dir, self.instance_id, logger
+        )
         self._artifact_cache: ArtifactCache | None = None
         self._artifact_cache_init_lock = asyncio.Lock()
         self.max_artifact_cache_bytes = _bounded_runtime_limit(
@@ -440,6 +445,12 @@ class BoxRuntime:
 
             await self._artifact_work(cleanup_staging)
 
+        if self._can_cleanup_orphans:
+            try:
+                await self._e2b_recovery.restore()
+            except BaseException:
+                self._identity.release()
+                raise
         self.start_background_reaper()
         self.event_loop_monitor.start()
 
@@ -1934,6 +1945,7 @@ done
         if (
             self.session_ttl_sec <= 0
             and not self.admission_required
+            and not self._e2b_recovery.pending_count
             and self._artifact_cache is None
             and not any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
@@ -1958,6 +1970,7 @@ done
         while (
             self.session_ttl_sec > 0
             or self.admission_required
+            or self._e2b_recovery.pending_count
             or self._artifact_cache is not None
             or any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
@@ -1980,6 +1993,7 @@ done
             except asyncio.TimeoutError:
                 pass
             try:
+                self._e2b_recovery.retry()
                 cleanup_tasks: list[asyncio.Task[None]]
                 async with self._lock:
                     cleanup_tasks = self._reap_expired_admissions_locked()
@@ -2023,6 +2037,7 @@ done
             self._background_tasks.clear()
         finally:
             if release_identity:
+                await self._e2b_recovery.stop()
                 self._identity.release()
             self._shutdown_in_progress = False
 
@@ -2848,6 +2863,7 @@ done
             len(self._sessions)
             + len(self._closing_session_tasks)
             + len(self._failed_start_workspaces)
+            + self._e2b_recovery.pending_count
             + starting
         )
 
@@ -2857,7 +2873,9 @@ done
             await self.require_sandbox_admission(action_context)
         async with self._lock:
             workspace = (action_context.instance_uuid, action_context.workspace_uuid)
-            used = len(self._workspace_reserved_sessions.get(workspace, ()))
+            used = len(
+                self._workspace_reserved_sessions.get(workspace, ())
+            ) + self._e2b_recovery.workspace_slots(workspace)
             limit = self.max_sessions
             if self.admission_required:
                 limit = min(
@@ -2991,7 +3009,9 @@ done
                             )
                         if (
                             spec.session_id not in self._sessions
-                            and len(workspace_session_ids) >= grant.max_sessions
+                            and len(workspace_session_ids)
+                            + self._e2b_recovery.workspace_slots(grant.workspace_key)
+                            >= grant.max_sessions
                         ):
                             raise BoxAdmissionError(
                                 "Sandbox admission session limit reached"
@@ -3205,14 +3225,26 @@ done
 
                     async def start_session():
                         nonlocal admission_error
-                        info = (
-                            await backend.start_durable_session(
+                        recovery_owner = None
+                        if spec.durable_workspace:
+                            info = await backend.start_durable_session(
                                 backend_spec,
                                 self._durable_owner(context, spec.durable_workspace),
                             )
-                            if spec.durable_workspace
-                            else await backend.start_session(backend_spec)
-                        )
+                        elif (
+                            self.admission_required
+                            and backend.name == "e2b"
+                            and hasattr(backend, "start_managed_session")
+                        ):
+                            if not self._can_cleanup_orphans:
+                                raise BoxRuntimeUnavailableError(
+                                    "Managed E2B requires a locked Box data directory"
+                                )
+                            info, recovery_owner = await self._e2b_recovery.start(
+                                backend, backend_spec, context
+                            )
+                        else:
+                            info = await backend.start_session(backend_spec)
                         info.durable_workspace = spec.durable_workspace
                         info.session_generation = uuid.uuid4().hex
                         info._admission_required = self.admission_required
@@ -3222,6 +3254,7 @@ done
                             backend=backend,
                             lock=asyncio.Lock(),
                             workspace_key=workspace_key,
+                            recovery_owner=recovery_owner,
                             extra_mounts_key=_compute_extra_mounts_key(
                                 spec,
                                 content_addressed_mounts=backend.content_addressed_mounts,
@@ -3497,6 +3530,9 @@ done
             if session is None:
                 self._expirable_session_ids.discard(session_id)
                 continue
+            if session.closing and session.recovery_owner is not None:
+                expired_session_ids.append(session_id)
+                continue
             ttl = (
                 session.idle_ttl_sec
                 if session.idle_ttl_sec is not None
@@ -3653,6 +3689,10 @@ done
                     await backend.remove_owned_workspace(
                         runtime_session.info, runtime_session.owned_workspace
                     )
+                if runtime_session.recovery_owner is not None:
+                    await self._e2b_recovery.confirm_stopped(
+                        runtime_session.recovery_owner, runtime_session.workspace_key
+                    )
                 cleaned_up = True
         except Exception as exc:
             self.logger.warning(
@@ -3668,7 +3708,8 @@ done
                         # Retain the fence and resources for the next acquire/delete.
                         self._sessions[session_id] = runtime_session
                         if (
-                            runtime_session.idle_ttl_sec is not None
+                            runtime_session.recovery_owner is not None
+                            or runtime_session.idle_ttl_sec is not None
                             or not runtime_session.info.persistent
                         ):
                             self._expirable_session_ids.add(session_id)

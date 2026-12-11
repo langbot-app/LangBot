@@ -21,6 +21,7 @@ from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
 from .errors import BoxError, BoxValidationError
+from .e2b_recovery import MANAGED_OWNER
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -559,6 +560,25 @@ class E2BSandboxBackend(BaseSandboxBackend):
         session._e2b_timeout_sec = timeout
         session._durable_owner = owner
         return session
+
+    def recovery_connection(self) -> dict[str, str]:
+        """Freeze only the control endpoint and key, never a sandbox proxy."""
+        from e2b.connection_config import ConnectionConfig
+
+        options = self._connection_kwargs()
+        if not options.get("api_key"):
+            raise BoxError("Managed E2B cleanup requires explicit provider credentials")
+        config = ConnectionConfig(**options)
+        if config.debug:
+            raise BoxError("Managed E2B cleanup requires a live control endpoint")
+        return {"api_key": options["api_key"], "api_url": config.api_url}
+
+    async def start_managed_session(self, spec: BoxSpec, owner: str) -> BoxSessionInfo:
+        return await self._create_session(
+            spec,
+            timeout=_resolve_sandbox_timeout(spec, durable=False),
+            metadata={MANAGED_OWNER: owner},
+        )
 
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
         return await self._create_session(
