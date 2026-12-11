@@ -2,6 +2,9 @@
 //! carries one result envelope and stderr carries step lines such as
 //! `  ✓ Install LangBot packages   35.7s`, which are forwarded to the panel.
 
+use std::process::{Command as StdCommand, Stdio};
+use std::time::{Duration, Instant};
+
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_shell::process::CommandEvent;
@@ -114,4 +117,39 @@ async fn install(app: &AppHandle) -> Result<(), String> {
 
 fn dir_args_with(group: &str, action: &str) -> Vec<String> {
     vec![group.into(), action.into(), "--dir".into(), instance::dir().to_string_lossy().into_owned()]
+}
+
+/// Runs `lbctl stop` and waits for it on the calling thread, killing it after
+/// `timeout`. Used while the app is exiting, when the async runtime and the
+/// event loop are going away and `call` can no longer be awaited.
+pub fn stop_blocking(app: &AppHandle, timeout: Duration) -> Result<(), String> {
+    let mut args = dir_args("stop");
+    args.extend(["--output".into(), "json".into()]);
+    // Converting keeps the sidecar path and, on Windows, CREATE_NO_WINDOW.
+    let mut cmd: StdCommand = app
+        .shell()
+        .sidecar("lbctl")
+        .map_err(|e| format!("lbctl is missing from this build: {e}"))?
+        .args(args)
+        .into();
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("failed to run lbctl: {e}"))?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("lbctl stop exited with {status}")),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("lbctl stop timed out".into());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
 }

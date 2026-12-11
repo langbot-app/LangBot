@@ -42,7 +42,10 @@ export default function App() {
         {status && <span className="text-xs text-muted-foreground">v{status.app_version}</span>}
       </header>
 
-      <main className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 pb-4">
+      {/* Children must not shrink: the Cloud card is overflow-hidden, so as a
+          flex item it would otherwise be squeezed (and clipped) instead of the
+          panel scrolling when the log is expanded. */}
+      <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-4 [&>*]:shrink-0">
         {!status ? (
           <Card>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -234,7 +237,10 @@ function LogPanel({ lines, fileTail = false }: { lines: string[]; fileTail?: boo
     const timer = window.setInterval(load, 2000);
     return () => window.clearInterval(timer);
   }, [open, fileTail]);
-  const text = [lines.join('\n'), tail].filter(Boolean).join('\n');
+  // lbctl pads step lines into columns ("  ✓ Download uv          9.8s"); in a
+  // narrow panel the padding wraps the duration onto its own line.
+  const steps = lines.map((line) => line.replace(/(\S)\s{2,}/g, '$1  '));
+  const text = [steps.join('\n'), tail].filter(Boolean).join('\n');
   return (
     <div className="mt-4">
       <button

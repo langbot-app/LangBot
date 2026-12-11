@@ -5,6 +5,7 @@
 mod instance;
 mod lbctl;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,9 @@ struct AppState {
     /// Set when a start was issued; the UI shows "starting" until healthy.
     starting_since: Mutex<Option<Instant>>,
     last_error: Mutex<Option<String>>,
+    /// Set once LangBot has been stopped as part of quitting, so the final
+    /// `RunEvent::Exit` does not stop it a second time.
+    stopped_for_exit: AtomicBool,
 }
 
 #[derive(Serialize, Clone)]
@@ -111,7 +115,12 @@ fn run_op(app: &AppHandle, op: &str) -> Result<(), String> {
             Ok(()) if matches!(op.as_str(), "install" | "start" | "restart" | "upgrade") => {
                 *state.starting_since.lock().unwrap() = Some(Instant::now());
             }
-            Ok(()) => *state.starting_since.lock().unwrap() = None,
+            Ok(()) => {
+                *state.starting_since.lock().unwrap() = None;
+                if op == "quit" {
+                    state.stopped_for_exit.store(true, Ordering::SeqCst);
+                }
+            }
             Err(message) => *state.last_error.lock().unwrap() = Some(message.clone()),
         }
         *state.busy.lock().unwrap() = None;
@@ -225,11 +234,32 @@ fn show_main(app: &AppHandle) {
 fn quit(app: &AppHandle) {
     let installed = instance::read_record(&instance::dir()).is_some();
     if !installed || run_op(app, "quit").is_err() {
+        // Nothing to stop, or another operation is running: exit now and let
+        // the RunEvent::Exit handler stop LangBot synchronously.
         app.exit(0);
+        return;
     }
     // Hide windows while LangBot stops; run_op exits the app when done.
     for (_, window) in app.webview_windows() {
         let _ = window.hide();
+    }
+}
+
+/// Stops LangBot on the way out unless the tray "Quit" already did. Blocks
+/// (bounded) because nothing async runs after `RunEvent::Exit`.
+fn stop_before_exit(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.stopped_for_exit.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if instance::read_record(&instance::dir()).is_none() {
+        return;
+    }
+    for (_, window) in app.webview_windows() {
+        let _ = window.hide();
+    }
+    if let Err(message) = lbctl::stop_blocking(app, Duration::from_secs(45)) {
+        eprintln!("failed to stop LangBot on exit: {message}");
     }
 }
 
@@ -333,6 +363,11 @@ pub fn run() {
                 api.prevent_exit();
             }
         }
+        // Every way out ends here, including ones that skip ExitRequested:
+        // the macOS app menu / Cmd+Q / logout go straight from
+        // applicationWillTerminate to Exit. The process ends when this
+        // returns, so LangBot has to be stopped synchronously.
+        RunEvent::Exit => stop_before_exit(app),
         _ => {
             let _ = app;
         }
