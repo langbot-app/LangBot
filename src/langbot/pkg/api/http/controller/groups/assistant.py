@@ -36,6 +36,7 @@ class TurnInput(BaseModel):
     revision: int = Field(ge=0, strict=True)
     text: str | None = Field(default=None, min_length=1, max_length=8000)
     approved: bool | None = Field(default=None, strict=True)
+    confirm_dangerous: bool = Field(default=False, strict=True)
     choices: dict[str, str] | None = Field(default=None, max_length=10)
     continue_run: bool | None = Field(default=None, strict=True)
     model_uuid: UUID | None = None
@@ -167,7 +168,11 @@ class AssistantRouterGroup(group.RouterGroup):
         @self.route('/conversations', methods=['POST'], permission=Permission.RUNTIME_OPERATE)
         async def create(request_context: RequestContext):
             try:
-                return self.success(data=service.public_view(await service.create(request_context)))
+                payload = await quart.request.get_json() or {}
+                mode = payload.get('approval_mode', 'pre_approval')
+                if mode not in {'auto', 'pre_approval', 'checkpoint'}:
+                    return self.http_status(400, 'invalid_input', 'Invalid approval mode')
+                return self.success(data=service.public_view(await service.create(request_context, mode)))
             except AssistantError as exc:
                 return self.http_status(exc.status, exc.code, exc.code)
 
@@ -177,6 +182,25 @@ class AssistantRouterGroup(group.RouterGroup):
                 data = await service.progress(request_context, conversation_id)
                 return self.success(
                     data={**data, 'feedback': await records.feedback_for(request_context, data['uuid'])}
+                )
+            except AssistantError as exc:
+                return self.http_status(exc.status, exc.code, exc.code)
+
+        @self.route(
+            '/conversations/<conversation_id>/approval-mode', methods=['PATCH'], permission=Permission.RUNTIME_OPERATE
+        )
+        async def update_approval_mode(conversation_id: str, request_context: RequestContext):
+            try:
+                payload = await quart.request.get_json() or {}
+                if (
+                    not isinstance(payload.get('revision'), int)
+                    or payload.get('approval_mode') not in {'auto', 'pre_approval', 'checkpoint'}
+                ):
+                    return self.http_status(400, 'invalid_input', 'Invalid approval mode request')
+                return self.success(
+                    data=await service.update_approval_mode(
+                        request_context, conversation_id, payload['revision'], payload['approval_mode']
+                    )
                 )
             except AssistantError as exc:
                 return self.http_status(exc.status, exc.code, exc.code)

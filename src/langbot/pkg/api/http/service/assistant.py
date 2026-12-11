@@ -335,6 +335,7 @@ class AssistantService:
                 uuid=row['uuid'],
                 status='failed' if self._abandoned(row) else row['status'],
                 revision=row['revision'],
+                approval_mode=row.get('approval_mode', 'pre_approval'),
                 title=next(
                     (
                         m.get('content', '')[:80]
@@ -487,6 +488,7 @@ class AssistantService:
                             continue_run=getattr(body, 'continue_run', None) is True,
                             page=getattr(body, 'page', None),
                             attachments=getattr(body, 'attachments', []),
+                            confirm_dangerous=getattr(body, 'confirm_dangerous', False),
                         )
                     except asyncio.CancelledError:
                         if not run['stopping']:
@@ -769,7 +771,9 @@ class AssistantService:
             Conversation.account_uuid == context.account_uuid,
         )
 
-    async def create(self, context):
+    async def create(self, context, approval_mode='pre_approval'):
+        if approval_mode not in {'auto', 'pre_approval', 'checkpoint'}:
+            raise AssistantError('invalid_input', 400)
         conversation_id = str(uuid.uuid4())
         self._scope(context, conversation_id)
         await self.ap.persistence_mgr.execute_async(
@@ -779,12 +783,27 @@ class AssistantService:
                 account_uuid=context.account_uuid,
                 revision=0,
                 status='ready',
+                approval_mode=approval_mode,
+                checkpoint_plan=None,
                 messages=[],
                 updated_at=_now(),
             )
         )
         usage.inc(self.ap, context.workspace_uuid, 'assistant.conversation', action='create')
         return await self.get(context, conversation_id)
+
+    async def update_approval_mode(self, context, conversation_id, revision, approval_mode):
+        if approval_mode not in {'auto', 'pre_approval', 'checkpoint'}:
+            raise AssistantError('invalid_input', 400)
+        result = await self.ap.persistence_mgr.execute_async(
+            sa.update(Conversation)
+            .where(*self._scope(context, conversation_id), Conversation.revision == revision)
+            .where(Conversation.status.in_(['ready', 'approval', 'checkpoint', 'choice']))
+            .values(approval_mode=approval_mode, revision=revision + 1, updated_at=_now())
+        )
+        if result.rowcount != 1:
+            raise AssistantError('stale_turn')
+        return self.public_view(await self.get(context, conversation_id))
 
     async def get(self, context, conversation_id):
         result = await self.ap.persistence_mgr.execute_async(
@@ -821,18 +840,21 @@ class AssistantService:
                         arguments = json.loads(function.get('arguments') or '{}')
                     except json.JSONDecodeError:
                         arguments = {'unparsed': function['arguments']}
+                    tool_result = json.loads(content)
                     visible['tool'] = {
                         'name': function.get('name', ''),
                         'arguments': arguments,
-                        'result': json.loads(content),
+                        'result': tool_result,
                         'write': function.get('name') in UNCONFIRMED_WRITES
                         or is_write(function.get('name', ''), arguments),
                         **_operation(function.get('name', ''), arguments),
                     }
+                    if isinstance(tool_result, dict) and tool_result.get('auto_approved') is True:
+                        visible['tool']['auto_approved'] = True
                 messages.append(visible)
         pending = []
         choice_plan = None
-        if conversation['status'] == 'approval':
+        if conversation['status'] in {'approval', 'checkpoint'}:
             for call in conversation['messages'][-1].get('tool_calls') or []:
                 function = call['function']
                 name = function['name']
@@ -862,9 +884,11 @@ class AssistantService:
             'uuid': conversation['uuid'],
             'revision': conversation['revision'],
             'status': conversation['status'],
+            'approval_mode': conversation.get('approval_mode', 'pre_approval'),
             'messages': messages,
             'pending': pending,
             'choice_plan': choice_plan,
+            'checkpoint_plan': conversation.get('checkpoint_plan'),
             'error': conversation['error'],
             'model_name': conversation['model_name'],
             'model_uuid': conversation['model_uuid'],
@@ -886,6 +910,8 @@ class AssistantService:
                 error=error,
                 model_name=conversation['model_name'],
                 model_uuid=conversation['model_uuid'],
+                approval_mode=conversation.get('approval_mode', 'pre_approval'),
+                checkpoint_plan=conversation.get('checkpoint_plan'),
                 updated_at=_now(),
             )
         )
@@ -906,6 +932,7 @@ class AssistantService:
         continue_run=False,
         page=None,
         attachments=None,
+        confirm_dangerous=False,
     ):
         require_permission(context, Permission.RUNTIME_OPERATE)
         attachments = _validate_attachments(attachments)
@@ -928,7 +955,15 @@ class AssistantService:
                 'paused',
                 'failed',
             }
-            expected_status = 'approval' if approved is not None else 'choice' if choices is not None else None
+            expected_status = (
+                'approval'
+                if approved is not None and conversation['status'] == 'approval'
+                else 'checkpoint'
+                if approved is not None and conversation['status'] == 'checkpoint'
+                else 'choice'
+                if choices is not None
+                else None
+            )
             if continue_run:
                 expected_status = conversation['status'] if resumable else None
             if text is not None:
@@ -936,6 +971,10 @@ class AssistantService:
                 expected_status = conversation['status'] if conversation['status'] != 'running' else 'ready'
             if conversation['status'] != expected_status or conversation['revision'] != revision:
                 raise AssistantError('stale_turn')
+            if expected_status in {'approval', 'checkpoint'} and approved:
+                calls = conversation['messages'][-1].get('tool_calls') or []
+                if any(self._is_dangerous(call) for call in calls) and not confirm_dangerous:
+                    raise AssistantError('dangerous_confirmation_required', 400)
             if expected_status == 'choice' and choices is not None:
                 plan = PresentSetupPlan.model_validate_json(
                     conversation['messages'][-1]['tool_calls'][0]['function']['arguments']
@@ -1215,6 +1254,11 @@ class AssistantService:
                                 return conversation
                             await self._save(context, conversation, 'running')
                             continue
+                        write_calls = [
+                            call
+                            for call in valid_calls
+                            if is_write(call['function']['name'], json.loads(call['function']['arguments'] or '{}'))
+                        ]
                         if any(
                             is_write(
                                 call['function']['name'],
@@ -1222,6 +1266,23 @@ class AssistantService:
                             )
                             for call in valid_calls
                         ):
+                            mode = conversation.get('approval_mode', 'pre_approval')
+                            if mode == 'auto':
+                                await self._execute(context, conversation, valid_calls, True, on_event)
+                                continue
+                            if mode == 'checkpoint':
+                                plan = conversation.get('checkpoint_plan') or []
+                                if plan and all(
+                                    not self._is_dangerous(call) and self._plan_item(call) in plan for call in write_calls
+                                ):
+                                    await self._execute(context, conversation, valid_calls, True, on_event)
+                                    continue
+                                conversation['checkpoint_plan'] = [self._plan_item(call) for call in write_calls]
+                                if await self._finish(context, conversation, 'checkpoint'):
+                                    return conversation
+                                conversation['checkpoint_plan'] = None
+                                self._decline(conversation)
+                                continue
                             if await self._finish(context, conversation, 'approval'):
                                 return conversation
                             self._decline(conversation)
@@ -1321,6 +1382,21 @@ class AssistantService:
             raise
         except Exception as exc:
             self.ap.logger.warning('Assistant turn record not written (%s)', type(exc).__name__)
+
+    @staticmethod
+    def _plan_item(call):
+        function = call['function']
+        return {'name': function['name'], 'arguments': json.loads(function['arguments'] or '{}')}
+
+    @staticmethod
+    def _is_dangerous(call):
+        function = call['function']
+        if function['name'] != 'workspace_call':
+            return False
+        operation_id = json.loads(function['arguments'] or '{}').get('operation_id')
+        if not isinstance(operation_id, str):
+            return False
+        return getattr(get_operation_doc(operation_id), 'risk', None) == 'dangerous'
 
     @classmethod
     def _decline(cls, conversation):
@@ -1460,6 +1536,12 @@ class AssistantService:
                     raise AssistantError('tool_failed')
                 if recorder:
                     recorder.tool_finished(call['id'], started)
+                if (
+                    isinstance(result, dict)
+                    and is_write(func['name'], json.loads(func['arguments'] or '{}'))
+                    and conversation.get('approval_mode') in {'auto', 'checkpoint'}
+                ):
+                    result = {**result, 'auto_approved': True}
             self._append_result(conversation, call, result)
             if (
                 approved
