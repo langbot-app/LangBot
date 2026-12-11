@@ -2287,6 +2287,15 @@ class PluginManager:
             finally:
                 self._active_worker_controllers.discard(controller)
                 close = getattr(controller, "close", None)
+                if (
+                    not self._is_closing()
+                    and worker.slots
+                    and not worker.draining
+                    and not isinstance(sys.exc_info()[1], asyncio.CancelledError)
+                ):
+                    self.ops_metrics.record_worker_exit(
+                        getattr(controller, "oom_killed", False)
+                    )
                 if close is not None:
                     with contextlib.suppress(Exception):
                         await close()
@@ -2359,6 +2368,15 @@ class PluginManager:
                 await controller.run(new_plugin_connection_callback)
             finally:
                 self._active_worker_controllers.discard(controller)
+                if (
+                    not self._is_closing()
+                    and runtime.enabled
+                    and self.context.is_current_installation_binding(binding)
+                    and not isinstance(sys.exc_info()[1], asyncio.CancelledError)
+                ):
+                    self.ops_metrics.record_worker_exit(
+                        getattr(controller, "oom_killed", False)
+                    )
         except asyncio.CancelledError:
             logger.info(
                 "plugin installation worker cancelled: %s",

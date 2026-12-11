@@ -1390,6 +1390,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             if self._connected.is_set() and hasattr(self, 'handler'):
                 return
 
+            self.runtime_ops_reporter.start()
             self._generation += 1
             generation = self._generation
             await self._stop_transport()
@@ -1518,8 +1519,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
 
             if self.heartbeat_task is None or self.heartbeat_task.done():
                 self.heartbeat_task = asyncio.create_task(self.heartbeat_loop())
-
-            self.runtime_ops_reporter.start()
 
     def schedule_reconnect(self) -> None:
         if self._closing or not self.is_enable_plugin:
