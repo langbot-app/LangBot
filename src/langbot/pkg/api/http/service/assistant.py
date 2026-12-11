@@ -785,6 +785,7 @@ class AssistantService:
                 status='ready',
                 approval_mode=approval_mode,
                 checkpoint_plan=None,
+                checkpoint_reason=None,
                 messages=[],
                 updated_at=_now(),
             )
@@ -889,6 +890,7 @@ class AssistantService:
             'pending': pending,
             'choice_plan': choice_plan,
             'checkpoint_plan': conversation.get('checkpoint_plan'),
+            'checkpoint_reason': conversation.get('checkpoint_reason'),
             'error': conversation['error'],
             'model_name': conversation['model_name'],
             'model_uuid': conversation['model_uuid'],
@@ -912,6 +914,7 @@ class AssistantService:
                 model_uuid=conversation['model_uuid'],
                 approval_mode=conversation.get('approval_mode', 'pre_approval'),
                 checkpoint_plan=conversation.get('checkpoint_plan'),
+                checkpoint_reason=conversation.get('checkpoint_reason'),
                 updated_at=_now(),
             )
         )
@@ -1040,8 +1043,10 @@ class AssistantService:
                             call,
                             {'selected': choices} if choices is not None else {'status': 'revised'},
                         )
-                    elif expected_status == 'approval' and text is not None:
+                    elif expected_status in {'approval', 'checkpoint'} and text is not None:
                         self._decline(conversation)
+                        conversation['checkpoint_plan'] = None
+                        conversation['checkpoint_reason'] = None
                     if text is not None:
                         # Answer what an earlier run left open before saying anything new.
                         self._close_calls(conversation)
@@ -1099,7 +1104,14 @@ class AssistantService:
                             is_write(call['function']['name'], json.loads(call['function']['arguments'] or '{}'))
                             for call in calls
                         )
-                        await self._execute(context, conversation, calls, approved, on_event)
+                        source = (
+                            'checkpoint_plan_approved'
+                            if expected_status == 'checkpoint'
+                            and approved
+                            and conversation.get('checkpoint_reason') == 'initial_plan'
+                            else 'user_approved'
+                        )
+                        await self._execute(context, conversation, calls, approved, on_event, source=source)
                         uncertain_write = False
                     self._close_calls(conversation)
                     sandbox = await self._sandbox_state(context)
@@ -1268,19 +1280,34 @@ class AssistantService:
                         ):
                             mode = conversation.get('approval_mode', 'pre_approval')
                             if mode == 'auto':
-                                await self._execute(context, conversation, valid_calls, True, on_event)
+                                await self._execute(
+                                    context, conversation, valid_calls, True, on_event, source='automatic'
+                                )
                                 continue
                             if mode == 'checkpoint':
                                 plan = conversation.get('checkpoint_plan') or []
                                 if plan and all(
-                                    not self._is_dangerous(call) and self._plan_item(call) in plan for call in write_calls
+                                    not self._is_dangerous(call) and self._plan_item(call) in plan
+                                    for call in write_calls
                                 ):
-                                    await self._execute(context, conversation, valid_calls, True, on_event)
+                                    await self._execute(
+                                        context,
+                                        conversation,
+                                        valid_calls,
+                                        True,
+                                        on_event,
+                                        source='checkpoint_automatic',
+                                    )
                                     continue
                                 conversation['checkpoint_plan'] = [self._plan_item(call) for call in write_calls]
+                                previous_reason = conversation.get('checkpoint_reason')
+                                conversation['checkpoint_reason'] = (
+                                    'initial_plan' if previous_reason is None else 'out_of_plan_or_dangerous'
+                                )
                                 if await self._finish(context, conversation, 'checkpoint'):
                                     return conversation
                                 conversation['checkpoint_plan'] = None
+                                conversation['checkpoint_reason'] = None
                                 self._decline(conversation)
                                 continue
                             if await self._finish(context, conversation, 'approval'):
@@ -1384,6 +1411,16 @@ class AssistantService:
             self.ap.logger.warning('Assistant turn record not written (%s)', type(exc).__name__)
 
     @staticmethod
+    def _consume_plan_item(plan, item):
+        """Remove one matching occurrence; duplicate planned operations require duplicate entries."""
+        remaining = list(plan or [])
+        for index, planned in enumerate(remaining):
+            if planned.get('name') == item.get('name') and planned.get('arguments') == item.get('arguments'):
+                remaining.pop(index)
+                return remaining or None
+        return remaining or None
+
+    @staticmethod
     def _plan_item(call):
         function = call['function']
         return {'name': function['name'], 'arguments': json.loads(function['arguments'] or '{}')}
@@ -1472,7 +1509,7 @@ class AssistantService:
             ).model_dump(mode='json')
         )
 
-    async def _execute(self, context, conversation, calls, approved, on_event=None):
+    async def _execute(self, context, conversation, calls, approved, on_event=None, *, source='user_approved'):
         # Validate the complete saved batch before any write, including after approval.
         read_only_batch = not any(
             is_write(call['function']['name'], json.loads(call['function']['arguments'] or '{}')) for call in calls
@@ -1486,6 +1523,16 @@ class AssistantService:
             if not approved:
                 result = {'status': 'denied', 'message': 'User declined this batch; nothing executed.'}
             else:
+                # Consume each approved checkpoint item before effects: at-most-once execution.
+                # If execution fails or the process crashes, the uncertain operation is not replayed;
+                # the assistant must propose a new plan after the user inspects the resource.
+                if (
+                    source in {'checkpoint_plan_approved', 'user_approved', 'checkpoint_automatic'}
+                    and conversation.get('approval_mode') == 'checkpoint'
+                ):
+                    conversation['checkpoint_plan'] = self._consume_plan_item(
+                        conversation.get('checkpoint_plan'), self._plan_item(call)
+                    )
                 # Persist before effects. A crash leaves a running/unknown operation, never a replayable approval.
                 await self._save(context, conversation, 'running')
                 if on_event is not None:
@@ -1539,7 +1586,8 @@ class AssistantService:
                 if (
                     isinstance(result, dict)
                     and is_write(func['name'], json.loads(func['arguments'] or '{}'))
-                    and conversation.get('approval_mode') in {'auto', 'checkpoint'}
+                    and source in {'automatic', 'checkpoint_automatic', 'checkpoint_plan_approved'}
+                    and not (source == 'checkpoint_plan_approved' and self._is_dangerous(call))
                 ):
                     result = {**result, 'auto_approved': True}
             self._append_result(conversation, call, result)
