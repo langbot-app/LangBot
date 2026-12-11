@@ -116,7 +116,8 @@ pub async fn perform(app: &AppHandle, op: &str) -> Result<(), String> {
         "restart" => call(app, op, &dir_args("restart")).await.map(drop),
         "upgrade" => {
             let mut args = dir_args("upgrade");
-            args.push("--yes".into());
+            // --verbose streams uv's per-package download lines live.
+            args.extend(["--yes".into(), "--verbose".into()]);
             call(app, op, &args).await.map(drop)
         }
         other => Err(format!("unknown operation {other}")),
@@ -155,6 +156,9 @@ async fn install(app: &AppHandle) -> Result<(), String> {
         port.to_string(),
         "--plugin-debug-port".into(),
         debug_port.to_string(),
+        // Streams uv's "Downloading <pkg> (size)" / "Downloaded <pkg>" lines
+        // as they happen, so a slow dependency install visibly progresses.
+        "--verbose".into(),
     ]);
     call(app, "install", &args).await?;
     // The desktop app owns the lifecycle: LangBot runs while the app runs, so

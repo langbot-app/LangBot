@@ -40,6 +40,10 @@ export function useDesktop() {
   const [failedStep, setFailedStep] = useState<number | null>(null);
   const [opStartedAt, setOpStartedAt] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Latest non-step lbctl line (uv download lines, probes...) and the
+  // package download counter shown while dependencies install.
+  const [live, setLive] = useState('');
+  const [downloads, setDownloads] = useState({ started: 0, done: 0 });
   const mounted = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -62,6 +66,12 @@ export function useDesktop() {
         setOpLog((lines) => [...lines, line].slice(-MAX_LOG_LINES));
         // Step lines look like "  ✓ Download uv   3.8s" / "  ✗ ...".
         const match = line.match(/^\s*([✓✗])\s+(.+?)\s{2,}[\d.]+s\s*$/u);
+        if (!match) {
+          setLive(line.trim());
+          const pkg = packageDownload(line);
+          if (pkg === 'started') setDownloads((d) => ({ ...d, started: d.started + 1 }));
+          if (pkg === 'done') setDownloads((d) => ({ ...d, done: d.done + 1 }));
+        }
         if (event.payload.op === 'install' && match) {
           const title = match[2].trim();
           const index = LBCTL_STEPS.findIndex((names) => names.includes(title));
@@ -85,6 +95,8 @@ export function useDesktop() {
       setOpLog([]);
       setDoneSteps(0);
       setFailedStep(null);
+      setLive('');
+      setDownloads({ started: 0, done: 0 });
       setOpStartedAt(Date.now());
       try {
         await invoke(op);
@@ -105,7 +117,47 @@ export function useDesktop() {
     }
   }, []);
 
-  return { status, opLog, doneSteps, failedStep, opStartedAt, actionError, run, call };
+  return { status, opLog, doneSteps, failedStep, opStartedAt, actionError, live, downloads, run, call };
+}
+
+/** uv package lines: "Downloading litellm (53.9MiB)" / " Downloaded litellm".
+ * Python interpreter downloads and lbctl's own URL downloads don't count. */
+export function packageDownload(line: string): 'started' | 'done' | null {
+  const match = line.match(/^\s*(Downloading|Downloaded)\s+(\S+)/);
+  if (!match || /^(https?:|cpython-)/.test(match[2])) return null;
+  if (match[1] === 'Downloading') return /\(\d[\d.]*\s*[KMG]i?B\)\s*$/.test(line) ? 'started' : null;
+  return 'done';
+}
+
+/** Last Core log line without timestamp, level, source and request tags. */
+export function cleanCoreLine(line: string): string {
+  return line
+    .replace(/^\[[^\]]*\]\s+[A-Z]+\s+/, '')
+    .replace(/^(?:\[[^\]]*\]\s*)?[\w.<>]+\s+\([\w./-]+:\d+\)\s*/, '')
+    .replace(/\([\w./-]+:\d+\)\s*/g, '')
+    .replace(/\[[^\]]*\]\s*/g, '')
+    .trim()
+    .slice(0, 160);
+}
+
+/** Polls the newest Core log line while `active` (first start / health check
+ * prints nothing through lbctl for a minute or more). */
+export function useCoreLogLine(active: boolean): string {
+  const [line, setLine] = useState('');
+  useEffect(() => {
+    if (!active) {
+      setLine('');
+      return;
+    }
+    const load = () =>
+      invoke<string>('log_tail', { lines: 1 })
+        .then((text) => setLine(cleanCoreLine(text.split('\n').pop() ?? '')))
+        .catch(() => {});
+    load();
+    const timer = window.setInterval(load, 1500);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return line;
 }
 
 /** Seconds since `since`, re-rendering every second while `active`. */

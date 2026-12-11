@@ -17,18 +17,23 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import logo from './assets/logo.png';
 import { t } from './i18n';
 import Settings from './Settings';
-import { useDesktop, useElapsed, type Phase } from './useDesktop';
+import { useCoreLogLine, useDesktop, useElapsed, type Phase } from './useDesktop';
 
 const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting', 'configuring'];
 
 export default function App() {
-  const { status, opLog, doneSteps, failedStep, opStartedAt, actionError, run, call } = useDesktop();
+  const { status, opLog, doneSteps, failedStep, opStartedAt, actionError, live, downloads, run, call } = useDesktop();
   const phase = status?.phase;
   const busy = phase ? BUSY.includes(phase) : false;
+  // While Core boots (first-start health check, start, restart, upgrade)
+  // lbctl is silent, so show the newest Core log line instead.
+  const coreLine = useCoreLogLine(
+    (phase === 'installing' && doneSteps >= 5) || phase === 'starting' || phase === 'restarting' || phase === 'upgrading',
+  );
   const elapsed = useElapsed(opStartedAt, busy);
   const error = actionError ?? status?.last_error ?? null;
   const [view, setView] = useState<'main' | 'settings'>('main');
@@ -95,11 +100,22 @@ export default function App() {
               {t.steps.map((label, index) => {
                 const state =
                   failedStep === index ? 'failed' : index < doneSteps ? 'done' : index === doneSteps ? 'active' : 'todo';
-                return <Step key={label} label={label} state={state} />;
+                return (
+                  <Step key={label} label={label} state={state}>
+                    {state === 'active' && (
+                      <LiveDetail
+                        text={index >= 5 ? coreLine : live}
+                        counter={index === 3 && downloads.started > 0 ? t.downloadCounter(downloads.done, downloads.started) : undefined}
+                      />
+                    )}
+                  </Step>
+                );
               })}
             </ol>
             {doneSteps >= 4 && <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{t.slowHint}</p>}
-            <LogPanel lines={opLog} />
+            {/* Open by default: the dependency step can take many minutes on a
+                slow network, and the scrolling uv output shows it is moving. */}
+            <LogPanel lines={opLog} fileTail={doneSteps >= 5} defaultOpen />
           </Card>
         ) : (
           <Card>
@@ -118,6 +134,11 @@ export default function App() {
             </p>
             {phase === 'starting' && elapsed > 30 && (
               <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t.slowHint}</p>
+            )}
+            {busy && coreLine && (
+              <div className="mt-2">
+                <LiveDetail text={coreLine} />
+              </div>
             )}
 
             {phase === 'running' && status.endpoint && <Address url={status.endpoint} />}
@@ -204,26 +225,52 @@ function StatusLine({ phase, extra }: { phase: Phase; extra?: string }) {
   );
 }
 
-function Step({ label, state }: { label: string; state: 'done' | 'active' | 'todo' | 'failed' }) {
+function Step({
+  label,
+  state,
+  children,
+}: {
+  label: string;
+  state: 'done' | 'active' | 'todo' | 'failed';
+  children?: ReactNode;
+}) {
   return (
-    <li className="flex items-center gap-2.5 text-sm">
-      {state === 'done' ? (
-        <span className="flex size-4 items-center justify-center rounded-full bg-emerald-500 text-white">
-          <Check className="size-3" strokeWidth={3} />
-        </span>
-      ) : state === 'active' ? (
-        <Loader2 className="size-4 animate-spin text-primary" />
-      ) : state === 'failed' ? (
-        <span className="flex size-4 items-center justify-center rounded-full bg-destructive text-white">
-          <X className="size-3" strokeWidth={3} />
-        </span>
-      ) : (
-        <Circle className="size-4 text-border" />
-      )}
-      <span className={state === 'todo' ? 'text-muted-foreground' : state === 'active' ? 'font-medium' : ''}>
-        {label}
+    <li className="flex gap-2.5 text-sm">
+      <span className="mt-0.5 shrink-0">
+        {state === 'done' ? (
+          <span className="flex size-4 items-center justify-center rounded-full bg-emerald-500 text-white">
+            <Check className="size-3" strokeWidth={3} />
+          </span>
+        ) : state === 'active' ? (
+          <Loader2 className="size-4 animate-spin text-primary" />
+        ) : state === 'failed' ? (
+          <span className="flex size-4 items-center justify-center rounded-full bg-destructive text-white">
+            <X className="size-3" strokeWidth={3} />
+          </span>
+        ) : (
+          <Circle className="size-4 text-border" />
+        )}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className={state === 'todo' ? 'text-muted-foreground' : state === 'active' ? 'font-medium' : ''}>{label}</span>
+        {children}
       </span>
     </li>
+  );
+}
+
+/** One live progress line (uv download / Core log) under the active step. */
+function LiveDetail({ text, counter }: { text: string; counter?: string }) {
+  if (!text && !counter) return null;
+  return (
+    <span className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+      {counter && <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary tabular-nums">{counter}</span>}
+      {text && (
+        <span className="min-w-0 truncate font-mono text-[11px]" title={text}>
+          {text}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -251,9 +298,19 @@ function Address({ url }: { url: string }) {
 }
 
 /** Collapsible log: lbctl step output, plus the Core log tail when asked. */
-function LogPanel({ lines, fileTail = false }: { lines: string[]; fileTail?: boolean }) {
-  const [open, setOpen] = useState(false);
+function LogPanel({
+  lines,
+  fileTail = false,
+  defaultOpen = false,
+}: {
+  lines: string[];
+  fileTail?: boolean;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   const [tail, setTail] = useState('');
+  const pre = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
   useEffect(() => {
     if (!open || !fileTail) return;
     const load = () => invoke<string>('log_tail', { lines: 120 }).then(setTail).catch(() => {});
@@ -265,6 +322,11 @@ function LogPanel({ lines, fileTail = false }: { lines: string[]; fileTail?: boo
   // narrow panel the padding wraps the duration onto its own line.
   const steps = lines.map((line) => line.replace(/(\S)\s{2,}/g, '$1  '));
   const text = [steps.join('\n'), tail].filter(Boolean).join('\n');
+  // Follow new output unless the user scrolled up to read.
+  useEffect(() => {
+    const el = pre.current;
+    if (el && follow.current) el.scrollTop = el.scrollHeight;
+  }, [text, open]);
   return (
     <div className="mt-4">
       <button
@@ -276,7 +338,13 @@ function LogPanel({ lines, fileTail = false }: { lines: string[]; fileTail?: boo
         {open ? t.hideLogs : t.showLogs}
       </button>
       {open && (
-        <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-200">
+        <pre
+          ref={pre}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}
+          className="mt-2 max-h-48 overflow-auto rounded-lg bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-200">
           {text || '…'}
         </pre>
       )}
