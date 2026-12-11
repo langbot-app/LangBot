@@ -370,6 +370,13 @@ def instance():
 
 
 @pytest.mark.contract('permission_lifecycle')
+def test_oss_plugin_tombstone_policy_is_absent(instance):
+    response = instance.request('read idle plugin policy', 'GET', '/api/v1/plugins/tombstone')
+    assert response.status_code == 200
+    assert response.json() == {'code': 0, 'msg': 'ok', 'data': {'policy': None, 'notice_at': None}}
+
+
+@pytest.mark.contract('permission_lifecycle')
 def test_real_permission_lifecycle(instance):
     contract_errors = []
     instance.install('strict-probe', '0.1.0', ['stats.basic'])

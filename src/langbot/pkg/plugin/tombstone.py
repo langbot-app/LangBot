@@ -9,6 +9,12 @@ from ..entity.persistence.mcp import MCPServer
 from ..entity.persistence.operation_log import WorkspaceOperationLog
 from ..entity.persistence.plugin import PluginSetting as Setting
 from ..entity.persistence.workspace import Workspace, WorkspaceMessageUsageDaily as Usage
+from ..persistence.plugin_idle import NOTICE, active_at, touch
+from ..persistence.workspace_metadata import (
+    delete_workspace_metadata,
+    get_workspace_metadata,
+    upsert_workspace_metadata,
+)
 
 
 def options(ap):
@@ -34,22 +40,30 @@ async def policy(ap, scope, workspace, uow):
     plugin = (
         await uow.execute(sa.select(sa.func.max(Setting.updated_at)).where(Setting.workspace_uuid == scope))
     ).scalar()
-    active = max(value for value in (message, plugin, workspace.plugin_member_active_at, workspace.created_at) if value)
+    member = await active_at(uow, scope)
+    active = max(
+        value
+        for value in (message, plugin, member, workspace.plugin_activity_observed_since, workspace.created_at)
+        if value
+    )
     return days, active, active + datetime.timedelta(days=days)
 
 
-async def workspace_row(uow, scope):
-    return (await uow.session.scalars(sa.select(Workspace).where(Workspace.uuid == scope).with_for_update())).one()
+async def workspace_row(uow, scope, *, lock=True):
+    query = sa.select(Workspace).where(Workspace.uuid == scope)
+    if lock:
+        await active_at(uow, scope, lock=True)
+    return (await uow.session.scalars(query)).one()
 
 
 async def info(ap, scope, *, dismiss=False):
     async with ap.persistence_mgr.tenant_uow(scope) as uow:
-        workspace = await workspace_row(uow, scope)
+        workspace = await workspace_row(uow, scope, lock=dismiss)
         if dismiss:
-            workspace.plugin_tombstone_notice_at = None
+            await delete_workspace_metadata(uow, scope, [NOTICE])
         current = await policy(ap, scope, workspace, uow)
-        notice = workspace.plugin_tombstone_notice_at
-    result = {'policy': None, 'notice_at': notice.isoformat() + 'Z' if notice else None}
+        notice = await get_workspace_metadata(uow, scope, NOTICE)
+    result = {'policy': None, 'notice_at': notice}
     if current:
         days, active, eligible = current
         space = ap.instance_config.data.get('space', {}).get('url', 'https://space.langbot.app').rstrip('/')
@@ -68,10 +82,18 @@ async def sweep_one(ap, execution, *, dry_run):
     now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
     async with ap.persistence_mgr.tenant_uow(scope) as uow:
         await ap.plugin_connector.validate_workspace_context(execution)
-        workspace = await workspace_row(uow, scope)
+        workspace = await workspace_row(uow, scope, lock=not dry_run)
         current = await policy(ap, scope, workspace, uow)
         if not current or current[2] > now:
             return 0
+        if dry_run:
+            return (
+                await uow.execute(
+                    sa.select(sa.func.count())
+                    .select_from(Setting)
+                    .where(Setting.workspace_uuid == scope, Setting.tombstoned_at.is_(None))
+                )
+            ).scalar_one()
         rows = (
             await uow.session.scalars(
                 sa.select(Setting)
@@ -79,12 +101,12 @@ async def sweep_one(ap, execution, *, dry_run):
                 .with_for_update()
             )
         ).all()
-        if not rows or dry_run:
-            return len(rows)
+        if not rows:
+            return 0
         for row in rows:
             row.tombstoned_at, row.tombstone_reason, row.tombstone_idle_days = now, 'workspace_idle', current[0]
             row.runtime_revision += 1
-        workspace.plugin_tombstone_notice_at = now
+        await upsert_workspace_metadata(uow, scope, NOTICE, now.isoformat() + 'Z')
         previous = (
             await uow.execute(
                 sa.select(WorkspaceOperationLog.record_hash)
@@ -182,9 +204,9 @@ async def restore(ap, execution, target=None):
         for row in selected:
             row.tombstoned_at = row.tombstone_reason = row.tombstone_idle_days = None
             row.runtime_revision += 1
-        workspace.plugin_member_active_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        await touch(uow, scope, datetime.datetime.now(datetime.UTC).replace(tzinfo=None), throttle=False)
         if not any(row.tombstoned_at for row in rows):
-            workspace.plugin_tombstone_notice_at = None
+            await delete_workspace_metadata(uow, scope, [NOTICE])
     try:
         await ap.plugin_connector._synchronize_workspace(execution)
         for _, _, author, name, enabled, *_ in restoring:
@@ -210,6 +232,6 @@ async def restore(ap, execution, target=None):
                     )
                 )
                 if result.rowcount:
-                    workspace.plugin_tombstone_notice_at = timestamp
+                    await upsert_workspace_metadata(uow, scope, NOTICE, timestamp.isoformat() + 'Z')
         await ap.plugin_connector._synchronize_workspace(execution)
         raise

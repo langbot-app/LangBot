@@ -93,8 +93,7 @@ async def manager_pair():
             database_created = True
             await conn.execute(
                 sa.text(
-                    f"CREATE ROLE {quote(runtime_role)} LOGIN NOSUPERUSER NOBYPASSRLS "
-                    f"PASSWORD '{runtime_password}'"
+                    f"CREATE ROLE {quote(runtime_role)} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{runtime_password}'"
                 )
             )
             role_created = True
@@ -384,8 +383,9 @@ async def _tenant_snapshot(manager: PersistenceManager, workspace_uuid: str) -> 
             'quota': [
                 (
                     await uow.execute(
-                        sa.select(WorkspaceMessageUsageDaily.message_count)
-                        .order_by(WorkspaceMessageUsageDaily.usage_date)
+                        sa.select(WorkspaceMessageUsageDaily.message_count).order_by(
+                            WorkspaceMessageUsageDaily.usage_date
+                        )
                     )
                 ).scalar_one(),
             ],
@@ -453,6 +453,30 @@ async def _assert_database_scope_contract(manager: PersistenceManager) -> None:
     states = {row.relname: (bool(row.relrowsecurity), bool(row.relforcerowsecurity)) for row in rows}
     assert all(states[name] == (True, True) for name in rls_tables)
     assert all(states[name] == (False, False) for name in store_tables)
+
+
+@pytest.mark.contract('multi_instance_isolation')
+async def test_plugin_tombstones_remain_tenant_scoped(manager_pair):
+    from langbot.pkg.persistence.plugin_idle import active_at, touch
+
+    manager, other, _ = manager_pair
+    for scope in (WORKSPACE_A, WORKSPACE_B):
+        await _seed_workspace(manager, scope, scope[-2:])
+    async with manager.tenant_uow(WORKSPACE_A) as uow:
+        timestamp = dt.datetime.now(dt.UTC).replace(tzinfo=None)
+        changed = await uow.execute(
+            sa.update(PluginSetting).values(
+                tombstoned_at=timestamp, tombstone_reason='workspace_idle', tombstone_idle_days=3
+            )
+        )
+        assert changed.rowcount == 1
+        await touch(uow, WORKSPACE_A, timestamp)
+    async with other.tenant_uow(WORKSPACE_B) as uow:
+        assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() is None
+        assert await active_at(uow, WORKSPACE_A) is None
+    async with other.tenant_uow(WORKSPACE_A) as uow:
+        assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() == timestamp
+        assert await active_at(uow, WORKSPACE_A) == timestamp
 
 
 @pytest.mark.contract('multi_instance_isolation')
@@ -652,12 +676,10 @@ async def test_two_persistence_instances_commit_parallel_state_updates_without_d
     assert state_a in ({'winner': 'a1'}, {'winner': 'a2'})
     assert state_b in ({'winner': 'b1'}, {'winner': 'b2'})
     assert (
-        await state_store_b.state_get(f'conversation:{WORKSPACE_B}:shared-session', 'persistent_state.value')
-        == state_b
+        await state_store_b.state_get(f'conversation:{WORKSPACE_B}:shared-session', 'persistent_state.value') == state_b
     )
     assert (
-        await state_store_a.state_get(f'conversation:{WORKSPACE_A}:shared-session', 'persistent_state.value')
-        == state_a
+        await state_store_a.state_get(f'conversation:{WORKSPACE_A}:shared-session', 'persistent_state.value') == state_a
     )
     await _assert_pool_health(manager_a)
     await _assert_pool_health(manager_b)

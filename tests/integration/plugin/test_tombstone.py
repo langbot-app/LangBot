@@ -13,6 +13,8 @@ from langbot.pkg.entity.persistence.mcp import MCPServer
 from langbot.pkg.entity.persistence.operation_log import WorkspaceOperationLog
 from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.user import User
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
+from langbot.pkg.persistence.plugin_idle import touch
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceMessageUsageDaily
 from langbot.pkg.plugin import tombstone
 from langbot.pkg.operation_trace.service import WorkspaceSettingsService
@@ -23,6 +25,7 @@ async def test_idle_workspace_round_trip(tmp_path):
     engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "roundtrip.db"}')
     tables = (
         User,
+        WorkspaceMetadata,
         Workspace,
         WorkspaceMessageUsageDaily,
         PluginSetting,
@@ -39,7 +42,7 @@ async def test_idle_workspace_round_trip(tmp_path):
     @asynccontextmanager
     async def transaction(scope):
         async with sessions.begin() as session:
-            yield SimpleNamespace(session=session, execute=session.execute)
+            yield SimpleNamespace(session=session, execute=session.execute, get_db_engine=lambda: engine)
 
     limits = {'plugins.max': 2}
     app = SimpleNamespace(
@@ -89,13 +92,11 @@ async def test_idle_workspace_round_trip(tmp_path):
         limits['plugins.idle_tombstone_days'] = 3
         assert await tombstone.sweep_one(app, execution, dry_run=True) == 2
         app.plugin_connector._synchronize_workspace.assert_not_awaited()
-        async with sessions.begin() as session:
-            workspace = await session.get(Workspace, scope)
-            workspace.plugin_member_active_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        async with transaction(scope) as uow:
+            await touch(uow, scope, datetime.datetime.now(datetime.UTC).replace(tzinfo=None))
         assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
-        async with sessions.begin() as session:
-            workspace = await session.get(Workspace, scope)
-            workspace.plugin_member_active_at = old
+        async with transaction(scope) as uow:
+            await touch(uow, scope, old, throttle=False)
         assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
         assert (await tombstone.info(app, scope))['notice_at']
         assert (await tombstone.info(app, scope, dismiss=True))['notice_at'] is None
