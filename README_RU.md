@@ -22,7 +22,7 @@
 <a href="https://langbot.app/docs/en/insight/guide">Документация</a> ｜
 <a href="https://cloud.langbot.app">Онлайн-версия</a> ｜
 <a href="https://space.langbot.app/market">Маркетплейс расширений</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">Дорожная карта</a>
+<a href="https://langbot.app/en/roadmap">Дорожная карта</a>
 
 </div>
 

@@ -22,7 +22,7 @@
 <a href="https://langbot.app/docs/en/insight/guide">Documentación</a> ｜
 <a href="https://cloud.langbot.app">Usar en línea</a> ｜
 <a href="https://space.langbot.app/market">Marketplace de extensiones</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">Hoja de ruta</a>
+<a href="https://langbot.app/en/roadmap">Hoja de ruta</a>
 
 </div>
 

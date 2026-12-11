@@ -22,7 +22,7 @@
 <a href="https://langbot.app/docs/en/insight/guide">Tài liệu</a> ｜
 <a href="https://cloud.langbot.app">Dùng trực tuyến</a> ｜
 <a href="https://space.langbot.app/market">Chợ tiện ích</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">Lộ trình</a>
+<a href="https://langbot.app/en/roadmap">Lộ trình</a>
 
 </div>
 

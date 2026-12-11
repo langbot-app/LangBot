@@ -23,7 +23,7 @@
 <a href="https://langbot.app/docs/zh/insight/guide">文件</a> ｜
 <a href="https://cloud.langbot.app">線上使用</a> ｜
 <a href="https://space.langbot.app/market">擴充市場</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">路線圖</a>
+<a href="https://langbot.app/zh/roadmap">路線圖</a>
 
 </div>
 

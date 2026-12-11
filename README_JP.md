@@ -22,7 +22,7 @@
 <a href="https://langbot.app/docs/ja/insight/guide">ドキュメント</a> ｜
 <a href="https://cloud.langbot.app">オンラインで使う</a> ｜
 <a href="https://space.langbot.app/market">拡張マーケット</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">ロードマップ</a>
+<a href="https://langbot.app/ja/roadmap">ロードマップ</a>
 
 </div>
 
