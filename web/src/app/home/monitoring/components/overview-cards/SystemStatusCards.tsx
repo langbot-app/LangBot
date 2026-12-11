@@ -73,9 +73,14 @@ export default function SystemStatusCard({
         httpClient.getPluginSystemStatus().catch(() => null),
         httpClient.getBoxRuntimeStatus().catch(() => null),
       ]);
-      const sessions = box?.hidden
-        ? []
-        : await httpClient.getBoxSessions().catch(() => [] as BoxSessionInfo[]);
+      // Sessions only exist on a reachable Box; skip the request otherwise
+      // instead of polling an endpoint that can only fail.
+      const sessions =
+        box?.hidden || !box?.available
+          ? []
+          : await httpClient
+              .getBoxSessions()
+              .catch(() => [] as BoxSessionInfo[]);
       setPluginStatus(plugin);
       setBoxStatus(box);
       setBoxSessions(Array.isArray(sessions) ? sessions : []);

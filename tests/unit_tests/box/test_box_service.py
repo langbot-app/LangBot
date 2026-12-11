@@ -17,6 +17,7 @@ from langbot_plugin.box.errors import (
     BoxAdmissionError,
     BoxBackendUnavailableError,
     BoxError,
+    BoxRuntimeUnavailableError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
     BoxValidationError,
@@ -537,6 +538,19 @@ async def test_box_service_get_sessions_delegates_to_client():
 
     assert sessions == [{'session_id': 'test-session'}]
     client.get_sessions.assert_awaited_once_with(action_context=_ACTION_CONTEXT)
+
+
+@pytest.mark.asyncio
+async def test_box_service_get_sessions_raises_typed_error_when_runtime_unavailable():
+    client = Mock()
+    client.get_sessions = AsyncMock()
+
+    service = BoxService(make_app(Mock()), client=client)
+    service._available = False
+
+    with pytest.raises(BoxRuntimeUnavailableError):
+        await service.get_sessions(_CONTEXT)
+    client.get_sessions.assert_not_awaited()
 
 
 @pytest.mark.asyncio
