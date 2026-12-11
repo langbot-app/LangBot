@@ -12,6 +12,7 @@ import logging
 import os
 from pathlib import Path
 import posixpath
+import shutil
 import stat
 import tempfile
 import time
@@ -42,6 +43,7 @@ from .errors import (
     BoxReadinessError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
+    BoxStartupCleanedError,
     BoxRuntimeUnavailableError,
     BoxValidationError,
 )
@@ -683,6 +685,24 @@ class BoxRuntime:
         path = tempfile.mkdtemp(prefix=prefix, dir=resolved)
         info = os.stat(path, follow_symlinks=False)
         return path, info.st_dev, info.st_ino
+
+    async def _remove_failed_workspace(
+        self, owned_workspace: tuple[str, int, int]
+    ) -> None:
+        """Remove a workspace allocated for a startup that was cleaned safely."""
+
+        path, device, inode = owned_workspace
+
+        def remove() -> None:
+            try:
+                current = os.stat(path, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+            if current.st_dev != device or current.st_ino != inode:
+                raise BoxError("Failed startup workspace identity changed")
+            shutil.rmtree(path)
+
+        await run_blocking_with_backpressure(remove)
 
     def _durable_owner(self, context: ActionContext, name: str) -> str:
         # Placements and sessions come and go; the Workspace and the name stay.
@@ -3068,6 +3088,19 @@ done
                         if admission_error is not None:
                             raise admission_error
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
+                except BoxStartupCleanedError:
+                    # The backend verified that no container or workspace consumer remains.
+                    # Do not fence a retryable startup failure.
+                    if owned_workspace is not None and not spec.durable_workspace:
+                        try:
+                            await self._remove_failed_workspace(owned_workspace)
+                        except Exception:
+                            self._failed_start_workspaces[spec.session_id] = (
+                                owned_workspace,
+                                workspace_key,
+                            )
+                            raise
+                    raise
                 except BaseException:
                     if (
                         info is None

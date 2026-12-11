@@ -36,6 +36,7 @@ from langbot_plugin.api.entities.builtin.runner import (
     HistoryPage,
     TranscriptItem,
 )
+from langbot_plugin.api.entities.builtin.runner.box import BoxStatus
 from langbot_plugin.api.entities.builtin.runner.context_access import (
     ContextAccess,
     ContextAPICapabilities,
@@ -214,6 +215,92 @@ async def test_external_box_tools_use_authorized_run_api(
     assert name in {tool["name"] for tool in tools.mcp_tools()}
     assert await tools.call_tool(name, args) == {"ok": True}
     operation.assert_awaited_once_with(*forwarded, **kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["parameters", "arguments"])
+async def test_mcp_tool_call_preserves_underlying_parameters(field):
+    api = FakeRunAPI()
+    tools = AgentRunExternalTools(api, _authorized_ctx())
+    schema = next(
+        tool["inputSchema"]
+        for tool in tools.mcp_tools()
+        if tool["name"] == "langbot_call_tool"
+    )
+    assert schema["properties"][field]["type"] == "object"
+    response = await tools.call_mcp_tool(
+        "langbot_call_tool", {"tool_name": "weather", field: {"city": "Shanghai"}}
+    )
+
+    assert not response.get("isError")
+    assert api.calls == [
+        ("call_tool", {"tool_name": "weather", "parameters": {"city": "Shanghai"}})
+    ]
+    assert (
+        await tools.call_mcp_tool(
+            "langbot_call_tool",
+            {
+                "tool_name": "weather",
+                "parameters": {},
+                "arguments": {"city": "Shanghai"},
+            },
+        )
+    )["isError"]
+    assert len(api.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_acquire_box_derives_run_key_when_reuse_key_omitted():
+    ctx = _authorized_ctx()
+    ctx.context.available_apis.box = True
+    api = MagicMock()
+    api.get_box_status = AsyncMock(
+        return_value=BoxStatus(available=True, enabled=True, required_reuse_key=None)
+    )
+    api.acquire_box = AsyncMock(return_value={"ok": True})
+    tools = AgentRunExternalTools(api, ctx)
+
+    schema = next(
+        tool["inputSchema"]
+        for tool in tools.mcp_tools()
+        if tool["name"] == "langbot_acquire_box"
+    )
+    assert "reuse_key" not in schema.get("required", [])
+    assert await tools.call_tool("langbot_acquire_box", {}) == {"ok": True}
+    api.acquire_box.assert_awaited_once_with(f"run-{ctx.run_id}", options={})
+
+
+@pytest.mark.asyncio
+async def test_acquire_box_uses_status_required_reuse_key_when_omitted():
+    ctx = _authorized_ctx()
+    ctx.context.available_apis.box = True
+    api = MagicMock()
+    api.get_box_status = AsyncMock(
+        return_value=BoxStatus(
+            available=True, enabled=True, required_reuse_key="global"
+        )
+    )
+    api.acquire_box = AsyncMock(return_value={"ok": True})
+    tools = AgentRunExternalTools(api, ctx)
+
+    assert await tools.call_tool("langbot_acquire_box", {}) == {"ok": True}
+    api.acquire_box.assert_awaited_once_with("global", options={})
+
+
+@pytest.mark.asyncio
+async def test_acquire_box_keeps_explicit_reuse_key_without_status_call():
+    ctx = _authorized_ctx()
+    ctx.context.available_apis.box = True
+    api = MagicMock()
+    api.get_box_status = AsyncMock()
+    api.acquire_box = AsyncMock(return_value={"ok": True})
+    tools = AgentRunExternalTools(api, ctx)
+
+    assert await tools.call_tool("langbot_acquire_box", {"reuse_key": "custom"}) == {
+        "ok": True
+    }
+    api.get_box_status.assert_not_awaited()
+    api.acquire_box.assert_awaited_once_with("custom", options={})
 
 
 @pytest.mark.asyncio
@@ -943,9 +1030,9 @@ def test_asset_gateway_guidance_for_knowledge_only_run() -> None:
             initialized = await request("initialize", {"protocolVersion": "2025-11-25"})
             instructions = initialized["instructions"]
             assert "langbot_list_assets" in instructions
+            assert "The names in mcp_tools identify authorization" in instructions
             assert (
-                "Use mcp_tools to check which bridge tools are authorized"
-                in instructions
+                "use the callable names from the client's tool catalog" in instructions
             )
             assert (
                 "pass the kb_id from knowledge_bases to langbot_retrieve_knowledge"

@@ -290,7 +290,7 @@ Runner は自身の実行ディレクトリで生成したファイルを、Box 
 
 自動返信では、`RunnerResult.message_completed` はそれぞれ独立したメッセージとして送信されるため、Runner は回答の前に進捗メッセージを送れます。`RunnerResult.message_delta` はストリーミング対応プラットフォームでは 1 つのストリーミングメッセージを更新します。それ以外では完了したメッセージだけが送信され、delta だけで終わる実行は最後の結果を 1 回送信します。
 
-外部ランナーも `AgentRunExternalTools` で同じ手順を使用できます：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files`、`langbot_read_run_file`。入力添付ファイルを読み取れる場合は `langbot_read_input_attachment` も利用できます。イベントへの返信権限がある場合は `langbot_reply_files` も利用できます。すべての呼び出しに現在の実行の権限が適用されます。commit は明示的な Runner API 呼び出しであり、既定のモデルツールには含まれません。
+外部ランナーも `AgentRunExternalTools` で同じ手順を使用できます：`langbot_get_box_status`、`langbot_list_boxes`、`langbot_acquire_box`、`langbot_bind_box`、`langbot_import_box_attachments`、`langbot_export_box_files`、`langbot_read_run_file`。入力添付ファイルを読み取れる場合は `langbot_read_input_attachment` も利用できます。イベントへの返信権限がある場合は `langbot_reply_files` も利用できます。`langbot_acquire_box` の `reuse_key` は省略可能です。省略時は status が返す必須キー（例：`global`）または現在の実行 ID を使用します。すべての呼び出しに現在の実行の権限が適用されます。commit は明示的な Runner API 呼び出しであり、既定のモデルツールには含まれません。
 
 ### プロンプト、履歴、イベント
 

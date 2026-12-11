@@ -25,6 +25,7 @@ from langbot_plugin.box.errors import (
     BoxManagedProcessNotFoundError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
+    BoxStartupCleanedError,
     BoxValidationError,
 )
 from langbot_plugin.box.models import (
@@ -1234,6 +1235,31 @@ async def test_failed_cleanup_retains_fence_and_can_be_retried(logger, retry):
     fresh = await runtime.create_session(_make_spec("failed"), action_context=_CTX)
     assert fresh["backend_session_id"] != old_session.info.backend_session_id
     assert not runtime._sessions["failed"].closing
+
+
+@pytest.mark.anyio
+async def test_confirmed_start_cleanup_does_not_fence_same_session(logger):
+    backend = FakeBackend(logger)
+    attempts = 0
+    original_start = backend.start_session
+
+    async def start_with_one_transient_failure(spec):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise BoxStartupCleanedError("startup failed and was cleaned")
+        return await original_start(spec)
+
+    backend.start_session = start_with_one_transient_failure
+    with mock.patch("os.getenv", return_value=""):
+        runtime = BoxRuntime(logger, backends=[backend], max_sessions=1)
+
+    with pytest.raises(BoxStartupCleanedError):
+        await runtime.create_session(_make_spec("retryable"), action_context=_CTX)
+    assert "retryable" not in runtime._failed_start_workspaces
+
+    fresh = await runtime.create_session(_make_spec("retryable"), action_context=_CTX)
+    assert fresh["backend_session_id"] == "fake-1"
 
 
 @pytest.mark.anyio

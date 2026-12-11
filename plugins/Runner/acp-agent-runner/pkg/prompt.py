@@ -11,8 +11,9 @@ import urllib.parse
 
 LANGBOT_MCP_INSTRUCTIONS = (
     "Use this server's advertised LangBot MCP tools. Discover authorized assets with langbot_list_assets. "
-    "Use the returned mcp_tools to check which bridge tools are authorized. For ordinary and platform tools, "
-    "inspect with langbot_get_tool_detail and invoke with langbot_call_tool when authorized. For knowledge retrieval, "
+    "Use mcp_tools to check authorization and the client's tool catalog for callable names. For ordinary and "
+    "platform tools, inspect with langbot_get_tool_detail and invoke with langbot_call_tool, putting the inputs "
+    "in parameters. Call bridge tools directly. For knowledge retrieval, "
     "pass the kb_id from knowledge_bases to langbot_retrieve_knowledge when authorized. "
     "LangBot binds and authorizes calls for the current run. Follow the tool schemas and stop and report rejected calls. "
     "When Box tools are listed, select or acquire a Box and bind it before use. Write deliverable files to the "

@@ -20,7 +20,7 @@ import tempfile
 from ..artifact import materialize_tree
 from ..runtime import bounded_executor
 
-from .errors import BoxError
+from .errors import BoxError, BoxStartupCleanedError
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -354,25 +354,42 @@ class CLISandboxBackend(BaseSandboxBackend):
         )
 
         start_task = None
+        startup_timeout = False
         try:
             await self._prepare_artifacts(container_name, spec)
             start_task = asyncio.create_task(
                 self._run_command(args, timeout_sec=30, check=True)
             )
-            await asyncio.shield(start_task)
-        except BaseException:
+            result = await asyncio.shield(start_task)
+            if result.timed_out:
+                startup_timeout = True
+                raise BoxError(
+                    self._format_cli_error(
+                        "Sandbox container startup timed out"
+                        + (f": {result.stderr}" if result.stderr else "")
+                    )
+                )
+        except BaseException as startup_error:
+            cleanup_confirmed = False
             if start_task is not None:
                 try:
                     await start_task
                 except BaseException:
                     pass
-                await self._run_command(
+                cleanup = await self._run_command(
                     [self.command, "rm", "-f", container_name],
                     timeout_sec=20,
                     check=False,
                 )
+                cleanup_confirmed = cleanup.return_code == 0 and not cleanup.timed_out
             self._artifact_roots.pop(container_name, None)
             shutil.rmtree(artifact_root)
+            if cleanup_confirmed and startup_timeout:
+                raise BoxStartupCleanedError(
+                    self._format_cli_error(
+                        f"{startup_error}; sandbox container startup was cleaned up"
+                    )
+                ) from None
             raise
 
         return BoxSessionInfo(
