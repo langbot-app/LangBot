@@ -2196,3 +2196,172 @@ test('a checkpoint pause shows the plan and is approved like any batch', async (
     .toEqual(expect.objectContaining({ revision: 5, approved: true }));
   expect(turn).not.toHaveProperty('confirm_dangerous');
 });
+
+test('a checkpoint plan lists its steps and a dangerous one needs its own confirmation', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 7,
+    status: 'checkpoint',
+    approval_mode: 'checkpoint',
+    messages: [{ role: 'user', content: 'Tidy up my workspace' }],
+    checkpoint_plan: [
+      {
+        name: 'workspace_call',
+        arguments: {
+          operation_id: 'pipeline.update',
+          arguments: { uuid: 'p1' },
+        },
+      },
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.delete', arguments: { uuid: 'b1' } },
+      },
+    ],
+    pending: [
+      {
+        name: 'workspace_call',
+        arguments: {
+          operation_id: 'pipeline.update',
+          arguments: { uuid: 'p1' },
+        },
+        operation: {
+          id: 'pipeline.update',
+          label: { en_US: 'Update Chat' },
+          risk: 'write',
+        },
+      },
+      {
+        name: 'workspace_call',
+        arguments: { operation_id: 'bot.delete', arguments: { uuid: 'b1' } },
+        operation: {
+          id: 'bot.delete',
+          label: { en_US: 'Delete bot' },
+          risk: 'dangerous',
+        },
+      },
+    ],
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 8,
+        status: 'ready',
+        pending: [],
+        checkpoint_plan: null,
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  // The plan is visible step by step, not as raw JSON.
+  await expect(assistant.getByText('Approve this plan')).toBeVisible();
+  const steps = assistant.getByTestId('assistant-approval-item');
+  await expect(steps).toHaveCount(2);
+  await expect(steps.first()).toContainText('1.');
+  await expect(steps.first()).toContainText('Update Chat');
+  await expect(steps.last()).toContainText('2.');
+  await expect(steps.last()).toContainText('Delete bot');
+  await expect(
+    assistant.getByText(
+      'Sensitive Operation: This operation carries high risk and may be irreversible. Please verify arguments carefully before confirming.',
+    ),
+  ).toBeVisible();
+
+  const confirm = assistant.getByRole('button', {
+    name: 'Confirm and execute',
+  });
+  await expect(confirm).toBeDisabled();
+  await assistant
+    .getByLabel(/I understand this operation is dangerous/)
+    .check();
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect
+    .poll(() => turn)
+    .toEqual(
+      expect.objectContaining({
+        revision: 7,
+        approved: true,
+        confirm_dangerous: true,
+      }),
+    );
+});
+
+test('Auto runs its work but still stops at the choices it needs', async ({
+  page,
+}) => {
+  const state = await showChat(page, {
+    revision: 2,
+    status: 'choice',
+    approval_mode: 'auto',
+    messages: [{ role: 'user', content: 'Set up a QQ bot' }],
+    choice_plan: {
+      summary: 'Choose how the bot answers.',
+      fields: [
+        {
+          key: 'model',
+          label: 'Model',
+          control: 'select',
+          selected: 'model-one',
+          options: [
+            { id: 'model-one', label: 'Model one', description: '' },
+            { id: 'model-two', label: 'Model two', description: '' },
+          ],
+        },
+      ],
+    },
+  });
+  let turn: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      turn = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 3,
+        status: 'ready',
+        choice_plan: null,
+        messages: [
+          { role: 'user', content: 'Set up a QQ bot' },
+          { role: 'assistant', content: 'Set up.' },
+        ],
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  await expect(
+    assistant.getByRole('button', { name: 'Approval mode' }),
+  ).toHaveText(/Auto/);
+  // A choice is a decision, not work the mode may take over.
+  await expect(assistant.getByText('Setup plan')).toBeVisible();
+  await expect(assistant.getByText('Approve this plan')).toHaveCount(0);
+  await expect(
+    assistant.getByRole('button', { name: 'Confirm and execute' }),
+  ).toHaveCount(0);
+
+  const plan = assistant.getByText('Setup plan').locator('..').locator('..');
+  await plan.getByRole('combobox').click();
+  await page.getByRole('option', { name: 'Model two' }).click();
+  await plan.getByRole('button', { name: 'Continue setup' }).click();
+  await expect(assistant.getByText('Set up.', { exact: true })).toBeVisible();
+  expect(turn).toMatchObject({
+    revision: 2,
+    choices: { model: 'model-two' },
+  });
+});
