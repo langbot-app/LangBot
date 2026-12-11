@@ -426,6 +426,9 @@ const viVN = {
       planTitle: 'Phê duyệt kế hoạch này',
       planHint:
         'Sau đó, các thay đổi trong kế hoạch sẽ tự chạy. Các bước nguy hiểm hoặc ngoài kế hoạch vẫn dừng lại để bạn xác nhận.',
+      outsidePlanTitle: 'Xác nhận các bước ngoài kế hoạch',
+      outsidePlanHint:
+        'Các thay đổi trong kế hoạch đã duyệt đã được thực hiện. Các bước dưới đây nằm ngoài kế hoạch hoặc nguy hiểm nên cần bạn xác nhận.',
     },
     feedback: {
       up: 'Hữu ích',

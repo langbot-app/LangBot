@@ -429,6 +429,9 @@ const enUS = {
       planTitle: 'Approve this plan',
       planHint:
         'Writes in this plan then run on their own. Dangerous or unplanned steps still stop for you.',
+      outsidePlanTitle: 'Confirm steps outside the plan',
+      outsidePlanHint:
+        'Changes in the approved plan already ran. The steps below are outside it or dangerous, so they need your confirmation.',
     },
     feedback: {
       up: 'Helpful',

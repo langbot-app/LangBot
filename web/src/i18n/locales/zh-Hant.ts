@@ -401,6 +401,9 @@ const zhHant = {
       planTitle: '確認這個計畫',
       planHint:
         '核准後，計畫內的修改會自動執行；危險或計畫外的操作仍會暫停等你確認。',
+      outsidePlanTitle: '計畫外的步驟需要確認',
+      outsidePlanHint:
+        '計畫內的修改已自動執行。下面的步驟不在已核准的計畫中或有危險，需要你再次確認。',
     },
     feedback: {
       up: '有幫助',

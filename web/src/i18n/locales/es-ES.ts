@@ -435,6 +435,9 @@ const esES = {
       planTitle: 'Aprobar este plan',
       planHint:
         'Los cambios de este plan se ejecutarán solos. Los pasos peligrosos o no planificados seguirán esperando tu confirmación.',
+      outsidePlanTitle: 'Confirmar pasos fuera del plan',
+      outsidePlanHint:
+        'Los cambios del plan aprobado ya se ejecutaron. Los pasos siguientes están fuera del plan o son peligrosos, así que necesitan tu confirmación.',
     },
     feedback: {
       up: 'Útil',
