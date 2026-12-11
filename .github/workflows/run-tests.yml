@@ -586,7 +586,8 @@ jobs:
       - name: Verify E2B turn release, restart cleanup and capacity
         run: |
           uv run --no-sync pytest -q --tb=short --junitxml=box-e2b-core.xml \
-            tests/unit_tests/box/test_e2b_turn_lifecycle.py
+            tests/unit_tests/box/test_e2b_turn_lifecycle.py \
+            tests/unit_tests/box/test_box_admission.py::test_cloud_e2b_grant_rotation_and_runner_binding
           cd sdk
           "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q --tb=short --junitxml=../box-e2b-sdk.xml \
             tests/box/test_durable_workspace.py::test_e2b_uncertain_pause_verifies_the_exact_sandbox \
