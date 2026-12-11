@@ -416,6 +416,24 @@ const jaJP = {
     close: '閉じる',
   },
   assistant: {
+    approvalMode: {
+      label: '承認モード',
+      auto: '自動',
+      autoDescription:
+        '変更を含むすべての手順を実行し、プランの選択が必要なときだけ停止します。',
+      pre_approval: '事前承認',
+      pre_approvalDescription:
+        '変更の前に毎回確認します。危険な操作には追加の確認が必要です。',
+      checkpoint: 'チェックポイント',
+      checkpointDescription:
+        '最初にプランを承認します。プラン内の変更は自動で実行され、危険な手順やプラン外の手順は停止します。',
+      unsupported: 'このサーバーはまだ承認モードに対応していません。',
+      saveFailed: '承認モードを変更できませんでした。',
+      autoApproved: '自動実行',
+      autoApprovedHint: '承認モードにより確認なしで実行されました。',
+      confirmDangerous:
+        'この操作が危険で、元に戻せない可能性があることを理解しました。',
+    },
     feedback: {
       up: '役に立った',
       down: '役に立たなかった',
