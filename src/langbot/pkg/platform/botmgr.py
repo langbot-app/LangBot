@@ -3099,9 +3099,14 @@ class RuntimeBot:
 
         observe_adapter(self.ap, self.execution_context, self.adapter)
 
-        def tenant_scoped_listener(listener):
+        def tenant_scoped_listener(listener, *, inbound=False):
             @functools.wraps(listener)
             async def wrapped(*args, **kwargs):
+                if inbound and self.adapter.__class__.__name__ != 'WebSocketAdapter':
+                    try:
+                        await self.ap.workspace_service.record_inbound(self.workspace_uuid)
+                    except Exception as exc:
+                        await self.logger.warning(f'Workspace inbound timestamp write failed: {type(exc).__name__}')
                 with language_scope(await get_workspace_language(self.ap, self.workspace_uuid)):
                     tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
                     cloud_runtime = (
@@ -3122,7 +3127,7 @@ class RuntimeBot:
             return wrapped
 
         def event_listener(listener):
-            scoped = tenant_scoped_listener(listener)
+            scoped = tenant_scoped_listener(listener, inbound=True)
 
             async def handle(*args, **kwargs):
                 return await event_waiting.handle(lambda: scoped(*args, **kwargs), self._waiting_events)
@@ -3214,7 +3219,7 @@ class RuntimeBot:
             except Exception:
                 await self.logger.error(f'Failed to record feedback: {traceback.format_exc()}')
 
-        self.adapter.register_listener(platform_events.FeedbackEvent, tenant_scoped_listener(on_feedback))
+        self.adapter.register_listener(platform_events.FeedbackEvent, tenant_scoped_listener(on_feedback, inbound=True))
 
         async def on_eba_event(
             event: platform_events.EBAEvent,

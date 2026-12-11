@@ -1121,14 +1121,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                 self._execution_from_binding(binding) for binding in projected_bindings
             )
             self._schedule_marketplace_upgrade()
-            from .tombstone import options, sweep_loop
-
-            if (
-                getattr(getattr(self.ap, 'deployment', None), 'mode', None) == 'cloud'
-                and options(self.ap).get('enabled')
-                and getattr(self, '_tombstone_task', None) is None
-            ):
-                self._tombstone_task = asyncio.create_task(sweep_loop(self.ap), name='plugin-tombstone-sweep')
+            self._start_tombstone_sweep()
             return
 
         if self.runtime_profile == 'oss_dev':
@@ -1162,6 +1155,14 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             (time.monotonic() - reconcile_started_monotonic) * 1000.0,
             result,
         )
+
+        self._start_tombstone_sweep()
+
+    def _start_tombstone_sweep(self):
+        from .tombstone import options, sweep_loop
+
+        if options(self.ap).get('enabled') and getattr(self, '_tombstone_task', None) is None:
+            self._tombstone_task = asyncio.create_task(sweep_loop(self.ap), name='plugin-tombstone-sweep')
 
     async def reconcile_projected_workspaces(
         self,

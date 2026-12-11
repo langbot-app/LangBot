@@ -319,6 +319,7 @@ storage:
 plugin:
     tombstone:
         enabled: false
+        idle_days: 3
         dry_run: true
     github_mirror:
         enabled: true

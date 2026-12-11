@@ -8,8 +8,8 @@ import sqlalchemy as sa
 from ..entity.persistence.mcp import MCPServer
 from ..entity.persistence.operation_log import WorkspaceOperationLog
 from ..entity.persistence.plugin import PluginSetting as Setting
-from ..entity.persistence.workspace import Workspace, WorkspaceMessageUsageDaily as Usage
-from ..persistence.plugin_idle import NOTICE, active_at, touch
+from ..entity.persistence.workspace import Workspace
+from ..persistence.plugin_idle import NOTICE, RESTORED, active_at
 from ..persistence.workspace_metadata import (
     delete_workspace_metadata,
     get_workspace_metadata,
@@ -31,21 +31,17 @@ async def policy(ap, scope, workspace, uow):
     if not options(ap).get('enabled'):
         return None
     snapshot = await workspace_entitlement(ap, scope)
-    days = snapshot.limits.get('plugins.idle_tombstone_days', 0) if snapshot else 0
+    days = snapshot.limits.get('plugins.idle_tombstone_days', 0) if snapshot else options(ap).get('idle_days', 3)
     if days <= 0:
         return None
-    message = (
-        await uow.execute(sa.select(sa.func.max(Usage.updated_at)).where(Usage.workspace_uuid == scope))
-    ).scalar()
-    plugin = (
-        await uow.execute(sa.select(sa.func.max(Setting.updated_at)).where(Setting.workspace_uuid == scope))
-    ).scalar()
-    member = await active_at(uow, scope)
-    active = max(
-        value
-        for value in (message, plugin, member, workspace.plugin_activity_observed_since, workspace.created_at)
-        if value
-    )
+    inbound = await active_at(uow, scope)
+    restored = await get_workspace_metadata(uow, scope, RESTORED)
+    active = max(filter(None, (inbound, datetime.datetime.fromisoformat(restored) if restored else None)), default=None)
+    if active is None:
+        installed = (
+            await uow.execute(sa.select(sa.func.min(Setting.created_at)).where(Setting.workspace_uuid == scope))
+        ).scalar()
+        active = max(filter(None, (installed, workspace.plugin_activity_observed_since, workspace.created_at)))
     return days, active, active + datetime.timedelta(days=days)
 
 
@@ -72,7 +68,7 @@ async def info(ap, scope, *, dismiss=False):
             'idle_tombstone_days': days,
             'last_active_at': active.isoformat() + 'Z',
             'tombstone_eligible_at': eligible.isoformat() + 'Z',
-            'upgrade_url': f'{space}/cloud?{query}',
+            'upgrade_url': f'{space}/cloud?{query}' if ap.deployment.mode == 'cloud' else None,
         }
     return result
 
@@ -166,9 +162,11 @@ async def sweep_loop(ap):
 async def restore(ap, execution, target=None):
     scope = execution.workspace_uuid
     snapshot = await workspace_entitlement(ap, scope)
-    if snapshot is None:
-        raise ValueError('No Cloud workspace entitlement')
-    limit = snapshot.limit('plugins.max')
+    limit = (
+        snapshot.limit('plugins.max')
+        if snapshot
+        else ap.instance_config.data.get('system', {}).get('limitation', {}).get('max_extensions', -1)
+    )
     async with ap.persistence_mgr.tenant_uow(scope) as uow:
         await workspace_row(uow, scope)
         rows = (
@@ -204,7 +202,8 @@ async def restore(ap, execution, target=None):
         for row in selected:
             row.tombstoned_at = row.tombstone_reason = row.tombstone_idle_days = None
             row.runtime_revision += 1
-        await touch(uow, scope, datetime.datetime.now(datetime.UTC).replace(tzinfo=None), throttle=False)
+        if not restoring:
+            return
         if not any(row.tombstoned_at for row in rows):
             await delete_workspace_metadata(uow, scope, [NOTICE])
     try:
@@ -235,3 +234,7 @@ async def restore(ap, execution, target=None):
                     await upsert_workspace_metadata(uow, scope, NOTICE, timestamp.isoformat() + 'Z')
         await ap.plugin_connector._synchronize_workspace(execution)
         raise
+    async with ap.persistence_mgr.tenant_uow(scope) as uow:
+        await upsert_workspace_metadata(
+            uow, scope, RESTORED, datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
+        )

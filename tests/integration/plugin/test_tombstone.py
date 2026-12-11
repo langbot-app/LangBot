@@ -1,4 +1,5 @@
 import datetime
+import os
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -21,8 +22,16 @@ from langbot.pkg.operation_trace.service import WorkspaceSettingsService
 
 
 @pytest.mark.asyncio
-async def test_idle_workspace_round_trip(tmp_path):
-    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "roundtrip.db"}')
+@pytest.mark.parametrize(('mode', 'postgres'), [('cloud', False), ('oss', False), ('oss', True)])
+async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
+    url = (
+        os.getenv('TEST_TOMBSTONE_EMPTY_POSTGRES_URL')
+        if postgres
+        else f'sqlite+aiosqlite:///{tmp_path / "roundtrip.db"}'
+    )
+    if not url:
+        pytest.skip('Requires disposable empty PostgreSQL database')
+    engine = create_async_engine(url)
     tables = (
         User,
         WorkspaceMetadata,
@@ -48,7 +57,7 @@ async def test_idle_workspace_round_trip(tmp_path):
     app = SimpleNamespace(
         workspace_settings_service=WorkspaceSettingsService,
         persistence_mgr=SimpleNamespace(tenant_uow=transaction),
-        deployment=SimpleNamespace(mode='cloud'),
+        deployment=SimpleNamespace(mode=mode),
         entitlement_resolver=SimpleNamespace(
             resolve=AsyncMock(return_value=SimpleNamespace(limits=limits, limit=limits.__getitem__))
         ),
@@ -73,7 +82,7 @@ async def test_idle_workspace_round_trip(tmp_path):
                     config={'answer': 42},
                     artifact_digest='a' * 64,
                     permission_grants={'storage': True},
-                    updated_at=old,
+                    created_at=old,
                 )
             )
         session.add(
@@ -88,7 +97,13 @@ async def test_idle_workspace_round_trip(tmp_path):
         )
 
     try:
+        config = app.instance_config.data['plugin']['tombstone']
+        config['enabled'] = False
+        assert (await tombstone.info(app, scope))['policy'] is None
         assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
+        config['enabled'] = True
+        if mode == 'cloud':
+            assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
         limits['plugins.idle_tombstone_days'] = 3
         assert await tombstone.sweep_one(app, execution, dry_run=True) == 2
         app.plugin_connector._synchronize_workspace.assert_not_awaited()
@@ -101,10 +116,12 @@ async def test_idle_workspace_round_trip(tmp_path):
         assert (await tombstone.info(app, scope))['notice_at']
         assert (await tombstone.info(app, scope, dismiss=True))['notice_at'] is None
         limits['plugins.max'] = 1
+        app.instance_config.data['system'] = {'limitation': {'max_extensions': 1}}
         with pytest.raises(ValueError, match='Maximum number'):
             await tombstone.restore(app, execution)
         await tombstone.restore(app, execution, ('test', 'dedicated'))
         limits['plugins.max'] = 2
+        app.instance_config.data['system']['limitation'].clear()
         await tombstone.restore(app, execution)
         assert await tombstone.sweep_one(app, execution, dry_run=True) == 0
         async with sessions.begin() as session:

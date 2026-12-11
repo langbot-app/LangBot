@@ -55,6 +55,7 @@ class WorkspaceService:
         self.ap = ap
         self.policy = policy or SingleWorkspacePolicy()
         self._instance_uuid = instance_uuid
+        self._inbound_recorded: dict[str, datetime.datetime] = {}
         self._startup_execution_bindings: (
             tuple[
                 WorkspaceExecutionBinding,
@@ -70,12 +71,16 @@ class WorkspaceService:
             raise WorkspaceInvariantError('LangBot instance UUID is empty')
         return instance_uuid
 
-    async def record_plugin_activity(self, workspace_uuid: str) -> None:
+    async def record_inbound(self, workspace_uuid: str) -> None:
         from ..persistence.plugin_idle import touch
 
         now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        previous = self._inbound_recorded.get(workspace_uuid)
+        if previous and now - previous < datetime.timedelta(hours=1):
+            return
         async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
             await touch(uow, workspace_uuid, now)
+        self._inbound_recorded[workspace_uuid] = now
 
     async def get_workspace(
         self,

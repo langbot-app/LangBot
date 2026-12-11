@@ -238,7 +238,7 @@ class Instance:
 
 
 @pytest.fixture(scope='module')
-def instance():
+def instance(request):
     evidence = ROOT / '.qa' / 'permissions'
     evidence.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix='permissions-e2e-', dir=evidence))
@@ -251,6 +251,8 @@ def instance():
     create_test_directories(private)
     config = yaml.safe_load(config_path.read_text())
     config['api']['host'] = '127.0.0.1'
+    if getattr(request, 'param', None) == 'tombstone':
+        config['plugin']['tombstone'] = {'enabled': True, 'dry_run': False}
     config['system']['jwt']['secret'] = secrets.token_urlsafe(32)
     config['plugin'].update(
         enable=True,
@@ -374,6 +376,15 @@ def test_oss_plugin_tombstone_policy_is_absent(instance):
     response = instance.request('read idle plugin policy', 'GET', '/api/v1/plugins/tombstone')
     assert response.status_code == 200
     assert response.json() == {'code': 0, 'msg': 'ok', 'data': {'policy': None, 'notice_at': None}}
+
+
+@pytest.mark.contract('permission_lifecycle')
+@pytest.mark.parametrize('instance', ['tombstone'], indirect=True)
+def test_oss_tombstone_policy_without_subscription(instance):
+    response = instance.request('read manually enabled policy', 'GET', '/api/v1/plugins/tombstone')
+    assert response.status_code == 200
+    policy = response.json()['data']['policy']
+    assert policy['idle_tombstone_days'] == 3 and policy['upgrade_url'] is None
 
 
 @pytest.mark.contract('permission_lifecycle')

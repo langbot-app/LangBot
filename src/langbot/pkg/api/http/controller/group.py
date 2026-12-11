@@ -256,16 +256,6 @@ class RouterGroup(abc.ABC):
                 quart.g.request_context = request_context
                 from langbot_plugin.utils.log import workspace_id
 
-                if (
-                    request_context
-                    and getattr(getattr(self.ap, 'deployment', None), 'mode', None) == 'cloud'
-                    and request_context.principal.principal_type in (PrincipalType.ACCOUNT, PrincipalType.API_KEY)
-                ):
-                    try:
-                        await self.ap.workspace_service.record_plugin_activity(request_context.workspace_uuid)
-                    except Exception as exc:
-                        self.quart_app.logger.warning('Workspace plugin activity write failed: %s', type(exc).__name__)
-
                 workspace_id.set(request_context.workspace_uuid if request_context else '-')
                 observed_at = time.monotonic()
                 try:

@@ -5,7 +5,8 @@ import sqlalchemy as sa
 from ..entity.persistence.metadata import WorkspaceMetadata as Metadata
 from .dialect import upsert_insert
 
-ACTIVITY = 'plugins.idle.member_active_at'
+ACTIVITY = 'plugins.idle.last_inbound_at'
+RESTORED = 'plugins.idle.last_restored_at'
 NOTICE = 'plugins.idle.notice_at'
 
 
