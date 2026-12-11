@@ -111,6 +111,7 @@ docker compose --profile all up -d
 | WeCom | アプリメッセージ、カスタマーサービス、AI ボット |
 | Lark | 公式サポート |
 | DingTalk | 公式サポート |
+| WhatsApp | 公式サポート |
 
 ### コミュニティメンテナンス
 

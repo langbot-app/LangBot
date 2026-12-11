@@ -111,6 +111,7 @@ Pulsa Star y Watch arriba a la derecha del [repositorio](https://github.com/lang
 | WeCom | Mensajes de aplicación, servicio al cliente, bot de IA |
 | Lark | Soporte oficial |
 | DingTalk | Soporte oficial |
+| WhatsApp | Soporte oficial |
 
 ### Mantenidas por la comunidad
 

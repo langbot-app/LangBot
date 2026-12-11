@@ -111,6 +111,7 @@ Bấm Star và Watch ở góc trên bên phải [kho mã](https://github.com/lan
 | WeCom | Tin nhắn ứng dụng, chăm sóc khách hàng, bot AI |
 | Lark | Hỗ trợ chính thức |
 | DingTalk | Hỗ trợ chính thức |
+| WhatsApp | Hỗ trợ chính thức |
 
 ### Do cộng đồng duy trì
 

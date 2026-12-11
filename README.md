@@ -110,6 +110,7 @@ Click Star and Watch in the top-right corner of the [repository](https://github.
 | WeCom | App messages, Customer Service, AI Bot |
 | Lark | Official support |
 | DingTalk | Official support |
+| WhatsApp | Official support |
 
 ### Community Maintained
 

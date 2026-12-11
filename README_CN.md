@@ -113,6 +113,7 @@ docker compose --profile all up -d
 | Telegram | 官方支持 |
 | Slack | 官方支持 |
 | LINE | 官方支持 |
+| WhatsApp | 官方支持 |
 
 ### 社区维护
 
