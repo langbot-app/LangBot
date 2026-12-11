@@ -189,16 +189,39 @@ class WorkspaceCheckpoints:
         return {'revision': revision, 'entries': len(entries), 'transfer_bytes': total, 'pages': len(pages)}
 
     async def clear(self, context, writer, delete_local, *, idle_since=None):
-        from .assistant import LAST_USED_KEY
-
-        class WorkspaceBecameActive(Exception):
-            pass
-
         raw, head = await self.current(context)
         if idle_since is not None and head and head['writer'] != writer:
             # A previous Runtime may still see its sleeping local files. Retention on
             # that copy has no authority to clear the checkpoint of the new owner.
             return False
+
+        async def clear_checkpoint():
+            await self._replace(
+                context,
+                raw,
+                dict(
+                    revision=uuid.uuid4().hex,
+                    writer=writer,
+                    generation=context.placement_generation,
+                    entries=[],
+                    blobs={},
+                ),
+            )
+            if await delete_local() is False:
+                return False
+            for ref in head.get('blobs', {}).values():
+                await self.store.delete(context, ref)
+            return True
+
+        return await self.delete_if_idle(context, clear_checkpoint, idle_since=idle_since)
+
+    async def delete_if_idle(self, context, delete, *, idle_since):
+        """Claim the observed last use and roll it back if the Runtime is busy."""
+        from .assistant import LAST_USED_KEY
+
+        class WorkspaceBecameActive(Exception):
+            pass
+
         try:
             async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
                 if idle_since is not None:
@@ -213,21 +236,8 @@ class WorkspaceCheckpoints:
                     )
                     if claimed.rowcount != 1:
                         return False
-                await self._replace(
-                    context,
-                    raw,
-                    dict(
-                        revision=uuid.uuid4().hex,
-                        writer=writer,
-                        generation=context.placement_generation,
-                        entries=[],
-                        blobs={},
-                    ),
-                )
-                if await delete_local() is False:
+                if await delete() is False:
                     raise WorkspaceBecameActive()
-                for ref in head.get('blobs', {}).values():
-                    await self.store.delete(context, ref)
         except WorkspaceBecameActive:
             return False
         return True

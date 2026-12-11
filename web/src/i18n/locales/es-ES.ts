@@ -3,11 +3,13 @@ import slackSetup from './slack-setup/es-ES';
 import pipelineMigration from './pipeline-migration/es-ES';
 import pluginPermissions from './plugin-permissions/es-ES';
 import pluginCompat from './plugin-compat/es-ES';
+import pluginTombstone from './plugin-tombstone/es-ES';
 import pluginWebhooks from './plugin-webhooks/es-ES';
 import sessionPush from './session-push/es-ES';
 const esES = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {

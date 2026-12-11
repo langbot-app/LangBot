@@ -3,11 +3,13 @@ import slackSetup from './slack-setup/th-TH';
 import pipelineMigration from './pipeline-migration/th-TH';
 import pluginPermissions from './plugin-permissions/th-TH';
 import pluginCompat from './plugin-compat/th-TH';
+import pluginTombstone from './plugin-tombstone/th-TH';
 import pluginWebhooks from './plugin-webhooks/th-TH';
 import sessionPush from './session-push/th-TH';
 const thTH = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {

@@ -315,11 +315,17 @@ class CLISandboxBackend(BaseSandboxBackend):
             args.extend(["--tmpfs", "/tmp:size=64m"])
 
         if spec.host_path is not None and spec.host_path_mode != BoxHostMountMode.NONE:
-            os.makedirs(spec.host_path, exist_ok=True)
-            mount_spec = (
-                f"{spec.host_path}:{spec.mount_path}:{spec.host_path_mode.value}"
-            )
-            args.extend(["-v", mount_spec])
+            if spec._workspace_bind_identity is not None:
+                bind = f"type=bind,src={spec.host_path},dst={spec.mount_path},bind-recursive=disabled"
+                if spec.host_path_mode == BoxHostMountMode.READ_ONLY:
+                    bind += ",readonly"
+                args.extend(["--mount", bind])
+            else:
+                os.makedirs(spec.host_path, exist_ok=True)
+                mount_spec = (
+                    f"{spec.host_path}:{spec.mount_path}:{spec.host_path_mode.value}"
+                )
+                args.extend(["-v", mount_spec])
 
         # Bind sources are resolved by the daemon, not this process. Anchor the
         # cache under the Runtime's data directory so Docker-socket deployments
@@ -356,21 +362,49 @@ class CLISandboxBackend(BaseSandboxBackend):
         start_task = None
         try:
             await self._prepare_artifacts(container_name, spec)
+            if spec._workspace_bind_identity is not None:
+                spec._workspace_start_pending = True
             start_task = asyncio.create_task(
                 self._run_command(args, timeout_sec=30, check=True)
             )
             await asyncio.shield(start_task)
+            if spec._workspace_bind_identity is not None:
+                # A Docker socket may resolve the same path on a different host.
+                device, inode = spec._workspace_bind_identity
+                mounted = await self._run_command(
+                    [
+                        self.command,
+                        "exec",
+                        container_name,
+                        "stat",
+                        "-c",
+                        "%d:%i",
+                        spec.mount_path,
+                    ],
+                    timeout_sec=10,
+                    check=True,
+                )
+                if mounted.stdout.strip() != f"{device}:{inode}":
+                    raise BoxError(
+                        "Docker did not mount the expected JuiceFS workspace"
+                    )
         except BaseException:
             if start_task is not None:
                 try:
                     await start_task
                 except BaseException:
                     pass
-                await self._run_command(
+                removed = await self._run_command(
                     [self.command, "rm", "-f", container_name],
                     timeout_sec=20,
                     check=False,
                 )
+                if (
+                    spec._workspace_start_pending
+                    and not removed.timed_out
+                    and removed.return_code == 0
+                ):
+                    spec._workspace_start_pending = False
             self._artifact_roots.pop(container_name, None)
             shutil.rmtree(artifact_root)
             raise

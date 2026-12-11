@@ -561,7 +561,7 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     assert persisted.get('persisted_run') == first['run_id'], persisted
     assert persisted.get('persisted_status') == 'completed' and not files, persisted
     assert persisted.get('closed_run_read_denied'), persisted
-    with sqlite3.connect(f'file:{db_path}?mode=ro', uri=True) as db:
+    with contextlib.closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)) as db:
         row = db.execute(
             'SELECT owner_type, owner_id, expires_at, deleted_at, manager_type, manager_id FROM artifacts WHERE id=?',
             (first['artifact_id'],),

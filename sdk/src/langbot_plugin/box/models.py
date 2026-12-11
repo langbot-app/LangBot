@@ -372,6 +372,11 @@ class E2BConnectionConfig(pydantic.BaseModel):
 
 
 class BoxSpec(pydantic.BaseModel):
+    # Runtime-only bind sources must not be auto-created by a container daemon.
+    _workspace_bind_identity: tuple[int, int] | None = pydantic.PrivateAttr(
+        default=None
+    )
+    _workspace_start_pending: bool = pydantic.PrivateAttr(default=False)
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)
     backend: Literal["docker", "nsjail", "e2b", "host"] | None = None
     cmd: str = ""

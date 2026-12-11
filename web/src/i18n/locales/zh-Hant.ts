@@ -3,11 +3,13 @@ import wxoaMenu from './wxoa-menu/zh-Hant';
 import pipelineMigration from './pipeline-migration/zh-Hant';
 import pluginPermissions from './plugin-permissions/zh-Hant';
 import pluginCompat from './plugin-compat/zh-Hant';
+import pluginTombstone from './plugin-tombstone/zh-Hant';
 import pluginWebhooks from './plugin-webhooks/zh-Hant';
 import sessionPush from './session-push/zh-Hant';
 const zhHant = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
