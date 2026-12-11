@@ -5,6 +5,7 @@ import argon2
 import asyncio
 import datetime
 import hmac
+import jwt
 import time
 import uuid
 from urllib.parse import parse_qs, urlsplit
@@ -15,6 +16,7 @@ from ...context import RequestContext
 from .....cloud.launch import SpaceLaunchError
 from ...service.user import ControlPlaneDirectoryRequiredError, PublicRegistrationClosedError
 from ...service import totp as totp_module
+from ...service.desktop_session import DesktopSessions, Handoff, launcher_key
 from .....utils import constants
 from .....workspace.space_dedicated import space_dedicated_members_enabled
 
@@ -48,6 +50,34 @@ def _admit_reset_attempt(now: float) -> bool:
 
 @group.group_class('user', '/api/v1/user')
 class UserRouterGroup(group.RouterGroup):
+    def _desktop_key(self) -> bytes:
+        if getattr(getattr(self.ap, 'deployment', None), 'mode', 'oss') == 'cloud':
+            return b''
+        return launcher_key()
+
+    def _launcher_authenticated(self) -> bool:
+        provided = quart.request.headers.get('X-LangBot-Launcher', '').encode()
+        return bool(provided) and hmac.compare_digest(provided, self._desktop_key())
+
+    def _authorize_response(self, redirect_uri: str, state: str, mode: str):
+        data = {'authorize_url': self.ap.space_service.get_oauth_authorize_url(redirect_uri, state)}
+        if quart.request.args.get('handoff') == '1' and self._launcher_authenticated():
+            data['handoff'] = self.desktop.issue_handoff(state, mode)
+        return self.success(data=data)
+
+    def _complete_handoff(self, record: Handoff | None) -> None:
+        if record is None:
+            return
+
+        @quart.after_this_request
+        async def finish(response):
+            payload = await response.get_json()
+            if payload['code'] == 0:
+                record.outcome = {'status': 'completed', 'result': payload['data']}
+                return self.success(data={'handoff': 'completed'})
+            record.outcome = {'status': 'failed', 'error': {'code': payload['code'], 'msg': payload['msg']}}
+            return response
+
     def _validate_space_redirect_uri(self, redirect_uri: str, *, bind: bool) -> str:
         parsed = urlsplit(redirect_uri)
         if (
@@ -114,6 +144,43 @@ class UserRouterGroup(group.RouterGroup):
         return self.http_status(403, 'edition_unsupported', 'Passkeys are only available in the OSS edition')
 
     async def initialize(self) -> None:
+        self.desktop = DesktopSessions()
+
+        @self.route('/space/handoff/poll', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def _():
+            if not self._launcher_authenticated():
+                return self.http_status(404, 'handoff_not_found', 'Handoff not found')
+            body = await group.require_json_object()
+            try:
+                result = self.desktop.poll(body.get('id'), body.get('secret'))
+            except BlockingIOError:
+                return self.http_status(429, 'handoff_rate_limited', 'Polling too frequently')
+            if result is None:
+                return self.http_status(404, 'handoff_not_found', 'Handoff not found')
+            return self.success(data=result)
+
+        @self.route('/launcher-session', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def _():
+            if not self._launcher_authenticated():
+                return self.http_status(404, 'launcher_unavailable', 'Launcher unavailable')
+            scheme, _, token = quart.request.headers.get('Authorization', '').partition(' ')
+            if scheme.lower() != 'bearer' or not token:
+                return self.http_status(401, 'invalid_token', 'Account session required')
+            try:
+                account = await self.ap.user_service.get_authenticated_account(token)
+            except (jwt.InvalidTokenError, ValueError):
+                return self.http_status(401, 'invalid_token', 'Invalid Account session')
+            return self.success(data={'code': self.desktop.issue_code(token, account.user), 'expires_in': 60})
+
+        @self.route('/launcher-session/redeem', methods=['POST'], auth_type=group.AuthType.NONE)
+        async def _():
+            if self._desktop_key():
+                body = await group.require_json_object()
+                result = self.desktop.redeem(body.get('code'))
+                if result is not None:
+                    return self.success(data=result)
+            return self.http_status(404, 'launcher_code_invalid', 'Invalid launcher code')
+
         @self.route('/init', methods=['GET', 'POST'], auth_type=group.AuthType.NONE)
         async def _() -> str:
             if quart.request.method == 'GET':
@@ -359,8 +426,7 @@ class UserRouterGroup(group.RouterGroup):
                     )
                 else:
                     state = await self.ap.user_service.issue_space_oauth_state('login')
-                authorize_url = self.ap.space_service.get_oauth_authorize_url(redirect_uri, state)
-                return self.success(data={'authorize_url': authorize_url})
+                return self._authorize_response(redirect_uri, state, 'login')
             except ValueError as e:
                 return self.fail(1, str(e))
 
@@ -378,8 +444,7 @@ class UserRouterGroup(group.RouterGroup):
                     'bind',
                     account_uuid=account.uuid,
                 )
-                authorize_url = self.ap.space_service.get_oauth_authorize_url(redirect_uri, state)
-                return self.success(data={'authorize_url': authorize_url})
+                return self._authorize_response(redirect_uri, state, 'bind')
             except ValueError as e:
                 return self.fail(1, str(e))
 
@@ -410,7 +475,9 @@ class UserRouterGroup(group.RouterGroup):
 
             try:
                 redirect_uri = self._validate_space_redirect_uri(str(redirect_uri), bind=False)
+                handoff = self.desktop.for_callback(state)
                 consumed_state = await self.ap.user_service.consume_space_oauth_state_details(state, 'login')
+                self._complete_handoff(handoff)
                 # Exchange code for tokens
                 launch_workspace_uuid = consumed_state.launch_workspace_uuid
                 workspace_uuids = [launch_workspace_uuid] if launch_workspace_uuid else []
@@ -605,7 +672,9 @@ class UserRouterGroup(group.RouterGroup):
                 return self.http_status(400, -1, 'Unsupported Space OAuth code contract')
 
             try:
+                handoff = self.desktop.for_callback(state)
                 user_obj = await self.ap.user_service.consume_space_oauth_state(state, 'bind')
+                self._complete_handoff(handoff)
             except Exception:
                 return self.http_status(401, -1, 'Invalid or expired state')
             if user_obj is None:

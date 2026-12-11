@@ -53,6 +53,32 @@ Behavior:
 > trusted/internal Community deployments, keep file permissions tight, always
 > serve over HTTPS, and rotate it if it may have leaked.
 
+## Desktop account sessions
+
+Desktop sessions are Account sessions, not Workspace API keys. On non-Cloud
+instances the launcher writes a private `data/desktop-launcher.key` (0600,
+URL-safe text generated from at least 32 random bytes). Core reads it per
+request and compares it with `X-LangBot-Launcher`. Removal disables Desktop;
+rotation takes effect on the next request. Never forward the header to Space.
+
+- Under `/api/v1/user`, `space/authorize-url` and `space/bind-authorize-url`
+  accept `handoff=1` with the launcher header. Bind also requires the Account
+  JWT. The response adds `handoff: {id, secret, expires_in: 600}`; with no
+  valid launcher credential, the ordinary browser flow is unchanged.
+- Open only `authorize_url` in the system browser. A successful callback
+  returns `{handoff: "completed"}` instead of account credentials. Poll
+  `POST space/handoff/poll` with the launcher header and JSON `{id, secret}`
+  every 1.5 s. `pending` has no result; `completed` includes `result` and
+  `failed` includes `error: {code, msg}`. Terminal results can be read once;
+  expired/unknown credentials return 404, excessive polling returns 429.
+- `POST launcher-session` requires both the launcher header and an Account
+  Bearer JWT. It returns `{code, expires_in: 60}` (404 if Desktop is unavailable,
+  401 for an invalid JWT). The window posts `{code}` to `launcher-session/redeem`
+  to receive `{token, user}` once. This transfers the original session without
+  renewing it or choosing another account. Invalid or expired codes return 404.
+
+Handoffs and window codes are process-local and expire on restart.
+
 ## Using API Keys
 
 The standalone [`lbctl` CLI](https://github.com/langbot-app/langbot-cli) uses
