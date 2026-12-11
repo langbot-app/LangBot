@@ -118,7 +118,13 @@ async def list_reminders(ap, context, payload: ReminderList) -> dict[str, Any]:
 async def cancel(ap, context, payload: ReminderCancel) -> dict[str, Any]:
     if _in_run(context):
         return {'cancelled': await _service(ap).cancel(await _scope(ap, context), payload.reminder_id)}
-    return {'cancelled': await _service(ap).cancel_for_workspace(context.workspace_uuid, payload.reminder_id)}
+    from ..http.service.schedule_usage import by
+
+    return {
+        'cancelled': await _service(ap).cancel_for_workspace(
+            context.workspace_uuid, payload.reminder_id, by=by(context)
+        )
+    }
 
 
 def operations() -> list[Operation]:
