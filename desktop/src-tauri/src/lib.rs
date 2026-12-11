@@ -409,6 +409,15 @@ fn open_folder(app: AppHandle, kind: String) -> Result<(), String> {
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Bytes in lbctl's uv cache (`<home>/tools/cache`), polled by the panel to
+/// show download progress while uv is otherwise silent.
+#[tauri::command]
+async fn download_bytes() -> u64 {
+    tauri::async_runtime::spawn_blocking(|| instance::dir_size(&instance::home().join("tools").join("cache")))
+        .await
+        .unwrap_or(0)
+}
+
 #[tauri::command]
 fn log_tail(lines: Option<usize>) -> String {
     instance::log_tail(&instance::dir(), lines.unwrap_or(200))
@@ -582,7 +591,8 @@ pub fn run() {
             list_instances,
             migrate_plan,
             migrate,
-            set_ui_prefs
+            set_ui_prefs,
+            download_bytes
         ])
         .setup(|app| {
             build_tray(app.handle())?;

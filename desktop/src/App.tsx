@@ -23,7 +23,7 @@ import logo from './assets/logo.png';
 import { lbctlLanguage, t, useLanguage, useTheme } from './i18n';
 import Settings from './Settings';
 import MigrateDialog, { useOtherInstances } from './MigrateDialog';
-import { useCoreLogLine, useDesktop, useElapsed, type Phase } from './useDesktop';
+import { formatBytes, useCoreLogLine, useDesktop, useDownloadProgress, useElapsed, type Phase } from './useDesktop';
 
 const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting', 'configuring', 'migrating'];
 
@@ -40,6 +40,12 @@ export default function App() {
   const busy = phase ? BUSY.includes(phase) : false;
   // While Core boots (first-start health check, start, restart, upgrade)
   // lbctl is silent, so show the newest Core log line instead.
+  // uv is silent while it resolves and downloads (minutes on a slow network);
+  // show the bytes landing in its cache instead.
+  const fetching = useDownloadProgress(
+    (phase === 'installing' && doneSteps === 3) || phase === 'upgrading' || phase === 'migrating',
+  );
+  const fetched = fetching && fetching.bytes > 0 ? t.fetched(formatBytes(fetching.bytes), formatBytes(fetching.rate)) : undefined;
   const coreLine = useCoreLogLine(
     (phase === 'installing' && doneSteps >= 5) || phase === 'starting' || phase === 'restarting' || phase === 'upgrading' || phase === 'migrating',
   );
@@ -141,7 +147,7 @@ export default function App() {
             <StatusLine phase="migrating" extra={opStartedAt ? t.elapsed(elapsed) : undefined} />
             <p className="mt-1.5 text-sm text-muted-foreground">{t.migrate.steps[2]}</p>
             <div className="mt-2">
-              <LiveDetail text={coreLine || live} />
+              <LiveDetail text={coreLine || live} counter={fetched} />
             </div>
             <LogPanel lines={opLog} defaultOpen />
           </Card>
@@ -157,13 +163,22 @@ export default function App() {
                     {state === 'active' && (
                       <LiveDetail
                         text={index >= 5 ? coreLine : live}
-                        counter={index === 3 && downloads.started > 0 ? t.downloadCounter(downloads.done, downloads.started) : undefined}
+                        counter={
+                          index === 3
+                            ? [fetched, downloads.started > 0 ? t.downloadCounter(downloads.done, downloads.started) : undefined]
+                                .filter(Boolean)
+                                .join(' · ') || undefined
+                            : undefined
+                        }
                       />
                     )}
                   </Step>
                 );
               })}
             </ol>
+            {doneSteps === 3 && elapsed > 45 && (
+              <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{t.slowDownloadHint}</p>
+            )}
             {doneSteps >= 4 && <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{t.slowHint}</p>}
             {/* Open by default: the dependency step can take many minutes on a
                 slow network, and the scrolling uv output shows it is moving. */}

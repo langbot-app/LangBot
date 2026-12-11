@@ -91,6 +91,26 @@ pub fn recorded_debug_port(dir: &Path) -> Option<u16> {
     value.get("native_debug_port").and_then(|v| v.as_u64()).and_then(|p| u16::try_from(p).ok())
 }
 
+/// Total size in bytes of the files under `dir` (symlinks not followed).
+/// Used to show uv download progress: uv prints nothing while it resolves
+/// and fetches, but its cache under `<home>/tools/cache` keeps growing.
+pub fn dir_size(dir: &Path) -> u64 {
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&path) else { continue };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if kind.is_file() {
+                total += entry.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    total
+}
+
 /// `GET /healthz` on the local Core with a short timeout.
 pub fn healthy(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));

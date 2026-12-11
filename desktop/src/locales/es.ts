@@ -124,6 +124,9 @@ const es: Dict = {
   installHint: 'Ubicación: ',
   steps: ['Comprobar requisitos', 'Descargar uv', 'Instalar Python 3.12', 'Instalar LangBot', 'Iniciar el servicio', 'Inicializar y comprobar estado'],
   downloadCounter: (done: number, total: number) => `${done} / ${total} paquetes descargados`,
+  fetched: (size: string, speed: string) => `${size} descargados · ${speed}/s`,
+  slowDownloadHint:
+    'La primera instalación descarga unos 300 MB de paquetes y puede tardar más de 10 minutos con una red lenta. Mientras las cifras de arriba sigan subiendo, está funcionando.',
   slowHint: 'El primer inicio prepara la base de datos y puede tardar unos minutos. Mantén esta ventana abierta.',
   startingBody: 'Iniciando LangBot, suele tardar 10–30 segundos.',
   stoppedBody: 'LangBot está detenido, así que tus bots están desconectados.',

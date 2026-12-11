@@ -121,6 +121,9 @@ const vi: Dict = {
   installHint: 'Vị trí cài đặt: ',
   steps: ['Kiểm tra điều kiện', 'Tải uv', 'Cài Python 3.12', 'Cài LangBot', 'Khởi động dịch vụ', 'Khởi tạo và kiểm tra'],
   downloadCounter: (done: number, total: number) => `Đã tải ${done} / ${total} gói`,
+  fetched: (size: string, speed: string) => `Đã tải ${size} · ${speed}/giây`,
+  slowDownloadHint:
+    'Lần cài đầu tải khoảng 300 MB gói và có thể mất hơn 10 phút khi mạng chậm. Chỉ cần các con số ở trên vẫn tăng là đang tải bình thường.',
   slowHint: 'Lần khởi động đầu cần tạo cơ sở dữ liệu và có thể mất vài phút. Hãy để cửa sổ này mở.',
   startingBody: 'Đang khởi động LangBot, thường mất 10–30 giây.',
   stoppedBody: 'LangBot đã dừng nên bot của bạn đang ngoại tuyến.',

@@ -121,6 +121,9 @@ const ja: Dict = {
   installHint: 'インストール先：',
   steps: ['環境を確認', 'uv をダウンロード', 'Python 3.12 をインストール', 'LangBot をインストール', 'サービスを起動', '初期化と稼働確認'],
   downloadCounter: (done: number, total: number) => `依存パッケージ ${done} / ${total} 件をダウンロード済み`,
+  fetched: (size: string, speed: string) => `${size} 取得済み · ${speed}/秒`,
+  slowDownloadHint:
+    '初回は約 300 MB のパッケージをダウンロードするため、回線が遅いと 10 分以上かかることがあります。上の数値が増えていれば正常に進んでいます。',
   slowHint: '初回起動時はデータベースを初期化するため数分かかることがあります。ウィンドウを開いたままにしてください。',
   startingBody: 'LangBot を起動しています。通常 10〜30 秒かかります。',
   stoppedBody: 'LangBot は停止しています。ボットはオフラインです。',

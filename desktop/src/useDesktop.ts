@@ -180,3 +180,50 @@ export function useElapsed(since: number | null, active: boolean): number {
   }, [active]);
   return since ? Math.max(0, Math.round((now - since) / 1000)) : 0;
 }
+
+/** "12.3 MB" style sizes. */
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(2)} GB`;
+  if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
+  return `${Math.max(0, Math.round(bytes / 1024))} KB`;
+}
+
+/**
+ * Download progress while uv installs packages, from the growth of lbctl's
+ * uv cache: bytes fetched since `active` turned on and the rate over the last
+ * ~10 s. uv itself prints nothing while it resolves and fetches.
+ */
+export function useDownloadProgress(active: boolean): { bytes: number; rate: number } | null {
+  const [progress, setProgress] = useState<{ bytes: number; rate: number } | null>(null);
+  useEffect(() => {
+    if (!active) {
+      setProgress(null);
+      return;
+    }
+    let baseline: number | null = null;
+    const samples: { at: number; bytes: number }[] = [];
+    let stopped = false;
+    const sample = async () => {
+      try {
+        const bytes = await invoke<number>('download_bytes');
+        if (stopped) return;
+        const at = Date.now();
+        if (baseline === null) baseline = bytes;
+        samples.push({ at, bytes });
+        while (samples.length > 1 && at - samples[0].at > 10_000) samples.shift();
+        const first = samples[0];
+        const rate = at > first.at ? Math.max(0, ((bytes - first.bytes) * 1000) / (at - first.at)) : 0;
+        setProgress({ bytes: Math.max(0, bytes - baseline), rate });
+      } catch {
+        // Keep the last value.
+      }
+    };
+    sample();
+    const timer = window.setInterval(sample, 2000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [active]);
+  return progress;
+}

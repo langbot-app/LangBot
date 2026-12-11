@@ -128,6 +128,9 @@ const en: Dict = {
     'Initialize and check health',
   ],
   downloadCounter: (done: number, total: number) => `${done} / ${total} packages downloaded`,
+  fetched: (size: string, speed: string) => `${size} fetched · ${speed}/s`,
+  slowDownloadHint:
+    'The first install downloads about 300 MB of packages and can take 10+ minutes on a slow network. As long as the numbers above keep growing, it is working.',
   slowHint: 'The first start initializes the database and can take a few minutes. Keep this window open.',
   startingBody: 'Starting LangBot, usually 10–30 seconds.',
   stoppedBody: 'LangBot is stopped, so your bots are offline.',

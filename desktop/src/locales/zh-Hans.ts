@@ -126,6 +126,9 @@ const zhHans = {
     '初始化并检查健康状态',
   ],
   downloadCounter: (done: number, total: number) => `已下载 ${done} / ${total} 个依赖包`,
+  fetched: (size: string, speed: string) => `已获取 ${size} · ${speed}/秒`,
+  slowDownloadHint:
+    '首次需要从软件源下载约 300 MB 依赖，网络慢时可能要 10 分钟以上；只要上面的数字在增长就是在正常下载。',
   slowHint: '首次启动需要初始化数据库，可能要几分钟，请保持窗口打开。',
   startingBody: '正在启动 LangBot，通常需要 10–30 秒。',
   stoppedBody: 'LangBot 已停止，你的机器人目前离线。',

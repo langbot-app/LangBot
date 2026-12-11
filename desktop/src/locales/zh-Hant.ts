@@ -120,6 +120,9 @@ const zhHant: Dict = {
   installHint: '安裝位置：',
   steps: ['檢查環境', '下載 uv', '安裝 Python 3.12', '安裝 LangBot', '啟動服務', '初始化並檢查健康狀態'],
   downloadCounter: (done: number, total: number) => `已下載 ${done} / ${total} 個相依套件`,
+  fetched: (size: string, speed: string) => `已取得 ${size} · ${speed}/秒`,
+  slowDownloadHint:
+    '第一次需要從套件來源下載約 300 MB 相依套件，網路慢時可能要 10 分鐘以上；只要上面的數字在增加就是在正常下載。',
   slowHint: '第一次啟動需要初始化資料庫，可能要幾分鐘，請保持視窗開啟。',
   startingBody: '正在啟動 LangBot，通常需要 10–30 秒。',
   stoppedBody: 'LangBot 已停止，你的機器人目前離線。',
