@@ -80,7 +80,7 @@ async def _remind(bot, query, text, is_admin, prefix):
             ]
             return '\n'.join([*lines, t('Cancel with {command} <id>', command=f'{prefix}remind cancel')])
         if action == 'cancel' and len(args) == 2:
-            return t('Cancelled {count} reminder(s)', count=await service.cancel(scope, args[1]))
+            return t('Cancelled {count} reminder(s)', count=await service.cancel(scope, args[1], by='command'))
         if action in ('off', 'on'):
             count = await service.set_paused(scope, action == 'off')
             return (
