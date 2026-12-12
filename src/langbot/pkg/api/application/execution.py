@@ -77,6 +77,8 @@ class ExecutionOperation:
     scope: Literal['plugin', 'run', 'plugin_or_run', 'runner_admin', 'workflow'] = 'plugin'
     side_effect: bool = False
     streaming: bool = False
+    # Standalone callbacks may share a transaction for placement and grant checks only.
+    shared_admission: bool = field(default=False, kw_only=True)
 
     @property
     def operation_id(self) -> str:
@@ -317,12 +319,19 @@ EXECUTION_OPERATIONS = (
         ),
         EmptyOutput,
         'plugin_or_run',
-        True,
+        side_effect=True,
+        shared_admission=True,
     ),
     ExecutionOperation(
-        'get_binary_storage', Storage, _output('ExecutionStorageOutput', value_base64=(str, ...)), 'plugin_or_run'
+        'get_binary_storage',
+        Storage,
+        _output('ExecutionStorageOutput', value_base64=(str, ...)),
+        'plugin_or_run',
+        shared_admission=True,
     ),
-    ExecutionOperation('delete_binary_storage', Storage, EmptyOutput, 'plugin_or_run', True),
+    ExecutionOperation(
+        'delete_binary_storage', Storage, EmptyOutput, 'plugin_or_run', side_effect=True, shared_admission=True
+    ),
     ExecutionOperation(
         'get_binary_storage_keys',
         _input(
@@ -332,6 +341,7 @@ EXECUTION_OPERATIONS = (
         ),
         KeysOutput,
         'plugin_or_run',
+        shared_admission=True,
     ),
     ExecutionOperation(
         'get_config_file',
@@ -385,6 +395,7 @@ EXECUTION_OPERATIONS = (
             vector_weight=(float | None, 0.5),
         ),
         ResultsOutput,
+        shared_admission=True,
     ),
     ExecutionOperation(
         'vector_delete',
@@ -867,13 +878,12 @@ class ExecutionAPI:
 
         return [operation.as_dict() for operation, _ in WORKFLOW_HANDLERS.values()]
 
-    def _admission_scope(self, context: ExecutionAPIContext, action: str):
+    def _admission_scope(self, context: ExecutionAPIContext, operation: ExecutionOperation):
+        if context.run_id is not None or not operation.shared_admission:
+            return contextlib.nullcontext()
+
         from langbot_plugin.api.proxies.invocation import current_audit_correlation
 
-        from .plugin_capabilities import BINARY_STORAGE_ACTIONS
-
-        if context.run_id is not None or (action != 'vector_search' and action not in BINARY_STORAGE_ACTIONS):
-            return contextlib.nullcontext()
         # A rejected correlation finalizes its audit on entry. Leave even an
         # expired parent to audit_action so that failure is recorded as usual.
         try:
@@ -932,7 +942,7 @@ class ExecutionAPI:
         token = handler._current_action_context.set(context.binding)
         try:
             async with handler._tenant_action_scope(context.binding), contextlib.AsyncExitStack() as audit:
-                async with self._admission_scope(context, operation.action):
+                async with self._admission_scope(context, operation):
                     if context.from_handler:
                         _, identity = await handler._require_plugin_action_context()
                         await handler._require_active_action_context(context.binding)

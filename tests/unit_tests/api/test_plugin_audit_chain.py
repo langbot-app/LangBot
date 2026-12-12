@@ -217,14 +217,18 @@ async def test_concurrent_nested_calls_do_not_mix_ancestry(host):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('run_id', [None, 'run'])
 @pytest.mark.parametrize(
-    'action,payload,result',
+    'action,payload,result,shares_checks',
     [
-        ('vector_search', {'collection_id': 'kb', 'query_vector': [1.0], 'top_k': 1}, {'results': []}),
-        ('get_binary_storage', {'owner_type': 'plugin', 'key': 'k'}, {'value_base64': 'YQ=='}),
+        ('vector_search', {'collection_id': 'kb', 'query_vector': [1.0], 'top_k': 1}, {'results': []}, True),
+        ('vector_list', {'collection_id': 'kb'}, {'items': [], 'total': 0}, False),
+        ('get_binary_storage', {'owner_type': 'plugin', 'key': 'k'}, {'value_base64': 'YQ=='}, True),
+        ('get_binary_storage_keys', {'owner_type': 'plugin'}, {'keys': []}, True),
+        ('set_binary_storage', {'owner_type': 'plugin', 'key': 'k', 'value_base64': 'YQ=='}, {}, True),
+        ('delete_binary_storage', {'owner_type': 'plugin', 'key': 'k'}, {}, True),
     ],
 )
 async def test_plugin_admission_releases_transaction_before_handler_and_audit(
-    host, monkeypatch, action, payload, result, run_id
+    host, monkeypatch, action, payload, result, shares_checks, run_id
 ):
     from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -272,7 +276,7 @@ async def test_plugin_admission_releases_transaction_before_handler_and_audit(
 
     assert sessions['workspace'] == [*sessions['grants'], None]
     first, second = sessions['grants']
-    if run_id is None:
+    if shares_checks and run_id is None:
         assert first is not None and second is not None and first is not second
     else:
         assert first is second is None
