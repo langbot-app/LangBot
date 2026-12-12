@@ -1,0 +1,48 @@
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
+  s_493720a1c19d57::t_f60af97a567c8c 527-529
+plugins/KnowledgeEngine/LangRAG/tests/test_langrag.py
+  s_493720a1c19d57::t_cabf00279c7815 2,4-7,167-202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e5bad796ddd81d5ad25337fdeb18696f002642a1",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0278a9409e6cab": 20,
+    "t_174fc738bba0aa": 5,
+    "t_177237cf5247de": 20,
+    "t_2213b0553c2fda": 20,
+    "t_22b2bd1f9dc74b": 20,
+    "t_35e6885d29b0e0": 20,
+    "t_3d114b51cd9501": 20,
+    "t_3d18c83691b6c1": 5,
+    "t_4164fad077282e": 20,
+    "t_4214b421734034": 5,
+    "t_4f1f34f636889e": 20,
+    "t_70af68db15bfe0": 5,
+    "t_73df8ac0fd550c": 20,
+    "t_97957417853135": 20,
+    "t_b97cfca03ea3cc": 20,
+    "t_c2af5d5652b771": 5,
+    "t_c515219d1d8d89": 20,
+    "t_cabf00279c7815": 5,
+    "t_d6610bed7eebbb": 20,
+    "t_eb42562bb99b56": 20,
+    "t_f3a5eba78ae544": 20,
+    "t_f3da449ded6d27": 20,
+    "t_f50d0a46f7e44d": 5,
+    "t_f60af97a567c8c": 5,
+    "t_f615881b82c25d": 20
+  }
+}

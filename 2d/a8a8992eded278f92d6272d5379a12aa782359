@@ -1,0 +1,41 @@
+plugins/KnowledgeEngine/LangRAG/benchmarks/compare_live.py
+  s_493720a1c19d57::t_e12b47d85d9a2f 1-46,58-75,77-81,91,97-101,117-119,121-124,128-137,151-152,184,187-190,195-198,208,213-215,221-222,239-242,252-262,272-275,277-282
+  s_493720a1c19d57::t_49d7b371e989e2 47-57,76,82-90,92-96,102-116,125-127,138-150,191-194,209-211,216-220,223-238,243-251,263-271,288-290
+  s_493720a1c19d57::t_1077e32d32e27d 120,199-207,212
+  s_493720a1c19d57::t_f9eda9f0b71041 153-183,185-186,276,283-287,291-300
+plugins/KnowledgeEngine/LangRAG/tests/test_live_benchmark.py
+  s_493720a1c19d57::t_49d7b371e989e2 5-13
+  s_493720a1c19d57::t_ee240ff08f5d4a 1-4,14-29
+plugins/KnowledgeEngine/LangRAG/benchmarks/manual-zh-results.md
+  s_493720a1c19d57::t_aa07e4bf1bcfd4 1-21
+plugins/KnowledgeEngine/LangRAG/benchmarks/README.md
+  s_493720a1c19d57::t_b2964d12ef00bc 138-165
+  s_493720a1c19d57::t_aa07e4bf1bcfd4 166-167
+plugins/KnowledgeEngine/LangRAG/benchmarks/datasets/langbot_manual_zh.json
+  s_493720a1c19d57::t_fb477ddae08d00 1-24,28-33,37-49,53-65,69-74,78-90,94-99,103-115,119-124,128-142,147-152,157-169,173-179,183-196,200-207,211-223,227-239,243-248,252-264,268-274,278-291
+  s_493720a1c19d57::t_f9eda9f0b71041 25-27,34-36,50-52,66-68,75-77,91-93,100-102,116-118,125-127,143-146,153-156,170-172,180-182,197-199,208-210,224-226,240-242,249-251,265-267,275-277
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2da8a8992eded278f92d6272d5379a12aa782359",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1077e32d32e27d": 7,
+    "t_49d7b371e989e2": 7,
+    "t_aa07e4bf1bcfd4": 7,
+    "t_b2964d12ef00bc": 7,
+    "t_ee240ff08f5d4a": 7,
+    "t_f9eda9f0b71041": 7
+  }
+}
