@@ -662,6 +662,13 @@ async def test_plugin_handler_forwards_invoke_llm_with_validated_timeout():
             15.0,
         ),
         (
+            PluginToRuntimeAction.READ_KNOWLEDGE_BASE,
+            {"query_id": 5, "kb_id": "kb", "chunk_id": "c"},
+            PluginToRuntimeAction.READ_KNOWLEDGE_BASE,
+            {"query_id": 5, "kb_id": "kb", "chunk_id": "c"},
+            15.0,
+        ),
+        (
             PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE,
             {"query_id": 5, "query": "hello"},
             PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE,

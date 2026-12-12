@@ -5,9 +5,10 @@ AgenticRAG expone las bases de conocimiento configuradas para el flujo (pipeline
 ## Qué hace
 
 - Proporciona una única herramienta, `query_knowledge`.
-- Admite dos acciones:
+- Admite tres acciones:
   - `list`: enumera las bases de conocimiento disponibles para el flujo actual.
   - `query`: recupera documentos relevantes de una o más bases de conocimiento seleccionadas.
+  - `read` permite leer los pasajes adyacentes a un resultado o recorrer un documento por páginas.
 - Devuelve los resultados de la recuperación como JSON para que el agente pueda continuar razonando sobre ellos.
 
 ## Diseño general

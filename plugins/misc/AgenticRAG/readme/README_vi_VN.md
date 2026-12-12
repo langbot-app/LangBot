@@ -5,9 +5,10 @@ AgenticRAG hiển thị các cơ sở kiến ​​thức được định cấu
 ## Nó làm gì
 
 - Cung cấp một công cụ duy nhất,`query_know`
-- Hỗ trợ hai hành động:
+- Hỗ trợ ba hành động:
   -`list`: liệt kê các cơ sở kiến thức có sẵn cho quy trình hiện tại
   -`query`: truy xuất các tài liệu liên quan từ một hoặc nhiều cơ sở kiến thức đã chọn
+  - `read` đọc các đoạn liền kề với kết quả tìm kiếm hoặc từng trang của một tài liệu.
 - Trả về kết quả truy xuất dưới dạng JSON để tác nhân có thể tiếp tục suy luận về chúng
 
 ## Thiết kế tổng thể

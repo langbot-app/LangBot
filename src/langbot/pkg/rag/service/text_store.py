@@ -191,6 +191,104 @@ class TextStore:
             )
             return [_item(row) for row in await self.db.execute_async(query)], total
 
+    async def read_passages(
+        self,
+        execution_context,
+        knowledge_base_uuid,
+        *,
+        chunk_id=None,
+        document_id=None,
+        window=1,
+        offset=0,
+        limit=5,
+        text_offset=0,
+    ):
+        """Return source passages in document order, grouping QA pairs/children by source position."""
+        scope = _scope(_chunks, execution_context.workspace_uuid, knowledge_base_uuid)
+        async with self.db.tenant_uow(execution_context.workspace_uuid) as uow:
+            position = None
+            if chunk_id is not None:
+                anchor = (
+                    await uow.execute(
+                        sa.select(_chunks.c.document_id, _chunks.c.position).where(
+                            scope, _chunks.c.chunk_id == chunk_id
+                        )
+                    )
+                ).one_or_none()
+                if anchor is None:
+                    raise WorkspaceNotFoundError('Knowledge passage not found')
+                document_id, position = anchor
+
+            document = (
+                await uow.execute(
+                    sa.select(_documents.c.document_id)
+                    .join(
+                        KnowledgeBase,
+                        sa.and_(
+                            KnowledgeBase.uuid == _documents.c.kb_id,
+                            KnowledgeBase.workspace_uuid == _documents.c.workspace_uuid,
+                        ),
+                    )
+                    .where(
+                        _scope(_documents, execution_context.workspace_uuid, knowledge_base_uuid),
+                        _documents.c.document_id == document_id,
+                        KnowledgeBase.deleting.is_(False),
+                    )
+                )
+            ).scalar_one_or_none()
+            if document is None:
+                raise WorkspaceNotFoundError('Knowledge passage not found')
+
+            scope = sa.and_(scope, _chunks.c.document_id == document_id)
+            if position is not None:
+                before = (
+                    await uow.execute(
+                        sa.select(sa.func.count(sa.distinct(_chunks.c.position))).where(
+                            scope, _chunks.c.position < position
+                        )
+                    )
+                ).scalar_one()
+                offset = max(0, before - window)
+                limit = before - offset + 1 + window
+
+            # A generated QA pair or a child of a larger passage is not another source paragraph.
+            page = (
+                sa.select(sa.func.min(_chunks.c.id).label('row_id'))
+                .where(scope)
+                .group_by(_chunks.c.position)
+                .order_by(_chunks.c.position)
+                .offset(offset)
+                .limit(limit + 1)
+                .subquery()
+            )
+            source = sa.func.coalesce(
+                _chunks.c.attributes['source_chunk'].as_string(),
+                _chunks.c.attributes['text'].as_string(),
+                _chunks.c.text,
+            )
+            chars = 4096
+            rows = (
+                await uow.execute(
+                    sa.select(
+                        _chunks.c.chunk_id, _chunks.c.position, sa.func.substr(source, text_offset + 1, chars + 1)
+                    )
+                    .join(page, page.c.row_id == _chunks.c.id)
+                    .order_by(_chunks.c.position)
+                )
+            ).all()
+
+        items = []
+        for stored_id, index, text in rows[:limit]:
+            item = {'chunk_id': chunk_id if index == position else stored_id, 'position': index, 'text': text[:chars]}
+            if len(text) > chars:
+                item['next_text_offset'] = text_offset + chars
+            items.append(item)
+        return {
+            'document_id': document_id,
+            'items': items,
+            'next_offset': offset + limit if len(rows) > limit else None,
+        }
+
     async def get_by_ids(self, execution_context, knowledge_base_uuid, ids, filters=None) -> dict[str, dict]:
         workspace_uuid = execution_context.workspace_uuid
         query = sa.select(_chunks.c.chunk_id, _chunks.c.text, _chunks.c.attributes).where(

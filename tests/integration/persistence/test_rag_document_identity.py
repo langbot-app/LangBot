@@ -563,3 +563,71 @@ async def test_file_display_name_upgrade_keeps_original_storage_identity(databas
             storage_key,
             'old-engine-handle',
         )
+
+
+@pytest.mark.asyncio
+async def test_read_passages_returns_ordered_scoped_source_text(runtime, database):
+    from langbot.pkg.rag.service.text_store import TextStore
+
+    await run_alembic_stamp(database, '0068_session_push_webhooks')
+    await run_alembic_upgrade(database, '0069_knowledge_full_text')
+    store = TextStore(runtime.ap)
+    runtime.ap.rag_runtime_service = SimpleNamespace(text_store=store)
+    runtime.knowledge_base_entity.retrieval_mode = 'legacy'
+    with pytest.raises(ValueError, match='use query instead'):
+        await runtime.read_passages(CONTEXT, document_id='doc')
+    runtime.knowledge_base_entity.retrieval_mode = 'full_text'
+
+    def meta(i, **extra):
+        return {'file_id': 'doc', 'chunk_index': i, **extra}
+
+    long = '长' * 4096 + '结尾'
+    await store.upsert(
+        CONTEXT,
+        'kb-a',
+        ['last', 'parent', 'qa1', 'qa2', 'first'],
+        [long, 'child', 'question1', 'question2', 'first passage'],
+        [
+            meta(30),
+            meta(20, text='parent passage'),
+            meta(8, source_chunk='source', text='answer1'),
+            meta(8, source_chunk='source', text='answer2'),
+            meta(0),
+        ],
+    )
+    # Same anchor in a different collection/Workspace, same position in a different document.
+    await store.upsert(CONTEXT, 'kb-other', ['qa2'], ['foreign kb'], [meta(8)])
+    other = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-b', placement_generation=5)
+    await store.upsert(other, 'kb-b', ['qa2'], ['foreign workspace'], [meta(8)])
+    await store.upsert(CONTEXT, 'kb-a', ['other-doc'], ['unrelated'], [{'file_id': 'other', 'chunk_index': 7}])
+
+    neighbors = await runtime.read_passages(CONTEXT, chunk_id='qa2', window=1)
+    assert neighbors == {
+        'document_id': 'doc',
+        'next_offset': 3,
+        'items': [
+            {'chunk_id': 'first', 'position': 0, 'text': 'first passage'},
+            {'chunk_id': 'qa2', 'position': 8, 'text': 'source'},
+            {'chunk_id': 'parent', 'position': 20, 'text': 'parent passage'},
+        ],
+    }
+    first = await runtime.read_passages(CONTEXT, document_id='doc', limit=2)
+    assert [item['position'] for item in first['items']] == [0, 8]
+    second = await runtime.read_passages(CONTEXT, document_id='doc', offset=first['next_offset'], limit=2)
+    assert second['next_offset'] is None and [item['position'] for item in second['items']] == [20, 30]
+    clipped = second['items'][1]
+    tail = await runtime.read_passages(
+        CONTEXT, chunk_id=clipped['chunk_id'], window=0, text_offset=clipped['next_text_offset']
+    )
+    assert clipped['text'] + tail['items'][0]['text'] == long
+    assert 'next_text_offset' not in tail['items'][0]
+    assert (await runtime.read_passages(CONTEXT, document_id='doc', offset=100))['items'] == []
+    for select in ({'chunk_id': 'absent'}, {'document_id': 'absent'}):
+        with pytest.raises(WorkspaceNotFoundError):
+            await runtime.read_passages(CONTEXT, **select)
+    with pytest.raises(WorkspaceNotFoundError):
+        await store.read_passages(other, 'kb-a', chunk_id='qa2')
+    async with database.begin() as conn:
+        await conn.execute(sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(deleting=True))
+    with pytest.raises(WorkspaceNotFoundError):
+        await runtime.read_passages(CONTEXT, chunk_id='qa2')

@@ -616,6 +616,13 @@ class PluginConnectionHandler(handler.Handler):
             )
             return handler.ActionResponse.success(result)
 
+        @self.action(PluginToRuntimeAction.READ_KNOWLEDGE_BASE)
+        async def read_knowledge_base(data: dict[str, Any]) -> handler.ActionResponse:
+            result = await call_host_action(
+                PluginToRuntimeAction.READ_KNOWLEDGE_BASE, data
+            )
+            return handler.ActionResponse.success(result)
+
         @self.action(PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE)
         async def retrieve_knowledge_base(
             data: dict[str, Any],

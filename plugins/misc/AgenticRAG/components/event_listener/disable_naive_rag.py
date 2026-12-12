@@ -19,7 +19,7 @@ Rules:
 - If the answer depends on knowledge-base content, call `query_knowledge` instead of relying on memory.
 - If you are unsure whether your answer is fully accurate, call `query_knowledge`.
 - Start by listing available knowledge bases, then query the most relevant one or ones with a focused query.
-- If retrieval is insufficient, refine the query and try again rather than guessing.
+- To read more context for a hit, use action="read" with its knowledge base and chunk or document ID. If no hit matches, refine the query.
 
 No automatic knowledge-base retrieval will happen unless you call `query_knowledge`."""
 
