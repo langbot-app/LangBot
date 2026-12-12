@@ -350,6 +350,9 @@ class PersistenceManager:
         workspace_uuid = workspace_uuid.strip()
 
         def set_oss_tenant_scope(conn: sqlalchemy.Connection) -> None:
+            # A workspace UoW sets this value itself before yielding its session.
+            if conn.get_execution_options().get('langbot_explicit_workspace') == workspace_uuid:
+                return
             conn.execute(
                 sqlalchemy.text(f"SELECT set_config('{TENANT_SETTING}', :workspace_uuid, true)"),
                 {'workspace_uuid': workspace_uuid},

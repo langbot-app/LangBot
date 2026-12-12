@@ -893,6 +893,39 @@ class TestPostgreSQLTenantRuntime:
                 visible_workspaces = await conn.scalar(text('SELECT COUNT(*) FROM workspaces'))
             assert workspace_uuid == tenant_setting
             assert visible_workspaces == 1
+
+            engine = manager.get_db_engine().sync_engine
+            writes = 0
+            scopes = []
+
+            @sa.event.listens_for(engine, 'before_cursor_execute')
+            def count_settings(conn, cursor, statement, parameters, context, executemany):
+                nonlocal writes
+                if 'set_config(' in statement:
+                    writes += 1
+
+            @sa.event.listens_for(engine, 'commit')
+            def capture_scope(conn):
+                # Inspect the transaction-local values even when the test role bypasses RLS.
+                query = text(
+                    "SELECT current_setting('langbot.workspace_uuid', true), "
+                    "NULLIF(current_setting('langbot.public_media_key', true), '')"
+                )
+                scopes.append(conn.execute(query).one())
+
+            async with manager.tenant_uow(workspace_uuid):
+                assert (await manager.execute_async(sa.select(Workspace.uuid))).scalar_one() == workspace_uuid
+            assert writes == 1
+
+            other = str(uuid.uuid4())
+            for scope in (
+                manager.tenant_uow(other),
+                manager.public_media_uow('published'),
+                manager.tenant_uow(workspace_uuid),
+            ):
+                async with scope:
+                    await manager.execute_async(sa.select(sa.literal(1)))
+            assert scopes == [(workspace_uuid, None), (other, None), ('', 'published'), (workspace_uuid, None)]
         finally:
             await _dispose_manager(manager)
 
