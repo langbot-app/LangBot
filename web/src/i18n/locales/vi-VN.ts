@@ -4242,7 +4242,9 @@ const viVN = {
       'Cần mô hình embedding và cơ sở dữ liệu vectơ, đồng thời tốn thêm tài nguyên tính toán và dung lượng lưu trữ. Khi bật, chế độ mặc định là tìm kiếm kết hợp.',
     engineSettings: 'Cài đặt công cụ',
     engineSettingsDescription: 'Cấu hình cho công cụ tri thức đã chọn',
-    engineSettingsReadonly: 'chỉ đọc trong chế độ chỉnh sửa',
+    retrievalTuning: 'Tinh chỉnh truy xuất',
+    indexSettings: 'Lập chỉ mục tài liệu',
+    engineSettingsReadonly: 'Chỉ đọc sau khi khởi tạo',
     engineSettingsInvalid:
       'Cài đặt công cụ không hợp lệ, vui lòng kiểm tra các trường bắt buộc',
     retrievalSettingsInvalid:
@@ -4257,6 +4259,8 @@ const viVN = {
       'Sau khi xóa, tất cả tài liệu và dữ liệu trong cơ sở tri thức này sẽ bị xóa vĩnh viễn.',
     noEnginesAvailable: 'Không có công cụ cơ sở tri thức nào khả dụng',
     installEngineHint: 'Vui lòng cài đặt plugin "Công cụ tri thức" trước',
+    createKnowledgeBaseSuccess:
+      'Đã lưu bản nháp. Kiểm tra cài đặt rồi lưu lại để sử dụng cơ sở tri thức.',
     createKnowledgeBaseFailed: 'Tạo cơ sở tri thức thất bại: ',
     loadKnowledgeBaseFailed: 'Tải cơ sở tri thức thất bại: ',
     deleteKnowledgeBaseFailed: 'Xóa cơ sở tri thức thất bại: ',

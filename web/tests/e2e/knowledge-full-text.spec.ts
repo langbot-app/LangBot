@@ -26,6 +26,12 @@ const engine = {
   retrieval_schema: {
     schema: [
       {
+        name: 'top_k',
+        type: 'integer',
+        label: { en_US: 'Top K' },
+        default: 5,
+      },
+      {
         name: 'search_type',
         type: 'select',
         label: { en_US: 'Search Type' },
@@ -88,10 +94,22 @@ test('LangRAG defaults to full text through draft initialization without loading
     ...expected,
     defer_initialization: true,
   });
+  const tuning = page.getByText('Retrieval tuning', { exact: true });
+  await expect(
+    page.getByText(/Draft saved. Review the settings/),
+  ).toBeVisible();
+  await expect(tuning).toBeVisible();
+  await expect(page.getByText('Chunk Size')).toBeHidden();
+  await expect(page.getByText('Top K')).toBeHidden();
+  await tuning.click();
   await expect(page.getByText('Chunk Size')).toBeVisible();
   await expect(page.getByText('Search Type')).toHaveCount(0);
+  await page.getByRole('spinbutton').first().fill('7');
+  await page.getByRole('spinbutton').last().fill('768');
+  await tuning.click();
   expect(await save(page, 'PUT')).toMatchObject({
-    ...expected,
+    creation_settings: { embedding_model_uuid: '', chunk_size: 768 },
+    retrieval_settings: { search_type: 'full_text', top_k: 7 },
     initialize_engine: true,
   });
   await expect(toggle).toHaveCount(0);
@@ -126,9 +144,18 @@ test('vector opt-in requires a model, defaults to hybrid and can be cleared befo
     creation_settings: { embedding_model_uuid: 'model-1' },
     retrieval_settings: { search_type: 'hybrid' },
   });
-  await expect(page.getByText('Chunk Size')).toBeVisible();
+  await expect(page.getByText('Retrieval tuning')).toBeVisible();
+  await expect(page.getByText('Chunk Size')).toBeHidden();
   await expect(toggle).toBeChecked();
+  await expect(
+    page.getByRole('combobox').filter({ hasText: 'Tiny' }),
+  ).toBeVisible();
+  await page.getByText('Retrieval tuning').click();
+  await expect(
+    page.getByRole('combobox').filter({ hasText: 'hybrid' }),
+  ).toBeVisible();
   await toggle.click();
+  await expect(page.getByText('Search Type')).toHaveCount(0);
   await expect(page.getByText('Embedding Model', { exact: true })).toHaveCount(
     0,
   );
@@ -148,7 +175,7 @@ test('an initialized legacy base keeps its existing vector configuration', async
     retrieval_mode: 'legacy',
     knowledge_engine_plugin_id: engine.plugin_id,
     creation_settings: { embedding_model_uuid: 'model-1' },
-    retrieval_settings: { search_type: 'vector' },
+    retrieval_settings: { top_k: 9, previous_setting: 'preserve' },
   };
   await page.route('**/api/v1/knowledge/bases/old', (route) =>
     route.fulfill({ json: { code: 0, data: { base } } }),
@@ -165,11 +192,26 @@ test('an initialized legacy base keeps its existing vector configuration', async
   ).toBeVisible();
   const selects = page.getByRole('combobox');
   await expect(selects.filter({ hasText: 'Tiny' })).toBeVisible();
+  await expect(page.getByText('Search Type')).toBeHidden();
+  await page.getByText('Retrieval tuning').click();
   await expect(selects.filter({ hasText: 'vector' })).toBeVisible();
+  await expect(page.getByRole('spinbutton').last()).toBeDisabled();
   await expect(page.getByText('Advanced options')).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
   ).toBeDisabled();
+  await page.locator('input[name=description]').fill('Revised description');
+  expect(await save(page, 'PUT')).toEqual({
+    description: 'Revised description',
+  });
+  await page.getByRole('spinbutton').first().fill('8');
+  const patch = await save(page, 'PUT');
+  expect(patch).not.toHaveProperty('creation_settings');
+  expect(patch.retrieval_settings).toMatchObject({
+    top_k: 8,
+    previous_setting: 'preserve',
+  });
+  expect(patch.retrieval_settings.search_type ?? 'vector').toBe('vector');
 });
 
 test('a document list refresh during auto-upload does not submit the same file twice', async ({

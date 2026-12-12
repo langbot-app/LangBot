@@ -4173,7 +4173,9 @@ const thTH = {
       'ต้องใช้โมเดล Embedding และฐานข้อมูลเวกเตอร์ โดยจะใช้ทรัพยากรประมวลผลและพื้นที่จัดเก็บเพิ่มขึ้น เมื่อเปิด จะใช้การค้นหาแบบผสมเป็นค่าเริ่มต้น',
     engineSettings: 'การตั้งค่าเครื่องมือ',
     engineSettingsDescription: 'การกำหนดค่าสำหรับเครื่องมือความรู้ที่เลือก',
-    engineSettingsReadonly: 'อ่านอย่างเดียวในโหมดแก้ไข',
+    retrievalTuning: 'ปรับแต่งการค้นหา',
+    indexSettings: 'การจัดทำดัชนีเอกสาร',
+    engineSettingsReadonly: 'อ่านได้อย่างเดียวหลังตั้งค่าเริ่มต้น',
     engineSettingsInvalid:
       'การตั้งค่าเครื่องมือไม่ถูกต้อง โปรดตรวจสอบฟิลด์ที่จำเป็น',
     retrievalSettingsInvalid:
@@ -4187,6 +4189,8 @@ const thTH = {
       'เมื่อลบแล้ว เอกสารและข้อมูลทั้งหมดในฐานความรู้นี้จะถูกลบอย่างถาวร',
     noEnginesAvailable: 'ไม่มีเครื่องมือฐานความรู้ที่พร้อมใช้งาน',
     installEngineHint: 'กรุณาติดตั้งปลั๊กอิน "เครื่องมือความรู้" ก่อน',
+    createKnowledgeBaseSuccess:
+      'บันทึกฉบับร่างแล้ว ตรวจสอบการตั้งค่าแล้วบันทึกอีกครั้งเพื่อเริ่มใช้ฐานความรู้',
     createKnowledgeBaseFailed: 'สร้างฐานความรู้ล้มเหลว: ',
     loadKnowledgeBaseFailed: 'โหลดฐานความรู้ล้มเหลว: ',
     deleteKnowledgeBaseFailed: 'ลบฐานความรู้ล้มเหลว: ',

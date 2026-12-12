@@ -4266,7 +4266,9 @@ const enUS = {
     engineSettings: 'Engine Settings',
     engineSettingsDescription:
       'Configuration for the selected knowledge engine',
-    engineSettingsReadonly: 'read-only in edit mode',
+    retrievalTuning: 'Retrieval tuning',
+    indexSettings: 'Document indexing',
+    engineSettingsReadonly: 'Read-only after initialization',
     engineSettingsInvalid:
       'Engine settings validation failed, please check required fields',
     retrievalSettingsInvalid:
@@ -4281,6 +4283,8 @@ const enUS = {
       'Once deleted, all documents and data in this knowledge base will be permanently removed.',
     noEnginesAvailable: 'No knowledge base engines available',
     installEngineHint: 'Please install a "Knowledge Engine" plugin first',
+    createKnowledgeBaseSuccess:
+      'Draft saved. Review the settings and save again to finish setup.',
     createKnowledgeBaseFailed: 'Failed to create knowledge base: ',
     loadKnowledgeBaseFailed: 'Failed to load knowledge base: ',
     deleteKnowledgeBaseFailed: 'Failed to delete knowledge base: ',

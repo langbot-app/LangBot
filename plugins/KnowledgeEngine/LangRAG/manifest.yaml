@@ -6,18 +6,14 @@ metadata:
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG
   version: 0.2.5
   description:
-    en_US: LangBot Knowledge Engine - Document ingestion and vector retrieval 
-      using Host infrastructure
-    zh_Hans: LangBot RAG 引擎 - 使用宿主基础设施进行文档摄入和向量检索
-    zh_Hant: LangBot 原生 RAG 插件，使用向量資料庫進行知識庫檢索增強生成。
-    ja_JP: LangBotネイティブRAGプラグイン。ベクトルデータベースを使用してナレッジベース検索による拡張生成を行います。
-    vi_VN: Plugin RAG gốc của LangBot, sử dụng cơ sở dữ liệu vector để truy xuất
-      và tăng cường sinh văn bản từ cơ sở tri thức.
-    th_TH: ปลั๊กอิน RAG ดั้งเดิมของ LangBot 
-      ใช้ฐานข้อมูลเวกเตอร์สำหรับการค้นหาฐานความรู้เพื่อเสริมการสร้างข้อความ
-    es_ES: Plugin RAG nativo de LangBot que utiliza una base de datos vectorial 
-      para la recuperación y generación aumentada desde la base de 
-      conocimientos.
+    en_US: LangRAG uses full-text search by default. You can also enable vector or hybrid search.
+    zh_Hans: 默认使用全文检索查找文档内容，可按需启用向量或混合检索。
+    zh_Hant: 預設使用全文檢索查找文件內容，可視需要啟用向量或混合檢索。
+    ja_JP: 既定では文書を全文検索します。必要に応じてベクトル検索やハイブリッド検索も利用できます。
+    vi_VN: Mặc định tìm kiếm toàn văn trong tài liệu. Bạn có thể bật tìm kiếm vectơ hoặc kết hợp khi cần.
+    th_TH: ค้นหาเอกสารแบบเต็มข้อความเป็นค่าเริ่มต้น และเปิดใช้การค้นหาแบบเวกเตอร์หรือแบบผสมได้ตามต้องการ
+    es_ES: Busca en el texto completo de los documentos de forma predeterminada. Puedes activar la búsqueda vectorial o híbrida.
+    ru_RU: По умолчанию используется полнотекстовый поиск по документам. При необходимости можно включить векторный или гибридный поиск.
   label:
     en_US: LangRAG
     zh_Hans: LangRAG
@@ -26,6 +22,7 @@ metadata:
     vi_VN: LangRAG
     th_TH: LangRAG
     es_ES: LangRAG
+    ru_RU: LangRAG
   icon: assets/icon.svg
 spec:
   config: []

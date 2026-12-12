@@ -45,7 +45,7 @@ export default function VectorIndexSettings({
     : (choice?.enabled ?? state.enabled);
 
   return (
-    <div className="space-y-3 rounded-lg border p-4">
+    <div className="space-y-3">
       <div className="flex items-center justify-between gap-4">
         <label htmlFor="kb-existing-vectors" className="text-sm font-medium">
           {t('knowledge.enableVectors')}

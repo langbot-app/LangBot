@@ -4285,7 +4285,9 @@ const jaJP = {
       '埋め込みモデルとベクトルデータベースが必要で、計算量とストレージ使用量が増えます。有効にすると、既定でハイブリッド検索を使用します。',
     engineSettings: 'エンジン設定',
     engineSettingsDescription: '選択したナレッジエンジンの設定',
-    engineSettingsReadonly: '編集モードでは変更できません',
+    retrievalTuning: '検索の調整',
+    indexSettings: 'ドキュメントのインデックス',
+    engineSettingsReadonly: '初期設定後は読み取り専用',
     engineSettingsInvalid:
       'エンジン設定の検証に失敗しました、必須項目を確認してください',
     retrievalSettingsInvalid:
@@ -4300,6 +4302,8 @@ const jaJP = {
     noEnginesAvailable: '利用可能なナレッジエンジンがありません',
     installEngineHint:
       '先に「ナレッジエンジン」プラグインをインストールしてください',
+    createKnowledgeBaseSuccess:
+      '下書きを保存しました。設定を確認し、もう一度保存するとナレッジベースを利用できます。',
     createKnowledgeBaseFailed: 'ナレッジベースの作成に失敗しました：',
     loadKnowledgeBaseFailed: 'ナレッジベースの読み込みに失敗しました：',
     deleteKnowledgeBaseFailed: 'ナレッジベースの削除に失敗しました：',
