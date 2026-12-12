@@ -2697,6 +2697,8 @@ const ruRU = {
     layout: {
       platformTools: 'Инструменты платформы',
       hostTools: 'Инструменты плагинов и MCP',
+      skillActivationHint:
+        'Включите инструмент activate, чтобы агент мог прочитать инструкции выбранных навыков.',
       toolsSheetDescription: 'Вступит в силу после сохранения Agent.',
     },
     apiToolsSelectAll: 'Выбрать все',
@@ -2709,6 +2711,8 @@ const ruRU = {
       autoRefreshLabel: 'Автообновление',
       autoRefreshOff: 'Автообновление: выкл.',
       autoRefreshEvery: 'Обновлять каждые {{seconds}} с',
+      runnerDiagnostics:
+        'Возможности и разрешения {{runner}} · недоступно выбранных ресурсов {{missing}}',
       runStatus: 'Статус выполнения',
       toolCalls: 'Вызовы инструментов',
       delivery: 'Отправка сообщений',

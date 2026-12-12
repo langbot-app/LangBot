@@ -2324,7 +2324,7 @@ dev = [
 
 [[package]]
 name = "langbot-plugin"
-version = "0.7.34"
+version = "0.7.35"
 source = { editable = "sdk" }
 dependencies = [
     { name = "aiofiles" },
@@ -2352,6 +2352,7 @@ dependencies = [
 requires-dist = [
     { name = "aiofiles", specifier = ">=24.1.0" },
     { name = "aiohttp", specifier = ">=3.9.0" },
+    { name = "async-timeout", marker = "python_full_version < '3.11'", specifier = ">=4.0.3" },
     { name = "cryptography", specifier = ">=43" },
     { name = "dotenv", specifier = ">=0.9.9" },
     { name = "e2b", specifier = ">=2.15" },

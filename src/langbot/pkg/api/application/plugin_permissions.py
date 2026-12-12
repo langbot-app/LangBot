@@ -12,9 +12,14 @@ from ...entity.persistence.plugin import PluginSetting
 from ...utils import constants
 from ..authz import Permission, has_permission, require_permission
 from ..context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
-from .contracts import ApplicationAPIError, ApplicationAPIException
+from .contracts import ApplicationAPIError, ApplicationAPIException, Operation
 from .operation_docs import DOMAINS, get_operation_doc
-from .plugin_capabilities import CAPABILITY_PERMISSIONS, DANGEROUS_CAPABILITIES, LEGACY_CAPABILITIES
+from .plugin_capabilities import (
+    CAPABILITY_PERMISSIONS,
+    DANGEROUS_CAPABILITIES,
+    LEGACY_CAPABILITIES,
+    TOOL_SOURCE_CAPABILITIES,
+)
 from .tool_grants import validate_grant_change
 
 
@@ -52,6 +57,18 @@ def read_declaration(manifest: dict) -> dict | None:
     return PluginPermissions.model_validate(spec['permissions']).model_dump()
 
 
+def _catalog_only(declaration: dict | None) -> bool:
+    """A standalone '*' offers the public catalog for selection without requesting grants."""
+    return declaration is not None and declaration.get('workspace_operations') == ['*']
+
+
+def _plugin_operation(operation: Operation, *, public_only: bool) -> bool:
+    if operation.streaming or (operation.principals is not None and PrincipalType.PLUGIN not in operation.principals):
+        return False
+    doc = get_operation_doc(operation.operation_id, side_effect=operation.side_effect)
+    return doc.exposure == 'all' or (not public_only and operation.principals == frozenset({PrincipalType.PLUGIN}))
+
+
 def expand_declaration(ap, declaration: dict | None) -> dict:
     if declaration is None:
         return {'workspace_operations': [], 'capabilities': sorted(LEGACY_CAPABILITIES)}
@@ -62,6 +79,13 @@ def expand_declaration(ap, declaration: dict | None) -> dict:
 
         app_api = ApplicationAPI(ap)
     operations = app_api._operations
+    if _catalog_only(declaration):
+        return {
+            'workspace_operations': sorted(
+                name for name, op in operations.items() if _plugin_operation(op, public_only=True)
+            ),
+            'capabilities': sorted(set(parsed.capabilities)),
+        }
     expanded = set()
     for pattern in parsed.workspace_operations:
         if pattern.endswith('.*') and '*' not in pattern[:-2]:
@@ -75,15 +99,7 @@ def expand_declaration(ap, declaration: dict | None) -> dict:
             expanded.add(pattern)
     for name in sorted(expanded):
         operation = operations.get(name)
-        if (
-            operation is None
-            or operation.streaming
-            or (operation.principals is not None and PrincipalType.PLUGIN not in operation.principals)
-            or (
-                get_operation_doc(name, side_effect=operation.side_effect).exposure != 'all'
-                and operation.principals != frozenset({PrincipalType.PLUGIN})
-            )
-        ):
+        if operation is None or not _plugin_operation(operation, public_only=False):
             fail('invalid_input', 'Invalid plugin workspace operation', invalid_operations=[name])
     return {'workspace_operations': sorted(expanded), 'capabilities': sorted(set(parsed.capabilities))}
 
@@ -221,14 +237,7 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
                 return
         if tool is None:
             fail('not_found', 'Tool not found')
-        # Native and builtin both name the sandbox tool loader (see ToolManager).
-        capability = {
-            'plugin': 'plugin_tools',
-            'mcp': 'mcp',
-            'builtin': 'sandbox',
-            'native': 'sandbox',
-            'skill': 'sandbox',
-        }.get(tool['source'])
+        capability = TOOL_SOURCE_CAPABILITIES.get(tool['source'])
         data['_permission_tool_source'] = {key: tool[key] for key in ('source', 'source_id') if key in tool}
     if capability is None:
         fail('permission_denied', 'Plugin action has no capability mapping')
@@ -257,6 +266,8 @@ def describe_permissions(ap, context, setting) -> dict:
                 risk = doc.risk
                 label = doc.label
                 extra = {'domain': doc.domain, 'summary': doc.summary}
+                if _catalog_only(setting.permission_declaration):
+                    extra['opt_in'] = True
                 domains.add(doc.domain)
             else:
                 label = None
@@ -356,6 +367,9 @@ async def change_permissions(ap, context, setting, *, workspace_operations, capa
 
 async def auto_confirm_declared(ap, context, setting) -> dict:
     declaration = expand_declaration(ap, setting.permission_declaration)
+    if _catalog_only(setting.permission_declaration):
+        # Quick installs and upgrades retain the user's choices, including an empty selection.
+        declaration['workspace_operations'] = effective_grants(ap, setting)['workspace_operations']
     validate_grant_change(
         ap,
         context,

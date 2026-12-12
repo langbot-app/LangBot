@@ -2712,6 +2712,8 @@ const esES = {
     layout: {
       platformTools: 'Herramientas de plataforma',
       hostTools: 'Herramientas de plugins y MCP',
+      skillActivationHint:
+        'Activa la herramienta activate para que el agente pueda leer las instrucciones de las habilidades seleccionadas.',
       toolsSheetDescription: 'Se aplica al guardar el Agent.',
     },
     apiToolsSelectAll: 'Seleccionar todo',
@@ -2724,6 +2726,8 @@ const esES = {
       autoRefreshLabel: 'Actualización automática',
       autoRefreshOff: 'Actualización: desactivada',
       autoRefreshEvery: 'Actualizar cada {{seconds}} s',
+      runnerDiagnostics:
+        'Capacidades y permisos de {{runner}} · {{missing}} recursos seleccionados no disponibles',
       runStatus: 'Estado de ejecución',
       toolCalls: 'Llamadas a herramientas',
       delivery: 'Envío de mensajes',

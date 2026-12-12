@@ -2686,6 +2686,8 @@ const jaJP = {
     layout: {
       platformTools: 'プラットフォームツール',
       hostTools: 'プラグイン・MCP ツール',
+      skillActivationHint:
+        '選択したスキルの手順を読み込むには、activate ツールを有効にしてください。',
       toolsSheetDescription: 'Agent を保存すると反映されます。',
     },
     apiToolsSelectAll: 'すべて選択',
@@ -2698,6 +2700,8 @@ const jaJP = {
       autoRefreshLabel: '自動更新',
       autoRefreshOff: '自動更新：オフ',
       autoRefreshEvery: '{{seconds}} 秒ごとに更新',
+      runnerDiagnostics:
+        '{{runner}} の機能と権限 · 選択したリソースのうち {{missing}} 件が利用不可',
       runStatus: '実行状態',
       toolCalls: 'ツール呼び出し',
       delivery: 'メッセージ送信',

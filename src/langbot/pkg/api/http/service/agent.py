@@ -346,12 +346,10 @@ class AgentService:
             event_types=[event_type],
             runner_id=runner_id,
             runner_config=runner_config,
-            resource_policy=ResourcePolicyProjector.from_runner_config(
+            resource_policy=ResourcePolicyProjector.from_agent_config(
+                config,
                 runner_config,
                 allowed_platform_tool_names=resolve_agent_platform_tool_names(config, event_type),
-                allowed_host_tool_names=config.get('allowed_tools'),
-                override_runner_tools='allowed_tools' in config,
-                allowed_workspace_operations=config.get('allowed_workspace_operations'),
             ),
             state_policy=StatePolicy(
                 state_scopes=['conversation', 'actor', 'subject', 'runner'],
@@ -583,6 +581,8 @@ class AgentService:
 
         if 'config' in update_data and isinstance(update_data['config'], dict):
             new_config = update_data['config']
+            if 'allowed_skills' not in new_config and 'allowed_skills' in old_config:
+                new_config['allowed_skills'] = old_config['allowed_skills']
             if 'allowed_workspace_operations' in new_config:
                 new_ops = new_config['allowed_workspace_operations']
                 new_config['allowed_workspace_operations'] = validate_operation_preferences(

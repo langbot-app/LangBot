@@ -446,6 +446,21 @@ async def test_secured_steering_ack_checks_persistent_authorization(clean_agent_
         host._current_action_context.reset(token)
 
 
+class _RecoveryBridge:
+    def __init__(self, host, binding):
+        self.host = host
+        self.binding = binding
+
+    async def call_action(self, action, data, timeout=15, **kwargs):
+        token = self.host._current_action_context.set(self.binding)
+        try:
+            response = await self.host.actions[action.value](data)
+        finally:
+            self.host._current_action_context.reset(token)
+        assert response.code == 0, response.message
+        return response.data
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('resume', [False, True])
 @pytest.mark.parametrize('platform', ['telegram', 'discord'])
@@ -645,8 +660,8 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
     from langbot.pkg.api.application.api import ApplicationAPI
 
     setting = ap.persistence_mgr.execute_async.return_value.first.return_value[0]
-    setting.permission_declaration = {'workspace_operations': ['pipeline.list'], 'capabilities': []}
-    setting.permission_grants = {'workspace_operations': ['pipeline.list'], 'capabilities': []}
+    setting.permission_declaration = {'workspace_operations': ['pipeline.list'], 'capabilities': ['bot.message.send']}
+    setting.permission_grants = {'workspace_operations': ['pipeline.list'], 'capabilities': ['bot.message.send']}
     async with AsyncSession(clean_agent_state, expire_on_commit=False) as session:
         session.add(setting)
         await session.commit()
@@ -662,19 +677,9 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
     connector._binding_from_setting = lambda context, setting: binding
     connector._runtime_handler = lambda: h
 
-    class Bridge:
-        async def call_action(self, action, data, timeout=15, **kwargs):
-            token = h._current_action_context.set(binding)
-            try:
-                response = await h.actions[action.value](data)
-            finally:
-                h._current_action_context.reset(token)
-            assert response.code == 0, response.message
-            return response.data
-
     ctx = RunnerContext.model_validate(source_context)
     ctx.runtime.deadline_at = time.time() - 1
-    api = RunnerAPIProxy(ctx, Bridge())
+    api = RunnerAPIProxy(ctx, _RecoveryBridge(h, binding))
     connector.results = [
         {'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': 'recovered'}}},
         {'type': 'run.completed', 'data': {'finish_reason': 'stop'}},
@@ -683,7 +688,7 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
     run_runner = connector.run_runner
 
     async def reply_then_run(plugin_author, plugin_name, runner_name, context):
-        recovered_api = RunnerAPIProxy(RunnerContext.model_validate(context), Bridge())
+        recovered_api = RunnerAPIProxy(RunnerContext.model_validate(context), _RecoveryBridge(h, binding))
         active_bot = ap.platform_mgr.get_bot_by_uuid.return_value
         ap.platform_mgr.get_bot_by_uuid.return_value = SimpleNamespace(adapter=object())
         try:
@@ -715,6 +720,9 @@ async def test_sdk_recovery_dispatches_new_attempt_and_preserves_source(
     recovered = await store.get_run(child.run_id)
     assert recovered['status'] == 'completed'
     assert recovered['deadline_at'] > time.time()
+    if resume:
+        assert (await api.run_resume(from_sequence=3)).run_id == child.run_id
+        assert len(connector.contexts) == 2
     request = connector.contexts[-1]['runtime']['metadata']['recovery']
     assert request['source_run_id'] == source_id
     assert request['mode'] == ('resume' if resume else 'retry')
@@ -1372,3 +1380,278 @@ async def test_recovery_delivery_adapter_contract_branches():
     assert await wrapped_quoted.reply_message(None, 'hello quoted', quote_origin=True) == 'quoted'
     legacy_adapter.get_message.assert_awaited_once_with(chat_type='group', chat_id='g-1', message_id='m-9')
     legacy_adapter.reply_message.assert_awaited_once_with('orig-msg', 'hello quoted', quote_origin=True)
+
+
+@pytest.mark.asyncio
+async def test_committed_checkpoint_preserves_latest_cursor_across_long_stream(clean_agent_state):
+    import json
+
+    from langbot.pkg.agent.runner.run_recovery import dispatch_recovery
+    from langbot.pkg.entity.persistence.agent_run import AgentRunEvent
+
+    descriptor = make_descriptor()
+    descriptor.raw_manifest = {'metadata': {'supports_resume': True}}
+    source = await _seed_source_run(
+        clean_agent_state,
+        runner_id=descriptor.id,
+        authorization={
+            'processor_type': 'agent',
+            'recovery_event': _make_recovery_event_snapshot(surface='debug'),
+            'recovery_checkpoint': [
+                {'type': 'processor.log', 'data': {'text': 'old debug line'}},
+                {'type': 'state.updated', 'data': {'key': 'session', 'scope': 'conversation', 'value': 'native'}},
+            ],
+        },
+    )
+    store = RunLedgerStore(clean_agent_state)
+    call = {'tool_name': 'publish', 'tool_call_id': 'one'}
+    await store.append_event(run_id=source['run_id'], sequence=1, event_type='tool.call.started', data=call)
+    await store.append_event(
+        run_id=source['run_id'], sequence=2, event_type='tool.call.completed', data={**call, 'result': {'id': 17}}
+    )
+    delta = json.dumps({'chunk': {'content': 'x' * 1100}})
+    async with clean_agent_state.begin() as connection:
+        await connection.execute(
+            AgentRunEvent.__table__.insert(),
+            [
+                dict(run_id=source['run_id'], source='runner', sequence=i, type='message.delta', data_json=delta)
+                for i in range(3, 1004)
+            ],
+        )
+    await store.append_event(run_id=source['run_id'], sequence=1004, event_type='run.progress', data={'progress': 99})
+    await store.append_event(run_id=source['run_id'], sequence=1005, event_type='audit', source='host')
+    ap = _make_recovery_app(
+        clean_agent_state, descriptor=descriptor, agent_record=_make_standalone_agent_record(runner_id=descriptor.id)
+    )
+    captured = []
+
+    async def run(event, binding, plugins, adapter_context):
+        captured.append(adapter_context['_recovery']['request'])
+        yield None
+
+    ap.agent_run_orchestrator.run = run
+    with pytest.raises(ValueError, match='bounded context'):
+        await dispatch_recovery(ap, source, resume=True)
+    descriptor.raw_manifest['metadata']['resume_checkpoint'] = 'committed_events'
+    with pytest.raises(ValueError, match='latest committed'):
+        await dispatch_recovery(ap, source, resume=True, from_sequence=2)
+    await dispatch_recovery(ap, source, resume=True, from_sequence=1004)
+    await ap.task_mgr.tasks[0].task
+    (request,) = captured
+    assert request['from_sequence'] == 1004
+    assert [item['type'] for item in request['events']] == ['state.updated', 'tool.call.started', 'tool.call.completed']
+    assert request['events'][0]['data']['value'] == 'native'
+    assert request['events'][2]['data']['result'] == {'id': 17}
+    rows, *_ = await store.page_run_events(run_id=source['run_id'], after_sequence=1002)
+    assert [item['type'] for item in rows] == ['message.delta', 'run.progress', 'audit']
+
+
+@pytest.mark.asyncio
+async def test_resume_follows_progress_but_admission_failure_does_not_consume_checkpoint(clean_agent_state):
+    store = RunLedgerStore(clean_agent_state)
+    source = await _seed_source_run(clean_agent_state)
+
+    async def attempt(run_id, mode='resume'):
+        return await store.create_recovery_run(
+            source_run_id=source['run_id'],
+            run_id=run_id,
+            event_id=f'event-{run_id}',
+            metadata={'recovery': {'mode': mode}},
+        )
+
+    await attempt('preparation')
+    await store.finalize_run(run_id='preparation', status='failed', status_reason='task queue full')
+    assert (await attempt('entered'))[1]
+    await store.append_event(
+        run_id='entered', sequence=1, event_type='tool.call.started', data={'tool_call_id': 'publish'}
+    )
+    await store.finalize_run(run_id='entered', status='failed')
+    with pytest.raises(ValueError, match='latest attempt entered'):
+        await attempt('duplicate')
+    assert await store.get_run('duplicate') is None
+    assert (await attempt('explicit', 'retry'))[1]
+    await store.finalize_run(run_id='explicit', status='completed')
+    with pytest.raises(ValueError, match='latest attempt entered'):
+        await attempt('still-stale')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('prior_mode', ['resume', 'retry'])
+async def test_pre_upgrade_recovery_record_only_reuses_a_completed_resume(clean_agent_state, prior_mode):
+    store = RunLedgerStore(clean_agent_state)
+    source = await _seed_source_run(clean_agent_state, authorization={'recovery_run_id': 'old-attempt'})
+    await store.create_run(
+        run_id='old-attempt',
+        event_id='prior',
+        binding_id=source['binding_id'],
+        runner_id=source['runner_id'],
+        workspace_id=source['workspace_id'],
+        metadata={'recovery': {'mode': prior_mode, 'source_run_id': source['run_id']}},
+    )
+    await store.finalize_run(run_id='old-attempt', status='completed')
+    if prior_mode == 'resume':
+        _, created = await store.create_recovery_run(
+            source_run_id=source['run_id'],
+            run_id='explicit',
+            event_id='explicit',
+            metadata={'recovery': {'mode': 'retry'}},
+        )
+        assert created
+        await store.finalize_run(run_id='explicit', status='completed')
+    child, created = await store.create_recovery_run(
+        source_run_id=source['run_id'],
+        run_id='first-resume',
+        event_id='new',
+        metadata={'recovery': {'mode': 'resume'}},
+    )
+    assert child['run_id'] == ('old-attempt' if prior_mode == 'resume' else 'first-resume')
+    assert created is (prior_mode == 'retry')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['resume', 'retry', 'legacy', 'disabled'])
+async def test_resume_reasks_orphaned_question_before_continuing_native_session(clean_agent_state, mode):
+    from langbot_plugin.api.agent_tools.steering import run_with_steering
+    from langbot_plugin.api.entities.builtin.runner import RunnerContext, RunnerResult
+    from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+    from langbot.pkg.agent.runner.interaction_store import (
+        InteractionStore,
+        InteractionExpiredError,
+        InteractionScopeError,
+    )
+    from langbot.pkg.agent.runner.run_recovery import dispatch_recovery
+    from tests.unit_tests.agent.test_interaction_manager import Adapter
+
+    descriptor = make_descriptor()
+    descriptor.capabilities.interactions = True
+    descriptor.permissions.interactions = ['request']
+    descriptor.raw_manifest = {
+        'metadata': {'supports_resume': True, 'resume_checkpoint': 'committed_events', 'resume_questions': True}
+    }
+    if mode == 'legacy':
+        del descriptor.raw_manifest['metadata']['resume_questions']
+    if mode == 'disabled':
+        descriptor.permissions.interactions = []
+    target = {'target_type': 'person', 'target_id': 'sender'}
+    snapshot = _make_recovery_event_snapshot(reply_target=target)
+    snapshot.update(actor={'actor_type': 'user', 'actor_id': 'sender'}, conversation_id='person_sender', thread_id='t')
+    ledger = RunLedgerStore(clean_agent_state)
+    await ledger.create_run(
+        run_id='source',
+        event_id=snapshot['event_id'],
+        runner_id=descriptor.id,
+        binding_id='binding',
+        agent_id='agent-001',
+        workspace_id='workspace-test',
+        bot_id='bot-1',
+        conversation_id='person_sender',
+        thread_id='t',
+        authorization={'processor_type': 'agent', 'processor_id': 'agent-001', 'recovery_event': snapshot},
+    )
+    await ledger.append_event(
+        run_id='source',
+        sequence=1,
+        event_type='state.updated',
+        data={'key': 'native', 'scope': 'conversation', 'value': 'original-session'},
+    )
+    questions = InteractionStore(clean_agent_state)
+    _, old_token = await questions.create_request(
+        interaction_id='original',
+        run_id='source',
+        binding_id='binding',
+        runner_id=descriptor.id,
+        processor_type='agent',
+        processor_id='agent-001',
+        workspace_id='workspace-test',
+        bot_id='bot-1',
+        actor_id='sender',
+        conversation_id='person_sender',
+        thread_id='t',
+        delivery_target=target,
+        blocking=True,
+        request={
+            'interaction_id': 'original',
+            'title': 'Trip',
+            'kind': 'form',
+            'fields': [{'id': 'old', 'label': 'Where?', 'type': 'textarea', 'default': 'private-default'}],
+            'fallback_text': 'old fallback',
+        },
+    )
+    await questions.cancel_orphaned_pending(set())
+    source = await ledger.finalize_run(run_id='source', status='failed')
+    adapter = Adapter()
+    ap = _make_recovery_app(
+        clean_agent_state,
+        descriptor=descriptor,
+        agent_record=_make_standalone_agent_record(runner_id=descriptor.id),
+        bot=SimpleNamespace(adapter=adapter),
+    )
+    ap.agent_run_orchestrator = AgentRunOrchestrator(ap, FakeRegistry(descriptor))
+    manager = ap.agent_run_orchestrator.interaction_manager
+    host, binding = secured_host(ap, workspace_id='workspace-test', plugin_identity=descriptor.get_plugin_id())
+
+    turns = []
+
+    async def runner(plugin_author, plugin_name, runner_name, context):
+        ctx = RunnerContext.model_validate(context)
+        recovery = ctx.runtime.metadata['recovery']
+        if mode == 'resume':
+            assert recovery['interrupted_question'] == {'title': 'Trip', 'label': 'Where?'}
+        else:
+            assert 'interrupted_question' not in recovery
+        ctx._api = RunnerAPIProxy(ctx, _RecoveryBridge(host, binding))
+
+        async def turn(prompt, session_id):
+            turns.append((prompt, session_id))
+            yield RunnerResult.run_completed(ctx.run_id, finish_reason='stop')
+
+        async for result in run_with_steering(
+            ctx,
+            lambda: ctx.api,
+            turn,
+            initial_prompt=ctx.input.text,
+            initial_resume_session_id='',
+            session_state_key='native',
+        ):
+            yield result.model_dump(mode='json')
+
+    ap.plugin_connector.run_runner = runner
+    child = await dispatch_recovery(ap, source, resume=mode != 'retry')
+    task = ap.task_mgr.tasks[0].task
+    if mode != 'resume':
+        await asyncio.wait_for(task, 4)
+        assert not adapter.sent.is_set()
+        assert len(turns) == 1 and 'Where?' not in turns[0][0]
+        return
+    opened = asyncio.create_task(adapter.sent.wait())
+    try:
+        await asyncio.wait([task, opened], timeout=4, return_when=asyncio.FIRST_COMPLETED)
+        if task.done():
+            await task
+        assert opened.done() and not turns
+        assert adapter.token != old_token
+        row = await questions.get_by_callback_token(adapter.token)
+        assert row['interaction_id'] != 'original' and row['run_id'] == child['run_id']
+        assert row['request']['fields'][0]['default'] is None
+        args = dict(bot_id='bot-1', conversation_id='person_sender', actor_id='sender')
+        with pytest.raises(InteractionExpiredError):
+            await manager.consume_callback(callback_token=old_token, submission={'values': {'old': 'stale'}}, **args)
+        answer = {'values': {'answer': 'Kyoto'}}
+        with pytest.raises(InteractionScopeError):
+            await manager.consume_callback(
+                callback_token=adapter.token, submission=answer, **{**args, 'actor_id': 'other'}
+            )
+        record = await manager.consume_callback(callback_token=adapter.token, submission=answer, **args)
+        assert manager.wake_waiter(record, 'sender')
+        await asyncio.wait_for(task, 4)
+    finally:
+        opened.cancel()
+        task.cancel()
+        await asyncio.gather(opened, task, return_exceptions=True)
+    ((prompt, session_id),) = turns
+    assert session_id == 'original-session'
+    assert 'Where?' in prompt and 'Kyoto' in prompt and 'private-default' not in prompt
+    recovered = await ledger.get_run(child['run_id'])
+    assert recovered['status'] == 'completed'
+    assert 'interrupted_question' not in recovered['metadata']['recovery']
+    assert (await questions.get_by_callback_token(old_token))['status'] == 'cancelled'

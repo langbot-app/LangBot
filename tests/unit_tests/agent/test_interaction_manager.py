@@ -400,3 +400,56 @@ async def test_legacy_adapter_without_capabilities_uses_text_fallback(store):
     result = await asyncio.wait_for(task, 1)
     assert result['status'] == 'submitted'
     assert result['submission']['action_id'] == 'no'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('ordinary', [True, False])
+async def test_interrupted_card_helps_original_user_without_replaying_submission(store, ordinary):
+    from unittest.mock import AsyncMock
+
+    from langbot.pkg.platform.botmgr import RuntimeBot
+    from langbot_plugin.api.entities.builtin.platform.events import InteractionCallbackEvent
+
+    request = (
+        _request(title='Trip', actions=[], fields=[{'id': 'where', 'type': 'text', 'label': 'Destination?'}])
+        if ordinary
+        else _request(kind='confirmation')
+    )
+    adapter = Adapter()
+    task = await _start(InteractionManager(SimpleNamespace(), store=store), adapter, request=request)
+    await store.cancel_orphaned_pending(set())
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    bot = object.__new__(RuntimeBot)
+    bot.bot_entity = SimpleNamespace(uuid='bot-1')
+    bot.workspace_uuid = 'workspace-1'
+    bot.ap = SimpleNamespace(
+        agent_run_orchestrator=SimpleNamespace(interaction_manager=InteractionManager(SimpleNamespace(), store=store)),
+        _message_language_cache={'workspace-1': ('zh_Hans', time.monotonic() + 60)},
+    )
+    adapter.update_interaction = AsyncMock()
+    event = InteractionCallbackEvent(
+        adapter_name='lark-omni',
+        callback_token=adapter.token,
+        target_type='group',
+        target_id='chat-1',
+        actor_id='user-1',
+        action_id=None if ordinary else 'yes',
+        values={'where': 'private answer'} if ordinary else {},
+    )
+    await bot._handle_interaction_submission(event.model_copy(update={'actor_id': 'other'}), adapter)
+    adapter.update_interaction.assert_not_awaited()
+    await bot._handle_interaction_submission(event, adapter)
+    handle, status = adapter.update_interaction.await_args.args
+    assert status == 'expired'
+    title = handle.context['request']['title']
+    assert 'private answer' not in title
+    if ordinary:
+        assert 'Destination?' in title and '新消息' in title
+    else:
+        assert '本次回答未生效' in title and '新消息' not in title
+    record = await store.get_request('run-1', request['interaction_id'])
+    assert record['status'] == 'cancelled' and record['submission'] is None
+    assert record['request']['title'] == request['title']

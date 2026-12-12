@@ -2663,6 +2663,8 @@ const viVN = {
     layout: {
       platformTools: 'Công cụ nền tảng',
       hostTools: 'Công cụ plugin và MCP',
+      skillActivationHint:
+        'Bật công cụ activate để Agent có thể đọc hướng dẫn của các kỹ năng đã chọn.',
       toolsSheetDescription: 'Có hiệu lực sau khi lưu Agent.',
     },
     apiToolsSelectAll: 'Chọn tất cả',
@@ -2675,6 +2677,8 @@ const viVN = {
       autoRefreshLabel: 'Tự động làm mới',
       autoRefreshOff: 'Tự động làm mới: tắt',
       autoRefreshEvery: 'Làm mới mỗi {{seconds}} giây',
+      runnerDiagnostics:
+        'Khả năng và quyền của {{runner}} · {{missing}} tài nguyên đã chọn không khả dụng',
       runStatus: 'Trạng thái thực thi',
       toolCalls: 'Lượt gọi công cụ',
       delivery: 'Gửi tin nhắn',

@@ -2520,6 +2520,8 @@ const zhHant = {
     layout: {
       platformTools: '平台工具',
       hostTools: '插件與 MCP 工具',
+      skillActivationHint:
+        '還需勾選 activate 工具，Agent 才能讀取所選技能的使用說明。',
       toolsSheetDescription: '儲存 Agent 後生效。',
     },
     apiToolsSelectAll: '全選',
@@ -2532,6 +2534,8 @@ const zhHant = {
       autoRefreshLabel: '定時重新整理',
       autoRefreshOff: '定時重新整理：關閉',
       autoRefreshEvery: '每 {{seconds}} 秒重新整理',
+      runnerDiagnostics:
+        '{{runner}} 執行能力與授權 · {{missing}} 項所選資源無法使用',
       runStatus: '執行狀態',
       toolCalls: '工具呼叫',
       delivery: '訊息傳送',

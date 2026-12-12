@@ -25,6 +25,8 @@ from langbot_plugin.api.agent_tools.daemon import (
     handle_agent_runtime_mcp_payload,
 )
 from langbot_plugin.api.agent_tools.mcp_config import reverse_tunnel_for_endpoint
+from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.api.entities.builtin.runner import (
     AgentEventContext,
     AgentInput,
@@ -345,6 +347,167 @@ def test_external_box_file_reply_requires_reply_permission():
     }
     assert "langbot_bind_box" in names
     assert "langbot_reply_files" not in names
+
+
+@pytest.mark.asyncio
+async def test_current_event_keeps_interrupted_question_private_to_runner():
+    ctx = _authorized_ctx()
+    recovery = {"mode": "resume", "interrupted_question": {"label": "private"}}
+    ctx.runtime.metadata["recovery"] = recovery
+    tools = AgentRunExternalTools(FakeRunAPI(), ctx)
+    event = await tools.call_tool("langbot_get_current_event")
+    assert event["runtime"]["metadata"]["recovery"] == {"mode": "resume"}
+    assert recovery["interrupted_question"]["label"] == "private"
+
+
+@pytest.mark.asyncio
+async def test_asset_schemas_require_detail_and_use_only_prefilled_parameters():
+    ctx = _authorized_ctx()
+    schema = {"type": "object", "properties": {"city": {"type": "string"}}}
+    ctx.resources.tools[0].parameters = schema
+    api = FakeRunAPI()
+    tools = AgentRunExternalTools(api, ctx)
+    args = {"asset_types": ["tools"]}
+    assert (
+        "schema" not in (await tools.call_tool("langbot_list_assets", args))["tools"][0]
+    )
+    args["include_schemas"] = True
+    listed = await tools.call_tool("langbot_list_assets", args)
+    assert listed["tools"][0]["schema"] == schema
+    ctx.resources.tools[0].operations = ["call"]
+    listed = await tools.call_tool("langbot_list_assets", args)
+    assert "schema" not in listed["tools"][0]
+    event = await tools.call_tool("langbot_get_current_event")
+    assert "parameters" not in event["resources"]["tools"][0]
+    assert ctx.resources.tools[0].parameters == schema
+    assert not api.calls
+
+
+@pytest.mark.asyncio
+async def test_skill_activation_requires_selected_skill_and_callable_host_skill_tool():
+    ctx = _ctx()
+    ctx.resources = AgentResources.model_validate(
+        {
+            "skills": [{"skill_name": "review"}],
+            "tools": [
+                {"tool_name": "activate", "tool_type": "skill", "operations": ["call"]}
+            ],
+        }
+    )
+    handler = MagicMock()
+    activation = {"content": "Read the diff.", "revision": "rev-1"}
+    handler.call_action = AsyncMock(return_value={"result": activation})
+    bridge = AgentRunExternalTools(RunnerAPIProxy(ctx, handler), ctx)
+    name = "langbot_activate_skill"
+    assets = await bridge.call_tool(
+        "langbot_list_assets", {"asset_types": ["skills", "mcp_tools"]}
+    )
+    assert [item["skill_name"] for item in assets["skills"]] == ["review"]
+    assert name in {item["tool_name"] for item in assets["mcp_tools"]}
+    assert (await bridge.call_mcp_tool(name, {"skill_name": "other"}))["isError"]
+    handler.call_action.assert_not_called()
+    assert (await bridge.call_mcp_tool(name, {"skill_name": "review"}))[
+        "structuredContent"
+    ] == activation
+    assert handler.call_action.await_args.args[:2] == (
+        PluginToRuntimeAction.CALL_TOOL,
+        {
+            "run_id": ctx.run_id,
+            "tool_name": "activate",
+            "parameters": {"skill_name": "review"},
+        },
+    )
+    ctx.resources.tools[0].tool_type = "plugin"
+    assert name not in {spec["name"] for spec in bridge.mcp_tools()}
+    ctx.resources.tools[0].tool_type = "skill"
+    ctx.resources.tools[0].operations = ["detail"]
+    assert (await bridge.call_mcp_tool(name, {"skill_name": "review"}))["isError"]
+    ctx.resources.tools[0].operations = ["call"]
+    ctx.resources.skills.clear()
+    assert name not in {spec["name"] for spec in bridge.mcp_tools()}
+    handler.call_action.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_workspace_tools_use_only_the_selected_run_operations():
+    ctx = _ctx()
+    ctx.resources = AgentResources.model_validate(
+        {
+            "workspace_operations": [
+                {
+                    "id": "bot.get",
+                    "summary": "Get bot",
+                    "risk": "read",
+                    "side_effect": False,
+                    "description": "Optional include_secret field.",
+                    "input_schema": {
+                        "properties": {
+                            "bot_uuid": {"type": "string"},
+                            "include_secret": {},
+                        },
+                        "required": ["bot_uuid", "include_secret"],
+                    },
+                }
+            ]
+        }
+    )
+    handler = MagicMock()
+    handler.call_action = AsyncMock(return_value={"ok": True, "result": {"name": "A"}})
+    bridge = AgentRunExternalTools(RunnerAPIProxy(ctx, handler), ctx)
+    name = "langbot_call_workspace_operation"
+    assert name in {spec["name"] for spec in bridge.mcp_tools()}
+    args = {"asset_types": ["workspace_operations"]}
+    compact = await bridge.call_tool("langbot_list_assets", args)
+    assert compact["workspace_operations"] == [
+        {"id": "bot.get", "summary": "Get bot", "risk": "read", "side_effect": False}
+    ]
+    detailed = await bridge.call_tool(
+        "langbot_list_assets", {**args, "include_schemas": True}
+    )
+    assert detailed["workspace_operations"][0]["input_schema"] == {
+        "properties": {"bot_uuid": {"type": "string"}},
+        "required": ["bot_uuid"],
+    }
+    assert "include_secret" not in json.dumps(
+        await bridge.call_tool("langbot_get_current_event")
+    )
+    assert (
+        "include_secret"
+        in ctx.resources.workspace_operations[0].input_schema["properties"]
+    )
+    assert (await bridge.call_mcp_tool(name, {"operation_id": "bot.delete"}))["isError"]
+    for field in ("include_secret", "_timeout", "operation_id", "model_selected"):
+        assert (
+            await bridge.call_mcp_tool(
+                name, {"operation_id": "bot.get", "arguments": {field: True}}
+            )
+        )["isError"]
+    handler.call_action.assert_not_called()
+    request = {"operation_id": "bot.get", "arguments": {"bot_uuid": "A"}}
+    response = await bridge.call_mcp_tool(name, request)
+    assert response["structuredContent"]["result"] == {"name": "A"}
+    assert handler.call_action.await_args.args[:2] == (
+        PluginToRuntimeAction.CALL_APPLICATION_OPERATION,
+        {**request, "run_id": ctx.run_id, "model_selected": True},
+    )
+    handler.call_action.return_value = {
+        "ok": False,
+        "error": {"code": "permission_denied"},
+    }
+    rejected = await bridge.call_mcp_tool(name, request)
+    assert (
+        rejected["isError"]
+        and rejected["structuredContent"]["error"]["code"] == "permission_denied"
+    )
+    unsupported = AgentRunExternalTools(FakeRunAPI(), ctx)
+    assert name not in {spec["name"] for spec in unsupported.mcp_tools()}
+    assert (await unsupported.call_tool("langbot_list_assets", args))[
+        "workspace_operations"
+    ] == []
+    ctx.resources.workspace_operations.clear()
+    assert name not in {spec["name"] for spec in bridge.mcp_tools()}
+    assert (await bridge.call_mcp_tool(name, request))["isError"]
+    assert handler.call_action.await_count == 2
 
 
 def test_agent_run_external_tools_call_agent_run_api() -> None:
@@ -1394,7 +1557,11 @@ def test_asset_gateway_filters_tools_list_by_header_token_and_rejects_invalid_to
             # Unauthenticated discovery stays static for Dify-like tool caching.
             static_resp = gateway.handle_http_mcp_request(list_req)
             static_names = {tool["name"] for tool in static_resp["result"]["tools"]}
-            assert "langbot_bind_box" in static_names
+            assert {
+                "langbot_bind_box",
+                "langbot_activate_skill",
+                "langbot_call_workspace_operation",
+            } <= static_names
 
             # Invalid or expired token is explicitly rejected.
             invalid_resp = gateway.handle_http_mcp_request(

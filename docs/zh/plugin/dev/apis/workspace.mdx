@@ -46,7 +46,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 运行器通过 `ctx.api.workspace` 拿到与本次运行绑定的代理。它提供相同的方法，也由相同的安装授权控制；区别在于 LangBot 会把每次调用记录到当前运行下。
 
-发起本次运行的 Agent 或聊天，可能限定了模型应当看到哪些工作区操作，这个选择通过 `ctx.resources.workspace_operations` 传入。如果运行器要把工作区操作作为工具提供给模型，应当只提供这些操作；列表为空时，一个都不要提供。LangBot 内置的 LocalAgent 就是这样做的。
+通用 Runner 可用 `workspace_operations: ['*']` 让用户从完整的公开插件目录中选择。先在「插件权限」中授权，例如 `bot.list` 和 `skill.create`，再在 Agent 或聊天中勾选需要的操作。模型只能看到 `ctx.resources.workspace_operations` 中的交集，空列表表示没有可用操作。自建工具桥用 `await ctx.api.workspace.call_selected(operation_id, arguments)` 调用，Core 会再次校验本轮选择和当前安装授权。
 
 ## 返回结果与错误
 

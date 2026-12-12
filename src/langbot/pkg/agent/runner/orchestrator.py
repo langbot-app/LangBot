@@ -47,7 +47,7 @@ from .registry import RunnerRegistry
 from .resource_builder import AgentResourceBuilder
 from .platform_tools import PLATFORM_TOOLS_BY_NAME, freeze_platform_context
 from .result_normalizer import AgentResultNormalizer
-from .run_journal import AgentRunJournal
+from .run_journal import AgentRunJournal, runner_diagnostics
 from .run_ledger_store import TerminalRunTransitionError, TerminalWriteDeferred
 from ...utils.execution_lease import defer_run_outcome, terminal_run_outcome
 from .session_registry import AgentRunSessionRegistry, get_session_registry
@@ -258,13 +258,16 @@ class AgentRunOrchestrator:
             execution_event = event.model_copy(deep=True)
             append_mcp_resource_context_to_event(execution_event, resource_addition)
 
+        installation = await self.resource_builder.installation_for_run(execution_context, descriptor)
         resources = await self.resource_builder.build_resources_from_binding(
             execution_context=execution_context,
             event=event,
             binding=binding,
             descriptor=descriptor,
             tool_catalog=getattr(execution_query, '_host_tool_catalog', None),
+            installation=installation,
         )
+        box_allowed = installation is None or self.resource_builder.apply_installation_grants(resources, installation)
         # Telemetry: report what this run was granted (never what it used). The
         # materialized resource list is authoritative for tools/skills/models;
         # the Runner's own config form is authoritative for its selectors.
@@ -289,6 +292,8 @@ class AgentRunOrchestrator:
             descriptor=descriptor,
             resources=resources,
         )
+        context['context']['available_apis']['box'] = box_allowed
+        context['context']['available_apis']['storage'] = any(resources['storage'].values())
         query_variables = execution_query.variables or {}
         if binding.processor_type == 'pipeline' and '_knowledge_base_uuids' in query_variables:
             selected_kbs = query_variables['_knowledge_base_uuids']
@@ -363,6 +368,8 @@ class AgentRunOrchestrator:
             agent_hooks=binding.processor_type == 'agent',
         )
         available_apis = context.get('context', {}).get('available_apis')
+        diagnostics = runner_diagnostics(descriptor, binding, context)
+        context.setdefault('metadata', {})['runner_diagnostics'] = diagnostics
         run_authorization = {
             'runner_id': descriptor.id,
             'binding_id': binding.binding_id,
@@ -443,6 +450,7 @@ class AgentRunOrchestrator:
                 with journal_deadline():
                     await self.journal._get_run_ledger_store().authorize_recovery_run(
                         run_id,
+                        runner_diagnostics=diagnostics,
                         authorization={
                             **run_authorization,
                             'recovery_event': self.journal._sanitize_event_data(event.model_dump(mode='json')),
@@ -485,10 +493,7 @@ class AgentRunOrchestrator:
                 processor_id=binding.processor_id or binding.agent_id,
                 trigger_actor=event.actor.actor_id if event.actor else None,
                 interactions_enabled=binding.delivery_policy.enable_interactions,
-                interactions_authorized=(
-                    bool(getattr(descriptor.capabilities, 'interactions', False))
-                    and 'request' in (getattr(descriptor.permissions, 'interactions', []) or [])
-                ),
+                interactions_authorized=descriptor.supports_interactions(),
                 runtime_context=context.get('runtime'),
             )
             if artifact_input_ids:
@@ -1158,72 +1163,77 @@ class AgentRunOrchestrator:
         self,
         query: pipeline_query.Query,
     ) -> bool:
-        """Claim a query as steering input for an active run when possible."""
+        """Offer an admitted Chat follow-up to the same binding as the original turn."""
         plan = self.query_bridge.build_plan(query)
-        event = plan.event
-        binding = plan.binding
-
-        if event.event_type != 'message.received' or not event.conversation_id:
-            return False
-
-        descriptor = await self.registry.get(
-            get_query_execution_context(query),
-            binding.runner_id,
-            plan.bound_plugins,
+        return await self.try_claim_steering_from_event(
+            plan.event, plan.binding, get_query_execution_context(query), query=query, bound_plugins=plan.bound_plugins
         )
-        if not descriptor.supports_steering():
-            return False
-
-        target_run_id = await self._session_registry.find_steering_target(
-            conversation_id=event.conversation_id,
-            runner_id=descriptor.id,
-            bot_id=event.bot_id,
-            workspace_id=event.workspace_id,
-            thread_id=event.thread_id,
-        )
-        if target_run_id is None:
-            return False
-        if event.input and event.input.attachments and target_run_id not in self.interaction_manager.waiting_run_ids():
-            # Refs address one run's own input, so an absorbed message would lose
-            # its files. Let it start its own run once the active one finishes;
-            # only a run blocked on the user's answer still takes it.
-            return False
-
-        execution_event = event
-        resource_addition = await build_mcp_resource_context_addition(self.ap, query)
-        if resource_addition:
-            execution_event = event.model_copy(deep=True)
-            append_mcp_resource_context_to_event(execution_event, resource_addition)
-
-        return await self._enqueue_steering(event, execution_event, binding, target_run_id, descriptor.id)
 
     async def try_claim_steering_from_event(
         self,
         event: AgentEventEnvelope,
         binding: AgentBinding,
         execution_context: ExecutionContext,
+        *,
+        query: pipeline_query.Query | None = None,
+        bound_plugins: list[str] | None = None,
     ) -> bool:
-        """Route a new platform message to an Agent waiting for interaction."""
+        """Route eligible input to a waiting interaction or an active run of this processor."""
         if event.event_type != 'message.received' or not event.conversation_id:
             return False
-        waiting_run_ids = self.interaction_manager.waiting_run_ids()
-        if not waiting_run_ids:
+        if event.workspace_id and event.workspace_id != execution_context.workspace_uuid:
+            raise ValueError('Agent event Workspace does not match its trusted ExecutionContext')
+        if not event.input.attachments and not event.input.to_text().strip():
             return False
-        descriptor = await self.registry.get(execution_context, binding.runner_id)
+        descriptor = await self.registry.get(execution_context, binding.runner_id, bound_plugins)
         if not descriptor.supports_steering():
             return False
-        target_run_id = await self._session_registry.find_steering_target(
+
+        scope = dict(
             conversation_id=event.conversation_id,
             runner_id=descriptor.id,
             bot_id=event.bot_id,
-            workspace_id=event.workspace_id,
+            workspace_id=execution_context.workspace_uuid,
             thread_id=event.thread_id,
             binding_id=binding.binding_id,
-            eligible_run_ids=waiting_run_ids,
         )
+        waiting = self.interaction_manager.waiting_run_ids()
+        target_run_id = None
+        if waiting:
+            target_run_id = await self._session_registry.find_steering_target(**scope, eligible_run_ids=waiting)
+        if target_run_id is None:
+            # A new attachment needs its own input handles. Only the existing
+            # interaction path may consume the message in the waiting run.
+            if event.input.attachments:
+                return False
+            target_run_id = await self._session_registry.find_steering_target(**scope)
         if target_run_id is None:
             return False
-        return await self._enqueue_steering(event, event, binding, target_run_id, descriptor.id)
+
+        if event.source == 'platform':
+            # Monitoring owns the platform ingress row and replaces its metadata
+            # when routing finishes. Keep steering delivery on a separate Host row.
+            identity = uuid.uuid5(
+                uuid.NAMESPACE_URL, f'{execution_context.workspace_uuid}:{binding.binding_id}:{event.event_id}'
+            )
+            event = event.model_copy(
+                update={
+                    'workspace_id': execution_context.workspace_uuid,
+                    'event_id': f'steering:{identity}',
+                    'source': 'host_adapter',
+                }
+            )
+
+        execution_event = event
+        if query is not None:
+            resource_addition = await build_mcp_resource_context_addition(self.ap, query)
+            if resource_addition:
+                execution_event = event.model_copy(deep=True)
+                append_mcp_resource_context_to_event(execution_event, resource_addition)
+
+        return await self._enqueue_steering(
+            event, execution_event, binding, target_run_id, descriptor.id, interaction=target_run_id in waiting
+        )
 
     async def _enqueue_steering(
         self,
@@ -1232,8 +1242,13 @@ class AgentRunOrchestrator:
         binding: AgentBinding,
         target_run_id: str,
         runner_id: str,
+        *,
+        interaction: bool,
     ) -> bool:
         steering_item = self._build_steering_item(execution_event, target_run_id, runner_id)
+        # Never replay answers or approval input as instructions for a later run.
+        scope = 'run' if interaction else 'conversation'
+        steering_item['metadata'] = {'steering_scope': scope}
         # Reserve queue capacity without exposing an input before its source row exists.
         steering_item['_steering_pending'] = True
         if not await self._session_registry.enqueue_steering(target_run_id, steering_item):
@@ -1247,6 +1262,7 @@ class AgentRunOrchestrator:
                 metadata={
                     'steering': {
                         'status': 'queued',
+                        'scope': scope,
                         'trigger_behavior': 'absorbed_into_active_run',
                         'claimed_by_run_id': target_run_id,
                         'claimed_runner_id': runner_id,
@@ -1263,12 +1279,17 @@ class AgentRunOrchestrator:
         if not published:
             from .event_log_store import EventLogStore
 
-            released = await EventLogStore(self.ap.persistence_mgr.get_db_engine()).update_steering_status(
-                event.event_id, status='dropped', owner_run_id=target_run_id
-            )
-            if not released:
-                raise RuntimeError(f'Cannot release steering event {event.event_id} after its run ended')
-            return False
+            store = EventLogStore(self.ap.persistence_mgr.get_db_engine())
+            released = await store.update_steering_status(event.event_id, status='dropped', owner_run_id=target_run_id)
+            if released:
+                return False
+            # Recovery can win the race between the source write and publication.
+            # The incoming message must not start a second run in that case.
+            row = await store.get_event(event.event_id)
+            steering = ((row or {}).get('metadata') or {}).get('steering', {})
+            if steering.get('recovery_run_id') or steering.get('status') in ('claimed', 'acknowledged', 'injected'):
+                return True
+            raise RuntimeError(f'Cannot release steering event {event.event_id} after its run ended')
         try:
             await self.journal.write_user_transcript(event, event_log_id)
         except Exception as exc:
@@ -1396,7 +1417,7 @@ class AgentRunOrchestrator:
                     'contents': input_json.get('contents') or [],
                     'attachments': input_json.get('attachments') or [],
                 },
-                'metadata': {'recovered': True, 'source_run_id': source_run_id},
+                'metadata': {'recovered': True, 'source_run_id': source_run_id, 'steering_scope': 'conversation'},
             }
             delivery_id = steering.get('delivery_id')
             lease_expires_at = steering.get('lease_expires_at')

@@ -1198,7 +1198,7 @@ async def test_orchestrator_unregisters_session_after_event_log_failure(clean_ag
 
 @pytest.mark.asyncio
 async def test_unconsumed_steering_audit_does_not_persist_pinned_context(clean_agent_state):
-    """Dropped steering audits retain routing metadata but never execution-only context."""
+    """Requeued steering audits retain routing metadata but never execution-only context."""
     from langbot.pkg.agent.runner.event_log_store import EventLogStore
 
     class BlockingPluginConnector(FakePluginConnector):
@@ -1281,17 +1281,17 @@ async def test_unconsumed_steering_audit_does_not_persist_pinned_context(clean_a
         conversation_id=steering_query.session.using_conversation.uuid,
         limit=10,
     )
-    dropped = next(event for event in event_logs if event['event_type'] == 'steering.dropped')
+    requeued = next(event for event in event_logs if event['event_type'] == 'steering.requeued')
     queued = next(
         event
         for event in event_logs
         if event['event_type'] == 'message.received'
-        and event.get('metadata', {}).get('steering', {}).get('status') == 'dropped'
+        and event.get('metadata', {}).get('steering', {}).get('status') == 'queued'
     )
 
-    assert dropped['input_summary'] == 'Unconsumed steering input dropped'
-    assert dropped['input_json'] is None
-    assert dropped['metadata']['steering']['original_event_id'] == queued['event_id']
+    assert requeued['input_summary'] == 'Pending steering input requeued'
+    assert requeued['input_json'] is None
+    assert requeued['metadata']['steering']['original_event_id'] == queued['event_id']
     assert pinned_context not in str(event_logs)
 
 
@@ -1300,20 +1300,24 @@ async def test_unconsumed_steering_audit_does_not_persist_pinned_context(clean_a
     ('waiting', 'supports_steering', 'target_run_id', 'expected'),
     [
         ({'run-1'}, True, 'run-1', True),
-        (set(), True, 'run-1', False),
+        (set(), True, 'run-1', True),
         ({'run-1'}, False, 'run-1', False),
         ({'run-1'}, True, None, False),
     ],
 )
-async def test_platform_event_steering_requires_waiting_run_and_matching_binding(
+async def test_platform_event_steering_selects_waiting_or_active_run_with_matching_binding(
     waiting,
     supports_steering,
     target_run_id,
     expected,
 ):
+    from langbot_plugin.api.entities.builtin.runner.input import AgentInput
+
     event = types.SimpleNamespace(
         event_type='message.received',
         event_id='event-1',
+        source='host_adapter',
+        input=AgentInput(text='follow up'),
         conversation_id='person-user-1',
         bot_id='bot-1',
         workspace_id='workspace-test',
@@ -1335,7 +1339,9 @@ async def test_platform_event_steering_requires_waiting_run_and_matching_binding
         journal=journal,
         ap=types.SimpleNamespace(logger=FakeLogger()),
     )
-    orchestrator._enqueue_steering = lambda *args: AgentRunOrchestrator._enqueue_steering(orchestrator, *args)
+    orchestrator._enqueue_steering = lambda *args, **kw: AgentRunOrchestrator._enqueue_steering(
+        orchestrator, *args, **kw
+    )
 
     claimed = await AgentRunOrchestrator.try_claim_steering_from_event(
         orchestrator,
@@ -1345,15 +1351,15 @@ async def test_platform_event_steering_requires_waiting_run_and_matching_binding
     )
 
     assert claimed is expected
-    if waiting and supports_steering:
-        sessions.find_steering_target.assert_awaited_once_with(
+    if supports_steering:
+        sessions.find_steering_target.assert_awaited_with(
             conversation_id='person-user-1',
             runner_id=RUNNER_ID,
             bot_id='bot-1',
             workspace_id='workspace-test',
             thread_id=None,
             binding_id='binding-1',
-            eligible_run_ids=waiting,
+            **({'eligible_run_ids': waiting} if waiting and target_run_id else {}),
         )
     else:
         sessions.find_steering_target.assert_not_awaited()
@@ -2664,3 +2670,79 @@ async def test_persistence_timeout_after_concurrent_cancel_still_raises_runner_t
     run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
     assert run['status'] == 'cancelled'
     assert recorded and recorded[-1]['outcome'] == 'cancelled'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('selected,visible', [(None, ['demo', 'hidden']), ([], []), (['demo', 'removed'], ['demo'])])
+async def test_direct_agent_grants_and_diagnostics_share_the_same_snapshot(clean_agent_state, selected, visible):
+    from langbot.pkg.platform.botmgr import RuntimeBot
+    from langbot.pkg.provider.tools.loaders.skill import get_visible_skills
+
+    descriptor = make_descriptor()
+    descriptor.capabilities.streaming = False
+    descriptor.capabilities.interactions = True
+    descriptor.permissions.interactions = ['request']
+    plugin = FakePluginConnector(results=[{'type': 'run.completed', 'data': {'finish_reason': 'stop'}}])
+    app = FakeApplication(plugin, clean_agent_state)
+    orchestrator = AgentRunOrchestrator(app, FakeRegistry(descriptor))
+    event = orchestrator.query_bridge.build_plan(make_query()).event
+    event.delivery.supports_streaming = True
+    binding = RuntimeBot._agent_product_to_binding(
+        {
+            'uuid': 'agent-a',
+            'kind': 'agent',
+            'config': {
+                'runner': {'id': RUNNER_ID},
+                'runner_config': {RUNNER_ID: {'api-key': 'never-include'}},
+                'allowed_tools': [],
+                'allowed_skills': selected,
+            },
+        },
+        {'id': 'route'},
+        event.event_type,
+        event.bot_id,
+    )
+    async for _ in orchestrator.run(event, binding, adapter_context={'_execution_context': TEST_CONTEXT}):
+        pass
+    ctx = plugin.contexts[0]
+    assert ctx['delivery']['supports_streaming'] is False
+    assert ctx['context']['available_apis']['interactions'] is True
+    assert [item['skill_name'] for item in ctx['resources']['skills']] == visible
+    assert sorted(get_visible_skills(app, plugin.sessions_during_run[0]['execution_query'])) == visible
+    recorded = await RunLedgerStore(clean_agent_state).get_run(ctx['run_id'])
+    summary = recorded['metadata']['runner_diagnostics']
+    assert summary == ctx['metadata']['runner_diagnostics']
+    assert summary['interaction'] == 'text_fallback'
+    assert summary['granted']['skills'] == len(visible)
+    assert summary['skill_activation'] is False
+    assert summary['unavailable'].get('skills', 0) == (1 if selected else 0)
+    assert 'never-include' not in str(summary)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('granted', [['plugin_tools'], ['knowledge.read', 'sandbox', 'storage.plugin']])
+async def test_run_snapshot_and_diagnostics_respect_partial_installation_grants(clean_agent_state, granted):
+    plugin = FakePluginConnector(results=[{'type': 'run.completed', 'data': {'finish_reason': 'stop'}}])
+    app = FakeApplication(plugin, clean_agent_state)
+    installation = types.SimpleNamespace(
+        permission_declaration={'capabilities': ['plugin_tools', 'knowledge.read', 'sandbox', 'storage.plugin']},
+        permission_grants={'capabilities': granted},
+    )
+    plugin.require_workspace_context = AsyncMock()
+    plugin._setting_for_plugin = AsyncMock(return_value=(TEST_CONTEXT, installation))
+    orchestrator = AgentRunOrchestrator(app, FakeRegistry(make_descriptor()))
+    async for _ in orchestrator.run_from_query(make_query()):
+        pass
+    ctx = plugin.contexts[0]
+    summary = ctx['metadata']['runner_diagnostics']
+    for kind, permission in (
+        ('tools', 'plugin_tools'),
+        ('knowledge_bases', 'knowledge.read'),
+        ('skills', 'sandbox'),
+    ):
+        assert bool(ctx['resources'][kind]) == (permission in granted)
+        assert summary['granted'][kind] == int(permission in granted)
+        assert summary['unavailable'].get(kind, 0) == int(permission not in granted)
+    assert ctx['resources']['models'] == []
+    assert ctx['context']['available_apis']['box'] == ('sandbox' in granted)
+    assert ctx['context']['available_apis']['storage'] == ('storage.plugin' in granted)

@@ -2675,6 +2675,8 @@ const enUS = {
     layout: {
       platformTools: 'Platform tools',
       hostTools: 'Plugin & MCP tools',
+      skillActivationHint:
+        'Enable the activate tool so the Agent can read the instructions for selected skills.',
       toolsSheetDescription: 'Takes effect after you save the Agent.',
     },
     apiToolsSelectAll: 'Select all',
@@ -2687,6 +2689,8 @@ const enUS = {
       autoRefreshLabel: 'Auto refresh',
       autoRefreshOff: 'Auto refresh: off',
       autoRefreshEvery: 'Refresh every {{seconds}} s',
+      runnerDiagnostics:
+        '{{runner}} capabilities and grants · {{missing}} selected resources unavailable',
       runStatus: 'Run status',
       toolCalls: 'Tool calls',
       delivery: 'Message delivery',
