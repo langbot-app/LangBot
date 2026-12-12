@@ -269,6 +269,14 @@ class SessionManager:
     async def initialize(self):
         pass
 
+    def get_scheduling_session(self, query: pipeline_query.Query) -> provider_session.Session:
+        """Only the semaphore is valid here. Read conversation state through get_session."""
+        key, context = _query_session_key(query)
+        session = self._session_index.get(key)
+        if session is not None:
+            return session
+        return self._create_session(context, key, query.launcher_id, query.sender_id)
+
     async def get_session_by_launcher(
         self,
         execution_context: ExecutionContext,
@@ -283,12 +291,7 @@ class SessionManager:
         ``scope`` is the conversation scope (see ``conversation_scope``); it
         defaults to the launcher-wide scope shared by every group member.
         """
-        if isinstance(launcher_type, str):
-            launcher_type_val = launcher_type
-            launcher_type_enum = provider_session.LauncherTypes(launcher_type)
-        else:
-            launcher_type_val = launcher_type.value
-            launcher_type_enum = launcher_type
+        launcher_type_val = provider_session.LauncherTypes(launcher_type).value
 
         session_key: SessionKey = (
             execution_context.instance_uuid,
@@ -309,15 +312,21 @@ class SessionManager:
                 bot_uuid,
                 session_key[-1],
             )
-        now = time.monotonic()
         session = self._session_index.get(session_key)
-        if session is not None and getattr(session, '_context_generation', None) != generation:
-            self._remove_session(session)
-            session = None
-        if session is not None:
-            self._touch_session(session, session_key, now)
+        if session is not None and getattr(session, '_context_generation', None) == generation:
+            self._touch_session(session, session_key, time.monotonic())
             return session
+        if session is not None:
+            self._remove_session(session)
+        return self._create_session(
+            execution_context, session_key, launcher_id, sender_id, generation=generation, previous=session
+        )
 
+    def _create_session(
+        self, execution_context, session_key: SessionKey, launcher_id, sender_id, *, generation=None, previous=None
+    ) -> provider_session.Session:
+        now = time.monotonic()
+        bot_uuid = session_key[3]
         self._prune_sessions(now, execution_context.workspace_uuid)
         max_entries_per_workspace = self._positive_config_int('max_entries_per_workspace', 200)
         workspace_entries = len(
@@ -339,7 +348,7 @@ class SessionManager:
             workspace_uuid=execution_context.workspace_uuid,
             placement_generation=execution_context.placement_generation,
             bot_uuid=bot_uuid,
-            launcher_type=launcher_type_enum,
+            launcher_type=provider_session.LauncherTypes(session_key[4]),
             launcher_id=launcher_id,
             sender_id=sender_id,
         )
@@ -363,7 +372,8 @@ class SessionManager:
         object.__setattr__(session, '_langbot_session_key', session_key)
         object.__setattr__(session, '_context_generation', generation)
         object.__setattr__(session, '_langbot_session_concurrency', session_concurrency)
-        session._semaphore = asyncio.Semaphore(session_concurrency)
+        # A reset replaces history, but a scheduled turn still owns its slot.
+        session._semaphore = previous._semaphore if previous is not None else asyncio.Semaphore(session_concurrency)
         self._session_index[session_key] = session
         self._session_keys_by_workspace.setdefault(
             execution_context.workspace_uuid,

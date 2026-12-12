@@ -588,6 +588,30 @@ class TestSessionManagerWorkspaceIsolation:
 
 
 @pytest.mark.asyncio
+async def test_scheduling_never_reads_storage_and_reset_does_not_bypass_an_occupied_slot(reset_generation):
+    app = Mock()
+    app.instance_config.data = {'concurrency': {'session': 1}}
+    manager = get_session_module().SessionManager(app)
+    query = scoped_query()
+    selected = manager.get_scheduling_session(query)
+    await selected._semaphore.acquire()
+    assert manager.get_scheduling_session(query) is selected
+    assert manager.get_scheduling_session(scoped_query(workspace_uuid='other')) is not selected
+    reset_generation.assert_not_awaited()
+
+    # A reset may have committed while this request waited for the global slot.
+    reset_generation.return_value = 'reset-during-admission'
+    current = await manager.get_session(query)
+    reset_generation.assert_awaited_once()
+    assert current is not selected
+    assert manager.get_scheduling_session(query) is current
+    assert current._semaphore is selected._semaphore
+    assert current._semaphore.locked()
+    selected._semaphore.release()
+    assert not current._semaphore.locked()
+
+
+@pytest.mark.asyncio
 async def test_reset_generation_replaces_cached_session(reset_generation):
     app = Mock()
     app.instance_config.data = {'concurrency': {'session': 5}}
