@@ -314,7 +314,7 @@ async def build_heartbeat_payload(
     features: dict = {
         'deploy_platform': platform_utils.get_platform(),
         'database': config.get('database', {}).get('use', 'sqlite'),
-        'vdb': config.get('vdb', {}).get('use', 'chroma'),
+        'vdb': (config.get('vdb') or {}).get('use') or 'none',
     }
 
     # Box / sandbox profile

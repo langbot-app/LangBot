@@ -16,11 +16,17 @@ On the knowledge base page, click the `Create Knowledge Base` button:
 3. Fill in the relevant parameters based on the selected engine's configuration form (e.g., embedding model, chunk size, etc.)
 4. Click the `Create` button
 
-<Info>
-Different Knowledge Engines have different configuration parameters, depending on the engine's `creation_schema` definition. Some engines may require configuring an embedding model first. Please read [Configure Models](/en/usage/models/readme).
-</Info>
+New LangRAG knowledge bases use full-text search with **Enable vector search** off by default. Save the engine settings and upload a document. You can search for keywords immediately after indexing. Chat still needs a language model.
 
-If the selected Knowledge Engine supports document upload (declares `DOC_INGESTION` capability), after creation go to the "Documents" tab of your knowledge base and upload documents. LangBot will automatically parse and index these in the background.
+For semantic search, configure a vector database on the instance, then turn on **Enable vector search** and select an [embedding model](/en/usage/models/readme). The new knowledge base builds both indexes and defaults to hybrid search. Existing vector knowledge bases keep their original backend and index.
+
+## Reading documents
+
+Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. PDFs open in the browser’s PDF viewer. The top-right icons open knowledge base settings or the retrieval test in a dialog while you read. Click outside the dialog, use its close button or press Esc to return to the same reading position.
+
+Managers can edit the library name, description, icon and retrieval settings together in **Knowledge base settings**. Use the **…** menu on a document row to rename or delete that document. Renaming keeps its file extension.
+
+Individual uploads retain their original names and bytes. When uploading a ZIP, each successfully imported member is available as a separate file. Workspace members with permission to read knowledge can access a retained original while indexing is in progress. Removing the knowledge file closes its download endpoint. For historical files with only an index, browse the available passages or use the retrieval test to find content.
 
 LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks before using legacy encoding detection. This preserves punctuation and accented characters in UTF-8 files. Corrected decoding applies during ingestion, so affected documents already in an index require re-ingestion.
 

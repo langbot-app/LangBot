@@ -15,10 +15,10 @@ spec:
         en_US: Embedding Model
         zh_Hans: 嵌入模型
       description:
-        en_US: Select embedding model for text vectorization
-        zh_Hans: 选择用于文本向量化的嵌入模型
+        en_US: Leave empty for full-text search. Select a model to also index vectors.
+        zh_Hans: 留空时只用全文检索。选择嵌入模型后会同时建立向量索引。
       type: embedding-model-selector
-      required: true
+      required: false
       default: ''
     - name: index_type
       label:
@@ -262,8 +262,8 @@ spec:
         en_US: Context Window
         zh_Hans: 上下文窗口
       description:
-        en_US: 'Number of adjacent chunks to include as context for each hit (0 = disabled). Requires vector store ID-based lookup support.'
-        zh_Hans: '为每个命中 chunk 附加的相邻 chunk 数量（0 = 禁用）。需要向量库支持按 ID 查询。'
+        en_US: 'Number of adjacent chunks to include as context for each hit (0 = disabled).'
+        zh_Hans: '为每个命中块附加的相邻块数量（0 = 禁用）。'
       type: integer
       required: false
       default: 0

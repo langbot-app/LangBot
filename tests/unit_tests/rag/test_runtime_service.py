@@ -28,7 +28,7 @@ class _ScalarResult:
         return self.value
 
     def first(self):
-        return None if self.value is None else (self.value,)
+        return None if self.value is None else (self.value, 'legacy')
 
 
 def _app(*, kb_uuid='kb-a', file_exists=True):

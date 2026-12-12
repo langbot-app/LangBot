@@ -1,5 +1,12 @@
 import EntityLoadState from '@/components/EntityLoadState';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -17,6 +24,7 @@ import {
 } from '@/components/ui/form';
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -24,7 +32,8 @@ import {
 } from '@/components/ui/card';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { Separator } from '@/components/ui/separator';
-import { KnowledgeBase, KnowledgeEngine } from '@/app/infra/entities/api';
+import { Switch } from '@/components/ui/switch';
+import type { KnowledgeBase, KnowledgeEngine } from '@/app/infra/entities/api';
 import { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
 import { extractI18nObject } from '@/i18n/I18nProvider';
@@ -46,7 +55,9 @@ const KNOWLEDGE_ENGINE_MARKETPLACE_URL =
 
 const getFormSchema = (t: (key: string) => string) =>
   z.object({
-    name: z.string().min(1, { message: t('knowledge.kbNameRequired') }),
+    name: z.string().refine((name) => name.trim().length > 0, {
+      message: t('knowledge.kbNameRequired'),
+    }),
     description: z.string().optional(),
     emoji: z.string().optional(),
     ragEngineId: z
@@ -85,13 +96,17 @@ export default function KBForm({
   onNewKbCreated,
   onKbUpdated,
   onDirtyChange,
+  onSavingChange,
   guideEnabled = true,
+  renderFrame = (content) => content,
 }: {
   initKbId?: string;
   onNewKbCreated: (kbId: string) => void;
   onKbUpdated: (kbId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onSavingChange?: (saving: boolean) => void;
   guideEnabled?: boolean;
+  renderFrame?: (content: ReactNode) => ReactNode;
 }) {
   const { t } = useTranslation();
   const [ragEngines, setRagEngines] = useState<KnowledgeEngine[]>([]);
@@ -104,6 +119,8 @@ export default function KBForm({
   >({});
   const [isEditing, setIsEditing] = useState(Boolean(initKbId));
   const [engineInitialized, setEngineInitialized] = useState(true);
+  const [storedFullTextOnly, setStoredFullTextOnly] = useState(false);
+  const [vectorEnabled, setVectorEnabled] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
@@ -111,6 +128,7 @@ export default function KBForm({
 
   // Dirty tracking: snapshot of saved state for comparison
   const savedSnapshotRef = useRef<string>('');
+  const savePending = useRef(false);
   const isInitializing = useRef(true);
   const loadVersion = useRef(0);
   const initialSettings = useRef(new Set<'config' | 'retrieval'>());
@@ -135,6 +153,29 @@ export default function KBForm({
   // Get selected engine details
   const selectedEngine = ragEngines.find(
     (e) => e.plugin_id === selectedEngineId,
+  );
+  const configFormItems = useMemo(
+    () => parseCreationSchema(selectedEngine?.creation_schema),
+    [selectedEngine?.creation_schema],
+  );
+  // Earlier LangRAG releases require an embedding model even for keyword queries.
+  const canChooseVectors =
+    (!isEditing || !engineInitialized) &&
+    selectedEngineId === 'langbot-team/LangRAG' &&
+    configFormItems.some(
+      (item) => item.name === 'embedding_model_uuid' && item.required === false,
+    );
+  const fullTextOnly = canChooseVectors ? !vectorEnabled : storedFullTextOnly;
+  const displayedConfigItems = useMemo(
+    () =>
+      canChooseVectors && vectorEnabled
+        ? configFormItems.map((item) =>
+            item.name === 'embedding_model_uuid'
+              ? { ...item, required: true, description: undefined }
+              : item,
+          )
+        : configFormItems,
+    [canChooseVectors, vectorEnabled, configFormItems],
   );
 
   const draftRef = useRef({
@@ -245,7 +286,7 @@ export default function KBForm({
 
       const loadedForm = {
         name: kb.name,
-        description: kb.description,
+        description: kb.description ?? '',
         emoji: kb.emoji || '📚',
         ragEngineId: engineId,
       };
@@ -254,6 +295,8 @@ export default function KBForm({
       setConfigSettings(kb.creation_settings || {});
       setRetrievalSettings(kb.retrieval_settings || {});
       setEngineInitialized(kb.initialized !== false);
+      setStoredFullTextOnly(kb.retrieval_mode === 'full_text');
+      setVectorEnabled(Boolean(kb.creation_settings?.embedding_model_uuid));
 
       draftRef.current = {
         config: kb.creation_settings || {},
@@ -275,7 +318,10 @@ export default function KBForm({
 
   const handleEngineChange = useCallback(
     (engineId: string, installedEngine?: KnowledgeEngine) => {
+      // Radix can emit an empty value while its native select mounts in a form.
+      if (!engineId) return;
       initialSettings.current.clear();
+      setVectorEnabled(false);
       setSelectedEngineId(engineId);
       form.setValue('ragEngineId', engineId, {
         shouldDirty: true,
@@ -310,82 +356,124 @@ export default function KBForm({
     ]);
   }, []);
 
+  function toggleVectors(enabled: boolean) {
+    setVectorEnabled(enabled);
+    if (!enabled) {
+      setConfigSettings((current) => ({
+        ...current,
+        embedding_model_uuid: '',
+      }));
+    }
+    setRetrievalSettings((current) => ({
+      ...current,
+      search_type: enabled ? 'hybrid' : 'full_text',
+    }));
+  }
+
   const onSubmit = async (data: z.infer<typeof formSchema>) => {
-    // Engine parameters are configured only after the draft has been created.
-    if (initKbId && configValidateRef.current) {
-      const configValid = await configValidateRef.current();
-      if (!configValid) {
-        toast.error(t('knowledge.engineSettingsInvalid'));
+    if (savePending.current) return;
+    savePending.current = true;
+    onSavingChange?.(true);
+    // Keep submit feedback clear of the settings dialog's footer.
+    const feedback = { position: 'top-center' } as const;
+    try {
+      if (
+        canChooseVectors &&
+        vectorEnabled &&
+        !configSettings.embedding_model_uuid
+      ) {
+        toast.error(t('knowledge.embeddingModelRequired'), feedback);
         return;
       }
-    }
-
-    if (initKbId && retrievalValidateRef.current) {
-      const retrievalValid = await retrievalValidateRef.current();
-      if (!retrievalValid) {
-        toast.error(t('knowledge.retrievalSettingsInvalid'));
+      if (
+        initKbId &&
+        configValidateRef.current &&
+        !(await configValidateRef.current())
+      ) {
+        toast.error(t('knowledge.engineSettingsInvalid'), feedback);
         return;
       }
-    }
+      if (
+        initKbId &&
+        retrievalValidateRef.current &&
+        !(await retrievalValidateRef.current())
+      ) {
+        toast.error(t('knowledge.retrievalSettingsInvalid'), feedback);
+        return;
+      }
 
-    const kbData: KnowledgeBase = {
-      name: data.name,
-      description: data.description ?? '',
-      emoji: data.emoji,
-      knowledge_engine_plugin_id: selectedEngineId,
-      creation_settings: configSettings,
-      retrieval_settings: retrievalSettings,
-      ...(initKbId
-        ? { initialize_engine: !engineInitialized }
-        : { defer_initialization: true }),
-    };
+      const basicInfo = {
+        name: data.name.trim(),
+        description: (data.description ?? '').trim(),
+        emoji: data.emoji || '📚',
+      };
+      const settings = {
+        creation_settings: configSettings,
+        retrieval_settings: fullTextOnly
+          ? { ...retrievalSettings, search_type: 'full_text' }
+          : retrievalSettings,
+      };
+      if (!initKbId) {
+        const res = await httpClient.createKnowledgeBase({
+          ...basicInfo,
+          ...settings,
+          knowledge_engine_plugin_id: selectedEngineId,
+          defer_initialization: true,
+        });
+        onNewKbCreated(res.uuid);
+        toast.success(t('knowledge.createKnowledgeBaseSuccess'));
+        return;
+      }
 
-    const submittedSnapshot = JSON.stringify({
-      form: data,
-      config: configSettings,
-      retrieval: retrievalSettings,
-    });
-    if (initKbId) {
-      httpClient
-        .updateKnowledgeBase(initKbId, kbData)
-        .then((res) => {
-          setEngineInitialized(true);
-          savedSnapshotRef.current = submittedSnapshot;
-          const dirty =
-            JSON.stringify({ form: form.getValues(), ...draftRef.current }) !==
-            submittedSnapshot;
-          lastDirtyRef.current = dirty;
-          onDirtyChange?.(dirty);
-          onKbUpdated(res.uuid);
-          toast.success(t('knowledge.updateKnowledgeBaseSuccess'));
-        })
-        .catch((err) => {
-          console.error('update knowledge base failed', err);
-          toast.error(
-            t('knowledge.updateKnowledgeBaseFailed') +
-              (err as CustomApiError).msg,
-          );
-        });
-    } else {
-      httpClient
-        .createKnowledgeBase(kbData)
-        .then((res) => {
-          onNewKbCreated(res.uuid);
-        })
-        .catch((err) => {
-          console.error('create knowledge base failed', err);
-          toast.error(
-            t('knowledge.createKnowledgeBaseFailed') +
-              (err as CustomApiError).msg,
-          );
-        });
+      const baseline = JSON.parse(savedSnapshotRef.current);
+      const patch: Partial<KnowledgeBase> = {};
+      for (const key of ['name', 'description', 'emoji'] as const) {
+        if (basicInfo[key] !== baseline.form[key]) patch[key] = basicInfo[key];
+      }
+      if (!engineInitialized) {
+        Object.assign(patch, settings, { initialize_engine: true });
+      } else if (
+        JSON.stringify(retrievalSettings) !== JSON.stringify(baseline.retrieval)
+      ) {
+        patch.retrieval_settings = settings.retrieval_settings;
+      }
+
+      const snapshot = JSON.stringify({
+        form: { ...data, ...basicInfo },
+        config: configSettings,
+        retrieval: retrievalSettings,
+      });
+      if (Object.keys(patch).length)
+        await httpClient.updateKnowledgeBase(initKbId, patch);
+      if (canChooseVectors) setStoredFullTextOnly(!vectorEnabled);
+      setEngineInitialized(true);
+      savedSnapshotRef.current = snapshot;
+      for (const key of ['name', 'description', 'emoji'] as const) {
+        if (data[key] !== basicInfo[key] && form.getValues(key) === data[key]) {
+          form.setValue(key, basicInfo[key]);
+        }
+      }
+      const dirty =
+        JSON.stringify({ form: form.getValues(), ...draftRef.current }) !==
+        snapshot;
+      lastDirtyRef.current = dirty;
+      onDirtyChange?.(dirty);
+      onKbUpdated(initKbId);
+      toast.success(t('knowledge.updateKnowledgeBaseSuccess'), feedback);
+    } catch (err) {
+      toast.error(
+        t(
+          initKbId
+            ? 'knowledge.updateKnowledgeBaseFailed'
+            : 'knowledge.createKnowledgeBaseFailed',
+        ) + (err as CustomApiError).msg,
+        feedback,
+      );
+    } finally {
+      savePending.current = false;
+      onSavingChange?.(false);
     }
   };
-
-  const configFormItems = useMemo(
-    () => parseCreationSchema(selectedEngine?.creation_schema),
-    [selectedEngine?.creation_schema],
-  );
 
   const retrievalFormItems = useMemo(
     () => parseCreationSchema(selectedEngine?.retrieval_schema),
@@ -434,81 +522,70 @@ export default function KBForm({
   }, [configFormItems, retrievalFormItems, t]);
 
   if (loadFailed)
-    return (
-      <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />
+    return renderFrame(
+      <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />,
     );
-  if (!initialDataLoaded) return <EntityLoadState />;
+  if (!initialDataLoaded) return renderFrame(<EntityLoadState />);
 
-  return (
+  return renderFrame(
     <Form {...form}>
       <form
         onSubmit={form.handleSubmit(onSubmit)}
         id="kb-form"
         className="space-y-6"
       >
-        {/* Basic information is entered here only during creation. */}
-        {!isEditing && (
-          <Card data-guide="knowledge-basic">
-            <CardHeader>
-              <CardTitle>{t('knowledge.basicInfo')}</CardTitle>
-              <CardDescription>
-                {t('knowledge.basicInfoDescription')}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {/* Name and Emoji in same row */}
-              <div className="flex gap-4 items-start">
-                <FormField
-                  control={form.control}
-                  name="name"
-                  render={({ field }) => (
-                    <FormItem className="flex-1">
-                      <FormLabel>
-                        {t('knowledge.kbName')}
-                        <span className="text-destructive">*</span>
-                      </FormLabel>
-                      <FormControl>
-                        <Input {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="emoji"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('common.icon')}</FormLabel>
-                      <FormControl>
-                        <EmojiPicker
-                          value={field.value}
-                          onChange={field.onChange}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-
-              {/* Description */}
+        <Card data-guide="knowledge-basic">
+          <CardHeader>
+            <CardTitle>{t('knowledge.basicInfo')}</CardTitle>
+            <CardDescription>
+              {t('knowledge.basicInfoDescription')}
+            </CardDescription>
+            <CardAction className="self-center [&>button]:size-10 [&>button]:text-xl">
               <FormField
                 control={form.control}
-                name="description"
+                name="emoji"
                 render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('knowledge.kbDescription')}</FormLabel>
-                    <FormControl>
-                      <Input {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
+                  <EmojiPicker
+                    value={field.value}
+                    onChange={field.onChange}
+                    ariaLabel={t('common.icon')}
+                  />
                 )}
               />
-            </CardContent>
-          </Card>
-        )}
+            </CardAction>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <FormField
+              control={form.control}
+              name="name"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>
+                    {t('knowledge.kbName')}
+                    <span className="text-destructive">*</span>
+                  </FormLabel>
+                  <FormControl>
+                    <Input {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="description"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('knowledge.kbDescription')}</FormLabel>
+                  <FormControl>
+                    <Input {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </CardContent>
+        </Card>
 
         {/* Knowledge engine selection and settings stay together. */}
         <Card data-guide="knowledge-engine">
@@ -539,11 +616,12 @@ export default function KBForm({
                       onInstalled={handleEngineInstalled}
                     />
                   </FormControl>
-                  {selectedEngine?.description && (
-                    <FormDescription className="max-w-[28rem] leading-5">
-                      {extractI18nObject(selectedEngine.description)}
-                    </FormDescription>
-                  )}
+                  {(!isEditing || !engineInitialized) &&
+                    selectedEngine?.description && (
+                      <FormDescription className="max-w-[28rem] leading-5">
+                        {extractI18nObject(selectedEngine.description)}
+                      </FormDescription>
+                    )}
                   {isEditing && (
                     <FormDescription>
                       {t('knowledge.cannotChangeKnowledgeEngine')}
@@ -554,26 +632,59 @@ export default function KBForm({
               )}
             />
 
-            {isEditing && configFormItems.length > 0 && (
-              <div
-                data-guide="knowledge-engine-parameters"
-                className="space-y-6"
-              >
-                <Separator />
-                <DynamicFormComponent
-                  itemConfigList={configFormItems}
-                  initialValues={configSettings as Record<string, object>}
-                  onSubmit={(val) =>
-                    updateSettings('config', val as Record<string, unknown>)
-                  }
-                  isEditing={engineInitialized}
-                  externalDependentValues={retrievalSettings}
-                  onValidate={(validateFn) =>
-                    (configValidateRef.current = validateFn)
-                  }
+            {canChooseVectors && (
+              <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
+                <div className="space-y-1">
+                  <label htmlFor="kb-vectors" className="text-sm font-medium">
+                    {t('knowledge.enableVectors')}
+                  </label>
+                  <p
+                    id="kb-vectors-hint"
+                    className="text-sm text-muted-foreground"
+                  >
+                    {t('knowledge.vectorRequirements')}
+                  </p>
+                </div>
+                <Switch
+                  id="kb-vectors"
+                  aria-describedby="kb-vectors-hint"
+                  checked={vectorEnabled}
+                  onCheckedChange={toggleVectors}
                 />
               </div>
             )}
+            {(isEditing || (canChooseVectors && vectorEnabled)) &&
+              configFormItems.length > 0 && (
+                <div
+                  data-guide="knowledge-engine-parameters"
+                  className={isEditing ? 'space-y-6' : 'ms-4 border-s-2 ps-4'}
+                >
+                  {isEditing && <Separator />}
+                  <DynamicFormComponent
+                    itemConfigList={displayedConfigItems}
+                    initialValues={configSettings as Record<string, object>}
+                    onSubmit={(val) =>
+                      updateSettings('config', val as Record<string, unknown>)
+                    }
+                    isEditing={isEditing && engineInitialized}
+                    hiddenItemNames={
+                      !isEditing
+                        ? configFormItems
+                            .filter(
+                              (item) => item.name !== 'embedding_model_uuid',
+                            )
+                            .map((item) => item.name)
+                        : fullTextOnly
+                          ? ['embedding_model_uuid']
+                          : undefined
+                    }
+                    externalDependentValues={retrievalSettings}
+                    onValidate={(validateFn) =>
+                      (configValidateRef.current = validateFn)
+                    }
+                  />
+                </div>
+              )}
           </CardContent>
         </Card>
 
@@ -589,6 +700,9 @@ export default function KBForm({
             <CardContent>
               <DynamicFormComponent
                 itemConfigList={retrievalFormItems}
+                hiddenItemNames={
+                  fullTextOnly ? ['search_type', 'vector_weight'] : undefined
+                }
                 initialValues={retrievalSettings as Record<string, object>}
                 onSubmit={(val) =>
                   updateSettings('retrieval', val as Record<string, unknown>)
@@ -608,6 +722,6 @@ export default function KBForm({
         steps={guideSteps}
         testId="knowledge-detail-guide"
       />
-    </Form>
+    </Form>,
   );
 }

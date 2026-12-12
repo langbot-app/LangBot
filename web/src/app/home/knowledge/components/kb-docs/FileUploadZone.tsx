@@ -19,18 +19,18 @@ import { extractI18nObject } from '@/i18n/I18nProvider';
 
 interface FileUploadZoneProps {
   kbId: string;
+  workspaceUuid: string;
   ragEngineName?: I18nObject;
   ragEngineCapabilities?: string[];
   onUploadSuccess: () => void;
-  onUploadError: (error: string) => void;
 }
 
 export default function FileUploadZone({
   kbId,
+  workspaceUuid,
   ragEngineName,
   ragEngineCapabilities,
   onUploadSuccess,
-  onUploadError,
 }: FileUploadZoneProps) {
   const { t } = useTranslation();
   const [isDragOver, setIsDragOver] = useState(false);
@@ -79,18 +79,17 @@ export default function FileUploadZone({
 
   const doUpload = useCallback(
     async (file: File, parserPluginId?: string) => {
+      // Consume the selection before a document-list refresh can retrigger auto-upload.
+      setPendingFile(null);
       setIsUploading(true);
       const toastId = toast.loading(t('knowledge.documentsTab.uploadingFile'));
 
       try {
-        // Step 1: Upload file to server
-        const uploadResult = await httpClient.uploadDocumentFile(file);
-
-        // Step 2: Associate file with knowledge base (with optional parser)
-        await httpClient.uploadKnowledgeBaseFile(
+        await httpClient.uploadKnowledgeDocument(
           kbId,
-          uploadResult.file_id,
+          file,
           parserPluginId,
+          workspaceUuid,
         );
 
         toast.success(t('knowledge.documentsTab.uploadSuccess'), {
@@ -103,15 +102,13 @@ export default function FileUploadZone({
           t('knowledge.documentsTab.uploadError') +
           (error as CustomApiError).msg;
         toast.error(errorMessage, { id: toastId });
-        onUploadError(errorMessage);
       } finally {
         setIsUploading(false);
-        setPendingFile(null);
         setAvailableParsers([]);
         setSelectedParser('builtin');
       }
     },
-    [kbId, onUploadSuccess, onUploadError, t],
+    [kbId, workspaceUuid, onUploadSuccess, t],
   );
 
   const handleFileSelected = useCallback(

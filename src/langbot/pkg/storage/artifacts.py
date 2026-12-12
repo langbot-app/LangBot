@@ -7,6 +7,7 @@ import asyncio
 from dataclasses import replace
 import hashlib
 import json
+import mimetypes
 import posixpath
 import re
 import uuid
@@ -418,19 +419,6 @@ class ArtifactService:
         if owner_type not in {'upload_image', 'upload_document'} or owner != expected_owner:
             raise PermissionDeniedError('Permission denied')
         storage = self.ap.storage_mgr
-        if not storage.persistent_content:
-            file_key = await storage.save_scoped(
-                context,
-                owner_type=owner_type,
-                owner=owner,
-                key=key,
-                value=value,
-            )
-            return {'artifact': None, 'file_key': file_key}
-        # Legacy aliases are still read through StorageMgr's configured bound. Never persist
-        # a successful upload that its compatibility handle cannot subsequently read.
-        if isinstance(value, bytes) and len(value) > min(storage._object_read_limit(), MAX_ARTIFACT_BYTES):
-            raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
         metadata_name = filename or key
         if isinstance(metadata_name, str) and len(metadata_name) > 255:
             # Legacy routes stored UUID keys and did not constrain display-name length.
@@ -442,6 +430,36 @@ class ArtifactService:
             if isinstance(metadata_name, str) and len(metadata_name) > 255:
                 # Legacy document extensions were unbounded too; MIME is stored separately.
                 metadata_name = 'upload-' + hashlib.sha256(metadata_name.encode('utf-8')).hexdigest()
+        if not storage.persistent_content:
+            file_key = await storage.save_scoped(
+                context,
+                owner_type=owner_type,
+                owner=owner,
+                key=key,
+                value=value,
+            )
+            if owner_type == 'upload_document' and not key.lower().endswith('.zip'):
+                # The opaque legacy key does not contain the uploaded name.
+                metadata_key = storage.scoped_object_key(
+                    context, owner_type=owner_type, owner=owner, key=file_key + '.name'
+                )
+                try:
+                    await storage.save_scoped(
+                        context,
+                        owner_type=owner_type,
+                        owner=owner,
+                        key=file_key + '.name',
+                        value=metadata_name.encode(),
+                    )
+                except BaseException:
+                    for object_key in (file_key, metadata_key):
+                        await storage.delete_scoped_object_key(context, object_key, expected_owner_type=owner_type)
+                    raise
+            return {'artifact': None, 'file_key': file_key}
+        # Legacy aliases are still read through StorageMgr's configured bound. Never persist
+        # a successful upload that its compatibility handle cannot subsequently read.
+        if isinstance(value, bytes) and len(value) > min(storage._object_read_limit(), MAX_ARTIFACT_BYTES):
+            raise ArtifactError('artifact_too_large', 'Artifact exceeds the size limit.', 413)
         file_key = storage.scoped_object_key(context, owner_type=owner_type, owner=owner, key=key)
         if len(file_key) > 255:
             raise ValueError('Invalid artifact reference')
@@ -472,6 +490,53 @@ class ArtifactService:
             )
             await uow.execute(sa.update(Artifact).where(*self._scope(context, row['id'])).values(expires_at=None))
             return {'artifact': self._public(await self._row(uow, context, row['id'], principal)), 'file_key': file_key}
+
+    async def artifact_for_document_upload(self, context: RequestContext, file_key: str, owner: str) -> dict:
+        """Resolve an already owner-checked upload for the knowledge file admission path."""
+        storage = self.ap.storage_mgr
+        if storage.persistent_content:
+            async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
+                artifact_id = (
+                    await uow.execute(
+                        sa.select(ArtifactReference.artifact_id).where(
+                            ArtifactReference.workspace_uuid == context.workspace_uuid,
+                            ArtifactReference.holder_type == 'legacy_alias',
+                            ArtifactReference.holder_id == file_key,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if artifact_id is not None:
+                    principal = await self._authorize(context, write=True)
+                    return self._public(await self._row(uow, context, artifact_id, principal, public=True))
+        filename = posixpath.basename(file_key)
+        if not storage.persistent_content:
+            name_key = storage.scoped_object_key(
+                context, owner_type='upload_document', owner=owner, key=file_key + '.name'
+            )
+            if await storage.exists_scoped_object_key(context, name_key, expected_owner_type='upload_document'):
+                filename = (
+                    await storage.load_scoped_object_key(context, name_key, expected_owner_type='upload_document')
+                ).decode()
+        content = await storage.load_scoped_object_key(context, file_key, expected_owner_type='upload_document')
+        return await self.create(
+            context, filename, content, mimetypes.guess_type(filename)[0] or 'application/octet-stream'
+        )
+
+    async def consume_document_upload(self, context: RequestContext, file_key: str, owner: str) -> None:
+        storage = self.ap.storage_mgr
+        if storage.persistent_content:
+            await storage.delete_scoped_object_key(context, file_key, expected_owner_type='upload_document')
+            return
+        keys = [file_key]
+        if not file_key.lower().endswith('.zip'):
+            keys.append(
+                storage.scoped_object_key(context, owner_type='upload_document', owner=owner, key=file_key + '.name')
+            )
+        # Raw storage has no rollback. Wait for the document and its holder to commit.
+        async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid):
+            for key in keys:
+                if await storage.exists_scoped_object_key(context, key, expected_owner_type='upload_document'):
+                    self.content.delete_after_transaction(storage.storage_provider, key, committed=True)
 
     async def create_skill_resource(
         self,
@@ -1030,7 +1095,7 @@ class ArtifactService:
         if row is None:
             raise FileNotFoundError('Resource not found')
 
-    async def bind_business(self, context, artifact_id, *, holder_type='knowledge_file', holder_id):
+    async def bind_business(self, context, artifact_id, *, holder_type='knowledge_file', holder_id, upload_key=None):
         """Pin an explicitly authorized source inside the KB file-creation transaction.
 
         The KB service authorizes the destination before calling this internal seam.
@@ -1038,7 +1103,17 @@ class ArtifactService:
         """
         self._business_holder(holder_type, holder_id)
         owner = await self._authorize(context, write=True)
-        require_permission(context, Permission.RESOURCE_VIEW)
+        if upload_key is None:
+            require_permission(context, Permission.RESOURCE_VIEW)
+        else:
+            # Legacy upload admission only takes the caller's own scoped file_id. The KB
+            # constructs the Artifact from that upload (or its ZIP member) server-side.
+            self.ap.storage_mgr.require_scoped_object_key(
+                context,
+                upload_key,
+                expected_owner_type='upload_document',
+                expected_owner=('account:' if owner[0] == 'account' else 'api-key:') + owner[1],
+            )
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             row = await self._row(uow, context, artifact_id, owner, lock=True, public=True)
             if row['source_version_id'] is not None or row['owner_type'] not in {'account', 'api_key'}:

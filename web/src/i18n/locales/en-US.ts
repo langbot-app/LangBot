@@ -4108,6 +4108,8 @@ const enUS = {
     updateKnowledgeBaseSuccess: 'Knowledge base updated successfully',
     updateKnowledgeBaseFailed: 'Knowledge base update failed: ',
     documentsTab: {
+      fileActions: 'Actions for {{name}}',
+      rename: 'Rename',
       name: 'Name',
       status: 'Status',
       noResults: 'No documents',
@@ -4172,6 +4174,16 @@ const enUS = {
       'Knowledge engine cannot be changed after creation',
     basicInfo: 'Basic Information',
     basicInfoDescription: 'Set the knowledge base name, icon and description',
+    librarySettings: 'Knowledge base settings',
+    documentExcerpts: 'Document excerpts',
+    originalUnavailable: 'The original file is unavailable.',
+    passagesUnavailable:
+      'No passages are available to browse. You can search this knowledge base.',
+    passageNumber: 'Passage {{number}}',
+    previewUnavailable: 'Preview is unavailable for this file.',
+    enableVectors: 'Enable vector search',
+    vectorRequirements:
+      'Requires an embedding model and a vector database. Uses more compute and storage. Hybrid search is the default when enabled.',
     engineSettings: 'Engine Settings',
     engineSettingsDescription:
       'Configuration for the selected knowledge engine',

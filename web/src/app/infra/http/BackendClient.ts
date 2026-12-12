@@ -88,6 +88,7 @@ import {
   ApiRespKnowledgeBase,
   KnowledgeBase,
   ApiRespKnowledgeBaseFiles,
+  KnowledgeFileChunk,
   ApiRespKnowledgeBaseRetrieve,
   ApiRespProviderEmbeddingModels,
   ApiRespProviderEmbeddingModel,
@@ -1289,18 +1290,14 @@ export class BackendClient extends BaseHttpClient {
   }
 
   // ============ File management API ============
-  public uploadDocumentFile(file: File): Promise<{ file_id: string }> {
+  public uploadDocumentFile(
+    file: File,
+    config?: RequestConfig,
+  ): Promise<{ file_id: string }> {
     const formData = new FormData();
     formData.append('file', file);
 
-    return this.request<{ file_id: string }>({
-      method: 'post',
-      url: '/api/v1/files/documents',
-      data: formData,
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
+    return this.postFile('/api/v1/files/documents', formData, config);
   }
 
   // ============ Knowledge Base API ============
@@ -1318,33 +1315,99 @@ export class BackendClient extends BaseHttpClient {
 
   public updateKnowledgeBase(
     uuid: string,
-    base: KnowledgeBase,
+    base: Partial<KnowledgeBase>,
   ): Promise<{ uuid: string }> {
     return this.put(`/api/v1/knowledge/bases/${uuid}`, base);
   }
 
-  public uploadKnowledgeBaseFile(
+  public async uploadKnowledgeDocument(
     uuid: string,
-    file_id: string,
-    parserPluginId?: string,
+    file: File,
+    parserPluginId: string | undefined,
+    workspaceUuid: string,
   ): Promise<object> {
-    return this.post(`/api/v1/knowledge/bases/${uuid}/files`, {
-      file_id,
-      parser_plugin_id: parserPluginId,
-    });
+    const config = { workspaceUuid };
+    const filesPath = `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`;
+    if (file.name.toLowerCase().endsWith('.zip')) {
+      const { file_id } = await this.uploadDocumentFile(file, config);
+      return this.post(
+        filesPath,
+        { file_id, parser_plugin_id: parserPluginId },
+        config,
+      );
+    }
+    const form = new FormData();
+    form.append('file', file);
+    const { id } = await this.postFile<{ id: string }>(
+      '/api/v1/artifacts',
+      form,
+      config,
+    );
+    return this.post(
+      `${filesPath}/artifact`,
+      { artifact_id: id, parser_plugin_id: parserPluginId },
+      config,
+    );
   }
 
   public getKnowledgeBaseFiles(
     uuid: string,
+    config?: RequestConfig,
   ): Promise<ApiRespKnowledgeBaseFiles> {
-    return this.get(`/api/v1/knowledge/bases/${uuid}/files`);
+    return this.get(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`,
+      undefined,
+      config,
+    );
+  }
+
+  public async getKnowledgeFileOriginal(
+    kbId: string,
+    fileId: string,
+    config: RequestConfig,
+  ): Promise<Blob> {
+    const response = await this.downloadFile(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}/original`,
+      config,
+    );
+    return response.data;
+  }
+
+  public getKnowledgeFileChunks(
+    kbId: string,
+    fileId: string,
+    offset: number,
+    config: RequestConfig,
+  ): Promise<{ items: KnowledgeFileChunk[]; total: number }> {
+    return this.get(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}/chunks`,
+      { offset, limit: 20 },
+      config,
+    );
+  }
+
+  public renameKnowledgeBaseFile(
+    kbId: string,
+    fileId: string,
+    fileName: string,
+    config: RequestConfig,
+  ): Promise<{ display_name: string }> {
+    return this.patch(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}`,
+      { file_name: fileName },
+      config,
+    );
   }
 
   public deleteKnowledgeBaseFile(
     uuid: string,
     file_id: string,
+    config?: RequestConfig,
   ): Promise<object> {
-    return this.delete(`/api/v1/knowledge/bases/${uuid}/files/${file_id}`);
+    return this.delete(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files/${encodeURIComponent(file_id)}`,
+      config,
+    );
   }
 
   public deleteKnowledgeBase(uuid: string): Promise<object> {

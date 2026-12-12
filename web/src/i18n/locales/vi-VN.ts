@@ -4088,6 +4088,8 @@ const viVN = {
     updateKnowledgeBaseSuccess: 'Cập nhật cơ sở tri thức thành công',
     updateKnowledgeBaseFailed: 'Cập nhật cơ sở tri thức thất bại: ',
     documentsTab: {
+      fileActions: 'Thao tác với {{name}}',
+      rename: 'Đổi tên',
       name: 'Tên',
       status: 'Trạng thái',
       noResults: 'Không có tài liệu',
@@ -4150,6 +4152,16 @@ const viVN = {
       'Không thể thay đổi công cụ tri thức sau khi tạo',
     basicInfo: 'Thông tin cơ bản',
     basicInfoDescription: 'Đặt tên, biểu tượng và mô tả cơ sở tri thức',
+    librarySettings: 'Cài đặt cơ sở tri thức',
+    documentExcerpts: 'Trích đoạn tài liệu',
+    originalUnavailable: 'Tệp gốc không khả dụng.',
+    passagesUnavailable:
+      'Không có đoạn nào để xem. Bạn có thể tìm kiếm trong cơ sở tri thức này.',
+    passageNumber: 'Đoạn {{number}}',
+    previewUnavailable: 'Không thể xem trước tệp này.',
+    enableVectors: 'Bật tìm kiếm vectơ',
+    vectorRequirements:
+      'Cần mô hình embedding và cơ sở dữ liệu vectơ, đồng thời tốn thêm tài nguyên tính toán và dung lượng lưu trữ. Khi bật, chế độ mặc định là tìm kiếm kết hợp.',
     engineSettings: 'Cài đặt công cụ',
     engineSettingsDescription: 'Cấu hình cho công cụ tri thức đã chọn',
     engineSettingsReadonly: 'chỉ đọc trong chế độ chỉnh sửa',

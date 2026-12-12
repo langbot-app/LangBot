@@ -300,6 +300,7 @@ class StorageMgr:
         object_key: str,
         *,
         expected_owner_type: str,
+        expected_owner: str | None = None,
     ) -> None:
         """Validate an opaque object key against every captured scope field."""
 
@@ -311,6 +312,7 @@ class StorageMgr:
             or match.group('workspace') != workspace_uuid
             or int(match.group('generation')) != generation
             or match.group('owner_type') != expected_owner_type
+            or (expected_owner is not None and match.group('owner') != cls._digest(expected_owner, 32))
         ):
             raise WorkspaceRequiredError('Object key does not belong to the execution scope')
 

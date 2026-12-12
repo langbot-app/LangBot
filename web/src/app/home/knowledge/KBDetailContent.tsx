@@ -1,8 +1,21 @@
 import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import EntityLoadState from '@/components/EntityLoadState';
-import { useState, useEffect, useCallback } from 'react';
+import {
+  type ReactNode,
+  useState,
+  useEffect,
+  useCallback,
+  useContext,
+  useRef,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { useNavigate } from 'react-router-dom';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -14,6 +27,7 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogClose,
   DialogHeader,
   DialogTitle,
   DialogDescription,
@@ -25,19 +39,102 @@ import KBRetrieveGeneric from '@/app/home/knowledge/components/kb-retrieve/KBRet
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import { useTranslation } from 'react-i18next';
-import { KnowledgeBase } from '@/app/infra/entities/api';
+import type {
+  KnowledgeBase,
+  KnowledgeBaseFile,
+} from '@/app/infra/entities/api';
 import { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
-import { FileText, FolderOpen, Search, Trash2 } from 'lucide-react';
+import { type LucideIcon, Search, Settings2, Trash2, X } from 'lucide-react';
 import { useCurrentWorkspace } from '@/app/infra/http';
-import EntityBasicInfoDialog, {
-  EntityBasicInfoValues,
-} from '@/app/home/components/entity-basic-info/EntityBasicInfoDialog';
-import EntityTitleEditButton from '@/app/home/components/entity-basic-info/EntityTitleEditButton';
+
+function HeaderAction({
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  label: string;
+  icon: LucideIcon;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={label}
+          onClick={onClick}
+        >
+          <Icon className="size-4" aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function KnowledgeDialog({
+  title,
+  open,
+  onDismiss,
+  onReturnFocus,
+  footer,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  onDismiss: () => void;
+  onReturnFocus: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onDismiss();
+      }}
+    >
+      <DialogContent
+        hideCloseButton
+        className="flex max-h-[85dvh] min-h-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        aria-describedby={undefined}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onReturnFocus();
+        }}
+      >
+        <DialogHeader className="flex-row items-center justify-between gap-4 border-b px-5 py-3">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t('common.close')}
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <div className="min-h-0 overflow-y-auto overscroll-contain p-5">
+          {children}
+        </div>
+        {footer && (
+          <DialogFooter className="border-t px-5 py-3">{footer}</DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export default function KBDetailContent({ id }: { id: string }) {
   const isCreateMode = id === 'new';
   const navigate = useNavigate();
+  const header = useContext(PageHeaderContext);
   const { t } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
   const canManage =
@@ -45,26 +142,43 @@ export default function KBDetailContent({ id }: { id: string }) {
   const { refreshKnowledgeBases, knowledgeBases, setDetailEntityName } =
     useSidebarData();
 
+  const [kbInfo, setKbInfo] = useState<KnowledgeBase | null>(null);
+
   // Set breadcrumb entity name
   useEffect(() => {
     if (isCreateMode) {
       setDetailEntityName(t('knowledge.createKnowledgeBase'));
     } else {
       const kb = knowledgeBases.find((k) => k.id === id);
-      setDetailEntityName(kb?.name ?? id);
+      setDetailEntityName(kbInfo?.name ?? kb?.name ?? id);
     }
     return () => setDetailEntityName(null);
-  }, [id, isCreateMode, knowledgeBases, setDetailEntityName, t]);
+  }, [id, isCreateMode, kbInfo?.name, knowledgeBases, setDetailEntityName, t]);
 
-  const [activeTab, setActiveTab] = useState('metadata');
+  const [files, setFiles] = useState<KnowledgeBaseFile[]>([]);
+  const [selection, setSelection] = useState<{
+    id: string;
+    page?: number;
+  } | null>(null);
+  const [overlay, setOverlay] = useState<'settings' | 'retrieve' | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+
+  function openOverlay(panel: 'settings' | 'retrieve') {
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setOverlay(panel);
+  }
+
+  const dismissOverlay = () => setOverlay(null);
+  const restoreFocus = () => opener.current?.focus({ preventScroll: true });
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [showBasicInfoDialog, setShowBasicInfoDialog] = useState(false);
+  const [formSaving, setFormSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [kbInfo, setKbInfo] = useState<KnowledgeBase | null>(null);
   const [formDirty, setFormDirty] = useState(false);
   useUnsavedChanges(formDirty);
-  const [formVersion, setFormVersion] = useState(0);
 
   const loadKbInfo = useCallback(
     async (kbId: string) => {
@@ -90,12 +204,9 @@ export default function KBDetailContent({ id }: { id: string }) {
     }
   }, [id, isCreateMode, loadKbInfo, loadAttempt]);
 
-  const hasDocumentCapability = (): boolean => {
-    if (!kbInfo || !kbInfo.knowledge_engine) return false;
-    return (
-      kbInfo.knowledge_engine.capabilities?.includes('doc_ingestion') ?? false
-    );
-  };
+  const hasDocuments =
+    kbInfo?.knowledge_engine?.capabilities?.includes('doc_ingestion') ||
+    kbInfo?.knowledge_engine_plugin_id === 'langbot-team/LangRAG';
 
   function handleKbDeleted() {
     refreshKnowledgeBases();
@@ -110,34 +221,6 @@ export default function KBDetailContent({ id }: { id: string }) {
   function handleKbUpdated() {
     refreshKnowledgeBases();
     loadKbInfo(id);
-  }
-
-  async function handleBasicInfoSave(values: EntityBasicInfoValues) {
-    if (!kbInfo) return;
-
-    const updateData: KnowledgeBase = {
-      name: values.name,
-      description: values.description,
-      emoji: values.emoji || '📚',
-      knowledge_engine_plugin_id: kbInfo.knowledge_engine_plugin_id,
-      creation_settings: kbInfo.creation_settings,
-      retrieval_settings: kbInfo.retrieval_settings,
-    };
-
-    try {
-      await httpClient.updateKnowledgeBase(id, updateData);
-      setKbInfo({ ...kbInfo, ...updateData });
-      setDetailEntityName(values.name);
-      setFormDirty(false);
-      setFormVersion((version) => version + 1);
-      refreshKnowledgeBases();
-      toast.success(t('knowledge.updateKnowledgeBaseSuccess'));
-    } catch (err) {
-      toast.error(
-        t('knowledge.updateKnowledgeBaseFailed') + (err as CustomApiError).msg,
-      );
-      throw err;
-    }
   }
 
   async function confirmDelete() {
@@ -165,8 +248,13 @@ export default function KBDetailContent({ id }: { id: string }) {
             {t('knowledge.createKnowledgeBase')}
           </h1>
           {canManage && (
-            <Button type="submit" form="kb-form" data-guide="knowledge-submit">
-              {t('common.save')}
+            <Button
+              type="submit"
+              form="kb-form"
+              disabled={formSaving}
+              data-guide="knowledge-submit"
+            >
+              {t(formSaving ? 'common.saving' : 'common.save')}
             </Button>
           )}
         </div>
@@ -178,6 +266,7 @@ export default function KBDetailContent({ id }: { id: string }) {
                 initKbId={undefined}
                 onNewKbCreated={handleNewKbCreated}
                 onKbUpdated={handleKbUpdated}
+                onSavingChange={setFormSaving}
                 guideEnabled={canManage}
               />
             </fieldset>
@@ -193,162 +282,165 @@ export default function KBDetailContent({ id }: { id: string }) {
     );
   if (!kbInfo) return <EntityLoadState />;
 
-  // ==================== Edit Mode ====================
+  const isDraft = kbInfo.initialized === false;
+  const searchType =
+    kbInfo.retrieval_mode === 'full_text'
+      ? 'full_text'
+      : (kbInfo.retrieval_settings?.search_type ?? kbInfo.retrieval_mode);
+  const saveSettings = canManage && (
+    <Button
+      type="submit"
+      size="sm"
+      form="kb-form"
+      disabled={!formDirty || formSaving}
+      data-guide="knowledge-config-save"
+    >
+      {t(formSaving ? 'common.saving' : 'common.save')}
+    </Button>
+  );
+
+  function settingsFrame(form: ReactNode) {
+    const contents = (
+      <div className="space-y-6">
+        <fieldset className="min-w-0" disabled={!canManage}>
+          {form}
+        </fieldset>
+
+        {/* Danger Zone Card */}
+        {canManage && (
+          <Card className="border-destructive/50">
+            <CardHeader>
+              <CardTitle className="text-destructive">
+                {t('knowledge.dangerZone')}
+              </CardTitle>
+              <CardDescription>
+                {t('knowledge.dangerZoneDescription')}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-between">
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">
+                    {t('knowledge.deleteKbAction')}
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {t('knowledge.deleteKbHint')}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setShowDeleteConfirm(true)}
+                >
+                  <Trash2 className="size-4 mr-1.5" />
+                  {t('common.delete')}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    );
+    if (isDraft)
+      return (
+        <div className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto pb-8">
+          {contents}
+        </div>
+      );
+    return (
+      <KnowledgeDialog
+        title={t('knowledge.librarySettings')}
+        open={overlay === 'settings'}
+        onDismiss={dismissOverlay}
+        onReturnFocus={restoreFocus}
+        footer={saveSettings}
+      >
+        {contents}
+      </KnowledgeDialog>
+    );
+  }
+
+  const retrieve = (
+    <KBRetrieveGeneric
+      kbId={id}
+      retrieveFunction={retrieveFunction}
+      files={files}
+      showDistance={searchType !== 'full_text' && searchType !== 'hybrid'}
+      onOpenSource={(fileId, page) => {
+        setSelection({ id: fileId, page });
+        dismissOverlay();
+      }}
+    />
+  );
+
   return (
     <>
       <div className="flex h-full flex-col">
-        {/* Sticky Header: title + save button */}
-        <div className="flex items-center justify-between pb-4 shrink-0">
-          <div className="flex min-w-0 items-center gap-1">
-            <h1 className="truncate text-xl font-semibold">
-              {kbInfo
-                ? `${kbInfo.emoji || '📚'} ${kbInfo.name}`
-                : t('knowledge.editKnowledgeBase')}
-            </h1>
-            {canManage && kbInfo && (
-              <EntityTitleEditButton
-                onClick={() => setShowBasicInfoDialog(true)}
-              />
-            )}
+        {header &&
+          createPortal(
+            isDraft ? (
+              saveSettings
+            ) : (
+              <>
+                {hasDocuments && (
+                  <HeaderAction
+                    label={t('knowledge.retrieve')}
+                    icon={Search}
+                    onClick={() => openOverlay('retrieve')}
+                  />
+                )}
+                <HeaderAction
+                  label={t('knowledge.librarySettings')}
+                  icon={Settings2}
+                  onClick={() => openOverlay('settings')}
+                />
+              </>
+            ),
+            header,
+          )}
+
+        {(isDraft || overlay === 'settings' || formDirty || formSaving) && (
+          <KBForm
+            initKbId={id}
+            onNewKbCreated={handleNewKbCreated}
+            onKbUpdated={handleKbUpdated}
+            onSavingChange={setFormSaving}
+            onDirtyChange={setFormDirty}
+            guideEnabled={canManage}
+            renderFrame={settingsFrame}
+          />
+        )}
+
+        {!isDraft && hasDocuments && currentWorkspace && (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <KBDoc
+              kbId={id}
+              workspaceUuid={currentWorkspace.workspace.uuid}
+              selection={selection}
+              onSelect={(id) => setSelection(id ? { id } : null)}
+              onFiles={setFiles}
+              canManage={canManage}
+              ragEngineName={kbInfo.knowledge_engine?.name}
+              ragEngineCapabilities={kbInfo.knowledge_engine?.capabilities}
+              onRetrieve={() => openOverlay('retrieve')}
+            />
           </div>
-          {canManage && (
-            <Button
-              type="submit"
-              form="kb-form"
-              disabled={!formDirty}
-              className={activeTab !== 'metadata' ? 'invisible' : ''}
-              data-guide="knowledge-config-save"
-            >
-              {t('common.save')}
-            </Button>
-          )}
-        </div>
-
-        {/* Horizontal Tabs */}
-        <Tabs
-          key={id}
-          value={activeTab}
-          onValueChange={setActiveTab}
-          className="flex flex-1 flex-col min-h-0"
-        >
-          <TabsList className="shrink-0">
-            <TabsTrigger value="metadata" className="gap-1.5">
-              <FileText className="size-3.5" />
-              {t('knowledge.metadata')}
-            </TabsTrigger>
-            {kbInfo.initialized !== false && hasDocumentCapability() && (
-              <TabsTrigger value="documents" className="gap-1.5">
-                <FolderOpen className="size-3.5" />
-                {t('knowledge.documents')}
-              </TabsTrigger>
-            )}
-            {kbInfo.initialized !== false && (
-              <TabsTrigger value="retrieve" className="gap-1.5">
-                <Search className="size-3.5" />
-                {t('knowledge.retrieve')}
-              </TabsTrigger>
-            )}
-          </TabsList>
-
-          {/* Tab: Metadata */}
-          <TabsContent
-            value="metadata"
-            className="flex-1 min-h-0 overflow-y-auto mt-4"
+        )}
+        {!isDraft && !hasDocuments && (
+          <div className="min-h-0 flex-1 overflow-y-auto">{retrieve}</div>
+        )}
+        {overlay === 'retrieve' && (
+          <KnowledgeDialog
+            title={t('knowledge.retrieve')}
+            open
+            onDismiss={dismissOverlay}
+            onReturnFocus={restoreFocus}
           >
-            <div className="mx-auto max-w-3xl space-y-6 pb-8">
-              <fieldset className="min-w-0" disabled={!canManage}>
-                <KBForm
-                  key={`${id}-${formVersion}`}
-                  initKbId={id}
-                  onNewKbCreated={handleNewKbCreated}
-                  onKbUpdated={handleKbUpdated}
-                  onDirtyChange={setFormDirty}
-                  guideEnabled={canManage}
-                />
-              </fieldset>
-
-              {/* Danger Zone Card */}
-              {canManage && (
-                <Card className="border-destructive/50">
-                  <CardHeader>
-                    <CardTitle className="text-destructive">
-                      {t('knowledge.dangerZone')}
-                    </CardTitle>
-                    <CardDescription>
-                      {t('knowledge.dangerZoneDescription')}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="flex items-center justify-between">
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium">
-                          {t('knowledge.deleteKbAction')}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          {t('knowledge.deleteKbHint')}
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => setShowDeleteConfirm(true)}
-                      >
-                        <Trash2 className="size-4 mr-1.5" />
-                        {t('common.delete')}
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              )}
-            </div>
-          </TabsContent>
-
-          {/* Tab: Documents */}
-          {kbInfo.initialized !== false && hasDocumentCapability() && (
-            <TabsContent
-              value="documents"
-              className="flex-1 min-h-0 overflow-y-auto mt-4"
-            >
-              <fieldset className="contents" disabled={!canManage}>
-                <KBDoc
-                  kbId={id}
-                  ragEngineName={kbInfo?.knowledge_engine?.name}
-                  ragEngineCapabilities={kbInfo?.knowledge_engine?.capabilities}
-                />
-              </fieldset>
-            </TabsContent>
-          )}
-
-          {/* Tab: Retrieve */}
-          {kbInfo.initialized !== false && (
-            <TabsContent
-              value="retrieve"
-              className="flex-1 min-h-0 overflow-y-auto mt-4"
-            >
-              <KBRetrieveGeneric
-                kbId={id}
-                retrieveFunction={retrieveFunction}
-              />
-            </TabsContent>
-          )}
-        </Tabs>
+            {retrieve}
+          </KnowledgeDialog>
+        )}
       </div>
-
-      {kbInfo && (
-        <EntityBasicInfoDialog
-          open={showBasicInfoDialog}
-          onOpenChange={setShowBasicInfoDialog}
-          values={{
-            name: kbInfo.name,
-            description: kbInfo.description,
-            emoji: kbInfo.emoji,
-          }}
-          defaultEmoji="📚"
-          onSave={handleBasicInfoSave}
-        />
-      )}
-
       {/* Delete confirmation dialog */}
       <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
         <DialogContent>

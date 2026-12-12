@@ -474,6 +474,17 @@ async def _upload(ap, context, payload, *, image):
         else f'principal:{context.principal.principal_type.value}'
     )
     key = str(uuid.uuid4()) + (f'.{extension}' if extension else '')
+    if not image and context.principal.principal_type in {PrincipalType.ACCOUNT, PrincipalType.API_KEY}:
+        upload = await ap.artifact_service.create_legacy_upload(
+            context,
+            owner_type='upload_document',
+            owner=owner,
+            key=key,
+            value=payload.content,
+            filename=payload.filename,
+            mime_type=mimetypes.guess_type(payload.filename)[0] or 'application/octet-stream',
+        )
+        return upload['file_key']
     return await ap.storage_mgr.save_scoped(
         context, owner_type='upload_image' if image else 'upload_document', owner=owner, key=key, value=payload.content
     )

@@ -29,6 +29,8 @@ class KnowledgeBase(Base):
         server_default=sqlalchemy.false(),
     )
     creation_settings = sqlalchemy.Column(sqlalchemy.JSON, nullable=True, default=None)
+    # Keep pre-existing plugin-owned collections on their original storage path.
+    retrieval_mode = sqlalchemy.Column(sqlalchemy.String(16), nullable=False, default='legacy', server_default='legacy')
     retrieval_settings = sqlalchemy.Column(sqlalchemy.JSON, nullable=True, default=None)
     initialized = sqlalchemy.Column(
         sqlalchemy.Boolean,
@@ -41,7 +43,7 @@ class KnowledgeBase(Base):
     embedding_dimension = sqlalchemy.Column(sqlalchemy.Integer, nullable=True)
 
     # Field sets for different operations
-    MUTABLE_FIELDS = {'name', 'description', 'retrieval_settings'}
+    MUTABLE_FIELDS = {'name', 'description', 'emoji', 'retrieval_settings'}
     """Fields that can be updated after creation."""
 
     CREATE_FIELDS = MUTABLE_FIELDS | {'uuid', 'knowledge_engine_plugin_id', 'collection_id', 'creation_settings'}
@@ -51,6 +53,7 @@ class KnowledgeBase(Base):
         'workspace_uuid',
         'deleting',
         'legacy_vector_collection',
+        'retrieval_mode',
         'embedding_dimension',
         'initialized',
         'emoji',
@@ -87,6 +90,8 @@ class File(Base):
     )
     kb_id = sqlalchemy.Column(sqlalchemy.String(255), nullable=True)
     file_name = sqlalchemy.Column(sqlalchemy.String)
+    # Some historical file_name values are storage keys and must remain immutable.
+    display_name = sqlalchemy.Column(sqlalchemy.String(255), nullable=True)
     extension = sqlalchemy.Column(sqlalchemy.String)
     created_at = sqlalchemy.Column(sqlalchemy.DateTime, default=sqlalchemy.func.now())
     status = sqlalchemy.Column(
@@ -133,4 +138,46 @@ class Chunk(Base):
             ondelete='CASCADE',
         ),
         sqlalchemy.Index('ix_knowledge_base_chunks_workspace_file', 'workspace_uuid', 'file_id'),
+    )
+
+
+class KnowledgeDocument(Base):
+    """Engine document IDs are local to a collection, unlike Host file UUIDs."""
+
+    __tablename__ = 'knowledge_documents'
+    workspace_uuid = sqlalchemy.Column(sqlalchemy.String(36), primary_key=True)
+    kb_id = sqlalchemy.Column(sqlalchemy.String(255), primary_key=True)
+    document_id = sqlalchemy.Column(sqlalchemy.String(255), primary_key=True)
+    name = sqlalchemy.Column(sqlalchemy.Text)
+
+    __table_args__ = (
+        sqlalchemy.ForeignKeyConstraint(
+            ['workspace_uuid', 'kb_id'],
+            ['knowledge_bases.workspace_uuid', 'knowledge_bases.uuid'],
+            ondelete='CASCADE',
+        ),
+    )
+
+
+class KnowledgeTextChunk(Base):
+    __tablename__ = 'knowledge_text_chunks'
+    # Stable integer key for the SQLite FTS5 external content index.
+    id = sqlalchemy.Column(sqlalchemy.Integer, primary_key=True)
+    workspace_uuid = sqlalchemy.Column(sqlalchemy.String(36), nullable=False)
+    kb_id = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
+    document_id = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
+    chunk_id = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
+    position = sqlalchemy.Column(sqlalchemy.Integer, nullable=False)
+    text = sqlalchemy.Column(sqlalchemy.Text, nullable=False)
+    attributes = sqlalchemy.Column(sqlalchemy.JSON, nullable=False)
+    indexed_text = sqlalchemy.Column(sqlalchemy.Text, nullable=False)
+
+    __table_args__ = (
+        sqlalchemy.ForeignKeyConstraint(
+            ['workspace_uuid', 'kb_id', 'document_id'],
+            ['knowledge_documents.workspace_uuid', 'knowledge_documents.kb_id', 'knowledge_documents.document_id'],
+            ondelete='CASCADE',
+        ),
+        sqlalchemy.UniqueConstraint('workspace_uuid', 'kb_id', 'chunk_id'),
+        sqlalchemy.Index('ix_knowledge_text_document', 'workspace_uuid', 'kb_id', 'document_id', 'position'),
     )

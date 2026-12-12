@@ -16,7 +16,7 @@ from langbot.pkg.api.http.service.provider import ModelProviderService
 from langbot.pkg.entity.persistence.model import EmbeddingModel, LLMModel, ModelProvider, RerankModel
 from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
 from langbot.pkg.entity.persistence.rag import KnowledgeBase
-from langbot.pkg.rag.knowledge.kbmgr import RAGManager
+from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
 from tests.integration.api.test_application_foundation import context, foundation  # noqa: F401
 
 
@@ -225,6 +225,53 @@ async def test_knowledge_draft_crud_and_secret_projection_with_real_rag_manager(
 
 
 @pytest.mark.asyncio
+async def test_knowledge_form_persists_metadata_during_create_initialize_and_update(resources, monkeypatch):
+    api, _, engine = resources
+    plugin_create = AsyncMock(side_effect=RuntimeError('initialization failed'))
+    monkeypatch.setattr(RuntimeKnowledgeBase, '_on_kb_create', plugin_create)
+    kb = await api.execute(
+        'knowledge.base.create',
+        context(),
+        {
+            'kb_data': {
+                'name': 'draft',
+                'emoji': '📋',
+                'knowledge_engine_plugin_id': 'test/engine',
+                'defer_initialization': True,
+            }
+        },
+    )
+
+    async def stored():
+        async with engine.connect() as connection:
+            row = (await connection.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == kb))).mappings().one()
+            return row['initialized'], row['name'], row['description'], row['emoji'], row['retrieval_settings']
+
+    assert await stored() == (False, 'draft', '', '📋', {})
+    payload = {
+        'kb_uuid': kb,
+        'kb_data': {
+            'initialize_engine': True,
+            'emoji': '🚀',
+            'name': 'ready',
+            'description': 'first',
+            'retrieval_settings': {'top_k': 3},
+        },
+    }
+    with pytest.raises(ApplicationAPIException):
+        await api.execute('knowledge.base.update', context(), payload)
+    assert await stored() == (False, 'draft', '', '📋', {})
+    plugin_create.side_effect = None
+    await api.execute('knowledge.base.update', context(), payload)
+    assert await stored() == (True, 'ready', 'first', '🚀', {'top_k': 3})
+
+    await api.execute(
+        'knowledge.base.update', context(), {'kb_uuid': kb, 'kb_data': {'emoji': '🎨', 'description': 'second'}}
+    )
+    assert await stored() == (True, 'ready', 'second', '🎨', {'top_k': 3})
+
+
+@pytest.mark.asyncio
 async def test_chat_management_uses_scoped_history_and_real_connection_queues(resources, monkeypatch):
     from langbot.pkg.api.application import ApplicationAPI
     from langbot.pkg.api.application.connection_operations import operations
@@ -291,6 +338,7 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
     from langbot.pkg.core.taskmgr import AsyncTaskManager
     from langbot.pkg.entity.persistence.rag import File
     from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
+    from langbot.pkg.storage.artifacts import ArtifactService
     from langbot.pkg.storage.mgr import StorageMgr
     from langbot.pkg.storage.providers import localstorage
 
@@ -328,6 +376,7 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
     ap.task_mgr = AsyncTaskManager(ap)
     monkeypatch.setattr(localstorage, 'LOCAL_STORAGE_PATH', str(tmp_path / 'uploads'))
     ap.storage_mgr = StorageMgr(ap)
+    ap.artifact_service = ArtifactService(ap)
     ap.storage_mgr.storage_provider = localstorage.LocalStorageProvider(ap)
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -351,9 +400,9 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
         with zipfile.ZipFile(buffer, 'w') as archive:
             archive.writestr('document.txt', content)
         content = buffer.getvalue()
-    upload = await ap.storage_mgr.save_scoped(
-        execution, owner_type='upload_document', owner='ingestion-test', key='document.' + extension, value=content
-    )
+    upload = (
+        await api.execute('file.document.upload', request, {'filename': 'document.' + extension, 'content': content})
+    )['file_id']
     try:
         task_id = await api.execute('knowledge.file.store', request, {'kb_uuid': kb_data['uuid'], 'file_id': upload})
         assert type(task_id) is int

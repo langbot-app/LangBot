@@ -4123,6 +4123,8 @@ const jaJP = {
     updateKnowledgeBaseSuccess: '知識ベースの更新に成功しました',
     updateKnowledgeBaseFailed: '知識ベースの更新に失敗しました：',
     documentsTab: {
+      fileActions: '{{name}} の操作',
+      rename: '名前を変更',
       name: '名前',
       status: 'ステータス',
       noResults: 'ドキュメントがありません',
@@ -4192,6 +4194,16 @@ const jaJP = {
       '作成後にナレッジエンジンを変更することはできません',
     basicInfo: '基本情報',
     basicInfoDescription: 'ナレッジベースの名前、アイコン、説明を設定',
+    librarySettings: 'ナレッジベース設定',
+    documentExcerpts: 'ドキュメントの抜粋',
+    originalUnavailable: '元のファイルは利用できません。',
+    passagesUnavailable:
+      '閲覧できる抜粋はありません。ナレッジベースを検索できます。',
+    passageNumber: '抜粋 {{number}}',
+    previewUnavailable: 'このファイルはプレビューできません。',
+    enableVectors: 'ベクトル検索を有効にする',
+    vectorRequirements:
+      '埋め込みモデルとベクトルデータベースが必要で、計算量とストレージ使用量が増えます。有効にすると、既定でハイブリッド検索を使用します。',
     engineSettings: 'エンジン設定',
     engineSettingsDescription: '選択したナレッジエンジンの設定',
     engineSettingsReadonly: '編集モードでは変更できません',

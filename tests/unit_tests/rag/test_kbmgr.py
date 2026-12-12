@@ -76,6 +76,7 @@ def _app():
                     'collection_id': row.collection_id,
                     'creation_settings': row.creation_settings,
                     'retrieval_settings': row.retrieval_settings,
+                    'retrieval_mode': row.retrieval_mode,
                     'initialized': row.initialized,
                 }
             ),
@@ -132,6 +133,32 @@ async def test_create_binds_workspace_and_uses_tuple_runtime_key():
         kb.uuid,
         {'model': 'embedding-a'},
     )
+
+
+@pytest.mark.asyncio
+async def test_langrag_storage_is_fixed_at_creation_and_honors_disabled_vectors():
+    app = _app()
+    app.vector_db_mgr = SimpleNamespace(enabled=False)
+    plugin_id = 'langbot-team/LangRAG'
+    app.plugin_connector.list_knowledge_engines.return_value = [{'plugin_id': plugin_id}]
+    manager = RAGManager(app)
+    kb = await manager.create_knowledge_base(CONTEXT_A, 'Text', plugin_id, {})
+    assert kb.retrieval_mode == 'full_text'
+    runtime = await manager.get_knowledge_base_by_uuid(CONTEXT_A, kb.uuid)
+    app.plugin_connector.call_rag_retrieve.return_value = {'results': []}
+    await runtime.retrieve(CONTEXT_A, 'find me', {'search_type': 'vector'})
+    assert app.plugin_connector.call_rag_retrieve.await_args.args[1]['retrieval_settings']['search_type'] == 'full_text'
+    with pytest.raises(ValueError, match='Vector storage is disabled'):
+        await manager.create_knowledge_base(CONTEXT_A, 'Invalid', plugin_id, {'embedding_model_uuid': 'model'})
+    app.vector_db_mgr.enabled = True
+    kb = await manager.create_knowledge_base(CONTEXT_A, 'Both', plugin_id, {'embedding_model_uuid': 'model'})
+    assert kb.retrieval_mode == 'hybrid'
+    app.persistence_mgr.execute_async.return_value = _Result(first=kb)
+    details = await manager.get_knowledge_base_details(CONTEXT_A, kb.uuid)
+    assert details['retrieval_settings']['search_type'] == 'hybrid'
+    runtime = await manager.get_knowledge_base_by_uuid(CONTEXT_A, kb.uuid)
+    await runtime.retrieve(CONTEXT_A, 'find me')
+    assert app.plugin_connector.call_rag_retrieve.await_args.args[1]['retrieval_settings']['search_type'] == 'hybrid'
 
 
 @pytest.mark.asyncio

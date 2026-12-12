@@ -4021,6 +4021,8 @@ const thTH = {
     updateKnowledgeBaseSuccess: 'อัปเดตฐานความรู้สำเร็จ',
     updateKnowledgeBaseFailed: 'อัปเดตฐานความรู้ล้มเหลว: ',
     documentsTab: {
+      fileActions: 'การดำเนินการสำหรับ {{name}}',
+      rename: 'เปลี่ยนชื่อ',
       name: 'ชื่อ',
       status: 'สถานะ',
       noResults: 'ไม่มีเอกสาร',
@@ -4082,6 +4084,16 @@ const thTH = {
       'ไม่สามารถเปลี่ยนเครื่องมือความรู้หลังจากสร้างแล้ว',
     basicInfo: 'ข้อมูลพื้นฐาน',
     basicInfoDescription: 'ตั้งชื่อ ไอคอน และคำอธิบายฐานความรู้',
+    librarySettings: 'การตั้งค่าฐานความรู้',
+    documentExcerpts: 'ข้อความบางส่วนจากเอกสาร',
+    originalUnavailable: 'ไฟล์ต้นฉบับไม่พร้อมใช้งาน',
+    passagesUnavailable:
+      'ไม่มีส่วนข้อความให้เรียกดู คุณสามารถค้นหาในฐานความรู้นี้ได้',
+    passageNumber: 'ส่วนที่ {{number}}',
+    previewUnavailable: 'ไม่สามารถแสดงตัวอย่างไฟล์นี้ได้',
+    enableVectors: 'เปิดใช้การค้นหาแบบเวกเตอร์',
+    vectorRequirements:
+      'ต้องใช้โมเดล Embedding และฐานข้อมูลเวกเตอร์ โดยจะใช้ทรัพยากรประมวลผลและพื้นที่จัดเก็บเพิ่มขึ้น เมื่อเปิด จะใช้การค้นหาแบบผสมเป็นค่าเริ่มต้น',
     engineSettings: 'การตั้งค่าเครื่องมือ',
     engineSettingsDescription: 'การกำหนดค่าสำหรับเครื่องมือความรู้ที่เลือก',
     engineSettingsReadonly: 'อ่านอย่างเดียวในโหมดแก้ไข',

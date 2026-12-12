@@ -74,6 +74,10 @@ class ParserTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(name=name, encoding=encoding):
                     self.assertEqual(await parser.parse(source.encode(encoding), name), expected)
 
+    async def test_markdown_retains_source_formatting(self):
+        source = '# 星港\n\n**末班车** [时刻表](timetable.md)\n\n```txt\n22:35\n```'
+        self.assertEqual(await FileParser().parse(source.encode(), 'train.md'), source)
+
     async def test_empty_files_and_incomplete_markup(self):
         parser = FileParser()
         for suffix in ['txt', 'md', 'html', 'csv', 'unknown', 'epub']:

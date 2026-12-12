@@ -359,13 +359,16 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 
 ### 向量写入
 
+新建的 LangRAG 全文知识库使用 `vectors=None`，按块传入 `ids` 和 `documents`。检索传 `search_type="full_text"` 和 `query_text`，可省略 `query_vector`。启用向量的新库需要同时传入向量和原文。已有知识库和其他引擎保持原调用方式。
+
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict] | None = None,
+    documents: list[str] | None = None,
 ) -> None:
     """将向量写入宿主的向量数据库
 
@@ -379,9 +382,10 @@ async def vector_upsert(
 # 调用示例
 await self.plugin.vector_upsert(
     collection_id="kb_uuid",
-    vectors=[[0.1, 0.2, ...], [0.3, 0.4, ...]],
-    ids=["chunk_0", "chunk_1"],
-    metadata=[{"document_id": "doc1"}, {"document_id": "doc1"}],
+    vectors=None,
+    ids=["chunk_0"],
+    metadata=[{"file_id": "doc1", "chunk_index": 0}],
+    documents=["# Timetable\nLast train at 22:35."],
 )
 ```
 
@@ -391,9 +395,12 @@ await self.plugin.vector_upsert(
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict | None = None,
+    search_type: str = "vector",
+    query_text: str = "",
+    vector_weight: float | None = None,
 ) -> list[dict]:
     """在宿主的向量数据库中搜索相似向量
 
@@ -404,20 +411,21 @@ async def vector_search(
         filters: 可选的元数据过滤条件
 
     Returns:
-        搜索结果列表（包含 id, score, metadata 等字段）
+        搜索结果列表（包含 id, distance, metadata 等字段）
     """
 
 # 调用示例
 results = await self.plugin.vector_search(
     collection_id="kb_uuid",
-    query_vector=[0.1, 0.2, ...],
+    search_type="full_text",
+    query_text="last train",
     top_k=5,
 )
-# 返回格式: [{"id": "chunk_0", "score": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
+# 返回格式: [{"id": "chunk_0", "distance": 0.0, "metadata": {"file_id": "doc1", ...}}, ...]
 ```
 
 <Info>
-`vector_search` 返回的每个结果为 dict，包含 `id`（向量 ID）、`score`（距离分数）和 `metadata`（写入时附带的元数据）三个字段。如果需要在检索结果中返回文本内容，请在摄取阶段将文本存入 metadata 中。
+每条结果包含 `id`、`metadata` 和 `distance`（越小越相关）。宿主索引的切块可从 `metadata["text"]` 读取。
 </Info>
 
 ### 向量删除

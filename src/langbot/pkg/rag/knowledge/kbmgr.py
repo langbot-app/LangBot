@@ -11,7 +11,7 @@ from typing import Any
 import sqlalchemy
 from langbot_plugin.api.entities.builtin.rag import context as rag_context
 
-from langbot.pkg.api.http.authz import WorkspaceRequiredError
+from langbot.pkg.api.http.authz import Permission, WorkspaceRequiredError, require_permission
 from langbot.pkg.api.http.context import ExecutionContext, RequestContext
 from langbot.pkg.api.http.service.tenant import TenantContext, require_workspace_uuid
 from langbot.pkg.core import app, taskmgr
@@ -23,6 +23,7 @@ from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFo
 from langbot.pkg.telemetry import usage
 
 from .base import KnowledgeBaseInterface
+from .settings import effective_retrieval_settings, retrieval_mode
 
 
 _MAX_ZIP_ARCHIVE_ENTRIES = 1024
@@ -343,6 +344,29 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 return await update()
         return await update()
 
+    async def store_uploaded_file(self, context: RequestContext, file_key: str, parser_plugin_id=None) -> int:
+        """Keep the original behind the same KB holder as a direct Artifact upload."""
+        execution = ExecutionContext.from_request(context)
+        await self._assert_execution_context(execution)
+        require_permission(context, Permission.RESOURCE_MANAGE)
+        owner = (
+            f'account:{context.account_uuid}' if context.account_uuid else f'api-key:{context.principal.api_key_uuid}'
+        )
+        storage = self.ap.storage_mgr
+        try:
+            storage.require_scoped_object_key(
+                execution, file_key, expected_owner_type='upload_document', expected_owner=owner
+            )
+        except (ValueError, WorkspaceRequiredError) as exc:
+            raise WorkspaceNotFoundError('Upload not found') from exc
+        if file_key.lower().endswith('.zip'):
+            task_id = await self._store_zip_file(execution, file_key, parser_plugin_id, source_context=context)
+        else:
+            artifact = await self.ap.artifact_service.artifact_for_document_upload(context, file_key, owner)
+            task_id = await self._store_artifact_metadata(context, artifact, parser_plugin_id, upload_key=file_key)
+        await self.ap.artifact_service.consume_document_upload(context, file_key, owner)
+        return task_id
+
     async def store_file(
         self,
         execution_context: ExecutionContext,
@@ -397,6 +421,10 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         execution_context = ExecutionContext.from_request(context)
         await self._assert_execution_context(execution_context)
         metadata = await self.ap.artifact_service.get(context, artifact_id)
+        return await self._store_artifact_metadata(context, metadata, parser_plugin_id)
+
+    async def _store_artifact_metadata(self, context, metadata, parser_plugin_id, *, upload_key=None):
+        execution_context = ExecutionContext.from_request(context)
         file_name = metadata['name']
         extension = os.path.splitext(file_name)[1].lstrip('.').lower()
         if extension == 'zip':
@@ -409,7 +437,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             file_name=file_name,
             extension=extension,
             status='pending',
-            artifact_id=artifact_id,
+            artifact_id=metadata['id'],
         )
         return await self._schedule_file(
             execution_context,
@@ -417,9 +445,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             parser_plugin_id,
             metadata['size'],
             source_context=context,
+            upload_key=upload_key,
         )
 
-    async def _schedule_file(self, execution_context, file_obj_data, parser_plugin_id, file_size, source_context=None):
+    async def _schedule_file(
+        self, execution_context, file_obj_data, parser_plugin_id, file_size, source_context=None, upload_key=None
+    ):
         file_uuid = file_obj_data['uuid']
         file_id = file_obj_data['file_name']
         extension = file_obj_data['extension']
@@ -446,6 +477,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                         file_obj.artifact_id,
                         holder_type='knowledge_file',
                         holder_id=file_uuid,
+                        upload_key=upload_key,
                     )
             ctx = taskmgr.TaskContext.new()
             coroutine = self._store_file_task(
@@ -511,6 +543,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         execution_context: ExecutionContext,
         zip_file_id: str,
         parser_plugin_id: str | None = None,
+        *,
+        source_context: RequestContext | None = None,
     ) -> int:
         """Handle ZIP file by extracting each document and storing them separately."""
         await self._assert_execution_context(execution_context)
@@ -570,6 +604,19 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
                 for file_info in supported_files:
                     try:
+                        if source_context is not None:
+                            filename = file_info.filename.replace('\\', '/').rsplit('/', 1)[-1]
+                            artifact = await self.ap.artifact_service.create(
+                                source_context,
+                                filename,
+                                await asyncio.to_thread(zip_ref.read, file_info),
+                                mimetypes.guess_type(filename)[0] or 'application/octet-stream',
+                            )
+                            task_id = await self._store_artifact_metadata(
+                                source_context, artifact, parser_plugin_id, upload_key=zip_file_id
+                            )
+                            stored_file_tasks.append(task_id)
+                            continue
                         base_name = file_info.filename.replace('/', '_').replace('\\', '_')
                         file_stem, file_ext = os.path.splitext(base_name)
                         extension = file_ext.lstrip('.')
@@ -618,19 +665,20 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             )
             return stored_file_tasks[0]
         finally:
-            try:
-                await self._assert_execution_context(execution_context)
-                await self.ap.storage_mgr.delete_scoped_object_key(
-                    execution_context,
-                    zip_file_id,
-                    expected_owner_type='upload_document',
-                )
-            except FileNotFoundError:
-                pass
-            except (WorkspaceRequiredError, WorkspaceNotFoundError):
-                self.ap.logger.warning(f'Skipping stale RAG ZIP cleanup for upload {zip_file_id}')
-            except Exception as e:
-                self.ap.logger.warning('Failed to cleanup ZIP file %s (%s)', zip_file_id, type(e).__name__)
+            if source_context is None:
+                try:
+                    await self._assert_execution_context(execution_context)
+                    await self.ap.storage_mgr.delete_scoped_object_key(
+                        execution_context,
+                        zip_file_id,
+                        expected_owner_type='upload_document',
+                    )
+                except FileNotFoundError:
+                    pass
+                except (WorkspaceRequiredError, WorkspaceNotFoundError):
+                    self.ap.logger.warning(f'Skipping stale RAG ZIP cleanup for upload {zip_file_id}')
+                except Exception as e:
+                    self.ap.logger.warning('Failed to cleanup ZIP file %s (%s)', zip_file_id, type(e).__name__)
 
     @usage.observe_runtime('kb.retrieve')
     async def retrieve(
@@ -642,7 +690,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         await self._assert_execution_context(execution_context)
         # Merge stored retrieval_settings with per-request overrides
         stored = self.knowledge_base_entity.retrieval_settings or {}
-        merged = {**stored, **(settings or {})}
+        merged = effective_retrieval_settings(self.knowledge_base_entity.retrieval_mode, {**stored, **(settings or {})})
         if 'top_k' not in merged:
             merged['top_k'] = 5  # fallback default
 
@@ -655,6 +703,26 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 entries.append(rag_context.RetrievalResultEntry(**r))
             elif isinstance(r, rag_context.RetrievalResultEntry):
                 entries.append(r)
+        # Resolve source labels once per query. The stored chunks also serve old engines and
+        # keep their ingestion-time metadata; changing a display name needs no re-indexing.
+        file_ids = {entry.metadata['file_id'] for entry in entries if isinstance(entry.metadata.get('file_id'), str)}
+        if file_ids:
+            file = persistence_rag.File
+            statement = sqlalchemy.select(file.uuid, file.display_name).where(
+                file.workspace_uuid == execution_context.workspace_uuid,
+                file.kb_id == self.get_uuid(),
+                file.uuid.in_(file_ids),
+                file.display_name.is_not(None),
+            )
+            async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid) as uow:
+                names = dict((await uow.execute(statement)).all())
+            for entry in entries:
+                source_id = entry.metadata.get('file_id')
+                if isinstance(source_id, str) and source_id in names:
+                    entry.metadata['document_name'] = names[source_id]
+                    for part in entry.content:
+                        if part.type == 'text' and part.file_name is not None:
+                            part.file_name = names[source_id]
         return entries
 
     @usage.observe_runtime('kb.file.delete')
@@ -765,12 +833,17 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 f'RAG plugin {plugin_id} is not installed; purging Host vectors for KB '
                 f'{self.knowledge_base_entity.uuid} without plugin cleanup'
             )
+            if self.knowledge_base_entity.retrieval_mode == 'full_text':
+                return
             vector_db_mgr = getattr(self.ap, 'vector_db_mgr', None)
             if vector_db_mgr is not None:
                 await vector_db_mgr.delete_collection(execution_context, self.knowledge_base_entity.uuid)
+            return
         except Exception as e:
             self.ap.logger.error('Failed to notify plugin %s on KB delete (%s)', plugin_id, type(e).__name__)
             raise
+        if self.knowledge_base_entity.retrieval_mode in ('vector', 'hybrid'):
+            await self.ap.vector_db_mgr.delete_collection(execution_context, self.get_uuid())
 
     async def _ingest_document(
         self,
@@ -1027,6 +1100,9 @@ class RAGManager:
     def _enrich_kb_dict(self, kb_dict: dict, engine_map: dict) -> None:
         """Helper to inject engine info into KB dict."""
         plugin_id = kb_dict.get('knowledge_engine_plugin_id')
+        mode = kb_dict.get('retrieval_mode')
+        if mode in ('full_text', 'vector', 'hybrid'):
+            kb_dict['retrieval_settings'] = effective_retrieval_settings(mode, kb_dict.get('retrieval_settings') or {})
 
         # Default fallback structure — name must be I18nObject for frontend compatibility
         fallback_name = self._to_i18n_name(plugin_id or 'Internal (Legacy)')
@@ -1059,6 +1135,7 @@ class RAGManager:
         retrieval_settings: dict | None = None,
         description: str = '',
         initialize: bool = True,
+        emoji: str = '📚',
     ) -> persistence_rag.KnowledgeBase:
         """Create a new knowledge base using a RAG plugin."""
         execution_context = await self._to_execution_context(context)
@@ -1079,11 +1156,16 @@ class RAGManager:
         # Use UUID as collection ID by default for isolation
         collection_id = kb_uuid
 
+        mode = retrieval_mode(
+            self.ap, knowledge_engine_plugin_id, creation_settings, retrieval_settings or {}, initialize=initialize
+        )
         kb_data = {
             'uuid': kb_uuid,
+            'retrieval_mode': mode,
             'workspace_uuid': execution_context.workspace_uuid,
             'name': name,
             'description': description,
+            'emoji': emoji,
             'knowledge_engine_plugin_id': knowledge_engine_plugin_id,
             'collection_id': collection_id,
             'creation_settings': creation_settings,

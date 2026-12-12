@@ -1,6 +1,7 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "完了した手順を確認してから、元のタスク、この質問、回答を新しいメッセージで送ってください。",
   "No answer was applied. Check what already ran and ask for a new prompt.": "回答は反映されていません。完了した手順を確認してから、もう一度質問するよう依頼してください。",
+  "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "ベクトルストレージが無効です。ベクトルデータベースを有効にするか、埋め込みモデルを空欄にしてください。",
   "LangBot push test": "LangBot プッシュテスト",
   "Regenerating reply": "応答を再生成しています",
   "Last turn removed": "最後のやり取りを削除しました",

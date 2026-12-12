@@ -4,6 +4,7 @@ import json
 import httpx
 from langbot import __version__
 from ......plugin.compatibility import compatible_release
+from ......rag.knowledge.settings import LANGRAG_PLUGIN_ID
 import quart
 import sqlalchemy
 
@@ -17,9 +18,7 @@ from ......utils import httpclient
 from ......telemetry import usage
 from langbot_plugin.runtime.plugin.mgr import PluginInstallSource
 
-LANGRAG_PLUGIN_AUTHOR = 'langbot-team'
 LANGRAG_PLUGIN_NAME = 'LangRAG'
-LANGRAG_PLUGIN_ID = f'{LANGRAG_PLUGIN_AUTHOR}/{LANGRAG_PLUGIN_NAME}'
 DEFAULT_SPACE_URL = 'https://space.langbot.app'
 
 # Old Retriever plugin_name -> New Connector plugin_name

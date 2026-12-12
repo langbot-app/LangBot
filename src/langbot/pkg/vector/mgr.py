@@ -25,8 +25,14 @@ class VectorDBManager:
         self._closed = False
         self._init_lock = asyncio.Lock()
 
+    @property
+    def enabled(self) -> bool:
+        config = self.ap.instance_config.data.get('vdb') or {}
+        return config.get('use') not in (None, '', 'none')
+
     async def initialize(self):
-        await self._ensure_backend()
+        if self.enabled:
+            await self._ensure_backend()
 
     async def _ensure_backend(self) -> VectorDatabase:
         """Create the backend off the event loop on first use.
@@ -58,97 +64,89 @@ class VectorDBManager:
         return self.vector_db
 
     def _initialize_backend(self):
+        if not self.enabled:
+            raise RuntimeError('Vector storage is disabled (vdb.use=none)')
         kb_config = self.ap.instance_config.data.get('vdb')
-        if kb_config:
-            vdb_type = kb_config.get('use')
-
-            if vdb_type == 'chroma':
-                from .vdbs.chroma import ChromaVectorDatabase
-
-                self.vector_db = ChromaVectorDatabase(self.ap)
-                self.ap.logger.info('Initialized Chroma vector database backend.')
-
-            elif vdb_type == 'qdrant':
-                from .vdbs.qdrant import QdrantVectorDatabase
-
-                self.vector_db = QdrantVectorDatabase(self.ap)
-                self.ap.logger.info('Initialized Qdrant vector database backend.')
-            elif vdb_type == 'seekdb':
-                from .vdbs.seekdb import SeekDBVectorDatabase
-
-                self.vector_db = SeekDBVectorDatabase(self.ap)
-                self.ap.logger.info('Initialized SeekDB vector database backend.')
-
-            elif vdb_type == 'valkey_search':
-                from .vdbs.valkey_search import ValkeySearchVectorDatabase
-
-                self.vector_db = ValkeySearchVectorDatabase(self.ap)
-                self.ap.logger.info('Initialized Valkey Search vector database backend.')
-
-            elif vdb_type == 'milvus':
-                from .vdbs.milvus import MilvusVectorDatabase
-
-                # Get Milvus configuration
-                milvus_config = kb_config.get('milvus', {})
-                uri = milvus_config.get('uri', './data/milvus.db')
-                token = milvus_config.get('token')
-                db_name = milvus_config.get('db_name', 'default')
-                self.vector_db = MilvusVectorDatabase(self.ap, uri=uri, token=token, db_name=db_name)
-                self.ap.logger.info('Initialized Milvus vector database backend.')
-
-            elif vdb_type == 'pgvector':
-                from .vdbs.pgvector_db import PgVectorDatabase
-
-                # Get pgvector configuration
-                pgvector_config = kb_config.get('pgvector', {})
-                use_business_database = pgvector_config.get('use_business_database', False)
-                allowed_dimensions = pgvector_config.get(
-                    'allowed_dimensions',
-                    [384, 512, 768, 1024, 1536, 2048, 3072],
-                )
-                common_options = {
-                    'use_business_database': use_business_database,
-                    'allowed_dimensions': allowed_dimensions,
-                }
-                if use_business_database:
-                    self.vector_db = PgVectorDatabase(self.ap, **common_options)
-                    self.ap.logger.info('Initialized pgvector on the shared business PostgreSQL database.')
-                    return
-                connection_string = pgvector_config.get('connection_string')
-                if connection_string:
-                    self.vector_db = PgVectorDatabase(
-                        self.ap,
-                        connection_string=connection_string,
-                        **common_options,
-                    )
-                else:
-                    # Use individual parameters
-                    host = pgvector_config.get('host', 'localhost')
-                    port = pgvector_config.get('port', 5432)
-                    database = pgvector_config.get('database', 'langbot')
-                    user = pgvector_config.get('user', 'postgres')
-                    password = pgvector_config.get('password', 'postgres')
-                    self.vector_db = PgVectorDatabase(
-                        self.ap,
-                        host=host,
-                        port=port,
-                        database=database,
-                        user=user,
-                        password=password,
-                        **common_options,
-                    )
-                self.ap.logger.info('Initialized pgvector database backend.')
-
-            else:
-                from .vdbs.chroma import ChromaVectorDatabase
-
-                self.vector_db = ChromaVectorDatabase(self.ap)
-                self.ap.logger.warning('No valid vector database backend configured, defaulting to Chroma.')
-        else:
+        vdb_type = kb_config['use']
+        if vdb_type == 'chroma':
             from .vdbs.chroma import ChromaVectorDatabase
 
             self.vector_db = ChromaVectorDatabase(self.ap)
-            self.ap.logger.warning('No vector database backend configured, defaulting to Chroma.')
+            self.ap.logger.info('Initialized Chroma vector database backend.')
+
+        elif vdb_type == 'qdrant':
+            from .vdbs.qdrant import QdrantVectorDatabase
+
+            self.vector_db = QdrantVectorDatabase(self.ap)
+            self.ap.logger.info('Initialized Qdrant vector database backend.')
+        elif vdb_type == 'seekdb':
+            from .vdbs.seekdb import SeekDBVectorDatabase
+
+            self.vector_db = SeekDBVectorDatabase(self.ap)
+            self.ap.logger.info('Initialized SeekDB vector database backend.')
+
+        elif vdb_type == 'valkey_search':
+            from .vdbs.valkey_search import ValkeySearchVectorDatabase
+
+            self.vector_db = ValkeySearchVectorDatabase(self.ap)
+            self.ap.logger.info('Initialized Valkey Search vector database backend.')
+
+        elif vdb_type == 'milvus':
+            from .vdbs.milvus import MilvusVectorDatabase
+
+            # Get Milvus configuration
+            milvus_config = kb_config.get('milvus', {})
+            uri = milvus_config.get('uri', './data/milvus.db')
+            token = milvus_config.get('token')
+            db_name = milvus_config.get('db_name', 'default')
+            self.vector_db = MilvusVectorDatabase(self.ap, uri=uri, token=token, db_name=db_name)
+            self.ap.logger.info('Initialized Milvus vector database backend.')
+
+        elif vdb_type == 'pgvector':
+            from .vdbs.pgvector_db import PgVectorDatabase
+
+            # Get pgvector configuration
+            pgvector_config = kb_config.get('pgvector', {})
+            use_business_database = pgvector_config.get('use_business_database', False)
+            allowed_dimensions = pgvector_config.get(
+                'allowed_dimensions',
+                [384, 512, 768, 1024, 1536, 2048, 3072],
+            )
+            common_options = {
+                'use_business_database': use_business_database,
+                'allowed_dimensions': allowed_dimensions,
+            }
+            if use_business_database:
+                self.vector_db = PgVectorDatabase(self.ap, **common_options)
+                self.ap.logger.info('Initialized pgvector on the shared business PostgreSQL database.')
+                return
+            connection_string = pgvector_config.get('connection_string')
+            if connection_string:
+                self.vector_db = PgVectorDatabase(
+                    self.ap,
+                    connection_string=connection_string,
+                    **common_options,
+                )
+            else:
+                # Use individual parameters
+                host = pgvector_config.get('host', 'localhost')
+                port = pgvector_config.get('port', 5432)
+                database = pgvector_config.get('database', 'langbot')
+                user = pgvector_config.get('user', 'postgres')
+                password = pgvector_config.get('password', 'postgres')
+                self.vector_db = PgVectorDatabase(
+                    self.ap,
+                    host=host,
+                    port=port,
+                    database=database,
+                    user=user,
+                    password=password,
+                    **common_options,
+                )
+            self.ap.logger.info('Initialized pgvector database backend.')
+
+        else:
+            raise ValueError(f'Unknown vector database backend: {vdb_type}')
 
     async def shutdown(self) -> None:
         """Release the active vector backend deterministically."""
@@ -161,6 +159,8 @@ class VectorDBManager:
 
     def get_supported_search_types(self) -> list[str]:
         """Return the search types supported by the current VDB backend."""
+        if self.vector_db is None and not self.enabled:
+            return []
         return [st.value for st in self._get_backend().supported_search_types()]
 
     @staticmethod

@@ -4171,6 +4171,8 @@ const esES = {
       'Base de conocimiento actualizada correctamente',
     updateKnowledgeBaseFailed: 'Error al actualizar la base de conocimiento: ',
     documentsTab: {
+      fileActions: 'Acciones para {{name}}',
+      rename: 'Cambiar nombre',
       name: 'Nombre',
       status: 'Estado',
       noResults: 'No hay documentos',
@@ -4238,6 +4240,16 @@ const esES = {
     basicInfo: 'Información básica',
     basicInfoDescription:
       'Establece el nombre, icono y descripción de la base de conocimiento',
+    librarySettings: 'Configuración de la base de conocimiento',
+    documentExcerpts: 'Fragmentos del documento',
+    originalUnavailable: 'El archivo original no está disponible.',
+    passagesUnavailable:
+      'No hay fragmentos disponibles. Puedes buscar en esta base de conocimiento.',
+    passageNumber: 'Fragmento {{number}}',
+    previewUnavailable: 'La vista previa no está disponible para este archivo.',
+    enableVectors: 'Activar la búsqueda vectorial',
+    vectorRequirements:
+      'Requiere un modelo de embeddings y una base de datos vectorial. Consume más recursos de cómputo y almacenamiento. Al activarla, se usa la búsqueda híbrida de forma predeterminada.',
     engineSettings: 'Configuración del motor',
     engineSettingsDescription:
       'Configuración del motor de conocimiento seleccionado',

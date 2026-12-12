@@ -359,13 +359,16 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 
 ### ベクトルの書き込み
 
+新しい LangRAG の全文検索用ナレッジベースには `vectors=None` と対応する `ids`、`documents` を渡します。検索時は `search_type="full_text"` と `query_text` を指定し、`query_vector` は省略できます。ベクトル検索を有効にした新しいベースにはベクトルと本文の両方が必要です。既存のベースと他のエンジンの呼び出し方法は変わりません。
+
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict] | None = None,
+    documents: list[str] | None = None,
 ) -> None:
     """ホストのベクトルデータベースにベクトルを書き込む
 
@@ -379,9 +382,10 @@ async def vector_upsert(
 # 使用例
 await self.plugin.vector_upsert(
     collection_id="kb_uuid",
-    vectors=[[0.1, 0.2, ...], [0.3, 0.4, ...]],
-    ids=["chunk_0", "chunk_1"],
-    metadata=[{"document_id": "doc1"}, {"document_id": "doc1"}],
+    vectors=None,
+    ids=["chunk_0"],
+    metadata=[{"file_id": "doc1", "chunk_index": 0}],
+    documents=["# Timetable\nLast train at 22:35."],
 )
 ```
 
@@ -391,9 +395,12 @@ await self.plugin.vector_upsert(
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict | None = None,
+    search_type: str = "vector",
+    query_text: str = "",
+    vector_weight: float | None = None,
 ) -> list[dict]:
     """ホストのベクトルデータベースで類似ベクトルを検索
 
@@ -404,20 +411,21 @@ async def vector_search(
         filters: オプションのメタデータフィルター
 
     Returns:
-        検索結果のリスト（id, score, metadataなどを含むdict）
+        検索結果のリスト（id, distance, metadataなどを含むdict）
     """
 
 # 使用例
 results = await self.plugin.vector_search(
     collection_id="kb_uuid",
-    query_vector=[0.1, 0.2, ...],
+    search_type="full_text",
+    query_text="last train",
     top_k=5,
 )
-# 返却フォーマット: [{"id": "chunk_0", "score": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
+# 返却フォーマット: [{"id": "chunk_0", "distance": 0.0, "metadata": {"file_id": "doc1", ...}}, ...]
 ```
 
 <Info>
-`vector_search`が返す各結果はdictで、`id`（ベクトルID）、`score`（距離スコア）、`metadata`（upsert時に提供したメタデータ）の3つのフィールドを含みます。検索結果にテキスト内容が必要な場合は、取り込み時にmetadataにテキストを保存してください。
+各結果には `id`、`metadata`、`distance`（小さいほど関連性が高い）が含まれます。ホストで索引付けしたチャンクの本文は `metadata["text"]` から取得できます。
 </Info>
 
 ### ベクトルの削除

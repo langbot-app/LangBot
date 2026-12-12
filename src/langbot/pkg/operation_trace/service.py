@@ -662,6 +662,7 @@ _ROUTE_RULES: typing.Final[tuple[tuple[tuple[str, ...], str, str | None, str | N
     # --- Ingestion helpers (data flowing in, not a definition change) ----
     # Ordered before the knowledge-base rule so a file upload or an index is not
     # mislabelled as a knowledge-base definition update.
+    (('/knowledge/', '/files/<file_id>'), 'file_view', 'update', 'file_delete', 'file_view'),
     (('/knowledge/', '/files'), 'file_view', 'ingest', 'file_delete', 'file_view'),
     # --- Knowledge bases & MCP servers ----------------------------------
     (('/knowledge/',), 'knowledge_base_view', 'knowledge_base_update', 'knowledge_base_delete', 'knowledge_base_view'),

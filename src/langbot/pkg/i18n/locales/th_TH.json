@@ -1,6 +1,7 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "ตรวจสอบขั้นตอนที่ทำเสร็จแล้ว จากนั้นส่งงานเดิม คำถามนี้ และคำตอบของคุณในข้อความใหม่",
   "No answer was applied. Check what already ran and ask for a new prompt.": "ยังไม่ได้ใช้คำตอบนี้ ตรวจสอบขั้นตอนที่ทำเสร็จแล้วและขอให้ถามอีกครั้ง",
+  "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "ปิดใช้งานพื้นที่จัดเก็บเวกเตอร์อยู่ โปรดเปิดใช้ฐานข้อมูลเวกเตอร์หรือเว้นช่องโมเดลฝังตัวไว้",
   "LangBot push test": "ทดสอบการส่งข้อความ LangBot",
   "Regenerating reply": "กำลังสร้างคำตอบใหม่",
   "Last turn removed": "ลบการโต้ตอบครั้งล่าสุดแล้ว",

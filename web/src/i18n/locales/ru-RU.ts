@@ -4140,6 +4140,8 @@ const ruRU = {
     updateKnowledgeBaseSuccess: 'База знаний успешно обновлена',
     updateKnowledgeBaseFailed: 'Ошибка обновления базы знаний: ',
     documentsTab: {
+      fileActions: 'Действия с файлом {{name}}',
+      rename: 'Переименовать',
       name: 'Название',
       status: 'Статус',
       noResults: 'Нет документов',
@@ -4204,6 +4206,16 @@ const ruRU = {
     cannotChangeKnowledgeEngine: 'Движок знаний нельзя изменить после создания',
     basicInfo: 'Основная информация',
     basicInfoDescription: 'Задайте название, иконку и описание базы знаний',
+    librarySettings: 'Настройки базы знаний',
+    documentExcerpts: 'Фрагменты документа',
+    originalUnavailable: 'Исходный файл недоступен.',
+    passagesUnavailable:
+      'Нет доступных фрагментов. Воспользуйтесь поиском по базе знаний.',
+    passageNumber: 'Фрагмент {{number}}',
+    previewUnavailable: 'Предпросмотр этого файла недоступен.',
+    enableVectors: 'Включить векторный поиск',
+    vectorRequirements:
+      'Потребуются модель эмбеддингов, векторная база данных, дополнительные вычислительные ресурсы и место на диске. По умолчанию будет использоваться гибридный поиск.',
     engineSettings: 'Настройки движка',
     engineSettingsDescription: 'Конфигурация выбранного движка знаний',
     engineSettingsReadonly: 'только чтение в режиме редактирования',
