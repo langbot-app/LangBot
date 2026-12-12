@@ -297,6 +297,19 @@ class AgentRunOrchestrator:
         query_variables = execution_query.variables or {}
         if binding.processor_type == 'pipeline' and '_knowledge_base_uuids' in query_variables:
             selected_kbs = query_variables['_knowledge_base_uuids']
+            # Suppress only the automatic lookup. Keep the original scope for
+            # list/query/read and fall back if the runner lost the tool grant.
+            if (
+                query_variables.get('_host_query_knowledge_available') is True
+                and query_variables.get('_skip_automatic_knowledge_retrieval') is True
+                and any(
+                    tool['tool_name'] == 'query_knowledge'
+                    and tool.get('source_id') == 'langbot-team/AgenticRAG'
+                    and 'call' in tool['operations']
+                    for tool in resources.get('tools', [])
+                )
+            ):
+                selected_kbs = []
             context['config'] = project_automatic_knowledge_bases(
                 descriptor,
                 binding.runner_config,

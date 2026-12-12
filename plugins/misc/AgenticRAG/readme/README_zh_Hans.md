@@ -47,12 +47,11 @@ AgenticRAG 并不是一个新的 RAG 引擎，而是一个“控制检索时机�
 
 一次 AgenticRAG 请求，大致分成四步：
 
-### 1. 关闭 naive RAG
+### 1. 按本轮可用工具选择检索方式
 
-在 `PromptPreProcessing` 阶段，插件会先判断当前使用的 LLM 是否支持 tool call：
+在 `PromptPreProcessing` 阶段，Core 会检查当前模型能否调用工具，以及流水线是否允许使用 `query_knowledge`。已绑定知识库且两项检查都通过时，AgenticRAG 会跳过本轮自动检索。工具仍能列出、检索和阅读已绑定的知识库。
 
-- 如果支持 tool call，就清空 runner 当前的 `_knowledge_base_uuids`，关闭默认 naive RAG 前置检索
-- 如果不支持 tool call，就保留 naive RAG，避免知识库检索链路被完全切断
+模型不支持工具调用、工具不可用，或旧版 Core 未提供检查结果时，流水线仍会自动检索。
 
 ### 2. 注入检索策略 system prompt
 
@@ -82,15 +81,7 @@ AgenticRAG 并不是一个新的 RAG 引擎，而是一个“控制检索时机�
 
 ## 检索行为变化
 
-启用 AgenticRAG 后，插件会禁用当前 pipeline 在 runner 里的 naive RAG 前置检索。
-
-- 模型回答前不再自动注入知识库内容
-- 是否检索知识库，改为由模型通过 `query_knowledge` 主动决定
-- 如果模型不调用这个工具，本轮上下文里就不会出现任何知识库内容
-
-但这里有一个重要例外：
-
-- 如果当前 LLM 不支持 tool call，AgenticRAG 会保留 naive RAG，而不是强行关闭
+在工具检索模式下，模型自行决定是否调用 `query_knowledge`。如果没有调用，流水线就不会为本轮添加知识库片段。
 
 这样可以减少“每次都全量先查一次”带来的噪声，但也意味着 prompt 设计会直接影响检索意愿。因此当前实现同时使用：
 
@@ -119,8 +110,6 @@ AgenticRAG 并不是一个新的 RAG 引擎，而是一个“控制检索时机�
 - 如果模型完全不调用工具，那本轮就拿不到任何 KB 内容
 
 所以 AgenticRAG 不能只靠“让模型自己悟到要检索”，而必须额外通过 system prompt 和 tool prompt 明确塑造检索偏好。
-
-这也是为什么当前实现增加了“先判断 tool call 能力再决定是否关闭 naive RAG”的保护逻辑。否则，一旦把 AgenticRAG 用在不支持 tool call 的模型上，知识库检索会直接失效。
 
 ## 安全设计
 
@@ -162,6 +151,6 @@ AgenticRAG 并不是一个新的 RAG 引擎，而是一个“控制检索时机�
 当前 prompt 层重点向模型传达两件事：
 
 - 知识库是当前对话里领域信息的权威来源
-- 启用 AgenticRAG 后，不再存在自动检索兜底
+- 在工具检索模式下，模型需要调用 `query_knowledge` 才能获取文档片段
 
 如果不显式强调这两点，LLM 很容易高估自己的预训练知识，降低检索频率。因此当前实现不是只靠 tool prompt，而是把同样的检索策略同时放进 system prompt 和 tool prompt 两层。

@@ -41,12 +41,11 @@ Versiones futuras pueden exponer el filtrado de metadatos después de que el eco
 
 Una solicitud de AgenticRAG tiene cuatro etapas principales:
 
-### 1. Desactivar la recuperación ingenua
+### 1. Elegir el modo de búsqueda para cada turno
 
-Durante el `PromptPreProcessing`, el complemento verifica si el LLM activo admite llamadas a herramientas (tool calling).
+Durante `PromptPreProcessing`, Core comprueba si el modelo admite llamadas a herramientas y si el flujo permite usar `query_knowledge`. Si hay una base de conocimiento configurada y se cumplen ambas condiciones, AgenticRAG omite la búsqueda automática de ese turno. La herramienta conserva el acceso a las bases seleccionadas.
 
-- Si se admiten las llamadas a herramientas, borra los `_knowledge_base_uuids` del ejecutor para que se omita el paso normal de recuperación previa ingenua.
-- Si no se admiten las llamadas a herramientas, mantiene habilitado el RAG ingenuo como respaldo para que la recuperación de la base de conocimiento no desaparezca por completo.
+La búsqueda automática sigue activa si falla alguna comprobación o si una versión anterior de Core no proporciona el resultado.
 
 ### 2. Inyectar la política de recuperación en el mensaje del sistema (system prompt)
 
@@ -74,15 +73,7 @@ La herramienta combina los resultados, los anota con `knowledge_base_id` y devue
 
 ## Comportamiento de recuperación
 
-Cuando AgenticRAG está habilitado, desactiva el procesamiento previo de RAG ingenuo automático del ejecutor para el flujo actual.
-
-- La recuperación ya no se realiza automáticamente antes de que el modelo responda.
-- La decisión de consultar una base de conocimiento es ahora una decisión deliberada del modelo a través de `query_knowledge`.
-- Si el modelo no llama a la herramienta, no se inyectará ningún contenido de la base de conocimiento en el contexto.
-
-Hay una excepción importante:
-
-- Si el LLM activo no admite llamadas a herramientas, AgenticRAG mantiene habilitado el RAG ingenuo en lugar de desactivarlo.
+En el modo de búsqueda con herramientas, el modelo decide cuándo usar `query_knowledge`. Si no lo hace, el flujo no añade fragmentos de la base de conocimiento al turno.
 
 Esto reduce el ruido de recuperación incondicional, pero también significa que el prompting es importante. Por lo tanto, la implementación actual utiliza **ambos**:
 
@@ -107,8 +98,6 @@ En comparación con el RAG ingenuo, este diseño le brinda:
 - Espacio para la recuperación iterativa, la nueva consulta y el razonamiento sobre múltiples bases de conocimiento.
 
 La desventaja también es real: si el modelo nunca llama a la herramienta, no aparecerá contenido de la base de conocimiento. Es por eso que el complemento agrega explícitamente mensajes orientados a la recuperación, en lugar de asumir que el modelo elegirá naturalmente la recuperación con la frecuencia suficiente.
-
-Esta es también la razón por la cual el complemento ahora detecta la capacidad de llamada a herramientas antes de desactivar el RAG ingenuo. Sin esa protección, habilitar AgenticRAG en un modelo sin capacidad de herramientas rompería accidentalmente la recuperación de la base de conocimiento por completo.
 
 ## Límite de seguridad
 
@@ -150,7 +139,7 @@ Si la consulta de una base de conocimiento falla mientras que otras tienen éxit
 La capa de mensajes está diseñada para comunicar dos cosas al modelo:
 
 - Estas bases de conocimiento son la fuente autorizada para la información dentro del alcance.
-- No existe una recuperación automática de respaldo una vez que AgenticRAG está habilitado.
+- En el modo de búsqueda con herramientas hay que llamar a `query_knowledge` para recuperar fragmentos.
 
 Sin esa guía, un LLM puede confiar demasiado en su conocimiento preentrenado y subutilizar la recuperación. La implementación actual, por lo tanto, refuerza la misma política tanto en la capa de mensajes del sistema como en la capa de mensajes de la herramienta.
 

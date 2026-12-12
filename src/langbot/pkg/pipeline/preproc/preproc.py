@@ -425,6 +425,15 @@ class PreProcessor(stage.PipelineStage):
         # Management commands need the Pipeline binding even when a prompt
         # hook narrows the effective retrieval list. Plugins cannot set _host_ vars.
         query.variables['_host_configured_knowledge_base_uuids'] = configured_kb_uuids.copy()
+        # Tools may have been loaded only for a fallback model. The listener
+        # needs the primary model's capability and the filtered tool source.
+        query.variables['_host_query_knowledge_available'] = bool(
+            llm_model
+            and uses_host_tools
+            and 'func_call' in (llm_model.model_entity.abilities or [])
+            and ToolManager.get_query_tool_source(query, 'query_knowledge')
+            == {'source': 'plugin', 'source_id': 'langbot-team/AgenticRAG'}
+        )
         # Telemetry: the knowledge bases this lane may retrieve from, plus the
         # schema-declared selector fields that selected them.
         try:

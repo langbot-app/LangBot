@@ -43,12 +43,11 @@ Future versions may expose metadata filtering after the ecosystem has a more uni
 
 An AgenticRAG request has four main stages:
 
-### 1. Disable naive retrieval
+### 1. Choose retrieval for the current turn
 
-During `PromptPreProcessing`, the plugin checks whether the active LLM supports tool calling.
+During `PromptPreProcessing`, Core checks whether the active model supports tool calls and the pipeline makes `query_knowledge` available. With a knowledge base selected and both checks confirmed, AgenticRAG skips automatic search for this turn. The tool can still list, search and read the selected knowledge bases.
 
-- if tool calling is supported, it clears the runner's `_knowledge_base_uuids` so the normal naive pre-retrieval step is skipped
-- if tool calling is not supported, it keeps naive RAG enabled as a fallback so KB retrieval does not disappear completely
+If either check fails or an older Core sends no availability signal, automatic search stays on.
 
 ### 2. Inject retrieval policy into the system prompt
 
@@ -76,15 +75,7 @@ The tool merges results, annotates them with `knowledge_base_id`, and returns JS
 
 ## Retrieval Behavior
 
-When AgenticRAG is enabled, it disables the runner's automatic naive RAG pre-processing for the current pipeline.
-
-- Retrieval is no longer performed automatically before the model answers
-- Whether to query a knowledge base is now a deliberate model decision through `query_knowledge`
-- If the model does not call the tool, no KB content will be injected into context
-
-There is one important exception:
-
-- if the active LLM does not support tool calling, AgenticRAG keeps naive RAG enabled instead of disabling it
+In tool mode, the model decides when to call `query_knowledge`. If it skips the call, the pipeline adds no knowledge passages to the turn.
 
 This reduces unconditional retrieval noise, but it also means prompting matters. The current implementation therefore uses **both**:
 
@@ -109,8 +100,6 @@ Compared with naive RAG, this design gives you:
 - room for iterative retrieval, re-querying, and multi-KB reasoning
 
 The downside is also real: if the model never calls the tool, no KB content appears. That is why the plugin explicitly adds retrieval-oriented prompting, instead of assuming the model will naturally choose retrieval often enough.
-
-This is also why the plugin now detects tool-call capability before disabling naive RAG. Without that guard, enabling AgenticRAG on a non-tool-capable model would accidentally break KB retrieval entirely.
 
 ## Security Boundary
 
@@ -152,7 +141,7 @@ If one KB query fails while others succeed, the tool returns a JSON object with 
 The prompting layer is designed to communicate two things to the model:
 
 - these knowledge bases are the authoritative source for in-scope information
-- no fallback automatic retrieval exists once AgenticRAG is enabled
+- In tool mode, only a call to `query_knowledge` retrieves passages.
 
 Without that guidance, an LLM may over-trust its pretrained knowledge and under-use retrieval. The current implementation therefore reinforces the same policy at both the system-prompt layer and the tool-prompt layer.
 
