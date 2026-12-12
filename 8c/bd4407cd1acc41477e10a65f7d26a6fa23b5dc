@@ -1,0 +1,22 @@
+src/langbot/pkg/persistence/alembic/versions/0071_operation_log_unknown.py
+  s_8a9e489fd30dca::t_fb1b2983fcbc7d 35-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8cbd4407cd1acc41477e10a65f7d26a6fa23b5dc",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_fb1b2983fcbc7d": 12
+  }
+}
