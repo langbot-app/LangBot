@@ -1,0 +1,188 @@
+"""Image selection through current retrieval payloads and document-scoped artifact bindings."""
+
+import base64
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+
+from langbot_plugin.api.entities.builtin.provider.message import Message
+from langbot.pkg.api.context import ExecutionContext
+from langbot.pkg.rag.knowledge import document_images, vision
+from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+from langbot.pkg.rag.service.runtime import RAGRuntimeService
+from tests.integration.storage.test_knowledge_artifacts import rows, setup
+from tests.integration.storage.test_knowledge_versions import (  # noqa: F401
+    artifact_replicas,
+    documents,
+    persistence_case,
+    replicas,
+)
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+
+
+def _pdf(sections):
+    """Each page draws one label and optionally one solid-colour embedded figure."""
+    pdf = PdfWriter()
+    for text, color in sections:
+        page = pdf.add_blank_page(360, 480)
+        font = DictionaryObject(
+            {
+                NameObject('/Type'): NameObject('/Font'),
+                NameObject('/Subtype'): NameObject('/Type1'),
+                NameObject('/BaseFont'): NameObject('/Helvetica'),
+            }
+        )
+        resources = DictionaryObject({NameObject('/Font'): DictionaryObject({NameObject('/F'): font})})
+        commands = f'BT /F 10 Tf 20 420 Td ({text}) Tj ET'
+        if color:
+            pic = DecodedStreamObject()
+            pic.update(
+                {
+                    NameObject('/Type'): NameObject('/XObject'),
+                    NameObject('/Subtype'): NameObject('/Image'),
+                    NameObject('/Width'): NumberObject(10),
+                    NameObject('/Height'): NumberObject(10),
+                    NameObject('/BitsPerComponent'): NumberObject(8),
+                    NameObject('/ColorSpace'): NameObject('/DeviceRGB'),
+                }
+            )
+            pic.set_data(bytes(color) * 100)
+            resources[NameObject('/XObject')] = DictionaryObject({NameObject('/Pic'): pdf._add_object(pic)})
+            commands += ' q 100 0 0 100 12 12 cm /Pic Do Q'
+        page[NameObject('/Resources')] = resources
+        stream = DecodedStreamObject()
+        stream.set_data(commands.encode())
+        page[NameObject('/Contents')] = pdf._add_object(stream)
+    buf = io.BytesIO()
+    pdf.write(buf)
+    return buf.getvalue()
+
+
+def _images(parts):
+    return [
+        Image.open(io.BytesIO(base64.b64decode(part.image_base64.split(',', 1)[1]))).getpixel((0, 0))
+        for part in parts
+        if part.type == 'image_base64'
+    ]
+
+
+async def _resolve(d, query, payload):
+    messages = [Message(role='tool', content=json.dumps(payload), tool_call_id='lookup')]
+    resolved = await vision.with_knowledge_images(
+        d.ap,
+        ExecutionContext.from_request(d.context),
+        query,
+        SimpleNamespace(model_entity=SimpleNamespace(abilities=['vision'])),
+        messages,
+        {'run_id': 'run'},
+        SimpleNamespace(is_resource_allowed=lambda *args: True),
+    )
+    assert messages[0].content == json.dumps(payload)
+    return resolved[-1].content
+
+
+async def test_pdf_uses_only_figures_from_matching_page(documents, artifact_replicas):  # noqa: F811
+    d = documents
+    red, blue = (255, 0, 0), (0, 0, 255)
+    # No colour names in the searchable text. The second label is adjacent to the previous page's image.
+    raw = _pdf([('Terminal North', red), ('Terminal South', blue), ('Terminal West', red)])
+    runtime, tasks, _ = await setup(artifact_replicas, kb_id=d.kb_id)
+    runtime.knowledge_base_entity.knowledge_engine_plugin_id = LANGRAG_PLUGIN_ID
+    runtime.knowledge_base_entity.retrieval_mode = 'full_text'
+    d.ap.rag_runtime_service = RAGRuntimeService(d.ap)
+    ingest = d.ap.plugin_connector.call_rag_ingest
+    ingest.side_effect = lambda _, request: {
+        'status': 'completed',
+        'document_id': request['file_object']['metadata']['document_id'],
+    }
+    pdf = await d.ap.artifact_service.create(d.context, 'flight.pdf', raw, 'application/pdf')
+    await runtime.store_artifact(d.context, pdf['id'])
+    await tasks[0]
+    file = (await rows(runtime))[0]
+    doc = await d.ap.knowledge_service.read_document(d.context, d.kb_id, file.uuid)
+    md = doc['markdown']
+    assert len(set(document_images._REFERENCE.findall(md))) == 2 and md.count('![](kb-image:') == 3
+    assert 'base64' not in md
+    parsed = ingest.await_args.args[1]['parsed_content']
+    assert parsed['text'] == md
+    assert [section['page'] for section in parsed['sections']] == [1, 2, 3]
+    assert 'Terminal North' not in parsed['sections'][1]['content']
+    assert 'Terminal South' in parsed['sections'][1]['content']
+    original = await d.ap.knowledge_service.read_file_original(d.context, d.kb_id, file.uuid)
+    assert original['content'] == raw
+    query = SimpleNamespace()
+    page = {'document_id': doc['file_id'], 'items': [{'chunk_id': '2', 'text': 'Terminal South'}]}
+    vision.remember_page(query, d.kb_id, page)
+    parts = await _resolve(d, query, page)
+    pixels = _images(parts)
+    assert len(pixels) == 1 and pixels[0][2] > 240 and pixels[0][0] < 10
+    assert 'unavailable' not in str(parts)
+    # Query results also supply the page when the passage itself has no unique anchor.
+    hit = {'id': 'c2', 'metadata': {'file_id': file.uuid}, 'content': [{'page': 2, 'text': 'Terminal'}]}
+    vision.remember_hits(query, d.kb_id, [hit])
+    assert _images(await _resolve(d, query, [hit])) == pixels
+
+
+async def test_pdf_text_does_not_bind_literal_images_and_unsupported_pdfs_fall_back(documents, monkeypatch):  # noqa: F811
+    d = documents
+    parse = document_images.markdown_with_pdf_images
+    reserved = 'kb-image:art_' + 'a' * 32
+    raw = _pdf([('Ticket ' + reserved + ' data:image/png;base64,YQ==', (10, 20, 30))])
+    md, images = await parse(d.ap, d.context, raw)
+    assert reserved not in md and 'base64' not in md and len(images) == 1
+    assert await parse(d.ap, d.context, _pdf([('Ticket', None)])) == (None, set())
+    assert await parse(d.ap, d.context, b'%PDF-invalid') == (None, set())
+    monkeypatch.setattr(document_images, 'MAX_IMAGES', 0)
+    assert await parse(d.ap, d.context, raw) == (None, set())
+
+
+def _section(i, color):
+    buf = io.BytesIO()
+    Image.new('RGB', (32, 32), color).save(buf, 'PNG')
+    data = base64.b64encode(buf.getvalue()).decode()
+    return f'Section {i}\n![image](data:image/png;base64,{data})'
+
+
+async def test_duplicate_captions_prioritize_anchor_share_slots_and_signal_omission(documents):  # noqa: F811
+    d = documents
+    create = d.ap.knowledge_service.create_document
+    md = '\n\n'.join(_section(i, c) for i, c in enumerate(['black', 'yellow', 'red', 'blue'], 1))
+    a = await create(d.context, d.kb_id, 'manual.md', md)
+    b = await create(d.context, d.kb_id, 'separate.md', _section(5, 'white'))
+    hits = [
+        {'id': 'c4', 'metadata': {'file_id': a['file_id']}, 'content': [{'text': 'Section 4\nimage'}]},
+        {'id': 'c5', 'metadata': {'file_id': b['file_id']}, 'content': [{'text': 'Section 5\nimage'}]},
+    ]
+    query = SimpleNamespace()
+    vision.remember_hits(query, d.kb_id, hits)
+    # An adapter truncated or rewrote the text but kept the result identity.
+    payload = [{**hit, 'content': [{'text': '…'}]} for hit in hits]
+    parts = await _resolve(d, query, payload)
+    pixels = _images(parts)
+    assert len(pixels) == 3
+    assert pixels[0][2] > 240 and pixels[0][0] < 10
+    assert min(pixels[1]) > 240
+    assert 'unavailable' in parts[-1].text
+
+
+async def test_local_agent_accepts_only_unambiguous_truncated_passages_in_rank_order():
+    common = 'Long introductory paragraph for a timetable'
+    hits = [
+        vision._Hit('kb', 'one', 'a', common + ' north'),
+        vision._Hit('kb', 'two', 'b', common + ' south'),
+        vision._Hit('kb', 'three', 'c', 'third'),
+    ]
+
+    def selected(*contents):
+        body = {'type': 'langbot_retrieved_context', 'data': {'chunks': [{'content': t} for t in contents]}}
+        return [hit.file_id for hit in vision._selected(hits, json.dumps(body), False)]
+
+    assert selected(common + '…') == []
+    assert selected('third', common + ' so…') == ['three', 'two']
+    assert list(vision._selected(hits, '[{"metadata": {"file_id": "two"}, "id": "a"}]', True)) == []

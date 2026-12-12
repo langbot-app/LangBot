@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+import contextlib
 import io
 import inspect
 import mimetypes
@@ -19,7 +20,7 @@ from langbot.pkg.core.task_boundary import run_in_workspace_uow
 from langbot.pkg.entity.persistence import rag as persistence_rag
 from langbot.pkg.i18n import t
 from langbot.pkg.plugin.errors import PluginNotInstalledError
-from langbot.pkg.rag.service.text_store import draft_document_id, draft_owner
+from langbot.pkg.rag.service.text_store import draft_document_id, draft_owner, upload_document_id
 from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFoundError
 from langbot.pkg.telemetry import usage
 
@@ -149,6 +150,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         if existing is not None and existing is not current_task and not existing.done():
             raise RuntimeError('Knowledge file ingestion is already running')
         self._ingestion_tasks[key] = current_task
+        generation = upload_document_id(file.uuid) if self._supports_markdown_index() else None
         engine_document_id = None
         dispatched = False
         confirmed_failure = False
@@ -228,6 +230,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     raw = (await self._read_artifact_file(execution_context, file))['content']
                     markdown = document_images.markdown_with_images(raw, archive)
                     del raw
+                elif file.extension == 'pdf':
+                    raw = (await self._read_artifact_file(execution_context, file))['content']
+                    pdf_text, images = await document_images.markdown_with_pdf_images(self.ap, source_context, raw)
+                    del raw
+                    if pdf_text is not None:
+                        parsed_content = document_images.pdf_content(pdf_text)
                 if isinstance(markdown, str):
                     markdown, images = await document_images.prepare_images(
                         self.ap, source_context, file.uuid, markdown, archive=archive
@@ -239,12 +247,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             result = await self._ingest_document(
                 execution_context,
                 {
-                    'document_id': file.uuid,
+                    'document_id': generation or file.uuid,
                     'filename': file.file_name,
                     'extension': file.extension,
                     'file_size': file_size,
                     'mime_type': mime_type,
-                    **({'extra': {'return_markdown': True}} if self._supports_markdown_index() else {}),
+                    **({'extra': {'return_markdown': True}} if generation else {}),
                 },
                 f'artifact:{file.uuid}' if file.artifact_id else file.file_name,  # scoped runtime handle
                 parsed_content=parsed_content,
@@ -255,7 +263,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             # for cleanup too. Never coerce or normalize an opaque engine ID.
             returned_id = result.get('document_id')
             if isinstance(returned_id, str) and returned_id.strip():
-                engine_document_id = returned_id
+                engine_document_id = file.uuid if generation else returned_id
             if result.get('status') == 'failed':
                 confirmed_failure = engine_document_id is not None
                 error_msg = result.get('error_message', 'Plugin ingestion returned failed status')
@@ -263,19 +271,38 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             if engine_document_id is None:
                 raise ValueError('Plugin ingestion must return a nonempty string document_id')
 
-            # Commit the identity and completion together, never a status-only
-            # success that loses the only way to address the upstream document.
-            if not await self._set_file_status(
-                execution_context,
-                file.uuid,
-                'completed',
-                markdown=(result.get('metadata') or {}).get('markdown') if self._supports_markdown_index() else None,
-                image_context=source_context,
-                images=images,
-                engine_document_id=engine_document_id,
-                expected_statuses=('processing',),
-            ):
-                raise WorkspaceNotFoundError('Knowledge file not found or ingestion interrupted')
+            if generation and (returned_id != generation or result.get('status') != 'completed'):
+                raise ValueError('LangRAG did not confirm the staged upload')
+            markdown = None
+            if generation:
+                markdown = (result.get('metadata') or {}).get('markdown')
+                if parsed_content is not None and isinstance(parsed_content.get('text'), str):
+                    # This is also the authoritative source for image references.
+                    markdown = parsed_content['text']
+                if images and not isinstance(markdown, str):
+                    raise ValueError('Missing Markdown for the uploaded images')
+
+            # A staged index, its complete Markdown, image holders and file status
+            # must become visible in a single commit, including for blank documents.
+            transaction = (
+                self.ap.persistence_mgr.tenant_write_uow(execution_context.workspace_uuid, operation='knowledge')
+                if generation
+                else contextlib.nullcontext()
+            )
+            async with transaction:
+                if generation:
+                    await self.publish_markdown_index(execution_context, file, generation)
+                if not await self._set_file_status(
+                    execution_context,
+                    file.uuid,
+                    'completed',
+                    markdown=markdown,
+                    image_context=source_context,
+                    images=images,
+                    engine_document_id=engine_document_id,
+                    expected_statuses=('processing',),
+                ):
+                    raise WorkspaceNotFoundError('Knowledge file not found or ingestion interrupted')
             cleanup_upload = True
 
         except (Exception, asyncio.CancelledError) as e:
@@ -295,8 +322,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                         expected_statuses=('pending', 'processing') if cancelled else ('processing',),
                     )
                     cleanup_upload = changed and status == 'failed'
+                    if changed and generation:
+                        # The terminal row closes admission for any delayed batch.
+                        # If cleanup fails, deleting this row will retry it.
+                        await self.discard_markdown_index(execution_context, generation)
             except Exception:
-                self.ap.logger.warning(f'Skipping stale RAG task status update for file {file.uuid}')
+                self.ap.logger.warning(f'Knowledge ingestion recovery incomplete for file {file.uuid}', exc_info=True)
             raise
         finally:
             if self._ingestion_tasks.get(key) is current_task:
@@ -872,7 +903,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     'mime_type': 'text/markdown',
                 },
                 '',
-                parsed_content={'text': markdown},
+                parsed_content=document_images.pdf_content(markdown) if file.extension == 'pdf' else {'text': markdown},
             )
             if result.get('status') != 'completed' or result.get('document_id') != generation:
                 raise ValueError(result.get('error_message') or 'The knowledge engine could not build this revision')
@@ -969,15 +1000,23 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             raise RuntimeError(
                 'Cannot delete a file while ingestion is pending or processing; wait for the task to finish'
             )
-        if file.status == 'interrupted':
+        incomplete = self._supports_markdown_index() and file.status in {'failed', 'interrupted'}
+        if file.status == 'interrupted' and not incomplete:
             raise RuntimeError(
                 'Knowledge ingestion was interrupted; its remote outcome is unknown. '
                 'The file, upload and known engine identity were retained. '
                 'Check plugin/upstream state and stop or settle the old ingestion before operator reconciliation; '
                 'automatic deletion or re-ingestion is unsafe.'
             )
+        if incomplete:
+            task = self._ingestion_tasks.get((execution_context.workspace_uuid, self.get_uuid(), file_id))
+            if task is not None and not task.done():
+                raise RuntimeError('Wait for the upload worker to stop before removing this document')
         document_id = file.engine_document_id if file.engine_document_id is not None else file_id
-        if await self._delete_document(execution_context, document_id) is not True:
+        if self._supports_markdown_index() and file.index_generation:
+            # A delayed delete must target this physical generation, never its replacement.
+            document_id = file.index_generation
+        if not incomplete and await self._delete_document(execution_context, document_id) is not True:
             raise RuntimeError(
                 'Knowledge engine did not confirm document deletion; the file was retained. '
                 'Check the engine configuration and plugin logs before retrying.'
@@ -986,6 +1025,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         # The plugin call may outlive the original placement generation.
         await self._assert_execution_context(execution_context)
         async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid):
+            if incomplete:
+                await self._remove_incomplete_index(execution_context, file_id)
             if self._supports_markdown_index():
                 await document_images.release_images(self.ap, execution_context, [file_id])
             if file.artifact_id:
@@ -1002,15 +1043,49 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 .where(persistence_rag.File.uuid == file_id)
             )
             if self._supports_markdown_index():
-                statement = statement.returning(persistence_rag.File.index_generation)
+                statement = statement.where(persistence_rag.File.index_generation == file.index_generation).returning(
+                    persistence_rag.File.uuid
+                )
             removed = await self.ap.persistence_mgr.execute_async(statement)
-            generation = removed.scalar_one_or_none() if self._supports_markdown_index() else None
-            if generation:
+            if self._supports_markdown_index() and removed.scalar_one_or_none() is None:
+                raise VectorIndexConflict('Document changed during deletion. Refresh and retry.')
+            if self._supports_markdown_index() and file.index_generation:
                 await self.ap.rag_runtime_service.text_store.delete_document(
                     execution_context, self.get_uuid(), file_id
                 )
-        if generation:
-            await self.discard_markdown_index(execution_context, generation)
+
+    async def _remove_incomplete_index(self, execution_context, file_id):
+        """Only Core-owned LangRAG uploads can be retired without an upstream acknowledgement."""
+        workspace = execution_context.workspace_uuid
+        kb_id = self.get_uuid()
+        kb, file = persistence_rag.KnowledgeBase, persistence_rag.File
+        locked = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.update(kb)
+            .where(
+                kb.workspace_uuid == workspace, kb.uuid == kb_id, kb.deleting.is_(False), self._same_index_settings()
+            )
+            .values(updated_at=kb.updated_at)
+        )
+        if locked.rowcount != 1:
+            raise VectorIndexConflict('Knowledge base configuration changed. Retry removing the document.')
+        pending = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.select(file.uuid).where(
+                file.workspace_uuid == workspace,
+                file.kb_id == kb_id,
+                file.uuid == file_id,
+                file.status.in_(('failed', 'interrupted')),
+            )
+        )
+        if pending.first() is None:
+            raise WorkspaceNotFoundError('Incomplete upload not found')
+        # Pre-staging attempts may have written directly under the public ID.
+        generations = [upload_document_id(file_id), file_id]
+        for generation in generations:
+            await self.ap.rag_runtime_service.text_store.delete_document(execution_context, kb_id, generation)
+        if self.knowledge_base_entity.retrieval_mode in {'vector', 'hybrid'}:
+            await self.ap.vector_db_mgr.delete_by_file_id(
+                execution_context=execution_context, knowledge_base_uuid=kb_id, file_ids=generations
+            )
 
     def get_uuid(self) -> str:
         """Get the UUID of the knowledge base"""
@@ -1103,6 +1178,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
         # Inject knowledge_base_id into file metadata as required by SDK schema
         file_metadata['knowledge_base_id'] = kb.uuid
+        if self._supports_markdown_index() and draft_owner(file_metadata['document_id']):
+            file_metadata.setdefault('extra', {})['staged_index'] = True
 
         context_data = {
             'file_object': {

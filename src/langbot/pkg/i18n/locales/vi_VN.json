@@ -1,6 +1,12 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "Kiểm tra các bước đã thực hiện. Gửi nhiệm vụ, câu hỏi này và câu trả lời của bạn trong một tin nhắn mới.",
   "No answer was applied. Check what already ran and ask for a new prompt.": "Câu trả lời chưa được áp dụng. Kiểm tra các bước đã thực hiện và yêu cầu đặt lại câu hỏi.",
+  "Remove interrupted uploads before changing the vector index": "Hãy xóa các mục tải lên bị gián đoạn trước khi thay đổi chỉ mục vectơ.",
+  "Wait for document ingestion to finish before changing the vector index": "Đợi xử lý xong tài liệu trước khi thay đổi chỉ mục vectơ.",
+  "Wait for the upload worker to stop before removing this document": "Đợi quá trình tải lên dừng lại trước khi xóa tài liệu này.",
+  "Document changed during deletion. Refresh and retry.": "Tài liệu đã thay đổi trong khi xóa. Hãy làm mới trang và thử lại.",
+  "Knowledge base configuration changed. Retry removing the document.": "Cấu hình cơ sở tri thức đã thay đổi. Hãy thử xóa tài liệu lần nữa.",
+  "Enable a vector database in the instance configuration first": "Trước tiên, hãy bật cơ sở dữ liệu vectơ trong cấu hình phiên bản.",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "Đã tắt lưu trữ vectơ. Hãy bật cơ sở dữ liệu vectơ hoặc để trống mô hình nhúng.",
   "LangBot push test": "Kiểm tra gửi tin LangBot",
   "Regenerating reply": "Đang tạo lại phản hồi",

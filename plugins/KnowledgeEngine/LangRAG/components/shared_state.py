@@ -18,10 +18,8 @@ than assuming no fence.
 """
 import asyncio
 import hashlib
-import inspect
 import json
 import logging
-from functools import wraps
 from weakref import WeakValueDictionary
 
 logger = logging.getLogger(__name__)
@@ -29,7 +27,6 @@ logger = logging.getLogger(__name__)
 FENCE_KEY_PREFIX = 'ke.fence.v1.'
 # Fallback fence scope when the wrapped method carries no knowledge-base identity.
 _INSTALLATION_FENCE_KEY = FENCE_KEY_PREFIX + 'installation'
-_IDENTITY_ARGUMENTS = ('collection_id', 'kb_id', 'knowledge_base_id')
 
 
 class AmbiguousMutationError(RuntimeError):
@@ -94,38 +91,6 @@ async def _settle_commit(task, on_cancel=None):
     if task.cancelled():
         return cancelled, asyncio.CancelledError()
     return cancelled, task.exception()
-
-
-def _kb_identity(method, instance, args, kwargs):
-    """Extract the knowledge-base identity from a serialized method's arguments.
-
-    Reads a ``collection_id`` / ``kb_id`` / ``knowledge_base_id`` argument first,
-    then an argument exposing ``get_collection_id()`` or ``knowledge_base_id``
-    (retrieval passes the whole context). Returns ``None`` when the wrapped
-    method carries no knowledge-base identity, in which case the caller falls
-    back to an installation-wide lock and fence.
-    """
-    try:
-        bound = inspect.signature(method).bind_partial(instance, *args, **kwargs)
-    except (TypeError, ValueError):
-        return None
-    for name in _IDENTITY_ARGUMENTS:
-        value = bound.arguments.get(name)
-        if isinstance(value, str) and value:
-            return value
-    for value in bound.arguments.values():
-        getter = getattr(value, 'get_collection_id', None)
-        if callable(getter):
-            try:
-                identity = getter()
-            except Exception:
-                continue
-            if isinstance(identity, str) and identity:
-                return identity
-        identity = getattr(value, 'knowledge_base_id', None)
-        if isinstance(identity, str) and identity:
-            return identity
-    return None
 
 
 def _kb_fence_key(kb_identity):
@@ -222,7 +187,7 @@ class SerialState:
                 await self.fence(plugin, kb_identity, 'ambiguous mutation')
                 raise
 
-    async def mutate(self, plugin, kb_identity, operation, reason):
+    async def mutate(self, plugin, kb_identity, operation, reason, *, isolated=False):
         """Run a mutation that was dispatched to the Host.
 
         A dispatched call whose outcome is unknown fences this knowledge base; a
@@ -232,6 +197,10 @@ class SerialState:
         raised in the same step as the cancellation: sibling operations fail
         closed instead of queueing behind an unsettled vector mutation.
         """
+        if isolated:
+            # Core alone publishes or retires immutable generations. A failed
+            # attempt cannot overwrite a different generation or a sibling file.
+            return await settle(asyncio.create_task(operation()))
         binding = self.binding(plugin)
         fence_key = _kb_fence_key(kb_identity)
         task = asyncio.create_task(operation())
@@ -301,18 +270,3 @@ class SerialState:
             self._locks.pop(key, None)
         self._fenced.pop(binding, None)
         self._fence_loaded.discard(binding)
-
-
-def serialized(method=None, *, allow_fenced=False):
-    def decorate(func):
-        @wraps(func)
-        async def call(self, *args, **kwargs):
-            return await self._state.run(
-                self.plugin,
-                _kb_identity(func, self, args, kwargs),
-                lambda: func(self, *args, **kwargs),
-                allow_fenced=allow_fenced,
-            )
-        return call
-
-    return decorate if method is None else decorate(method)

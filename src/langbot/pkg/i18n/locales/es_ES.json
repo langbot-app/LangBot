@@ -1,6 +1,12 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "Comprueba qué pasos ya se completaron. Envía la tarea, esta pregunta y tu respuesta en un mensaje nuevo.",
   "No answer was applied. Check what already ran and ask for a new prompt.": "No se aplicó la respuesta. Comprueba qué pasos ya se completaron y pide que se repita la pregunta.",
+  "Remove interrupted uploads before changing the vector index": "Elimina las cargas interrumpidas antes de cambiar el índice vectorial.",
+  "Wait for document ingestion to finish before changing the vector index": "Espera a que termine el procesamiento de los documentos antes de cambiar el índice vectorial.",
+  "Wait for the upload worker to stop before removing this document": "Espera a que se detenga la carga antes de eliminar el documento.",
+  "Document changed during deletion. Refresh and retry.": "El documento cambió durante la eliminación. Actualiza la página y vuelve a intentarlo.",
+  "Knowledge base configuration changed. Retry removing the document.": "La configuración de la base de conocimientos ha cambiado. Vuelve a eliminar el documento.",
+  "Enable a vector database in the instance configuration first": "Primero activa una base de datos vectorial en la configuración de la instancia.",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "El almacenamiento vectorial está desactivado. Activa una base de datos vectorial o deja vacío el modelo de embeddings.",
   "LangBot push test": "Prueba de envío de LangBot",
   "Regenerating reply": "Regenerando la respuesta",

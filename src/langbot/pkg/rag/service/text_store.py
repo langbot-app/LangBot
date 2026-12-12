@@ -9,7 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from langbot.pkg.api.http.context import ExecutionContext
-from langbot.pkg.entity.persistence.rag import KnowledgeBase, KnowledgeDocument, KnowledgeTextChunk
+from langbot.pkg.entity.persistence.rag import File, KnowledgeBase, KnowledgeDocument, KnowledgeTextChunk
 from langbot.pkg.persistence.dialect import knowledge_search_query, upsert_insert
 from langbot.pkg.vector.filter_utils import normalize_filter
 from langbot.pkg.vector.vdbs.chroma_fts import build_fts_query, prepare_fts_text
@@ -34,21 +34,41 @@ def _scope(table, workspace_uuid, kb_id):
 # LangRAG upload identities are Host file UUIDs. Revision builds use a private
 # namespace until their source revision and all chunk rows can be published together.
 _DRAFT_PREFIX = 'edit:'
+_UPLOAD_PREFIX = 'edit:upload:'
 
 
 def draft_document_id(file_id: str) -> str:
     return f'{_DRAFT_PREFIX}{uuid.uuid4().hex}:{file_id}'
 
 
+def upload_document_id(file_id: str) -> str:
+    # Each upload owns a new file UUID. Its staging ID survives a worker restart.
+    return _UPLOAD_PREFIX + file_id
+
+
+def upload_owner(document_id: str) -> str | None:
+    return document_id.removeprefix(_UPLOAD_PREFIX) if document_id.startswith(_UPLOAD_PREFIX) else None
+
+
 def draft_owner(document_id: str) -> str | None:
     if not document_id.startswith(_DRAFT_PREFIX):
         return None
+    if owner := upload_owner(document_id):
+        return owner
     nonce, separator, file_id = document_id[len(_DRAFT_PREFIX) :].partition(':')
     return file_id if separator and len(nonce) == 32 and file_id else None
 
 
 def published_scope(table, workspace_uuid, kb_id):
-    return sa.and_(_scope(table, workspace_uuid, kb_id), ~table.c.document_id.startswith(_DRAFT_PREFIX))
+    # Pre-staging uploads could leave a partial index under the public file ID.
+    # Standalone engine documents without a Host file retain their existing visibility.
+    incomplete = sa.exists().where(
+        File.workspace_uuid == workspace_uuid,
+        File.kb_id == kb_id,
+        File.uuid == table.c.document_id,
+        File.status != 'completed',
+    )
+    return sa.and_(_scope(table, workspace_uuid, kb_id), ~table.c.document_id.startswith(_DRAFT_PREFIX), ~incomplete)
 
 
 def _filters(filters: dict | None) -> list:

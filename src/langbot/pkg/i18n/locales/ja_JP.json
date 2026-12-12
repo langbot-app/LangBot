@@ -1,6 +1,12 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "完了した手順を確認してから、元のタスク、この質問、回答を新しいメッセージで送ってください。",
   "No answer was applied. Check what already ran and ask for a new prompt.": "回答は反映されていません。完了した手順を確認してから、もう一度質問するよう依頼してください。",
+  "Remove interrupted uploads before changing the vector index": "中断したアップロードを削除してからベクトルインデックスを変更してください。",
+  "Wait for document ingestion to finish before changing the vector index": "文書の処理が完了してからベクトルインデックスを変更してください。",
+  "Wait for the upload worker to stop before removing this document": "アップロードの停止を待ってからこの文書を削除してください。",
+  "Document changed during deletion. Refresh and retry.": "削除中に文書が更新されました。再読み込みして再試行してください。",
+  "Knowledge base configuration changed. Retry removing the document.": "ナレッジベースの設定が変更されました。文書の削除を再試行してください。",
+  "Enable a vector database in the instance configuration first": "先にインスタンス設定でベクトルデータベースを有効にしてください。",
   "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "ベクトルストレージが無効です。ベクトルデータベースを有効にするか、埋め込みモデルを空欄にしてください。",
   "LangBot push test": "LangBot プッシュテスト",
   "Regenerating reply": "応答を再生成しています",
