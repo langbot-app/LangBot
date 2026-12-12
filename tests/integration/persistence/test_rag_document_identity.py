@@ -16,7 +16,7 @@ from alembic.script import ScriptDirectory
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence.base import Base
-from langbot.pkg.entity.persistence.artifact import Artifact
+from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
 from langbot.pkg.entity.persistence.content import ContentObject
 from langbot.pkg.entity.persistence.skill import SkillVersion
 from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
@@ -116,7 +116,14 @@ async def create_schema(engine, *, legacy=False):
         else:
             await conn.run_sync(
                 lambda sync: Base.metadata.create_all(
-                    sync, tables=[ContentObject.__table__, SkillVersion.__table__, Artifact.__table__, File.__table__]
+                    sync,
+                    tables=[
+                        ContentObject.__table__,
+                        SkillVersion.__table__,
+                        Artifact.__table__,
+                        ArtifactReference.__table__,
+                        File.__table__,
+                    ],
                 )
             )
         for workspace in ('workspace-a', 'workspace-b'):
@@ -631,6 +638,122 @@ async def test_read_passages_returns_ordered_scoped_source_text(runtime, databas
         await conn.execute(sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(deleting=True))
     with pytest.raises(WorkspaceNotFoundError):
         await runtime.read_passages(CONTEXT, chunk_id='qa2')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['full_text', 'hybrid'])
+async def test_staged_upload_and_interrupted_cleanup(runtime, database, tmp_path, mode):
+    from langbot.pkg.entity.persistence.rag import KnowledgeFileVersion, KnowledgeTextChunk
+    from langbot.pkg.rag.knowledge import vector_index
+    from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+    from langbot.pkg.rag.service.runtime import RAGRuntimeService
+    from langbot.pkg.rag.service.text_store import upload_document_id
+    from langbot.pkg.vector.mgr import VectorDBManager
+    from langbot.pkg.vector.vdbs.chroma import ChromaVectorDatabase
+
+    await run_alembic_stamp(database, '0068_session_push_webhooks')
+    await run_alembic_upgrade(database, '0069_knowledge_full_text')
+    async with database.begin() as conn:
+        await conn.run_sync(lambda sync: KnowledgeFileVersion.__table__.create(sync))
+        await conn.execute(
+            sa.update(KnowledgeBase)
+            .where(KnowledgeBase.uuid == 'kb-a')
+            .values(knowledge_engine_plugin_id=LANGRAG_PLUGIN_ID, retrieval_mode=mode)
+        )
+    ap = runtime.ap
+    runtime.knowledge_base_entity.knowledge_engine_plugin_id = LANGRAG_PLUGIN_ID
+    runtime.knowledge_base_entity.retrieval_mode = mode
+    ap.rag_runtime_service = service = RAGRuntimeService(ap)
+    embedded = mode == 'hybrid'
+    if embedded:
+        ap.instance_config = SimpleNamespace(data={'vdb': {'use': 'chroma'}})
+        ap.vector_db_mgr = VectorDBManager(ap)
+        ap.vector_db_mgr.vector_db = ChromaVectorDatabase(ap, base_path=tmp_path / 'upload-vectors')
+
+    async def write(doc, word):
+        await service.vector_upsert(
+            CONTEXT,
+            'kb-a',
+            [[1.0, 0.0]] if embedded else None,
+            [doc + '_0'],
+            [{'file_id': doc, 'document_id': doc}],
+            [word],
+        )
+
+    async def ingest(_plugin, request):
+        metadata = request['file_object']['metadata']
+        assert metadata['extra']['staged_index'] is True
+        doc = metadata['document_id']
+        word = doc.rsplit(':', 1)[1]
+        await write(doc, word)
+        assert not await service.text_store.search(CONTEXT, 'kb-a', word, 5)
+        assert not await service.text_store.get_by_ids(CONTEXT, 'kb-a', [doc + '_0'])
+        if word == 'broken':
+            return {'document_id': doc, 'status': 'failed', 'error_message': 'second batch failed'}
+        if word == 'abandoned':
+            raise ConnectionError('lost acknowledgement')
+        return {'document_id': doc, 'status': 'completed', 'metadata': {'markdown': word}}
+
+    ap.plugin_connector.call_rag_ingest.side_effect = ingest
+    try:
+        await runtime._store_file_task(CONTEXT, await seed(runtime, file_id='neighbor'), Mock())
+        source = await read_file_row(runtime, 'neighbor')
+        assert (source['status'], source['document_version'], source['engine_document_id']) == (
+            'completed',
+            1,
+            'neighbor',
+        )
+        assert source['index_generation'] == upload_document_id('neighbor')
+        for name, state, reason in [
+            ('broken', 'failed', 'second batch'),
+            ('abandoned', 'interrupted', 'lost acknowledgement'),
+        ]:
+            with pytest.raises(Exception, match=reason):
+                await runtime._store_file_task(CONTEXT, await seed(runtime, file_id=name), Mock())
+            assert (await read_file_row(runtime, name))['status'] == state
+            assert not await service.text_store.search(CONTEXT, 'kb-a', name, 5)
+            with pytest.raises(WorkspaceNotFoundError):
+                await runtime.read_passages(CONTEXT, document_id=name)
+            assert (await service.vector_list(CONTEXT, 'kb-a'))[1] == 1
+            if embedded:
+                assert (await ap.vector_db_mgr.list_by_filter(CONTEXT, 'kb-a'))[1] == 1
+                if state == 'interrupted':
+                    with pytest.raises(vector_index.VectorIndexConflict, match='interrupted'):
+                        await vector_index.prepare(ap, CONTEXT, 'kb-a', False)
+            await runtime.delete_file(CONTEXT, name)
+            with pytest.raises(WorkspaceNotFoundError):
+                await write(upload_document_id(name), 'late')
+            with pytest.raises(WorkspaceNotFoundError):
+                await service.vector_upsert(
+                    CONTEXT,
+                    'kb-a',
+                    [[1.0, 0.0]] if embedded else None,
+                    ['late'],
+                    [{'file_id': name}],
+                    ['late'],
+                    plugin_id=LANGRAG_PLUGIN_ID,
+                )
+        ap.plugin_connector.call_rag_delete_document.assert_not_called()
+        with pytest.raises(WorkspaceNotFoundError, match='generation has changed'):
+            await service.vector_delete(CONTEXT, 'kb-a', ['neighbor'], plugin_id=LANGRAG_PLUGIN_ID)
+        assert (await service.text_store.search(CONTEXT, 'kb-a', 'neighbor', 5))[0]['metadata']['file_id'] == 'neighbor'
+        async with database.begin() as conn:
+            assert (await conn.execute(sa.select(KnowledgeTextChunk.document_id))).scalars().all() == ['neighbor']
+
+        async def retire(plugin_id, doc_id, kb_id):
+            assert doc_id == upload_document_id('neighbor')
+            return await service.vector_delete(CONTEXT, kb_id, [doc_id], plugin_id=plugin_id) == 1
+
+        ap.plugin_connector.call_rag_delete_document.side_effect = retire
+        await runtime.delete_file(CONTEXT, 'neighbor')
+        assert not await service.text_store.search(CONTEXT, 'kb-a', 'neighbor', 5)
+        if embedded:
+            assert not (await ap.vector_db_mgr.list_by_filter(CONTEXT, 'kb-a'))[1]
+            state, _ = await vector_index.prepare(ap, CONTEXT, 'kb-a', False)
+            assert state['status'] == 'disabling'
+    finally:
+        if embedded:
+            await ap.vector_db_mgr.shutdown()
 
 
 @pytest.mark.asyncio

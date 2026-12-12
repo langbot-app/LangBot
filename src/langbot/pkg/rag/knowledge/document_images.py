@@ -5,6 +5,7 @@ import base64
 import binascii
 import hashlib
 import io
+import logging
 import posixpath
 import re
 from urllib.parse import unquote
@@ -13,11 +14,15 @@ import sqlalchemy as sa
 from PIL import Image
 
 from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
+from langbot.pkg.storage.artifact_reader import pdf_read_limits
+from langbot.pkg.storage.artifacts import MAX_ARTIFACT_BYTES
 
+logger = logging.getLogger(__name__)
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_PIXELS = 25_000_000
 MAX_IMAGES = 32
 MAX_TOTAL = 40 * 1024 * 1024
+MAX_PDF_IMAGE_PAGES = 100
 HOLDER = 'knowledge_image'
 IMAGE_ID = re.compile(r'art_[0-9a-f]{32}')
 _FORMATS = {'PNG': 'image/png', 'JPEG': 'image/jpeg', 'WEBP': 'image/webp', 'GIF': 'image/gif'}
@@ -102,6 +107,85 @@ def markdown_with_images(raw: bytes, archive) -> str | None:
     except UnicodeDecodeError:
         # Existing Chinese archives may use a local encoding.
         return raw.decode('gb18030')
+
+
+def _pdf_pages(raw: bytes):
+    """Extract displayed raster resources only. Leave ordinary PDFs to the configured parser."""
+    from pypdf import PdfReader
+
+    if len(raw) > MAX_ARTIFACT_BYTES or not raw.startswith(b'%PDF-'):
+        return []
+    with pdf_read_limits(stream_bytes=MAX_IMAGE_BYTES):
+        reader = PdfReader(io.BytesIO(raw), strict=True)
+        if reader.is_encrypted or len(reader.pages) > MAX_PDF_IMAGE_PAGES:
+            return []
+        figures = []
+        count = total = 0
+        for page in reader.pages:
+            images = page.images
+            count += len(images)
+            if count > MAX_IMAGES:
+                raise ImageBudget('Too many embedded PDF images.')
+            page_images = []
+            for image in images:
+                if not image.is_displayed:
+                    continue
+                total += len(image.data)
+                if total > MAX_TOTAL:
+                    raise ImageBudget('Embedded PDF images exceed the document limit.')
+                _inspect(image.data, False)
+                page_images.append(image.data)
+            figures.append(page_images)
+        if not total:
+            return []
+
+        pages = []
+        size = 0
+        for page, images in zip(reader.pages, figures, strict=True):
+            # Literal strings in a PDF must never become bindings to unrelated artifacts.
+            text = _REFERENCE.sub('', _DATA.sub('', page.extract_text() or ''))
+            size += len(text.encode()) + 5 + 64 * len(images)
+            if size > 4 * 1024 * 1024:
+                raise ImageBudget('PDF with embedded images exceeds the Markdown limit.')
+            pages.append((text, images))
+        return pages
+
+
+async def markdown_with_pdf_images(ap, context, raw: bytes) -> tuple[str | None, set[str]]:
+    """Create temporary image artifacts; the upload transaction binds them with its Markdown."""
+    gate = ap.__dict__.setdefault('_knowledge_image_gate', asyncio.Semaphore(2))
+    try:
+        async with gate:
+            pages = await asyncio.to_thread(_pdf_pages, raw)
+    except Exception as exc:
+        # Image extraction is optional. The original parser still determines text/error status.
+        logger.warning('Cannot extract PDF figures, using the text parser (%s)', type(exc).__name__)
+        return None, set()
+    if not pages:
+        return None, set()
+
+    created = {}
+    markdown = []
+    for text, images in pages:
+        parts = [text]
+        for image in images:
+            digest = hashlib.sha256(image).digest()
+            if digest not in created:
+                created[digest] = (await create_image(ap, context, image))['id']
+            parts.append(f'![](kb-image:{created[digest]})')
+        markdown.append('\n\n'.join(parts))
+    # A form feed lets vision select illustrations from the matched page without indexing labels.
+    return '\n\n\f\n\n'.join(markdown), set(created.values())
+
+
+def pdf_content(markdown: str) -> dict:
+    """Index illustrated pages individually so adjacent short pages do not share a hit."""
+    result: dict = {'text': markdown}
+    if 'kb-image:art_' in markdown and 0 < markdown.count('\f') < MAX_PDF_IMAGE_PAGES:
+        result['sections'] = [
+            {'page': number, 'content': content.strip()} for number, content in enumerate(markdown.split('\f'), 1)
+        ]
+    return result
 
 
 async def prepare_images(ap, context, file_id: str, markdown: str, *, archive=None) -> tuple[str, set[str]]:

@@ -11,7 +11,8 @@ import sqlalchemy
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence import rag as persistence_rag
-from langbot.pkg.rag.service.text_store import TextStore
+from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+from langbot.pkg.rag.service.text_store import TextStore, draft_owner, upload_owner
 from langbot.pkg.vector.vdb import rrf_fuse
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
@@ -95,6 +96,8 @@ class RAGRuntimeService:
         ids: list[str],
         metadata: list[dict[str, Any]] | None = None,
         documents: list[str] | None = None,
+        *,
+        plugin_id: str | None = None,
     ) -> None:
         """Store text in the business database, leaving pre-migration collections untouched."""
         kb, mode = await self._resolve_knowledge_base(execution_context, collection_id, for_write=True)
@@ -123,6 +126,28 @@ class RAGRuntimeService:
             execution_context.workspace_uuid, operation='knowledge'
         ) as uow:
             await self._lock_chunk_writes(uow, execution_context, kb, mode)
+            # An RPC may outlive its original task. Check ownership under the same
+            # KB lock as publication and cleanup, before writing either index.
+            uploads = set()
+            for meta in metadatas:
+                document = meta.get('file_id') or meta.get('document_id') or ''
+                if owner := upload_owner(document):
+                    uploads.add(owner)
+                elif plugin_id == LANGRAG_PLUGIN_ID and document and not draft_owner(document):
+                    # A pre-upgrade worker may still write under a public file ID.
+                    uploads.add(document)
+            if uploads:
+                file = persistence_rag.File
+                active = await uow.execute(
+                    sqlalchemy.select(file.uuid).where(
+                        file.workspace_uuid == execution_context.workspace_uuid,
+                        file.kb_id == kb,
+                        file.uuid.in_(uploads),
+                        file.status == 'processing',
+                    )
+                )
+                if set(active.scalars()) != uploads:
+                    raise WorkspaceNotFoundError('Knowledge upload is no longer active')
             if mode != 'full_text':
                 await self.upsert_chunk_vectors(
                     execution_context, kb, vectors, ids, [m.get('file_id', '') for m in metadatas]
@@ -257,6 +282,8 @@ class RAGRuntimeService:
         collection_id: str,
         file_ids: list[str] | None = None,
         filters: dict[str, Any] | None = None,
+        *,
+        plugin_id: str | None = None,
     ) -> int:
         """Delete through the same storage path used for ingestion."""
         kb, mode = await self._resolve_knowledge_base(execution_context, collection_id)
@@ -268,6 +295,14 @@ class RAGRuntimeService:
             execution_context.workspace_uuid, operation='knowledge'
         ) as uow:
             await self._lock_chunk_writes(uow, execution_context, kb, mode)
+            if file_ids and plugin_id == LANGRAG_PLUGIN_ID:
+                # Only the generation named when the delete was dispatched may
+                # be retired. A pre-upgrade request names the public ID instead.
+                logical = [draft_owner(key) or key for key in file_ids]
+                current = await self._vector_file_ids(execution_context, kb, logical)
+                if current != file_ids:
+                    raise WorkspaceNotFoundError('Knowledge document generation has changed')
+                file_ids = logical
             return await self._delete_vectors(execution_context, kb, mode, file_ids, filters)
 
     async def _delete_vectors(self, execution_context, kb, mode, file_ids, filters):

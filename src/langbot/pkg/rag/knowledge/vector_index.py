@@ -132,15 +132,19 @@ async def prepare(ap, context, kb_id, enabled, embedding_model_uuid=None):
                 raise ValueError('Select an embedding model')
             await capabilities.embedding_model(ap, context, embedding_model_uuid)
         pending = (
-            sa.select(File.uuid)
+            sa.select(File.status)
             .where(
                 File.workspace_uuid == context.workspace_uuid,
                 File.kb_id == kb_id,
                 File.status.in_(('pending', 'processing', 'interrupted')),
             )
+            .order_by((File.status == 'interrupted').desc())
             .limit(1)
         )
-        if (await uow.execute(pending)).first():
+        upload_status = (await uow.execute(pending)).scalar_one_or_none()
+        if upload_status == 'interrupted':
+            raise VectorIndexConflict('Remove interrupted uploads before changing the vector index')
+        if upload_status:
             raise VectorIndexConflict('Wait for document ingestion to finish before changing the vector index')
         total = (
             (

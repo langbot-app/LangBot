@@ -2310,7 +2310,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
         @self.action(PluginToRuntimeAction.VECTOR_UPSERT)
         async def vector_upsert(data: dict[str, Any]) -> handler.ActionResponse:
-            action_context, _ = await self._require_plugin_action_context()
+            action_context, identity = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
             collection_id = data['collection_id']
             vectors = data.get('vectors')
@@ -2325,6 +2325,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     ids,
                     metadata,
                     documents,
+                    plugin_id=f'{identity.plugin_author}/{identity.plugin_name}',
                 )
                 return handler.ActionResponse.success(data={})
             except Exception as e:
@@ -2366,7 +2367,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
         @self.action(PluginToRuntimeAction.VECTOR_DELETE)
         async def vector_delete(data: dict[str, Any]) -> handler.ActionResponse:
-            action_context, _ = await self._require_plugin_action_context()
+            action_context, identity = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
             collection_id = data['collection_id']
             file_ids = data.get('file_ids')
@@ -2377,6 +2378,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     collection_id,
                     file_ids,
                     filters,
+                    plugin_id=f'{identity.plugin_author}/{identity.plugin_name}',
                 )
                 return handler.ActionResponse.success(data={'count': count})
             except Exception as e:

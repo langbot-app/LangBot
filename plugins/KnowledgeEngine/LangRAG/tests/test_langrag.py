@@ -641,6 +641,46 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LangRAGFenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_staged_batch_failure_does_not_fence_other_documents(self):
+        for embedded in (False, True):
+            plugin = ControllableStoragePlugin()
+            engine = await bound_engine(plugin)
+            plugin.vector_upsert = AsyncMock(side_effect=[None, RuntimeError("second batch failed"), None])
+            context = ingest_context("A paragraph to split into chunks.\n\n" * 300)
+            if not embedded:
+                context.creation_settings.pop("embedding_model_uuid")
+            context.file_object.metadata.document_id = "edit:upload:first"
+            context.file_object.metadata.extra = {"staged_index": True}
+            failed = await engine.ingest(context)
+            self.assertEqual(failed.status, DocumentStatus.FAILED)
+            self.assertEqual(plugin.vector_upsert.await_count, 2)
+            self.assertFalse(any(k.startswith(FENCE_KEY_PREFIX) for k in plugin.data))
+            self.assertEqual((await engine.ingest(ingest_context())).status, DocumentStatus.COMPLETED)
+
+    async def test_non_staged_batch_failure_still_fences_the_collection(self):
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        plugin.vector_upsert = AsyncMock(side_effect=RuntimeError("unknown outcome"))
+        context = ingest_context()
+        context.file_object.metadata.extra = {"staged_index": True}
+        self.assertEqual((await engine.ingest(context)).status, DocumentStatus.FAILED)
+        with self.assertRaisesRegex(RuntimeError, "fenced"):
+            await engine.ingest(ingest_context())
+
+    async def test_private_generations_can_be_retired_without_unlocking_legacy_writes(self):
+        plugin = ControllableStoragePlugin()
+        plugin.delete_release.set()
+        engine = await bound_engine(plugin)
+        await engine._state.fence(plugin, "kb1", "previous upload unknown")
+        restarted = await bound_engine(plugin)
+        context = ingest_context()
+        context.file_object.metadata.document_id = "edit:upload:new"
+        context.file_object.metadata.extra = {"staged_index": True}
+        self.assertEqual((await restarted.ingest(context)).status, DocumentStatus.COMPLETED)
+        self.assertTrue(await restarted.delete_document("kb1", "edit:upload:new"))
+        with self.assertRaisesRegex(RuntimeError, "fenced"):
+            await restarted.delete_document("kb1", "legacy")
+
     async def test_unreadable_fence_store_refuses_mutations_and_recovers(self):
         plugin = ControllableStoragePlugin()
         engine = await bound_engine(plugin)

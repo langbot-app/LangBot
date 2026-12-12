@@ -3,7 +3,7 @@ import logging
 import re
 from copy import copy
 from collections.abc import Awaitable, Iterable
-from components.shared_state import SerialState, serialized
+from components.shared_state import SerialState
 
 from langbot_plugin.api.definition.components.knowledge_engine import (
     KnowledgeEngine,
@@ -105,7 +105,7 @@ def _trace_spans(trace_id: str, stage_durations: dict[str, float]) -> list[dict]
             "span_id": f"{trace_id}:{stage}",
             "name": stage,
             "kind": "langrag.stage",
-            "status": "completed",
+            "status": "failed" if stage.endswith("_failed") else "completed",
             "duration_ms": duration,
         }
         for stage, duration in stage_durations.items()
@@ -161,6 +161,7 @@ class LangRAG(KnowledgeEngine):
         metas: list[dict],
         trace_id: str | None = None,
         parent_stage_durations: dict[str, float] | None = None,
+        staged: bool = False,
     ) -> int:
         """Store one batch and return the number of chunks acknowledged by the Host."""
 
@@ -176,6 +177,7 @@ class LangRAG(KnowledgeEngine):
                     documents=texts,
                 ),
                 'Host vector_upsert outcome unknown',
+                isolated=staged,
             )
 
         telemetry = self.plugin.telemetry
@@ -440,8 +442,20 @@ class LangRAG(KnowledgeEngine):
 
     # ========== Core Methods ==========
 
-    @serialized
     async def ingest(self, context: IngestionContext) -> IngestionResult:
+        metadata = context.file_object.metadata
+        staged = (
+            (getattr(metadata, "extra", None) or {}).get("staged_index") is True
+            and metadata.document_id.startswith("edit:")
+        )
+        return await self._state.run(
+            self.plugin,
+            context.get_collection_id(),
+            lambda: self._ingest(context, staged),
+            allow_fenced=staged,
+        )
+
+    async def _ingest(self, context: IngestionContext, staged: bool) -> IngestionResult:
         """Parse and store chunks progressively, embedding batches only when configured."""
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
@@ -620,6 +634,7 @@ class LangRAG(KnowledgeEngine):
                         m,
                         trace_id=trace_id,
                         parent_stage_durations=stage_durations,
+                        staged=staged,
                     )
                     telemetry_chunks_created = total_stored
 
@@ -633,6 +648,7 @@ class LangRAG(KnowledgeEngine):
                     pending_metas,
                     trace_id=trace_id,
                     parent_stage_durations=stage_durations,
+                    staged=staged,
                 )
                 telemetry_chunks_created = total_stored
 
@@ -1053,9 +1069,15 @@ class LangRAG(KnowledgeEngine):
                 ),
             )
 
-    @serialized
     async def delete_document(self, kb_id: str, document_id: str) -> bool:
-        """Delete a document's chunks by file_id."""
+        # The Host can retire an immutable generation independently of an old
+        # in-place writer. Legacy deletions still require a healthy collection.
+        generation = bool(re.fullmatch(r"edit:(?:upload|[0-9a-f]{32}):.+", document_id))
+        return await self._state.run(
+            self.plugin, kb_id, lambda: self._delete_document(kb_id, document_id, generation), allow_fenced=generation
+        )
+
+    async def _delete_document(self, kb_id: str, document_id: str, generation: bool) -> bool:
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
         trace_id = telemetry.new_trace_id("delete")
@@ -1067,21 +1089,16 @@ class LangRAG(KnowledgeEngine):
             result_count = await self._state.mutate(
                 self.plugin,
                 kb_id,
-                lambda: self.plugin.vector_delete(
-                    collection_id=kb_id,
-                    file_ids=[document_id],
-                ),
+                lambda: self.plugin.vector_delete(collection_id=kb_id, file_ids=[document_id]),
                 'Host vector_delete outcome unknown',
+                isolated=generation,
             )
             # The Host answered, but a malformed count does not say what happened
             # to the rows: the vector store's state is unknown, so this knowledge
             # base has to be reconciled before it accepts another mutation.
             if type(result_count) is not int or result_count < 0:
-                await self._state.fence(
-                    self.plugin,
-                    kb_id,
-                    'Host vector_delete returned a malformed count',
-                )
+                if not generation:
+                    await self._state.fence(self.plugin, kb_id, 'Host vector_delete returned a malformed count')
                 raise ValueError("Host vector_delete must return a nonnegative integer count")
             count = result_count
             # An authoritative no-op also confirms absence (empty ingest or retry).
