@@ -171,6 +171,10 @@ def _complete_content_defaults(cfg: dict) -> dict:
             raise ValueError(f'{section} must be a mapping')
     cfg['skills'].setdefault('persistence', 'filesystem')
     cfg['storage'].setdefault('use', 'local')
+    # Older installations could use the local Chroma store without declaring a backend.
+    vdb = cfg.get('vdb') or {}
+    if vdb.get('use') in (None, '') and os.path.isfile('data/chroma/chroma.sqlite3'):
+        cfg['vdb'] = {**vdb, 'use': 'chroma'}
     for section in ('skills', 'storage'):
         migration = cfg[section].setdefault('migration', {})
         if not isinstance(migration, dict):
