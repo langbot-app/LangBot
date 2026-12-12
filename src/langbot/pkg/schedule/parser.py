@@ -54,6 +54,10 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
             start_raw, end_raw = item.split('-', 1)
             start = _field_value(start_raw, index)
             end = _field_value(end_raw, index)
+            # SUN is 7 when it ends a range, but starts ascending ranges at 0.
+            # Keep SUN-SUN and SUN-7 Sunday-only rather than a full week.
+            if index == 4 and start_raw.strip().upper() == 'SUN' and 0 <= end < 7:
+                start = 0
             if end < start:
                 raise ValueError('cron ranges must be ascending')
         else:
