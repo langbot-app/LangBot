@@ -8,6 +8,7 @@ import pydantic
 import pytest
 import yaml
 
+from langbot_plugin.cli.gen import renderer
 from langbot_plugin.api.entities.builtin.runner import (
     AgentInput,
     RunnerCapabilities,
@@ -118,14 +119,12 @@ def test_runner_templates_include_interaction_contract() -> None:
         / "components"
         / "runner"
     )
-    manifest_source = (template_dir / "{runner_name}.yaml.example").read_text(
-        encoding="utf-8"
-    )
-    manifest_source = (
-        manifest_source.replace("{{ runner_name }}", "default")
-        .replace("{{ runner_label }}", "Default Runner")
-        .replace("{{ runner_description }}", "Default runner description")
-        .replace("{{ runner_attr }}", "DefaultRunner")
+    manifest_source = renderer.render_template(
+        "components/runner/{runner_name}.yaml.example",
+        runner_name="default",
+        runner_label="Default Runner",
+        runner_description="Default runner description",
+        runner_attr="DefaultRunner",
     )
     manifest = yaml.safe_load(manifest_source)
     runner_source = (template_dir / "{runner_name}.py.example").read_text(
