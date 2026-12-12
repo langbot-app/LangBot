@@ -1,0 +1,29 @@
+src/langbot/pkg/persistence/alembic/versions/0073_merge_plugin_knowledge.py
+  s_493720a1c19d57::t_2a82da9c4a3588 1-14
+tests/integration/persistence/test_rag_document_identity.py
+  s_493720a1c19d57::t_61ebce3316b8b6 462-464
+  s_493720a1c19d57::t_41e6fbbb1d46e6 470-472
+  s_493720a1c19d57::t_2a82da9c4a3588 453-461,465-469,473-485
+  s_493720a1c19d57::t_62e55fdfd7f233 452
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d38212346e65c542c44bb33fbd59800ca12faadd",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_2a82da9c4a3588": 33,
+    "t_41e6fbbb1d46e6": 33,
+    "t_61ebce3316b8b6": 33
+  }
+}
