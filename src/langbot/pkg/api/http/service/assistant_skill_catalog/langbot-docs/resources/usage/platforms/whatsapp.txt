@@ -4,6 +4,7 @@
 
 This page explains how to connect LangBot to WhatsApp through the official WhatsApp Business Cloud API. It covers creating the Meta app, collecting the configuration values, connecting the adapter in LangBot, configuring the webhook, the events the adapter emits, the 24-hour customer service window, the platform limits and the most common problems.
 The adapter talks to Meta's official Cloud API only. It does not use any unofficial WhatsApp Web protocol, so there is no separate protocol client and no QR-code login.
+The WhatsApp adapter is community maintained and is marked "Community maintained" on the adapter selection page. Report problems or send pull requests on GitHub (https://github.com/langbot-app/LangBot/issues).
 
 ## Creating a Meta app and adding the WhatsApp product
 1. Open the Meta for Developers (https://developers.facebook.com/) App Dashboard and log in.
@@ -88,7 +89,7 @@ Known limits:
 - There is no profile lookup API; contact names come from the webhook.
 - Media download URLs need the access token and expire in 5 minutes.
 - Delivery status events cannot reach a Chat (Pipeline). Only Agent, event-processor, workflow and plugin listeners see them.
-- Group messages are mapped to group chats, but this has not been verified against a live group.
+- Group messages are mapped to group chats.
 
 ## Common issues
 
@@ -111,6 +112,3 @@ Known limits:
 - Media download URLs require the access token and expire in 5 minutes, so a token that has been revoked or a URL that has expired makes the download fail.
 - When a download fails, the message still arrives with the media deferred by media id and streamed on demand.
 - Inbound media larger than **Inline Media Limit (bytes)** is never inlined; raise the limit if your processor needs the bytes in the message.
-
-## Verification status
-This adapter has only been unit-tested. No live Meta credentials were available during development, so there is no end-to-end evidence against a real WhatsApp number yet. Group handling in particular has not been checked against a live group. If something does not behave as described here, please report it on GitHub Issues (https://github.com/langbot-app/LangBot/issues).

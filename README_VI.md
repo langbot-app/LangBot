@@ -111,7 +111,6 @@ Bấm Star và Watch ở góc trên bên phải [kho mã](https://github.com/lan
 | WeCom | Tin nhắn ứng dụng, chăm sóc khách hàng, bot AI |
 | Lark | Hỗ trợ chính thức |
 | DingTalk | Hỗ trợ chính thức |
-| WhatsApp | Hỗ trợ chính thức |
 
 ### Do cộng đồng duy trì
 
@@ -121,6 +120,7 @@ Các adapter sau do cộng đồng duy trì và không nằm trong phạm vi ki�
 - **Matrix** (có thể bắc cầu sang Signal, WhatsApp và nhiều nền tảng khác)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 Chi tiết theo từng nền tảng xem tại [Tính năng theo nền tảng](https://langbot.app/docs/en/insight/platform-features).
 

@@ -16,6 +16,7 @@ metadata:
   icon: whatsapp.svg
 
 spec:
+  community_maintained: true
   categories:
     - popular
     - global

@@ -36,7 +36,7 @@ Use `lbctl bot get <bot>` to find a route ID. With `lbctl bot routes bind <bot> 
 | Slack | ✅ |  | Tutorial |
 | Mattermost | ✅ | Supports the open-source, Free, Professional, and Enterprise editions | Tutorial |
 | LINE | ✅ |  | Tutorial |
-| WhatsApp | ✅ | Official WhatsApp Business Cloud API; webhook only; unit-tested only | Tutorial |
+| WhatsApp | ✅ | Official WhatsApp Business Cloud API; webhook only; community maintained | Tutorial |
 | KOOK | ✅ |  | Tutorial |
 | Lark | ✅ |  | Tutorial |
 | DingTalk | ✅ |  | Tutorial |

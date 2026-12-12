@@ -111,7 +111,6 @@ Pulsa Star y Watch arriba a la derecha del [repositorio](https://github.com/lang
 | WeCom | Mensajes de aplicación, servicio al cliente, bot de IA |
 | Lark | Soporte oficial |
 | DingTalk | Soporte oficial |
-| WhatsApp | Soporte oficial |
 
 ### Mantenidas por la comunidad
 
@@ -121,6 +120,7 @@ Estos adaptadores los mantiene la comunidad y quedan fuera de las pruebas oficia
 - **Matrix** (puede hacer de puente con Signal, WhatsApp y otros)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 Para ver los detalles de cada plataforma, consulta [Funciones por plataforma](https://langbot.app/docs/en/insight/platform-features).
 

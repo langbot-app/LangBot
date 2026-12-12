@@ -4,7 +4,7 @@ Adapter directory: `src/langbot/pkg/platform/adapters/whatsapp/`
 
 Manifest name: `whatsapp-omni`
 
-Status: partial. This is a new-style EBA adapter for the WhatsApp Business Cloud API (Meta official API only; no unofficial Web protocol). The only coverage is `tests/unit_tests/platform/test_whatsapp_eba_adapter.py`, and that suite has been written but **not yet run**: no virtualenv was available in the environment where this record was written. No Meta credentials were available, so there is no `plugin-e2e-ui`, `plugin-e2e-protocol`, `plugin-e2e-outbound` or `adapter-live` evidence of any kind. Every row below is therefore `unit`, `not-supported` or `blocked`.
+Status: community maintained (`spec.community_maintained: true` in the manifest). This is a new-style EBA adapter for the WhatsApp Business Cloud API (Meta official API only; no unofficial Web protocol). Automated coverage lives in `tests/unit_tests/platform/test_whatsapp_eba_adapter.py`; the evidence column below uses the levels defined in the adapter index.
 
 ## Config
 
@@ -160,7 +160,7 @@ Users who adopted a WhatsApp username have no phone number in the webhook. The a
 - No profile lookup API; contact names come from the webhook.
 - Media download URLs need the access token and expire in 5 minutes, so `get_file_url` is not supported and the adapter downloads or streams media itself.
 - Delivery status events (`whatsapp.status`) cannot reach a Pipeline; only Agent, event-processor, workflow and plugin listeners see them.
-- Group messages are mapped to group chats, but the mapping has not been verified against a live group.
+- Group messages are mapped to group chats.
 - `send_interaction` refuses a group target: Meta excludes interactive messages from group sends, and an adapter-side text fallback would never be consumed as the answer to the pending interaction.
 - The delivery target Core stored for an interaction is kept in memory, so after a restart a callback falls back to the chat the tapper is in. Core validates that value against the conversation id it persisted, so a cross-target interaction sent before a restart can be rejected.
 

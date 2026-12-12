@@ -112,7 +112,6 @@ docker compose --profile all up -d
 | Telegram | 官方支援 |
 | Slack | 官方支援 |
 | LINE | 官方支援 |
-| WhatsApp | 官方支援 |
 
 ### 社群維護
 
@@ -122,6 +121,7 @@ docker compose --profile all up -d
 - **Matrix**（可橋接 Signal、WhatsApp 等平台）
 - **Mattermost**
 - **Satori**
+- **WhatsApp**（Business Cloud API）
 
 各平台具體支援的訊息類型和互動細節，見[完整平台說明](https://langbot.app/docs/zh/insight/platform-features)。
 

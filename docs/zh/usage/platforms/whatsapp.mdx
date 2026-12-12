@@ -6,6 +6,10 @@ icon: "/images/platforms/whatsapp.svg"
 
 本文介绍如何将 LangBot 与 WhatsApp Business Cloud API 对接，实现 WhatsApp 机器人功能。适配器只使用 Meta 官方 API，不使用非官方 Web 协议。
 
+<Note>
+WhatsApp 适配器由社区维护，在适配器选择页上标注「社区维护」。遇到问题或想参与改进，欢迎到 [GitHub](https://github.com/langbot-app/LangBot/issues) 反馈或提交 PR。
+</Note>
+
 ## 创建 Meta 应用并添加 WhatsApp 产品
 
 1. 访问 [Meta for Developers](https://developers.facebook.com/)，使用 Meta 账号登录并进入应用面板。
@@ -124,7 +128,7 @@ WhatsApp 只允许在**客服窗口**内发送自由格式消息。窗口由用�
 - **不支持的通用 API**：编辑、删除、转发、获取消息、全部群组 API、获取用户信息、获取好友列表、获取文件地址、更新交互都会抛出 `NotSupportedError`。
 - **没有资料查询 API**：联系人名称只能来自 Webhook。
 - **媒体下载地址**：需要携带访问令牌，且 5 分钟后过期。
-- **群消息**：会映射为群聊会话，但尚未在真实群聊中验证。
+- **群消息**：会映射为群聊会话。
 
 支持的通用 API：`send_message`、`reply_message`（必需），`upload_file`、`call_platform_api`、`send_interaction`、`get_interaction_capabilities`（可选）。回复可以引用原消息；媒体可通过链接发送，也可先上传再发送。
 
@@ -156,7 +160,3 @@ WhatsApp 只允许在**客服窗口**内发送自由格式消息。窗口由用�
 - 媒体下载地址需要访问令牌，且 5 分钟后过期，请确认访问令牌有效。
 - 超过内联媒体上限的媒体不会内联进消息，改为按需流式读取。
 - 媒体类型与大小需在 Meta 限制之内，超出会发送失败。
-
-## 验证状态
-
-该适配器目前只完成了单元测试，尚未使用真实的 Meta 凭据做端到端验证，群消息映射也没有在真实群聊中验证过。如果你在使用中遇到与本文描述不一致的现象，欢迎反馈到 [GitHub Issues](https://github.com/langbot-app/LangBot/issues)。

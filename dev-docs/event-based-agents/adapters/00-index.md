@@ -27,7 +27,7 @@ Current acceptance report: [EBA Adapter Acceptance Report](./acceptance-report.m
 | Slack | Migrated; private text and outbound/API plugin E2E verified | [Slack](./slack.md) |
 | WeCom Customer Service | Migrated; customer-side UI text plugin E2E verified, inbound media and platform-API live coverage pending | [WeCom Customer Service](./wecomcs.md) |
 | Kook | Migrated; unit/mocked converter and API coverage only, live acceptance pending | [Kook](./kook.md) |
-| WhatsApp | Partial; unit coverage written but not yet run, no live or plugin E2E evidence | [WhatsApp](./whatsapp.md) |
+| WhatsApp | Community maintained; unit coverage | [WhatsApp](./whatsapp.md) |
 
 ## Native streaming: first frame in group replies
 

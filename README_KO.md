@@ -111,7 +111,6 @@ docker compose --profile all up -d
 | WeCom | 앱 메시지, 고객 서비스, AI 봇 |
 | Lark | 공식 지원 |
 | DingTalk | 공식 지원 |
-| WhatsApp | 공식 지원 |
 
 ### 커뮤니티 유지보수
 
@@ -121,6 +120,7 @@ docker compose --profile all up -d
 - **Matrix** (Signal, WhatsApp 등과 브리지 가능)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 플랫폼별 세부 지원 내용은 [플랫폼별 기능](https://langbot.app/docs/en/insight/platform-features)을 참고하세요.
 

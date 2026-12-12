@@ -110,7 +110,6 @@ Click Star and Watch in the top-right corner of the [repository](https://github.
 | WeCom | App messages, Customer Service, AI Bot |
 | Lark | Official support |
 | DingTalk | Official support |
-| WhatsApp | Official support |
 
 ### Community Maintained
 
@@ -120,6 +119,7 @@ These adapters are maintained by the community and sit outside official testing 
 - **Matrix** (can bridge to Signal, WhatsApp and more)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 For per-platform details such as streaming and media support, see [Platform Features](https://langbot.app/docs/en/insight/platform-features).
 

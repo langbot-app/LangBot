@@ -111,7 +111,6 @@ Cliquez sur Star et Watch en haut à droite du [dépôt](https://github.com/lang
 | WeCom | Messages d'application, service client, bot IA |
 | Lark | Support officiel |
 | DingTalk | Support officiel |
-| WhatsApp | Support officiel |
 
 ### Maintenues par la communauté
 
@@ -121,6 +120,7 @@ Ces adaptateurs sont maintenus par la communauté et ne font pas partie des test
 - **Matrix** (passerelles possibles vers Signal, WhatsApp et d'autres)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 Pour le détail de chaque plateforme, voir [Fonctionnalités par plateforme](https://langbot.app/docs/en/insight/platform-features).
 

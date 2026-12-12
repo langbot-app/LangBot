@@ -66,7 +66,32 @@ The Workspace assistant has a sandbox of its own to run code, work with files an
 - Files the assistant exports can be downloaded below its answer. A plugin it built is previewed first and installed when you confirm.
 - Do not put passwords or keys into it.
 It needs Docker, nsjail or E2B with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
-With Docker and nsjail the files are below `.langbot-durable-workspaces` in the working directory of Box Runtime: include it in backups, and keep it on a persistent volume in container deployments. With E2B they are in the paused sandbox.
+With local storage, Docker and nsjail keep files below `.langbot-durable-workspaces` in the working directory of Box Runtime: include it in backups, and keep it on a persistent volume in container deployments. With E2B they are in the paused sandbox.
+
+### Use JuiceFS for the assistant workspace
+Consider JuiceFS when a large workspace moves between hosts and the first task reads only a few files. The assistant keeps using `/workspace`. This option applies to self-hosted Linux Docker and nsjail. It leaves ordinary Agent scratch space, attachment import and Artifact publication unchanged. Managed Cloud, E2B and Host do not support it.
+1. Upgrade Core, the SDK and Box Runtime together. From the target row in Core's `workspaces` table, set `INSTANCE_UUID` to `instance_uuid` and `WORKSPACE_UUID` to `uuid`. In the SDK environment, use the Core instance UUID and workspace UUID to compute the owner. The Box Runtime instance ID is a separate identity.
+```sh
+owner=$(python - "$INSTANCE_UUID" "$WORKSPACE_UUID" <<'PY'
+import sys
+from langbot_plugin.box.juicefs_workspace import durable_owner
+from langbot_plugin.entities.io.context import ActionContext
+ctx = ActionContext(instance_uuid=sys.argv[1], workspace_uuid=sys.argv[2])
+print(durable_owner(ctx, "assistant"))
+PY
+)
+```
+2. On Box Runtime, set `LANGBOT_BOX_JUICEFS_ROOT` to a private absolute path without commas or colons. Give each Runtime its own locked Box data directory. Provision a dedicated JuiceFS mount, credentials and cache per owner. Mount at `$LANGBOT_BOX_JUICEFS_ROOT/$owner`. The operator manages mount and unmount. Only `files/` is visible in the sandbox. On a verified empty mount, create `.langbot-owner` at the mount root containing the owner computed above. Never overwrite an existing marker.All nodes serving the same owner must use the same volume and subdirectory with separate client caches. For example, set a native quota on a dedicated, existing subdirectory with `juicefs quota set "$META_URL" --path "/$owner" --capacity 64M --inodes 4000` and mount with `--subdir "/$owner"`. Keep credentials in the mount service.
+3. Run Box as the mount user so it can read JuiceFS `.config`. Mount with `--attr-cache=0s --entry-cache=0s --dir-entry-cache=0s`. Keep negative, readdir and open caches, fast statfs and writeback disabled. Docker must see the same mount path and its image must include `stat`. Set native capacity and inode limits for the mount root and its `files/` subtree at or below the workspace disk limit and `box.limits.max_workspace_entries`. Usage counts JuiceFS blocks and inodes.
+4. To migrate, restore any needed checkpoint in `local` mode first. Stop writes, make an independent backup, verify it and copy the data into `files/` on the new mount. Verify both copies before resetting the old sandbox in local mode. Reset deletes the old directory and snapshot. Even an empty local directory or a restored but retained checkpoint blocks the switch. Leave management markers in place.
+5. Select the provider in Core and restart both services. Omit the option or select `local` to use local directories. The environment override is `BOX__WORKSPACE_STORAGE__PROVIDER=juicefs`.
+```yaml
+box:
+  workspace_storage:
+    provider: juicefs
+```
+**Operation and recovery**. Allow one writer at a time. Keep `box.assistant_workspace_checkpoints` off. If mount, owner or quota verification fails, Box rejects access without falling back to local storage. Verify the setup by writing a test file and reading it in the next assistant turn. Reset and retention cleanup delete the remote working files.
+An interrupted session can leave `.langbot-active`. Before removing this marker and retrying, verify the mount and owner, confirm the old Runtime, container and all writers have stopped, and back up the files. Preserve the owner and placement markers.
 
 ### Restore an assistant workspace on another Runtime
 On a self-hosted POSIX Docker or nsjail Runtime, enable `box.assistant_workspace_checkpoints: true`. Hourly maintenance saves recently used workspaces after their sessions have gone idle. A workspace administrator can also call `POST /api/v1/assistant/sandbox/checkpoint` while the workspace is asleep. The tenant's private ContentStore keeps the latest successful manifest and changed files. A hard shutdown can lose edits made after that checkpoint.
