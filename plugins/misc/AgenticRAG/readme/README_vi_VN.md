@@ -41,12 +41,11 @@ Các phiên bản trong tương lai có thể hiển thị tính năng lọc si�
 
 Một yêu cầu AgenticRAG có bốn giai đoạn chính:
 
-### 1. Vô hiệu hóa truy xuất đơn giản
+### 1. Chọn cách truy xuất cho từng lượt
 
-Trong`PromptPreProcessing`, plugin sẽ kiểm tra xem LLM đang hoạt động có hỗ trợ gọi công cụ hay không.
+Trong bước `PromptPreProcessing`, Core kiểm tra xem mô hình có hỗ trợ gọi công cụ và quy trình có cho phép dùng `query_knowledge` hay không. Khi đã chọn cơ sở kiến thức và cả hai điều kiện đều được đáp ứng, AgenticRAG bỏ qua bước truy xuất tự động trong lượt này. Công cụ vẫn có thể liệt kê, tìm kiếm và đọc các cơ sở kiến thức đã chọn.
 
-- nếu việc gọi công cụ được hỗ trợ, nó sẽ xóa`_know_base_uuids`của người chạy nên bước truy xuất trước ngây thơ thông thường sẽ bị bỏ qua
-- nếu việc gọi công cụ không được hỗ trợ, nó sẽ tiếp tục kích hoạt RAG nguyên bản như một phương án dự phòng để việc truy xuất KB không biến mất hoàn toàn
+Quy trình vẫn truy xuất tự động nếu thiếu một trong hai điều kiện hoặc nếu phiên bản Core cũ không gửi kết quả kiểm tra.
 
 ### 2. Đưa chính sách truy xuất vào dấu nhắc hệ thống
 
@@ -74,15 +73,7 @@ Công cụ này hợp nhất các kết quả, chú thích chúng bằng`know_ba
 
 ## Hành vi truy xuất
 
-Khi AgenticRAG được bật, nó sẽ vô hiệu hóa quá trình xử lý trước RAG đơn giản tự động của người chạy cho đường dẫn hiện tại.
-
-- Việc truy xuất không còn được thực hiện tự động trước khi mô hình trả lời
-- Việc truy vấn cơ sở kiến thức hiện nay có được quyết định theo mô hình có chủ ý hay không thông qua`query_know`
-- Nếu mô hình không gọi công cụ thì sẽ không có nội dung KB nào được đưa vào ngữ cảnh
-
-Có một ngoại lệ quan trọng:
-
-- nếu LLM đang hoạt động không hỗ trợ gọi công cụ, AgenticRAG sẽ tiếp tục kích hoạt RAG nguyên bản thay vì tắt nó
+Ở chế độ dùng công cụ, mô hình quyết định khi nào gọi `query_knowledge`. Nếu mô hình không gọi công cụ, quy trình sẽ không thêm đoạn văn bản từ cơ sở kiến thức vào lượt này.
 
 Điều này làm giảm tiếng ồn truy xuất vô điều kiện, nhưng nó cũng có nghĩa là nhắc nhở các vấn đề. Do đó, việc triển khai hiện tại sử dụng**cả hai**:
 
@@ -107,8 +98,6 @@ So với RAG ngây thơ, thiết kế này mang lại cho bạn:
 - chỗ cho việc truy xuất lặp lại, truy vấn lại và lý luận nhiều KB
 
 Nhược điểm cũng có thực: nếu mô hình không bao giờ gọi công cụ thì sẽ không có nội dung KB nào xuất hiện. Đó là lý do tại sao plugin bổ sung rõ ràng lời nhắc hướng truy xuất, thay vì cho rằng mô hình sẽ chọn truy xuất thường xuyên một cách tự nhiên.
-
-Đây cũng là lý do tại sao plugin hiện phát hiện khả năng gọi công cụ trước khi vô hiệu hóa RAG ngây thơ. Nếu không có biện pháp bảo vệ đó, việc bật AgenticRAG trên một mô hình không có khả năng sử dụng công cụ sẽ vô tình làm hỏng hoàn toàn quá trình truy xuất KB.
 
 ## Ranh giới an ninh
 
@@ -150,7 +139,7 @@ Nếu một truy vấn KB không thành công trong khi các truy vấn khác th
 Lớp nhắc nhở được thiết kế để truyền đạt hai điều tới mô hình:
 
 - những cơ sở kiến thức này là nguồn có thẩm quyền cho thông tin trong phạm vi
-- không tồn tại truy xuất tự động dự phòng sau khi bật AgenticRAG
+- Ở chế độ dùng công cụ, mô hình cần gọi `query_knowledge` để lấy các đoạn văn bản.
 
 Nếu không có hướng dẫn đó, LLM có thể quá tin tưởng vào kiến ​​thức đã được đào tạo trước và khả năng truy xuất chưa được sử dụng của nó. Do đó, việc triển khai hiện tại củng cố chính sách tương tự ở cả lớp nhắc hệ thống và lớp nhắc nhở công cụ.
 

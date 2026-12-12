@@ -2,8 +2,8 @@
 
 AgenticRAG relies on the stateless component model: the ``QueryKnowledge`` tool
 builds its ``QueryBasedAPIProxy`` from the current invocation's query id, and the
-``DisableNaiveRAG`` listener only mutates the per-event context (plus resolving
-the active LLM capability from the invocation). These tests drive the same
+``DisableNaiveRAG`` listener only mutates the per-event context when the Host
+confirms tool availability. These tests drive the same
 component objects across two distinct ``InstallationBinding`` values.
 """
 
@@ -87,10 +87,7 @@ def test_tool_builds_a_fresh_proxy_from_the_invocation_query_id(monkeypatch):
 def _make_event_context() -> SimpleNamespace:
     store = {"_knowledge_base_uuids": ["kb-1"]}
     set_calls: list[tuple[str, object]] = []
-    event = SimpleNamespace(
-        default_prompt=[],
-        query=SimpleNamespace(use_llm_model_uuid="model-x"),
-    )
+    event = SimpleNamespace(default_prompt=[], query=None)
     context = SimpleNamespace(query_id=7, event=event, set_calls=set_calls)
 
     async def get_query_vars():
@@ -107,15 +104,8 @@ def _make_event_context() -> SimpleNamespace:
     return context
 
 
-def test_listener_resolves_model_capability_per_invocation_and_only_mutates_context(monkeypatch):
-    plugin, handler, listener = _wire(listener_mod.DisableNaiveRAG())
-
-    async def get_llm_models():
-        binding = plugin.get_installation_binding()
-        supported = binding.installation_uuid == "installation-a"
-        return [{"uuid": "model-x", "tool_call_supported": supported}]
-
-    monkeypatch.setattr(plugin, "get_llm_models", get_llm_models)
+def test_listener_suppresses_only_automatic_search_for_the_current_invocation():
+    _, handler, listener = _wire(listener_mod.DisableNaiveRAG())
 
     async def dispatch(event_context: SimpleNamespace, binding: InstallationBinding) -> None:
         with bind_invocation(handler, config={}, binding=binding):
@@ -123,19 +113,23 @@ def test_listener_resolves_model_capability_per_invocation_and_only_mutates_cont
                 await registered(event_context)
 
     enabling = _make_event_context()
-    disabling = _make_event_context()
+    enabling.store["_host_query_knowledge_available"] = True
     asyncio.run(dispatch(enabling, _binding("installation-a")))
-    asyncio.run(dispatch(disabling, _binding("installation-b")))
+    assert enabling.set_calls == [("_skip_automatic_knowledge_retrieval", True)]
+    assert enabling.store["_knowledge_base_uuids"] == ["kb-1"]
+    assert [msg.content for msg in enabling.event.default_prompt] == [listener_mod.RAG_PRIORITY_SYSTEM_PROMPT]
 
-    # installation-a declares tool support: naive RAG is cleared on that event only.
-    assert enabling.set_calls == [("_knowledge_base_uuids", [])]
-    assert enabling.store["_knowledge_base_uuids"] == []
-    assert len(enabling.event.default_prompt) == 1
-
-    # installation-b does not: its event is left untouched.
-    assert disabling.set_calls == []
-    assert disabling.store["_knowledge_base_uuids"] == ["kb-1"]
-    assert disabling.event.default_prompt == []
+    for variables in (
+        {},  # Earlier Core versions do not report tool availability.
+        {"_host_query_knowledge_available": False},
+        {"_host_query_knowledge_available": "true"},
+        {"_host_query_knowledge_available": True, "_knowledge_base_uuids": []},
+    ):
+        fallback = _make_event_context()
+        fallback.store.update(variables)
+        asyncio.run(dispatch(fallback, _binding("installation-b")))
+        assert fallback.set_calls == []
+        assert fallback.event.default_prompt == []
 
     # No per-invocation or tenant value was copied onto the shared listener.
     assert set(vars(listener)) == {"registered_handlers", "plugin"}

@@ -45,12 +45,11 @@ AgenticRAG は新しい RAG エンジンではなく、「いつ検索するか�
 
 AgenticRAG の 1 回の処理は、おおむね 4 段階です。
 
-### 1. naive RAG を無効化する
+### 1. リクエストごとに検索方法を選ぶ
 
-`PromptPreProcessing` の段階で、plugin は現在の LLM が tool call を使えるかを先に確認します。
+`PromptPreProcessing` で Core は、モデルがツール呼び出しに対応し、パイプラインで `query_knowledge` が利用可能かを確認します。知識ベースが設定され、両方の条件を満たす場合のみ、AgenticRAG は今回の自動検索を省略します。ツールからは引き続き知識ベースの一覧取得、検索、文書の読み取りができます。
 
-- tool call を使える場合は runner の `_knowledge_base_uuids` をクリアし、既定の naive RAG 前処理を止めます
-- tool call を使えない場合は naive RAG を残し、KB 検索自体が失われないようにします
+どちらかの条件を満たさない場合や、旧バージョンの Core が判定結果を返さない場合は、自動検索を継続します。
 
 ### 2. 検索方針を system prompt に注入する
 
@@ -110,8 +109,6 @@ naive RAG と比べると、この設計には次の利点があります。
 一方で、モデルがまったくツールを呼ばなければ KB 内容は一切入ってきません。
 
 そのため AgenticRAG は「モデルが自然に検索してくれるはず」とは考えず、system prompt と tool prompt の両方で検索優先の方針を明示しています。
-
-そのため現在の実装では、tool call 非対応モデルに対して naive RAG を無効化しない保護も入れています。これがないと、AgenticRAG を有効にしただけで KB 検索が完全に失われるためです。
 
 ## パラメータ
 
