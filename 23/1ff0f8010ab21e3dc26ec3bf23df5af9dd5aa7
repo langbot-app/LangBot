@@ -1,0 +1,78 @@
+src/langbot/pkg/api/application/api.py
+  s_8a9e489fd30dca::t_de4c4b8d45db31 113-115,126-127,257
+  s_8a9e489fd30dca::t_2ddd4ef7ac619f 24-25,27,67
+src/langbot/pkg/api/application/contracts.py
+  s_8a9e489fd30dca::t_de4c4b8d45db31 6-7,49-50
+  s_8a9e489fd30dca::t_2ddd4ef7ac619f 35-37,51
+src/langbot/pkg/api/application/auxiliary.py
+  s_8a9e489fd30dca::t_de4c4b8d45db31 756,759-766,784,796-804
+tests/unit_tests/api/test_application_auxiliary.py
+  s_8a9e489fd30dca::t_ff1febb14f664d 125,152-159
+src/langbot/pkg/api/application/service_operations.py
+  s_8a9e489fd30dca::t_4a8e4404a37f0c 563-564,626,636,856
+  s_8a9e489fd30dca::t_811e487ebad07f 22-38,42-46,50-51,53,65,75,85,95,105,115,125,135,145,261,290,365,375,385,431,441,451,555,577,691,748,775,794,804,852,1082-1083,1199,1207,1210,1213-1220,1227,1230
+  s_8a9e489fd30dca::t_2ddd4ef7ac619f 8,18,21,39-41,47-49,52,1201-1202
+  s_8a9e489fd30dca::t_ebe367ecaa89a7 20,148-157,193-232,272-281,291-300,489-508,565-574,605-614,776-785,857-866
+  s_8a9e489fd30dca::t_4a5c1a21712e14 19
+tests/unit_tests/api/test_application_audit.py
+  s_8a9e489fd30dca::t_ff1febb14f664d 169-171,175-176,178,180-186,190-196,198-207
+  s_8a9e489fd30dca::t_ebe367ecaa89a7 172-174,187-189
+tests/integration/api/test_application_resources.py
+  s_8a9e489fd30dca::t_562a7f9342dcc4 99-102,137-145
+  s_8a9e489fd30dca::t_490338499055b2 146-147
+src/langbot/pkg/api/application/reminders.py
+  s_8a9e489fd30dca::t_de4c4b8d45db31 143,146-152,162
+tests/integration/api/test_plugin_permission_lifecycle.py
+  s_8a9e489fd30dca::t_6788bd29f71004 479-480,482-516
+  s_8a9e489fd30dca::t_ebe367ecaa89a7 481
+  s_8a9e489fd30dca::t_247e139cd64ebd 478
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "231ff0f8010ab21e3dc26ec3bf23df5af9dd5aa7",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07a4afcf97cd04": 11,
+    "t_1bc98d982cfa77": 11,
+    "t_1cdc998cdd18af": 2,
+    "t_29f6aecb5d9418": 11,
+    "t_2ddd4ef7ac619f": 11,
+    "t_2feb28ef48f95e": 3,
+    "t_3590240fd25a00": 2,
+    "t_378d3796b89803": 2,
+    "t_3db95e5b9ede2a": 2,
+    "t_4a8e4404a37f0c": 11,
+    "t_52c9f8ebdb854a": 2,
+    "t_562a7f9342dcc4": 11,
+    "t_63f6a4bfb0736e": 2,
+    "t_6466810a6e35ea": 3,
+    "t_6788bd29f71004": 11,
+    "t_811e487ebad07f": 11,
+    "t_885d4b645d921a": 3,
+    "t_8ac88b1dc2a787": 2,
+    "t_a5aceae55a0935": 3,
+    "t_c1fc9406d79432": 3,
+    "t_c6f999d380ae64": 3,
+    "t_c7e8be92a081b9": 2,
+    "t_c8d01ef3980b46": 2,
+    "t_c93ceb41447c9e": 11,
+    "t_d3a9d7f986876c": 2,
+    "t_d7cb1dc4d5793a": 2,
+    "t_d9e15f845808d7": 2,
+    "t_de4c4b8d45db31": 11,
+    "t_e98cc2c93fa6b9": 2,
+    "t_ebe367ecaa89a7": 11,
+    "t_ff1febb14f664d": 11
+  }
+}
