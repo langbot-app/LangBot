@@ -6,7 +6,7 @@ import pytest
 from langbot_plugin.api.entities.builtin.provider.message import Message
 from langbot_plugin.api.entities.builtin.runner.resources import ModelResource
 
-from pkg.context_pipeline import HostContextTokenCounter
+from pkg.context_pipeline import ContextBudget, ContextCompactor, HostContextTokenCounter
 from pkg.run_assembly import AgentRunAssembler
 from tests.test_runner import FakeRunnerAPIProxy, make_context
 
@@ -77,5 +77,39 @@ async def test_initial_assembly_and_model_hook_share_counts():
         ("system", "Keep the sentinel"),
         ("user", "request sentinel"),
     ]
-    assert api.count_tokens.await_count <= 4
-    assert any(call.kwargs["messages"] == [] for call in api.count_tokens.await_args_list)
+    api.count_tokens.assert_awaited_once()
+    assert api.count_tokens.await_args.kwargs["messages"] == prepared
+
+
+@pytest.mark.asyncio
+async def test_section_counts_are_opt_in_and_keep_provider_semantics():
+    api = FakeRunnerAPIProxy()
+    api.count_tokens = AsyncMock(side_effect=[100, 11, 7, 22, 33, 44])
+    counter = HostContextTokenCounter(api, "model-1")
+    assembly = await ContextCompactor(ContextBudget(), token_counter=counter).compact_async(
+        prompt_messages=[Message(role="system", content="instructions")],
+        history_messages=[Message(role="assistant", content="previous answer")],
+        rag_messages=[Message(role="user", content="retrieval")],
+        current_messages=[Message(role="user", content="question")],
+    )
+    api.count_tokens.assert_awaited_once()
+    assert assembly.tokens_after == 100
+    assert assembly.diagnostics is not None
+    assert assembly.diagnostics.history_tokens is None
+
+    details = await assembly.count_token_breakdown(counter)
+    assert [[m.content for m in call.kwargs["messages"]] for call in api.count_tokens.await_args_list[1:]] == [
+        ["instructions"],
+        [],
+        ["previous answer"],
+        ["retrieval"],
+        ["question"],
+    ]
+    assert details.tokens_after == 100
+    assert details.prompt_tokens == 11
+    assert details.summary_tokens == 7  # The provider may count framing even for an empty section.
+    assert details.history_tokens == 22
+    assert details.rag_tokens == 33
+    assert details.current_tokens == 44
+    assert await assembly.count_token_breakdown(counter) == details
+    assert api.count_tokens.await_count == 6

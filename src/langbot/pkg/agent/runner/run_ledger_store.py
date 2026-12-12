@@ -13,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
 from ...persistence.dialect import PersistenceWriteTimeoutError, is_unique_violation, reserve_write_lock
+from ...persistence.repositories import run_ledger
 from ...persistence.write_admission import run_write_transaction
 from ...storage.media import MediaCache
 from ...utils.inflight import inflight_hub
@@ -395,28 +396,20 @@ class RunLedgerStore:
                 if not parent_exists:
                     raise ValueError(f'Run {run_id} not found')
                 assigned_sequence = await self._next_host_sequence(session, run_id)
-            result = await session.execute(
-                sqlalchemy.select(AgentRunEvent).where(
-                    AgentRunEvent.run_id == run_id,
-                    AgentRunEvent.sequence == assigned_sequence,
-                )
-            )
-            existing = result.scalars().first()
-            if existing is not None:
-                return existing, False
-
-            row = AgentRunEvent(
+            row, appended = await run_ledger.insert_event_once(
+                session,
                 run_id=run_id,
                 sequence=assigned_sequence,
-                type=event_type,
-                data_json=_json_dumps(data or {}),
-                usage_json=_json_dumps(usage),
+                event_type=event_type,
+                data=data or {},
+                usage=usage,
                 created_at=as_naive_utc(_utc_now()),
                 source=source,
-                metadata_json=_json_dumps(metadata),
+                metadata=metadata,
             )
-            session.add(row)
-            if deadline_at is not None or event_type == 'run.completed' or isinstance(usage, dict):
+            if not appended:
+                return row, False
+            if event_type == 'run.completed' or isinstance(usage, dict):
                 run = await self._get_run_row(session, run_id)
                 if run is not None:
                     if deadline_at is not None:
@@ -436,6 +429,8 @@ class RunLedgerStore:
                         # Keep the cumulative snapshot for cancellation or timeout recovery.
                         run.usage_json = _json_dumps(usage)
                         run.updated_at = row.created_at
+            elif deadline_at is not None:
+                await run_ledger.update_deadline(session, run_id, _epoch_to_datetime(deadline_at))
             return row, True
 
         row, appended = await self._run_write_tx(write, operation_name='append_event')

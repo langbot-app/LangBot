@@ -753,9 +753,17 @@ def operations() -> list[Operation]:
             dict,
             True,
             principals=account,
+            success_audit='handler',
         ),
         Operation(
-            'workspace.member.remove', Permission.MEMBER_REMOVE, member_remove, Member, dict, True, principals=account
+            'workspace.member.remove',
+            Permission.MEMBER_REMOVE,
+            member_remove,
+            Member,
+            dict,
+            True,
+            principals=account,
+            success_audit='handler',
         ),
         Operation(
             'workspace.invitation.list',
@@ -773,6 +781,7 @@ def operations() -> list[Operation]:
             dict,
             True,
             principals=account,
+            success_audit='handler',
         ),
         Operation(
             'workspace.invitation.revoke',
@@ -784,7 +793,15 @@ def operations() -> list[Operation]:
             principals=account,
         ),
         Operation('settings.governance.get', Permission.AUDIT_VIEW, governance_get, Empty, dict),
-        Operation('settings.governance.update', Permission.AUDIT_VIEW, governance_update, Governance, dict, True),
+        Operation(
+            'settings.governance.update',
+            Permission.AUDIT_VIEW,
+            governance_update,
+            Governance,
+            dict,
+            True,
+            success_audit='handler',
+        ),
         Operation('settings.operation_logs.list', Permission.AUDIT_VIEW, logs_list, LogPage, dict),
         Operation('settings.operation_logs.filters', Permission.AUDIT_VIEW, logs_filters, Empty, dict),
         Operation('settings.operation_logs.export', Permission.AUDIT_VIEW, logs_export, LogFilters, dict),

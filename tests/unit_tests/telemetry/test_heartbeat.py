@@ -184,6 +184,9 @@ class TestBuildHeartbeatPayload:
 
     @pytest.mark.asyncio
     async def test_cloud_counts_loaded_registries_without_tenant_sql(self, monkeypatch):
+        from langbot.pkg.plugin.connector import PluginRuntimeConnector
+        from langbot.pkg.skill.manager import SkillManager
+
         heartbeat = get_heartbeat_module()
         monkeypatch.setattr(heartbeat.constants, 'instance_id', 'instance-test')
         ap = make_app()
@@ -191,36 +194,41 @@ class TestBuildHeartbeatPayload:
         ap.persistence_mgr.execute_async = AsyncMock(
             side_effect=AssertionError('Cloud heartbeat must not issue per-tenant COUNTs')
         )
-        ap.pipeline_mgr = SimpleNamespace(
-            _pipelines_by_key={
-                ('instance-a', 'workspace-a', 'pipeline-a'): object(),
-                ('instance-a', 'workspace-a', 'pipeline-b'): object(),
-            },
-        )
+        workspace_a = SimpleNamespace(workspace_uuid='workspace-a')
+        workspace_b = SimpleNamespace(workspace_uuid='workspace-b')
+        ap.pipeline_mgr = SimpleNamespace(pipelines=[workspace_a, workspace_a])
         adapter_a = type('WorkspaceAAdapter', (), {})()
         adapter_b = type('WorkspaceBAdapter', (), {})()
-        ap.platform_mgr._bots_by_key = {
-            ('instance-a', 'workspace-a', 'bot-a'): SimpleNamespace(enable=True, adapter=adapter_a),
-        }
+        ap.platform_mgr.bots = [
+            SimpleNamespace(workspace_uuid='workspace-a', enable=True, adapter=adapter_a),
+            SimpleNamespace(workspace_uuid='workspace-a', enable=False, adapter=adapter_b),
+            SimpleNamespace(workspace_uuid='workspace-b', enable=True, adapter=adapter_b),
+        ]
         ap.tool_mgr = SimpleNamespace(
             mcp_tool_loader=SimpleNamespace(
-                _sessions={
-                    ('instance-a', 'workspace-a', 1, 'mcp-a'): object(),
-                    ('instance-a', 'workspace-a', 1, 'mcp-b'): object(),
-                    ('instance-a', 'workspace-a', 1, 'mcp-c'): object(),
+                sessions={
+                    'a': SimpleNamespace(execution_context=workspace_a, server_name='shared', enable=True),
+                    'b': SimpleNamespace(execution_context=workspace_a, server_name='other', enable=False),
+                    'c': SimpleNamespace(execution_context=workspace_b, server_name='shared', enable=True),
                 },
             ),
         )
-        ap.rag_mgr = SimpleNamespace(
-            knowledge_bases={('workspace-a', 'kb-a'): object()},
-        )
+        kb_a = SimpleNamespace(execution_context=workspace_a, get_knowledge_engine_plugin_id=lambda: 'author/a')
+        kb_b = SimpleNamespace(execution_context=workspace_b, get_knowledge_engine_plugin_id=lambda: 'author/b')
+        bases = Mock()
+        bases.values.return_value = [kb_a, kb_b]
+        ap.rag_mgr = SimpleNamespace(knowledge_bases=bases)
+        ap.plugin_connector = PluginRuntimeConnector(ap, AsyncMock())
+        ap.plugin_connector.list_plugins = AsyncMock()
         ap.plugin_connector._workspace_installations = {
             'workspace-a': {'plugin-a', 'plugin-b'},
         }
+        ap.skill_mgr = SkillManager(ap)
         ap.skill_mgr._skills_by_scope = {
             ('instance-a', 'workspace-a', 1): {'skill-a': {}, 'skill-b': {}},
-            ('instance-a', 'workspace-b', 1): {'skill-c': {}},
+            ('instance-a', 'workspace-b', 1): {'skill-a': {}},
         }
+        ap.skill_mgr.total_cached_skill_count = Mock()
         ap.workspace_service.list_active_execution_bindings = AsyncMock(
             return_value=[
                 SimpleNamespace(workspace_uuid='workspace-a', placement_generation=7),
@@ -231,9 +239,6 @@ class TestBuildHeartbeatPayload:
                 ),
             ],
         )
-        ap.platform_mgr._bots_by_key[('instance-a', 'workspace-b', 'bot-b')] = SimpleNamespace(
-            enable=True, adapter=adapter_b
-        )
 
         payloads = await heartbeat.build_heartbeat_payloads(ap)
 
@@ -243,11 +248,15 @@ class TestBuildHeartbeatPayload:
         assert payloads[1]['workspace_create_ts'] == 1785801600
         by_workspace = {payload['workspace_uuid']: payload['features'] for payload in payloads}
         assert by_workspace['workspace-a']['pipeline_count'] == 2
-        assert by_workspace['workspace-a']['mcp_server_count'] == 3
+        assert by_workspace['workspace-a']['mcp_server_count'] == 2
         assert by_workspace['workspace-a']['knowledge_base_count'] == 1
-        assert by_workspace['workspace-a']['bot_count'] == 1
+        assert by_workspace['workspace-a']['kb_engines'] == ['author/a']
+        assert by_workspace['workspace-b']['kb_engines'] == ['author/b']
+        assert by_workspace['workspace-a']['bot_count'] == 2
         assert by_workspace['workspace-a']['plugin_count'] == 2
-        assert by_workspace['workspace-a']['extension_count'] == 5
+        assert by_workspace['workspace-a']['extension_count'] == 4
+        assert by_workspace['workspace-b']['plugin_count'] == 0
+        assert by_workspace['workspace-b']['extension_count'] == 1
         assert by_workspace['workspace-a']['skill_count'] == 2
         assert by_workspace['workspace-a']['execution_generation'] == 7
         assert by_workspace['workspace-a']['adapters'] == ['WorkspaceAAdapter']
@@ -257,6 +266,8 @@ class TestBuildHeartbeatPayload:
         assert by_workspace['workspace-b']['execution_generation'] == 9
         assert by_workspace['workspace-b']['adapters'] == ['WorkspaceBAdapter']
         assert 'workspace_resources' not in by_workspace['workspace-a']
+        bases.values.assert_called_once_with()
+        ap.skill_mgr.total_cached_skill_count.assert_not_called()
         ap.plugin_connector.list_plugins.assert_not_awaited()
         ap.persistence_mgr.execute_async.assert_not_awaited()
         ap.workspace_service.list_active_execution_bindings.assert_awaited_once()

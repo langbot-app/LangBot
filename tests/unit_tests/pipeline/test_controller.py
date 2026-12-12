@@ -281,7 +281,7 @@ async def test_unhandled_stop_uses_an_available_second_session_slot():
     app = make_app()
     app.query_pool = QueryPool()
     session = SimpleNamespace(_semaphore=asyncio.Semaphore(2))
-    app.sess_mgr.get_session = AsyncMock(return_value=session)
+    app.sess_mgr.get_scheduling_session = Mock(return_value=session)
     app.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='oss'))
     app.workspace_service = SimpleNamespace(
         get_execution_binding=AsyncMock(
@@ -352,7 +352,7 @@ async def test_consumer_transfers_query_from_queue_to_running_task():
     app = make_app()
     app.query_pool = QueryPool()
     session = SimpleNamespace(_semaphore=asyncio.Semaphore(1))
-    app.sess_mgr.get_session = AsyncMock(return_value=session)
+    app.sess_mgr.get_scheduling_session = Mock(return_value=session)
     app.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='oss'))
     app.workspace_service = SimpleNamespace(
         get_execution_binding=AsyncMock(
@@ -414,5 +414,6 @@ async def test_consumer_transfers_query_from_queue_to_running_task():
     assert app.query_pool.cached_queries == {}
     assert app.query_pool.active_query_count_by_workspace == {}
     assert session._semaphore._value == 1
+    app.sess_mgr.get_session.assert_not_awaited()
     assert controller.semaphore._value == 10
     app.logger.error.assert_not_called()

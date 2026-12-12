@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import importlib
 import inspect
 import re
 import shlex
-from typing import Any, Mapping
+from typing import Any, Mapping, Protocol
 
 from langbot_plugin.box.errors import (
     BoxBackendUnavailableError,
@@ -20,14 +19,10 @@ from langbot_plugin.box.errors import (
 from langbot_plugin.box.models import BoxExecutionStatus
 
 from ..api.http.context import ExecutionContext
+from ..schedule.schemas import BoxScriptActionSpec
+from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExecutionResult
 
 _SAFE_REF = re.compile(r'^[A-Za-z0-9_.:/-]{1,256}$')
-
-
-def _schedule_types():
-    schemas = importlib.import_module('langbot.pkg.schedule.schemas')
-    spi = importlib.import_module('langbot.pkg.schedule.spi')
-    return schemas.BoxScriptActionSpec, spi.ErrorBucket, spi.ScheduledExecutionResult
 
 
 def _value(value: Any, key: str, default: Any = None) -> Any:
@@ -36,14 +31,28 @@ def _value(value: Any, key: str, default: Any = None) -> Any:
     return getattr(value, key, default)
 
 
+class ScheduleDelivery(Protocol):
+    """The only platform capability needed to deliver a script's output."""
+
+    async def deliver(
+        self,
+        workspace_uuid: str,
+        bot_uuid: str,
+        target_type: str,
+        target_id: str,
+        message_chain: dict[str, str],
+        *,
+        run_id: str,
+    ) -> str | None: ...
+
+
 class BoxScriptScheduledExecutor:
     """Run a validated script through ``BoxService.execute_in_context``."""
 
-    def __init__(self, ap: Any, *, box_service: Any | None = None, delivery_service: Any | None = None):
+    def __init__(self, ap: Any, *, delivery_service: ScheduleDelivery, box_service: Any | None = None):
         self.ap = ap
         self.box = box_service or getattr(ap, 'box_service', None)
-        delivery_cls = importlib.import_module('langbot.pkg.platform.schedule_delivery').ScheduleDeliveryService
-        self.delivery = delivery_service or delivery_cls(ap)
+        self.delivery = delivery_service
 
     async def _execution_context(self, workspace_uuid: str) -> Any:
         service = getattr(self.ap, 'workspace_service', None)
@@ -111,7 +120,7 @@ class BoxScriptScheduledExecutor:
         ok = bool(_value(result, 'ok', status_value == 'completed' and exit_code == 0))
         return ok and status_value != BoxExecutionStatus.TIMED_OUT.value, stdout, stderr
 
-    async def _deliver(self, context: Any, policy: dict[str, Any], text: str) -> None:
+    async def _deliver(self, context: ScheduledExecutionContext, policy: dict[str, Any], text: str) -> None:
         if policy.get('mode', 'none') != 'bot_target':
             return
         target = policy['target']
@@ -126,8 +135,7 @@ class BoxScriptScheduledExecutor:
             run_id=context.run_uuid,
         )
 
-    async def execute(self, context: Any) -> Any:
-        BoxScriptActionSpec, ErrorBucket, ScheduledExecutionResult = _schedule_types()
+    async def execute(self, context: ScheduledExecutionContext) -> ScheduledExecutionResult:
         try:
             spec = BoxScriptActionSpec.model_validate(context.action_spec)
             policy = self._policy(spec)

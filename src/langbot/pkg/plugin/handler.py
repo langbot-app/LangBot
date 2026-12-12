@@ -61,9 +61,11 @@ from ..agent.runner.config_resolver import RunnerConfigResolver
 from ..agent.runner import config_schema
 from ..agent.runner.platform_tools import execute_platform_tool, resolve_platform_api_call
 from ..pipeline.pool import get_query_execution_context
+from ..schedule.spi import RecursionGuard
 
 
 from . import agent_pull_actions, runner_actions, agent_state_actions
+from .config_coercion import coerce_plugin_config
 from .agent_run_support import (
     _validate_agent_run_session,
 )
@@ -1292,7 +1294,11 @@ class RuntimeConnectionHandler(handler.Handler):
             if setting is not None:
                 data['enabled'] = setting.enabled
                 data['priority'] = setting.priority
-                data['plugin_config'] = setting.config
+                install_info = setting.install_info if isinstance(setting.install_info, dict) else {}
+                # Coerce on read so a plugin sees ints/bools even when an older
+                # WebUI save left numeric and boolean fields as strings. The
+                # stored row is not rewritten here.
+                data['plugin_config'] = coerce_plugin_config(setting.config, install_info.get('_manifest'))
                 data['install_source'] = setting.install_source
                 data['install_info'] = setting.install_info
                 data['installation_uuid'] = setting.installation_uuid
@@ -2827,9 +2833,7 @@ class RuntimeConnectionHandler(handler.Handler):
             if operation_id.startswith('schedule.') and data.get('run_id'):
                 origin = data.get('origin_schedule_task_uuid')
                 if origin:
-                    from importlib import import_module
-
-                    guard = import_module('langbot.pkg.schedule.spi').RecursionGuard(max_depth=2)
+                    guard = RecursionGuard(max_depth=2)
                     arguments = data.get('arguments') or {}
                     target = arguments.get('schedule_uuid') or arguments.get('task_uuid')
                     guard.check(

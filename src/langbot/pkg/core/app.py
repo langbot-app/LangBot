@@ -408,9 +408,8 @@ class Application:
             self.logger.warning(f'Projecting workflow schedules failed: {type(exc).__name__}: {exc}')
 
     async def run(self):
-        from ..persistence.session_summary_backfill import initialize_application_summaries
-
-        await initialize_application_summaries(self)
+        for binding in await self.workspace_service.list_active_execution_bindings():
+            await self.monitoring_service.initialize_session_summaries(binding.workspace_uuid)
         if self.startup_timer is not None:
             self.startup_timer.lap('session_summaries')
         self.event_loop_monitor.start()

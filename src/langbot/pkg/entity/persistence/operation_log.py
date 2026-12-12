@@ -101,7 +101,7 @@ class WorkspaceOperationLog(Base):
     """Capture level that produced this row (1 = mutation, 2 = read)."""
 
     outcome = sqlalchemy.Column(sqlalchemy.String(16), nullable=False, server_default='ok')
-    """Result bucket: ok, denied or error."""
+    """An interrupted mutation can have an unknown outcome."""
 
     status_code = sqlalchemy.Column(sqlalchemy.Integer, nullable=True)
     """HTTP status code when the operation surfaced one."""
@@ -173,7 +173,7 @@ class WorkspaceOperationLog(Base):
             name='ck_workspace_operation_logs_level',
         ),
         sqlalchemy.CheckConstraint(
-            "outcome IN ('ok', 'denied', 'error')",
+            "outcome IN ('ok', 'denied', 'error', 'unknown')",
             name='ck_workspace_operation_logs_outcome',
         ),
     )

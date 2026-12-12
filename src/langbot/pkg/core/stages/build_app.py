@@ -431,6 +431,7 @@ class BuildAppStage(stage.BootingStage):
         from ...agent.schedule_executor import AgentScheduledExecutor
         from ...box.schedule_executor import BoxScriptScheduledExecutor
         from ...platform.schedule_conversation import ConversationScheduledExecutor
+        from ...platform.schedule_delivery import ScheduleDeliveryService
         from ...platform.schedule_executor import BotMessageScheduledExecutor
         from ...plugin.schedule_executor import PluginScheduledExecutor
         from ...workflow.schedule_executor import WorkflowScheduledExecutor
@@ -440,7 +441,9 @@ class BuildAppStage(stage.BootingStage):
         ap.scheduler_mgr.registry.replace(
             'agent', AgentScheduledExecutor(ap, conversation_executor=conversation_executor)
         )
-        ap.scheduler_mgr.registry.replace('box_script', BoxScriptScheduledExecutor(ap))
+        ap.scheduler_mgr.registry.replace(
+            'box_script', BoxScriptScheduledExecutor(ap, delivery_service=ScheduleDeliveryService(ap))
+        )
         ap.scheduler_mgr.registry.replace('bot_message', BotMessageScheduledExecutor(ap))
         ap.scheduler_mgr.registry.replace('plugin_handler', PluginScheduledExecutor(ap))
         ap.scheduler_mgr.registry.replace('workflow', WorkflowScheduledExecutor(ap))
