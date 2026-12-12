@@ -11,6 +11,10 @@
 
 Core 在 INIT 中发送 `box.workspace_storage.provider`，选择 JuiceFS 时要求 SDK 与 Box Runtime 确认能力。普通临时工作区保持 Runtime 私有目录。部署方在每个写入节点上为同一持久 owner 准备专属挂载，Box 只向 Docker 或 nsjail 绑定 `files/`。Core、Runner 和沙盒均不接收 JuiceFS 凭据。详细步骤见[助手沙盒配置](../../docs/zh/usage/sandbox/readme.mdx)。
 
+[工作目录存储接口](../../sdk/src/langbot_plugin/box/workspace_storage.py)只处理 Runtime 负责的持久目录。`DurableWorkspace` 按原有 owner 解析句柄，`describe` 查询不占写入权，`acquire` 返回路径、设备和 inode，`close` 接收后端是否已确认停止。使用本地目录时保留原有扫描与检查点行为。挂载实现继承 `MountedWorkspace`，在 `from_mount` 解析部署方准备的挂载，用 `usage` 校验活动目录身份及原生配额。运行中、发生异常和主动清空时均需维持单写约束。配置变更仍需重启 Runtime。
+
+新增实现时在 SDK 内置列表中登记独立的 provider 名称和能力标记。INIT 应答与状态查询使用同一个标记，客户端要求显式确认。Core 的部署许可和助手策略仍需单独评估和放行。配置不接受任意 Python 类、宿主路径或挂载参数。先运行[存储契约测试](../../sdk/tests/box/test_workspace_storage.py)，再按[跨组件验收指南](../CROSS_COMPONENT_TESTING.md)验证真实挂载、跨代次接管、配额、异常退出和网络文件交付。测试用的第三种存储只验证分派流程。
+
 `juicefs_workspace.py` 先核对挂载、缓存设置与归属。持锁期间核对部署代次，原子创建活跃标记，等根目录与子树的原生容量和 inode 配额生效后才允许启动。执行和文件操作检查目录身份，使用 statvfs 读取额度。停止后才释放标记和锁，失联时保留标记以阻止误接管。部署必须先停止旧写入者再迁移，不能依赖多客户端配额计数提供一致性。重置只移除工作子树。工作区快照与 JuiceFS 互斥，显式发布仍走原有 Artifact 授权。
 
 ## 1. 全局架构

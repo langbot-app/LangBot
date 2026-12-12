@@ -1051,6 +1051,7 @@ class BoxServerHandler(Handler):
                 else BOX_FILE_CHUNK_LENGTH
             )
             self._runtime.init(config)
+            storage_feature = getattr(self._runtime, "workspace_storage_feature", None)
             self._configure_box_file_chunks(
                 large_chunks,
                 max_chunk_bytes=negotiated_max,
@@ -1063,9 +1064,8 @@ class BoxServerHandler(Handler):
                     "directory_archive": True,
                     "artifact_cache_preflight": True,
                     **(
-                        {"juicefs_workspace": True}
-                        if getattr(self._runtime, "workspace_storage", None)
-                        == "juicefs"
+                        {storage_feature: True}
+                        if isinstance(storage_feature, str)
                         else {}
                     ),
                     **(

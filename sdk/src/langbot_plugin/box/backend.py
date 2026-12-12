@@ -386,7 +386,7 @@ class CLISandboxBackend(BaseSandboxBackend):
                 )
                 if mounted.stdout.strip() != f"{device}:{inode}":
                     raise BoxError(
-                        "Docker did not mount the expected JuiceFS workspace"
+                        "Docker did not mount the expected durable workspace"
                     )
         except BaseException:
             if start_task is not None:

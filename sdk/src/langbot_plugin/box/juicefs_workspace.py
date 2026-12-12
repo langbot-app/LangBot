@@ -6,42 +6,25 @@ unmount policy. Only the files/ directory is exposed to the sandbox.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
 import stat
-import sys
 import time
 
 from .errors import BoxSessionConflictError, BoxValidationError
-from .tenancy import box_namespace
-
-
-def durable_owner(context, name: str) -> str:
-    return hashlib.sha256(f"{box_namespace(context)}:{name}".encode()).hexdigest()[:40]
+from .workspace_storage import (
+    MountedWorkspace,
+    durable_owner as durable_owner,
+    workspace_provider,
+)
 
 
 def storage_provider(config: dict) -> str:
-    settings = config.get("workspace_storage", {})
-    if not isinstance(settings, dict) or settings.keys() - {"provider"}:
-        raise ValueError("box.workspace_storage accepts only provider")
-    provider = settings.get("provider", "local")
-    if provider not in ("local", "juicefs"):
-        raise ValueError("box.workspace_storage.provider must be local or juicefs")
-    if provider == "juicefs":
-        if not sys.platform.startswith("linux"):
-            raise ValueError("JuiceFS workspaces require a Linux Box Runtime")
-        if (config.get("admission") or {}).get("required") or config.get("backend") in (
-            "e2b",
-            "host",
-        ):
-            raise ValueError("JuiceFS workspaces require self-hosted Docker or nsjail")
-        if config.get("assistant_workspace_checkpoints"):
-            raise ValueError(
-                "JuiceFS workspaces cannot also use assistant workspace checkpoints"
-            )
-    return provider
+    """Compatibility entry point for existing configuration checks."""
+    provider = workspace_provider(config)
+    provider.validate_runtime(config)
+    return provider.provider
 
 
 def _check_mount(root: Path) -> int:
@@ -112,7 +95,20 @@ def _counters(path: Path) -> tuple[int, int, int, int]:
     )
 
 
-class JuiceFSWorkspace:
+class JuiceFSWorkspace(MountedWorkspace):
+    provider = "juicefs"
+    label = "JuiceFS"
+    feature = "juicefs_workspace"
+
+    @classmethod
+    def from_mount(cls, owner: str, generation: int) -> JuiceFSWorkspace:
+        root = Path(os.environ.get("LANGBOT_BOX_JUICEFS_ROOT", ""))
+        if not root.is_absolute() or any(c in str(root) for c in ":,"):
+            raise BoxValidationError(
+                "Set LANGBOT_BOX_JUICEFS_ROOT to an absolute Runtime path without commas or colons"
+            )
+        return cls(root, owner, generation)
+
     def __init__(self, parent: Path, owner: str, generation: int):
         self.root = parent / owner
         self.files = self.root / "files"
@@ -244,7 +240,7 @@ class JuiceFSWorkspace:
         except OSError as exc:
             raise BoxValidationError("JuiceFS workspace is unavailable") from exc
 
-    def describe(self) -> dict:
+    def describe(self, max_entries: int = 0) -> dict:
         try:
             fd = self._open_owner()
             try:
