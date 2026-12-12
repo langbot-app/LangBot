@@ -17,13 +17,48 @@ _ID = r"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})
 _FILE_PATH = re.compile(rf"/files/(?:tools/{_ID}(?:\.[A-Za-z0-9]{{1,12}})?|{_ID}/(?:image|file)-preview)")
 
 
+def _effective_port(url: httpx.URL) -> int | None:
+    if url.port is not None:
+        return url.port
+    if url.scheme == "https":
+        return 443
+    if url.scheme == "http":
+        return 80
+    return None
+
+
+def _api_prefix(api_url: str) -> str:
+    path = urlsplit(str(httpx.URL(api_url))).path.rstrip("/")
+    if path == "/v1":
+        return ""
+    if path.endswith("/v1"):
+        return path[:-3]
+    return path
+
+
 class DifyOutputs:
     def __init__(self, api_url, timeout, outputs):
-        self.origin = httpx.URL(api_url).copy_with(path="/", query=None)
+        base_url = httpx.URL(api_url)
+        self.origin = base_url.copy_with(path="/", query=None, fragment=None)
+        self.prefix = _api_prefix(api_url)
         self.timeout = timeout
         self.outputs = outputs
         self.pending = {}
         self.terminal = False
+
+    def _canonical_file_path(self, raw_path: str) -> tuple[str, str] | None:
+        if self.prefix:
+            if raw_path.startswith(self.prefix + "/files/"):
+                suffix = raw_path[len(self.prefix) :]
+            elif raw_path.startswith("/files/"):
+                suffix = raw_path
+            else:
+                return None
+        else:
+            suffix = raw_path
+        if not _FILE_PATH.fullmatch(suffix):
+            return None
+        return self.prefix + suffix, suffix
 
     def _record(self, item, *, output=False):
         if self.outputs is None or not isinstance(item, dict) or item.get("belongs_to") == "user":
@@ -31,30 +66,56 @@ class DifyOutputs:
         url = item.get("url")
         if not isinstance(url, str) or not url:
             return
-        parsed = urlsplit(url)
+        owned = output or item.get("belongs_to") == "assistant" or item.get("transfer_method") == "tool_file"
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            if not owned:
+                return
+            raise DifyAPIError(
+                "Dify returned a file outside its configured file service", code="dify.output_file_origin"
+            ) from None
+        resolved = self._canonical_file_path(parsed.path)
+        target_path, suffix = resolved if resolved is not None else (None, None)
         # Older message_end files can include the user's own attachments, with no owner marker.
-        if (
-            not output
-            and item.get("belongs_to") != "assistant"
-            and item.get("transfer_method") != "tool_file"
-            and parsed.path not in self.pending
-        ):
+        if not owned and (target_path is None or target_path not in self.pending):
             return
-        address = self.origin.join(url)
-        if (
-            not _FILE_PATH.fullmatch(parsed.path)
-            or parsed.fragment
-            or address.userinfo
-            or (address.scheme, address.host, address.port) != (self.origin.scheme, self.origin.host, self.origin.port)
-        ):
+        if url != url.strip() or url.startswith("//") or "#" in url or parsed.fragment or target_path is None:
             raise DifyAPIError(
                 "Dify returned a file outside its configured file service", code="dify.output_file_origin"
             )
-        if len(self.pending) >= 100 and parsed.path not in self.pending:
+        try:
+            if parsed.username is not None or parsed.password is not None:
+                raise ValueError("userinfo not allowed")
+            if parsed.scheme or parsed.netloc:
+                parsed_url = httpx.URL(url)
+                if parsed_url.userinfo or (
+                    parsed_url.scheme,
+                    parsed_url.host,
+                    _effective_port(parsed_url),
+                ) != (self.origin.scheme, self.origin.host, _effective_port(self.origin)):
+                    raise ValueError("origin mismatch")
+            relative = target_path + (f"?{parsed.query}" if parsed.query else "")
+            address = self.origin.join(relative)
+            if (
+                address.userinfo
+                or (address.scheme, address.host, _effective_port(address))
+                != (self.origin.scheme, self.origin.host, _effective_port(self.origin))
+                or address.raw_path.decode("ascii", "ignore").split("?", 1)[0] != target_path
+            ):
+                raise ValueError("resolved origin or path mismatch")
+        except (ValueError, httpx.InvalidURL):
+            raise DifyAPIError(
+                "Dify returned a file outside its configured file service", code="dify.output_file_origin"
+            ) from None
+        if len(self.pending) >= 100 and target_path not in self.pending:
             raise DifyAPIError("Dify returned too many files", code="dify.output_limit")
-        previous = self.pending.get(parsed.path, {})
-        self.pending[parsed.path] = {
-            "url": address,
+        previous = self.pending.get(target_path, {})
+        existing_url = previous.get("url")
+        authoritative_url = existing_url if existing_url is not None and (not owned or not parsed.query) else address
+        self.pending[target_path] = {
+            "url": authoritative_url,
+            "suffix": suffix,
             "filename": item.get("filename") or previous.get("filename"),
             "mime_type": item.get("mime_type") or previous.get("mime_type"),
         }
@@ -125,7 +186,7 @@ class DifyOutputs:
                         if not name:
                             name = (
                                 PurePosixPath(path).name
-                                if "/tools/" in path
+                                if "/tools/" in file["suffix"]
                                 else "output" + (mimetypes.guess_extension(mime) or ".bin")
                             )
                         content = await read_output_bytes(response)

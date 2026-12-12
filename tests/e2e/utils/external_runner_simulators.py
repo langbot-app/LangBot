@@ -39,6 +39,10 @@ def pairs(value):
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
 UPLOAD_ID = 'd8a61b32-e26b-43dd-a6ae-975ad2395c54'
+DIFY_FILE_ID = '5d840d0f-951d-463d-8acc-281e4a99c603'
+DIFY_FILE_PATH = f'/files/{DIFY_FILE_ID}/image-preview'
+DIFY_FILE_QUERY = 'timestamp=1&nonce=fixture&sign=fixture-sig'
+DIFY_FILE_URL = f'{DIFY_FILE_PATH}?{DIFY_FILE_QUERY}'
 JWT_SECRET = 'fixture-n8n-jwt-secret-for-hs256-protocol'
 
 
@@ -479,7 +483,15 @@ class Vendor:
             if query:
                 event['query'] = query
             self.requests.append(event)
-            if (method, path) in (('GET', '/assets/probe.png'), ('GET', '/dify/files/probe.png')):
+            if (method, path) == ('GET', '/assets/probe.png'):
+                return 200, 'image/png', PNG
+            if (method, path) == ('GET', '/dify' + DIFY_FILE_PATH):
+                event['auth_present'] = 'authorization' in headers
+                event['raw_query'] = split.query
+                if event['auth_present']:
+                    return 403, 'application/json', {'error': 'unexpected authorization on signed file url'}
+                if split.query != DIFY_FILE_QUERY:
+                    return 400, 'application/json', {'error': 'signature query mismatch'}
                 return 200, 'image/png', PNG
             if path.startswith(('/dify/', '/multica/', '/deerflow/', '/coze/')):
                 event['auth_ok'] = headers.get('authorization') == 'Bearer fixture'
@@ -560,7 +572,7 @@ class Vendor:
                                 'id': 'file-1',
                                 'type': 'image',
                                 'belongs_to': 'assistant',
-                                'url': '/files/probe.png',
+                                'url': DIFY_FILE_URL,
                                 'conversation_id': session,
                             },
                             {'event': 'agent_message', 'answer': 'AGENT_OK', 'conversation_id': session},
