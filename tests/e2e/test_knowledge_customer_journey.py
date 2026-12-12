@@ -1,0 +1,143 @@
+"""Signed support requests through LocalAgent, LangRAG and AgenticRAG with a scripted HTTP model."""
+
+import json
+from pathlib import Path
+import shutil
+import time
+
+import pytest
+import yaml
+
+from tests.e2e.test_external_runners_protocol_e2e import api, create_route
+from tests.e2e.utils.http_bot import send_bot_text
+from tests.e2e.utils.local_agent import LOCAL_RUNNER_ID, package_local_agent_plugin
+from tests.e2e.utils.runner_runtime import init_and_auth, install_plugin, wait_for_runner
+
+pytestmark = pytest.mark.e2e
+
+
+@pytest.fixture(scope='module')
+def runner_e2e_config_path(runner_e2e_config_path):
+    config = yaml.safe_load(runner_e2e_config_path.read_text())
+    config['vdb']['use'] = 'none'
+    runner_e2e_config_path.write_text(yaml.safe_dump(config))
+    return runner_e2e_config_path
+
+
+def _install(client, token, tmp_path, plugin, endpoint, field, identity):
+    source = Path(__file__).parents[2] / 'plugins' / plugin
+    package = tmp_path / source.name
+    shutil.copytree(source, package, ignore=shutil.ignore_patterns('.venv*', '__pycache__', '.*cache*'))
+    archive = Path(shutil.make_archive(str(package), 'zip', package))
+    install_plugin(client, token, archive, f'langbot-team/{source.name}')
+    deadline = time.monotonic() + 60
+    while True:
+        entries = api(client.get(f'/api/v1/{endpoint}'))[endpoint.split('/')[-1]]
+        if any(entry.get(field) == identity for entry in entries):
+            return
+        assert time.monotonic() < deadline, f'{identity} was not discovered'
+        time.sleep(0.25)
+
+
+def _call(action, **arguments):
+    return [{'name': 'query_knowledge', 'arguments': {'action': action, **arguments}}]
+
+
+def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp_path):
+    """A depot closes between tickets. Every support channel should find the revised policy."""
+    client = runner_client
+    token = init_and_auth(client)
+    client.headers['Authorization'] = f'Bearer {token}'
+    install_plugin(client, token, package_local_agent_plugin(tmp_path), LOCAL_RUNNER_ID)
+    assert LOCAL_RUNNER_ID in wait_for_runner(client, token, runner_id=LOCAL_RUNNER_ID)
+    engine = 'langbot-team/LangRAG'
+    _install(client, token, tmp_path, 'KnowledgeEngine/LangRAG', 'knowledge/engines', 'plugin_id', engine)
+
+    def post(path, **body):
+        return api(client.post('/api/v1/' + path, json=body))
+
+    kb = post('knowledge/bases', name='售后手册', knowledge_engine_plugin_id=engine)['uuid']
+    base = f'knowledge/bases/{kb}'
+    assert api(client.get(f'/api/v1/{base}'))['base']['retrieval_mode'] == 'full_text'
+    old, current, other = 'QFDEPOT715', 'QFDEPOT824', 'YCDEPOT309'
+    policy = '# 青枫耳机换货\n\n青枫耳机换货请寄到柳河路 7 号，收件仓编码为 ' + old
+    file = post(base + '/documents', name='青枫耳机.md', markdown=policy)
+    post(base + '/documents', name='云川音箱.md', markdown=f'# 云川音箱换货\n\n云川音箱换货的收件仓编码为 {other}')
+
+    # The scripted provider checks each current input before it issues the next tool call.
+    query = {'kb_id': kb, 'top_k': 1}
+    fallback = {'steps': [{'expect_current_retrieved': current, 'forbid_prompt': [old, other], 'content': current}]}
+    backend = mock_llm(
+        {
+            'auto-support': {'steps': [{'expect_current_retrieved': old, 'forbid_prompt': [other], 'content': old}]},
+            'text-only-model': fallback,
+            'tool-disabled': fallback,
+            'agent-support': {
+                'steps': [
+                    {'forbid_prompt': [old, current, other], 'tool_calls': _call('list')},
+                    {'expect_tool_output': kb, 'tool_calls': _call('query', query_text=old, **query)},
+                    {
+                        'expect_tool_output': 'No relevant documents found.',
+                        'tool_calls': _call('query', query_text='青枫耳机换货', **query),
+                    },
+                    {
+                        'expect_tool_output': current,
+                        'tool_calls': _call('read', kb_id=kb, document_id=file['file_id']),
+                    },
+                    {'expect_tool_output': current, 'forbid_prompt': [other], 'content': current},
+                ]
+            },
+        }
+    )
+    provider = post(
+        'provider/providers',
+        name='Support model',
+        requester='openai-chat-completions',
+        base_url=backend.base_url,
+        api_keys=['fixture'],
+    )['uuid']
+
+    def ask(name, question, *, supports_tools=True, enable_tools=True):
+        abilities = ['func_call'] if supports_tools else []
+        model = post('provider/models/llm', name=name, provider_uuid=provider, abilities=abilities)['uuid']
+        config = {
+            'model': {'primary': model},
+            'knowledge-bases': [kb],
+            'retrieval-top-k': 1,
+            'box-enabled': False,
+            'enable-all-tools': enable_tools,
+            'tools': [],
+        }
+        bot = create_route(client, name, LOCAL_RUNNER_ID, config)
+        data = send_bot_text(client, bot, question, session_id=name, secret='fixture-signature')
+        failures = [row['error'] for row in backend.records() if row.get('error')]
+        assert not failures, (name, failures)
+        return ''.join(item['text'] for item in data['message'] if item['type'] == 'Plain')
+
+    assert old in ask('auto-support', '青枫耳机换货的收件仓编码是多少？')
+    updated = api(
+        client.put(
+            f'/api/v1/{base}/files/{file["file_id"]}/document',
+            json={
+                'markdown': policy.replace(old, current).replace('柳河路 7 号', '青瓷路 9 号'),
+                'expected_version': 1,
+            },
+        )
+    )
+    assert updated['version'] == 2
+    _install(client, token, tmp_path, 'misc/AgenticRAG', 'tools', 'name', 'query_knowledge')
+    question = '青枫耳机换货，仓库搬迁后寄到哪里？'
+    assert current in ask('text-only-model', question, supports_tools=False)
+    assert current in ask('tool-disabled', question, enable_tools=False)
+    assert current in ask('agent-support', question)
+    rows = backend.records(expected=8)
+    assert len(rows) == 8 and all(row['path'] == '/v1/chat/completions' and row['status'] == 200 for row in rows)
+    results = [msg['content'] for msg in rows[-1]['request']['messages'] if msg['role'] == 'tool']
+    assert len(results) == 4
+    assert old not in ''.join(results)
+    (hit,) = json.loads(results[2])
+    assert hit['metadata']['knowledge_base_id'] == kb
+    assert hit['metadata']['file_id'] == file['file_id']
+    page = json.loads(results[3])
+    assert page['document_id'] == file['file_id']
+    assert '青瓷路 9 号' in page['items'][0]['text']
