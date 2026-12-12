@@ -82,6 +82,12 @@ Now you can use the knowledge base in `Chat Debug`, or through the bot linked to
 
 <img width="400px" src="/images/zh/deploy/knowledge/use_kb_in_chat.png" alt="use_kb_in_chat" />
 
+### Reviewing retrieval history
+
+LangRAG’s **Observability** page shows current knowledge bases by default. Select one with recorded activity or choose **All records** to include retained events from deleted bases. Each retrieval shows the search mode LangRAG called (full-text, vector, or hybrid), how many results it returned, and how long it took. Failed requests include the reason. Embedding time appears only when the embedding step ran.
+
+You can also inspect legacy vector knowledge bases. Switching knowledge bases on this page leaves retrieval settings unchanged.
+
 ## Developing Custom Knowledge Engines
 
 If existing Knowledge engine plugins don't meet your needs, you can develop your own Knowledge engine plugin. See [Component: Knowledge Engine](/en/plugin/dev/components/knowledge-engine) for development details.

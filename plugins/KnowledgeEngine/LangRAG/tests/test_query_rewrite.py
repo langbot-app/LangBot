@@ -70,6 +70,10 @@ class QueryRewriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(search["collection_id"], "kb1")
         self.assertEqual(search["filters"], {"file_id": "doc1"})
         self.assertEqual(search["top_k"], 2)
+        event = (await plugin.telemetry.snapshot())["recent"]["retrieval"][0]
+        actual = mode if embedding_model else "full_text"
+        self.assertEqual(event["search_type"], actual)
+        self.assertIn(actual + "_search", event["stage_durations_ms"])
         return plugin, search, query
 
     async def test_keywords_extend_lexical_query_once_with_bounded_unique_terms(self):
@@ -108,6 +112,7 @@ class QueryRewriteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_multi_query_full_text_uses_rewritten_query_text_without_embedding(self):
         plugin = RewritePlugin("variant one\nvariant two\nvariant three")
+        stages = {}
 
         await retrieve_with_rewrite(
             plugin=plugin,
@@ -119,8 +124,11 @@ class QueryRewriteTests(unittest.IsolatedAsyncioTestCase):
             fetch_k=5,
             filters=None,
             search_type="full_text",
+            stage_durations=stages,
         )
 
+        self.assertIn("rewrite_full_text_search", stages)
+        self.assertNotIn("rewrite_vector_search", stages)
         self.assertEqual(plugin.embedding_calls, [])
         self.assertEqual(
             plugin.search_query_texts,
@@ -144,6 +152,32 @@ class QueryRewriteTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(plugin.embedding_calls, [])
         self.assertEqual(plugin.search_query_texts, ["hypothetical answer passage"])
+
+    async def test_rewrite_telemetry_uses_successful_search_modes_after_auto_fallback(self):
+        for strategy, replies, mode, stages in [
+            ("hyde", [RuntimeError("hybrid unavailable"), []], "vector", {"rewrite_vector_search"}),
+            ("step_back", [[], RuntimeError("hybrid unavailable"), []],
+             "mixed", {"rewrite_vector_search", "rewrite_hybrid_search"}),
+        ]:
+            with self.subTest(strategy=strategy):
+                engine = LangRAG()
+                engine.plugin = await attach_installation_state(RewritePlugin("variant"))
+                engine.plugin.vector_search = AsyncMock(side_effect=replies)
+                response = await engine.retrieve(RetrievalContext(
+                    query="original",
+                    knowledge_base_id="kb1",
+                    creation_settings={"embedding_model_uuid": "emb1"},
+                    retrieval_settings={
+                        "search_type": "auto",
+                        "query_rewrite": strategy,
+                        "rewrite_llm_model_uuid": "llm1",
+                    },
+                ))
+                event = (await engine.plugin.telemetry.snapshot())["recent"]["retrieval"][0]
+                self.assertEqual(event["search_type"], mode)
+                self.assertEqual(event["result_count"], 0)
+                spans = response.metadata["trace_spans"]
+                self.assertEqual({s["name"] for s in spans if s["name"].endswith("_search")}, stages)
 
 
 if __name__ == "__main__":

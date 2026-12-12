@@ -70,18 +70,38 @@ def _uses_vector(search_type) -> bool:
     return getattr(search_type, "value", search_type) != "full_text"
 
 
-async def _vector_search_with_fallback(plugin, search_type, **kwargs) -> list[dict]:
-    """Run vector_search, supporting ``auto`` (hybrid with vector fallback)."""
-    raw_mode = getattr(search_type, "value", search_type)
-    if raw_mode != "auto":
-        return await plugin.vector_search(search_type=search_type, **kwargs)
+async def search_with_fallback(
+    plugin,
+    search_type,
+    *,
+    stage_durations: dict[str, float] | None,
+    search_modes: set[str] | None,
+    rewrite: bool = False,
+    **kwargs,
+) -> list[dict]:
+    """Time a logical search and record the Host mode that returned its results."""
+    started_at = telemetry.start_timer()
+    mode = getattr(search_type, "value", search_type)
     try:
-        return await plugin.vector_search(search_type="hybrid", **kwargs)
-    except Exception:
-        logger.info(
-            "LangRAG auto hybrid search unavailable in query_rewrite; falling back to vector search"
-        )
-        return await plugin.vector_search(search_type="vector", **kwargs)
+        if mode == "auto":
+            mode = "hybrid"
+            try:
+                results = await plugin.vector_search(search_type=mode, **kwargs)
+            except Exception:
+                logger.info("LangRAG auto hybrid search unavailable; falling back to vector search")
+                mode = "vector"
+                results = await plugin.vector_search(search_type=mode, **kwargs)
+        else:
+            results = await plugin.vector_search(search_type=search_type, **kwargs)
+        if search_modes is not None and isinstance(mode, str):
+            search_modes.add(mode)
+        return results
+    finally:
+        if stage_durations is not None:
+            stage = f"{mode}_search" if mode in ("full_text", "hybrid", "vector") else "search"
+            add_stage_duration(
+                stage_durations, "rewrite_" + stage if rewrite else stage, telemetry.elapsed_ms(started_at)
+            )
 
 
 def _text_log_ref(text: str | None) -> str:
@@ -155,19 +175,33 @@ async def retrieve_with_rewrite(
     search_type,
     vector_weight=None,
     stage_durations: dict[str, float] | None = None,
+    search_modes: set[str] | None = None,
 ) -> list[dict]:
     """Route to the appropriate rewrite strategy and return raw search results."""
+
+    async def search(text, vector):
+        return await search_with_fallback(
+            plugin,
+            search_type,
+            stage_durations=stage_durations,
+            search_modes=search_modes,
+            rewrite=True,
+            collection_id=collection_id,
+            query_vector=vector,
+            top_k=fetch_k,
+            filters=filters,
+            query_text=text,
+            vector_weight=vector_weight,
+        )
+
     if query_rewrite == "hyde":
         return await _retrieve_hyde(
             plugin,
             query,
             rewrite_llm,
-            collection_id,
             embedding_model_uuid,
-            fetch_k,
-            filters,
             search_type,
-            vector_weight,
+            search,
             stage_durations,
         )
     elif query_rewrite == "multi_query":
@@ -175,12 +209,10 @@ async def retrieve_with_rewrite(
             plugin,
             query,
             rewrite_llm,
-            collection_id,
             embedding_model_uuid,
             fetch_k,
-            filters,
             search_type,
-            vector_weight,
+            search,
             stage_durations,
         )
     elif query_rewrite == "step_back":
@@ -188,12 +220,10 @@ async def retrieve_with_rewrite(
             plugin,
             query,
             rewrite_llm,
-            collection_id,
             embedding_model_uuid,
             fetch_k,
-            filters,
             search_type,
-            vector_weight,
+            search,
             stage_durations,
         )
     else:
@@ -208,32 +238,16 @@ async def retrieve_with_rewrite(
                 lambda: plugin.invoke_embedding(embedding_model_uuid, [query]),
             )
             query_vector = query_vectors[0]
-        return await _timed_call(
-            stage_durations,
-            "rewrite_vector_search",
-            lambda: _vector_search_with_fallback(
-                plugin,
-                search_type,
-                collection_id=collection_id,
-                query_vector=query_vector,
-                top_k=fetch_k,
-                filters=filters,
-                query_text=query,
-                vector_weight=vector_weight,
-            ),
-        )
+        return await search(query, query_vector)
 
 
 async def _retrieve_hyde(
     plugin,
     query,
     rewrite_llm,
-    collection_id,
     embedding_model_uuid,
-    fetch_k,
-    filters,
     search_type,
-    vector_weight=None,
+    search,
     stage_durations: dict[str, float] | None = None,
 ) -> list[dict]:
     """HyDE: generate a hypothetical document, embed it, and search with that vector."""
@@ -261,20 +275,7 @@ async def _retrieve_hyde(
         query_vector = hyde_vectors[0]
     else:
         logger.info("[HyDE] Searching with hypothetical document text...")
-    results = await _timed_call(
-        stage_durations,
-        "rewrite_vector_search",
-        lambda: _vector_search_with_fallback(
-            plugin,
-            search_type,
-            collection_id=collection_id,
-            query_vector=query_vector,
-            top_k=fetch_k,
-            filters=filters,
-            query_text=hypothetical_doc,
-            vector_weight=vector_weight,
-        ),
-    )
+    results = await search(hypothetical_doc, query_vector)
     logger.info(f"[HyDE] Search returned {len(results)} results")
     return results
 
@@ -283,12 +284,10 @@ async def _retrieve_multi_query(
     plugin,
     query,
     rewrite_llm,
-    collection_id,
     embedding_model_uuid,
     fetch_k,
-    filters,
     search_type,
-    vector_weight=None,
+    search,
     stage_durations: dict[str, float] | None = None,
 ) -> list[dict]:
     """Multi-Query: generate N query variants, search with each, merge and deduplicate."""
@@ -329,20 +328,7 @@ async def _retrieve_multi_query(
     seen_ids: set[str] = set()
     merged: list[dict] = []
     for i, (search_query, vec) in enumerate(zip(all_queries, all_vectors)):
-        results = await _timed_call(
-            stage_durations,
-            "rewrite_vector_search",
-            lambda search_query=search_query, vec=vec: _vector_search_with_fallback(
-                plugin,
-                search_type,
-                collection_id=collection_id,
-                query_vector=vec,
-                top_k=fetch_k,
-                filters=filters,
-                query_text=search_query,
-                vector_weight=vector_weight,
-            ),
-        )
+        results = await search(search_query, vec)
         new_count = sum(1 for r in results if r["id"] not in seen_ids)
         logger.info(
             f"[Multi-Query] Query [{i}] returned {len(results)} results ({new_count} new)"
@@ -367,12 +353,10 @@ async def _retrieve_step_back(
     plugin,
     query,
     rewrite_llm,
-    collection_id,
     embedding_model_uuid,
     fetch_k,
-    filters,
     search_type,
-    vector_weight=None,
+    search,
     stage_durations: dict[str, float] | None = None,
 ) -> list[dict]:
     """Step-Back: generate a broader question, search with both original and abstract queries."""
@@ -409,20 +393,7 @@ async def _retrieve_step_back(
     merged: list[dict] = []
     for i, (search_query, vec) in enumerate(zip(both_queries, both_vectors)):
         label = "original" if i == 0 else "abstract"
-        results = await _timed_call(
-            stage_durations,
-            "rewrite_vector_search",
-            lambda search_query=search_query, vec=vec: _vector_search_with_fallback(
-                plugin,
-                search_type,
-                collection_id=collection_id,
-                query_vector=vec,
-                top_k=fetch_k,
-                filters=filters,
-                query_text=search_query,
-                vector_weight=vector_weight,
-            ),
-        )
+        results = await search(search_query, vec)
         new_count = sum(1 for r in results if r["id"] not in seen_ids)
         logger.info(
             f"[Step-Back] {label} query returned {len(results)} results ({new_count} new)"

@@ -133,6 +133,84 @@ class TelemetryTests(unittest.TestCase):
 
 
 class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scope_replays_only_matching_events_and_preserves_legacy_history(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from benchmarks.state_fixture import attach_installation_state
+        from components.observability.installation import KEY
+        from components.observability.telemetry import hash_text
+
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.list_knowledge_bases = AsyncMock(return_value=[
+            {"uuid": "text", "name": "Handbook"}, {"uuid": "legacy", "name": "Archive"}
+        ])
+        page = LangRAGObservabilityPage()
+        page.plugin = plugin
+        store = plugin.telemetry
+        await store.record_embedding_batch(
+            collection_id="old-collection", ids=["id"], metas=[], texts=["chunk"],
+            status="completed", duration_ms=3, vectors_stored=1,
+        )
+        for kb, mode, collection in [
+            ("text", "full_text", "text"), ("legacy", "hybrid", "old-collection"),
+            ("removed", "auto", "deleted"),
+        ]:
+            await store.record_retrieval(
+                query="secret query", collection_id=collection, knowledge_base_id=kb,
+                status="failed" if kb == "legacy" else "completed", duration_ms=5,
+                search_type=mode, stage_durations_ms={"vector_search": 4, "rewrite_vector_search": 1},
+                trace_id="tr", trace_spans=[{"name": "vector_search", "span_id": "tr:vector_search"}],
+                retrieval_settings={"vector_weight": 0.7}, error="timeout" if kb == "legacy" else None,
+            )
+        plugin.list_knowledge_bases.assert_not_called()
+        original = await plugin.get_plugin_storage(KEY)
+        active = await store.snapshot("current")
+        self.assertEqual(active["counters"]["retrieval.total"], 2)
+        self.assertEqual(active["knowledge_bases"], {hash_text("text"): "Handbook", hash_text("legacy"): "Archive"})
+        self.assertEqual(active["recent"]["errors"][0]["error"], "timeout")
+        self.assertEqual(active["recent"]["errors"][0]["search_type"], "hybrid")
+        legacy = await store.snapshot(hash_text("legacy"))
+        self.assertEqual(legacy["counters"]["embedding_batch.total"], 1)
+        self.assertIn("hybrid_search", legacy["latency"]["retrieval"]["stages_ms"])
+
+        body = {"scope": hash_text("text")}
+        response = await page.handle_api(PageRequest(endpoint="/export", method="GET", body=body))
+        self.assertIsNone(response.error)
+        data = response.data
+        self.assertEqual(data["windows"]["5m"]["all"]["events"], 1)
+        self.assertEqual(data["recent"]["errors"], [])
+        self.assertEqual(data["recent"]["retrieval"][0]["trace_spans"][0]["span_id"], "tr:full_text_search")
+        self.assertIn("rewrite_full_text_search", data["latency"]["retrieval"]["stages_ms"])
+        self.assertNotIn("vector_search", json.dumps(data))
+        self.assertNotIn("vector_weight", json.dumps(data))
+        metrics = await page.handle_api(PageRequest(endpoint="/metrics", method="GET", body=body))
+        self.assertIn('stage="full_text_search"', metrics.data["body"])
+        self.assertNotIn("embedding_batch", metrics.data["body"])
+        denied = await page.handle_api(PageRequest(endpoint="/clear", method="POST", body=body))
+        self.assertIsNotNone(denied.error)
+        history = await store.snapshot("all")
+        self.assertEqual(history["counters"]["retrieval.total"], 3)
+        self.assertIn("search", history["recent"]["retrieval"][0]["stage_durations_ms"])
+        self.assertEqual(await plugin.get_plugin_storage(KEY), original)
+
+    async def test_scope_without_directory_still_supports_identifiers(self):
+        from types import SimpleNamespace
+        from benchmarks.state_fixture import attach_installation_state
+        from components.observability.telemetry import hash_text
+
+        plugin = await attach_installation_state(SimpleNamespace())
+        await plugin.telemetry.record_retrieval(
+            query="query", collection_id="legacy", status="completed", duration_ms=1,
+            search_type="vector", stage_durations_ms={"vector_search": 1},
+        )
+        snapshot = await plugin.telemetry.snapshot("current")
+        self.assertTrue(snapshot["names_unavailable"])
+        self.assertEqual(snapshot["scope"], "all")
+        self.assertIn(hash_text("legacy"), snapshot["knowledge_bases"])
+        scoped = await plugin.telemetry.snapshot(hash_text("legacy"))
+        self.assertIn("vector_search", scoped["latency"]["retrieval"]["stages_ms"])
+        self.assertEqual((await plugin.telemetry.snapshot(hash_text("expired")))["counters"], {})
+
     async def test_snapshot_and_clear_endpoints(self):
         from benchmarks.state_fixture import attach_installation_state
         from types import SimpleNamespace
