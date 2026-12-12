@@ -867,6 +867,25 @@ class ExecutionAPI:
 
         return [operation.as_dict() for operation, _ in WORKFLOW_HANDLERS.values()]
 
+    def _admission_scope(self, context: ExecutionAPIContext, action: str):
+        from langbot_plugin.api.proxies.invocation import current_audit_correlation
+
+        from .plugin_capabilities import BINARY_STORAGE_ACTIONS
+
+        if context.run_id is not None or (action != 'vector_search' and action not in BINARY_STORAGE_ACTIONS):
+            return contextlib.nullcontext()
+        # A rejected correlation finalizes its audit on entry. Leave even an
+        # expired parent to audit_action so that failure is recorded as usual.
+        try:
+            if current_audit_correlation() is not None:
+                return contextlib.nullcontext()
+        except RuntimeError:
+            return contextlib.nullcontext()
+        manager = getattr(self.ap, 'persistence_mgr', None)
+        if callable(getattr(type(manager), 'tenant_uow', None)):
+            return manager.tenant_uow(context.binding.workspace_uuid)
+        return contextlib.nullcontext()
+
     @contextlib.asynccontextmanager
     async def _invocation(self, operation_id: str, context: ExecutionAPIContext, payload: dict, *, streaming: bool):
         operation = _BY_ID.get(operation_id)
@@ -912,55 +931,65 @@ class ExecutionAPI:
             _fail('invalid_authentication', 'Invalid installation binding', 401)
         token = handler._current_action_context.set(context.binding)
         try:
-            async with handler._tenant_action_scope(context.binding):
-                if context.from_handler:
-                    _, identity = await handler._require_plugin_action_context()
-                    await handler._require_active_action_context(context.binding)
-                else:
-                    try:
+            async with handler._tenant_action_scope(context.binding), contextlib.AsyncExitStack() as audit:
+                async with self._admission_scope(context, operation.action):
+                    if context.from_handler:
                         _, identity = await handler._require_plugin_action_context()
                         await handler._require_active_action_context(context.binding)
-                    except (TypeError, ValueError):
-                        _fail('permission_denied', 'Installation binding is invalid or stale', 403)
-                trusted_plugin_identity = f'{identity.plugin_author}/{identity.plugin_name}'
-                if context.claimed_identity is not None and context.claimed_identity != trusted_plugin_identity:
-                    _fail('permission_denied', 'Caller plugin identity does not match the installation binding', 403)
-                if context.run_id is not None:
-                    if 'query_id' in data or 'query_uuid' in data:
-                        _fail('invalid_input', 'A run context supplies its own query identity')
-                    from ...agent.runner.session_registry import get_session_registry
-                    from ...plugin.agent_run_support import _load_persistent_agent_run_session
-
-                    session = await get_session_registry().get(context.run_id)
-                    if session is None and (operation.scope == 'runner_admin' or operation.action == 'steering_ack'):
-                        session = await _load_persistent_agent_run_session(context.run_id, self.ap, operation.action)
-                    if (
-                        session is None
-                        or session['authorization'].get('workspace_id') != context.binding.workspace_uuid
-                        or session.get('plugin_identity') != trusted_plugin_identity
-                    ):
-                        _fail('permission_denied', 'Run does not belong to this installation Workspace', 403)
-                    data['run_id'] = context.run_id
-                data['caller_plugin_identity'] = trusted_plugin_identity
-                from .plugin_permissions import authorize_action
-                from .plugin_audit import audit_action
-
-                async with audit_action(self.ap, context.binding, operation.action, side_effect=operation.side_effect):
-                    await authorize_action(self.ap, context.binding, operation.action, data)
-                    action_handler = getattr(handler, '_raw_actions', {}).get(
-                        operation.action, handler.actions[operation.action]
-                    )
-                    from ...telemetry import usage
-
-                    retrieval_origin = 'plugin'
+                    else:
+                        try:
+                            _, identity = await handler._require_plugin_action_context()
+                            await handler._require_active_action_context(context.binding)
+                        except (TypeError, ValueError):
+                            _fail('permission_denied', 'Installation binding is invalid or stale', 403)
+                    trusted_plugin_identity = f'{identity.plugin_author}/{identity.plugin_name}'
+                    if context.claimed_identity is not None and context.claimed_identity != trusted_plugin_identity:
+                        _fail(
+                            'permission_denied', 'Caller plugin identity does not match the installation binding', 403
+                        )
                     if context.run_id is not None:
-                        processor_type = session['authorization'].get('processor_type')
-                        retrieval_origin = 'pipeline' if processor_type == 'pipeline' else 'agent'
-                    usage_token = usage.origin.set(retrieval_origin)
-                    try:
-                        yield operation, action_handler, data
-                    finally:
-                        usage.origin.reset(usage_token)
+                        if 'query_id' in data or 'query_uuid' in data:
+                            _fail('invalid_input', 'A run context supplies its own query identity')
+                        from ...agent.runner.session_registry import get_session_registry
+                        from ...plugin.agent_run_support import _load_persistent_agent_run_session
+
+                        session = await get_session_registry().get(context.run_id)
+                        if session is None and (
+                            operation.scope == 'runner_admin' or operation.action == 'steering_ack'
+                        ):
+                            session = await _load_persistent_agent_run_session(
+                                context.run_id, self.ap, operation.action
+                            )
+                        if (
+                            session is None
+                            or session['authorization'].get('workspace_id') != context.binding.workspace_uuid
+                            or session.get('plugin_identity') != trusted_plugin_identity
+                        ):
+                            _fail('permission_denied', 'Run does not belong to this installation Workspace', 403)
+                        data['run_id'] = context.run_id
+                    data['caller_plugin_identity'] = trusted_plugin_identity
+                    from .plugin_permissions import authorize_action
+                    from .plugin_audit import audit_action
+
+                    await audit.enter_async_context(
+                        audit_action(self.ap, context.binding, operation.action, side_effect=operation.side_effect)
+                    )
+                    await authorize_action(self.ap, context.binding, operation.action, data)
+
+                action_handler = getattr(handler, '_raw_actions', {}).get(
+                    operation.action, handler.actions[operation.action]
+                )
+                from ...telemetry import usage
+
+                retrieval_origin = 'plugin'
+                if context.run_id is not None:
+                    processor_type = session['authorization'].get('processor_type')
+                    retrieval_origin = 'pipeline' if processor_type == 'pipeline' else 'agent'
+                usage_token = usage.origin.set(retrieval_origin)
+                try:
+                    yield operation, action_handler, data
+                finally:
+                    usage.origin.reset(usage_token)
         finally:
             handler._current_action_context.reset(token)
 
