@@ -10,7 +10,14 @@ from unittest.mock import AsyncMock
 import pytest
 
 from langbot.pkg.api.http.context import ExecutionContext, PrincipalContext, PrincipalType
-from langbot.pkg.platform.logger import DELETE_COUNT_PER_TIME, EventLogger, MAX_LOG_COUNT
+from langbot.pkg.platform.logger import (
+    DELETE_COUNT_PER_TIME,
+    EventLog,
+    EventLogger,
+    EventLogLevel,
+    MAX_LOG_COUNT,
+    MAX_PENDING_IMAGE_DELETES,
+)
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 
 
@@ -139,8 +146,6 @@ async def test_event_logger_get_logs_and_explicit_truncate():
     assert await logger.get_logs(100, 2) == ([], 5)
 
     # Seed beyond MAX_LOG_COUNT and call _truncate_logs() directly
-    from langbot.pkg.platform.logger import EventLog, EventLogLevel
-
     for seq in range(5, MAX_LOG_COUNT + 5):
         logger.logs.append(
             EventLog(
@@ -161,3 +166,99 @@ async def test_event_logger_get_logs_and_explicit_truncate():
     evicted_logs, remaining_total = await logger.get_logs(0, 10)
     assert evicted_logs == []
     assert remaining_total == len(logger.logs)
+
+
+def _seed_image_logs(logger: EventLogger, count: int, prefix: str = 'img') -> None:
+    start_seq = logger.seq_id_inc
+    for offset in range(count):
+        seq = start_seq + offset
+        logger.logs.append(
+            EventLog(
+                seq_id=seq,
+                timestamp=seq,
+                level=EventLogLevel.INFO,
+                text=f'seeded-{seq}',
+                images=[f'{prefix}-{seq}'],
+                message_session_id='s-seed',
+            )
+        )
+    logger.seq_id_inc = start_seq + count
+
+
+@pytest.mark.asyncio
+async def test_event_logger_continues_deleting_on_failure_and_retries_after_recovery():
+    logger, storage_mgr = _make_logger()
+    _seed_image_logs(logger, MAX_LOG_COUNT)
+
+    attempts: list[str] = []
+    removed: list[str] = []
+    failed_once = False
+
+    async def flaky_delete(_ctx, object_key: str, expected_owner_type: str = ''):
+        nonlocal failed_once
+        assert not logger._lock.locked()
+        assert expected_owner_type == 'bot_log'
+        attempts.append(object_key)
+        if not failed_once:
+            failed_once = True
+            raise OSError('transient storage failure')
+        removed.append(object_key)
+
+    storage_mgr.delete_scoped_object_key = AsyncMock(side_effect=flaky_delete)
+
+    # First text-only log triggers eviction of 50 entries; key 0 fails, keys 1..49 still clean up.
+    await logger.info('after-full-1', message_session_id='s1')
+    assert len(attempts) == DELETE_COUNT_PER_TIME
+    assert len(removed) == DELETE_COUNT_PER_TIME - 1
+    assert 'img-0' not in removed
+    assert list(logger._pending_image_deletes) == ['img-0']
+
+    # Second text-only log retries the failed key after storage recovery.
+    await logger.info('after-full-2', message_session_id='s1')
+    assert len(attempts) == DELETE_COUNT_PER_TIME + 1
+    assert len(removed) == DELETE_COUNT_PER_TIME
+    assert 'img-0' in removed
+    assert list(logger._pending_image_deletes) == []
+
+
+@pytest.mark.asyncio
+async def test_event_logger_preserves_error_propagation_when_no_throw_is_false():
+    logger, storage_mgr = _make_logger()
+    _seed_image_logs(logger, MAX_LOG_COUNT, prefix='k')
+
+    removed: list[str] = []
+    fail_keys = {'k-0': OSError('first delete failed'), 'k-2': RuntimeError('second delete failed')}
+
+    async def failing_delete(_ctx, object_key: str, expected_owner_type: str = ''):
+        assert not logger._lock.locked()
+        assert expected_owner_type == 'bot_log'
+        if object_key in fail_keys:
+            raise fail_keys.pop(object_key)
+        removed.append(object_key)
+
+    storage_mgr.delete_scoped_object_key = AsyncMock(side_effect=failing_delete)
+
+    with pytest.raises(OSError, match='first delete failed'):
+        await logger.info('strict-write', message_session_id='s1', no_throw=False)
+
+    assert len(removed) == DELETE_COUNT_PER_TIME - 2
+    assert list(logger._pending_image_deletes) == ['k-0', 'k-2']
+
+    # Once recovered, the next write retries both failed keys without raising.
+    await logger.info('strict-write-recovered', message_session_id='s1', no_throw=False)
+    assert len(removed) == DELETE_COUNT_PER_TIME
+    assert 'k-0' in removed and 'k-2' in removed
+    assert list(logger._pending_image_deletes) == []
+
+
+@pytest.mark.asyncio
+async def test_event_logger_caps_pending_failed_delete_keys():
+    logger, storage_mgr = _make_logger()
+    storage_mgr.delete_scoped_object_key = AsyncMock(side_effect=OSError('persistent storage outage'))
+
+    batches = (MAX_PENDING_IMAGE_DELETES // DELETE_COUNT_PER_TIME) + 3
+    for _ in range(batches):
+        _seed_image_logs(logger, MAX_LOG_COUNT - len(logger.logs) + 1, prefix='outage')
+        await logger.info('trigger-eviction', message_session_id='s1')
+
+    assert len(logger._pending_image_deletes) == MAX_PENDING_IMAGE_DELETES

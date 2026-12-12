@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import typing
 import mimetypes
 import time
@@ -62,6 +63,7 @@ class EventLog(pydantic.BaseModel):
 
 MAX_LOG_COUNT = 200
 DELETE_COUNT_PER_TIME = 50
+MAX_PENDING_IMAGE_DELETES = 500
 MAX_LOG_TEXT_CHARS = 20000
 
 
@@ -92,6 +94,7 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
         self.logs = []
         self.seq_id_inc = 0
         self._lock = asyncio.Lock()
+        self._pending_image_deletes: collections.deque[str] = collections.deque(maxlen=MAX_PENDING_IMAGE_DELETES)
 
     async def get_logs(self, from_seq_id: int, max_count: int) -> typing.Tuple[list[EventLog], int]:
         """Return up to ``max_count`` historical logs ending at ``from_seq_id``."""
@@ -142,23 +145,42 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
             return data, guessed_mime or default_mime
         return await img.get_bytes()
 
-    async def _delete_evicted_images(self, evicted: list[EventLog]) -> None:
-        for entry in evicted:
-            for image_key in entry.images or []:
+    def _pop_evicted_image_keys_locked(self) -> list[str]:
+        image_keys: list[str] = []
+        while self._pending_image_deletes and len(image_keys) < DELETE_COUNT_PER_TIME:
+            image_keys.append(self._pending_image_deletes.popleft())
+        if len(self.logs) > MAX_LOG_COUNT:
+            evicted = self.logs[:DELETE_COUNT_PER_TIME]
+            self.logs = self.logs[DELETE_COUNT_PER_TIME:]
+            for entry in evicted:
+                image_keys.extend(entry.images or [])
+        return image_keys
+
+    async def _delete_image_keys(self, image_keys: list[str]) -> None:
+        failed_keys: list[str] = []
+        first_error: Exception | None = None
+        for image_key in image_keys:
+            try:
                 await self.ap.storage_mgr.delete_scoped_object_key(
                     self.execution_context,
                     image_key,
                     expected_owner_type='bot_log',
                 )
+            except Exception as exc:
+                failed_keys.append(image_key)
+                if first_error is None:
+                    first_error = exc
+        if failed_keys:
+            async with self._lock:
+                self._pending_image_deletes.extend(failed_keys)
+        if first_error is not None:
+            raise first_error
 
     async def _truncate_logs(self):
-        evicted: list[EventLog] = []
         async with self._lock:
-            if len(self.logs) > MAX_LOG_COUNT:
-                evicted = self.logs[:DELETE_COUNT_PER_TIME]
-                self.logs = self.logs[DELETE_COUNT_PER_TIME:]
-        if evicted:
-            await self._delete_evicted_images(evicted)
+            image_keys = self._pop_evicted_image_keys_locked()
+        if image_keys:
+            await self._delete_image_keys(image_keys)
 
     async def _add_log(
         self,
@@ -200,7 +222,6 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
                 )
                 image_keys.append(image_key)
 
-            evicted: list[EventLog] = []
             async with self._lock:
                 self.logs.append(
                     EventLog(
@@ -214,12 +235,10 @@ class EventLogger(abstract_platform_event_logger.AbstractEventLogger):
                     )
                 )
                 self.seq_id_inc += 1
-                if len(self.logs) > MAX_LOG_COUNT:
-                    evicted = self.logs[:DELETE_COUNT_PER_TIME]
-                    self.logs = self.logs[DELETE_COUNT_PER_TIME:]
+                evicted_image_keys = self._pop_evicted_image_keys_locked()
 
-            if evicted:
-                await self._delete_evicted_images(evicted)
+            if evicted_image_keys:
+                await self._delete_image_keys(evicted_image_keys)
 
         except Exception as e:
             if not no_throw:
