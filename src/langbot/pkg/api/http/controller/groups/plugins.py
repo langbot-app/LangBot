@@ -30,6 +30,7 @@ from .....utils import httpclient
 from langbot_plugin.runtime.plugin.mgr import PluginInstallSource
 
 
+from .....plugin.config_coercion import coerce_plugin_config
 from .....plugin.management import (
     count_plugin_components,
     parse_github_repo_url,
@@ -161,7 +162,8 @@ class PluginsRouterGroup(group.RouterGroup):
             .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
         )
         persisted_config = result.scalar_one_or_none()
-        return persisted_config if persisted_config is not None else plugin['plugin_config']
+        config = persisted_config if persisted_config is not None else plugin['plugin_config']
+        return coerce_plugin_config(config, plugin.get('manifest'))
 
     async def _github_query(self, operation, request_context):
         try:
@@ -702,6 +704,7 @@ class PluginsRouterGroup(group.RouterGroup):
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
+            config = coerce_plugin_config(config, plugin.get('manifest'))
             await self._require_authenticated_plugin_runtime_context(request_context)
             await self.ap.plugin_connector.set_plugin_config(author, plugin_name, config)
 

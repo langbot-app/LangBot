@@ -29,6 +29,69 @@ const STRING_FIELD_TYPES = new Set([
   'session-selector',
 ]);
 
+const INTEGER_FIELD_TYPES = new Set(['integer', 'int']);
+const FLOAT_FIELD_TYPES = new Set(['float', 'number']);
+const BOOLEAN_FIELD_TYPES = new Set(['boolean', 'bool']);
+
+// Same shapes as the backend plugin config coercion. Fractional integers and
+// non-finite numbers stay unchanged instead of being truncated or becoming
+// NaN/Infinity. Underscores and hex prefixes are not numeric literals here.
+const INTEGER_TEXT = /^[+-]?(?:\d+|\d+\.0+)$/;
+const FLOAT_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const MAX_NUMERIC_TEXT = 10000;
+
+function coerceInteger(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || !Number.isInteger(value)) return undefined;
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.length > MAX_NUMERIC_TEXT ||
+      !INTEGER_TEXT.test(trimmed)
+    ) {
+      return undefined;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed)) return undefined;
+    return parsed;
+  }
+  return undefined;
+}
+
+function coerceFloat(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return undefined;
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.length > MAX_NUMERIC_TEXT ||
+      !FLOAT_TEXT.test(trimmed)
+    ) {
+      return undefined;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return undefined;
+    return parsed;
+  }
+  return undefined;
+}
+
+function coerceBoolean(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const lowered = value.trim().toLowerCase();
+    if (lowered === 'true') return true;
+    if (lowered === 'false') return false;
+  }
+  return undefined;
+}
+
 /**
  * Coerce empty dynamic-form defaults into controlled React values.
  * Metadata from older adapters and runners can omit `default`; inputs must
@@ -41,8 +104,17 @@ export function normalizeDynamicFormFieldValue(
   if (spec.name === 'mcp-resources' || ARRAY_FIELD_TYPES.has(spec.type)) {
     return Array.isArray(value) ? value : [];
   }
-  if (spec.type === 'boolean') {
-    return typeof value === 'boolean' ? value : false;
+  if (BOOLEAN_FIELD_TYPES.has(spec.type)) {
+    // A missing value becomes a controlled switch. An invalid value, such as
+    // a list, is kept so it is not saved as a different boolean.
+    if (value == null) return false;
+    return coerceBoolean(value) ?? value;
+  }
+  if (INTEGER_FIELD_TYPES.has(spec.type)) {
+    return coerceInteger(value) ?? value;
+  }
+  if (FLOAT_FIELD_TYPES.has(spec.type)) {
+    return coerceFloat(value) ?? value;
   }
   if (STRING_FIELD_TYPES.has(spec.type)) {
     return typeof value === 'string' ? value : '';
@@ -136,8 +208,10 @@ function normalizeModelFallbackValue(value: unknown): {
 
 /**
  * Build the value snapshot emitted to parent forms for persistence.
- * Only single-line string fields trim surrounding whitespace; multiline text
- * and every other dynamic form field type preserve their original values.
+ * Single-line string fields trim surrounding whitespace. Integer, float, and
+ * boolean fields, including the manifest aliases `int`, `number`, and `bool`,
+ * are coerced so a value previously saved as a string is stored as a number
+ * or boolean. Other field types preserve their original values.
  */
 export function normalizeDynamicFormValuesForSave(
   specs: readonly DynamicFormSaveValueSpec[],
@@ -147,6 +221,12 @@ export function normalizeDynamicFormValuesForSave(
     const value = formValues[spec.name] ?? spec.default;
     if (spec.type === 'model-fallback-selector') {
       values[spec.name] = normalizeModelFallbackValue(value);
+    } else if (INTEGER_FIELD_TYPES.has(spec.type)) {
+      values[spec.name] = coerceInteger(value) ?? value;
+    } else if (FLOAT_FIELD_TYPES.has(spec.type)) {
+      values[spec.name] = coerceFloat(value) ?? value;
+    } else if (BOOLEAN_FIELD_TYPES.has(spec.type)) {
+      values[spec.name] = coerceBoolean(value) ?? value;
     } else {
       values[spec.name] =
         spec.type === 'string' && typeof value === 'string'
