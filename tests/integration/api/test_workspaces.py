@@ -291,7 +291,15 @@ async def test_workspace_sandbox_reset_clears_only_its_overrides_and_is_idempote
         await connection.execute(
             sqlalchemy.insert(WorkspaceMetadata).values(workspace_uuid=ws, key='unrelated', value='keep')
         )
-    await set_backend(ap, ws, 'e2b', e2b_config={'api_key': 'workspace-private-key'}, limits={'timeout_sec': 60})
+    await set_backend(
+        ap,
+        ws,
+        'e2b',
+        e2b_config={'api_key': 'workspace-private-key'},
+        e2b_source='platform',
+        limits={'timeout_sec': 60},
+    )
+    assert (await get_settings(ap, ws))['e2b_source'] == 'platform'
     await set_backend(ap, 'reset-other', 'nsjail', e2b_config={'api_key': 'other-private-key'}, limits={'cpus': 1})
     other = await get_settings(ap, 'reset-other')
     ap.instance_config.data['box'] = {'e2b': {'api_key': 'deployment-private-key'}}
@@ -314,7 +322,7 @@ async def test_workspace_sandbox_reset_clears_only_its_overrides_and_is_idempote
         assert public['limits'] == {} and public['e2b']['source'] == 'deployment'
         assert public['e2b']['api_key_configured']
         assert 'private-key' not in await reset.get_data(as_text=True)
-        assert await get_settings(ap, ws) == {'backend': None, 'e2b': None, 'limits': None}
+        assert await get_settings(ap, ws) == {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
         assert await get_settings(ap, 'reset-other') == other
     async with engine.begin() as connection:
         kept = await connection.execute(
@@ -329,7 +337,7 @@ async def test_workspace_sandbox_reset_clears_only_its_overrides_and_is_idempote
     box.client.get_backends.side_effect = RuntimeError('Runtime unavailable')
     reset = await client.delete('/api/v1/workspaces/current/sandbox', headers=headers)
     assert reset.status_code == 200 and (await reset.get_json())['data'] == {'reset': True}
-    assert await get_settings(ap, ws) == {'backend': None, 'e2b': None, 'limits': None}
+    assert await get_settings(ap, ws) == {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
     box.client.get_backends.assert_not_awaited()
 
 
@@ -383,7 +391,7 @@ async def test_workspace_sandbox_reset_rolls_back_and_masks_storage_errors(works
     assert await get_settings(ap, workspace_uuid) == before
     retried = await client.delete('/api/v1/workspaces/current/sandbox', headers=headers)
     assert retried.status_code == 200 and (await retried.get_json())['data'] == {'reset': True}
-    assert await get_settings(ap, workspace_uuid) == {'backend': None, 'e2b': None, 'limits': None}
+    assert await get_settings(ap, workspace_uuid) == {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
 
 
 async def test_account_bootstrap_uses_the_account_resolved_from_the_token(workspace_api):
@@ -1457,7 +1465,7 @@ async def test_workspace_e2b_drafts_are_private_and_only_saved_after_confirmatio
     checked = await client.post('/api/v1/workspaces/current/sandbox/check', headers=headers, json={'e2b': draft})
     assert checked.status_code == 200
     assert key not in await checked.get_data(as_text=True)
-    assert (await get_settings(ap, ws)) == {'backend': None, 'e2b': None, 'limits': None}
+    assert (await get_settings(ap, ws)) == {'backend': None, 'e2b': None, 'e2b_source': None, 'limits': None}
     saved = await client.put(
         '/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'e2b', 'e2b': draft}
     )
@@ -1465,6 +1473,7 @@ async def test_workspace_e2b_drafts_are_private_and_only_saved_after_confirmatio
     assert key not in await saved.get_data(as_text=True)
     stored = await get_settings(ap, ws)
     assert stored['backend'] == 'e2b' and stored['e2b']['config'] == draft
+    assert stored['e2b_source'] == 'workspace'
     assert observed[-1] == stored['e2b']['config']
     visible = await client.get('/api/v1/workspaces/current/sandbox', headers=headers)
     public = (await visible.get_json())['data']['e2b']

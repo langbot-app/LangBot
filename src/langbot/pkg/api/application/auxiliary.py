@@ -50,6 +50,7 @@ class SandboxRead(Input):
 
 class SandboxDraft(Input):
     e2b: dict[str, str] | None = None
+    e2b_source: Literal['platform', 'workspace'] | None = None
 
 
 class SandboxUpdate(SandboxDraft):
@@ -671,7 +672,7 @@ async def sandbox_get(ap, context, payload):
 
 async def sandbox_update(ap, context, payload):
     return await ap.box_service.set_workspace_backend(
-        context, payload.backend, e2b_draft=payload.e2b, limits=payload.limits
+        context, payload.backend, e2b_draft=payload.e2b, e2b_source=payload.e2b_source, limits=payload.limits
     )
 
 
@@ -680,12 +681,14 @@ async def sandbox_reset(ap, context, payload):
 
 
 async def sandbox_check(ap, context, payload):
-    return await ap.box_service.get_workspace_backend_settings(context, refresh=True, e2b_draft=payload.e2b)
+    return await ap.box_service.get_workspace_backend_settings(
+        context, refresh=True, e2b_draft=payload.e2b, e2b_source=payload.e2b_source
+    )
 
 
 async def sandbox_test(ap, context, payload):
     return await ap.box_service.get_workspace_backend_settings(
-        context, refresh=True, e2b_draft=payload.e2b, validate_e2b_template=True
+        context, refresh=True, e2b_draft=payload.e2b, e2b_source=payload.e2b_source, validate_e2b_template=True
     )
 
 

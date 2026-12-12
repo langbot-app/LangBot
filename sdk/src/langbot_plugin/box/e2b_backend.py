@@ -715,6 +715,12 @@ class E2BSandboxBackend(BaseSandboxBackend):
         if spec.env:
             create_kwargs["envs"] = spec.env
 
+        # Older SDKs and fixed-size templates only expose the allocation via get_info.
+        if spec.credential_source == "platform" and float(spec.cpus).is_integer():
+            params = inspect.signature(_AsyncSandbox.create).parameters
+            if "cpu_count" in params and "memory_mb" in params:
+                create_kwargs.update(cpu_count=int(spec.cpus), memory_mb=spec.memory_mb)
+
         # API key and endpoints (for E2B / CubeSandbox self-deployment)
         create_kwargs.update(self._connection_kwargs())
 
@@ -754,6 +760,21 @@ class E2BSandboxBackend(BaseSandboxBackend):
             raise BoxError(message) from None
 
         session = self._session_info(spec, sandbox.sandbox_id)
+        if spec.credential_source == "platform":
+            try:
+                if not await self.confirm_platform_allocation(session):
+                    raise BoxValidationError("Platform sandbox is not running")
+            except BaseException:
+                # The failed start will never enter Runtime session cleanup.
+                try:
+                    await _AsyncSandbox.kill(
+                        sandbox_id=sandbox.sandbox_id, **self._connection_kwargs()
+                    )
+                except Exception as exc:
+                    raise BoxError(
+                        f"Cannot clean up unverified platform sandbox: {self._safe_error(exc)}"
+                    ) from None
+                raise
         session._e2b_timeout_sec = timeout
         return session
 
@@ -1805,6 +1826,36 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             raise BoxError(
                 f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"
             ) from None
+
+    async def confirm_platform_allocation(self, session: BoxSessionInfo) -> bool:
+        """Only attest running time for the requested, provider-confirmed size."""
+        from e2b.exceptions import SandboxNotFoundException
+
+        try:
+            info = await _AsyncSandbox.get_info(
+                sandbox_id=session.backend_session_id,
+                request_timeout=8,
+                **self._connection_kwargs(),
+            )
+        except Exception as exc:
+            if (
+                isinstance(exc, SandboxNotFoundException)
+                or getattr(exc, "status_code", None) == 404
+            ):
+                return False
+            raise BoxError(
+                f"Cannot verify platform sandbox: {self._safe_error(exc)}"
+            ) from None
+        if getattr(info, "state", None) != "running":
+            return False
+        if (
+            getattr(info, "cpu_count", None) != session.cpus
+            or getattr(info, "memory_mb", None) != session.memory_mb
+        ):
+            raise BoxValidationError(
+                "Platform sandbox allocation does not match the configured CPU and memory"
+            )
+        return True
 
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         """Probe the remote sandbox rather than trusting stale local metadata."""
