@@ -242,6 +242,9 @@
     },
     "telemetry": {
       "layer": "infrastructure",
+      "application_service_access": {
+        "telemetry.py": ["user_service", "space_service"]
+      },
       "depends_on": [
         "entity",
         "utils"
