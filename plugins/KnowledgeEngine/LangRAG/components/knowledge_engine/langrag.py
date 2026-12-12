@@ -524,6 +524,9 @@ class LangRAG(KnowledgeEngine):
                     "parser_internal",
                     telemetry.elapsed_ms(stage_started),
                 )
+                # FileParser signals an error with None. A blank document yields "".
+                if text_content is None:
+                    raise ValueError("Could not parse document. Check the file format and contents.")
 
             # Bound both representations independently: strategies consume the
             # sections when present, not necessarily the parser's flat text.
