@@ -1178,7 +1178,7 @@ class WorkflowService:
         )
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(sqlalchemy.select(model).where(*filters), model, context)
-            .order_by(model.started_at.desc())
+            .order_by(model.started_at.desc(), model.uuid.desc())
             .limit(limit)
             .offset(offset)
         )
