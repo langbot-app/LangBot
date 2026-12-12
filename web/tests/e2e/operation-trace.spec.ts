@@ -50,5 +50,7 @@ test('an interrupted write is displayed as an unknown outcome', async ({
     );
   }
   await page.goto('/home?action=showOperationTrace');
-  await expect(page.getByText('Outcome unknown', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Outcome unknown', { exact: true }),
+  ).toBeVisible();
 });
