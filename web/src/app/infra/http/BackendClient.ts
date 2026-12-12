@@ -89,6 +89,8 @@ import {
   KnowledgeBase,
   ApiRespKnowledgeBaseFiles,
   KnowledgeFileChunk,
+  KnowledgeDocument,
+  KnowledgeDocumentVersion,
   ApiRespKnowledgeBaseRetrieve,
   ApiRespProviderEmbeddingModels,
   ApiRespProviderEmbeddingModel,
@@ -1357,6 +1359,88 @@ export class BackendClient extends BaseHttpClient {
     return this.get(
       `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`,
       undefined,
+      config,
+    );
+  }
+
+  public createKnowledgeDocument(
+    kbId: string,
+    name: string,
+    markdown: string,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.post(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/documents`,
+      { name, markdown },
+      config,
+    );
+  }
+
+  private knowledgeFilePath(kbId: string, fileId: string) {
+    return `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/files/${encodeURIComponent(fileId)}`;
+  }
+
+  public getKnowledgeDocument(
+    kbId: string,
+    fileId: string,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.get(
+      `${this.knowledgeFilePath(kbId, fileId)}/document`,
+      undefined,
+      config,
+    );
+  }
+
+  public saveKnowledgeDocument(
+    kbId: string,
+    fileId: string,
+    expectedVersion: number,
+    markdown: string,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.put(
+      `${this.knowledgeFilePath(kbId, fileId)}/document`,
+      { expected_version: expectedVersion, markdown },
+      config,
+    );
+  }
+
+  public listKnowledgeDocumentVersions(
+    kbId: string,
+    fileId: string,
+    config: RequestConfig,
+  ): Promise<{ versions: KnowledgeDocumentVersion[] }> {
+    return this.get(
+      `${this.knowledgeFilePath(kbId, fileId)}/versions`,
+      undefined,
+      config,
+    );
+  }
+
+  public getKnowledgeDocumentVersion(
+    kbId: string,
+    fileId: string,
+    version: number,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocumentVersion & { markdown: string }> {
+    return this.get(
+      `${this.knowledgeFilePath(kbId, fileId)}/versions/${version}`,
+      undefined,
+      config,
+    );
+  }
+
+  public restoreKnowledgeDocument(
+    kbId: string,
+    fileId: string,
+    version: number,
+    expectedVersion: number,
+    config: RequestConfig,
+  ): Promise<KnowledgeDocument> {
+    return this.post(
+      `${this.knowledgeFilePath(kbId, fileId)}/versions/${version}/restore`,
+      { expected_version: expectedVersion },
       config,
     );
   }

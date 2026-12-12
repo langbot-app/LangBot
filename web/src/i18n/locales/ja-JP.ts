@@ -4122,6 +4122,27 @@ const jaJP = {
       '知識ベース作成後は埋め込みモデルを変更できません',
     updateKnowledgeBaseSuccess: '知識ベースの更新に成功しました',
     updateKnowledgeBaseFailed: '知識ベースの更新に失敗しました：',
+    editor: {
+      add: '文書を追加',
+      create: '新規文書',
+      body: '文書の本文',
+      richText: 'リッチテキスト',
+      sourceRequired: '書式を保持するため、Markdown ソースで編集してください。',
+      heading: '見出し',
+      bold: '太字',
+      italic: '斜体',
+      list: '箇条書き',
+      history: '変更履歴',
+      version: 'バージョン {{version}}',
+      restore: 'このバージョンを復元',
+      historyChanged:
+        '文書が更新されました。もう一度バージョンを選択してください。',
+      conflict:
+        '新しいバージョンが保存されました。下書きをコピーしてから編集をキャンセルし、最新版を開いてください。',
+      unavailable: '編集可能な全文がありません。',
+      parsedText: '抽出テキスト',
+      original: '元のファイル',
+    },
     documentsTab: {
       fileActions: '{{name}} の操作',
       rename: '名前を変更',

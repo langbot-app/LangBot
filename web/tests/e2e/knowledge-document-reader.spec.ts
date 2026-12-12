@@ -118,7 +118,7 @@ test('the reader shows document previews without download or index actions', asy
   await expect(page.locator('.markdown-body strong')).toHaveText('22:35');
   await expectReadingActionsHidden(page);
   await expect(
-    page.getByRole('button', { name: 'Upload', exact: true }),
+    page.getByRole('button', { name: 'Add document', exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Delete', exact: true }),
@@ -483,19 +483,23 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
   });
   await page.goto('/home/knowledge?id=library');
   await expect(page.getByText('No documents', { exact: true })).toBeVisible();
-  const upload = page.getByRole('button', { name: 'Upload', exact: true });
+  const upload = page.getByRole('button', {
+    name: 'Add document',
+    exact: true,
+  });
   const documentSidebar = page.locator('aside').filter({
     has: page.getByRole('heading', { name: 'Documents', exact: true }),
   });
   await expect(upload).toHaveCount(1);
   await expect(
-    documentSidebar.getByRole('button', { name: 'Upload', exact: true }),
+    documentSidebar.getByRole('button', { name: 'Add document', exact: true }),
   ).toBeVisible();
   await expect(upload.locator('svg')).toBeVisible();
   await expect(upload).toHaveText('');
   await upload.hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Upload');
+  await expect(page.getByRole('tooltip')).toHaveText('Add document');
   await upload.click();
+  await page.getByRole('menuitem', { name: 'Upload', exact: true }).click();
   const linked = page.waitForRequest(
     (req) =>
       req.method() === 'POST' &&

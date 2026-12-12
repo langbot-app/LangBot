@@ -4170,6 +4170,27 @@ const esES = {
     updateKnowledgeBaseSuccess:
       'Base de conocimiento actualizada correctamente',
     updateKnowledgeBaseFailed: 'Error al actualizar la base de conocimiento: ',
+    editor: {
+      add: 'Añadir documento',
+      create: 'Nuevo documento',
+      body: 'Contenido del documento',
+      richText: 'Texto enriquecido',
+      sourceRequired: 'Edita el código Markdown para conservar el formato.',
+      heading: 'Encabezado',
+      bold: 'Negrita',
+      italic: 'Cursiva',
+      list: 'Lista con viñetas',
+      history: 'Historial de versiones',
+      version: 'Versión {{version}}',
+      restore: 'Restaurar esta versión',
+      historyChanged:
+        'El documento ha cambiado. Selecciona una versión de nuevo.',
+      conflict:
+        'Hay una versión más reciente. Copia los cambios de tu borrador antes de cancelar y abrir la última versión.',
+      unavailable: 'No está disponible el texto completo para editar.',
+      parsedText: 'Texto extraído',
+      original: 'Archivo original',
+    },
     documentsTab: {
       fileActions: 'Acciones para {{name}}',
       rename: 'Cambiar nombre',

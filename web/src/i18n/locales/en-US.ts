@@ -4107,6 +4107,27 @@ const enUS = {
       'Knowledge base created cannot be modified embedding model',
     updateKnowledgeBaseSuccess: 'Knowledge base updated successfully',
     updateKnowledgeBaseFailed: 'Knowledge base update failed: ',
+    editor: {
+      add: 'Add document',
+      create: 'New document',
+      body: 'Document content',
+      richText: 'Rich text',
+      sourceRequired:
+        'Edit this content in Markdown to preserve its formatting.',
+      heading: 'Heading',
+      bold: 'Bold',
+      italic: 'Italic',
+      list: 'Bulleted list',
+      history: 'Version history',
+      version: 'Version {{version}}',
+      restore: 'Restore this version',
+      historyChanged: 'The document has changed. Select a version again.',
+      conflict:
+        'A newer version was saved. Your draft is still here. Copy your changes before canceling and reopening the latest version.',
+      unavailable: 'The full document text is unavailable for editing.',
+      parsedText: 'Parsed text',
+      original: 'Original file',
+    },
     documentsTab: {
       fileActions: 'Actions for {{name}}',
       rename: 'Rename',
