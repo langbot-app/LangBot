@@ -186,6 +186,20 @@ const thTH = {
     current: 'ใช้งานอยู่: {{backend}}',
     unsaved: 'ยังไม่บันทึก',
     configureE2b: 'ตั้งค่า E2B',
+    e2bModes: {
+      platformCheckHint:
+        'ตรวจสอบการเชื่อมต่อเท่านั้น ไม่มีการสร้างแซนด์บ็อกซ์หรือหักเครดิต',
+      title: 'แหล่งข้อมูลรับรอง E2B',
+      platformTitle: 'แซนด์บ็อกซ์ทางการของ LangBot',
+      platformDesc: 'CubeSandbox ที่จัดการโดยแพลตฟอร์ม คิดเครดิตรายวินาที',
+      customTitle: 'E2B ของคุณเอง (BYO)',
+      customDesc: 'ใช้ URL และคีย์ E2B ของคุณเอง โดยไม่หักเครดิต',
+      platformSummary:
+        'สเปกเริ่มต้น: {{cpus}} vCPU / {{gib}} GiB · อัตรา: {{perSec}} เครดิต/วินาที ({{perHour}} เครดิต/ชม.)',
+      platformPolicy:
+        'ขั้นต่ำรอบแรก: {{minSeconds}} วินาที · ยอดขั้นต่ำ: {{minBalance}} เครดิต',
+      billingRulesLink: 'ดูเงื่อนไขการคิดค่าบริการแซนด์บ็อกซ์',
+    },
     apiUrl: 'URL ของ API',
     sandboxUrl: 'URL ของแซนด์บ็อกซ์',
     template: 'เทมเพลต',

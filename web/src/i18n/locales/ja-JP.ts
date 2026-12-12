@@ -193,6 +193,21 @@ const jaJP = {
     current: '現在の設定：{{backend}}',
     unsaved: '未保存',
     configureE2b: 'E2B を設定',
+    e2bModes: {
+      platformCheckHint:
+        '接続だけを確認します。サンドボックスは作成されず、クレジットも消費しません。',
+      title: 'E2B 接続ソース',
+      platformTitle: 'LangBot 公式サンドボックス',
+      platformDesc: 'プラットフォーム管理の CubeSandbox（クレジット秒課金）。',
+      customTitle: '独自 E2B (BYO)',
+      customDesc:
+        '独自の E2B / CubeSandbox エンドポイントとキーを使用（課金なし）。',
+      platformSummary:
+        '標準仕様: {{cpus}} vCPU / {{gib}} GiB · 料金: {{perSec}} クレジット/秒 ({{perHour}} クレジット/時)',
+      platformPolicy:
+        '初回最小課金: {{minSeconds}}秒 · 最小残高: {{minBalance}} クレジット',
+      billingRulesLink: 'サンドボックス課金ルールを見る',
+    },
     apiUrl: 'API URL',
     sandboxUrl: 'サンドボックス URL',
     template: 'テンプレート',
