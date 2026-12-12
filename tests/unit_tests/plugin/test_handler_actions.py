@@ -1884,11 +1884,12 @@ class TestAgentRunProxyActions:
                     'parameters': {'command': 'pwd'},
                 }
             )
+            assert getattr(query, '_agent_run_session')['run_id'] == run_id
         finally:
             await registry.unregister(run_id)
 
         assert response.code == 0
-        assert getattr(query, '_agent_run_session')['run_id'] == run_id
+        assert getattr(query, '_agent_run_session', None) is None
         app.tool_mgr.execute_func_call.assert_awaited_once_with(
             name='exec',
             parameters={'command': 'pwd'},
