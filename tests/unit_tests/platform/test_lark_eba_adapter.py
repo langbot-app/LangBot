@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import pathlib
@@ -1245,3 +1246,268 @@ async def test_lark_quoted_interactive_card_uses_message_get_shape():
 
     quote = next(component for component in event.message_chain if isinstance(component, platform_message.Quote))
     assert _plain_text(quote.origin) == '告警通知\n服务 api 响应超时\n负责人 @Bob\n确认'
+
+
+@pytest.mark.asyncio
+async def test_lark_handle_message_event_downloads_once_and_strips_cached_media():
+    adapter = make_adapter()
+    adapter._get_bot_open_id = AsyncMock(return_value='bot-open-id')
+    legacy_calls: list[platform_events.Event] = []
+    eba_calls: list[platform_events.Event] = []
+
+    async def on_legacy(event, _adapter):
+        legacy_calls.append(event)
+
+    async def on_eba(event, _adapter):
+        eba_calls.append(event)
+
+    adapter.register_listener(platform_events.GroupMessage, on_legacy)
+    adapter.register_listener(platform_events.MessageReceivedEvent, on_eba)
+
+    quoted_image = platform_message.Image(
+        image_id='img-quoted',
+        url='file:///tmp/lark_img-quoted.jpg',
+        path='/tmp/lark_img-quoted.jpg',
+        base64='data:image/jpeg;base64,QUFB',
+    )
+    direct_image = platform_message.Image(
+        image_id='img-direct',
+        url='file:///tmp/lark_img-direct.jpg',
+        path='/tmp/lark_img-direct.jpg',
+        base64='data:image/jpeg;base64,QkJC',
+    )
+    built_event = platform_events.MessageReceivedEvent(
+        type='message.received',
+        adapter_name='lark-omni',
+        message_id='msg-media-1',
+        message_chain=platform_message.MessageChain(
+            [
+                platform_message.Source(id='msg-media-1', time=datetime.datetime.now()),
+                direct_image,
+                platform_message.Quote(
+                    id='msg-quoted',
+                    origin=platform_message.MessageChain([quoted_image]),
+                ),
+            ]
+        ),
+        sender=platform_entities.User(id='user-1', nickname='Alice'),
+        chat_type=platform_entities.ChatType.GROUP,
+        chat_id='chat-1',
+        group=platform_entities.UserGroup(id='chat-1', name='Team'),
+        timestamp=1_714_000_000.0,
+    )
+
+    with (
+        patch.object(LarkEventConverter, 'target2yiri', AsyncMock(return_value=built_event)) as mock_yiri,
+        patch.object(
+            LarkEventConverter, 'target2legacy', AsyncMock(side_effect=AssertionError('must not double-fetch'))
+        ),
+    ):
+        await adapter._handle_message_event(lark_event())
+
+    mock_yiri.assert_awaited_once()
+    assert len(legacy_calls) == 1
+    assert len(eba_calls) == 1
+
+    # Dispatched live events keep their inline base64 payloads intact.
+    dispatched_img = next(c for c in eba_calls[0].message_chain if isinstance(c, platform_message.Image))
+    dispatched_legacy_img = next(c for c in legacy_calls[0].message_chain if isinstance(c, platform_message.Image))
+    assert dispatched_img.base64 == 'data:image/jpeg;base64,QkJC'
+    assert dispatched_legacy_img.base64 == 'data:image/jpeg;base64,QkJC'
+
+    # Cached copy strips base64 recursively while preserving metadata.
+    cached = await adapter.get_message('group', 'chat-1', 'msg-media-1')
+    cached_img = next(c for c in cached.message_chain if isinstance(c, platform_message.Image))
+    cached_quote = next(c for c in cached.message_chain if isinstance(c, platform_message.Quote))
+    cached_quoted_img = next(c for c in cached_quote.origin if isinstance(c, platform_message.Image))
+    assert cached_img.base64 is None
+    assert cached_img.image_id == 'img-direct'
+    assert cached_img.path == '/tmp/lark_img-direct.jpg'
+    assert cached_quoted_img.base64 is None
+    assert cached_quoted_img.image_id == 'img-quoted'
+
+
+@pytest.mark.asyncio
+async def test_lark_message_cache_is_bounded_and_strips_remote_fetch():
+    adapter = make_adapter()
+    for idx in range(adapter._MAX_MESSAGE_CACHE_SIZE + 25):
+        evt = platform_events.MessageReceivedEvent(
+            type='message.received',
+            adapter_name='lark-omni',
+            message_id=f'msg-{idx}',
+            message_chain=platform_message.MessageChain([platform_message.Plain(text=f'm-{idx}')]),
+            sender=platform_entities.User(id='u-1'),
+            chat_type=platform_entities.ChatType.GROUP,
+            chat_id='chat-1',
+            group=platform_entities.UserGroup(id='chat-1', name='Team'),
+            timestamp=float(idx),
+        )
+        adapter._cache_event(evt)
+
+    assert len(adapter._message_cache) == adapter._MAX_MESSAGE_CACHE_SIZE
+    assert 'msg-0' not in adapter._message_cache
+    assert f'msg-{adapter._MAX_MESSAGE_CACHE_SIZE + 24}' in adapter._message_cache
+
+    remote_img_item = SimpleNamespace(
+        message_id='msg-remote-img',
+        msg_type='image',
+        create_time=1_714_000_000_000,
+        body=SimpleNamespace(content='{"image_key":"img-remote"}'),
+        mentions=[],
+        chat_id='chat-1',
+    )
+    adapter.api_client.im.v1.message.aget = AsyncMock(
+        return_value=DummyResponse(SimpleNamespace(items=[remote_img_item]))
+    )
+    with patch.object(
+        LarkMessageConverter,
+        '_download_resource',
+        AsyncMock(
+            return_value={
+                'url': 'file:///tmp/lark_img-remote.jpg',
+                'path': '/tmp/lark_img-remote.jpg',
+                'base64': 'data:image/jpeg;base64,Q0ND',
+                'size': 3,
+            }
+        ),
+    ):
+        fetched = await adapter.get_message('group', 'chat-1', 'msg-remote-img')
+
+    fetched_img = next(c for c in fetched.message_chain if isinstance(c, platform_message.Image))
+    assert fetched_img.base64 == 'data:image/jpeg;base64,Q0ND'
+    cached_remote = adapter._message_cache['msg-remote-img']
+    cached_remote_img = next(c for c in cached_remote.message_chain if isinstance(c, platform_message.Image))
+    assert cached_remote_img.base64 is None
+    assert len(adapter._message_cache) == adapter._MAX_MESSAGE_CACHE_SIZE
+
+
+@pytest.mark.asyncio
+async def test_lark_strip_inline_media_handles_forward_quote_and_no_op_paths():
+    adapter = make_adapter()
+    adapter._get_bot_open_id = AsyncMock(return_value='bot-open-id')
+
+    # target2yiri returning None exits cleanly without caching or dispatching.
+    with patch.object(LarkEventConverter, 'target2yiri', AsyncMock(return_value=None)):
+        await adapter._handle_message_event(lark_event())
+    assert adapter._message_cache == {}
+
+    # Non-MessageReceivedEvent is ignored by _cache_event.
+    adapter._cache_event(
+        platform_events.BotRemovedFromGroupEvent(
+            type='bot.removed_from_group',
+            adapter_name='lark-omni',
+            group=platform_entities.UserGroup(id='g-1', name='Team'),
+            timestamp=1.0,
+        )
+    )
+    assert adapter._message_cache == {}
+
+    # Plain / metadata-only media / Quote without base64 / Forward without base64 preserve identity.
+    clean_chain = platform_message.MessageChain(
+        [
+            platform_message.Image(image_id='img-no-b64', url='https://example.com/a.jpg'),
+            platform_message.Quote(
+                id='q-clean',
+                origin=platform_message.MessageChain([platform_message.Plain(text='clean')]),
+            ),
+            platform_message.Forward(
+                node_list=[
+                    platform_message.ForwardMessageNode(
+                        sender_id='u-1',
+                        sender_name='Alice',
+                        message_chain=platform_message.MessageChain([platform_message.Plain(text='hi')]),
+                    ),
+                    platform_message.ForwardMessageNode(
+                        sender_id='u-2',
+                        sender_name='Bob',
+                        message_chain=platform_message.MessageChain([]),
+                    ),
+                ]
+            ),
+        ]
+    )
+    unchanged_chain, changed = LarkAdapter._strip_chain_inline_media(clean_chain)
+    assert changed is False
+    assert unchanged_chain is clean_chain
+
+    # Forward containing mixed nodes strips only inline base64 payloads recursively.
+    fwd_chain = platform_message.MessageChain(
+        [
+            platform_message.Forward(
+                node_list=[
+                    platform_message.ForwardMessageNode(
+                        sender_id='u-1',
+                        sender_name='Alice',
+                        message_chain=platform_message.MessageChain(
+                            [platform_message.Image(image_id='img-fwd', base64='data:image/jpeg;base64,QUFB')]
+                        ),
+                    ),
+                    platform_message.ForwardMessageNode(
+                        sender_id='u-2',
+                        sender_name='Bob',
+                        message_chain=platform_message.MessageChain([platform_message.Plain(text='plain')]),
+                    ),
+                    platform_message.ForwardMessageNode(
+                        sender_id='u-3',
+                        sender_name='Empty',
+                        message_chain=platform_message.MessageChain([]),
+                    ),
+                ]
+            )
+        ]
+    )
+    stripped_fwd, fwd_changed = LarkAdapter._strip_chain_inline_media(fwd_chain)
+    assert fwd_changed is True
+    fwd_component = stripped_fwd[0]
+    assert isinstance(fwd_component, platform_message.Forward)
+    assert fwd_component.node_list[0].message_chain[0].base64 is None
+    assert fwd_component.node_list[0].message_chain[0].image_id == 'img-fwd'
+    assert fwd_component.node_list[1].message_chain[0].text == 'plain'
+
+
+@pytest.mark.asyncio
+async def test_lark_metadata_cache_cap_and_api_mixin_fallback():
+    from langbot.pkg.platform.adapters.lark.api_impl import LarkAPIMixin
+
+    adapter = make_adapter()
+    with patch.object(LarkAdapter, '_MAX_METADATA_CACHE_SIZE', 3):
+        for idx in range(5):
+            adapter._cache_event(
+                platform_events.MessageReceivedEvent(
+                    type='message.received',
+                    adapter_name='lark-omni',
+                    message_id=f'meta-{idx}',
+                    message_chain=platform_message.MessageChain([platform_message.Plain(text='x')]),
+                    sender=platform_entities.User(id=f'user-{idx}'),
+                    chat_type=platform_entities.ChatType.GROUP,
+                    chat_id=f'group-{idx}',
+                    group=platform_entities.UserGroup(id=f'group-{idx}', name=f'G{idx}'),
+                    timestamp=float(idx),
+                )
+            )
+    assert len(adapter._user_cache) == 3
+    assert len(adapter._group_cache) == 3
+    assert 'user-0' not in adapter._user_cache
+    assert 'group-0' not in adapter._group_cache
+
+    # Bare LarkAPIMixin subclass without _store_cached_message falls back to direct dict insertion.
+    class BareMixin(LarkAPIMixin):
+        def __init__(self):
+            self._message_cache = {}
+            self._user_cache = {}
+            self._group_cache = {}
+            self.api_client = DummyAPIClient()
+            self.api_client.im.v1.message.aget = AsyncMock(
+                return_value=DummyResponse(SimpleNamespace(items=[message_item('msg-bare')]))
+            )
+            self.app_ticket = None
+
+        def get_app_access_token(self):
+            return None
+
+        def get_tenant_access_token(self, _tenant_key):
+            return None
+
+    bare = BareMixin()
+    fetched = await bare.get_message('group', 'chat-1', 'msg-bare')
+    assert bare._message_cache['msg-bare'] is fetched
