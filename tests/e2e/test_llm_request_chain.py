@@ -22,13 +22,7 @@ import yaml
 import httpx
 from packaging.version import Version
 
-from tests.e2e import test_runner_plugin_runtime as runtime
-
-# Reuse the real process lifecycle; override the package/config and port below.
-runner_runtime_ports = runtime.runner_runtime_ports
-runner_runtime_process = runtime.runner_runtime_process
-runner_langbot_process = runtime.runner_langbot_process
-runner_client = runtime.runner_client
+from tests.e2e.utils import runner_runtime as runtime
 
 pytestmark = pytest.mark.e2e
 RUNNER = runtime.QA_RUNNER_ID
@@ -41,20 +35,15 @@ USAGE = {
 }
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def runner_e2e_tmpdir(tmp_path_factory):
     # Retain logs/SQLite in pytest's bounded temp history for failure diagnosis.
     return tmp_path_factory.mktemp('llm-chain')
 
 
-@pytest.fixture(scope='session')
-def runner_e2e_port():
-    return runtime._free_port()
-
-
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports):
-    path = runtime.runner_e2e_config_path.__wrapped__(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports)
+    path = runtime.write_runner_config(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports)
     root = runner_e2e_tmpdir / 'agent-runner-qa-package'
     manifest = root / 'components/runner/default.yaml'
     data = yaml.safe_load(manifest.read_text(encoding='utf-8'))
@@ -181,8 +170,8 @@ def chain(request, provider_wire):
     client = httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=90, trust_env=False)
     request.addfinalizer(client.close)
     tmpdir = request.getfixturevalue('runner_e2e_tmpdir')
-    token = runtime._init_and_auth(client)
-    runtime._ensure_qa_plugin(client, token, tmpdir / 'agent-runner-qa.zip')
+    token = runtime.init_and_auth(client)
+    runtime.ensure_qa_plugin(client, token, tmpdir / 'agent-runner-qa.zip')
     client.headers['Authorization'] = f'Bearer {token}'
 
     def post(path, body):

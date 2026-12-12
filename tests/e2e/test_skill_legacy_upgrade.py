@@ -19,7 +19,7 @@ import pytest
 import yaml
 import xxhash
 
-from tests.e2e.test_runner_plugin_runtime import _free_port, _init_and_auth
+from tests.e2e.utils.runner_runtime import free_port, init_and_auth
 from tests.e2e.test_skill_persistence_replicas import _data, _start, _stop
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
 from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
@@ -54,7 +54,7 @@ def test_old_core_upgrade_preserves_versions_assets_and_survives_source_removal(
     project = find_project_root()
     root = tmp_path / 'upgrade'
     root.mkdir()
-    port = _free_port()
+    port = free_port()
     path = create_minimal_config(root, port)
     create_test_directories(root)
     config = yaml.safe_load(path.read_text())
@@ -89,7 +89,7 @@ def test_old_core_upgrade_preserves_versions_assets_and_survives_source_removal(
         with patch('tests.e2e.utils.process_manager.sys.executable', str(old_python)):
             _start(SimpleNamespace(root=root, process=old))
         with httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=30, trust_env=False) as client:
-            token = _init_and_auth(client)
+            token = init_and_auth(client)
             headers = {'Authorization': 'Bearer ' + token}
             first = _data(
                 client.post('/api/v1/skills', headers=headers, json={'name': 'history', 'instructions': 'version one'})
@@ -162,7 +162,7 @@ def test_old_core_upgrade_preserves_versions_assets_and_survives_source_removal(
         # A second Core joins from the database without either old volume.
         replica_root = tmp_path / 'replica'
         replica_root.mkdir()
-        replica_port = _free_port()
+        replica_port = free_port()
         replica_path = create_minimal_config(replica_root, replica_port)
         create_test_directories(replica_root)
         config['skills']['root'] = str(replica_root / 'absent-skills')
@@ -198,7 +198,7 @@ def test_fresh_template_selects_database_and_network_defaults(tmp_path, monkeypa
         for item in (project / 'src/langbot/pkg/platform/sources').glob('*.yaml')
         if item.stem != 'websocket'
     ]
-    port = _free_port()
+    port = free_port()
     environment = {
         'LANGBOT_DATA_ROOT': str(tmp_path / 'data'),
         'LANGBOT_PLUGIN_FILE_STORAGE_DIR': str(tmp_path / 'rpc'),
@@ -222,7 +222,7 @@ def test_fresh_template_selects_database_and_network_defaults(tmp_path, monkeypa
         assert 'file_transfer_mode' not in config['box']
         assert 'workspace_mode' not in config['box']
         with httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=30, trust_env=False) as client:
-            headers = {'Authorization': 'Bearer ' + _init_and_auth(client)}
+            headers = {'Authorization': 'Bearer ' + init_and_auth(client)}
             skill = _data(
                 client.post(
                     '/api/v1/skills',

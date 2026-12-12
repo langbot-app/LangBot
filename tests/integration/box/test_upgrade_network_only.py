@@ -23,8 +23,13 @@ from langbot.pkg.box.service import BoxService
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
 from langbot_plugin.box.errors import BoxValidationError
 from langbot_plugin.box.runtime import BoxRuntime
-from tests.integration.box.test_outbox_export import _Client, _TestDockerBackend
-from tests.unit_tests.box.test_box_service import _CONTEXT, make_app, make_query
+from tests.utils.box import (
+    FixtureDockerBackend,
+    InProcessBoxRuntimeClient,
+    BOX_CONTEXT as _CONTEXT,
+    make_app,
+    make_query,
+)
 from tests.utils.artifact_store import _artifact_store, seed_run  # noqa: F401 -- fixture
 
 
@@ -35,7 +40,7 @@ async def test_upgrade_legacy_config_and_workspace_is_non_destructive_with_timeo
     caplog,
 ):
     logger = logging.getLogger('test.box.upgrade')
-    backend = _TestDockerBackend(logger)
+    backend = FixtureDockerBackend(logger)
     if not await backend.is_available():
         pytest.skip('Docker is required for upgrade integration verification')
 
@@ -68,7 +73,7 @@ async def test_upgrade_legacy_config_and_workspace_is_non_destructive_with_timeo
         max_sessions=2,
         data_dir=tmp_path / 'data' / 'box',
     )
-    box = BoxService(app, client=_Client(logger, runtime))
+    box = BoxService(app, client=InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True))
     runner = RunnerBoxService(box)
 
     with caplog.at_level(logging.WARNING):

@@ -467,7 +467,7 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
     from langbot_plugin.box.runtime import BoxRuntime
 
     from langbot.pkg.box.runner import RunnerBoxService
-    from tests.unit_tests.box.test_box_service import _InProcessBoxRuntimeClient
+    from tests.utils.box import InProcessBoxRuntimeClient
 
     monkeypatch.delenv('E2B_API_KEY', raising=False)
     monkeypatch.setattr(e2b_backend, '_check_e2b_available', lambda: True)
@@ -476,7 +476,7 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
     deployment_backend = e2b_backend.E2BSandboxBackend(logger)
     runtime = BoxRuntime(logger, backends=[deployment_backend], data_dir=tmp_path / 'box')
     runtime.init(config)
-    client = _InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
     client.get_backends = runtime.get_backends

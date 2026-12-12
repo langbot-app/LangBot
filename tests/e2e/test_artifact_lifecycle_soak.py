@@ -40,7 +40,7 @@ from sqlalchemy.pool import NullPool
 import yaml
 
 from tests.e2e import test_network_file_plugin_runtime as network
-from tests.e2e import test_runner_plugin_runtime as runtime
+from tests.e2e.utils import runner_runtime as runtime
 
 pytestmark = [
     pytest.mark.e2e,
@@ -50,11 +50,8 @@ pytestmark = [
 
 network_process_env = network.network_process_env
 runner_e2e_tmpdir = network.runner_e2e_tmpdir
-runner_e2e_port = runtime.runner_e2e_port
-runner_runtime_ports = runtime.runner_runtime_ports
 base_network_config = network.runner_e2e_config_path
 runner_langbot_process = network.runner_langbot_process
-runner_client = runtime.runner_client
 _data = network._data
 
 
@@ -434,7 +431,7 @@ class RuntimeProcess:
             stream.close()
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def runner_runtime_process(runner_e2e_tmpdir, runner_runtime_ports):
     runtime_process = RuntimeProcess(runner_e2e_tmpdir, runner_runtime_ports)
     runtime_process.start()
@@ -450,7 +447,7 @@ def _artifact_soak_profile():
     return path.read_bytes()
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def runner_e2e_config_path(base_network_config, runner_e2e_tmpdir, request):
     lane = os.environ.get('LANGBOT_SOAK_LANE', 'sqlite-database')
     assert lane in {'sqlite-database', 'postgres-database', 'postgres-minio'}
@@ -666,10 +663,10 @@ def test_artifact_lifecycle_soak(
             stream.write(json.dumps(row, ensure_ascii=False) + '\n')
         print(json.dumps(row, ensure_ascii=False), flush=True)
 
-    token = runtime._init_and_auth(client)
+    token = runtime.init_and_auth(client)
     core.token = token
     owner = _headers(token)
-    runtime._ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+    runtime.ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
     workspace = observer.query("SELECT uuid FROM workspaces WHERE source='local'")[0]['uuid']
     invite = _data(
         client.post(
@@ -784,7 +781,7 @@ def test_artifact_lifecycle_soak(
             source = runner_e2e_tmpdir / name
             (evidence / f'{lane}.generation-{generation}.{reason}.{name}').write_bytes(source.read_bytes())
         assert core.start(), core.get_logs()
-        assert runtime.QA_RUNNER_ID in runtime._wait_for_qa_runner(client, token)
+        assert runtime.QA_RUNNER_ID in runtime.wait_for_runner(client, token)
         other_workspace = observer.seed_foreign_workspace(account_b)
         foreign_workspace = _headers(second_token, other_workspace)
         assert (
@@ -1323,10 +1320,10 @@ def test_artifact_mixed_soak(
         assert cleanup['enabled'] is True and abs(cleanup['check_interval_hours'] * _HOUR - fast_gc) < 0.01
     observer = StoreObserver(config)
     client, core, plugin_runtime = runner_client, runner_langbot_process, runner_runtime_process
-    token = runtime._init_and_auth(client)
+    token = runtime.init_and_auth(client)
     owner = _headers(token)
     core.token = token
-    runtime._ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+    runtime.ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
     workspace = observer.query("SELECT uuid FROM workspaces WHERE source='local'")[0]['uuid']
     invite = _data(
         client.post(

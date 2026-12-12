@@ -1,5 +1,11 @@
 # Deterministic model faults
 
+In pytest, `backend = mock_llm()` serves the bundled model scenarios below. For deterministic vectors, use `mock_llm({'embed': {'kind': 'embedding', 'vector': [0.1, 0.2, 0.3]}})`. The response repeats the specified vector for each input. Use 1–4096 finite float32 values. A requested dimension must match the vector length. Use separate servers to isolate recovery counters and request logs.
+
+Read the actual attempts with `backend.records(expected=2, scope='retry', timeout=2)`. This waits for at least two completed handlers and returns **all** matching rows. Assert the exact sequence, including any extra retries. An unmet count raises `TimeoutError`. A failed log write raises the original I/O error.
+
+In [fixture mode](regression.md), POST a flat patch or `{"config":{"fail_first_n":1},"reset_request_count":false}` to `/__qa/config`. By default a successful change resets the counter and request history. Unknown controls and invalid values return HTTP 400 and preserve both configuration and history. Invalid chat requests do not consume a configured failure.
+
 Run the test backend with Python 3.11 or newer:
 
 ```sh
@@ -113,5 +119,5 @@ count as a successful fault test. Records contain request bodies; use test data.
 Run the HTTP tests without installing LangBot dependencies:
 
 ```sh
-python -m unittest discover -s tools/tests -p test_mock_llm.py -v
+python -m unittest discover -s tools/tests -p 'test_mock*.py' -v
 ```

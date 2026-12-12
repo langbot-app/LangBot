@@ -1,7 +1,7 @@
 import json
 from collections import Counter
 import sqlite3
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +10,7 @@ import httpx
 import pytest
 import yaml
 
-from tests.e2e import test_runner_plugin_runtime as runtime
+from tests.e2e.utils import runner_runtime as runtime
 from tools.base.http_bot import signed_headers
 
 
@@ -45,11 +45,11 @@ def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
             self.wfile.write(reply)
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Receiver) as receiver, ExitStack() as services:
-        port = runtime._free_port()
+        port = runtime.free_port()
         if enabled:
-            ports = runtime.runner_runtime_ports.__wrapped__()
-            config = runtime.runner_e2e_config_path.__wrapped__(tmp_path, port, ports)
-            services.enter_context(contextmanager(runtime.runner_runtime_process.__wrapped__)(tmp_path, ports))
+            ports = runtime.runtime_ports()
+            config = runtime.write_runner_config(tmp_path, port, ports)
+            services.enter_context(runtime.start_plugin_runtime(tmp_path, ports))
         else:
             config = runtime.create_minimal_config(tmp_path, port)
             runtime.create_test_directories(tmp_path)
@@ -73,7 +73,7 @@ def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
         try:
             assert proc.start()
             with httpx.Client(base_url=f'http://127.0.0.1:{port}', trust_env=False, timeout=30) as client:
-                token = runtime._init_and_auth(client)
+                token = runtime.init_and_auth(client)
                 created = client.post(
                     '/api/v1/platform/bots',
                     headers={'Authorization': f'Bearer {token}'},
@@ -88,7 +88,7 @@ def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
                 bot = created['data']['uuid']
                 if permission_matrix:
                     if permission_matrix is _check_plugin_permissions:
-                        runtime._ensure_qa_plugin(client, token, tmp_path / 'agent-runner-qa.zip')
+                        runtime.ensure_qa_plugin(client, token, tmp_path / 'agent-runner-qa.zip')
                     permission_matrix(client, token, bot, received)
                     return
                 for command in ('/whoami', '/status'):
@@ -102,7 +102,7 @@ def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
                     assert bool(reply['data']['message']) == (command == '/whoami')
                 if enabled:
                     _check_route_access_policy(client, token, bot, tmp_path)
-                    runtime._ensure_qa_plugin(client, token, tmp_path / 'agent-runner-qa.zip')
+                    runtime.ensure_qa_plugin(client, token, tmp_path / 'agent-runner-qa.zip')
                     agent_events, completed_events = _check_agent_ingress(client, token, bot, tmp_path)
                     hook_events, command_hooks = _check_hook_intercepts(client, token, bot, tmp_path)
                 else:

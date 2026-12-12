@@ -1,7 +1,12 @@
 """Summarize a completed Core regression run from its saved evidence."""
 
+import hashlib
 import json
 import math
+from pathlib import Path
+import shlex
+
+from tools.base.log_scan import redact
 
 
 def read_json(path):
@@ -140,6 +145,8 @@ def summarize(mode, root, sha=None, step_outcome=None):
         + list(gate.get('coverage_errors', []))
         + list(gate.get('e2e_coverage_errors', []))
     )
+    if gate.get('selected_case') or gate.get('scope') == 'single_case' or profile.get('vars', {}).get('selected_case'):
+        errors.append('Single-case diagnosis cannot establish full acceptance. Run the suite without --case.')
     if gate.get('infrastructure_error'):
         errors.append(f'Preparation or teardown failed: {gate["infrastructure_error"]}')
     if not gate or not suite:
@@ -270,3 +277,147 @@ def summarize(mode, root, sha=None, step_outcome=None):
     for error in errors:
         print(f'- {error}')
     return passed
+
+
+def _replay_command(gate, case, root):
+    """Rebuild the selected invocation without raw argv, DSNs, credentials or automatic execution."""
+    opts = gate.get('replay')
+    if not opts or gate.get('suite') not in ('smoke', 'scenarios'):
+        return None
+    argv = ['uv', 'run', '--no-sync', 'python', '-m', 'tools.runners.regression_ci']
+    argv += ['--suite', gate['suite'], '--lbctl', opts['lbctl'], '--box-backend', gate['box_backend']]
+    for key in ('plugins', 'plugin_manifest', 'plugin_wheelhouse', 'extra_plugins', 'scenario_groups'):
+        value = opts.get(key)
+        if value is None or (key == 'extra_plugins' and not value):
+            continue
+        argv.append('--' + key.replace('_', '-'))
+        argv.extend(value if isinstance(value, list) else [value])
+    if opts.get('restart_services'):
+        argv.append('--restart-services')
+    elif case and not case.startswith('plugins.'):
+        argv.extend(['--case', case])
+    if opts.get('collect_coverage'):
+        argv.append('--collect-coverage')
+    root = root.resolve()
+    argv.extend(['--output', str(root.with_name(root.name + '-replay'))])
+    if opts.get('postgres') or gate.get('database_backend') == 'postgresql':
+        return ': "${LANGBOT_REGRESSION_DATABASE_URL:?Set the test DSN}" && ' + shlex.join(argv)
+    # regression_ci picks up an ambient PostgreSQL URL even without --database-url.
+    return shlex.join(['env', '-u', 'LANGBOT_REGRESSION_DATABASE_URL', *argv])
+
+
+def _case_rows(path):
+    if not path.exists():
+        return []
+    rows = json.loads(path.read_text())
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict)
+        or not isinstance(row.get('case'), str)
+        or not row['case']
+        or not isinstance(row.get('assertions', {}), dict)
+        or any(status not in ('passed', 'failed') for status in row.get('assertions', {}).values())
+        or any(not isinstance(run, dict) for run in row.get('scenario_runs', []))
+        for row in rows
+    ):
+        raise ValueError(f'Malformed case evidence: {path}')
+    return rows
+
+
+def diagnose(root, step_outcome=None):
+    """Explain a smoke or scenarios run using only recorded evidence."""
+    evidence = root / 'gate'
+    gate = read_json(evidence / 'gate.json')
+    suite = read_json(evidence / 'suite/summary.json')
+    manifest = read_json(evidence / 'run-manifest.json')
+    selected = gate.get('selected_case')
+    paths = (
+        'gate/gate.json',
+        'gate/run-manifest.json',
+        'gate/suite/cases.json',
+        'gate/suite/summary.json',
+        'gate/trace-index.json',
+        'restart-checks/cases.json',
+        'cleanup-errors.json',
+        'gate/suite.log',
+        'core.log',
+        'runtime.log',
+        'box.log',
+    )
+    result = {
+        'suite': gate.get('suite'),
+        'scope': gate.get('scope', 'suite'),
+        'run_id': manifest.get('run_id'),
+        'selected_case': selected,
+        'evidence': [str(root / path) for path in paths if (root / path).is_file()],
+    }
+    main_rows = _case_rows(evidence / 'suite/cases.json')
+    restart_rows = _case_rows(root / 'restart-checks/cases.json')
+    rows = restart_rows + main_rows
+    failed = [r for r in rows if r.get('status') == 'failed' or 'failed' in r.get('assertions', {}).values()]
+    unknown = [r for r in rows if r.get('status') not in ('passed', 'ok', 'failed')]
+    result['failed_cases'] = sorted({r['case'] for r in failed})
+    result['unverified_cases'] = sorted({r['case'] for r in unknown})
+    problem = next(iter(failed or unknown), None)
+    if problem:
+        checks = problem.get('assertions', {})
+        result['first_failure'] = {
+            'case': problem['case'],
+            'check': next((key for key, status in checks.items() if status == 'failed'), None),
+            'reason': redact(str(problem.get('error', problem.get('status'))))[:600],
+        }
+        if 'model_sequence' in problem:
+            sequence = problem['model_sequence']
+            result['first_failure'].update(expected=sequence['expected'], actual=sequence['actual'])
+        for run in problem.get('scenario_runs', []):
+            if run.get('expected_status') and run.get('status') and run['status'] != run['expected_status']:
+                result['first_failure'].update(
+                    agent_run_id=run.get('run_id'), expected=run['expected_status'], actual=run.get('status')
+                )
+                break
+    errors = [
+        gate.get('infrastructure_error'),
+        *gate.get('resource_errors', []),
+        *gate.get('coverage_errors', []),
+        *gate.get('e2e_coverage_errors', []),
+        *gate.get('cleanup_errors', []),
+        *suite.get('errors', []),
+    ]
+    result['errors'] = [redact(str(error))[:500] for error in errors if error][:5]
+    if step_outcome and step_outcome != 'success':
+        result['errors'].append(f'Runner step: {step_outcome}.')
+    missing = []
+    if result['suite'] not in ('smoke', 'scenarios'):
+        missing.append('Expected a smoke or scenarios run.')
+    if not gate or not suite or not main_rows:
+        missing.append('Missing verdict, summary or executed cases.')
+    elif (
+        gate.get('requests') != len(main_rows)
+        or suite.get('cases') != main_rows
+        or suite.get('first_pass_complete') is not True
+    ):
+        missing.append('Executed cases do not match the complete suite summary and request count.')
+    if gate.get('restart_checks', {}).get('cases', []) != restart_rows:
+        missing.append('Restart checks differ from the recorded restart cases.')
+    if manifest.get('completeness') != 'complete' or not manifest.get('run_id'):
+        missing.append('Run manifest is absent or incomplete.')
+    if (result['scope'] == 'single_case') != bool(selected) or (selected and any(r['case'] != selected for r in rows)):
+        missing.append('Case evidence differs from the selected case.')
+    if gate and manifest:
+        digests = [
+            item.get('sha256') for item in manifest.get('artifacts', []) if Path(item['path']).name == 'gate.json'
+        ]
+        if digests != [hashlib.sha256((evidence / 'gate.json').read_bytes()).hexdigest()]:
+            missing.append('Final gate.json is missing from or differs from the run manifest.')
+    result['errors'].extend(missing)
+    if failed or gate.get('timed_out'):
+        result['verdict'] = 'failed'
+    elif gate.get('infrastructure_error') and not unknown:
+        result['verdict'] = 'blocked'
+    elif missing or unknown or step_outcome in ('cancelled', 'skipped'):
+        result['verdict'] = 'incomplete'
+    elif gate.get('passed') is not True or suite.get('passed') is not True or result['errors']:
+        result['verdict'] = 'failed'
+    else:
+        result['verdict'] = 'passed'
+    result['reproduce'] = _replay_command(gate, selected or (problem and problem['case']), root)
+    return result

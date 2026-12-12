@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.entity.persistence.workspace import Workspace
 from tests.e2e.test_network_file_plugin_runtime import _SECRET, _provider_presence, _turn, _write_file_runner
-from tests.e2e.test_runner_plugin_runtime import QA_RUNNER_ID, _ensure_qa_plugin, _free_port, _wait_for_qa_runner
+from tests.e2e.utils.runner_runtime import QA_RUNNER_ID, ensure_qa_plugin, free_port, wait_for_runner
 from tests.e2e import test_skill_persistence_replicas as persistence_tests
 from tests.integration.skill.test_persistent_skill_replicas import _NAME, _zip_package
 
@@ -165,7 +165,7 @@ def core_pair_configure(tmp_path, monkeypatch):
     def configure(root, config):
         runtime_root = tmp_path / (root.name + '-runtimes')
         runtime_root.mkdir()
-        plugin_port, debug_port, box_port = (_free_port() for _ in range(3))
+        plugin_port, debug_port, box_port = (free_port() for _ in range(3))
         assert len({plugin_port, debug_port, box_port}) == 3
         instance_id = root.name + '-' + uuid.uuid4().hex
         box_root = runtime_root / 'box'
@@ -442,8 +442,8 @@ def test_two_cores_use_independent_runtimes_for_pinned_skills_and_drafts(
     source = a.root / 'qa-runner-package'
     _write_skill_runner(source)
     package = Path(shutil.make_archive(str(a.root / 'qa-runner'), 'zip', root_dir=source))
-    _ensure_qa_plugin(a.client, core_pair.token, package)
-    assert QA_RUNNER_ID in _wait_for_qa_runner(b.client, core_pair.token)
+    ensure_qa_plugin(a.client, core_pair.token, package)
+    assert QA_RUNNER_ID in wait_for_runner(b.client, core_pair.token)
     permissions = '/api/v1/plugins/e2e/agent-runner-qa/permissions'
     grant = _data(a.client.get(permissions, headers=headers))
     assert grant['enabled'] and not grant['pending_confirmation']
@@ -520,7 +520,7 @@ def test_two_cores_use_independent_runtimes_for_pinned_skills_and_drafts(
         assert archive.read('references/guide.md') == b'Runtime draft resource\n'
     _stop(a.process)
     _start(a)
-    assert QA_RUNNER_ID in _wait_for_qa_runner(a.client, core_pair.token)
+    assert QA_RUNNER_ID in wait_for_runner(a.client, core_pair.token)
     assert _data(a.client.get(permissions, headers=headers)) == grant
     assert a.client.get(draft_url, headers=headers).content == published.content
     _assert_probe(_probe(a, bot_a), current, 'network publication two', _GUIDE_V2)

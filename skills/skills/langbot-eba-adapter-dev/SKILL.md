@@ -109,6 +109,9 @@ If a platform event cannot cleanly map to a common event, emit `PlatformSpecific
 
 Add focused tests under `LangBot/tests/unit_tests/platform/test_<platform>_eba_adapter.py`.
 
+For shared routing or command changes, use the [focused test map](../../../tests/README.md#find-a-focused-test-for-a-change)
+to check the HTTP Bot or OneBot path. Record native delivery separately with the target platform's live probe.
+
 Cover at least:
 
 - Manifest supported events match adapter `supported_events()`.

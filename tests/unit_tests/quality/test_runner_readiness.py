@@ -2,7 +2,7 @@
 
 import httpx
 
-from tests.e2e import test_runner_plugin_runtime as runtime_tests
+from tests.e2e.utils import runner_runtime as runtime_tests
 
 
 def test_runner_readiness_waits_for_options_after_restart(monkeypatch):
@@ -19,4 +19,4 @@ def test_runner_readiness_waits_for_options_after_restart(monkeypatch):
 
     monkeypatch.setattr(runtime_tests.time, 'sleep', lambda _: None)
     with httpx.Client(transport=httpx.MockTransport(metadata), base_url='http://core.test') as client:
-        assert runtime_tests._wait_for_qa_runner(client, 'test-token') == {runtime_tests.QA_RUNNER_ID}
+        assert runtime_tests.wait_for_runner(client, 'test-token') == {runtime_tests.QA_RUNNER_ID}

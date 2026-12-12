@@ -1333,7 +1333,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     from langbot.pkg.api.http.context import ExecutionContext
     from langbot_plugin.box.runtime import BoxRuntime
     from langbot_plugin.box.models import BoxSpec
-    from tests.unit_tests.box.test_box_service import FakeBackend, _InProcessBoxRuntimeClient
+    from tests.utils.box import FakeBackend, InProcessBoxRuntimeClient
 
     application, client, engine, owner_token = workspace_api
     current = (await (await client.get('/api/v1/workspaces/current', headers=_auth(owner_token))).get_json())['data']
@@ -1344,7 +1344,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     runtime = BoxRuntime(application.logger, backends=[docker, e2b], session_ttl_sec=0, data_dir=tmp_path / 'identity')
     runtime._box_config = {'backend': 'docker'}
 
-    class Client(_InProcessBoxRuntimeClient):
+    class Client(InProcessBoxRuntimeClient):
         async def get_backends(self, *, refresh=False, **options):
             return await self._runtime.get_backends(refresh=refresh)
 

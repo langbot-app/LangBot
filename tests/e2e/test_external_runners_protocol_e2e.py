@@ -23,7 +23,7 @@ import httpx
 import pytest
 import yaml
 
-from tests.e2e.test_runner_plugin_runtime import _free_port, _init_and_auth, _install_qa_plugin, _wait_for_qa_runner
+from tests.e2e.utils.runner_runtime import free_port, init_and_auth, install_plugin, wait_for_runner
 from tests.e2e.utils import external_runner_simulators as simulators
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
 from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
@@ -121,7 +121,7 @@ def deployment():
     )
     ports = set()
     while len(ports) < 3:
-        ports.add(_free_port())
+        ports.add(free_port())
     port, control, debug = ports
     with tempfile.TemporaryDirectory(prefix='external-runners-') as directory, contextlib.ExitStack() as stack:
         work = Path(directory)
@@ -204,7 +204,7 @@ def deployment():
         with patch.dict(os.environ, env, clear=True):
             assert core.start(), core.get_logs()
         client = stack.enter_context(httpx.Client(base_url=f'http://127.0.0.1:{port}', timeout=90, trust_env=False))
-        token = _init_and_auth(client)
+        token = init_and_auth(client)
         client.headers['Authorization'] = f'Bearer {token}'
         vendor_url, vendor = stack.enter_context(simulators.vendor_server())
         yield root, work, client, token, env, vendor_url, vendor, core, runtime, diagnostics
@@ -425,7 +425,7 @@ def ensure_plugin_installed(root, directory, client, token, env, plugin):
     metadata = yaml.safe_load((source / 'manifest.yaml').read_text())['metadata']
     component = yaml.safe_load((source / 'components/runner/default.yaml').read_text())['metadata']['name']
     runner = f'plugin:{metadata["author"]}/{metadata["name"]}/{component}'
-    if runner in _wait_for_qa_runner(client, token, runner_id=runner, timeout=1):
+    if runner in wait_for_runner(client, token, runner_id=runner, timeout=1):
         return runner
     subprocess.run(
         [sys.executable, '-m', 'langbot_plugin.cli.__init__', 'build', '-o', str(directory)],
@@ -446,8 +446,8 @@ def ensure_plugin_installed(root, directory, client, token, env, plugin):
         config['paths'][plugin] = f'{source}\n*/artifacts/sha256/{digest}/code'
         with rcfile.open('w') as stream:
             config.write(stream)
-    _install_qa_plugin(client, token, package, runner)
-    assert runner in _wait_for_qa_runner(client, token, runner_id=runner)
+    install_plugin(client, token, package, runner)
+    assert runner in wait_for_runner(client, token, runner_id=runner)
     return runner
 
 
@@ -642,7 +642,7 @@ def test_acp_permission(deployment):
 
 @pytest.mark.parametrize('mode', ['dify', 'n8n', 'langflow', 'coze'])
 def test_asset_gateway(deployment, mode):
-    port = _free_port()
+    port = free_port()
     vendor = deployment[6]
     path = {
         'dify': '/dify/v1/chat-messages',
@@ -723,7 +723,7 @@ def daemon_worker(deployment, mode, case, *, command_settings=None, overrides=No
         db,
         directory,
     ):
-        port = _free_port()
+        port = free_port()
         author_name = runner.removeprefix('plugin:').rsplit('/', 1)[0]
         path = f'/api/v1/plugins/{author_name}/config'
         original = api(client.get(path))['config']
@@ -735,7 +735,7 @@ def daemon_worker(deployment, mode, case, *, command_settings=None, overrides=No
         }
 
         def wait_for_worker():
-            assert runner in _wait_for_qa_runner(client, token, runner_id=runner), f'{runner} did not re-register'
+            assert runner in wait_for_runner(client, token, runner_id=runner), f'{runner} did not re-register'
 
         def restore_config():
             wait_for_worker()

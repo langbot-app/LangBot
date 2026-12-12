@@ -12,7 +12,7 @@ from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxValidation
 from langbot.pkg.api.context import ExecutionContext, PrincipalType
 from langbot.pkg.box.runner import RunBoxBinding, RunnerBoxService, binding_for, run_artifact_context
 from langbot.pkg.box.service import BoxService
-from tests.unit_tests.box.test_box_service import make_app
+from tests.utils.box import make_app
 
 
 _CONTEXT = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)

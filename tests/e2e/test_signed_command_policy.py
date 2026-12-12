@@ -8,13 +8,13 @@ import httpx
 import pytest
 from PIL import Image, ImageFont
 
-from tests.e2e import test_runner_plugin_runtime as runtime
+from tests.e2e.utils import runner_runtime as runtime
 from tools.base.http_bot import signed_headers
 
 
 @pytest.mark.e2e
 def test_signed_command_policy(tmp_path):
-    port = runtime._free_port()
+    port = runtime.free_port()
     runtime.create_minimal_config(tmp_path, port)
     runtime.create_test_directories(tmp_path)
     font = tmp_path / 'policy-font.ttf'
@@ -33,7 +33,7 @@ def test_signed_command_policy(tmp_path):
     try:
         assert proc.start()
         with httpx.Client(base_url=f'http://127.0.0.1:{port}', trust_env=False, timeout=30) as client:
-            headers = {'Authorization': 'Bearer ' + runtime._init_and_auth(client)}
+            headers = {'Authorization': 'Bearer ' + runtime.init_and_auth(client)}
             result = client.post(
                 '/api/v1/platform/bots',
                 headers=headers,
