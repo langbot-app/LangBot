@@ -23,7 +23,7 @@ Core 在 INIT 中发送 `box.workspace_storage.provider`，选择 JuiceFS 时要
 
 自动模式复用 JuiceFS 单写约束。由管理员准备专用管理卷，节点按需开通子目录及原生配额，使用独立的内存缓存。节点锁覆盖挂载、使用及卸载，远端锁与活跃标记保护跨节点交接。状态查询不触发新挂载。使用结束后卸载本地视图，重置及到期清理回收工作文件，保留远端归属、配额及放置代次。禁止将管理卷传入沙盒。部署条件见[沙盒指南](../../docs/zh/usage/sandbox/readme.mdx)。
 
-使用 `LANGBOT_NETWORK_AGENT_WORKSPACES=1 LANGBOT_NETWORK_PLUGIN_E2E=1 LANGBOT_CORE_NETWORK_BACKEND=docker` 执行 [network_plugin](../CROSS_COMPONENT_TESTING.md) 以验证真实重启与跨私聊隔离。[真实挂载验收](../../sdk/tests/e2e/test_juicefs_auto_live.py) 使用独立 PostgreSQL、MinIO 和 JuiceFS 客户端，沙盒进程为测试替身。两组结果不能替代同一环境中的 Docker 加 JuiceFS 验收。
+使用 `LANGBOT_NETWORK_AGENT_WORKSPACES=1 LANGBOT_NETWORK_PLUGIN_E2E=1 LANGBOT_CORE_NETWORK_BACKEND=docker` 执行 [network_plugin](../CROSS_COMPONENT_TESTING.md) 以验证真实重启与跨私聊隔离。[真实挂载验收](../../sdk/tests/e2e/test_juicefs_workspace_live.py) 使用独立 PostgreSQL、MinIO 和 JuiceFS 客户端，沙盒进程为测试替身。两组结果不能替代同一环境中的 Docker 加 JuiceFS 验收。
 
 ## 1. 全局架构
 
