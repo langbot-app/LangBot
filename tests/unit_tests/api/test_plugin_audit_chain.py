@@ -286,6 +286,44 @@ async def test_plugin_admission_releases_transaction_before_handler_and_audit(
 
 
 @pytest.mark.asyncio
+async def test_caught_plugin_denial_does_not_roll_back_the_callers_workspace_transaction(host):
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
+    from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+
+    manager = host.ap.persistence_mgr = PersistenceManager(host.ap, mode=PersistenceMode.CLOUD_RUNTIME)
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    manager.db = SimpleNamespace(get_engine=lambda: engine)
+    workspace = host.target.workspace_uuid
+    host.settings['target'].permission_grants = {'capabilities': []}
+    business = AsyncMock()
+    host.handler.actions['set_binary_storage'] = business
+    host.handler._secure_plugin_actions()
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(WorkspaceMetadata.__table__.create)
+        async with manager.tenant_uow(workspace) as outer:
+            outer.session.add(WorkspaceMetadata(workspace_uuid=workspace, key='caller', value='saved'))
+            await outer.flush()
+            with pytest.raises(ApplicationAPIException) as denied:
+                await host.handler.execution_api.invoke(
+                    'execution.set_binary_storage',
+                    ExecutionAPIContext(host.target),
+                    {'owner_type': 'plugin', 'key': 'k', 'value_base64': 'YQ=='},
+                )
+            assert denied.value.error.code == 'permission_denied'
+            business.assert_not_awaited()
+            (record,) = records(host)
+            assert (record['route'], record['outcome']) == ('execution.set_binary_storage', 'denied')
+        async with manager.tenant_uow(workspace) as reader:
+            saved = await reader.session.get(WorkspaceMetadata, (workspace, 'caller'))
+            assert saved.value == 'saved'
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_binary_action_denial_success_and_payload_free_failure(host):
     called = AsyncMock(return_value=ActionResponse.success({'value_base64': 'private-result'}))
     host.handler.actions['get_binary_storage'] = called

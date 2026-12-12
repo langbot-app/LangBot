@@ -155,7 +155,10 @@ consumer's context from escaping into another consumer's task.
 An `ExecutionOperation` can opt into `shared_admission=True` when its placement
 and grant checks can share a short tenant transaction. The transaction closes
 before the handler runs. Run-bound calls and calls with an audit correlation
-keep separate checks. This internal setting stays out of the public catalog.
+keep separate checks. If the caller already owns a tenant transaction, admission
+uses the existing session without nesting a unit of work. A permission denial
+that the caller handles must not force a rollback of unrelated writes. This
+internal setting stays out of the public catalog.
 
 ### Workflow runs
 

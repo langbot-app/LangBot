@@ -892,9 +892,13 @@ class ExecutionAPI:
         except RuntimeError:
             return contextlib.nullcontext()
         manager = getattr(self.ap, 'persistence_mgr', None)
-        if callable(getattr(type(manager), 'tenant_uow', None)):
-            return manager.tenant_uow(context.binding.workspace_uuid)
-        return contextlib.nullcontext()
+        if not callable(getattr(type(manager), 'tenant_uow', None)):
+            return contextlib.nullcontext()
+        # A nested UoW marks the caller's transaction rollback-only on a caught
+        # denial. Existing sessions already share the placement and grant reads.
+        if manager.current_session() is not None:
+            return contextlib.nullcontext()
+        return manager.tenant_uow(context.binding.workspace_uuid)
 
     @contextlib.asynccontextmanager
     async def _invocation(self, operation_id: str, context: ExecutionAPIContext, payload: dict, *, streaming: bool):
