@@ -19,5 +19,8 @@ plugins/KnowledgeEngine/LangRAG/tests/test_langrag.py
       },
       "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
     }
+  },
+  "trace_turns": {
+    "t_61c94280067375": 39
   }
 }
