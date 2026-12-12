@@ -14,19 +14,19 @@ import typing
 from contextlib import aclosing
 from urllib.parse import urlsplit
 
+from langbot_plugin.api.agent_tools.async_asset_gateway import output_delivery, register_assets
+from langbot_plugin.api.agent_tools.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
-from pkg.asset_gateway import output_delivery, register_assets
 from pkg.coze_client import (
     AsyncCozeClient,
     CozeAPIError,
     CozeConfigError,
 )
-from pkg.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
 from pkg.scoped_identity import scoped_identity
 
 logger = logging.getLogger(__name__)
@@ -336,7 +336,7 @@ class DefaultRunner(Runner):
         ``run_token`` argument on LangBot Asset Gateway MCP tool calls. The
         registration must be stopped when the run ends.
         """
-        return await register_assets(self, self.get_run_api(ctx), ctx, config)
+        return await register_assets(self, self.get_run_api(ctx), ctx, config, workflow_outputs=True)
 
     def _get_user_id(self, ctx: RunnerContext) -> str:
         """Get user identifier for Coze API."""

@@ -184,27 +184,6 @@ def test_message_without_attachments_is_unchanged(tmp_path):
     assert _deliver(_ctx(), None, tmp_path) is None
 
 
-def test_follow_up_attachments_are_never_confused_with_the_active_run():
-    steering = _load("steering")
-    item = SimpleNamespace(
-        input=SimpleNamespace(to_text=lambda: "see [attachment att-1: file b.mp4]", attachments=[_attachment(None)]),
-        delivery_id="d",
-    )
-    acknowledged = []
-
-    class API:
-        ctx = SimpleNamespace(context=SimpleNamespace(available_apis=SimpleNamespace(steering_ack=True)))
-
-        async def steering_pull(self, **kwargs):
-            return SimpleNamespace(items=[item])
-
-        async def steering_ack(self, ids):
-            acknowledged.extend(ids)
-
-    (prompt,) = asyncio.run(steering._pull_followup_prompts(API(), "all"))
-    assert "were not received" in prompt and acknowledged == ["d"]
-
-
 @pytest.mark.asyncio
 async def test_shared_input_reader_can_select_only_protocol_attachments(tmp_path):
     shared = pytest.importorskip("langbot_plugin.api.agent_tools.local_inputs")

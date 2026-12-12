@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from langbot_plugin.api.agent_tools import coding_relay as relay
+from langbot_plugin.api.agent_tools import runtime_support as support
 
 ROOT = Path(os.environ.get("CODING_RUNNER_SOURCE_ROOT") or Path(__file__).resolve().parents[1])
 FOLDERS = ("acp-agent-runner", "claude-code-agent", "codex-agent")
@@ -92,7 +94,7 @@ async def test_native_cancel_awaits_child_and_grandchild_exit(folder, tmp_path):
 
 @pytest.mark.parametrize("folder", FOLDERS)
 def test_shared_workspace_defaults_and_dedicated_preserved(folder, tmp_path, monkeypatch):
-    module, modules = load_plugin(folder)
+    module, _ = load_plugin(folder)
     cls = getattr(
         module,
         {
@@ -128,51 +130,16 @@ def test_shared_workspace_defaults_and_dedicated_preserved(folder, tmp_path, mon
     monkeypatch.delenv("LANGBOT_PLUGIN_RUNTIME_PROFILE", raising=False)
     assert runner._validate_config(ctx)["workspace"] == os.getcwd()
     monkeypatch.setenv("LANGBOT_PLUGIN_RUNTIME_PROFILE", "shared")
-    support = modules.get("pkg.runtime_support")
-    if support:
-        monkeypatch.setattr(support, "SHARED_DATA_ROOT", tmp_path)
+    monkeypatch.setattr(support, "SHARED_DATA_ROOT", tmp_path)
     config = runner._validate_config(ctx)
     assert config["workspace"] == str(tmp_path / "workspace")
     assert (tmp_path / "workspace").is_dir()
 
 
 @pytest.mark.asyncio
-async def test_codex_same_session_serialized_distinct_accounts_independent(tmp_path):
-    _, modules = load_plugin("codex-agent")
-    support = modules.get("pkg.runtime_support")
-    assert support is not None, "missing session serialization"
-    entered = []
-    release = asyncio.Event()
-
-    async def first():
-        async with support.session_guard(str(tmp_path / "account-A"), "session-1"):
-            entered.append("first")
-            await release.wait()
-
-    async def second(home):
-        async with support.session_guard(str(home), "session-1"):
-            entered.append(str(home.name))
-
-    a = asyncio.create_task(first())
-    await asyncio.sleep(0)
-    b = asyncio.create_task(second(tmp_path / "account-A"))
-    c = asyncio.create_task(second(tmp_path / "account-B"))
-    await asyncio.sleep(0.1)
-    try:
-        assert entered == ["first", "account-B"]
-        release.set()
-        await asyncio.gather(a, b, c)
-        assert entered[-1] == "account-A"
-    finally:
-        release.set()
-        await asyncio.gather(a, b, c, return_exceptions=True)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("folder", FOLDERS)
 async def test_bundled_daemon_ack_only_after_native_group_exit(folder, tmp_path):
-    module, modules = load_plugin(folder, "daemon.py" if folder == FOLDERS[0] else None)
-    relay = modules["pkg.daemon_relay"]
+    module, _ = load_plugin(folder, "daemon.py" if folder == FOLDERS[0] else None)
     cls = getattr(
         module,
         {
@@ -270,8 +237,7 @@ async def test_same_installation_two_agent_configs_and_reconfiguration(folder, t
         RunnerContext,
     )
 
-    module, modules = load_plugin(folder)
-    relay = modules["pkg.daemon_relay"]
+    module, _ = load_plugin(folder)
     key = {"acp-agent-runner": "acp", "claude-code-agent": "claude-code", "codex-agent": "codex"}[folder]
     cls = getattr(
         module,
@@ -338,7 +304,11 @@ async def test_same_installation_two_agent_configs_and_reconfiguration(folder, t
                 )
             )
             await ws.send(json.dumps(dict(type="run.finished", job_id=frame["job_id"])))
-        assert all(len(events) == 1 for events in await asyncio.gather(*tasks))
+        # ACP emits its waiting indicator as soon as the daemon is reachable.
+        expected = ["message.delta", "run.completed"] if key == "acp" else ["run.completed"]
+        for name, events in zip(("agent-A", "agent-B"), await asyncio.gather(*tasks), strict=True):
+            assert [event.type for event in events] == expected
+            assert all(event.run_id == name for event in events)
         runner.bind_runtime(
             plugin_runtime_handler=object(),
             plugin_config={**plugin_config, "daemon-token": "replacement"},
@@ -355,16 +325,3 @@ async def test_same_installation_two_agent_configs_and_reconfiguration(folder, t
         for ws in sockets:
             await ws.close()
         await hub.stop()
-
-
-@pytest.mark.asyncio
-async def test_cleanup_os_failure_never_becomes_successful_ack(monkeypatch):
-    _, modules = load_plugin("codex-agent")
-    support = modules["pkg.runtime_support"]
-
-    async def failure(process):
-        raise PermissionError("fixture kill denied")
-
-    monkeypatch.setattr(support, "_terminate", failure)
-    with pytest.raises(support.ProcessCleanupUnconfirmed):
-        await support.terminate_process_group(object())

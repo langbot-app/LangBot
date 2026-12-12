@@ -3,7 +3,10 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: CodexAgent
-  version: 0.1.24
+  version: 0.1.25
+  compatibility:
+    langbot:
+      min: "4.12.3"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent
   label:
     en_US: Codex Agent
@@ -25,6 +28,15 @@ metadata:
     ru_RU: Запускает Codex CLI как LangBot Runner.
   icon: assets/icon.svg
 spec:
+  permissions:
+    workspace_operations: ['*']
+    capabilities:
+      - bot.message.send
+      - bot.platform_api
+      - knowledge.read
+      - mcp
+      - plugin_tools
+      - sandbox
   config:
     - name: daemon-enabled
       label:

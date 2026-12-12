@@ -191,6 +191,17 @@ spec:
         zh_Hans: 高级选项。通过临时令牌网关向 Dify 暴露本次运行范围内的 LangBot 资产。
       required: false
       default: false
+    - name: knowledge-bases
+      label:
+        en_US: Knowledge Bases
+        zh_Hans: 知识库
+      type: knowledge-base-multi-selector
+      required: false
+      default: []
+      show_if:
+        field: langbot-assets-enabled
+        operator: eq
+        value: true
     - name: langbot-assets-gateway-host
       label:
         en_US: LangBot Asset Gateway Host

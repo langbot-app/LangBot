@@ -9,9 +9,12 @@ authors = [{ name = "LangBot Team" }]
 keywords = ["langbot", "agent", "runner", "plugin"]
 
 dependencies = [
-    "langbot-plugin==0.7.20",
+    "langbot-plugin>=0.7.35,<0.8",
     "pydantic>=2.0.0",
 ]
+
+[tool.uv.sources]
+langbot-plugin = { path = "../../sdk", editable = true }
 
 [dependency-groups]
 dev = [

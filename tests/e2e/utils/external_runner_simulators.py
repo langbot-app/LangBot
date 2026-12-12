@@ -46,7 +46,7 @@ DIFY_FILE_URL = f'{DIFY_FILE_PATH}?{DIFY_FILE_QUERY}'
 JWT_SECRET = 'fixture-n8n-jwt-secret-for-hs256-protocol'
 
 
-def probe_mcp(server, log=None, *, question=False, output_filename=None):
+def probe_mcp(server, log=None, *, question=False, output_filename=None, workspace=False):
     headers = pairs(server.get('http_headers') or server.get('headers', {}))
     env = pairs(server.get('env', {}))
     http = 'url' in server
@@ -130,6 +130,28 @@ def probe_mcp(server, log=None, *, question=False, output_filename=None):
             result = call(3, 'tools/call', {'name': tool, 'arguments': {'filename': output_filename}})
             assert not result.get('isError'), result
             return 'Workbook ready'
+        if workspace:
+
+            def invoke(seq, name, **args):
+                return call(seq, 'tools/call', {'name': name, 'arguments': args})
+
+            assets = invoke(2, 'langbot_list_assets', include_schemas=True)['structuredContent']
+            operations = {op['id']: op for op in assets['workspace_operations']}
+            assert set(operations) == {'bot.list', 'skill.create'}
+            assert 'input_schema' in operations['bot.list']
+            assert operations['skill.create']['side_effect']
+            assert [item['skill_name'] for item in assets['skills']] == ['visible']
+            tool = 'langbot_call_workspace_operation'
+            assert invoke(3, tool, operation_id='agent.list')['isError']
+            bots = invoke(4, tool, operation_id='bot.list')['structuredContent']
+            assert bots['ok'] and any(bot['name'] == 'direct-agent-assets' for bot in bots['result'])
+            assert invoke(5, 'langbot_activate_skill', skill_name='hidden')['isError']
+            activated = invoke(6, 'langbot_activate_skill', skill_name='visible')
+            assert 'fixture-instructions-visible' in json.dumps(activated), activated
+            data = {'name': 'runner-created', 'instructions': 'Saved by the external Runner'}
+            created = invoke(7, tool, operation_id='skill.create', arguments={'data': data})
+            assert created['structuredContent']['ok'], created
+            return 'WORKSPACE_OK'
         tool = 'ask_user_question' if question else 'langbot_history_page'
         assert tool in {item['name'] for item in call(2, 'tools/list', {})['tools']}
         arguments = {'questions': [{'id': 'color', 'question': 'Choose fixture color'}]} if question else {'limit': 20}
@@ -338,7 +360,7 @@ def run_rpc(mode, log):
                         assert 'type' not in server and 'headers' not in server and 'http_headers' in server
                     else:
                         assert 'command' in server
-                answer += ' ' + probe_mcp(server, log)
+                answer += ' ' + probe_mcp(server, log, workspace='WORKSPACE_MCP_PROBE' in prompt)
             if mode == 'acp':
                 for chunk in (answer[:4], answer[4:]):
                     notify(

@@ -36,7 +36,7 @@
   },
   {
     "id": "langbot-team/LocalAgent",
-    "version": "0.2.20",
+    "version": "0.2.21",
     "category": "Runner",
     "path": "Runner/LocalAgent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/LocalAgent"
@@ -50,84 +50,84 @@
   },
   {
     "id": "langbot-team/ACPAgentRunner",
-    "version": "0.1.23",
+    "version": "0.1.24",
     "category": "Runner",
     "path": "Runner/acp-agent-runner",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/acp-agent-runner"
   },
   {
     "id": "langbot-team/ClaudeCodeAgent",
-    "version": "0.1.16",
+    "version": "0.1.17",
     "category": "Runner",
     "path": "Runner/claude-code-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/claude-code-agent"
   },
   {
     "id": "langbot-team/CodexAgent",
-    "version": "0.1.24",
+    "version": "0.1.25",
     "category": "Runner",
     "path": "Runner/codex-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent"
   },
   {
     "id": "langbot-team/CozeAgent",
-    "version": "0.2.7",
+    "version": "0.2.8",
     "category": "Runner",
     "path": "Runner/coze-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/coze-agent"
   },
   {
     "id": "langbot-team/DashScopeAgent",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "category": "Runner",
     "path": "Runner/dashscope-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/dashscope-agent"
   },
   {
     "id": "langbot-team/DeerFlowAgent",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "category": "Runner",
     "path": "Runner/deerflow-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/deerflow-agent"
   },
   {
     "id": "langbot-team/DifyAgent",
-    "version": "0.2.13",
+    "version": "0.2.14",
     "category": "Runner",
     "path": "Runner/dify-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/dify-agent"
   },
   {
     "id": "langbot-team/LangflowAgent",
-    "version": "0.2.4",
+    "version": "0.2.5",
     "category": "Runner",
     "path": "Runner/langflow-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/langflow-agent"
   },
   {
     "id": "langbot-team/MulticaAgent",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "category": "Runner",
     "path": "Runner/multica-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/multica-agent"
   },
   {
     "id": "langbot-team/N8nAgent",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "category": "Runner",
     "path": "Runner/n8n-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/n8n-agent"
   },
   {
     "id": "langbot-team/TboxAgent",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "category": "Runner",
     "path": "Runner/tbox-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/tbox-agent"
   },
   {
     "id": "langbot-team/WeKnoraAgent",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "category": "Runner",
     "path": "Runner/weknora-agent",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/weknora-agent"

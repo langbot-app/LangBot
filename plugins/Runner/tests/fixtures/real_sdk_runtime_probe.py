@@ -38,7 +38,9 @@ from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
 
 ROOT = Path(__file__).resolve().parents[2]
-PLUGIN = Path.cwd().name
+# Extracted artifacts live under their digest, without a plugin directory name.
+PLUGIN = sys.argv[2] if len(sys.argv) > 2 else Path.cwd().name
+sys.path.insert(0, str(Path.cwd()))
 CALLS = []
 TRANSCRIPT = []
 

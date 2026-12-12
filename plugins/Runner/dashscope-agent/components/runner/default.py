@@ -10,13 +10,14 @@ import logging
 import typing
 from contextlib import aclosing
 
+from langbot_plugin.api.agent_tools.async_asset_gateway import output_delivery, register_assets
+from langbot_plugin.api.agent_tools.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
-from pkg.asset_gateway import output_delivery, register_assets
 from pkg.dashscope_client import (
     DashScopeAPIError,
     DashScopeClient,
@@ -24,7 +25,6 @@ from pkg.dashscope_client import (
     extract_references_from_chunk,
     replace_references,
 )
-from pkg.reasoning import ResponseBudget, ThinkingFilter, positive_timeout, strict_bool
 
 logger = logging.getLogger(__name__)
 
@@ -238,7 +238,7 @@ class DefaultRunner(Runner):
         reference it and pass it as the ``run_token`` argument on LangBot Asset
         Gateway MCP tool calls. The registration must be stopped when the run ends.
         """
-        return await register_assets(self, self.get_run_api(ctx), ctx, config)
+        return await register_assets(self, self.get_run_api(ctx), ctx, config, workflow_outputs=True)
 
     def _get_session_id(self, ctx: RunnerContext) -> str:
         """Get session ID from state for multi-turn conversation.
