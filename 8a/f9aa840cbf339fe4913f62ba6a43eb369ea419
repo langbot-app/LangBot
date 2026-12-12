@@ -1,0 +1,30 @@
+src/langbot/pkg/plugin/handler.py
+  s_8a9e489fd30dca::t_63f6a4bfb0736e 64,2831
+src/langbot/pkg/core/stages/build_app.py
+  s_8a9e489fd30dca::t_63f6a4bfb0736e 434,444-446
+tests/unit_tests/schedule/test_pr6_box_mcp_workflow.py
+  s_8a9e489fd30dca::t_1cdc998cdd18af 9,39-42,46-73,110-112
+scripts/gates/module_graph.json
+  s_8a9e489fd30dca::t_63f6a4bfb0736e 351,830
+src/langbot/pkg/box/schedule_executor.py
+  s_8a9e489fd30dca::t_1bc98d982cfa77 9,34-48,52,123
+  s_8a9e489fd30dca::t_63f6a4bfb0736e 22-23,55,138
+src/langbot/pkg/plugin/schedule_executor.py
+  s_8a9e489fd30dca::t_63f6a4bfb0736e 10,55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8af9aa840cbf339fe4913f62ba6a43eb369ea419",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
