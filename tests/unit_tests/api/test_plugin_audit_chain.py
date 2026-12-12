@@ -215,6 +215,115 @@ async def test_concurrent_nested_calls_do_not_mix_ancestry(host):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('run_id', [None, 'run'])
+@pytest.mark.parametrize(
+    'action,payload,result,shares_checks',
+    [
+        ('vector_search', {'collection_id': 'kb', 'query_vector': [1.0], 'top_k': 1}, {'results': []}, True),
+        ('vector_list', {'collection_id': 'kb'}, {'items': [], 'total': 0}, False),
+        ('get_binary_storage', {'owner_type': 'plugin', 'key': 'k'}, {'value_base64': 'YQ=='}, True),
+        ('get_binary_storage_keys', {'owner_type': 'plugin'}, {'keys': []}, True),
+        ('set_binary_storage', {'owner_type': 'plugin', 'key': 'k', 'value_base64': 'YQ=='}, {}, True),
+        ('delete_binary_storage', {'owner_type': 'plugin', 'key': 'k'}, {}, True),
+    ],
+)
+async def test_plugin_admission_releases_transaction_before_handler_and_audit(
+    host, monkeypatch, action, payload, result, shares_checks, run_id
+):
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.agent.runner.session_registry import AgentRunSessionRegistry
+    from langbot.pkg.persistence.mgr import PersistenceManager
+
+    manager = host.ap.persistence_mgr = PersistenceManager(host.ap)
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    manager.db = SimpleNamespace(get_engine=lambda: engine)
+    sessions = {}
+
+    def observe(stage, response):
+        async def call(*args, **kwargs):
+            sessions.setdefault(stage, []).append(manager.current_session())
+            return response
+
+        return call
+
+    if run_id:
+        registry = AgentRunSessionRegistry()
+        await registry.register(run_id, 'runner', None, 'author/target', {}, workspace_id='workspace')
+        monkeypatch.setattr('langbot.pkg.agent.runner.session_registry.get_session_registry', lambda: registry)
+    host.ap.workspace_service.get_execution_binding.side_effect = observe('workspace', host.target)
+    setting = host.settings['target']
+    monkeypatch.setattr('langbot.pkg.api.application.plugin_permissions.load_installation', observe('grants', setting))
+    host.handler.actions[action] = observe('handler', ActionResponse.success(result))
+    host.handler._secure_plugin_actions()
+    host.ap.workspace_settings_service.get_configured_level.side_effect = observe('audit', OPERATION_LEVEL_READ)
+    host.ap.workspace_settings_service.record.side_effect = observe('record', None)
+    context = ExecutionAPIContext(host.target, run_id=run_id)
+    invoke = host.handler.execution_api.invoke
+    try:
+        setting.permission_grants = {'capabilities': ['knowledge.vector', 'storage.plugin']}
+        assert await invoke(f'execution.{action}', context, payload) == result
+        setting.permission_grants = {'capabilities': []}
+        with pytest.raises(ApplicationAPIException) as denied:
+            await invoke(f'execution.{action}', context, payload)
+        assert denied.value.error.code == 'permission_denied'
+        # A stale correlation is rejected on audit entry, before the grant lookup.
+        with audit_correlation_scope('expired'), pytest.raises(ApplicationAPIException) as expired:
+            await invoke(f'execution.{action}', context, payload)
+        assert expired.value.error.code == 'permission_denied'
+    finally:
+        await engine.dispose()
+
+    assert sessions['workspace'] == [*sessions['grants'], None]
+    first, second = sessions['grants']
+    if shares_checks and run_id is None:
+        assert first is not None and second is not None and first is not second
+    else:
+        assert first is second is None
+    assert sessions['handler'] == [None]
+    assert sessions['audit'] == sessions['record'] == [None, None, None]
+    assert [row['outcome'] for row in records(host)] == ['ok', 'denied', 'denied']
+
+
+@pytest.mark.asyncio
+async def test_caught_plugin_denial_does_not_roll_back_the_callers_workspace_transaction(host):
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
+    from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+
+    manager = host.ap.persistence_mgr = PersistenceManager(host.ap, mode=PersistenceMode.CLOUD_RUNTIME)
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    manager.db = SimpleNamespace(get_engine=lambda: engine)
+    workspace = host.target.workspace_uuid
+    host.settings['target'].permission_grants = {'capabilities': []}
+    business = AsyncMock()
+    host.handler.actions['set_binary_storage'] = business
+    host.handler._secure_plugin_actions()
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(WorkspaceMetadata.__table__.create)
+        async with manager.tenant_uow(workspace) as outer:
+            outer.session.add(WorkspaceMetadata(workspace_uuid=workspace, key='caller', value='saved'))
+            await outer.flush()
+            with pytest.raises(ApplicationAPIException) as denied:
+                await host.handler.execution_api.invoke(
+                    'execution.set_binary_storage',
+                    ExecutionAPIContext(host.target),
+                    {'owner_type': 'plugin', 'key': 'k', 'value_base64': 'YQ=='},
+                )
+            assert denied.value.error.code == 'permission_denied'
+            business.assert_not_awaited()
+            (record,) = records(host)
+            assert (record['route'], record['outcome']) == ('execution.set_binary_storage', 'denied')
+        async with manager.tenant_uow(workspace) as reader:
+            saved = await reader.session.get(WorkspaceMetadata, (workspace, 'caller'))
+            assert saved.value == 'saved'
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_binary_action_denial_success_and_payload_free_failure(host):
     called = AsyncMock(return_value=ActionResponse.success({'value_base64': 'private-result'}))
     host.handler.actions['get_binary_storage'] = called

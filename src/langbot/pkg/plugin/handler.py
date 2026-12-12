@@ -2857,6 +2857,16 @@ class RuntimeConnectionHandler(handler.Handler):
         finally:
             self._outbound_installation_context.reset(token)
 
+    def has_installation_binding(self, binding: InstallationBinding, *, plugin_author: str, plugin_name: str) -> bool:
+        """Check the inbound fence without publishing a new binding."""
+        registered = self._installation_bindings.get(binding.installation_uuid)
+        return (
+            registered is not None
+            and registered[0] == binding
+            and registered[1].plugin_author == plugin_author
+            and registered[1].plugin_name == plugin_name
+        )
+
     def register_installation_binding(
         self,
         binding: InstallationBinding,

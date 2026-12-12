@@ -188,6 +188,14 @@ legacy plugin path by omitting it. Plugin-only operations remain explicit and
 cannot be called with a run-bound context. Stream isolation also prevents one
 consumer's context from escaping into another consumer's task.
 
+An `ExecutionOperation` can opt into `shared_admission=True` when its placement
+and grant checks can share a short tenant transaction. The transaction closes
+before the handler runs. Run-bound calls and calls with an audit correlation
+keep separate checks. If the caller already owns a tenant transaction, admission
+uses the existing session without nesting a unit of work. A permission denial
+that the caller handles must not force a rollback of unrelated writes. This
+internal setting stays out of the public catalog.
+
 ### Workflow runs
 
 A running workflow is the third trusted caller, next to an installation and a run: `WorkflowExecutionContext`, built by

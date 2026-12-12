@@ -103,19 +103,41 @@ class WorkspaceService:
 
         return await self._run(operation, session=session)
 
+    def _require_singleton(self, workspaces: list[Workspace]) -> Workspace:
+        if not workspaces:
+            raise WorkspaceNotFoundError('The local workspace has not been initialized')
+        if len(workspaces) != 1:
+            raise WorkspaceInvariantError(
+                f'Expected one local workspace for {self.instance_uuid!r}, found {len(workspaces)}'
+            )
+        self.ap._telemetry_default_workspace = workspaces[0].uuid
+        return workspaces[0]
+
     async def get_singleton_workspace(self, *, session: AsyncSession | None = None) -> Workspace:
         async def operation(repository: WorkspaceRepository) -> Workspace:
-            workspaces = await repository.list_local_workspaces(self.instance_uuid)
-            if not workspaces:
-                raise WorkspaceNotFoundError('The local workspace has not been initialized')
-            if len(workspaces) != 1:
-                raise WorkspaceInvariantError(
-                    f'Expected one local workspace for {self.instance_uuid!r}, found {len(workspaces)}'
-                )
-            self.ap._telemetry_default_workspace = workspaces[0].uuid
-            return workspaces[0]
+            return self._require_singleton(await repository.list_local_workspaces(self.instance_uuid))
 
         return await self._run(operation, session=session)
+
+    async def get_singleton_with_membership(
+        self, account_uuid: str, *, session: AsyncSession
+    ) -> tuple[Workspace, WorkspaceMembership | None]:
+        # Keep every local workspace visible to the singleton check, even for nonmembers.
+        statement = (
+            sqlalchemy.select(Workspace, WorkspaceMembership)
+            .outerjoin(
+                WorkspaceMembership,
+                sqlalchemy.and_(
+                    WorkspaceMembership.workspace_uuid == Workspace.uuid,
+                    WorkspaceMembership.account_uuid == account_uuid,
+                    WorkspaceMembership.status == MembershipStatus.ACTIVE.value,
+                ),
+            )
+            .where(Workspace.instance_uuid == self.instance_uuid, Workspace.source == WorkspaceSource.LOCAL.value)
+        )
+        rows = (await session.execute(statement)).all()
+        workspace = self._require_singleton([row[0] for row in rows])
+        return workspace, rows[0][1]
 
     async def get_execution_state(
         self,

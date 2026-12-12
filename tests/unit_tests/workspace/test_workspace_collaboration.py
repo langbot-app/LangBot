@@ -28,7 +28,7 @@ from langbot.pkg.workspace.collaboration import (
     MembershipPermissionError,
     WorkspaceCollaborationService,
 )
-from langbot.pkg.workspace.errors import WorkspaceNotFoundError
+from langbot.pkg.workspace.errors import WorkspaceExecutionUnavailableError, WorkspaceNotFoundError
 from langbot.pkg.workspace.service import WorkspaceService
 from langbot.pkg.workspace.policy import CloudWorkspacePolicy
 
@@ -228,6 +228,35 @@ async def test_workspace_selector_requires_membership(collaboration_context):
 
     with pytest.raises(WorkspaceNotFoundError):
         await service.resolve_account_workspace(outsider.uuid, workspace.uuid)
+
+
+async def test_implicit_workspace_reads_membership_and_rechecks_execution(collaboration_context):
+    service, _, session_factory, owner, workspace, membership = collaboration_context
+    reads = 0
+
+    @sqlalchemy.event.listens_for(service.ap.persistence_mgr.get_db_engine().sync_engine, 'before_cursor_execute')
+    def count_reads(conn, cursor, statement, parameters, context, executemany):
+        nonlocal reads
+        if statement.lstrip().startswith('SELECT'):
+            reads += 1
+
+    access = await service.resolve_account_workspace(owner.uuid, None)
+    assert reads == 2
+    assert access.membership.uuid == membership.uuid
+    assert service.ap._telemetry_default_workspace == workspace.uuid
+
+    async with session_factory() as session:
+        state = await session.get(WorkspaceExecutionState, workspace.uuid)
+        state.write_fenced = True
+        with session.no_autoflush, pytest.raises(WorkspaceExecutionUnavailableError):
+            await service.resolve_account_workspace(owner.uuid, None, session=session)
+        assert state in session.dirty
+
+    async with session_factory.begin() as session:
+        member = await session.get(WorkspaceMembership, membership.uuid)
+        member.status = 'disabled'
+    with pytest.raises(WorkspaceNotFoundError, match='Workspace not found'):
+        await service.resolve_account_workspace(owner.uuid, None)
 
 
 async def test_cloud_member_listing_opens_workspace_uow_when_request_scope_has_closed(
