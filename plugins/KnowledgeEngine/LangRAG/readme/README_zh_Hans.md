@@ -1,6 +1,6 @@
 # LangRAG
 
-LangRAG 是 LangBot 的 RAG（检索增强生成）知识引擎插件，用于基于 LangBot Host 内置的 Embedding 模型和向量数据库完成文档摄入、索引构建与知识库检索。
+LangRAG 是 LangBot 的知识引擎插件，默认使用宿主数据库做全文检索。配置嵌入模型后也可使用向量和混合检索。
 
 它适合作为 LangBot 的默认 RAG 引擎，也可以作为开发自定义 KnowledgeEngine 插件的参考实现。
 
@@ -45,7 +45,7 @@ LangRAG 会优先使用 LangBot Host 提供的 Parser 输出：
 3. LangRAG 直接消费结构化解析结果。
 4. 如果没有 Parser 输出，LangRAG 回退到内置解析器。
 5. 按所选索引策略构建 chunks 或 Q&A 对。
-6. LangBot Host 生成 embedding，并将向量写入向量数据库。
+6. 宿主存储文本并建立全文索引。配置了嵌入模型时，还会生成并存储向量。
 
 因此，推荐将 LangRAG 与外部 Parser 插件搭配使用。对 PDF、表格、多页文档、OCR 或图片描述场景，外部 Parser 通常能带来更好的分块质量和检索效果。
 
@@ -55,7 +55,7 @@ LangRAG 会优先使用 LangBot Host 提供的 Parser 输出：
 
 | 参数 | 说明 | 默认值 |
 | --- | --- | --- |
-| `embedding_model_uuid` | 用于文本向量化的 Embedding 模型 | 必填 |
+| `embedding_model_uuid` | 向量检索用的嵌入模型 | 留空使用全文检索 |
 | `index_type` | 索引策略：`chunk`、`parent_child` 或 `qa` | `chunk` |
 | `chunk_size` | 每个 chunk 的字符数 | `512` |
 | `overlap` | chunk 之间的重叠字符数 | `50` |
@@ -69,9 +69,9 @@ LangRAG 会优先使用 LangBot Host 提供的 Parser 输出：
 | 参数 | 说明 | 默认值 |
 | --- | --- | --- |
 | `top_k` | 返回结果数量 | `5` |
-| `search_type` | 检索模式：`vector`、`full_text` 或 `hybrid` | `vector` |
+| `search_type` | 检索模式 (`full_text`, `hybrid`, `vector`, `auto`) | `full_text`，启用向量时为 `hybrid` |
 | `vector_weight` | 混合检索中向量检索权重，`0.0` 为仅关键词，`1.0` 为仅向量 | `0.7` |
-| `query_rewrite` | 查询改写策略：`off`、`hyde`、`multi_query` 或 `step_back` | `off` |
+| `query_rewrite` | 查询改写策略：`off`、`keywords`、`hyde`、`multi_query` 或 `step_back` | `off` |
 | `rewrite_llm_model_uuid` | 查询改写所用 LLM，启用改写时使用 | 空 |
 | `rerank` | 重排序策略：`off`、`rerank_model` 或 `llm` | `off` |
 | `rerank_model_uuid` | LangBot rerank 模型，用于候选结果重排 | 空 |
@@ -86,6 +86,7 @@ LangRAG 会优先使用 LangBot Host 提供的 Parser 输出：
 
 ## 查询改写
 
+- **keywords** — 在「查询重写」中选「LLM 关键词扩展」，再选择「查询重写 LLM」。LangRAG 在原问题后最多补充六个同义词或术语，执行一次全文或混合检索。模型不可用或没有可用词时按原问题检索。混合模式仍使用原问题生成向量。
 - **hyde**：Hypothetical Document Embedding。先让 LLM 为查询生成一个假设性回答，再对该回答做 embedding 用于检索。
 - **multi_query**：生成 3 个查询变体，分别检索后按分数合并结果。
 - **step_back**：生成一个更抽象的问题，同时使用原始查询和抽象查询检索。

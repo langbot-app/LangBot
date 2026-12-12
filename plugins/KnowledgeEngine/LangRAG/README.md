@@ -4,7 +4,7 @@ RAG (Retrieval-Augmented Generation) Engine plugin for LangBot.
 
 Source: [KnowledgeEngine/LangRAG](https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG). Run the commands below from this plugin directory.
 
-This plugin demonstrates how to build a Knowledge Engine that handles document ingestion and vector retrieval using LangBot Host's built-in infrastructure (Embedding models and Vector Database).
+LangRAG uses the Host database for full-text search. An optional embedding model enables vector and hybrid search.
 
 ## Features
 
@@ -45,7 +45,7 @@ LangRAG now prefers parser output provided by LangBot Host:
 3. LangRAG ingests that structured result directly
 4. If no parser output is available, LangRAG falls back to its internal parser
 5. The selected index strategy builds chunks / Q&A pairs
-6. LangBot Host generates embeddings and stores vectors
+6. Host stores the text for full-text search. When an embedding model is configured, it also generates and stores vectors.
 
 This means LangRAG works best when paired with an external parser plugin.
 
@@ -72,7 +72,7 @@ make vector deletion and Host file-record deletion one atomic transaction.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `embedding_model_uuid` | Embedding model | Required |
+| `embedding_model_uuid` | Embedding model for vector search | Empty for full-text search |
 | `index_type` | Index strategy: `chunk`, `parent_child`, or `qa` | `chunk` |
 | `chunk_size` | Characters per chunk | 512 |
 | `overlap` | Overlap between chunks | 50 |
@@ -86,8 +86,8 @@ make vector deletion and Host file-record deletion one atomic transaction.
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `top_k` | Number of results to return | 5 |
-| `search_type` | Search mode: `vector`, `full_text`, or `hybrid` | `vector` |
-| `query_rewrite` | Rewrite strategy: `off`, `hyde`, `multi_query`, or `step_back` | `off` |
+| `search_type` | Search mode (`full_text`, `hybrid`, `vector`, `auto`) | `full_text`, or `hybrid` when vectors are enabled |
+| `query_rewrite` | Rewrite strategy: `off`, `keywords`, `hyde`, `multi_query`, or `step_back` | `off` |
 | `rewrite_llm_model_uuid` | LLM for query rewriting (when rewrite is enabled) | - |
 | `rerank` | Reranking strategy: `off`, `rerank_model`, or `llm` | `off` |
 | `rerank_model_uuid` | LangBot rerank model for candidate reranking | - |
@@ -102,6 +102,7 @@ make vector deletion and Host file-record deletion one atomic transaction.
 
 ## Query Rewriting
 
+- **keywords** — In **Query Rewriting**, select **LLM keyword expansion** and choose a **Query Rewrite LLM**. LangRAG adds up to six synonyms or terms to the original question for a single full-text or hybrid search. If the model is unavailable or returns no useful terms, LangRAG searches the original question. Hybrid search embeds the original question.
 - **hyde** - Hypothetical Document Embedding. Generates a hypothetical answer to the query, then embeds that answer for retrieval.
 - **multi_query** - Generates 3 query variants, searches with each, and merges results by score.
 - **step_back** - Generates a more abstract question and searches with both the original and abstract queries.

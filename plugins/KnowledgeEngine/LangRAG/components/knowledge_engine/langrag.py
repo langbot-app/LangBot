@@ -18,7 +18,7 @@ from langbot_plugin.api.entities.builtin.rag import (
 )
 
 from .parser import FileParser
-from .query_rewrite import retrieve_with_rewrite
+from .query_rewrite import expand_query_keywords, retrieve_with_rewrite
 from .rerank import llm_rerank, model_rerank
 from .strategies import get_strategy
 from components.observability.telemetry import add_stage_duration, hash_text, telemetry
@@ -726,7 +726,7 @@ class LangRAG(KnowledgeEngine):
             query_rewrite = effective_settings.get("query_rewrite", "off")
             rewrite_llm = effective_settings.get("rewrite_llm_model_uuid", "")
 
-            if query_rewrite != "off" and rewrite_llm:
+            if query_rewrite not in ("off", "keywords") and rewrite_llm:
                 logger.info(f"Query rewrite enabled: strategy={query_rewrite}")
                 stage_started = telemetry.start_timer()
                 results = await retrieve_with_rewrite(
@@ -748,7 +748,10 @@ class LangRAG(KnowledgeEngine):
                     telemetry.elapsed_ms(stage_started),
                 )
             else:
-                # Original logic: embed query → vector_search
+                # Hybrid search embeds the original question and expands only its lexical query.
+                query_text = query
+                if query_rewrite == "keywords" and search_type != SearchType.VECTOR:
+                    query_text = await expand_query_keywords(self.plugin, rewrite_llm, query, stage_durations)
                 query_vector: list[float] = []
                 if search_type != SearchType.FULL_TEXT:
                     stage_started = telemetry.start_timer()
@@ -770,7 +773,7 @@ class LangRAG(KnowledgeEngine):
                     query_vector=query_vector,
                     top_k=fetch_k,
                     filters=context.filters or None,
-                    query_text=query,
+                    query_text=query_text,
                     vector_weight=vector_weight,
                 )
                 add_stage_duration(
