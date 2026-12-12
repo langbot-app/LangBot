@@ -276,6 +276,17 @@ export interface ProcessorRun {
     source?: string;
     input?: { text?: string; contents?: unknown[]; attachments?: unknown[] };
     input_event?: unknown;
+    runner_diagnostics?: {
+      plugin_version?: string | null;
+      streaming: boolean;
+      steering: 'turn_boundary' | 'disabled';
+      interaction: 'disabled' | 'native' | 'text_fallback';
+      checkpoint_resume: boolean;
+      file_output: boolean;
+      skill_activation: boolean;
+      granted: Record<string, number>;
+      unavailable: Record<string, number>;
+    };
     delivery?: unknown;
     command?: string;
   };

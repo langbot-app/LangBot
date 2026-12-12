@@ -18,28 +18,47 @@ lbp comp Runner
 
 生成される `components/runner/welcome.yaml` はコンポーネントを定義するファイルで、`welcome.py` に処理を記述します。
 
-## 実行ロジックの実装
+## エコーとナレッジ検索を試す
 
-モデルの接続や独自の実行ループには `spec.usages: [agent]` を宣言し、`run(ctx)` から結果を返します：
+生成したコンポーネントは `spec.usages: [agent]` を宣言します。プラグインのディレクトリで `lbp build` を実行し、`dist/` のパッケージをインストールして、Agent でこの Runner を選びます。
 
-```python
-from langbot_plugin.api.definition.components.runner import Runner, RunnerContext, RunnerResult
-from langbot_plugin.api.entities.builtin.provider.message import Message
+1. 「ナレッジベース」を空にして `hello` を送ります。`Received: hello` と返れば、モデルを使わずにメッセージの送受信を確認できます。
+2. 検索を使うには、プラグイン直下の `manifest.yaml` の `spec.permissions.capabilities` に `knowledge.read` を追加します。再ビルドしてプラグインを更新し、[インストール時の権限](/ja/plugin/dev/permissions)を承認します。インデックス作成済みのナレッジベースを選び、文書に答えがある質問を送ります。
+3. テンプレートは選択されたナレッジベースごとに `await ctx.api.retrieve_knowledge(kb_id=kb_id, query_text=text, top_k=1)` を呼び出し、検索結果のテキスト部分だけを返します。該当するテキストがなければ `No matching text.` と返します。権限がない場合や検索エラーが発生した場合は実行が失敗します。
 
-
-class Echo(Runner):
-    async def run(self, ctx: RunnerContext):
-        yield RunnerResult.run_completed(
-            ctx.run_id,
-            message=Message(role="assistant", content=ctx.input.to_text()),
-        )
-```
+`lbp init` が生成するプラグインマニフェストは `spec.permissions` を省略するため、互換モードになります。新しいプラグインでは権限を明示してください。エコーだけなら `permissions: {}` を指定できます。コンポーネントの `knowledge_bases: [retrieve]` は用途を宣言します。今回使えるナレッジベースは `ctx.resources.knowledge_bases` で確認できます。
 
 `message.completed` は 1 つのメッセージの終了を示します。モデル、ツール、状態更新の処理がすべて終わってから、`run.completed`、`run.failed`、`run.cancelled` で Run の終了を明示してください。Host は終端イベントの検証と内部処理を終えた後、結果ストリームを閉じる前に終端状態を保存します。下流へのメッセージ配信は、その後に完了する場合があります。有効な終端イベント以降の結果は処理されません。
 
-## マニフェストファイル: Runner
+## 外部 Agent に実行中のリソースを提供する
 
-`welcome.yaml` を次の内容に変更します。
+`run(ctx)` 内で Host を呼び出すには `ctx.api` を使います。外部 Agent が MCP に対応していれば、呼び出しの間だけ `AgentRunMCPAccess` を開きます。以下の `client.run` は利用するクライアントの例です。サーバー設定をクライアントの仕様に合わせ、`with` ブロック内で呼び出しを完了してください。この設定をログに記録したり、別の実行で再利用したりしないでください。
+
+```python
+from langbot_plugin.api.agent_tools import AgentRunMCPAccess
+
+
+async def ask_agent(ctx, client):
+    with AgentRunMCPAccess(ctx.api, ctx) as access:
+        server = access.server_config.to_dict()
+        return await client.run(ctx.input.to_text(), mcp_servers=[server])
+```
+
+- まず外部 Agent に `langbot_list_assets` を呼び出させ、`mcp_tools` で今回使えるツールを確認します。静的なゲートウェイの `tools/list` には、それ以外のツールも表示される場合があります。`include_schemas=true` で入力スキーマを取得できます。スキーマがない場合は、許可されていれば `langbot_get_tool_detail` を使います。
+- Skill を読み込むには、コンポーネントに `spec.capabilities.tool_calling: true` と `spec.permissions.tools: [call]` を指定し、インストール時に `sandbox` 権限を付与します。プロセッサーで対象の Skill と Host の `activate` ツールを選択します。一覧の `skill_name` を `langbot_activate_skill` に渡すと、説明とリビジョンを取得できます。関連ファイルを読むには `read_skill_resource` の権限も必要です。`langbot_call_tool` 経由で名前、相対パス、リビジョンを渡します。
+- [ワークスペース操作](/ja/plugin/dev/apis/workspace)にはプラグインでの宣言、インストール時の権限付与、プロセッサーでの選択が必要です。モデルには `ctx.resources.workspace_operations` の操作だけを提供します。`langbot_call_workspace_operation` に `operation_id` と `arguments` を渡します。独自のブリッジでは `await ctx.api.workspace.call_selected(operation_id, arguments)` を使い、`ok` を確認します。一覧が空ならモデルは操作できません。
+- `ctx.context.available_apis.interactions` が偽なら、次のターンで不足情報を入力するよう伝えます。`ctx.delivery.supports_streaming` が偽なら最終回答だけを送ります。`spec.resume: true` と `spec.resume_checkpoint: committed_events` を併用すると、復元時にメッセージの差分、進捗、ログが省略されます。それらなしで再開できる場合にだけ設定してください。
+- 再開時に質問を再送できる Runner は、対話権限に加えて `spec.resume_questions: true` を宣言します。明示的な再開で復元できるのは、元のユーザーが未回答のテキスト質問 1 件だけです。新しい対話 ID で回答を求め、以前の承認は再利用しないでください。 SDK の `steering.run_with_steering` はこの再送を処理します。独自のループでは `ctx.runtime.metadata.get("recovery", {}).get("interrupted_question")` から `title` と `label` を取得し、新しい回答を待ってから処理を続けてください。
+
+LangBot リポジトリの `sdk/` ディレクトリでテンプレートと MCP ツールを検証できます。
+
+```bash
+uv run pytest -q tests/cli/test_gencomponent.py tests/api/test_agent_tools_mcp_bridge.py
+```
+
+## イベントハンドラーに切り替える
+
+メンバーの参加と `/hello` に応答する場合は、`welcome.yaml` を次の内容に変更します。
 
 ```yaml
 apiVersion: langbot/v1

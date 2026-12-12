@@ -825,6 +825,7 @@ EXECUTION_OPERATIONS = (
         _input(
             'ExecutionCallApplicationOperationInput',
             operation_id=(Text, ...),
+            model_selected=(bool, False),
             arguments=(Object, {}),
         ),
         _output(

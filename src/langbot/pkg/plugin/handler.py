@@ -2805,22 +2805,15 @@ class RuntimeConnectionHandler(handler.Handler):
             operation_id = data['operation_id']
             if operation_id not in context.allowed_operation_ids:
                 fail('permission_denied', 'Workspace operation has not been granted', denied_operations=[operation_id])
-            if operation_id.startswith('artifact.') and data.get('run_id'):
+            # A model can only use the operations frozen for its run. Plugin-owned
+            # calls still use installation grants, except run-bound artifacts and schedules.
+            if data.get('model_selected') or (
+                data.get('run_id') and operation_id.startswith(('artifact.', 'schedule.'))
+            ):
+                if not data.get('run_id'):
+                    fail('permission_denied', 'A model-selected operation requires an active run')
                 session, error = await _validate_agent_run_session(
-                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Artifact'
-                )
-                if error:
-                    return error
-                frozen = {item['id'] for item in session['authorization'].get('workspace_operations', [])}
-                if operation_id not in frozen:
-                    fail(
-                        'permission_denied',
-                        'Workspace operation has not been granted',
-                        denied_operations=[operation_id],
-                    )
-            if operation_id.startswith('schedule.') and data.get('run_id'):
-                session, error = await _validate_agent_run_session(
-                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Scheduled task'
+                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Workspace operation'
                 )
                 if error:
                     return error
@@ -2831,6 +2824,7 @@ class RuntimeConnectionHandler(handler.Handler):
                         'Workspace operation has not been granted for this agent run',
                         denied_operations=[operation_id],
                     )
+            if operation_id.startswith('schedule.') and data.get('run_id'):
                 origin = data.get('origin_schedule_task_uuid')
                 if origin:
                     from importlib import import_module

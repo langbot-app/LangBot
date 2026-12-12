@@ -210,6 +210,22 @@ class RunnerRuntimeService:
                 raise ValueError(
                     "Event usage requires an explicit spec.events declaration"
                 )
+            checkpoint = spec.get("resume_checkpoint")
+            if checkpoint is not None and (
+                spec.get("resume") is not True or checkpoint != "committed_events"
+            ):
+                raise ValueError(
+                    "resume_checkpoint requires resume: true and committed_events"
+                )
+            if spec.get("resume_questions") is True and (
+                checkpoint != "committed_events"
+                or (spec.get("capabilities") or {}).get("interactions") is not True
+                or "request"
+                not in (spec.get("permissions") or {}).get("interactions", [])
+            ):
+                raise ValueError(
+                    "resume_questions requires committed checkpoints and interaction access"
+                )
             runner_manifest = RunnerManifest(
                 id=runner_id,
                 component_kind=component.manifest.kind,
@@ -228,6 +244,8 @@ class RunnerRuntimeService:
                     "plugin_name": plugin.manifest.metadata.name,
                     "runner_name": runner_name,
                     "supports_resume": spec.get("resume", False) is True,
+                    **({"resume_checkpoint": checkpoint} if checkpoint else {}),
+                    "resume_questions": spec.get("resume_questions") is True,
                 },
             )
         except Exception as exc:

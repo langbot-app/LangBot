@@ -2524,6 +2524,8 @@ const zhHans = {
     layout: {
       platformTools: '平台工具',
       hostTools: '插件与 MCP 工具',
+      skillActivationHint:
+        '还需勾选 activate 工具，Agent 才能读取所选技能的使用说明。',
       toolsSheetDescription: '保存 Agent 后生效。',
     },
     apiToolsSelectAll: '全选',
@@ -2536,6 +2538,8 @@ const zhHans = {
       autoRefreshLabel: '定时刷新',
       autoRefreshOff: '定时刷新：关闭',
       autoRefreshEvery: '每 {{seconds}} 秒刷新',
+      runnerDiagnostics:
+        '{{runner}} 运行能力与授权 · {{missing}} 项所选资源不可用',
       runStatus: '执行状态',
       toolCalls: '工具调用',
       delivery: '消息发送',

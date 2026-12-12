@@ -1,4 +1,6 @@
 {
+  "Check what already ran. Send your task, this question and your answer in a new message.": "Проверьте, какие шаги уже выполнены. Отправьте задачу, этот вопрос и свой ответ в новом сообщении.",
+  "No answer was applied. Check what already ran and ask for a new prompt.": "Ответ не применён. Проверьте выполненные шаги и попросите задать вопрос заново.",
   "LangBot push test": "Проверка отправки LangBot",
   "Regenerating reply": "Ответ генерируется заново",
   "Last turn removed": "Последний обмен удалён",

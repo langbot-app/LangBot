@@ -2614,6 +2614,8 @@ const thTH = {
     layout: {
       platformTools: 'เครื่องมือแพลตฟอร์ม',
       hostTools: 'เครื่องมือปลั๊กอินและ MCP',
+      skillActivationHint:
+        'เปิดใช้เครื่องมือ activate เพื่อให้เอเจนต์อ่านคำแนะนำของทักษะที่เลือกได้',
       toolsSheetDescription: 'มีผลหลังบันทึก Agent',
     },
     apiToolsSelectAll: 'เลือกทั้งหมด',
@@ -2626,6 +2628,8 @@ const thTH = {
       autoRefreshLabel: 'รีเฟรชอัตโนมัติ',
       autoRefreshOff: 'รีเฟรชอัตโนมัติ: ปิด',
       autoRefreshEvery: 'รีเฟรชทุก {{seconds}} วินาที',
+      runnerDiagnostics:
+        'ความสามารถและสิทธิ์ของ {{runner}} · ทรัพยากรที่เลือกไม่พร้อมใช้งาน {{missing}} รายการ',
       runStatus: 'สถานะการทำงาน',
       toolCalls: 'การเรียกเครื่องมือ',
       delivery: 'การส่งข้อความ',

@@ -388,6 +388,11 @@ class RunnerContextBuilder:
         except Exception:
             timezone_name = 'UTC'
 
+        streaming = (
+            descriptor.supports_streaming()
+            and binding.delivery_policy.enable_streaming
+            and event.delivery.supports_streaming
+        )
         # Build runtime context
         runtime: AgentRuntimeContext = {
             'langbot_version': self.ap.ver_mgr.get_current_version(),
@@ -396,7 +401,7 @@ class RunnerContextBuilder:
             'metadata': {
                 'bot_id': bot_id,
                 'workspace_id': event.workspace_id,
-                'streaming_supported': event.delivery.supports_streaming,
+                'streaming_supported': streaming,
                 'model_context_window_tokens': model_context_window_tokens,
                 'timezone': timezone_name,
             },
@@ -416,7 +421,7 @@ class RunnerContextBuilder:
             'automatic_reply': binding.processor_type == 'pipeline',
             'surface': event.delivery.surface,
             'reply_target': event.delivery.reply_target,
-            'supports_streaming': event.delivery.supports_streaming,
+            'supports_streaming': streaming,
             'supports_edit': event.delivery.supports_edit,
             'supports_reaction': event.delivery.supports_reaction,
             'max_message_size': event.delivery.max_message_size,
@@ -495,8 +500,9 @@ class RunnerContextBuilder:
         history_search_enabled = 'search' in history_perms and conversation_id is not None
         event_get_enabled = 'get' in event_perms
         event_page_enabled = 'page' in event_perms and conversation_id is not None
-        steering_pull_enabled = (
-            bool(getattr(descriptor.capabilities, 'steering', False)) and conversation_id is not None
+        steering_pull_enabled = descriptor.supports_steering() and bool(conversation_id)
+        interactions_enabled = bool(
+            binding and binding.delivery_policy.enable_interactions and descriptor.supports_interactions()
         )
         run_get_enabled = True
         run_list_enabled = conversation_id is not None
@@ -504,7 +510,7 @@ class RunnerContextBuilder:
         run_cancel_enabled = True
         run_cancel_ack_enabled = True
         run_retry_enabled = True
-        run_resume_enabled = descriptor.raw_manifest.get('metadata', {}).get('supports_resume') is True
+        run_resume_enabled = descriptor.supports_resume()
         run_append_result_enabled = False
         run_finalize_enabled = False
         run_claim_enabled = False
@@ -568,6 +574,7 @@ class RunnerContextBuilder:
                 'event_page': event_page_enabled,
                 'state': state_enabled,
                 'storage': storage_enabled,
+                'interactions': interactions_enabled,
                 'steering_pull': steering_pull_enabled,
                 'steering_ack': steering_pull_enabled,
                 'run_get': run_get_enabled,

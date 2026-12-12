@@ -18,28 +18,47 @@ lbp comp Runner
 
 生成的 `components/runner/welcome.yaml` 定义组件信息，`welcome.py` 是处理程序。
 
-## 自定义运行逻辑
+## 先跑通回显和知识库检索
 
-需要接入模型或实现自己的执行循环时，声明 `spec.usages: [agent]`，在 `run(ctx)` 中返回结果：
+生成的组件使用 `spec.usages: [agent]`。在插件目录执行 `lbp build`，安装 `dist/` 中的包，在 Agent 中选用这个运行器。
 
-```python
-from langbot_plugin.api.definition.components.runner import Runner, RunnerContext, RunnerResult
-from langbot_plugin.api.entities.builtin.provider.message import Message
+1. 先留空「知识库」，发送 `hello`。收到 `Received: hello` 就说明消息和回复链路已接通，不需要模型。
+2. 要检索知识库，在插件根目录的 `manifest.yaml` 中将 `knowledge.read` 加入 `spec.permissions.capabilities`，重新打包、更新插件并确认[安装授权](/zh/plugin/dev/permissions)。选择一个已索引的知识库，发送一条能命中文档的问题。
+3. 模板对每个选中的知识库调用 `await ctx.api.retrieve_knowledge(kb_id=kb_id, query_text=text, top_k=1)`，只回复命中内容中的文本。没有匹配文本时返回 `No matching text.`，权限或检索失败会使本次运行失败。
 
-
-class Echo(Runner):
-    async def run(self, ctx: RunnerContext):
-        yield RunnerResult.run_completed(
-            ctx.run_id,
-            message=Message(role="assistant", content=ctx.input.to_text()),
-        )
-```
+`lbp init` 生成的插件清单省略了 `spec.permissions`，使用兼容模式。新插件应显式声明权限。仅回显可设为 `permissions: {}`。组件清单的 `knowledge_bases: [retrieve]` 指定用途，本次可用的知识库见 `ctx.resources.knowledge_bases`。
 
 `message.completed` 只表示一条消息结束。模型、工具和状态操作全部完成后，使用 `run.completed`、`run.failed` 或 `run.cancelled` 明确结束 Run。Host 校验并完成该事件的内部处理后，会先持久化终态，再关闭结果流；下游消息投递可能仍未完成。合法终态之后的结果不再处理。
 
-## 清单文件：运行器
+## 给外部 Agent 提供本次运行的资源
 
-将 `welcome.yaml` 修改为：
+在 `run(ctx)` 中用 `ctx.api` 调用 Host。如果外部 Agent 支持 MCP，可在调用期间打开 `AgentRunMCPAccess`。下面的 `client.run` 代表你的客户端，请按它的接口转换服务器配置，并在退出 `with` 前完成调用。不要记录或跨运行复用这份配置。
+
+```python
+from langbot_plugin.api.agent_tools import AgentRunMCPAccess
+
+
+async def ask_agent(ctx, client):
+    with AgentRunMCPAccess(ctx.api, ctx) as access:
+        server = access.server_config.to_dict()
+        return await client.run(ctx.input.to_text(), mcp_servers=[server])
+```
+
+- 让外部 Agent 先调用 `langbot_list_assets`，以返回的 `mcp_tools` 判断本次能做什么。静态网关的 `tools/list` 可能列出更多工具。要查看参数可传 `include_schemas=true`，缺少参数结构时可用已授权的 `langbot_get_tool_detail`。
+- 要读取 Skill，组件需声明 `spec.capabilities.tool_calling: true` 和 `spec.permissions.tools: [call]`，插件安装需获授 `sandbox`。在处理器中选择 Skill 和 Host 的 `activate` 工具。用 `langbot_activate_skill` 传入列表中的 `skill_name` 获取说明和版本。读取配套文件还需要授权 `read_skill_resource`，通过 `langbot_call_tool` 传入名称、相对路径和版本。
+- [工作区操作](/zh/plugin/dev/apis/workspace)需要插件声明、安装授权和处理器选择。只向模型提供 `ctx.resources.workspace_operations`。调用 `langbot_call_workspace_operation` 时传入 `operation_id` 和 `arguments`。自建工具桥使用 `await ctx.api.workspace.call_selected(operation_id, arguments)`，检查返回的 `ok`。列表为空时不要改用安装级操作。
+- 本轮无法交互时（`ctx.context.available_apis.interactions` 为假），提示用户下一轮补充信息。若 `ctx.delivery.supports_streaming` 为假，只发送最终回复。只有能从已提交事件恢复的组件才应同时设置 `spec.resume: true` 和 `spec.resume_checkpoint: committed_events`，恢复时会省略消息增量、进度和日志。
+- 支持交互的 Runner 若能在恢复时重新提问，可再声明 `spec.resume_questions: true`。显式恢复只会带回原用户未答的单个文本问题。用新的交互 ID 请求回答，禁止复用旧审批。 SDK 的 `steering.run_with_steering` 会处理重问。自定义循环可从 `ctx.runtime.metadata.get("recovery", {}).get("interrupted_question")` 取出 `title` 和 `label`，等待新回答后再继续执行。
+
+在 LangBot 源码的 `sdk/` 目录验证模板和 MCP 工具。
+
+```bash
+uv run pytest -q tests/cli/test_gencomponent.py tests/api/test_agent_tools_mcp_bridge.py
+```
+
+## 改用事件处理函数
+
+若要改为响应入群事件和 `/hello`，请将 `welcome.yaml` 替换为以下内容。
 
 ```yaml
 apiVersion: langbot/v1

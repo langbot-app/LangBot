@@ -224,6 +224,7 @@ class EventLogStore:
                     EventLog.runner_id == runner_id,
                 )
                 .where(self._steering_field('status').in_(['queued', 'claimed']))
+                .where(self._steering_field('scope').is_distinct_from('run'))
             )
             if bot_id is not None:
                 query = query.where(EventLog.bot_id == bot_id)
@@ -274,7 +275,7 @@ class EventLogStore:
             original = row.metadata_json
             metadata = json.loads(original) if original else {}
             steering = metadata.get('steering', {})
-            if steering.get('status') not in {'queued', 'claimed'}:
+            if steering.get('scope') == 'run' or steering.get('status') not in {'queued', 'claimed'}:
                 return False
             now = int(time.time())
             owner_id = steering.get('recovery_run_id') or steering.get('delivery_run_id') or row.run_id
@@ -379,7 +380,12 @@ class EventLogStore:
                         or steering.get('delivery_run_id') != owner_run_id
                     ):
                         return False
-                elif steering.get('recovery_run_id') not in (None, owner_run_id):
+                elif (
+                    steering.get('status') != 'queued'
+                    or (steering.get('recovery_run_id') or row.run_id) != owner_run_id
+                ):
+                    # A late publisher or shutdown audit must not reopen an
+                    # acknowledged input or override a replacement run's claim.
                     return False
             original = row.metadata_json
             steering['status'] = status

@@ -206,22 +206,22 @@ async def test_follow_up_with_files_gets_its_own_run(monkeypatch, attachments, w
 
     event = SimpleNamespace(
         event_type='message.received',
+        source='host_adapter',
         conversation_id='c',
         bot_id='b',
         workspace_id='w',
         thread_id=None,
-        input=SimpleNamespace(attachments=['a'] if attachments else []),
+        input=SimpleNamespace(attachments=['a'] if attachments else [], to_text=lambda: 'follow-up'),
     )
-    plan = SimpleNamespace(event=event, binding=SimpleNamespace(runner_id='r'), bound_plugins=None)
-    host = SimpleNamespace(
-        ap=SimpleNamespace(),
-        query_bridge=SimpleNamespace(build_plan=lambda query: plan),
-        registry=SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(id='r', supports_steering=lambda: True))),
-        _session_registry=SimpleNamespace(find_steering_target=AsyncMock(return_value='run-1')),
-        interaction_manager=SimpleNamespace(waiting_run_ids=lambda: {'run-1'} if waiting else set()),
-        _enqueue_steering=AsyncMock(return_value=True),
-    )
-    monkeypatch.setattr(module, 'get_query_execution_context', lambda query: None)
+    plan = SimpleNamespace(event=event, binding=SimpleNamespace(runner_id='r', binding_id='chat'), bound_plugins=None)
+    host = object.__new__(module.AgentRunOrchestrator)
+    host.ap = SimpleNamespace()
+    host.query_bridge = SimpleNamespace(build_plan=lambda query: plan)
+    host.registry = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(id='r', supports_steering=lambda: True)))
+    host._session_registry = SimpleNamespace(find_steering_target=AsyncMock(return_value='run-1'))
+    host.interaction_manager = SimpleNamespace(waiting_run_ids=lambda: {'run-1'} if waiting else set())
+    host._enqueue_steering = AsyncMock(return_value=True)
+    monkeypatch.setattr(module, 'get_query_execution_context', lambda query: SimpleNamespace(workspace_uuid='w'))
     monkeypatch.setattr(module, 'build_mcp_resource_context_addition', AsyncMock(return_value=None))
     assert await module.AgentRunOrchestrator.try_claim_steering_from_query(host, object()) is claimed
     assert host._enqueue_steering.await_count == int(claimed)

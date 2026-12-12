@@ -10,25 +10,18 @@ metadata:
     zh_Hans: {{ runner_description | yaml_string }}
 spec:
   usages: [agent]
-  # For a plugin processor, declare usages: [event] and events: ["*"].
   capabilities:
-    streaming: true
-    tool_calling: false
-    knowledge_retrieval: false
-    multimodal_input: false
-    skill_authoring: false
-    interrupt: false
-    steering: false
-    interactions: false
+    knowledge_retrieval: true
   permissions:
-    models: ["invoke", "stream"]
-    tools: []
-    knowledge_bases: []
-    history: []
-    events: []
-    storage: []
-    interactions: []
-  config: []
+    knowledge_bases: [retrieve]
+  config:
+    - name: knowledge-bases
+      type: knowledge-base-multi-selector
+      label:
+        en_US: Knowledge bases (optional)
+        zh_Hans: 知识库（可选）
+        ja_JP: ナレッジベース（任意）
+      default: []
 execution:
   python:
     path: ./{{ runner_name }}.py

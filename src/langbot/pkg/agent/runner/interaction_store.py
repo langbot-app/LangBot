@@ -9,6 +9,8 @@ import secrets
 import typing
 
 import sqlalchemy
+from langbot_plugin.api.entities.builtin.runner.interaction import InteractionRequest
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import sessionmaker
@@ -21,6 +23,7 @@ from ...persistence.pipeline_admission import lock_pipeline_admission
 UTC = datetime.timezone.utc
 INTERACTION_STATUSES = {'pending', 'submitted', 'expired', 'cancelled', 'delivery_failed'}
 PROCESSOR_TYPES = {'agent', 'pipeline', 'workflow'}
+ORPHANED_REASON = 'run is no longer active'
 
 
 class InteractionStoreError(Exception):
@@ -229,6 +232,60 @@ class InteractionStore:
             row = await self._get_by_run_interaction(session, run_id, interaction_id)
             return self._to_dict(row) if row is not None else None
 
+    async def get_interrupted_question(
+        self,
+        *,
+        source_run: dict[str, typing.Any],
+        processor_type: str,
+        processor_id: str,
+        actor_id: str,
+        target_type: str,
+        target_id: str,
+    ) -> dict[str, str] | None:
+        """Recover only presentation text for a new question, never the old submission authority."""
+        async with self._session_factory() as session:
+            rows = await session.execute(
+                sqlalchemy.select(AgentInteraction.request_json, AgentInteraction.delivery_target_json)
+                .where(
+                    AgentInteraction.run_id == source_run['run_id'],
+                    AgentInteraction.workspace_id == source_run['workspace_id'],
+                    AgentInteraction.bot_id == source_run['bot_id'],
+                    AgentInteraction.thread_id == source_run['thread_id'],
+                    AgentInteraction.binding_id == source_run['binding_id'],
+                    AgentInteraction.runner_id == source_run['runner_id'],
+                    AgentInteraction.processor_type == processor_type,
+                    AgentInteraction.processor_id == processor_id,
+                    AgentInteraction.actor_id == actor_id,
+                    AgentInteraction.conversation_id == f'{target_type}_{target_id}',
+                    AgentInteraction.status == 'cancelled',
+                    AgentInteraction.status_reason == ORPHANED_REASON,
+                    AgentInteraction.submission_json.is_(None),
+                    AgentInteraction.submitted_at.is_(None),
+                )
+                .limit(2)
+            )
+            matches = rows.all()
+        if len(matches) != 1:
+            return None
+        request_json, target_json = matches[0]
+        if _json_loads(target_json, None) != {'target_type': target_type, 'target_id': target_id}:
+            return None
+        try:
+            request = InteractionRequest.model_validate_json(request_json)
+        except ValidationError:
+            return None
+        if request.kind != 'form' or request.actions or len(request.fields) != 1:
+            return None
+        field = request.fields[0]
+        if (
+            field.type not in ('text', 'textarea')
+            or field.options
+            or not request.title.strip()
+            or not field.label.strip()
+        ):
+            return None
+        return {'title': request.title, 'label': field.label}
+
     async def get_by_callback_token(self, callback_token: str) -> dict[str, typing.Any] | None:
         """Resolve callback metadata without exposing the stored token hash."""
         if not callback_token:
@@ -348,7 +405,7 @@ class InteractionStore:
             result = await session.execute(
                 sqlalchemy.update(AgentInteraction)
                 .where(AgentInteraction.status == 'pending', AgentInteraction.status_reason == 'blocking', condition)
-                .values(status='cancelled', status_reason='run is no longer active', updated_at=_db_datetime(now))
+                .values(status='cancelled', status_reason=ORPHANED_REASON, updated_at=_db_datetime(now))
             )
             await session.commit()
             return int(result.rowcount or 0)
