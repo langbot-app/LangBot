@@ -431,6 +431,23 @@ async def test_box_export_preserves_structured_failure(host, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'action,code,status,message',
+    [
+        ('export_box_files', 'invalid_output', 500, 'Invalid Box export error details'),
+        ('steering_pull', 'application_error', 400, 'failed'),
+    ],
+)
+async def test_only_box_export_validates_structured_errors(host, monkeypatch, action, code, status, message):
+    stub_run(monkeypatch, run_session(host))
+    install_action(host, action, AsyncMock(return_value=ActionResponse.error('failed', data={'error': 'invalid'})))
+    with pytest.raises(ApplicationAPIException) as exc:
+        await host.api.invoke(f'execution.{action}', ExecutionAPIContext(host.binding, 'run-a'), {})
+    error = exc.value.error
+    assert (error.code, error.status_code, error.message, error.details) == (code, status, message, None)
+
+
+@pytest.mark.asyncio
 async def test_selected_tool_missing_from_workspace_catalog_cannot_execute(host, monkeypatch):
     session = run_session(host)
     session['authorization']['authorized_ids'] = {'tool': {'tool-a'}}
@@ -459,6 +476,29 @@ async def test_runner_admin_operations_do_not_grant_admin_implicitly(host, actio
     with pytest.raises(ApplicationAPIException) as exc:
         await host.api.invoke('execution.' + action, ExecutionAPIContext(host.binding), payload)
     assert error in exc.value.error.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'action,payload,persistent',
+    [('steering_ack', {'delivery_ids': ['delivery']}, True), ('run_get', {}, True), ('steering_pull', {}, False)],
+)
+async def test_expired_run_recovery_is_scoped_and_checks_workspace(host, monkeypatch, action, payload, persistent):
+    stub_run(monkeypatch, None)
+    session = run_session(host)
+    session['authorization']['workspace_id'] = 'foreign-workspace'
+    load = AsyncMock(return_value=session)
+    monkeypatch.setattr('langbot.pkg.plugin.agent_run_support._load_persistent_agent_run_session', load)
+    business = AsyncMock()
+    install_action(host, action, business)
+    with pytest.raises(ApplicationAPIException) as exc:
+        await host.api.invoke(f'execution.{action}', ExecutionAPIContext(host.binding, 'run-a'), payload)
+    assert exc.value.error.code == 'permission_denied'
+    if persistent:
+        load.assert_awaited_once_with('run-a', host.ap, action)
+    else:
+        load.assert_not_awaited()
+    business.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -597,12 +637,24 @@ async def test_tool_parameters_reach_legacy_plugin_and_run_handlers(host, monkey
 
 
 @pytest.mark.asyncio
-async def test_platform_call_requires_bot_identity_outside_run(host):
+@pytest.mark.parametrize(
+    'action,payload,message',
+    [
+        ('call_platform_api', {'action': 'send_message'}, 'bot_uuid is required outside a run'),
+        (
+            'call_tool',
+            {'tool_name': 'tool', 'parameters': {}, 'tool_parameters': None},
+            'Supply either parameters or tool_parameters',
+        ),
+        ('set_query_var', {'query_id': 1, 'key': '', 'value': 1}, 'Query variable key must be a non-empty string'),
+        ('set_query_var', {'key': 'k', 'value': 1}, 'Input does not match ExecutionSetQueryVariableInput'),
+    ],
+)
+async def test_host_input_errors_precede_workspace_lookup(host, action, payload, message):
     with pytest.raises(ApplicationAPIException) as exc:
-        await host.api.invoke(
-            'execution.call_platform_api', ExecutionAPIContext(host.binding), {'action': 'send_message'}
-        )
-    assert exc.value.error.code == 'invalid_input'
+        await host.api.invoke(f'execution.{action}', ExecutionAPIContext(host.binding), payload)
+    assert (exc.value.error.code, exc.value.error.message) == ('invalid_input', message)
+    host.ap.workspace_service.get_execution_binding.assert_not_awaited()
 
 
 @pytest.mark.asyncio

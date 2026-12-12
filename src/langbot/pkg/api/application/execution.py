@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import contextlib
 import inspect
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Annotated, Any, Literal
 
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
@@ -37,8 +39,14 @@ class Output(BaseModel):
     __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
 
 
-def _input(model_name: str, /, **fields: Any) -> type[Input]:
-    return create_model(model_name, __base__=Input, **fields)
+class _HostInput(Input):
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        return cls.model_validate(payload).model_dump(exclude_unset=True)
+
+
+def _input(model_name: str, /, **fields: Any) -> type[_HostInput]:
+    return create_model(model_name, __base__=_HostInput, **fields)
 
 
 def _output(model_name: str, /, **fields: Any) -> type[Output]:
@@ -72,11 +80,13 @@ class WorkflowExecutionContext:
 @dataclass(frozen=True, slots=True)
 class ExecutionOperation:
     action: str
-    input_type: type[Input]
+    input_type: type[_HostInput]
     output_type: Any
     scope: Literal['plugin', 'run', 'plugin_or_run', 'runner_admin', 'workflow'] = 'plugin'
     side_effect: bool = False
     streaming: bool = False
+    allow_persistent_authorization: bool = field(default=False, kw_only=True)
+    error_details: Callable[[dict], dict | None] | None = field(default=None, kw_only=True)
 
     @property
     def operation_id(self) -> str:
@@ -94,6 +104,76 @@ class ExecutionOperation:
             'output_schema': TypeAdapter(self.output_type).json_schema(),
         }
 
+
+def _fail(code: str, message: str, status: int = 400) -> None:
+    raise ApplicationAPIException(ApplicationAPIError(code, message, status))
+
+
+class ExecutionSetQueryVariableInput(_HostInput):
+    query_id: QueryID
+    key: Text
+    value: JsonValue
+    query_uuid: Text | None = None
+
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        try:
+            return super().host_payload(payload, context)
+        except ValidationError as exc:
+            if any('key' in err.get('loc', ()) for err in exc.errors()):
+                _fail('invalid_input', 'Query variable key must be a non-empty string')
+            raise
+
+
+class ExecutionPlatformInput(_HostInput):
+    bot_uuid: Text | None = None
+    action: Text
+    params: Object = {}
+    context_tool: str | None = None
+    file_ids: list[str] | None = None
+
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        data = super().host_payload(payload, context)
+        if context.run_id is None and not data.get('bot_uuid'):
+            _fail('invalid_input', 'bot_uuid is required outside a run')
+        return data
+
+
+class ExecutionCallToolInput(_HostInput):
+    tool_name: Text
+    parameters: Object = {}
+    tool_parameters: Object | None = None
+    session: Object | None = None
+    query_id: QueryID | None = None
+    query_uuid: Text | None = None
+
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        data = super().host_payload(payload, context)
+        if context.run_id is not None:
+            if 'tool_parameters' in data:
+                _fail('invalid_input', 'Run tool calls use parameters')
+            data.setdefault('parameters', {})
+        elif 'parameters' in data:
+            if 'tool_parameters' in data:
+                _fail('invalid_input', 'Supply either parameters or tool_parameters')
+            data['tool_parameters'] = data.pop('parameters')
+        return data
+
+
+def _box_export_error(data: dict) -> dict | None:
+    from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError
+
+    if 'error' not in data:
+        return None
+    try:
+        return {'error': AgentAPIError.model_validate(data['error']).model_dump(mode='json')}
+    except ValidationError:
+        _fail('invalid_output', 'Invalid Box export error details', 500)
+
+
+_runner_admin = partial(ExecutionOperation, scope='runner_admin', allow_persistent_authorization=True)
 
 # Only reviewed business actions are public; runtime setup/chunks/ping stay internal.
 Empty = _input('ExecutionEmptyInput')
@@ -194,18 +274,7 @@ EXECUTION_OPERATIONS = (
         side_effect=True,
     ),
     ExecutionOperation('get_bot_uuid', Query, _output('ExecutionBotIDOutput', bot_uuid=(str, ...))),
-    ExecutionOperation(
-        'set_query_var',
-        _input(
-            'ExecutionSetQueryVariableInput',
-            query_id=(QueryID, ...),
-            key=(Text, ...),
-            value=(JsonValue, ...),
-            query_uuid=(Text | None, None),
-        ),
-        EmptyOutput,
-        side_effect=True,
-    ),
+    ExecutionOperation('set_query_var', ExecutionSetQueryVariableInput, EmptyOutput, side_effect=True),
     ExecutionOperation('get_query_var', QueryKey, ValueOutput),
     ExecutionOperation('get_query_vars', Query, _output('ExecutionVariablesOutput', vars=(Object, ...))),
     ExecutionOperation('create_new_conversation', Query, EmptyOutput, side_effect=True),
@@ -238,20 +307,7 @@ EXECUTION_OPERATIONS = (
         'plugin_or_run',
         True,
     ),
-    ExecutionOperation(
-        'call_platform_api',
-        _input(
-            'ExecutionPlatformInput',
-            bot_uuid=(Text | None, None),
-            action=(Text, ...),
-            params=(Object, {}),
-            context_tool=(str | None, None),
-            file_ids=(list[str] | None, None),
-        ),
-        ResultOutput,
-        'plugin_or_run',
-        True,
-    ),
+    ExecutionOperation('call_platform_api', ExecutionPlatformInput, ResultOutput, 'plugin_or_run', True),
     ExecutionOperation(
         'reply_stream',
         _input(
@@ -285,21 +341,7 @@ EXECUTION_OPERATIONS = (
         'invoke_llm', ModelCall, _output('ExecutionModelOutput', message=(Object, ...)), 'plugin_or_run', True
     ),
     ExecutionOperation('invoke_llm_stream', ModelCall, StreamOutput, 'plugin_or_run', True, True),
-    ExecutionOperation(
-        'call_tool',
-        _input(
-            'ExecutionCallToolInput',
-            tool_name=(Text, ...),
-            parameters=(Object, {}),
-            tool_parameters=(Object | None, None),
-            session=(Object | None, None),
-            query_id=(QueryID | None, None),
-            query_uuid=(Text | None, None),
-        ),
-        ToolOutput,
-        'plugin_or_run',
-        True,
-    ),
+    ExecutionOperation('call_tool', ExecutionCallToolInput, ToolOutput, 'plugin_or_run', True),
     ExecutionOperation(
         'get_tool_detail',
         _input('ExecutionToolInput', tool_name=(Text, ...)),
@@ -490,6 +532,7 @@ EXECUTION_OPERATIONS = (
         _output('ExecutionSteeringAckOutput', acknowledged=(list[str], ...), unknown=(list[str], ...)),
         'run',
         True,
+        allow_persistent_authorization=True,
     ),
     ExecutionOperation('state_get', State, ValueOutput, 'run'),
     ExecutionOperation(
@@ -568,7 +611,12 @@ EXECUTION_OPERATIONS = (
         'run',
     ),
     ExecutionOperation(
-        'export_box_files', _input('ExecutionExportBoxInput', paths=(list[str] | None, None)), ItemsOutput, 'run', True
+        'export_box_files',
+        _input('ExecutionExportBoxInput', paths=(list[str] | None, None)),
+        ItemsOutput,
+        'run',
+        True,
+        error_details=_box_export_error,
     ),
     ExecutionOperation(
         'register_run_output',
@@ -606,8 +654,8 @@ EXECUTION_OPERATIONS = (
         'run',
         True,
     ),
-    ExecutionOperation('run_get', TargetRun, RunOutput, 'runner_admin'),
-    ExecutionOperation(
+    _runner_admin('run_get', TargetRun, RunOutput),
+    _runner_admin(
         'run_list',
         _input(
             'ExecutionRunsInput',
@@ -617,10 +665,9 @@ EXECUTION_OPERATIONS = (
             limit=(Positive, 50),
         ),
         PageOutput,
-        'runner_admin',
     ),
-    ExecutionOperation('run_events_page', TargetPage, PageOutput, 'runner_admin'),
-    ExecutionOperation(
+    _runner_admin('run_events_page', TargetPage, PageOutput),
+    _runner_admin(
         'run_cancel',
         _input(
             'ExecutionCancelRunInput',
@@ -629,10 +676,9 @@ EXECUTION_OPERATIONS = (
             status_reason=(str | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_retry',
         _input(
             'ExecutionRetryRunInput',
@@ -641,10 +687,9 @@ EXECUTION_OPERATIONS = (
             status_reason=(str | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_resume',
         _input(
             'ExecutionResumeRunInput',
@@ -654,10 +699,9 @@ EXECUTION_OPERATIONS = (
             status_reason=(str | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_cancel_ack',
         _input(
             'ExecutionCancelAckInput',
@@ -667,10 +711,9 @@ EXECUTION_OPERATIONS = (
             expected_retry_count=(Nonnegative | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_append_result',
         _input(
             'ExecutionAppendResultInput',
@@ -687,10 +730,9 @@ EXECUTION_OPERATIONS = (
             claim_token=(str | None, None),
         ),
         JSONOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_finalize',
         _input(
             'ExecutionFinalizeRunInput',
@@ -705,16 +747,14 @@ EXECUTION_OPERATIONS = (
             claim_token=(str | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runner_list',
         _input('ExecutionRunnersInput', include_plugins=(list[str] | None, None), use_cache=(bool, True)),
         ItemsOutput,
-        'runner_admin',
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runtime_register',
         _input(
             'ExecutionRegisterRuntimeInput',
@@ -724,17 +764,15 @@ EXECUTION_OPERATIONS = (
             version=(str | None, None),
         ),
         RuntimeOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runtime_heartbeat',
         _input('ExecutionRuntimeHeartbeatInput', **RuntimeFields),
         RuntimeOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runtime_list',
         _input(
             'ExecutionRuntimesInput',
@@ -744,16 +782,14 @@ EXECUTION_OPERATIONS = (
             limit=(Positive, 50),
         ),
         PageOutput,
-        'runner_admin',
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runtime_reconcile',
         _input('ExecutionRuntimeReconcileInput', stale_after_seconds=(float | None, None)),
         JSONOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_stats',
         _input(
             'ExecutionRunStatsInput',
@@ -762,10 +798,9 @@ EXECUTION_OPERATIONS = (
             end_time=(int | float | None, None),
         ),
         JSONOutput,
-        'runner_admin',
     ),
-    ExecutionOperation('runtime_stats', Empty, JSONOutput, 'runner_admin'),
-    ExecutionOperation(
+    _runner_admin('runtime_stats', Empty, JSONOutput),
+    _runner_admin(
         'runner_stats',
         _input(
             'ExecutionRunnerStatsInput',
@@ -774,9 +809,8 @@ EXECUTION_OPERATIONS = (
             limit=(Positive, 50),
         ),
         ItemsOutput,
-        'runner_admin',
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_claim',
         _input(
             'ExecutionClaimRunInput',
@@ -786,17 +820,15 @@ EXECUTION_OPERATIONS = (
             runner_ids=(list[str] | None, None),
         ),
         JSONOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_renew_claim',
         _input('ExecutionRenewClaimInput', **ClaimFields, lease_seconds=(Positive, 60)),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_release_claim',
         _input(
             'ExecutionReleaseClaimInput',
@@ -806,8 +838,7 @@ EXECUTION_OPERATIONS = (
             status=(Text, 'queued'),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
     ExecutionOperation(
         'list_application_operations',
@@ -842,10 +873,6 @@ if not hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT'):
     EXECUTION_OPERATIONS = tuple(op for op in EXECUTION_OPERATIONS if op.action != 'register_run_output')
 
 _BY_ID = {operation.operation_id: operation for operation in EXECUTION_OPERATIONS}
-
-
-def _fail(code: str, message: str, status: int = 400) -> None:
-    raise ApplicationAPIException(ApplicationAPIError(code, message, status))
 
 
 class ExecutionAPI:
@@ -885,22 +912,9 @@ class ExecutionAPI:
                 _fail('permission_denied', 'run_id is required', 400)
             _fail('permission_denied', 'This operation requires a trusted run context', 403)
         try:
-            data = operation.input_type.model_validate(payload).model_dump(exclude_unset=True)
-        except ValidationError as exc:
-            if operation.action == 'set_query_var' and any('key' in err.get('loc', ()) for err in exc.errors()):
-                _fail('invalid_input', 'Query variable key must be a non-empty string')
+            data = operation.input_type.host_payload(payload, context)
+        except ValidationError:
             _fail('invalid_input', f'Input does not match {operation.input_type.__name__}')
-        if operation.action == 'call_platform_api' and context.run_id is None and not data.get('bot_uuid'):
-            _fail('invalid_input', 'bot_uuid is required outside a run')
-        if operation.action == 'call_tool':
-            if context.run_id is not None:
-                if 'tool_parameters' in data:
-                    _fail('invalid_input', 'Run tool calls use parameters')
-                data.setdefault('parameters', {})
-            elif 'parameters' in data:
-                if 'tool_parameters' in data:
-                    _fail('invalid_input', 'Supply either parameters or tool_parameters')
-                data['tool_parameters'] = data.pop('parameters')
         handler = self._handler or getattr(getattr(self.ap, 'plugin_connector', None), 'handler', None)
         if handler is None or (
             operation.action not in handler.actions and operation.action not in getattr(handler, '_raw_actions', {})
@@ -932,7 +946,7 @@ class ExecutionAPI:
                     from ...plugin.agent_run_support import _load_persistent_agent_run_session
 
                     session = await get_session_registry().get(context.run_id)
-                    if session is None and (operation.scope == 'runner_admin' or operation.action == 'steering_ack'):
+                    if session is None and operation.allow_persistent_authorization:
                         session = await _load_persistent_agent_run_session(context.run_id, self.ap, operation.action)
                     if (
                         session is None
@@ -969,15 +983,7 @@ class ExecutionAPI:
         if not isinstance(response, ActionResponse):
             _fail('invalid_output', 'Execution Host returned an invalid response', 500)
         if response.code != 0:
-            # The Host exposes structured Box export failures as a public error contract.
-            from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError
-
-            details = None
-            if operation.action == 'export_box_files' and 'error' in response.data:
-                try:
-                    details = {'error': AgentAPIError.model_validate(response.data['error']).model_dump(mode='json')}
-                except ValidationError:
-                    _fail('invalid_output', 'Invalid Box export error details', 500)
+            details = operation.error_details(response.data) if operation.error_details else None
             raise ApplicationAPIException(ApplicationAPIError('application_error', response.message, 400, details))
         try:
             result = TypeAdapter(operation.output_type).validate_python(response.data, strict=True)
