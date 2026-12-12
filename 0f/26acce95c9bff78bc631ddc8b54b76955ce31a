@@ -1,0 +1,132 @@
+tests/unit_tests/rag/test_kbmgr.py
+  s_493720a1c19d57::t_af7b5a706ae68d 147
+tests/integration/persistence/test_rag_document_identity.py
+  s_493720a1c19d57::t_5237d4a58ae10d 839-841
+  s_493720a1c19d57::t_a55ef9d030464f 787-791,805-807,856-860
+  s_493720a1c19d57::t_1821b75d368a5c 769-786,792-804,808-838,842-855,861-872
+src/langbot/pkg/vector/vdbs/qdrant.py
+  s_493720a1c19d57::t_aacebb0743dde1 7,270-276
+  s_493720a1c19d57::t_88fffd7b08b272 90-94
+src/langbot/pkg/vector/vdbs/seekdb.py
+  s_493720a1c19d57::t_88fffd7b08b272 316-322
+src/langbot/pkg/api/application/operation_docs.py
+  s_493720a1c19d57::t_7816083c6243a9 681-696
+src/langbot/pkg/vector/mgr.py
+  s_493720a1c19d57::t_332c1c2fcfd6ba 274-276,281-286
+  s_493720a1c19d57::t_d7aa44a759bbd0 215-216,251,261-273,277-280,287,292,378,515,542,570
+  s_493720a1c19d57::t_e8482a44508c7d 253
+tests/unit_tests/vector/test_collection_cleanup.py
+  s_493720a1c19d57::t_9d01226ce019ca 27-28,37-38,45-52,54-55
+  s_493720a1c19d57::t_30a5c28b84d0c6 1-26,29-36,39-44,53
+src/langbot/pkg/api/http/service/knowledge_documents.py
+  s_493720a1c19d57::t_9ac8504ea5e4fb 15,217,260
+src/langbot/pkg/persistence/alembic/versions/0072_knowledge_vector_index.py
+  s_493720a1c19d57::t_4aaab98428b93f 1-31
+  s_493720a1c19d57::t_3a9c9964440146 32-35
+tests/unit_tests/rag/test_tenant_isolation.py
+  s_493720a1c19d57::t_e8482a44508c7d 66-68
+  s_493720a1c19d57::t_d7aa44a759bbd0 23,76-78,371
+  s_493720a1c19d57::t_332c1c2fcfd6ba 330-331,344-348
+  s_493720a1c19d57::t_941a8f6fdc8ade 322-329,332-343,349-354
+src/langbot/pkg/vector/vdbs/milvus.py
+  s_493720a1c19d57::t_88fffd7b08b272 210-216
+  s_493720a1c19d57::t_5237d4a58ae10d 294-296
+src/langbot/pkg/vector/vdbs/chroma.py
+  s_493720a1c19d57::t_88fffd7b08b272 85-91
+  s_493720a1c19d57::t_5237d4a58ae10d 170-174
+src/langbot/pkg/rag/knowledge/vector_index.py
+  s_493720a1c19d57::t_5861b4cf818a6c 34
+  s_493720a1c19d57::t_76e1107db835a9 147-151,202-206
+  s_493720a1c19d57::t_4aaab98428b93f 1-11,13-33,35-43,46-47,51-70,79-81,91,102-106,116-117,121-133,143-144,156-157,165-169,181-188,210-225,229-235,237-241,246-247,253-261,276-278
+  s_493720a1c19d57::t_e516bcd82c1815 12,189-201,207-209,227,236
+  s_493720a1c19d57::t_c00027c7a08a42 82-87,89-90,92-101
+  s_493720a1c19d57::t_9ac8504ea5e4fb 44-45,48-50,71-78,88,107-115,118-120,134-142,145-146,152-155,158-164,170-180,226,228,242-245,248-252,262-275
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_493720a1c19d57::t_76e1107db835a9 467-468,493-495
+  s_493720a1c19d57::t_e516bcd82c1815 460-466,469-471,488,492,835,895-896
+  s_493720a1c19d57::t_9ac8504ea5e4fb 801-802,830-834,836-838,872,887-890,998-999,1014,1023,1485-1491
+  s_493720a1c19d57::t_af7b5a706ae68d 26,828-829,839-840,1280-1281,1480-1484,1492-1494,1500-1503
+  s_493720a1c19d57::t_a55ef9d030464f 873-880,1495-1499
+src/langbot/pkg/rag/service/runtime.py
+  s_493720a1c19d57::t_af7b5a706ae68d 122-144,154
+  s_493720a1c19d57::t_d26c575d344684 145-152,155-157,265-273
+tests/unit_tests/api/service/test_knowledge_service.py
+  s_493720a1c19d57::t_45e821f1866574 24-25
+src/langbot/pkg/entity/persistence/rag.py
+  s_493720a1c19d57::t_4aaab98428b93f 45-48
+src/langbot/pkg/vector/vdbs/valkey_search.py
+  s_493720a1c19d57::t_88fffd7b08b272 429,431-439
+  s_493720a1c19d57::t_9d01226ce019ca 774-778
+  s_493720a1c19d57::t_d7aa44a759bbd0 430
+  s_493720a1c19d57::t_aacebb0743dde1 792-793,809-811
+src/langbot/pkg/api/application/service_operations.py
+  s_493720a1c19d57::t_7816083c6243a9 1164-1165
+  s_493720a1c19d57::t_4005b004acfaf4 520-537
+tests/integration/storage/test_knowledge_versions.py
+  s_493720a1c19d57::t_4519a4dee4872e 235-256
+  s_493720a1c19d57::t_5ab3fa2c79c1ad 199-234
+src/langbot/pkg/api/http/service/knowledge.py
+  s_493720a1c19d57::t_7816083c6243a9 10,17,74-101,303,306,310,312
+  s_493720a1c19d57::t_45e821f1866574 311,617-627,637,641
+src/langbot/pkg/api/http/controller/groups/knowledge/base.py
+  s_493720a1c19d57::t_7816083c6243a9 7,96-97,110-113,117-127
+  s_493720a1c19d57::t_fb552a5e2e9743 116,128-145
+  s_493720a1c19d57::t_a5bd20f94574ba 146
+src/langbot/pkg/vector/vdb.py
+  s_493720a1c19d57::t_88fffd7b08b272 73-77
+src/langbot/pkg/rag/service/text_store.py
+  s_493720a1c19d57::t_e516bcd82c1815 50,186,203,230,256,356
+  s_493720a1c19d57::t_76e1107db835a9 318-320
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0f26acce95c9bff78bc631ddc8b54b76955ce31a",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_09874a723d8396": 1,
+    "t_160a03aeb0ca90": 16,
+    "t_1821b75d368a5c": 1,
+    "t_1e001c9f9b838d": 1,
+    "t_24e207196bf89e": 1,
+    "t_29f451100160e0": 1,
+    "t_2a300a1e6662e0": 16,
+    "t_2f19f95db1e929": 1,
+    "t_30a5c28b84d0c6": 16,
+    "t_332c1c2fcfd6ba": 1,
+    "t_4005b004acfaf4": 1,
+    "t_4519a4dee4872e": 1,
+    "t_45e821f1866574": 1,
+    "t_4aaab98428b93f": 1,
+    "t_5237d4a58ae10d": 1,
+    "t_5861b4cf818a6c": 1,
+    "t_5ab3fa2c79c1ad": 1,
+    "t_76e1107db835a9": 1,
+    "t_7816083c6243a9": 16,
+    "t_88fffd7b08b272": 1,
+    "t_941a8f6fdc8ade": 1,
+    "t_9ac8504ea5e4fb": 1,
+    "t_9b01a1e0c6afeb": 1,
+    "t_9d01226ce019ca": 16,
+    "t_a55ef9d030464f": 1,
+    "t_aacebb0743dde1": 16,
+    "t_af7b5a706ae68d": 1,
+    "t_b595310ad03918": 1,
+    "t_c00027c7a08a42": 1,
+    "t_d7aa44a759bbd0": 1,
+    "t_debfc440876d2b": 1,
+    "t_e516bcd82c1815": 1,
+    "t_e8482a44508c7d": 1,
+    "t_fb552a5e2e9743": 1
+  }
+}

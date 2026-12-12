@@ -1,0 +1,26 @@
+plugins/KnowledgeEngine/certification-tests/sdk_rpc_probe.py
+  s_493720a1c19d57::t_d7c280103be24c 274-275
+scripts/gates/module_graph.json
+  s_493720a1c19d57::t_d7c280103be24c 532,534,831
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1f248161589cb8402a63c3ace0c369173096aad8",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_471ef17df65066": 33,
+    "t_89fced1b220605": 33,
+    "t_d7c280103be24c": 33
+  }
+}

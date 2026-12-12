@@ -1,0 +1,30 @@
+docs/en/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_bc4333f5134407 14-15,50-59,99
+  s_493720a1c19d57::t_68fb0dc0a70412 100
+plugins/KnowledgeEngine/LangRAG/readme/README_zh_Hans.md
+  s_493720a1c19d57::t_54a7aa144e48c4 112-113
+docs/ja/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_c8d7a9727b5fde 14-15,50-59,99
+  s_493720a1c19d57::t_b43b06e4e51718 100
+docs/zh/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_0e8701b1e15457 14-15,50-59,99
+  s_493720a1c19d57::t_27735bb3e491ed 100
+plugins/KnowledgeEngine/LangRAG/README.md
+  s_493720a1c19d57::t_b7dfa692880caf 132-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "324e83b104402f40419f011ed05e3b2df3bb72fb",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,48 @@
+src/langbot/pkg/storage/artifacts.py
+  h_646b9ba2de3fc4 1395-1398,1409,1453-1456
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7a877c1d3d2a25196041ff2fcedfd57e57d32ce0",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_016b8d7aa66f14": 23,
+    "t_1b9b66aa1b40f1": 22,
+    "t_1d0284c9bf05f4": 22,
+    "t_1e53d4fefbf644": 23,
+    "t_201a2d310a7bef": 2,
+    "t_219f80508978c9": 2,
+    "t_22490d37c0a285": 2,
+    "t_274a07aa21e81f": 2,
+    "t_2aabe9a2f529d8": 2,
+    "t_2d69399ded5ecd": 23,
+    "t_2e3e04cc838091": 2,
+    "t_37f42f499d7792": 23,
+    "t_3aa59621f33e49": 23,
+    "t_3dbcf591d3dd25": 23,
+    "t_59f58bcb4769a8": 2,
+    "t_5e588d74b3294d": 2,
+    "t_6215ae32bab2ca": 22,
+    "t_6d5f873fcde284": 2,
+    "t_8b07478520c0c9": 2,
+    "t_9a36871601f40e": 2,
+    "t_a1376f992c1e19": 2,
+    "t_a1751c49f28846": 2,
+    "t_abb3c5fc533513": 23,
+    "t_b5fa762c45ca96": 22,
+    "t_c0a2ac64d886ca": 22,
+    "t_c125ffbdbe3c7e": 23,
+    "t_d0a2295530a7cc": 2,
+    "t_d41e3ff53b0a5e": 2,
+    "t_dc0c2d79ee2d48": 22,
+    "t_e865133094c69a": 2,
+    "t_e95fcb28fb4498": 2,
+    "t_f54f6e735b8c23": 23
+  }
+}
