@@ -33,6 +33,7 @@ from langbot.pkg.platform.adapters.telegram.message_converter import TelegramMes
 from langbot.pkg.platform.adapters.telegram.event_converter import TelegramEventConverter, LegacyEventConverter
 from langbot.pkg.platform.adapters.telegram.api_impl import TelegramAPIMixin
 from langbot.pkg.platform.adapters.telegram.platform_api import PLATFORM_API_MAP
+from langbot.pkg.platform.adapters.telegram.topics import topic_thread_id
 from langbot.pkg.platform.adapters.telegram.interaction import (
     interaction_delivery_capabilities,
     interaction_event_from_update,
@@ -305,6 +306,8 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
     ) -> platform_events.MessageResult:
         components = await TelegramMessageConverter.yiri2target(message, self.bot)
 
+        # A ``#<thread>`` suffix is a topic session. Ordinary reply threads are
+        # not stored that way, so this id is safe to send as message_thread_id.
         chat_id_str, _, thread_id_str = str(target_id).partition('#')
         chat_id: int | str = int(chat_id_str) if chat_id_str.lstrip('-').isdigit() else chat_id_str
         message_thread_id = int(thread_id_str) if thread_id_str and thread_id_str.isdigit() else None
@@ -364,8 +367,9 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 'chat_id': message_source.source_platform_object.effective_chat.id,
             }
 
-            if message_source.source_platform_object.message.message_thread_id:
-                args['message_thread_id'] = message_source.source_platform_object.message.message_thread_id
+            thread_id = topic_thread_id(message_source.source_platform_object.message)
+            if thread_id is not None:
+                args['message_thread_id'] = thread_id
 
             if quote_origin:
                 args['reply_to_message_id'] = message_source.source_platform_object.message.id
@@ -471,7 +475,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         update = event.source_platform_object
         chat_id = update.effective_chat.id
         effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        message_thread_id = topic_thread_id(effective_message)
 
         args = self._build_message_args(chat_id, 'Thinking...', message_thread_id)
         send_msg = await self.bot.send_message(**args)
@@ -494,7 +498,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
         effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        message_thread_id = topic_thread_id(effective_message)
 
         if message_id not in self.msg_stream_id:
             return
@@ -606,11 +610,14 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         if not message:
             return None
 
-        if message.message_thread_id:
+        # Reply threads in a normal supergroup also carry message_thread_id.
+        # Only a real topic (forum or private-chat topic mode) is its own session.
+        thread_id = topic_thread_id(message)
+        if thread_id is not None:
             if isinstance(event, platform_events.GroupMessage):
-                return f'{event.group.id}#{message.message_thread_id}'
-            elif isinstance(event, platform_events.FriendMessage):
-                return f'{event.sender.id}#{message.message_thread_id}'
+                return f'{event.group.id}#{thread_id}'
+            if isinstance(event, platform_events.FriendMessage):
+                return f'{event.sender.id}#{thread_id}'
 
         return None
 
