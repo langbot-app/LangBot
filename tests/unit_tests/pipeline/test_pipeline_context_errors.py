@@ -293,7 +293,7 @@ async def test_controller_consumer_claims_steering_then_waits_for_more_work():
     app.query_pool.remove_query_locked = Mock()
     app.query_pool.condition.wait = AsyncMock(side_effect=asyncio.CancelledError)
     session = SimpleNamespace(_semaphore=SimpleNamespace(locked=Mock(return_value=True)))
-    app.sess_mgr.get_session = AsyncMock(return_value=session)
+    app.sess_mgr.get_scheduling_session = Mock(return_value=session)
     controller = Controller(app)
     controller._try_claim_steering_before_session_slot = AsyncMock(side_effect=[True, False])
     controller._settle_telemetry_handoff = Mock()
@@ -332,7 +332,7 @@ async def test_controller_consumer_cleans_up_when_task_creation_fails(monkeypatc
     session = SimpleNamespace(
         _semaphore=SimpleNamespace(locked=Mock(return_value=False), acquire=AsyncMock(), release=Mock())
     )
-    app.sess_mgr.get_session = AsyncMock(return_value=session)
+    app.sess_mgr.get_scheduling_session = Mock(return_value=session)
     app.task_mgr.create_task = Mock(side_effect=RuntimeError('capacity'))
     controller = Controller(app)
     monkeypatch.setattr(asyncio, 'sleep', AsyncMock(side_effect=asyncio.CancelledError))
@@ -357,7 +357,7 @@ async def test_controller_consumer_drops_query_when_global_slot_acquire_is_cance
     session = SimpleNamespace(
         _semaphore=SimpleNamespace(locked=Mock(return_value=False), acquire=AsyncMock(), release=Mock())
     )
-    app.sess_mgr.get_session = AsyncMock(return_value=session)
+    app.sess_mgr.get_scheduling_session = Mock(return_value=session)
     controller = Controller(app)
     controller.semaphore.acquire = AsyncMock(side_effect=asyncio.CancelledError)
 

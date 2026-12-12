@@ -208,9 +208,7 @@ class Controller:
                     queries: list[pipeline_query.Query] = self.ap.query_pool.queries
 
                     for query in queries:
-                        session = await self.ap.sess_mgr.get_session(query)
-                        # Debug logging removed from tight loop to prevent excessive log generation
-                        # that can cause memory overflow in high-traffic scenarios
+                        session = self.ap.sess_mgr.get_scheduling_session(query)
 
                         if session._semaphore.locked():
                             if await self._try_claim_steering_before_session_slot(query):

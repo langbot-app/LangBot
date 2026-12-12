@@ -48,7 +48,7 @@ async def test_consumer_schedules_query_after_running_transition(
     mock_app.query_pool = query_pool
 
     session = SimpleNamespace(_semaphore=asyncio.Semaphore(1))
-    mock_app.sess_mgr.get_session = AsyncMock(return_value=session)
+    mock_app.sess_mgr.get_scheduling_session = Mock(return_value=session)
     runtime_pipeline = SimpleNamespace(run=AsyncMock())
     mock_app.pipeline_mgr = SimpleNamespace(get_pipeline_by_uuid=AsyncMock(return_value=runtime_pipeline))
 
@@ -202,7 +202,7 @@ async def test_controller_schedules_query_without_removing_it_twice(mock_app, sa
     query_pool = QueryPool()
     query_pool.queries.append(sample_query)
     mock_app.query_pool = query_pool
-    mock_app.sess_mgr.get_session = AsyncMock(return_value=SimpleNamespace(_semaphore=asyncio.Semaphore(1)))
+    mock_app.sess_mgr.get_scheduling_session = Mock(return_value=SimpleNamespace(_semaphore=asyncio.Semaphore(1)))
 
     scheduler_errors: list[str] = []
 
