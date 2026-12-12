@@ -1,6 +1,6 @@
 import EntityLoadState from '@/components/EntityLoadState';
 import PluginPermissions from './components/PluginPermissions';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PluginForm from '@/app/home/plugins/components/plugin-installed/plugin-form/PluginForm';
 import PluginReadme from '@/app/home/plugins/components/plugin-installed/plugin-readme/PluginReadme';
@@ -49,6 +49,7 @@ import {
   usePluginInstallTasks,
 } from '@/app/home/plugins/components/plugin-install-task';
 import PluginSpaceUploadDialog from './components/plugin-installed/PluginSpaceUploadDialog';
+import { PluginTombstonedPanel } from './components/plugin-tombstone';
 import { toast } from 'sonner';
 
 /**
@@ -214,6 +215,10 @@ export default function PluginDetailContent({ id }: { id: string }) {
     setPanelsKey((key) => key + 1);
   }
 
+  // Task-complete callbacks are registered once; read the latest closure.
+  const reloadUntilMountedRef = useRef(reloadUntilMounted);
+  reloadUntilMountedRef.current = reloadUntilMounted;
+
   const installedVersion = pluginInfo?.manifest.manifest.metadata.version ?? '';
   const installSource = pluginInfo?.install_source ?? plugin?.installSource;
   const isMarketplaceInstall =
@@ -250,8 +255,13 @@ export default function PluginDetailContent({ id }: { id: string }) {
       _taskId: number,
       success: boolean,
       error?: string,
-      operation?: 'install' | 'upgrade',
+      operation?: 'install' | 'upgrade' | 'restore',
     ) => {
+      if (operation === 'restore') {
+        // Restored plugins start in the background; reload once it is up.
+        if (success) void reloadUntilMountedRef.current();
+        return;
+      }
       if (operation !== 'upgrade') return;
       if (success) {
         toast.success(t('plugins.updateSuccess'));
@@ -399,10 +409,25 @@ export default function PluginDetailContent({ id }: { id: string }) {
   );
   // Only a plugin that is not loaded at all is "starting"; once mounted its
   // own panels report their state (runtime: unmounted → mounted → initialized).
-  const pluginReady = !awaitingPermission && pluginInfo.status !== 'unmounted';
-  const logsSupported = logsSupportedByRuntime ?? !pluginInfo.debug;
+  const tombstone =
+    pluginInfo.status === 'tombstoned' ? (pluginInfo.tombstone ?? null) : null;
+  const pluginReady =
+    !tombstone && !awaitingPermission && pluginInfo.status !== 'unmounted';
+  const logsSupported =
+    !tombstone && (logsSupportedByRuntime ?? !pluginInfo.debug);
+  const tombstonePanel = tombstone && (
+    <PluginTombstonedPanel
+      author={pluginAuthor}
+      name={pluginName}
+      tombstone={tombstone}
+    />
+  );
 
-  const docsPanel = pluginReady ? (
+  const docsPanel = tombstone ? (
+    <p className="text-sm text-muted-foreground">
+      {t('pluginTombstone.docsUnavailable')}
+    </p>
+  ) : pluginReady ? (
     <PluginReadme
       key={`readme-${panelsKey}`}
       pluginAuthor={pluginAuthor}
@@ -434,7 +459,7 @@ export default function PluginDetailContent({ id }: { id: string }) {
                 {t('plugins.spaceUpload.menuAction')}
               </Button>
             )}
-            {hasUpdate && (
+            {hasUpdate && !tombstone && (
               <Button
                 type="button"
                 size="sm"
@@ -477,17 +502,18 @@ export default function PluginDetailContent({ id }: { id: string }) {
 
         <div className="flex min-h-0 max-w-full flex-1 flex-col gap-6 overflow-y-auto overscroll-none md:flex-row md:overflow-hidden">
           <div className="min-w-0 max-w-full space-y-4 pb-6 md:min-h-0 md:w-[380px] md:flex-shrink-0 md:overflow-y-auto md:overflow-x-hidden md:overscroll-none xl:w-[420px]">
-            {pluginReady ? (
-              <PluginForm
-                key={`form-${panelsKey}`}
-                pluginAuthor={pluginAuthor}
-                pluginName={pluginName}
-                onFormSubmit={handleFormSubmit}
-              />
-            ) : (
-              <PluginNotReady awaitingPermission={awaitingPermission} />
-            )}
-            {hasWebhooks && (
+            {tombstonePanel ||
+              (pluginReady ? (
+                <PluginForm
+                  key={`form-${panelsKey}`}
+                  pluginAuthor={pluginAuthor}
+                  pluginName={pluginName}
+                  onFormSubmit={handleFormSubmit}
+                />
+              ) : (
+                <PluginNotReady awaitingPermission={awaitingPermission} />
+              ))}
+            {hasWebhooks && !tombstone && (
               <PluginWebhooks
                 key={`webhooks-${panelsKey}`}
                 pluginAuthor={pluginAuthor}

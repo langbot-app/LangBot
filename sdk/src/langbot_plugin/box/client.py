@@ -209,6 +209,8 @@ def _translate_action_error(exc: Exception) -> BoxError:
 class ActionRPCBoxClient(BoxRuntimeClient):
     """Client that talks to BoxRuntime via the action RPC protocol."""
 
+    supports_juicefs_workspace = True
+
     def __init__(self, logger: logging.Logger):
         self._logger = logger
         self._handler: Handler | None = None
@@ -853,6 +855,12 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         ):
             raise BoxRuntimeCompatibilityError(
                 "Network workspaces require an updated Box Runtime"
+            )
+        if (config.get("workspace_storage") or {}).get(
+            "provider"
+        ) == "juicefs" and result.get("juicefs_workspace") is not True:
+            raise BoxRuntimeCompatibilityError(
+                "JuiceFS workspaces require an updated Box Runtime"
             )
         if self._handler is handler:
             self._managed_turn_release = result.get("managed_turn_release") is True

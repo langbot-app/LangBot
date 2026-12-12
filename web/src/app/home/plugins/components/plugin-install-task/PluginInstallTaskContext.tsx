@@ -21,7 +21,27 @@ import {
 
 export { InstallStage } from './install-progress';
 
-export type PluginTaskOperation = 'install' | 'upgrade';
+export type PluginTaskOperation = 'install' | 'upgrade' | 'restore';
+
+/** `pluginName` of a restore-all task (Core reports `plugin_name: 'all'`). */
+export const RESTORE_ALL_PLUGIN_NAME = 'all';
+
+/**
+ * A restore re-prepares an already installed package: Core reports no
+ * download/validate steps, so the running stage is always "re-preparing".
+ */
+function stageFor(operation: PluginTaskOperation, action: string) {
+  const stage = mapActionToStage(action);
+  if (
+    operation === 'restore' &&
+    (stage === InstallStage.DOWNLOADING ||
+      stage === InstallStage.VALIDATING ||
+      stage === InstallStage.CHECKING)
+  ) {
+    return InstallStage.INSTALLING_DEPS;
+  }
+  return stage;
+}
 
 /** Re-submit the same install with an explicit `allow_incompatible=true`. */
 export type ResubmitIncompatibleInstall = () => Promise<AsyncTaskCreatedResp>;
@@ -132,9 +152,9 @@ export function pluginTaskKey(
   source: 'github' | 'marketplace' | 'local',
   operation: PluginTaskOperation = 'install',
 ) {
-  return operation === 'upgrade'
-    ? `upgrade-${source}-${taskId}`
-    : `${source}-${taskId}`;
+  return operation === 'install'
+    ? `${source}-${taskId}`
+    : `${operation}-${source}-${taskId}`;
 }
 
 /**
@@ -144,6 +164,7 @@ function isPluginInstallTask(name: string): boolean {
   return (
     name.startsWith('plugin-install-') ||
     name.startsWith('plugin-upgrade-') ||
+    name === 'plugin-restore' ||
     name.startsWith('mcp-install-') ||
     name.startsWith('skill-install-')
   );
@@ -159,9 +180,11 @@ export function asyncTaskToPluginInstallTask(
   const md = (task.task_context?.metadata ?? {}) as Record<string, unknown>;
   const action = task.task_context?.current_action || '';
   const operation: PluginTaskOperation =
-    md.operation === 'upgrade' || task.name.startsWith('plugin-upgrade-')
-      ? 'upgrade'
-      : 'install';
+    md.operation === 'restore' || task.name === 'plugin-restore'
+      ? 'restore'
+      : md.operation === 'upgrade' || task.name.startsWith('plugin-upgrade-')
+        ? 'upgrade'
+        : 'install';
   const done = task.runtime.done;
   const exception = task.runtime.exception;
 
@@ -176,7 +199,7 @@ export function asyncTaskToPluginInstallTask(
   if (done) {
     if (exception) {
       stage = InstallStage.ERROR;
-      failedStage = mapActionToStage(action);
+      failedStage = stageFor(operation, action);
       overallProgress = computeStageProgress({
         stage: failedStage,
         stageElapsedSeconds: 0,
@@ -187,7 +210,7 @@ export function asyncTaskToPluginInstallTask(
       overallProgress = 100;
     }
   } else {
-    stage = mapActionToStage(action);
+    stage = stageFor(operation, action);
     overallProgress = Math.min(
       INSTALL_PROGRESS_CAP,
       computeStageProgress({
@@ -346,11 +369,11 @@ export function PluginInstallTaskProvider({
                     return {
                       ...t,
                       stage: InstallStage.ERROR,
-                      failedStage: mapActionToStage(action),
+                      failedStage: stageFor(t.operation, action),
                       error: exception,
                       incompatibility: incompatibilityFromTask(res),
                       overallProgress: computeStageProgress({
-                        stage: mapActionToStage(action),
+                        stage: stageFor(t.operation, action),
                         stageElapsedSeconds: 0,
                       }),
                       currentAction: action,
@@ -379,7 +402,7 @@ export function PluginInstallTaskProvider({
                   };
                 }
 
-                const stage = mapActionToStage(action);
+                const stage = stageFor(t.operation, action);
                 // Reset the in-stage clock whenever the reported stage moves
                 // so drift reflects time spent in this stage, not the whole
                 // installation.
@@ -534,8 +557,10 @@ export function PluginInstallTaskProvider({
         stage:
           operation === 'upgrade'
             ? InstallStage.CHECKING
-            : InstallStage.DOWNLOADING,
-        overallProgress: operation === 'upgrade' ? 3 : 5,
+            : operation === 'restore'
+              ? InstallStage.INSTALLING_DEPS
+              : InstallStage.DOWNLOADING,
+        overallProgress: operation === 'install' ? 5 : 3,
         fileSize: params.fileSize,
         resubmitIncompatible: params.resubmitIncompatible,
         startedAt: Date.now(),

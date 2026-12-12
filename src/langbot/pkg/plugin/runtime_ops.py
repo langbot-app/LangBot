@@ -141,7 +141,7 @@ class RuntimeOpsReporter:
         return urlunsplit((scheme, netloc, '/healthz', '', ''))
 
     def start(self) -> None:
-        """Start the background sample loop once the control link is up."""
+        """Report Core connectivity independently of the control handshake."""
 
         if not self.enabled:
             return
@@ -194,8 +194,7 @@ class RuntimeOpsReporter:
     async def _collect_and_send(self) -> None:
         health = await self._fetch_health()
         if health is None:
-            self._dropped_total += 1
-            return
+            health = {}
         await self._post(self.build_payload(health))
 
     async def _fetch_health(self) -> dict[str, typing.Any] | None:

@@ -3,11 +3,13 @@ import wxoaMenu from './wxoa-menu/ja-JP';
 import pipelineMigration from './pipeline-migration/ja-JP';
 import pluginPermissions from './plugin-permissions/ja-JP';
 import pluginCompat from './plugin-compat/ja-JP';
+import pluginTombstone from './plugin-tombstone/ja-JP';
 import pluginWebhooks from './plugin-webhooks/ja-JP';
 import sessionPush from './session-push/ja-JP';
 const jaJP = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {

@@ -15,6 +15,7 @@ import {
   Sparkles,
   RefreshCcw,
   ShieldCheck,
+  RotateCcw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -27,6 +28,7 @@ import {
   usePluginInstallTasks,
   InstallStage,
   PluginInstallTask,
+  RESTORE_ALL_PLUGIN_NAME,
 } from './PluginInstallTaskContext';
 import { cn } from '@/lib/utils';
 
@@ -60,7 +62,10 @@ function TaskQueueItem({
   const isDone = task.stage === InstallStage.DONE;
   const isError = task.stage === InstallStage.ERROR;
   const isRunning = !isDone && !isError;
-  const StageIcon = STAGE_ICONS[task.stage] || Download;
+  const StageIcon =
+    task.operation === 'restore' && isRunning
+      ? RotateCcw
+      : STAGE_ICONS[task.stage] || Download;
   const TypeIcon = EXTENSION_TYPE_ICONS[task.extensionType] || Puzzle;
 
   const getTypeBadgeClass = () => {
@@ -89,6 +94,9 @@ function TaskQueueItem({
     if (task.operation === 'upgrade') {
       return t('plugins.installProgress.updateComplete');
     }
+    if (task.operation === 'restore') {
+      return t('pluginTombstone.restoreComplete');
+    }
     switch (task.extensionType) {
       case 'mcp':
         return t('plugins.installProgress.installCompleteMCP');
@@ -110,7 +118,9 @@ function TaskQueueItem({
       case InstallStage.INSTALLING_DEPS:
         return task.operation === 'upgrade'
           ? t('plugins.installProgress.applyingUpdate')
-          : t('plugins.installProgress.installingDeps');
+          : task.operation === 'restore'
+            ? t('pluginTombstone.restoringStage')
+            : t('plugins.installProgress.installingDeps');
       case InstallStage.INITIALIZING:
       case InstallStage.LAUNCHING:
         return t('plugins.installProgress.activating');
@@ -150,7 +160,12 @@ function TaskQueueItem({
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <div className="text-sm font-medium truncate">{task.pluginName}</div>
+          <div className="text-sm font-medium truncate">
+            {task.operation === 'restore' &&
+            task.pluginName === RESTORE_ALL_PLUGIN_NAME
+              ? t('pluginTombstone.allPlugins')
+              : task.pluginName}
+          </div>
           <Badge
             variant="outline"
             className={cn(
