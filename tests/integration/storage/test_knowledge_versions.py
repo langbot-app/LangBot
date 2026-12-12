@@ -1,6 +1,9 @@
 """Exercise scoped revision history and atomic publication through the normal HTTP and application APIs."""
 
 import asyncio
+import base64
+import io
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -8,9 +11,13 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from PIL import Image
+from langbot_plugin.api.entities.builtin.provider.message import Message
 
 from langbot.pkg.api.application import ApplicationAPIException
 from langbot.pkg.api.authz import Permission
+from langbot.pkg.api.context import ExecutionContext
+from langbot.pkg.rag.knowledge import document_images, vision
 from langbot.pkg.api.http.controller.groups.knowledge.base import KnowledgeBaseRouterGroup
 from langbot.pkg.api.http.service.knowledge import KnowledgeService
 from langbot.pkg.api.http.service.knowledge_documents import DocumentConflict, DocumentIndexError
@@ -130,6 +137,108 @@ async def test_version_contract_permissions_and_cascade(documents):
             sa.select(KnowledgeFileVersion.version).where(KnowledgeFileVersion.file_id == file_id)
         )
     ).all()
+
+
+def _png():
+    data = io.BytesIO()
+    Image.new('RGB', (2000, 250), 'blue').save(data, 'PNG')
+    return data.getvalue()
+
+
+async def test_images_require_a_bound_file_or_the_temporary_owner_and_follow_history(documents):
+    d = documents
+    service = d.ap.knowledge_service
+    viewer = replace(
+        d.context,
+        principal=replace(d.context.principal, account_uuid=str(uuid4())),
+        workspace=replace(d.context.workspace, permissions=frozenset({Permission.RESOURCE_VIEW.value})),
+    )
+    content = _png()
+    upload = await d.client.post(d.url + '/images', data=content, headers=d.headers)
+    assert upload.status_code == 200, await upload.get_data(as_text=True)
+    image_id = (await upload.get_json())['data']['id']
+    with pytest.raises(FileNotFoundError):
+        await service.read_document_image(viewer, d.kb_id, image_id)
+    with pytest.raises(ApplicationAPIException) as denied:
+        await d.ap.application_api.execute('knowledge.image.create', viewer, {'kb_uuid': d.kb_id, 'content': content})
+    assert denied.value.error.status_code == 403
+    uri = f'![board](kb-image:{image_id})'
+    doc = await service.create_document(d.context, d.kb_id, 'port', uri)
+    other = await service.create_document(d.context, d.kb_id, 'unrelated', 'nothing')
+    assert (await service.read_document_image(viewer, d.kb_id, image_id, doc['file_id']))['content'] == content
+    with pytest.raises(FileNotFoundError):
+        await service.read_document_image(viewer, d.kb_id, image_id, other['file_id'])
+    path = d.url + '/images/' + image_id + '?file_id=' + doc['file_id']
+    response = await d.client.get(path, headers=d.headers)
+    assert response.mimetype == 'image/png' and await response.get_data() == content
+    assert 'no-store' in response.headers['Cache-Control']
+    await service.save_document(d.context, d.kb_id, doc['file_id'], 1, 'updated')
+    assert (await d.client.get(path, headers=d.headers)).status_code == 200
+    restored = await service.restore_document_version(d.context, d.kb_id, doc['file_id'], 1, 2)
+    assert restored['markdown'] == uri
+    d.ap.rag_mgr.delete_knowledge_base = AsyncMock()
+    await service._delete_knowledge_base_records(d.context, d.kb_id)
+    assert (await d.ap.artifact_service.get(d.context, image_id))['lifecycle'] == 'temporary'
+
+
+async def test_saved_inline_images_are_deduplicated_and_invalid_images_do_not_publish(documents):
+    d = documents
+    service = d.ap.knowledge_service
+    sample = '![port](data:image/png;base64,' + base64.b64encode(_png()).decode() + ')'
+    doc = await service.create_document(d.context, d.kb_id, 'guide', sample + '\n' + sample)
+    left, right = doc['markdown'].splitlines()
+    assert left == right and left.startswith('![port](kb-image:art_')
+    assert 'base64' not in str(d.runtime.stage_markdown_index.await_args)
+    with pytest.raises(document_images.InvalidImage):
+        await service.save_document(d.context, d.kb_id, doc['file_id'], 1, '![x](data:image/png;base64,YWJj)')
+    assert await service.read_document(d.context, d.kb_id, doc['file_id']) == doc
+    d.runtime.stage_markdown_index.assert_awaited_once()
+    too_many = '\n'.join(f'![{i}](kb-image:art_{i:032x})' for i in range(33))
+    with pytest.raises(document_images.ImageBudget):
+        await service.create_document(d.context, d.kb_id, 'too many', too_many)
+
+
+async def test_model_images_are_scoped_to_the_selected_passage_and_not_written_back_to_history(documents):
+    d = documents
+    content = _png()
+    doc = await d.ap.knowledge_service.create_document(
+        d.context,
+        d.kb_id,
+        'boarding.md',
+        'Route 39\n\n![board](data:image/png;base64,' + base64.b64encode(content).decode() + ')',
+    )
+    query = SimpleNamespace()
+    entry = {'content': [{'type': 'text', 'text': 'Route 39'}], 'metadata': {'file_id': doc['file_id']}}
+    vision.remember_hits(query, d.kb_id, [entry])
+    registry = SimpleNamespace(is_resource_allowed=lambda *args: True)
+    model = SimpleNamespace(model_entity=SimpleNamespace(abilities=['vision']))
+    messages = [Message(role='tool', content=json.dumps([entry]), tool_call_id='lookup')]
+
+    async def resolved():
+        return await vision.with_knowledge_images(
+            d.ap, ExecutionContext.from_request(d.context), query, model, messages, {'run_id': 'run'}, registry
+        )
+
+    result = await resolved()
+    assert len(messages) == 1 and len(result) == 2 and result[-1].role == 'user'
+    data = result[-1].content[-1].image_base64
+    assert data.startswith('data:image/jpeg;base64,')
+    preview = base64.b64decode(data.split(',', 1)[1])
+    with Image.open(io.BytesIO(preview)) as image:
+        assert max(image.size) <= vision.MAX_EDGE and image.getpixel((0, 0))[2] > 200
+    assert 'base64' not in str(entry) and 'base64' not in messages[0].content
+    registry.is_resource_allowed = lambda *args: False
+    assert await resolved() is messages
+    registry.is_resource_allowed = lambda *args: True
+    model.model_entity.abilities = []
+    assert 'unavailable' in (await resolved())[-1].content[-1].text
+    model.model_entity.abilities = ['vision']
+    messages[0] = Message(role='user', content='Route 39')
+    assert await resolved() is messages
+    messages[0] = Message(role='user', content='langbot_retrieved_context Route 39')
+    assert (await resolved())[0].content[-1].image_base64
+    await d.ap.knowledge_service.save_document(d.context, d.kb_id, doc['file_id'], 1, 'Route 39 only')
+    assert await resolved() is messages
 
 
 async def test_failed_and_concurrent_edit_never_overwrite_a_published_revision(documents):

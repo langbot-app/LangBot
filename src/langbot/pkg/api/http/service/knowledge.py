@@ -676,8 +676,11 @@ class KnowledgeService(KnowledgeDocumentService):
                         holder_id=file.uuid,
                     )
             file_ids = [file.uuid for file in files]
+            from langbot.pkg.rag.knowledge.document_images import release_images
+
             for offset in range(0, len(file_ids), 500):
                 file_id_batch = file_ids[offset : offset + 500]
+                await release_images(self.ap, context, file_id_batch)
                 await uow.execute(
                     sqlalchemy.delete(persistence_rag.Chunk)
                     .where(persistence_rag.Chunk.workspace_uuid == workspace_uuid)

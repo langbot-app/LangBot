@@ -1,9 +1,11 @@
 from pathlib import PurePath
+from zipfile import BadZipFile
 from urllib.parse import quote
 
 import quart
 
 from .....application import ApplicationAPIException
+from ......rag.knowledge.document_images import InvalidImage
 from ......rag.knowledge.vector_index import VectorIndexConflict
 
 from ....authz import Permission, has_permission
@@ -175,12 +177,17 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             if not file_id:
                 return self.http_status(400, -1, 'File ID is required')
             parser_plugin_id = json_data.get('parser_plugin_id')
-            task_id = await self.ap.knowledge_service.store_file(
-                request_context,
-                knowledge_base_uuid,
-                file_id,
-                parser_plugin_id=parser_plugin_id,
-            )
+            try:
+                task_id = await self.ap.knowledge_service.store_file(
+                    request_context,
+                    knowledge_base_uuid,
+                    file_id,
+                    parser_plugin_id=parser_plugin_id,
+                )
+            except InvalidImage as exc:
+                return self.http_status(exc.status_code, exc.code, str(exc))
+            except (ValueError, BadZipFile):
+                return self.http_status(400, 'invalid_input', 'Invalid or unsupported document upload.')
             return self.success({'task_id': task_id})
 
         async def document_operation(action, context, kb_id, *, file_id=None, version=None, has_body=False):
@@ -198,6 +205,52 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             response = self.success(data=result)
             response.headers['Cache-Control'] = 'private, no-store'
             return response
+
+        @self.route(
+            '/<knowledge_base_uuid>/images',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def upload_image(knowledge_base_uuid: str, request_context: RequestContext):
+            try:
+                result = await self.ap.application_api.execute(
+                    'knowledge.image.create',
+                    request_context,
+                    {'kb_uuid': knowledge_base_uuid, 'content': await quart.request.get_data(cache=False)},
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            return self.success(data=result)
+
+        @self.route(
+            '/<knowledge_base_uuid>/images/<artifact_id>',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def read_image(knowledge_base_uuid: str, artifact_id: str, request_context: RequestContext):
+            try:
+                result = await self.ap.application_api.execute(
+                    'knowledge.image.get',
+                    request_context,
+                    {
+                        'kb_uuid': knowledge_base_uuid,
+                        'artifact_id': artifact_id,
+                        'file_id': quart.request.args.get('file_id'),
+                    },
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            return quart.Response(
+                result['content'],
+                mimetype=result['mime_type'],
+                headers={
+                    'Cache-Control': 'private, no-store',
+                    'X-Content-Type-Options': 'nosniff',
+                    'Content-Security-Policy': 'sandbox',
+                },
+            )
 
         @self.route(
             '/<knowledge_base_uuid>/documents',

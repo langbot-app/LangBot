@@ -155,7 +155,7 @@ async def test_runtime_knowledge_base_store_artifact_schedules_file_with_source_
     }
     assert parser_plugin_id == 'parser-a'
     assert file_size == 123
-    assert runtime._schedule_file.await_args.kwargs == {'source_context': request, 'upload_key': None}
+    assert runtime._schedule_file.await_args.kwargs == {'source_context': request, 'upload_key': None, 'archive': None}
 
 
 @pytest.mark.asyncio
