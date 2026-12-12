@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="GWPad">
+  <defs>
+    <linearGradient id="gwpad-green" x1="20%" y1="90%" x2="80%" y2="10%">
+      <stop stop-color="#07845f"/>
+      <stop offset=".53" stop-color="#25a46b"/>
+      <stop offset="1" stop-color="#66c779"/>
+    </linearGradient>
+  </defs>
+  <circle cx="100" cy="100" r="100" fill="url(#gwpad-green)"/>
+  <g fill="#fcf8ec">
+    <path d="M44 182.85Q56 160 76 160H124Q144 160 156 182.85A100 100 0 0 1 44 182.85Z"/>
+    <circle cx="100" cy="34" r="7.5"/>
+    <path d="M96.5 38h7v24h-7z"/>
+    <path d="M43 86a17 17 0 0 1 17-17h23c3-7 9-11 17-11s14 4 17 11h5q8 0 8 7v4c0 6 6 8 11 4l7-6c4-3 9 1 9 9v48a17 17 0 0 1-17 17H60a17 17 0 0 1-17-17Z"/>
+    <path d="M134 70c-9-3-15-10-15-20 0-12 11-22 25-22s26 10 26 22c0 11-10 20-23 21l-10 9q-3 2-3-2Z"/>
+  </g>
+  <g fill="#36ae6b">
+    <circle cx="132.5" cy="50" r="3.8"/>
+    <circle cx="144.5" cy="50" r="3.8"/>
+    <circle cx="156.5" cy="50" r="3.8"/>
+  </g>
+  <g fill="#101419">
+    <ellipse cx="78" cy="105" rx="7.2" ry="8.5"/>
+    <ellipse cx="122" cy="105" rx="7.2" ry="8.5"/>
+  </g>
+  <path d="M82 128Q100 143 118 128" fill="none" stroke="#101419" stroke-width="6.5" stroke-linecap="round"/>
+</svg>

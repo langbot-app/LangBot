@@ -1,0 +1,67 @@
+apiVersion: v1
+kind: MessagePlatformAdapter
+metadata:
+  name: gwpad
+  label:
+    en_US: Personal WeChat · GWPad (formerly WeChatPadPro)
+    zh_Hans: 个人微信 · GWPad（原 WeChatPadPro）
+    zh_Hant: 個人微信 · GWPad（原 WeChatPadPro）
+    ja_JP: 個人 WeChat · GWPad（旧 WeChatPadPro）
+  description:
+    en_US: Connect a signed-in GWPad Local or Cloud account via WebSocket.
+    zh_Hans: 通过 WebSocket 连接已登录的 GWPad 本地版或云端版账号。
+    zh_Hant: 透過 WebSocket 連線已登入的 GWPad 本機版或雲端版帳號。
+  icon: gwpad.svg
+spec:
+  categories: [china]
+  help_links:
+    zh: https://langbot.app/docs/zh/usage/platforms/wechat/gwpad
+    en: https://langbot.app/docs/en/usage/platforms/wechat/gwpad
+    ja: https://langbot.app/docs/ja/usage/platforms/wechat/gwpad
+  config:
+    - name: mode
+      label: { en_US: Deployment, zh_Hans: 部署模式, zh_Hant: 部署模式 }
+      type: select
+      options:
+        - name: local
+          label: { en_US: Local, zh_Hans: 本地版, zh_Hant: 本機版 }
+        - name: cloud
+          label: { en_US: Cloud, zh_Hans: 云端版, zh_Hant: 雲端版 }
+      required: true
+      default: local
+    - name: access_token
+      label: { en_US: Account Access Token, zh_Hans: 账号访问令牌, zh_Hant: 帳號存取權杖 }
+      description:
+        en_US: Use the selected account's Local Access Token or Cloud Access Token. Keep admin keys out of LangBot.
+        zh_Hans: 填写对应账号的本地 Access Token 或 Cloud Access Token，请勿填写管理员密钥。
+        zh_Hant: 填寫對應帳號的本機 Access Token 或 Cloud Access Token，請勿填寫管理員密鑰。
+      type: secret
+      required: true
+      default: ""
+    - name: api_url
+      label: { en_US: API URL, zh_Hans: API 地址, zh_Hant: API 位址 }
+      description:
+        en_US: "Local requires a reachable URL such as http://gwpad:18062/api. Leave blank for https://api.gwpad.com/v1 in Cloud."
+        zh_Hans: "本地版必填，例如 http://gwpad:18062/api。云端版留空使用 https://api.gwpad.com/v1。"
+        zh_Hant: "本機版必填，例如 http://gwpad:18062/api。雲端版留空使用 https://api.gwpad.com/v1。"
+      type: string
+      required: false
+      default: ""
+    - name: websocket_url
+      label: { en_US: WebSocket URL, zh_Hans: WebSocket 地址, zh_Hant: WebSocket 位址 }
+      description:
+        en_US: "Local requires e.g. ws://gwpad:18089/ws/sync. Cloud defaults to wss://<API host>/ws/sync. Omit query parameters."
+        zh_Hans: "本地版必填，例如 ws://gwpad:18089/ws/sync。云端版留空使用 API 同域名。无需拼接票据。"
+        zh_Hant: "本機版必填，例如 ws://gwpad:18089/ws/sync。雲端版留空使用 API 同網域。無需拼接票據。"
+      type: string
+      required: false
+      default: ""
+  supported_events: [message.received]
+  supported_apis:
+    required: [send_message, reply_message]
+    optional: []
+  platform_specific_apis: []
+execution:
+  python:
+    path: ./adapter.py
+    attr: GWPadAdapter
