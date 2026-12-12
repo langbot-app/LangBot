@@ -281,10 +281,12 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
         <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
       </Suspense>
 
-      <SidebarInset>
+      <SidebarInset className={knowledgeDetail ? 'group/knowledge' : undefined}>
         <header
           className={cn(
             'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
+            knowledgeDetail &&
+              'group-has-data-[knowledge-reader]/knowledge:hidden',
             canvas
               ? '@container/header h-12 border-b'
               : 'h-16 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12',
@@ -378,12 +380,14 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
           className={cn(
             'min-h-0 min-w-0 flex-1 overflow-hidden',
             !canvas && 'px-4 pb-4 pt-0',
+            knowledgeDetail && 'has-data-[knowledge-reader]:p-0',
           )}
         >
           <div
             className={cn(
               'mx-auto h-full w-full min-w-0',
               !canvas && HOME_CONTENT_MAX_WIDTH,
+              knowledgeDetail && 'has-data-[knowledge-reader]:max-w-none',
             )}
           >
             {/* Keep the shell (sidebar/header) visible while a lazily loaded

@@ -1,0 +1,138 @@
+/* The reader, history preview and TipTap share document typography. */
+.kb-document {
+  --kb-page-top: clamp(2rem, 5.2vh, 4rem);
+  --kb-title-size: clamp(1.5rem, 2.1vw, 1.8125rem);
+  --kb-gap: 1.6rem;
+  scrollbar-gutter: stable both-edges;
+}
+
+.kb-document .kb-canvas {
+  display: flex;
+  flex-direction: column;
+  margin-inline: auto;
+  width: min(45rem, 100% - clamp(2rem, 8vw, 7rem));
+  min-height: 100%;
+  padding-block: var(--kb-page-top) 5rem;
+}
+
+.kb-canvas[data-editable='true'] {
+  cursor: text;
+}
+.kb-document .kb-editor {
+  flex: 1;
+  min-width: 0;
+}
+.kb-document .markdown-body {
+  font-family: inherit;
+  font-size: 1rem;
+  line-height: 1.8;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.kb-document .markdown-body :is(h1, h2, h3, h4, h5, h6),
+.kb-document .kb-title {
+  border: 0;
+  padding: 0;
+  margin: 1.85em 0 0.65em;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+}
+
+.kb-document .markdown-body > :first-child,
+.kb-document .kb-title {
+  margin-top: 0;
+}
+.kb-document .markdown-body h1,
+.kb-document .kb-title {
+  font-size: var(--kb-title-size);
+  margin-bottom: var(--kb-gap);
+  letter-spacing: -0.028em;
+}
+
+.kb-document .kb-title::after,
+.kb-document .markdown-body > h1:first-child::after {
+  content: var(--kb-edited, none);
+  display: block;
+  margin-top: 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+  pointer-events: none;
+  user-select: none;
+}
+
+.kb-document .markdown-body h2 {
+  font-size: 1.3125rem;
+  margin-top: 1.55em;
+}
+.kb-document .markdown-body h3 {
+  font-size: 1.125rem;
+}
+.kb-document .markdown-body p {
+  margin-block: 0 0.85em;
+}
+.kb-document .markdown-body :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+.kb-document .markdown-body li p {
+  margin-block: 0;
+}
+.kb-document .markdown-body li::marker {
+  color: var(--muted-foreground);
+}
+.kb-document .markdown-body :is(a, button) {
+  color: var(--primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+.kb-document .markdown-body blockquote {
+  padding-inline: 1rem;
+  border-inline-start: 3px solid var(--border);
+  color: var(--muted-foreground);
+}
+.kb-document .markdown-body pre {
+  background: var(--muted);
+  border-radius: 0.5rem;
+  line-height: 1.65;
+}
+.kb-document .markdown-body table {
+  font-size: 0.9375rem;
+}
+.kb-document .markdown-body :is(th, td) {
+  padding: 0.45rem 0.875rem;
+  border-color: var(--border);
+  text-align: start;
+}
+.kb-document .markdown-body :is(th, td) p {
+  margin: 0;
+}
+.kb-document .markdown-body table tr:nth-child(even) {
+  background: transparent;
+}
+.kb-document .markdown-body table th {
+  background: var(--muted);
+  font-weight: 500;
+}
+.kb-document .markdown-body .tableWrapper {
+  overflow-x: auto;
+}
+
+@media (max-width: 640px) {
+  .kb-document {
+    scrollbar-gutter: auto;
+    --kb-gap: 1.25rem;
+    --kb-page-top: 1.75rem;
+  }
+  .kb-document .kb-canvas {
+    width: calc(100% - 2.5rem);
+  }
+}

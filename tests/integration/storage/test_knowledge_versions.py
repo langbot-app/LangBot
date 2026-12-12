@@ -114,9 +114,13 @@ async def test_version_contract_permissions_and_cascade(documents):
     stale = await d.client.post(path + '/versions/1/restore', headers=d.headers, json={'expected_version': 1})
     assert stale.status_code == 409
     restored = await d.client.post(path + '/versions/1/restore', headers=d.headers, json={'expected_version': 2})
-    assert (await restored.get_json())['data'] == {**first, 'version': 3}
+    result = (await restored.get_json())['data']
+    assert result == {**first, 'version': 3, 'created_at': result['created_at']}
     versions = await d.client.get(path + '/versions', headers=d.headers)
-    assert [v['version'] for v in (await versions.get_json())['data']['versions']] == [3, 2, 1]
+    history = (await versions.get_json())['data']['versions']
+    assert [v['version'] for v in history] == [3, 2, 1]
+    assert result['created_at'] == history[0]['created_at']
+    assert first['created_at'] == history[-1]['created_at']
     old = await d.client.get(path + '/versions/2', headers=d.headers)
     assert (await old.get_json())['data']['markdown'] == '# New\n'
     assert (await d.client.get(path + '/versions/100', headers=d.headers)).status_code == 404

@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { FilePlus2, Plus, Upload } from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  CircleHelp,
+  FilePlus2,
+  Files,
+  FolderOpen,
+  Plus,
+  Upload,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import type {
@@ -10,6 +18,23 @@ import type {
 import type { I18nObject, CustomApiError } from '@/app/infra/entities/common';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from '@/components/ui/breadcrumb';
+import {
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
+import { SidebarTrigger } from '@/components/ui/sidebar';
+import { sidebarConfigList } from '@/app/home/components/home-sidebar/sidbarConfigList';
+import { extractI18nObject } from '@/i18n/I18nProvider';
 import {
   Tooltip,
   TooltipContent,
@@ -33,8 +58,14 @@ import {
 } from '@/components/ui/dropdown-menu';
 import DocumentRow from './DocumentRow';
 
+const helpLink = sidebarConfigList.find(
+  (item) => item.id === 'knowledge',
+)?.helpLink;
+
 export default function KBDoc({
   kbId,
+  kbName,
+  libraryActions,
   workspaceUuid,
   canManage,
   supportsDocuments,
@@ -46,6 +77,8 @@ export default function KBDoc({
   onRetrieve,
 }: {
   kbId: string;
+  kbName: string;
+  libraryActions: ReactNode;
   workspaceUuid: string;
   canManage: boolean;
   supportsDocuments: boolean;
@@ -61,6 +94,13 @@ export default function KBDoc({
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const directoryTitle = useRef<HTMLHeadingElement>(null);
+  const createAfterClose = useRef(false);
+  const previousDocument = useRef<string | null>(null);
+  const [actionsContainer, setActionsContainer] =
+    useState<HTMLDivElement | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<KnowledgeBaseFile | null>(
     null,
   );
@@ -120,6 +160,25 @@ export default function KBDoc({
 
   const selected =
     files?.find((file) => file.uuid === selection?.id) ?? files?.[0];
+  const documentName = creating
+    ? draftName.trim() || t('knowledge.editor.untitled')
+    : selected?.display_name || selected?.file_name;
+
+  function selectDocument(id: string) {
+    if (id === 'new-document' && !creating) {
+      previousDocument.current = selected?.uuid ?? null;
+      setDraftName(drafts.current.get('')?.name ?? '');
+    }
+    // Wait until the mobile drawer releases its focus trap before mounting the title input.
+    createAfterClose.current = directoryOpen && id === 'new-document';
+    setDirectoryOpen(false);
+    if (!createAfterClose.current) onSelect(id);
+  }
+
+  function upload() {
+    setDirectoryOpen(false);
+    setUploadOpen(true);
+  }
 
   function saved(document: KnowledgeDocument, name: string, created: boolean) {
     setFiles((previous) => {
@@ -141,7 +200,10 @@ export default function KBDoc({
         ) ?? null
       );
     });
-    if (created) onSelect(document.file_id);
+    if (created) {
+      setDraftName('');
+      onSelect(document.file_id);
+    }
     setRefresh((n) => n + 1);
   }
 
@@ -179,100 +241,239 @@ export default function KBDoc({
       type="button"
       size="icon"
       variant="ghost"
-      className="size-8"
+      className="size-7 text-muted-foreground hover:text-foreground [&_svg]:size-[18px]"
       aria-label={addLabel}
-      onClick={supportsDocuments ? undefined : () => setUploadOpen(true)}
+      onClick={supportsDocuments ? undefined : upload}
     >
       <Plus className="size-4" aria-hidden="true" />
     </Button>
   );
+  const directory = (
+    <aside className="flex h-full min-h-0 min-w-0 flex-col bg-muted/20">
+      <div className="flex h-12 shrink-0 items-center gap-1 px-2">
+        <SidebarTrigger className="hidden text-muted-foreground @3xl/reader:inline-flex" />
+        <h2
+          title={kbName}
+          className="min-w-0 flex-1 truncate text-sm font-semibold"
+        >
+          {kbName}
+        </h2>
+        {canManage && (
+          <DropdownMenu>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                {supportsDocuments ? (
+                  <DropdownMenuTrigger asChild>{addButton}</DropdownMenuTrigger>
+                ) : (
+                  addButton
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom" sideOffset={4}>
+                {addLabel}
+              </TooltipContent>
+            </Tooltip>
+            {supportsDocuments && (
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={(event) => {
+                  if (creating) event.preventDefault();
+                }}
+              >
+                <DropdownMenuItem
+                  onSelect={() => selectDocument('new-document')}
+                >
+                  <FilePlus2 />
+                  {t('knowledge.editor.create')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={upload}>
+                  <Upload />
+                  {t('knowledge.documentsTab.confirmUpload')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            )}
+          </DropdownMenu>
+        )}
+      </div>
+      {files && (
+        <nav
+          aria-label={t('knowledge.documents')}
+          className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pb-3"
+        >
+          {files.map((file) => (
+            <DocumentRow
+              key={file.uuid}
+              file={file}
+              selected={!creating && selected?.uuid === file.uuid}
+              canManage={canManage}
+              onSelect={selectDocument}
+              onRename={rename}
+              onDelete={setDeleteTarget}
+            />
+          ))}
+        </nav>
+      )}
+    </aside>
+  );
+
+  const help = helpLink && (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          asChild
+          variant="ghost"
+          size="icon"
+          className="size-8 text-muted-foreground/80"
+        >
+          <a
+            href={extractI18nObject(helpLink)}
+            aria-label={t('common.helpDocs')}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <CircleHelp aria-hidden="true" />
+          </a>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{t('common.helpDocs')}</TooltipContent>
+    </Tooltip>
+  );
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[auto_1fr] border-t md:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)] md:grid-rows-1">
-      <aside className="flex min-h-0 min-w-0 flex-col border-b md:border-b-0 md:border-e">
-        <div className="flex min-h-12 items-center justify-between gap-2 px-2">
-          <h2 className="px-2 text-sm font-semibold">
-            {t('knowledge.documents')}
-          </h2>
-          {canManage && (
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  {supportsDocuments ? (
-                    <DropdownMenuTrigger asChild>
-                      {addButton}
-                    </DropdownMenuTrigger>
-                  ) : (
-                    addButton
-                  )}
-                </TooltipTrigger>
-                <TooltipContent side="bottom" sideOffset={4}>
-                  {addLabel}
-                </TooltipContent>
-              </Tooltip>
-              {supportsDocuments && (
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => onSelect('new-document')}>
-                    <FilePlus2 />
-                    {t('knowledge.editor.create')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setUploadOpen(true)}>
-                    <Upload />
-                    {t('knowledge.documentsTab.confirmUpload')}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
+    <div
+      data-knowledge-reader
+      className="@container/reader flex h-full min-h-0"
+    >
+      <div className="hidden w-60 shrink-0 border-e border-border/75 @3xl/reader:block">
+        {directory}
+      </div>
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border/75 px-2 @3xl/reader:ps-5 @3xl/reader:pe-3">
+          <SidebarTrigger className="text-muted-foreground @3xl/reader:hidden" />
+          <Sheet open={directoryOpen} onOpenChange={setDirectoryOpen}>
+            <SheetTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={t('knowledge.documents')}
+                className="size-8 text-muted-foreground @3xl/reader:hidden"
+              >
+                <Files aria-hidden="true" />
+              </Button>
+            </SheetTrigger>
+            <SheetContent
+              side="left"
+              aria-describedby={undefined}
+              className="w-72 gap-0 p-0 [&_aside>div:first-child]:ps-4 [&_aside>div:first-child]:pe-11"
+              onOpenAutoFocus={(event) => {
+                event.preventDefault();
+                directoryTitle.current?.focus();
+              }}
+              onCloseAutoFocus={(event) => {
+                if (createAfterClose.current) {
+                  event.preventDefault();
+                  createAfterClose.current = false;
+                  onSelect('new-document');
+                } else if (uploadOpen) event.preventDefault();
+              }}
+            >
+              <SheetTitle
+                ref={directoryTitle}
+                tabIndex={-1}
+                className="sr-only"
+              >
+                {t('knowledge.documents')}
+              </SheetTitle>
+              {directory}
+              <div className="flex shrink-0 items-center gap-1 border-t p-2">
+                {help}
+                {libraryActions}
+              </div>
+            </SheetContent>
+          </Sheet>
+          <Breadcrumb className="min-w-0 flex-1">
+            <BreadcrumbList className="flex-nowrap gap-2">
+              <BreadcrumbItem className="hidden shrink-0 @xl/reader:flex">
+                <BreadcrumbLink asChild>
+                  <Link to="/home/knowledge">{t('knowledge.title')}</Link>
+                </BreadcrumbLink>
+              </BreadcrumbItem>
+              <BreadcrumbSeparator className="hidden text-muted-foreground/70 @xl/reader:block" />
+              <BreadcrumbItem className="min-w-0">
+                <BreadcrumbPage
+                  title={documentName || kbName}
+                  className="truncate"
+                >
+                  {documentName || kbName}
+                </BreadcrumbPage>
+              </BreadcrumbItem>
+            </BreadcrumbList>
+          </Breadcrumb>
+          <div className="hidden @xl/reader:flex">{help}</div>
+          <div className="hidden items-center gap-1 @sm/reader:flex">
+            {libraryActions}
+          </div>
+          <div
+            ref={setActionsContainer}
+            className="flex shrink-0 items-center gap-1 empty:hidden"
+          />
+        </header>
+        <div className="min-h-0 flex-1 overflow-hidden">
+          {failed ? (
+            <EntityLoadState error onRetry={() => setRefresh((n) => n + 1)} />
+          ) : !files ? (
+            <EntityLoadState />
+          ) : creating || selected ? (
+            <DocumentPanel
+              key={creating ? 'new-document' : selected!.uuid}
+              actionsContainer={actionsContainer}
+              onDraftNameChange={setDraftName}
+              file={creating ? undefined : selected}
+              files={files}
+              kbId={kbId}
+              workspaceUuid={workspaceUuid}
+              page={
+                selection?.id === selected?.uuid ? selection?.page : undefined
+              }
+              canManage={canManage}
+              supportsDocuments={supportsDocuments}
+              drafts={drafts.current}
+              onSaved={saved}
+              onCancelNew={() => {
+                setDraftName('');
+                onSelect(previousDocument.current);
+              }}
+              onSelect={onSelect}
+              onRetrieve={onRetrieve}
+            />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 px-6 pb-12 text-center">
+              <FolderOpen
+                className="mb-2 size-9 text-muted-foreground/60"
+                strokeWidth={1.4}
+                aria-hidden="true"
+              />
+              <p className="text-base font-medium">
+                {t('knowledge.documentsTab.noResults')}
+              </p>
+              {canManage && supportsDocuments && (
+                <p className="hidden text-sm text-muted-foreground @3xl/reader:block">
+                  {t('knowledge.editor.emptyHint')}
+                </p>
               )}
-            </DropdownMenu>
+              {canManage && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="@3xl/reader:hidden"
+                  onClick={() => setDirectoryOpen(true)}
+                >
+                  <Files aria-hidden="true" />
+                  {t('knowledge.documents')}
+                </Button>
+              )}
+            </div>
           )}
         </div>
-        {files && (
-          <nav
-            aria-label={t('knowledge.documents')}
-            className="flex max-h-40 flex-col gap-1 overflow-y-auto px-2 pb-2 md:max-h-none"
-          >
-            {files.map((file) => (
-              <DocumentRow
-                key={file.uuid}
-                file={file}
-                selected={!creating && selected?.uuid === file.uuid}
-                canManage={canManage}
-                onSelect={onSelect}
-                onRename={rename}
-                onDelete={setDeleteTarget}
-              />
-            ))}
-          </nav>
-        )}
-      </aside>
-      <section className="min-h-0 min-w-0 overflow-y-auto">
-        {failed ? (
-          <EntityLoadState error onRetry={() => setRefresh((n) => n + 1)} />
-        ) : !files ? (
-          <EntityLoadState />
-        ) : creating || selected ? (
-          <DocumentPanel
-            key={creating ? 'new-document' : selected!.uuid}
-            file={creating ? undefined : selected}
-            files={files}
-            kbId={kbId}
-            workspaceUuid={workspaceUuid}
-            page={
-              selection?.id === selected?.uuid ? selection?.page : undefined
-            }
-            canManage={canManage}
-            supportsDocuments={supportsDocuments}
-            drafts={drafts.current}
-            onSaved={saved}
-            onCancelNew={() => onSelect(null)}
-            onSelect={onSelect}
-            onRetrieve={onRetrieve}
-          />
-        ) : (
-          <div className="flex min-h-56 items-center justify-center p-6">
-            <p className="text-sm text-muted-foreground">
-              {t('knowledge.documentsTab.noResults')}
-            </p>
-          </div>
-        )}
       </section>
       {canManage && (
         <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>

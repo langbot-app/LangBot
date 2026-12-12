@@ -10,6 +10,7 @@ import type {
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
 import '@/styles/github-markdown.css';
+import DocumentCanvas from './DocumentCanvas';
 
 export function DocumentMarkdown({
   text,
@@ -100,6 +101,7 @@ function OriginalReader({
   onSelect,
   page,
   onMissing,
+  onEdit,
 }: ReaderProps & { onMissing: () => void }) {
   const { t } = useTranslation();
   const [original, setOriginal] = useState<Original | null>(null);
@@ -164,7 +166,15 @@ function OriginalReader({
       </p>
     );
   return (
-    <article className="mx-auto w-full max-w-4xl overflow-y-auto px-5 pb-10 pt-4 md:px-10">
+    <DocumentCanvas
+      editedAt={file.created_at}
+      title={
+        original.type === 'markdown' && /^\s*#\s/.test(original.text)
+          ? undefined
+          : file.display_name || file.file_name
+      }
+      onClick={original.type === 'markdown' ? onEdit : undefined}
+    >
       {original.type === 'markdown' ? (
         <DocumentMarkdown
           text={original.text}
@@ -176,7 +186,7 @@ function OriginalReader({
           {original.text}
         </pre>
       )}
-    </article>
+    </DocumentCanvas>
   );
 }
 
@@ -187,6 +197,7 @@ type ReaderProps = {
   files: KnowledgeBaseFile[];
   onSelect: (id: string) => void;
   page?: number;
+  onEdit?: React.MouseEventHandler<HTMLElement>;
 };
 
 function ChunkReader({

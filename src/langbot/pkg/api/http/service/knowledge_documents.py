@@ -142,7 +142,7 @@ class KnowledgeDocumentService:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_VIEW)
         file = await self._editable_file(runtime, execution, kb_uuid, file_id)
         document = await self._snapshot(execution, file, file.document_version)
-        return {'file_id': file_id, 'version': document['version'], 'markdown': document['markdown']}
+        return {'file_id': file_id, **document}
 
     async def list_document_versions(self, context: RequestContext, kb_uuid: str, file_id: str) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_VIEW)
@@ -254,7 +254,11 @@ class KnowledgeDocumentService:
                     if changed.rowcount != 1:
                         raise DocumentConflict('The document changed. Reload the latest version before saving.')
                 revision = sa.insert(KnowledgeFileVersion).values(workspace_uuid=workspace, file_id=file.uuid)
-                await uow.execute(revision.values(version=version, markdown=markdown))
+                created_at = (
+                    await uow.execute(
+                        revision.values(version=version, markdown=markdown).returning(KnowledgeFileVersion.created_at)
+                    )
+                ).scalar_one()
                 try:
                     await runtime.publish_markdown_index(execution, file, generation)
                 except (WorkspaceNotFoundError, VectorIndexConflict):
@@ -268,4 +272,4 @@ class KnowledgeDocumentService:
             await self._discard_generation(
                 runtime, execution, file.index_generation or file.engine_document_id or file.uuid
             )
-        return {'file_id': file.uuid, 'version': version, 'markdown': markdown}
+        return {'file_id': file.uuid, 'version': version, 'markdown': markdown, 'created_at': created_at.isoformat()}

@@ -195,6 +195,11 @@ test('a document list refresh during auto-upload does not submit the same file t
   });
   let uploads = 0;
   let linked = 0;
+  await page.route(
+    '**/api/v1/knowledge/bases/docs/files/previous/chunks?**',
+    (route) =>
+      route.fulfill({ json: { code: 0, data: { items: [], total: 0 } } }),
+  );
   await page.route('**/api/v1/knowledge/bases/docs/files', async (route) => {
     await uploading;
     const files = [
