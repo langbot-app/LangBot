@@ -46,6 +46,8 @@ async def provider(monkeypatch):
         calls.append(
             (request.method, await request.json() if request.method == "POST" else None)
         )
+        if request.path == "/v2/sandboxes":
+            return web.json_response([])
         if request.method == "POST":
             return web.json_response(sandbox, status=201)
         if request.method == "DELETE":
@@ -60,6 +62,8 @@ async def provider(monkeypatch):
                 startedAt="2026-01-01T00:00:00Z",
                 endAt="2026-01-01T01:00:00Z",
                 diskSizeMB=1024,
+                pausedRetentionSeconds=None,
+                expiresAt=None,
             )
         )
 
@@ -195,13 +199,13 @@ async def test_usage_controls_require_authenticated_host(action):
         handler.validate_inbound_action_context(action.value, None)
 
 
-async def test_resize_replaces_only_unbound_managed_sandbox(provider, tmp_path):
-    state, calls, spec = provider
+async def managed_runtime(tmp_path):
     runtime = BoxRuntime(_LOG, data_dir=tmp_path)
     runtime.init(
         {"backend": "e2b", "admission": {"required": True, "required_backend": "e2b"}}
     )
     assert (await runtime.get_backend_info())["sandbox_billing_version"] == 1
+    await runtime.initialize()
     await runtime.upsert_sandbox_admission_grant(
         SandboxAdmissionGrant(
             instance_uuid=_CONTEXT.instance_uuid,
@@ -213,6 +217,36 @@ async def test_resize_replaces_only_unbound_managed_sandbox(provider, tmp_path):
             max_managed_processes=0,
         )
     )
+    return runtime
+
+
+async def test_managed_pause_excludes_sleep_from_usage(provider, tmp_path, monkeypatch):
+    state, _, spec = provider
+    runtime = await managed_runtime(tmp_path)
+    await runtime.create_session(spec, _CONTEXT)
+    session = runtime._sessions["s"]
+    session.managed_turns = set()
+    monkeypatch.setattr(session.backend, "pause_managed_session", AsyncMock())
+    monkeypatch.setattr(session.backend, "resume_managed_session", AsyncMock())
+    start = session.active_started_at
+    clock = "langbot_plugin.box.runtime.time.time"
+    monkeypatch.setattr(clock, lambda: start + 10)
+    await runtime._pause_managed_session(session)
+    state["state"] = "paused"
+    await runtime.emit_active_usage_checkpoints(now=start + 100)
+    assert runtime._sessions["s"] is session and session.needs_resume
+    state["state"] = "running"
+    monkeypatch.setattr(clock, lambda: start + 105)
+    await runtime.create_session(spec, _CONTEXT)
+    monkeypatch.setattr(clock, lambda: start + 110)
+    await runtime.finalize_usage()
+    assert [r["duration_seconds"] for r in runtime.peek_usage_records()] == [10, 5]
+    await runtime.shutdown()
+
+
+async def test_resize_replaces_only_unbound_managed_sandbox(provider, tmp_path):
+    state, calls, spec = provider
+    runtime = await managed_runtime(tmp_path)
     initial = await runtime.create_session(spec, _CONTEXT)
     resized = spec.model_copy(
         update={"cpus": 1.0, "memory_mb": 2048, "sandbox_config_revision": 10}

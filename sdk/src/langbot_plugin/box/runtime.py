@@ -2339,6 +2339,12 @@ done
                 session.needs_resume = True
                 session.liveness_checked_at = None
             try:
+                if session.info.credential_source == "platform":
+                    async with session.usage_lock:
+                        await self._confirm_usage(session, time.time())
+                        await self._emit_session_usage(
+                            session, now=session.confirmed_at, final=True
+                        )
                 await asyncio.wait_for(
                     session.backend.pause_managed_session(session.info), timeout=35
                 )
@@ -2367,7 +2373,18 @@ done
                 if self._occupied_session_slots() >= self.max_sessions:
                     raise BoxCapacityExceededError("Box session capacity reached")
                 self._paused_session_ids.remove(sid)
-        await session.backend.resume_managed_session(session.info)
+        if session.info.credential_source == "platform":
+            async with session.usage_lock:
+                # Retry a failed outbox commit before starting another window.
+                await self._emit_session_usage(
+                    session, now=session.confirmed_at, final=True
+                )
+                await session.backend.resume_managed_session(session.info)
+                if not await self._confirm_usage(session, time.time()):
+                    raise BoxError("Cannot verify resumed platform sandbox")
+                session.billed_up_to = session.confirmed_at
+        else:
+            await session.backend.resume_managed_session(session.info)
         async with self._lock:
             self._require_admission_locked(context)
             if self._sessions.get(sid) is not session or session.closing:
@@ -4050,7 +4067,7 @@ done
         async def checkpoint(session: _RuntimeSession):
             try:
                 async with session.usage_lock:
-                    if session.closing:
+                    if session.closing or session.needs_resume:
                         return
                     try:
                         running = await self._confirm_usage(session, ts)
@@ -4209,7 +4226,8 @@ done
                 if runtime_session.info.credential_source == "platform":
                     async with runtime_session.usage_lock:
                         try:
-                            await self._confirm_usage(runtime_session, time.time())
+                            if not runtime_session.needs_resume:
+                                await self._confirm_usage(runtime_session, time.time())
                         except BoxError as exc:
                             self.logger.warning(
                                 "Unconfirmed sandbox stop for %s: %s", session_id, exc

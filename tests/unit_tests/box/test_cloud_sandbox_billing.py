@@ -23,8 +23,8 @@ from langbot.pkg.cloud.sandbox_config import (
     CloudSandboxConfigSnapshot,
     CloudSandboxConfigSyncService,
 )
-from tests.unit_tests.box.test_box_service import _InProcessBoxRuntimeClient
 from tests.utils.artifact_store import _artifact_store  # noqa: F401 -- fixture
+from tests.utils.box import InProcessBoxRuntimeClient, make_app
 
 
 _CONTEXT = ExecutionContext(
@@ -248,7 +248,8 @@ async def test_box_service_cloud_platform_config_balance_gate_and_usage_flush(mo
     logger = Mock()
     runtime = BoxRuntime(logger, backends=[e2b_backend.E2BSandboxBackend(logger)], data_dir=tmp_path / 'box')
     runtime.init(config)
-    client = _InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    monkeypatch.setattr(runtime._e2b_recovery, '_owned_ids', AsyncMock(return_value=set()))
+    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
     client.get_backends = runtime.get_backends
@@ -450,7 +451,8 @@ async def test_free_plan_workspace_can_use_platform_sandbox_when_payg_ready_and_
     logger = Mock()
     runtime = BoxRuntime(logger, backends=[e2b_backend.E2BSandboxBackend(logger)], data_dir=tmp_path / 'box')
     runtime.init(config)
-    client = _InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    monkeypatch.setattr(runtime._e2b_recovery, '_owned_ids', AsyncMock(return_value=set()))
+    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
     client.get_backends = runtime.get_backends
@@ -490,8 +492,6 @@ async def test_free_plan_workspace_can_use_platform_sandbox_when_payg_ready_and_
 
 @pytest.mark.asyncio
 async def test_unavailable_workspace_does_not_block_later_pages():
-    from tests.unit_tests.box.test_box_service import make_app
-
     class Rejected(Exception):
         batch_rejected = True
 
@@ -567,7 +567,8 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
     logger = Mock()
     runtime = BoxRuntime(logger, backends=[backend(logger)], data_dir=tmp_path / 'box')
     runtime.init(config)
-    client = _InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    monkeypatch.setattr(runtime._e2b_recovery, '_owned_ids', AsyncMock(return_value=set()))
+    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.get_backends = runtime.get_backends
     provider = SimpleNamespace(get_workspace_entitlement=AsyncMock(return_value=_entitlement_snapshot()))
@@ -595,3 +596,4 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
     finally:
         await service.shutdown()
     assert runtime.peek_usage_records() == []
+
