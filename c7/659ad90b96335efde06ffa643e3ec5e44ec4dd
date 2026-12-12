@@ -1,0 +1,27 @@
+skills/skills.index.json
+  s_493720a1c19d57::t_8bf8a341d808e9 20
+skills/skills/langbot-dev/SKILL.md
+  s_493720a1c19d57::t_09291ca3831984 3,139,141-144
+skills/skills/langbot-eba-adapter-dev/SKILL.md
+  s_493720a1c19d57::t_4077c6acf89820 112-114
+skills/skills/langbot-plugin-dev/SKILL.md
+  s_493720a1c19d57::t_1b2c75df2c9716 92-96
+skills/skills/langbot-testing/SKILL.md
+  s_493720a1c19d57::t_4a908ad9204f95 12-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c7659ad90b96335efde06ffa643e3ec5e44ec4dd",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
