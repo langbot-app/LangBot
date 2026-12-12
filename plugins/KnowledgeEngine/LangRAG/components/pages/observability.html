@@ -119,6 +119,20 @@
     .btn.danger { color: var(--red); }
     .btn:disabled { cursor: progress; opacity: 0.62; }
 
+    #clear-dialog {
+      width: min(390px, calc(100% - 32px));
+      padding: 20px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      color: var(--text);
+      background: var(--surface);
+    }
+    #clear-dialog::backdrop { background: rgb(0 0 0 / 40%); }
+    #clear-dialog h2 { margin: 0; font-size: 16px; }
+    #clear-dialog p { margin: 10px 0 20px; line-height: 1.6; }
+    #clear-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
+    #clear-confirm { background: #b13a32; border-color: transparent; color: white; }
+    .fallback { margin-inline-start: 4px; color: var(--amber); }
     .statusline {
       min-height: 18px;
       margin: 0 0 12px;
@@ -566,11 +580,6 @@
         <select id="scope" class="select" aria-label="Knowledge base">
           <option value="current" data-i18n="scope.active">Current knowledge bases</option>
         </select>
-        <select id="window-select" class="select" aria-label="Window">
-          <option value="1m">1m</option>
-          <option value="5m" selected>5m</option>
-          <option value="1h">1h</option>
-        </select>
         <button id="refresh" class="btn primary" type="button" data-i18n="actions.refresh">Refresh</button>
         <button id="metrics" class="btn" type="button" data-i18n="actions.metrics">Metrics</button>
         <button id="export" class="btn" type="button" data-i18n="actions.export">Export JSON</button>
@@ -580,6 +589,7 @@
 
     <p id="status" class="statusline" role="status"></p>
 
+    <div id="snapshot-details" hidden>
     <section class="health-row">
       <div class="health-meta">
         <span><span data-i18n="health.title">Health</span> <span id="health-badge" class="badge ok">OK</span></span>
@@ -624,8 +634,12 @@
         <div class="split">
           <article class="panel">
             <div class="panel-head">
-              <h2 data-i18n="sections.window">Window Metrics</h2>
-              <span id="window-label" class="panel-count">5m</span>
+              <h2 id="window-label" data-i18n="sections.window">Window Metrics</h2>
+              <select id="window-select" class="select" aria-labelledby="window-label">
+                <option value="1m" data-i18n="window.1m">Last minute</option>
+                <option value="5m" data-i18n="window.5m" selected>Last 5 minutes</option>
+                <option value="1h" data-i18n="window.1h">Last hour</option>
+              </select>
             </div>
             <div id="window-table"></div>
           </article>
@@ -718,6 +732,15 @@
         </article>
       </section>
     </section>
+    </div>
+    <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">
+      <h2 id="clear-title" data-i18n="clear.title">Clear all history?</h2>
+      <p id="clear-description" data-i18n="clear.description">This permanently removes diagnostics for all knowledge bases, including deleted ones. Documents and indexes will stay intact.</p>
+      <footer>
+        <button id="clear-cancel" class="btn" type="button" autofocus data-i18n="clear.cancel">Cancel</button>
+        <button id="clear-confirm" class="btn" type="button" data-i18n="actions.clear">Clear all history</button>
+      </footer>
+    </dialog>
   </main>
 
   <script src="/api/v1/plugins/_sdk/page-sdk.js" crossorigin="anonymous"></script>
@@ -728,7 +751,6 @@
       var state = {
         loading: false,
         snapshot: null,
-        windowKey: "5m",
         tab: "overview",
         retrievalPage: 1,
         pageSize: 25,
@@ -746,9 +768,10 @@
         metrics: document.getElementById("metrics"),
         export: document.getElementById("export"),
         clear: document.getElementById("clear"),
+        clearDialog: document.getElementById("clear-dialog"),
+        details: document.getElementById("snapshot-details"),
         scope: document.getElementById("scope"),
         windowSelect: document.getElementById("window-select"),
-        windowLabel: document.getElementById("window-label"),
         healthBadge: document.getElementById("health-badge"),
         instanceId: document.getElementById("instance-id"),
         persistence: document.getElementById("persistence"),
@@ -770,7 +793,6 @@
         retrievalCount: document.getElementById("retrieval-count"),
         deleteCount: document.getElementById("delete-count"),
         errorCount: document.getElementById("error-count"),
-        exportBox: document.getElementById("export-box"),
         exportTitle: document.getElementById("export-title"),
         exportSize: document.getElementById("export-size"),
         exportBody: document.getElementById("export-body"),
@@ -802,6 +824,7 @@
         }
         document.documentElement.lang = langbot.language;
         els.scope.setAttribute("aria-label", t("table.kb", "Knowledge base"));
+        els.pageSize.setAttribute("aria-label", t("labels.pageSize", "Rows per page"));
         Array.from(els.pageSize.options).forEach(function (option) {
           option.textContent = option.value + " / " + t("labels.page", "page");
         });
@@ -858,7 +881,8 @@
 
       function setBusy(busy) {
         state.loading = busy;
-        [els.refresh, els.clear, els.metrics, els.export, els.scope].forEach(function (el) { el.disabled = busy; });
+        els.refresh.disabled = els.scope.disabled = busy;
+        els.clear.disabled = els.metrics.disabled = els.export.disabled = busy || els.details.hidden;
       }
 
       function applyStatus() {
@@ -960,12 +984,12 @@
         return page;
       }
 
-      function renderBars(target, rows) {
+      function renderBars(target, rows, maxValue) {
         if (!rows || rows.length === 0) {
           target.innerHTML = "<div class=\"empty\">" + escapeHtml(t("empty.noData", "No data")) + "</div>";
           return;
         }
-        var max = rows.reduce(function (acc, row) { return Math.max(acc, Number(row.value || 0)); }, 0) || 1;
+        var max = maxValue || rows.reduce(function (acc, row) { return Math.max(acc, Number(row.value || 0)); }, 0) || 1;
         target.innerHTML = rows.map(function (row) {
           var width = Math.max(0, Math.min(100, Number(row.value || 0) / max * 100));
           return [
@@ -985,9 +1009,7 @@
       function renderScope(snapshot) {
         var choices = snapshot.knowledge_bases || {};
         els.scope.replaceChildren();
-        if (!snapshot.names_unavailable) {
-          els.scope.add(new Option(t("scope.active", "Current knowledge bases"), "current"));
-        }
+        els.scope.add(new Option(t("scope.active", "Current knowledge bases"), "current"));
         Object.keys(choices).forEach(function (key) {
           els.scope.add(new Option(choices[key], key));
         });
@@ -1016,7 +1038,18 @@
 
       function modeBadge(row) {
         var color = {full_text: "ok", vector: "info", hybrid: "hybrid"}[row.search_type] || "";
-        return '<span class="badge mode ' + color + '">' + escapeHtml(modeLabel(row)) + '</span>';
+        var timings = row.stage_durations_ms || {};
+        var settings = row.retrieval_settings || {};
+        var fallback = settings.search_type === "auto" && (row.search_type === "vector" ||
+          row.search_type === "mixed" || "vector_failed" in timings || "rewrite_vector_failed" in timings);
+        var hint = "";
+        if (fallback) {
+          hint = t("mode.fallback", "Fallback");
+        } else if (row.search_type === "hybrid" && (settings.vector_weight === 0 || settings.vector_weight === 1)) {
+          hint = t("mode.vectorWeight", "Vector weight") + " " + pct(settings.vector_weight);
+        }
+        return '<span class="badge mode ' + color + '">' + escapeHtml(modeLabel(row)) + '</span>' +
+          (hint ? '<span class="fallback">' + escapeHtml(hint) + '</span>' : "");
       }
 
       function traceDetails(row) {
@@ -1065,18 +1098,17 @@
         function count(key) { return Number(counters[key] || 0); }
         els.summary.innerHTML = [
           metric(t("metrics.ingests", "Ingests"), num(count("ingest.total")), num(count("ingest.chunks_created")) + " " + t("labels.chunks", "chunks")),
-          metric(t("metrics.retrievals", "Retrievals"), num(count("retrieval.total")), pct(quality.zero_result_rate || 0) + " " + t("metrics.zeroResults", "zero results")),
+          metric(t("metrics.retrievals", "Retrievals"), num(count("retrieval.total")), (quality.evaluated ? pct(quality.zero_result_rate) : "—") + " " + t("metrics.zeroResults", "zero results")),
           metric(t("metrics.errors", "Errors"), num((snapshot.recent || {}).errors ? snapshot.recent.errors.length : 0), num(count("ingest.failed") + count("retrieval.failed") + count("delete.failed") + count("embedding_batch.failed")) + " " + t("metrics.failedOps", "failed ops")),
           metric(t("metrics.retrievalP95", "Retrieval p95"), ms((latency.retrieval || {}).p95), "p99 " + ms((latency.retrieval || {}).p99)),
-          metric(t("metrics.topKFill", "Top-K Fill"), pct(quality.top_k_fill_rate || 0), pct(quality.reference_coverage_rate || 0) + " " + t("metrics.references", "references"))
+          metric(t("metrics.topKFill", "Top-K Fill"), quality.evaluated ? pct(quality.top_k_fill_rate) : "—", (quality.evaluated ? pct(quality.reference_coverage_rate) : "—") + " " + t("metrics.references", "references"))
         ].join("");
       }
 
       function renderWindow(snapshot) {
         var windows = snapshot.windows || {};
         var rows = [];
-        var selected = windows[state.windowKey] || {};
-        els.windowLabel.textContent = state.windowKey;
+        var selected = windows[els.windowSelect.value] || {};
         ["ingest", "retrieval", "embedding_batch", "delete", "all"].forEach(function (operation) {
           var stats = selected[operation] || {};
           if (operation === "embedding_batch" && !stats.events) return;
@@ -1085,7 +1117,7 @@
             events: stats.events || 0,
             rate: stats.rate_per_min || 0,
             errorRate: stats.error_rate || 0,
-            zeroRate: stats.zero_result_rate || 0,
+            zeroRate: stats.evaluated_retrievals ? pct(stats.zero_result_rate) : "—",
             p95: ((stats.duration_ms || {}).p95 || 0),
             p99: ((stats.duration_ms || {}).p99 || 0)
           });
@@ -1095,7 +1127,7 @@
           { label: t("table.events", "Events"), render: function (row) { return escapeHtml(num(row.events)); } },
           { label: t("table.rate", "Rate/min"), render: function (row) { return escapeHtml(num(row.rate)); } },
           { label: t("table.errorRate", "Error Rate"), render: function (row) { return escapeHtml(pct(row.errorRate)); } },
-          { label: t("table.zeroRate", "Zero Rate"), render: function (row) { return row.operation === "retrieval" ? escapeHtml(pct(row.zeroRate)) : "-"; } },
+          { label: t("table.zeroRate", "Zero Rate"), render: function (row) { return row.operation === "retrieval" ? escapeHtml(row.zeroRate) : "-"; } },
           { label: "p95", render: function (row) { return escapeHtml(ms(row.p95)); } },
           { label: "p99", render: function (row) { return escapeHtml(ms(row.p99)); } }
         ], rows);
@@ -1103,14 +1135,15 @@
 
       function renderQuality(snapshot) {
         var quality = ((snapshot.quality || {}).retrieval || {});
-        els.qualityCount.textContent = num(quality.evaluated || 0);
+        els.qualityCount.textContent = num(quality.evaluated || 0) + " " + t("quality.completed", "completed searches");
+        if (!quality.evaluated) return renderBars(els.qualityBars, []);
         renderBars(els.qualityBars, [
           { label: t("quality.zeroResults", "Zero results"), value: quality.zero_result_rate || 0, display: pct(quality.zero_result_rate || 0) },
           { label: t("quality.topKFill", "Top-K fill"), value: quality.top_k_fill_rate || 0, display: pct(quality.top_k_fill_rate || 0) },
           { label: t("quality.referenceCoverage", "Reference coverage"), value: quality.reference_coverage_rate || 0, display: pct(quality.reference_coverage_rate || 0) },
           { label: t("quality.rerank", "Rerank usage"), value: quality.rerank_rate || 0, display: pct(quality.rerank_rate || 0) },
           { label: t("quality.filtered", "Filtered queries"), value: quality.filtered_rate || 0, display: pct(quality.filtered_rate || 0) }
-        ]);
+        ], 1);
       }
 
       function renderLatency(snapshot) {
@@ -1244,6 +1277,11 @@
         state.snapshot = snapshot;
         renderScope(snapshot);
         els.generatedAt.textContent = t("snapshot.label", "Snapshot") + " " + shortTime(snapshot.generated_at);
+        els.details.hidden = snapshot.scope === "current" && snapshot.names_unavailable;
+        if (els.details.hidden) {
+          els.exportBody.value = "";
+          return;
+        }
         renderHealth(snapshot);
         renderSummary(snapshot);
         renderWindow(snapshot);
@@ -1262,7 +1300,7 @@
         var titleKey = state.exportMode === "metrics" ? "export.metrics" : "export.json";
         var fallback = state.exportMode === "metrics" ? "Prometheus Metrics" : "JSON Snapshot";
         els.exportTitle.textContent = t(titleKey, fallback);
-        els.exportSize.textContent = num((els.exportBody.value || "").length) + " " + t("labels.bytes", "bytes");
+        els.exportSize.textContent = num(new Blob([els.exportBody.value]).size) + " " + t("labels.bytes", "bytes");
       }
 
       async function loadSnapshot() {
@@ -1276,6 +1314,10 @@
             state.retrievalFilter = els.retrievalFilter.value = "";
           }
           renderSnapshot(snapshot);
+          if (els.details.hidden) {
+            setStatusKey("scope.currentUnavailable", "Cannot identify current knowledge bases. Retry or select all records.", true);
+            return;
+          }
           if (state.exportMode === "metrics") await loadMetrics();
           if (snapshot.names_unavailable) setStatusKey("scope.unavailable", "Showing identifiers", true);
           else setStatusKey("statusText.ready", "Ready", false);
@@ -1292,7 +1334,8 @@
       }
 
       async function clearSnapshot() {
-        if (state.loading) return;
+        els.clearDialog.close();
+        if (state.loading || els.scope.value !== "all" || state.snapshot.scope !== "all") return;
         setBusy(true);
         setStatusKey("statusText.clearing", "Clearing...", false);
         try {
@@ -1348,11 +1391,12 @@
 
       els.scope.addEventListener("change", loadSnapshot);
       els.refresh.addEventListener("click", loadSnapshot);
-      els.clear.addEventListener("click", clearSnapshot);
+      els.clear.addEventListener("click", function () { els.clearDialog.showModal(); });
+      document.getElementById("clear-cancel").addEventListener("click", function () { els.clearDialog.close(); });
+      document.getElementById("clear-confirm").addEventListener("click", clearSnapshot);
       els.metrics.addEventListener("click", showMetrics);
       els.export.addEventListener("click", showExport);
-      els.windowSelect.addEventListener("change", function (event) {
-        state.windowKey = event.target.value;
+      els.windowSelect.addEventListener("change", function () {
         if (state.snapshot) renderWindow(state.snapshot);
       });
       els.retrievalFilter.addEventListener("input", function (event) {

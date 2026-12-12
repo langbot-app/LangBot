@@ -1,6 +1,6 @@
 import json
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from benchmarks.sdk_stubs import install_stubs
 
@@ -8,7 +8,7 @@ install_stubs()
 
 from benchmarks.state_fixture import attach_installation_state
 from components.knowledge_engine.langrag import LangRAG
-from components.knowledge_engine.query_rewrite import retrieve_with_rewrite
+from components.knowledge_engine.query_rewrite import retrieve_with_rewrite, search_with_fallback
 from langbot_plugin.api.entities.builtin.rag import RetrievalContext
 
 
@@ -153,6 +153,24 @@ class QueryRewriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plugin.embedding_calls, [])
         self.assertEqual(plugin.search_query_texts, ["hypothetical answer passage"])
 
+    async def test_auto_times_each_attempt_and_propagates_final_failure(self):
+        plugin = RewritePlugin(None)
+        for vector_reply in ([], RuntimeError("vector unavailable")):
+            stages, modes = {}, set()
+            plugin.vector_search = AsyncMock(side_effect=[RuntimeError("hybrid unavailable"), vector_reply])
+            with patch("components.observability.telemetry.time.perf_counter", side_effect=[0, .025, .035, .038]):
+                call = search_with_fallback(plugin, "auto", stage_durations=stages, search_modes=modes)
+                if isinstance(vector_reply, Exception):
+                    with self.assertRaisesRegex(RuntimeError, "vector unavailable"):
+                        await call
+                    self.assertEqual(modes, set())
+                    self.assertEqual(stages, {"hybrid_failed": 25, "vector_failed": 3})
+                else:
+                    self.assertEqual(await call, [])
+                    self.assertEqual(modes, {"vector"})
+                    self.assertEqual(stages, {"hybrid_failed": 25, "vector_search": 3})
+            self.assertEqual([c.kwargs["search_type"] for c in plugin.vector_search.await_args_list], ["hybrid", "vector"])
+
     async def test_rewrite_telemetry_uses_successful_search_modes_after_auto_fallback(self):
         for strategy, replies, mode, stages in [
             ("hyde", [RuntimeError("hybrid unavailable"), []], "vector", {"rewrite_vector_search"}),
@@ -178,6 +196,9 @@ class QueryRewriteTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(event["result_count"], 0)
                 spans = response.metadata["trace_spans"]
                 self.assertEqual({s["name"] for s in spans if s["name"].endswith("_search")}, stages)
+                self.assertEqual([s["name"] for s in spans if s["status"] == "failed"], ["rewrite_hybrid_failed"])
+                self.assertIn("rewrite_hybrid_failed", event["stage_durations_ms"])
+                self.assertIn("rewrite_vector_search", event["stage_durations_ms"])
 
 
 if __name__ == "__main__":
