@@ -76,6 +76,7 @@ _ALEMBIC_TENANT_TABLES = {
     'skill_registry',
     'skill_versions',
     'mcp_servers',
+    'mcp_oauth_credentials',
     'model_providers',
     'codex_credentials',
     'passkey_credentials',

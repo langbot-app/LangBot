@@ -3748,7 +3748,19 @@ const viVN = {
       'Máy chủ MCP trả về HTTP {{status}}. Hãy kiểm tra yêu cầu truy cập và nhật ký máy chủ.',
     oauthAuthorizationRequired: 'Yêu cầu ủy quyền OAuth',
     oauthAuthorizationRequiredSuggestion:
-      'MCP server này yêu cầu đăng nhập OAuth. Hiện chưa hỗ trợ đăng nhập OAuth; hãy thêm thủ công tiêu đề Authorization nếu server cho phép.',
+      'Máy chủ MCP này yêu cầu đăng nhập OAuth. Chọn Ủy quyền để đăng nhập và kết nối.',
+    oauthTitle: 'Ủy quyền OAuth',
+    oauthDescription: 'Ủy quyền cho LangBot truy cập máy chủ MCP từ xa này. Token được lưu mã hóa và tự động làm mới.',
+    oauthAuthorize: 'Ủy quyền',
+    oauthAuthorizing: 'Đang chờ ủy quyền trên trình duyệt...',
+    oauthAuthorized: 'Đã ủy quyền',
+    oauthDisconnect: 'Ngắt kết nối',
+    oauthSaveFirst: 'Hãy lưu máy chủ MCP này trước khi ủy quyền.',
+    oauthContinueInBrowser: 'Hoàn tất ủy quyền trong cửa sổ trình duyệt.',
+    oauthAuthorizationSuccess: 'Ủy quyền thành công',
+    oauthAuthorizationFailed: 'Ủy quyền thất bại: ',
+    oauthDisconnected: 'Đã xóa ủy quyền OAuth',
+    oauthDisconnectFailed: 'Không thể xóa ủy quyền: ',
     boxDisabledStdioRefused:
       'MCP server ở chế độ stdio cần Sandbox Box, hiện đã bị tắt trong cấu hình (box.enabled = false).',
     boxUnavailableStdioRefused:

@@ -2,10 +2,14 @@ from __future__ import annotations
 
 from ....i18n import t
 
+import asyncio
 import copy
 import re
+import secrets
+import time
 import uuid
 
+import httpx
 import sqlalchemy
 
 from ....core import app, taskmgr
@@ -13,6 +17,7 @@ from ....core.task_boundary import create_detached_task
 from ....entity.persistence import mcp as persistence_mcp
 from ....entity.persistence import plugin as persistence_plugin
 from ....provider.tools.loaders.mcp import MCPSessionStatus, RuntimeMCPSession
+from ....provider.tools.loaders import mcp_oauth
 from ....provider.tools.loaders.mcp_policy import require_stdio_mcp_enabled
 from ....workspace.errors import WorkspaceNotFoundError
 from ..context import ExecutionContext
@@ -189,6 +194,427 @@ class MCPService:
 
     def __init__(self, ap: app.Application) -> None:
         self.ap = ap
+        self._oauth_token_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._oauth_store = mcp_oauth.MCPOAuthCredentialStore(ap)
+
+    async def _oauth_http_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=mcp_oauth.MCP_OAUTH_REQUEST_TIMEOUT_SECONDS,
+            follow_redirects=True,
+            headers={'User-Agent': 'LangBot'},
+        )
+
+    async def get_oauth_status(self, context: TenantContext, server_name: str) -> dict:
+        """Return a secret-free OAuth connection summary for the WebUI."""
+
+        execution_context, server = await self._require_server(context, server_name)
+        return await self._oauth_status_for(execution_context, server)
+
+    async def _oauth_status_for(self, execution_context: ExecutionContext, server: dict) -> dict:
+        supported = str(server.get('mode') or '').strip() != 'stdio'
+        status = {
+            'supported': supported,
+            'status': 'disconnected',
+            'connected': False,
+            'authorization_pending': False,
+            'expires_at': None,
+            'resource': None,
+        }
+        if not supported:
+            return status
+        try:
+            record = await self._oauth_store.get(execution_context.workspace_uuid, str(server.get('uuid') or ''))
+        except mcp_oauth.MCPOAuthError as exc:
+            self.ap.logger.warning(f'MCP OAuth status unavailable for {server.get("name")}: {exc}')
+            return status
+        if record is None:
+            return status
+
+        payload = record.payload
+        pending = payload.get('pending')
+        tokens = mcp_oauth.tokens_from_dict(payload.get('tokens'))
+        invalid = bool(payload.get('invalid'))
+        connected = bool(tokens and not invalid)
+        if connected:
+            state = 'connected'
+        elif pending:
+            state = 'authorization_pending'
+        elif invalid or tokens:
+            state = 'expired'
+        else:
+            state = 'disconnected'
+        status.update(
+            {
+                'status': state,
+                'connected': connected,
+                'authorization_pending': bool(pending) and not connected,
+                'expires_at': tokens.expires_at if tokens else None,
+                'resource': payload.get('resource'),
+            }
+        )
+        return status
+
+    async def start_oauth_authorization(
+        self,
+        context: TenantContext,
+        server_name: str,
+        *,
+        force: bool = False,
+    ) -> dict:
+        """Discover the authorization server and return a PKCE authorize URL."""
+
+        execution_context, server = await self._require_server(context, server_name)
+        if str(server.get('mode') or '').strip() == 'stdio':
+            raise ValueError(t('OAuth authorization is only available for remote MCP servers'))
+        extra_args = server.get('extra_args') if isinstance(server.get('extra_args'), dict) else {}
+        resource_url = str(extra_args.get('url') or '').strip()
+        if not resource_url:
+            raise ValueError(t('MCP server URL is required for OAuth authorization'))
+        resource = mcp_oauth.canonical_resource_url(resource_url)
+
+        try:
+            record = await self._oauth_store.get(execution_context.workspace_uuid, str(server['uuid']))
+        except mcp_oauth.MCPOAuthError as exc:
+            raise ValueError(str(exc)) from exc
+        payload = dict(record.payload) if record else {}
+        previous_resource = payload.get('resource')
+        protected_metadata = mcp_oauth.protected_resource_from_dict(payload.get('protected_resource'))
+        server_metadata = mcp_oauth.server_metadata_from_dict(payload.get('server_metadata'))
+        client = mcp_oauth.client_from_dict(payload.get('client'))
+        redirect_uri = mcp_oauth.oauth_callback_url(self.ap)
+        challenge = None
+        loader = getattr(getattr(self.ap, 'tool_mgr', None), 'mcp_tool_loader', None)
+        session = loader.get_session(execution_context, server_name) if loader is not None else None
+        if session is not None:
+            challenge = getattr(session, 'oauth_challenge', None)
+        advertised_metadata_url = getattr(challenge, 'resource_metadata_url', None)
+        if not advertised_metadata_url and protected_metadata is not None:
+            advertised_metadata_url = protected_metadata.metadata_url
+        scope = getattr(challenge, 'scope', None) or payload.get('scope') or None
+
+        reusable = (
+            not force
+            and previous_resource == resource
+            and protected_metadata is not None
+            and server_metadata is not None
+            and client is not None
+            and redirect_uri in client.redirect_uris
+        )
+        if not reusable:
+            try:
+                async with await self._oauth_http_client() as http_client:
+                    protected_metadata = await mcp_oauth.discover_protected_resource(
+                        http_client,
+                        resource,
+                        advertised_metadata_url,
+                    )
+                    if not protected_metadata.authorization_servers:
+                        raise mcp_oauth.MCPOAuthError(
+                            'Protected resource metadata does not name an authorization server',
+                            code='invalid_metadata',
+                        )
+                    server_metadata = await mcp_oauth.discover_authorization_server(
+                        http_client,
+                        protected_metadata.authorization_servers[0],
+                    )
+                    client = await mcp_oauth.register_client(
+                        http_client,
+                        server_metadata,
+                        redirect_uri,
+                        scope=scope,
+                    )
+            except mcp_oauth.MCPOAuthError as exc:
+                raise ValueError(str(exc)) from exc
+
+        if protected_metadata is None or server_metadata is None or client is None:
+            raise ValueError(t('OAuth discovery did not complete'))
+
+        resource = mcp_oauth.canonical_resource_url(protected_metadata.resource or resource)
+        pkce = mcp_oauth.generate_pkce_pair()
+        state = f'{execution_context.workspace_uuid}.{server["uuid"]}.{secrets.token_urlsafe(32)}'
+        now = time.time()
+        pending = {
+            'state': state,
+            'code_verifier': pkce.verifier,
+            'redirect_uri': redirect_uri,
+            'resource': resource,
+            'scope': scope,
+            'created_at': now,
+            'expires_at': now + mcp_oauth.MCP_OAUTH_PENDING_TTL_SECONDS,
+        }
+        payload.update(
+            {
+                'protected_resource': mcp_oauth.protected_resource_to_dict(protected_metadata),
+                'server_metadata': mcp_oauth.server_metadata_to_dict(server_metadata),
+                'client': mcp_oauth.client_to_dict(client),
+                'resource': resource,
+                'redirect_uri': redirect_uri,
+                'scope': scope,
+                'pending': pending,
+            }
+        )
+        try:
+            await self._oauth_store.put(
+                execution_context.workspace_uuid,
+                str(server['uuid']),
+                payload,
+                expected_version=record.version if record else 0,
+            )
+        except mcp_oauth.MCPOAuthError as exc:
+            raise ValueError(str(exc)) from exc
+
+        return {
+            'authorization_url': mcp_oauth.build_authorization_url(
+                server_metadata,
+                client,
+                redirect_uri=redirect_uri,
+                state=state,
+                code_challenge=pkce.challenge,
+                resource=resource,
+                scope=scope,
+            ),
+            'state': state,
+            'redirect_uri': redirect_uri,
+        }
+
+    @staticmethod
+    def _parse_oauth_state(state: str) -> tuple[str, str]:
+        parts = str(state or '').split('.', 2)
+        if len(parts) != 3:
+            raise ValueError('Invalid OAuth state')
+        try:
+            workspace_uuid = str(uuid.UUID(parts[0]))
+            server_uuid = str(uuid.UUID(parts[1]))
+        except (ValueError, AttributeError) as exc:
+            raise ValueError('Invalid OAuth state') from exc
+        return workspace_uuid, server_uuid
+
+    async def _execution_context_for_workspace(self, workspace_uuid: str) -> ExecutionContext:
+        binding = await self.ap.workspace_service.get_execution_binding(workspace_uuid)
+        if binding.instance_uuid is None or not isinstance(binding.placement_generation, int):
+            raise ValueError('Workspace execution binding is unavailable')
+        return ExecutionContext(
+            instance_uuid=binding.instance_uuid,
+            workspace_uuid=workspace_uuid,
+            placement_generation=binding.placement_generation,
+        )
+
+    async def complete_oauth_authorization(
+        self,
+        state: str,
+        code: str | None = None,
+        *,
+        error: str | None = None,
+        error_description: str | None = None,
+    ) -> dict:
+        """Exchange an authorization callback code and start the MCP session."""
+
+        workspace_uuid, server_uuid = self._parse_oauth_state(state)
+        execution_context = await self._execution_context_for_workspace(workspace_uuid)
+        record = await self._oauth_store.get(workspace_uuid, server_uuid)
+        if record is None:
+            raise ValueError(t('OAuth authorization request not found'))
+        payload = dict(record.payload)
+        pending = payload.get('pending')
+        if not isinstance(pending, dict) or pending.get('state') != state:
+            raise ValueError(t('OAuth authorization request is invalid or expired'))
+        if float(pending.get('expires_at') or 0) <= time.time():
+            payload.pop('pending', None)
+            await self._oauth_store.put(workspace_uuid, server_uuid, payload, expected_version=record.version)
+            raise ValueError(t('OAuth authorization request expired'))
+
+        def clear_pending(invalid: bool = False) -> dict:
+            remaining = dict(payload)
+            remaining.pop('pending', None)
+            if invalid:
+                remaining['invalid'] = True
+            return remaining
+
+        if error:
+            await self._oauth_store.put(
+                workspace_uuid,
+                server_uuid,
+                clear_pending(invalid=True),
+                expected_version=record.version,
+            )
+            detail = str(error_description or error)
+            raise ValueError(t('OAuth authorization was denied: {detail}', detail=detail))
+        if not code:
+            raise ValueError(t('OAuth authorization code is missing'))
+
+        server_metadata = mcp_oauth.server_metadata_from_dict(payload.get('server_metadata'))
+        client = mcp_oauth.client_from_dict(payload.get('client'))
+        if server_metadata is None or client is None:
+            raise ValueError(t('OAuth authorization request is incomplete'))
+        try:
+            async with await self._oauth_http_client() as http_client:
+                tokens = await mcp_oauth.exchange_authorization_code(
+                    http_client,
+                    server_metadata,
+                    client,
+                    code=code,
+                    code_verifier=str(pending.get('code_verifier') or ''),
+                    redirect_uri=str(pending.get('redirect_uri') or ''),
+                    resource=pending.get('resource'),
+                )
+        except mcp_oauth.MCPOAuthError as exc:
+            invalid = exc.code in {
+                'invalid_grant',
+                'invalid_client',
+                'invalid_request',
+                'unauthorized_client',
+                'access_denied',
+            }
+            await self._oauth_store.put(
+                workspace_uuid,
+                server_uuid,
+                clear_pending(invalid=invalid),
+                expected_version=record.version,
+            )
+            raise ValueError(str(exc)) from exc
+
+        payload.pop('pending', None)
+        payload['tokens'] = mcp_oauth.tokens_to_dict(tokens)
+        payload['invalid'] = False
+        payload['resource'] = pending.get('resource') or payload.get('resource')
+        payload['scope'] = tokens.scope or pending.get('scope') or payload.get('scope')
+        await self._oauth_store.put(workspace_uuid, server_uuid, payload, expected_version=record.version)
+
+        server = await self._get_mcp_server_by_uuid_raw(execution_context, server_uuid)
+        if server is not None:
+            await self._restart_mcp_server(execution_context, server)
+        return await self._oauth_status_for(execution_context, server or {'mode': 'remote'})
+
+    async def disconnect_oauth(self, context: TenantContext, server_name: str) -> dict:
+        execution_context, server = await self._require_server(context, server_name)
+        await self._oauth_store.delete(execution_context.workspace_uuid, str(server['uuid']))
+        await self._restart_mcp_server(execution_context, server)
+        return await self._oauth_status_for(execution_context, server)
+
+    async def _restart_mcp_server(self, execution_context: ExecutionContext, server: dict) -> None:
+        loader = getattr(getattr(self.ap, 'tool_mgr', None), 'mcp_tool_loader', None)
+        if loader is None:
+            return
+        name = server['name']
+        if loader.has_session(execution_context, name):
+            await loader.remove_mcp_server(execution_context, name)
+        if not bool(server.get('enable', True)):
+            return
+        task = create_detached_task(
+            loader.host_mcp_server(execution_context, server),
+            after_commit_manager=self.ap.persistence_mgr,
+            workspace_uuid=execution_context.workspace_uuid,
+        )
+        tracker = getattr(loader, 'track_hosted_task', None)
+        if callable(tracker):
+            tracker(task, execution_context)
+        else:
+            loader._hosted_mcp_tasks.append(task)
+
+    async def get_oauth_access_token(
+        self,
+        execution_context: ExecutionContext,
+        server_config: dict,
+    ) -> str | None:
+        """Return a usable access token, refreshing it shortly before expiry.
+
+        A missing credential is not an error: the caller should fall back to
+        static headers, if any. Invalid/revoked credentials return ``None`` so
+        the connection surfaces ``oauth_required`` and the user can reauthorize.
+        """
+
+        server_uuid = str(server_config.get('uuid') or '').strip()
+        workspace_uuid = execution_context.workspace_uuid
+        if not server_uuid or not workspace_uuid:
+            return None
+        try:
+            record = await self._oauth_store.get(workspace_uuid, server_uuid)
+        except mcp_oauth.MCPOAuthError as exc:
+            self.ap.logger.warning(f'MCP OAuth credentials unavailable for {server_config.get("name")}: {exc}')
+            return None
+        if record is None:
+            return None
+        payload = record.payload
+        if payload.get('invalid'):
+            return None
+        tokens = mcp_oauth.tokens_from_dict(payload.get('tokens'))
+        if tokens is None:
+            return None
+        if tokens.expires_at > time.time() + mcp_oauth.MCP_OAUTH_REFRESH_SKEW_SECONDS:
+            return tokens.access_token
+        if not tokens.refresh_token:
+            return tokens.access_token if tokens.expires_at > time.time() else None
+
+        lock_key = (workspace_uuid, server_uuid)
+        lock = self._oauth_token_locks.get(lock_key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._oauth_token_locks[lock_key] = lock
+        async with lock:
+            try:
+                record = await self._oauth_store.get(workspace_uuid, server_uuid)
+            except mcp_oauth.MCPOAuthError:
+                return None
+            if record is None:
+                return None
+            payload = record.payload
+            if payload.get('invalid'):
+                return None
+            tokens = mcp_oauth.tokens_from_dict(payload.get('tokens'))
+            if tokens is None:
+                return None
+            if tokens.expires_at > time.time() + mcp_oauth.MCP_OAUTH_REFRESH_SKEW_SECONDS:
+                return tokens.access_token
+            if not tokens.refresh_token:
+                return tokens.access_token if tokens.expires_at > time.time() else None
+            server_metadata = mcp_oauth.server_metadata_from_dict(payload.get('server_metadata'))
+            client = mcp_oauth.client_from_dict(payload.get('client'))
+            if server_metadata is None or client is None:
+                return tokens.access_token if tokens.expires_at > time.time() else None
+            try:
+                async with await self._oauth_http_client() as http_client:
+                    refreshed = await mcp_oauth.refresh_access_token(
+                        http_client,
+                        server_metadata,
+                        client,
+                        refresh_token=tokens.refresh_token,
+                        resource=payload.get('resource'),
+                    )
+            except mcp_oauth.MCPOAuthError as exc:
+                self.ap.logger.warning(f'MCP OAuth token refresh failed for {server_config.get("name")}: {exc}')
+                if exc.code in {
+                    'invalid_grant',
+                    'invalid_client',
+                    'unauthorized_client',
+                    'invalid_request',
+                }:
+                    payload['invalid'] = True
+                    payload.pop('tokens', None)
+                    try:
+                        await self._oauth_store.put(
+                            workspace_uuid,
+                            server_uuid,
+                            payload,
+                            expected_version=record.version,
+                        )
+                    except mcp_oauth.MCPOAuthError:
+                        pass
+                    return None
+                return tokens.access_token if tokens.expires_at > time.time() else None
+            payload['tokens'] = mcp_oauth.tokens_to_dict(refreshed)
+            payload['invalid'] = False
+            try:
+                await self._oauth_store.put(
+                    workspace_uuid,
+                    server_uuid,
+                    payload,
+                    expected_version=record.version,
+                )
+            except mcp_oauth.MCPOAuthError as exc:
+                self.ap.logger.warning(
+                    f'MCP OAuth token refresh could not be saved for {server_config.get("name")}: {exc}'
+                )
+            return refreshed.access_token
 
     async def _execution_context(self, context: TenantContext) -> ExecutionContext:
         workspace_uuid = require_workspace_uuid(context)

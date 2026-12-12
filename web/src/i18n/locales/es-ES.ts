@@ -3823,7 +3823,19 @@ const esES = {
       'El servidor MCP devolvió HTTP {{status}}. Compruebe los requisitos de acceso y los registros del servidor.',
     oauthAuthorizationRequired: 'Se requiere autorización OAuth',
     oauthAuthorizationRequiredSuggestion:
-      'Este servidor MCP requiere inicio de sesión con OAuth. Aún no está disponible; agregue manualmente un encabezado Authorization si el servidor lo permite.',
+      'Este servidor MCP requiere iniciar sesión con OAuth. Elige Autorizar para iniciar sesión y conectarlo.',
+    oauthTitle: 'Autorización OAuth',
+    oauthDescription: 'Autoriza a LangBot para acceder a este servidor MCP remoto. Los tokens se guardan cifrados y se renuevan automáticamente.',
+    oauthAuthorize: 'Autorizar',
+    oauthAuthorizing: 'Esperando la autorización del navegador...',
+    oauthAuthorized: 'Autorizado',
+    oauthDisconnect: 'Desconectar',
+    oauthSaveFirst: 'Guarda este servidor MCP antes de autorizar.',
+    oauthContinueInBrowser: 'Completa la autorización en la ventana del navegador.',
+    oauthAuthorizationSuccess: 'Autorización correcta',
+    oauthAuthorizationFailed: 'Error de autorización: ',
+    oauthDisconnected: 'Autorización OAuth eliminada',
+    oauthDisconnectFailed: 'No se pudo eliminar la autorización: ',
     boxDisabledStdioRefused:
       'Los servidores MCP en modo stdio requieren el sandbox de Box, desactivado en la configuración (box.enabled = false).',
     boxUnavailableStdioRefused:

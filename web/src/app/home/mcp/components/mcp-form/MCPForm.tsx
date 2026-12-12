@@ -11,6 +11,8 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import {
   Braces,
+  CheckCircle2,
+  KeyRound,
   Loader2,
   ShieldAlert,
   Trash2,
@@ -60,6 +62,7 @@ import {
   MCPSessionStatus,
   MCPServerExtraArgsRemote,
   MCPServerExtraArgsStdio,
+  MCPOAuthConnectionStatus,
 } from '@/app/infra/entities/api';
 import { CustomApiError } from '@/app/infra/entities/common';
 import { BoxUnavailableNotice } from '@/app/home/components/BoxUnavailableNotice';
@@ -597,6 +600,10 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
   const [runtimeInfo, setRuntimeInfo] = useState<MCPServerRuntimeInfo | null>(
     null,
   );
+  const [oauthStatus, setOauthStatus] =
+    useState<MCPOAuthConnectionStatus | null>(null);
+  const [oauthStarting, setOauthStarting] = useState(false);
+  const oauthPollRef = useRef<NodeJS.Timeout | null>(null);
   // README markdown captured from LangBot Space at install time, surfaced in
   // the Docs tab of the detail panel. Empty for manually-created servers.
   const [readme, setReadme] = useState<string>('');
@@ -674,6 +681,7 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
       setExtraArgs(initialDraftRef.current?.extra_args ?? []);
       setStdioArgs(initialDraftRef.current?.args ?? []);
       setRuntimeInfo(null);
+      setOauthStatus(null);
       isInitializing.current = false;
     }
 
@@ -726,6 +734,96 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
       }
     };
   }, [isEditMode, initServerName, runtimeInfo?.status]);
+
+  useEffect(() => {
+    return () => {
+      if (oauthPollRef.current) {
+        clearInterval(oauthPollRef.current);
+        oauthPollRef.current = null;
+      }
+    };
+  }, []);
+
+  async function refreshOAuthStatus(
+    serverName: string,
+  ): Promise<MCPOAuthConnectionStatus | null> {
+    try {
+      const resp = await httpClient.getMCPOAuthStatus(serverName);
+      setOauthStatus(resp.oauth);
+      return resp.oauth;
+    } catch {
+      setOauthStatus(null);
+      return null;
+    }
+  }
+
+  async function startOAuth() {
+    if (!isEditMode || !initServerName) {
+      toast.error(t('mcp.oauthSaveFirst'));
+      return;
+    }
+    const popup = window.open('', '_blank');
+    setOauthStarting(true);
+    try {
+      const resp = await httpClient.startMCPOAuth(initServerName);
+      if (popup) {
+        popup.location.href = resp.authorization_url;
+      } else {
+        window.location.href = resp.authorization_url;
+      }
+      setOauthStatus((current) => ({
+        supported: true,
+        status: 'authorization_pending',
+        connected: false,
+        authorization_pending: true,
+        expires_at: current?.expires_at ?? null,
+        resource: current?.resource ?? null,
+      }));
+      toast.info(t('mcp.oauthContinueInBrowser'));
+      if (oauthPollRef.current) {
+        clearInterval(oauthPollRef.current);
+      }
+      oauthPollRef.current = setInterval(async () => {
+        const current = await refreshOAuthStatus(initServerName);
+        if (current?.connected) {
+          if (oauthPollRef.current) {
+            clearInterval(oauthPollRef.current);
+            oauthPollRef.current = null;
+          }
+          setOauthStarting(false);
+          toast.success(t('mcp.oauthAuthorizationSuccess'));
+          await loadServerForEdit(initServerName);
+        } else if (current && !current.authorization_pending && !current.connected) {
+          if (oauthPollRef.current) {
+            clearInterval(oauthPollRef.current);
+            oauthPollRef.current = null;
+          }
+          setOauthStarting(false);
+        }
+      }, 2000);
+    } catch (error) {
+      popup?.close();
+      setOauthStarting(false);
+      toast.error(
+        t('mcp.oauthAuthorizationFailed') +
+          ((error as CustomApiError).msg || ''),
+      );
+    }
+  }
+
+  async function disconnectOAuth() {
+    if (!isEditMode || !initServerName) return;
+    try {
+      const resp = await httpClient.disconnectMCPOAuth(initServerName);
+      setOauthStatus(resp.oauth);
+      toast.success(t('mcp.oauthDisconnected'));
+      await loadServerForEdit(initServerName);
+    } catch (error) {
+      toast.error(
+        t('mcp.oauthDisconnectFailed') + ((error as CustomApiError).msg || ''),
+      );
+    }
+  }
 
   async function loadServerForEdit(serverName: string) {
     try {
@@ -802,6 +900,11 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
       form.reset(formValues);
       setRuntimeInfo(server.runtime_info ?? null);
       setReadme(server.readme ?? '');
+      if (isRemote) {
+        void refreshOAuthStatus(serverName);
+      } else {
+        setOauthStatus(null);
+      }
     } catch (error) {
       setLoadFailed(true);
       console.error('Failed to load server:', error);
@@ -1317,6 +1420,56 @@ const MCPForm = forwardRef<MCPFormHandle, MCPFormProps>(function MCPForm(
           </FormDescription>
           <FormMessage />
         </FormItem>
+
+        {isEditMode && watchMode === 'remote' && (
+          <div className="space-y-3 rounded-lg border p-4">
+            <div className="flex items-center gap-2 font-medium">
+              <KeyRound className="size-4 text-primary" />
+              <span>{t('mcp.oauthTitle')}</span>
+            </div>
+            {oauthStatus?.connected ? (
+              <div className="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="size-4" />
+                <span>{t('mcp.oauthAuthorized')}</span>
+              </div>
+            ) : oauthStatus?.authorization_pending || oauthStarting ? (
+              <div className="flex items-center gap-2 text-sm text-blue-600">
+                <Loader2 className="size-4 animate-spin" />
+                <span>{t('mcp.oauthAuthorizing')}</span>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {t('mcp.oauthDescription')}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {oauthStatus?.connected ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={disconnectOAuth}
+                >
+                  {t('mcp.oauthDisconnect')}
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={startOAuth}
+                  disabled={oauthStarting}
+                >
+                  {oauthStarting ? (
+                    <Loader2 className="mr-2 size-4 animate-spin" />
+                  ) : (
+                    <KeyRound className="mr-2 size-4" />
+                  )}
+                  {t('mcp.oauthAuthorize')}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

@@ -3767,7 +3767,19 @@ const enUS = {
       'The MCP server returned HTTP {{status}}. Check its access requirements and server logs.',
     oauthAuthorizationRequired: 'OAuth authorization required',
     oauthAuthorizationRequiredSuggestion:
-      'This MCP server requires OAuth sign-in. OAuth sign-in is not available yet; add an Authorization header manually if the server supports it.',
+      'This MCP server requires OAuth sign-in. Choose Authorize to sign in and connect it.',
+    oauthTitle: 'OAuth authorization',
+    oauthDescription: 'Authorize LangBot to access this remote MCP server. Tokens are stored encrypted and refreshed automatically.',
+    oauthAuthorize: 'Authorize',
+    oauthAuthorizing: 'Waiting for browser authorization...',
+    oauthAuthorized: 'Authorized',
+    oauthDisconnect: 'Disconnect',
+    oauthSaveFirst: 'Save this MCP server before authorizing.',
+    oauthContinueInBrowser: 'Complete the authorization in the browser window.',
+    oauthAuthorizationSuccess: 'Authorization successful',
+    oauthAuthorizationFailed: 'Authorization failed: ',
+    oauthDisconnected: 'OAuth authorization removed',
+    oauthDisconnectFailed: 'Failed to remove authorization: ',
     boxDisabledStdioRefused:
       'Stdio MCP servers require the Box sandbox, which is disabled in config (box.enabled = false).',
     boxUnavailableStdioRefused:

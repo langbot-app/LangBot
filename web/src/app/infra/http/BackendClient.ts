@@ -108,6 +108,8 @@ import {
   ApiRespMCPServer,
   ApiRespMCPResources,
   ApiRespMCPResourceContents,
+  ApiRespMCPOAuthStatus,
+  ApiRespMCPOAuthAuthorize,
   MCPServer,
   ApiRespModelProviders,
   ApiRespModelProvider,
@@ -1944,6 +1946,29 @@ export class BackendClient extends BaseHttpClient {
     return this.post(
       `/api/v1/mcp/servers/${encodeURIComponent(serverName)}/test`,
       serverData,
+    );
+  }
+
+  public getMCPOAuthStatus(
+    serverName: string,
+  ): Promise<ApiRespMCPOAuthStatus> {
+    return this.get(
+      `/api/v1/mcp/servers/${encodeURIComponent(serverName)}/oauth/status`,
+    );
+  }
+
+  public startMCPOAuth(serverName: string): Promise<ApiRespMCPOAuthAuthorize> {
+    return this.post(
+      `/api/v1/mcp/servers/${encodeURIComponent(serverName)}/oauth/authorize`,
+      {},
+    );
+  }
+
+  public disconnectMCPOAuth(
+    serverName: string,
+  ): Promise<ApiRespMCPOAuthStatus> {
+    return this.delete(
+      `/api/v1/mcp/servers/${encodeURIComponent(serverName)}/oauth`,
     );
   }
 

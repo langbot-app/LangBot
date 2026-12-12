@@ -48,6 +48,12 @@ After saving, toggle the switch on the card to connect. Click the card to see de
 
 <img width="400px" src="/images/zh/deploy/mcp/mcp05.png" alt="MCP server detail" />
 
+## OAuth authorization
+
+Remote MCP servers such as Linear, Vercel and Cloudflare require OAuth instead of a static token. Open the saved MCP server's detail page and choose **Authorize**; LangBot discovers the authorization server, registers itself as a public PKCE client, and opens the provider's consent page in your browser. When the callback completes, LangBot stores the access and refresh tokens encrypted, attaches the bearer token to the remote transport, and refreshes it automatically before expiry.
+
+Use **Disconnect** in the same panel to remove the stored authorization. Static headers continue to work for servers that accept them.
+
 ## Enabling in a Chat
 
 Once an MCP server is added, the Chat's extension config decides which servers the Agent can see:

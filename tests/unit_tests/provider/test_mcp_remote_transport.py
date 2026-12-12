@@ -637,3 +637,30 @@ async def test_remote_transport_strips_whitespace_around_header_values():
             assert probe.streamable_posts >= 1
         finally:
             await session.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_remote_request_headers_prefers_oauth_access_token():
+    session = _session('https://mcp.example.com/sse')
+    session.server_config['headers'] = {'Authorization': 'Bearer static-token', 'X-Trace': '1'}
+    session.ap.mcp_service = SimpleNamespace(get_oauth_access_token=AsyncMock(return_value='oauth-access-token'))
+
+    headers = await session._remote_request_headers()
+
+    assert headers['Authorization'] == 'Bearer oauth-access-token'
+    assert headers['X-Trace'] == '1'
+    session.ap.mcp_service.get_oauth_access_token.assert_awaited_once_with(
+        TEST_EXECUTION_CONTEXT,
+        session.server_config,
+    )
+
+
+@pytest.mark.asyncio
+async def test_remote_request_headers_keep_static_headers_without_oauth_token():
+    session = _session('https://mcp.example.com/sse')
+    session.server_config['headers'] = {'Authorization': 'Bearer static-token'}
+    session.ap.mcp_service = SimpleNamespace(get_oauth_access_token=AsyncMock(return_value=None))
+
+    headers = await session._remote_request_headers()
+
+    assert headers == {'Authorization': 'Bearer static-token'}

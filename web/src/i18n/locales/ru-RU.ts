@@ -3798,7 +3798,19 @@ const ruRU = {
       'Сервер MCP вернул HTTP {{status}}. Проверьте требования доступа и журналы сервера.',
     oauthAuthorizationRequired: 'Требуется авторизация OAuth',
     oauthAuthorizationRequiredSuggestion:
-      'Для этого MCP-сервера требуется вход через OAuth. OAuth-вход пока не поддерживается; если сервер это позволяет, добавьте заголовок Authorization вручную.',
+      'Этому серверу MCP требуется вход через OAuth. Нажмите «Авторизовать», чтобы войти и подключиться.',
+    oauthTitle: 'Авторизация OAuth',
+    oauthDescription: 'Разрешите LangBot доступ к этому удалённому серверу MCP. Токены хранятся в зашифрованном виде и обновляются автоматически.',
+    oauthAuthorize: 'Авторизовать',
+    oauthAuthorizing: 'Ожидание авторизации в браузере...',
+    oauthAuthorized: 'Авторизовано',
+    oauthDisconnect: 'Отключить',
+    oauthSaveFirst: 'Сначала сохраните этот сервер MCP.',
+    oauthContinueInBrowser: 'Завершите авторизацию в окне браузера.',
+    oauthAuthorizationSuccess: 'Авторизация выполнена',
+    oauthAuthorizationFailed: 'Ошибка авторизации: ',
+    oauthDisconnected: 'Авторизация OAuth удалена',
+    oauthDisconnectFailed: 'Не удалось удалить авторизацию: ',
     boxDisabledStdioRefused:
       'MCP-серверы в режиме stdio требуют песочницу Box, которая отключена в конфигурации (box.enabled = false).',
     boxUnavailableStdioRefused:

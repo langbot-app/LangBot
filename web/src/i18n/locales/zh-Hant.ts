@@ -3545,7 +3545,19 @@ const zhHant = {
       'MCP 伺服器回傳 HTTP {{status}}，請檢查存取要求和伺服器日誌。',
     oauthAuthorizationRequired: '需要 OAuth 授權',
     oauthAuthorizationRequiredSuggestion:
-      '此 MCP 伺服器需要 OAuth 登入。目前尚不支援 OAuth 登入；如果伺服器允許，可以手動新增 Authorization 請求標頭。',
+      '此 MCP 伺服器需要 OAuth 登入。點擊「授權」登入並連線。',
+    oauthTitle: 'OAuth 授權',
+    oauthDescription: '授權 LangBot 存取此遠端 MCP 伺服器。權杖會加密保存並自動重新整理。',
+    oauthAuthorize: '授權',
+    oauthAuthorizing: '等待瀏覽器授權...',
+    oauthAuthorized: '已授權',
+    oauthDisconnect: '取消授權',
+    oauthSaveFirst: '請先儲存此 MCP 伺服器再進行授權。',
+    oauthContinueInBrowser: '請在瀏覽器視窗中完成授權。',
+    oauthAuthorizationSuccess: '授權成功',
+    oauthAuthorizationFailed: '授權失敗：',
+    oauthDisconnected: '已移除 OAuth 授權',
+    oauthDisconnectFailed: '移除授權失敗：',
     boxDisabledStdioRefused:
       'Stdio 模式的 MCP 伺服器依賴 Box 沙箱，目前已在設定中停用（box.enabled = false）。',
     boxUnavailableStdioRefused:

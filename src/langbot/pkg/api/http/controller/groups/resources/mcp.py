@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import quart
 from urllib.parse import unquote
 
@@ -8,6 +9,33 @@ from ....context import RequestContext
 from ......operation_trace import service as settings_service
 from ......provider.tools.loaders.mcp_policy import MCPStdioDisabledError
 from ... import group
+
+
+def _oauth_callback_page(ok: bool, message: str) -> quart.Response:
+    safe_message = html.escape(message, quote=True)
+    status = 'success' if ok else 'error'
+    payload = 'true' if ok else 'false'
+    body = f"""<!doctype html>
+<html><head><meta charset="utf-8"><title>LangBot MCP authorization</title>
+<style>body{{font-family:system-ui,sans-serif;margin:3rem;color:#1f2937}}p{{max-width:34rem;line-height:1.6}}</style>
+</head><body>
+<p>{safe_message}</p>
+<script>
+try {{
+  if (window.opener) {{
+    window.opener.postMessage({{ type: 'langbot-mcp-oauth', ok: {payload} }}, window.location.origin);
+  }}
+}} catch (e) {{}}
+if ({payload}) {{ setTimeout(function () {{ window.close(); }}, 1200); }}
+</script>
+</body></html>"""
+    response = quart.Response(body, status=200 if ok else 400, content_type='text/html; charset=utf-8')
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+    )
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-OAuth-Result'] = status
+    return response
 
 
 @group.group_class('mcp', '/api/v1/mcp')
@@ -87,6 +115,70 @@ class MCPRouterGroup(group.RouterGroup):
             else:
                 await self.ap.mcp_service.delete_mcp_server(request_context, server_data['uuid'])
             return self.success()
+
+        @self.route(
+            '/servers/<path:server_name>/oauth/status',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def _(server_name: str, request_context: RequestContext) -> str:
+            server_name = unquote(server_name)
+            oauth = await self.ap.mcp_service.get_oauth_status(request_context, server_name)
+            return self.success(data={'oauth': oauth})
+
+        @self.route(
+            '/servers/<path:server_name>/oauth/authorize',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def _(server_name: str, request_context: RequestContext) -> str:
+            server_name = unquote(server_name)
+            data = await group.require_json_object()
+            try:
+                authorization = await self.ap.mcp_service.start_oauth_authorization(
+                    request_context,
+                    server_name,
+                    force=bool(data.get('force', False)),
+                )
+            except ValueError as exc:
+                return self.http_status(400, 'oauth_authorization_failed', str(exc))
+            return self.success(data=authorization)
+
+        @self.route(
+            '/servers/<path:server_name>/oauth',
+            methods=['DELETE'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def _(server_name: str, request_context: RequestContext) -> str:
+            server_name = unquote(server_name)
+            oauth = await self.ap.mcp_service.disconnect_oauth(request_context, server_name)
+            return self.success(data={'oauth': oauth})
+
+        @self.route(
+            '/oauth/callback',
+            methods=['GET'],
+            auth_type=group.AuthType.NONE,
+        )
+        async def _() -> quart.Response:
+            state = str(quart.request.args.get('state') or '')
+            code = quart.request.args.get('code')
+            error = quart.request.args.get('error')
+            error_description = quart.request.args.get('error_description')
+            if not state:
+                return _oauth_callback_page(False, 'Missing OAuth state')
+            try:
+                await self.ap.mcp_service.complete_oauth_authorization(
+                    state,
+                    code,
+                    error=error,
+                    error_description=error_description,
+                )
+            except Exception as exc:
+                return _oauth_callback_page(False, str(exc))
+            return _oauth_callback_page(True, 'Authorization complete. You can close this window.')
 
         @self.route(
             '/servers/<path:server_name>/test',
