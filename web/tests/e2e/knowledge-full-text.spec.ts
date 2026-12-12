@@ -214,7 +214,8 @@ test('a document list refresh during auto-upload does not submit the same file t
     await route.fulfill({ json: { code: 0, data: { id: 'document' } } });
   });
   await page.goto('/home/knowledge?id=docs');
-  await page.getByRole('button', { name: 'Upload', exact: true }).click();
+  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('menuitem', { name: 'Upload', exact: true }).click();
   await page.locator('#file-upload').setInputFiles({
     name: 'new.md',
     mimeType: 'text/markdown',

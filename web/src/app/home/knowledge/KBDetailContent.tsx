@@ -415,6 +415,13 @@ export default function KBDetailContent({ id }: { id: string }) {
         {!isDraft && hasDocuments && currentWorkspace && (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <KBDoc
+              key={currentWorkspace.workspace.uuid + ':' + id}
+              supportsDocuments={
+                kbInfo.knowledge_engine_plugin_id === 'langbot-team/LangRAG' &&
+                ['full_text', 'hybrid', 'vector'].includes(
+                  kbInfo.retrieval_mode ?? '',
+                )
+              }
               kbId={id}
               workspaceUuid={currentWorkspace.workspace.uuid}
               selection={selection}

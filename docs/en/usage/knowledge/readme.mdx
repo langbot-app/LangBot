@@ -30,6 +30,14 @@ Individual uploads retain their original names and bytes. When uploading a ZIP, 
 
 LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks before using legacy encoding detection. This preserves punctuation and accented characters in UTF-8 files. Corrected decoding applies during ingestion, so affected documents already in an index require re-ingestion.
 
+### Creating, editing and restoring documents
+
+Use **+** in the document list to create a document. Enter a name and some text, then save. Documents are stored as Markdown. You can format headings, bold text and lists or switch to Markdown source. The editor opens in source mode when rich-text editing would change the document’s syntax.
+
+You can also correct the text extracted from an upload. For example, compare an incorrectly parsed train time with the original PDF, then fix the time in the editor. After saving, full-text search and any enabled vector index use the revised text. You can still preview the original upload.
+
+Open the version history to read an earlier version and restore it. Restoring creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
+
 ### Keyword expansion and follow-up reads
 
 If users describe a problem in different words than your documents, open **Knowledge base settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.

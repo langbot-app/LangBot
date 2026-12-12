@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { FilePlus2, Plus, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { httpClient } from '@/app/infra/http/HttpClient';
-import type { KnowledgeBaseFile } from '@/app/infra/entities/api';
+import type {
+  KnowledgeBaseFile,
+  KnowledgeDocument,
+} from '@/app/infra/entities/api';
 import type { I18nObject, CustomApiError } from '@/app/infra/entities/common';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
@@ -21,13 +24,20 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import FileUploadZone from './FileUploadZone';
-import DocumentReader from './DocumentReader';
+import DocumentPanel, { type DocumentDraft } from './DocumentPanel';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import DocumentRow from './DocumentRow';
 
 export default function KBDoc({
   kbId,
   workspaceUuid,
   canManage,
+  supportsDocuments,
   ragEngineName,
   ragEngineCapabilities,
   selection,
@@ -38,6 +48,7 @@ export default function KBDoc({
   kbId: string;
   workspaceUuid: string;
   canManage: boolean;
+  supportsDocuments: boolean;
   ragEngineName?: I18nObject;
   ragEngineCapabilities?: string[];
   selection: { id: string; page?: number } | null;
@@ -54,6 +65,9 @@ export default function KBDoc({
     null,
   );
   const [deleting, setDeleting] = useState(false);
+  const drafts = useRef(new Map<string, DocumentDraft>());
+  const creating =
+    supportsDocuments && canManage && selection?.id === 'new-document';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,6 +121,30 @@ export default function KBDoc({
   const selected =
     files?.find((file) => file.uuid === selection?.id) ?? files?.[0];
 
+  function saved(document: KnowledgeDocument, name: string, created: boolean) {
+    setFiles((previous) => {
+      if (created)
+        return [
+          {
+            uuid: document.file_id,
+            file_name: name,
+            status: 'completed',
+            document_version: document.version,
+          },
+          ...(previous ?? []).filter((row) => row.uuid !== document.file_id),
+        ];
+      return (
+        previous?.map((row) =>
+          row.uuid === document.file_id
+            ? { ...row, document_version: document.version }
+            : row,
+        ) ?? null
+      );
+    });
+    if (created) onSelect(document.file_id);
+    setRefresh((n) => n + 1);
+  }
+
   async function remove() {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
@@ -114,6 +152,7 @@ export default function KBDoc({
       await httpClient.deleteKnowledgeBaseFile(kbId, deleteTarget.uuid, {
         workspaceUuid,
       });
+      drafts.current.delete(deleteTarget.uuid);
       setDeleteTarget(null);
       setFiles(
         (prev) => prev?.filter((row) => row.uuid !== deleteTarget.uuid) ?? null,
@@ -130,6 +169,23 @@ export default function KBDoc({
     }
   }
 
+  const addLabel = t(
+    supportsDocuments
+      ? 'knowledge.editor.add'
+      : 'knowledge.documentsTab.confirmUpload',
+  );
+  const addButton = (
+    <Button
+      type="button"
+      size="icon"
+      variant="ghost"
+      className="size-8"
+      aria-label={addLabel}
+      onClick={supportsDocuments ? undefined : () => setUploadOpen(true)}
+    >
+      <Plus className="size-4" aria-hidden="true" />
+    </Button>
+  );
   return (
     <div className="grid h-full min-h-0 grid-cols-1 grid-rows-[auto_1fr] border-t md:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)] md:grid-rows-1">
       <aside className="flex min-h-0 min-w-0 flex-col border-b md:border-b-0 md:border-e">
@@ -138,23 +194,34 @@ export default function KBDoc({
             {t('knowledge.documents')}
           </h2>
           {canManage && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  className="size-8"
-                  aria-label={t('knowledge.documentsTab.confirmUpload')}
-                  onClick={() => setUploadOpen(true)}
-                >
-                  <Plus className="size-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={4}>
-                {t('knowledge.documentsTab.confirmUpload')}
-              </TooltipContent>
-            </Tooltip>
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  {supportsDocuments ? (
+                    <DropdownMenuTrigger asChild>
+                      {addButton}
+                    </DropdownMenuTrigger>
+                  ) : (
+                    addButton
+                  )}
+                </TooltipTrigger>
+                <TooltipContent side="bottom" sideOffset={4}>
+                  {addLabel}
+                </TooltipContent>
+              </Tooltip>
+              {supportsDocuments && (
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => onSelect('new-document')}>
+                    <FilePlus2 />
+                    {t('knowledge.editor.create')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setUploadOpen(true)}>
+                    <Upload />
+                    {t('knowledge.documentsTab.confirmUpload')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              )}
+            </DropdownMenu>
           )}
         </div>
         {files && (
@@ -166,7 +233,7 @@ export default function KBDoc({
               <DocumentRow
                 key={file.uuid}
                 file={file}
-                selected={selected?.uuid === file.uuid}
+                selected={!creating && selected?.uuid === file.uuid}
                 canManage={canManage}
                 onSelect={onSelect}
                 onRename={rename}
@@ -181,36 +248,24 @@ export default function KBDoc({
           <EntityLoadState error onRetry={() => setRefresh((n) => n + 1)} />
         ) : !files ? (
           <EntityLoadState />
-        ) : selected ? (
-          <div className="flex h-full min-h-0 flex-col">
-            <div className="flex min-w-0 items-center gap-2 border-b px-4 py-2 text-sm">
-              <span
-                className="min-w-0 flex-1 truncate font-medium"
-                title={selected.display_name ?? selected.file_name}
-              >
-                {selected.display_name ?? selected.file_name}
-              </span>
-              {selected.status !== 'completed' && (
-                <span className="text-xs text-muted-foreground">
-                  {t(`knowledge.documentsTab.${selected.status}`, {
-                    defaultValue: selected.status,
-                  })}
-                </span>
-              )}
-            </div>
-            <DocumentReader
-              key={selected.uuid + ':' + (selected.artifact_id ?? 'legacy')}
-              file={selected}
-              page={
-                selected.uuid === selection?.id ? selection?.page : undefined
-              }
-              files={files}
-              kbId={kbId}
-              workspaceUuid={workspaceUuid}
-              onSelect={onSelect}
-              onRetrieve={onRetrieve}
-            />
-          </div>
+        ) : creating || selected ? (
+          <DocumentPanel
+            key={creating ? 'new-document' : selected!.uuid}
+            file={creating ? undefined : selected}
+            files={files}
+            kbId={kbId}
+            workspaceUuid={workspaceUuid}
+            page={
+              selection?.id === selected?.uuid ? selection?.page : undefined
+            }
+            canManage={canManage}
+            supportsDocuments={supportsDocuments}
+            drafts={drafts.current}
+            onSaved={saved}
+            onCancelNew={() => onSelect(null)}
+            onSelect={onSelect}
+            onRetrieve={onRetrieve}
+          />
         ) : (
           <div className="flex min-h-56 items-center justify-center p-6">
             <p className="text-sm text-muted-foreground">
