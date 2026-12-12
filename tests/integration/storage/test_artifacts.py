@@ -307,6 +307,8 @@ async def test_gc_checks_existing_content_references_before_deleting_bytes(artif
     await _expire(case.a, case.context, artifact_id)
     system = replace(case.a.context, trigger_principal=PrincipalContext(PrincipalType.SYSTEM))
     assert await case.a.app.artifact_service.collect_expired(system) == 0
+    # A second Core must also respect the alias when retrying orphaned external content.
+    assert await case.b.app.artifact_service.collect_expired(system) == 0
     assert await case.b.app.storage_mgr.content_store.get(system, content_ref) == _BODY
     async with case.a.app.persistence_mgr.tenant_uow(case.context.workspace_uuid) as uow:
         await uow.execute(sa.delete(ContentAlias).where(ContentAlias.key == 'retained-alias'))
