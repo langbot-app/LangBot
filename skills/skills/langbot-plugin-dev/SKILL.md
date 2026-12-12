@@ -89,6 +89,11 @@ lbp login && lbp publish # upload to LangBot Space as a draft
 
 The debug key is per Workspace and rotates every two hours. For test traffic, prefer Debug Chat or the Chat WebSocket in `references/testing.md`; drive instance setup through the `langbot-mcp-ops` skill.
 
+For Core integration in the monorepo, use the [Runner fixtures](../../../tests/README.md#add-a-scenario).
+`qa_runner` installs the reference plugin. To verify your own plugin, request `runner_client`,
+install its archive and confirm discovery before exercising the real entry point.
+Keep the plugin's own tests and supported SDK checks alongside this Host verification.
+
 For official plugins under `plugins/`, keep each plugin's dependencies and tests independent, regenerate `plugins/catalog.json` with `python plugins/scripts/check_catalog.py --write`, and never add plugin dependencies to Core.
 
 ## Marketplace README and i18n
