@@ -1,0 +1,65 @@
+tests/integration/persistence/test_migration_branch_convergence.py
+  s_8a9e489fd30dca::t_f1a7ac508311db 459-478,484-489,493,501-531
+  s_8a9e489fd30dca::t_01625e4571672e 479-483,490-492,494-500
+web/src/i18n/locales/ja-JP.ts
+  s_8a9e489fd30dca::t_46da3cb0c58008 5203
+web/src/i18n/locales/th-TH.ts
+  s_8a9e489fd30dca::t_46da3cb0c58008 5079
+web/src/i18n/locales/zh-Hant.ts
+  s_8a9e489fd30dca::t_46da3cb0c58008 4899
+web/src/i18n/locales/vi-VN.ts
+  s_8a9e489fd30dca::t_46da3cb0c58008 5160
+web/src/i18n/locales/es-ES.ts
+  s_8a9e489fd30dca::t_46da3cb0c58008 5268
+dev-docs/architecture/application-api.md
+  s_8a9e489fd30dca::t_8acc569ee844c9 152-158
+web/src/i18n/locales/en-US.ts
+  s_8a9e489fd30dca::t_46da3cb0c58008 5180
+src/langbot/pkg/entity/persistence/operation_log.py
+  s_8a9e489fd30dca::t_bfc907f02ba4d1 104,176
+docs/ja/tags/readme.mdx
+  s_8a9e489fd30dca::t_8acc569ee844c9 44-45
+web/src/app/infra/entities/operation-log.ts
+  s_8a9e489fd30dca::t_46da3cb0c58008 66
+src/langbot/pkg/persistence/alembic/versions/0071_operation_log_unknown.py
+  s_8a9e489fd30dca::t_bfc907f02ba4d1 1-31,35-46
+  s_8a9e489fd30dca::t_f1a7ac508311db 32-34
+web/src/i18n/locales/ru-RU.ts
+  s_8a9e489fd30dca::t_46da3cb0c58008 5216
+docs/en/tags/readme.mdx
+  s_8a9e489fd30dca::t_8acc569ee844c9 65-66
+docs/zh/tags/readme.mdx
+  s_8a9e489fd30dca::t_8acc569ee844c9 44-45
+web/tests/e2e/operation-trace.spec.ts
+  s_8a9e489fd30dca::t_a68dfdb0586034 9-24
+  s_8a9e489fd30dca::t_0e6baac64199ee 1-8,25-54
+tests/unit_tests/api/test_application_auxiliary.py
+  s_8a9e489fd30dca::t_8acc569ee844c9 188-189
+web/src/i18n/locales/zh-Hans.ts
+  s_8a9e489fd30dca::t_46da3cb0c58008 4904
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "aa5deff1dd45be8addf0f813176d816f587338e7",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01625e4571672e": 12,
+    "t_0e6baac64199ee": 12,
+    "t_46da3cb0c58008": 2,
+    "t_8acc569ee844c9": 12,
+    "t_a68dfdb0586034": 12,
+    "t_bfc907f02ba4d1": 12,
+    "t_f1a7ac508311db": 12
+  }
+}
