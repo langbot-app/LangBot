@@ -4168,8 +4168,7 @@ const esES = {
       noResults: 'No hay documentos',
       dragAndDrop: 'Arrastra y suelta archivos aquí o haz clic para subir',
       uploading: 'Subiendo...',
-      supportedFormats:
-        'Admite PDF, Word, TXT, Markdown, HTML, ZIP y otros formatos de documentos',
+      supportedFormats: 'Los formatos admitidos incluyen {{formats}}.',
       uploadSuccess: '¡Archivo subido correctamente!',
       uploadError: 'Error al subir el archivo: ',
       uploadingFile: 'Subiendo archivo...',

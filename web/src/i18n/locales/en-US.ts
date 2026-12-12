@@ -4105,8 +4105,7 @@ const enUS = {
       noResults: 'No documents',
       dragAndDrop: 'Drag and drop files here or click to upload',
       uploading: 'Uploading...',
-      supportedFormats:
-        'Supports PDF, Word, TXT, Markdown, HTML, ZIP and other document formats',
+      supportedFormats: 'Supported file formats include {{formats}}.',
       uploadSuccess: 'File uploaded successfully!',
       uploadError: 'File upload failed: ',
       uploadingFile: 'Uploading file...',

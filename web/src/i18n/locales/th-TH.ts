@@ -4019,8 +4019,7 @@ const thTH = {
       noResults: 'ไม่มีเอกสาร',
       dragAndDrop: 'ลากและวางไฟล์ที่นี่หรือคลิกเพื่ออัปโหลด',
       uploading: 'กำลังอัปโหลด...',
-      supportedFormats:
-        'รองรับไฟล์ PDF, Word, TXT, Markdown, HTML, ZIP และรูปแบบเอกสารอื่นๆ',
+      supportedFormats: 'รองรับไฟล์รูปแบบ {{formats}}',
       uploadSuccess: 'อัปโหลดไฟล์สำเร็จ!',
       uploadError: 'อัปโหลดไฟล์ล้มเหลว: ',
       uploadingFile: 'กำลังอัปโหลดไฟล์...',

@@ -22,6 +22,8 @@ Different Knowledge Engines have different configuration parameters, depending o
 
 If the selected Knowledge Engine supports document upload (declares `DOC_INGESTION` capability), after creation go to the "Documents" tab of your knowledge base and upload documents. LangBot will automatically parse and index these in the background.
 
+The Documents tab lists the formats supported by the selected knowledge engine and its installed document parsers. To upload an Excel workbook (`.xlsx`), install a parser that supports `.xlsx` and select the workbook. The matching parser is selected automatically. Confirm to upload the file.
+
 LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks before using legacy encoding detection. This preserves punctuation and accented characters in UTF-8 files. Corrected decoding applies during ingestion, so affected documents already in an index require re-ingestion.
 
 ## Using the Knowledge Base

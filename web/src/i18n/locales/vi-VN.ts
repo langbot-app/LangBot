@@ -4085,8 +4085,7 @@ const viVN = {
       noResults: 'Không có tài liệu',
       dragAndDrop: 'Kéo và thả tệp vào đây hoặc nhấp để tải lên',
       uploading: 'Đang tải lên...',
-      supportedFormats:
-        'Hỗ trợ các định dạng PDF, Word, TXT, Markdown, HTML, ZIP và các định dạng tài liệu khác',
+      supportedFormats: 'Có thể tải lên các định dạng {{formats}}.',
       uploadSuccess: 'Tải tệp lên thành công!',
       uploadError: 'Tải tệp lên thất bại: ',
       uploadingFile: 'Đang tải tệp lên...',

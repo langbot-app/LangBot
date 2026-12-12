@@ -4121,8 +4121,7 @@ const jaJP = {
       dragAndDrop:
         'ファイルをここにドラッグ&ドロップするか、クリックしてアップロードしてください',
       uploading: 'アップロード中...',
-      supportedFormats:
-        'PDF、Word、TXT、Markdownなどのドキュメントファイルをサポートしています',
+      supportedFormats: '{{formats}} 形式のファイルをアップロードできます。',
       uploadSuccess: 'ファイルのアップロードに成功しました！',
       uploadError: 'ファイルのアップロードに失敗しました：',
       uploadingFile: 'ファイルをアップロード中...',
