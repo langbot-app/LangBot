@@ -1,0 +1,58 @@
+---
+title: "Personal WeChat · GWPad (formerly WeChatPadPro)"
+description: "Connect a signed-in WeChat account through GWPad Local or Cloud with an account token and WebSocket."
+---
+
+## iPad QR sign-in and face verification
+
+**Complete sign-in and identity checks in GWPad.** LangBot connects to an online account. If the account is already online, proceed to the bot settings.
+
+### Get the sign-in code
+
+- **Local**. With the default Docker port, open `http://127.0.0.1:18062/` on the deployment host. In Swagger, set the account Access Token and run `POST /Login/GetQR`. Keep the Pad sign-in dialog open. If Swagger is disabled, use the sign-in page provided by your administrator.
+- **Cloud**. Open [WeChat nodes](https://gwpad.com/user/cloud/nodes), select **添加微信节点** (add a node), choose the Cloud Access Token and iPad (Pad), check the network route and select **生成二维码并开始登录** (generate a QR code).
+
+Scan the sign-in code with WeChat on the phone already signed in to the intended account. Confirm on that phone. Continue below only if GWPad requests face verification. For a slider or another check, follow the prompt shown.
+
+### When asked to finish verification on a new device
+
+1. Keep the computer dialog and the waiting screen on the authorizing phone open. Do not request another sign-in code while verification is pending.
+2. Wait for a **new verification QR code or link**. If prompted to use a second phone, use WeChat on that device to scan the new code or open the current link in WeChat. The first sign-in QR code cannot start face verification.
+3. The account holder must follow the WeChat prompts personally. If your administrator specifies a configured Pad verification assistant, scan the verification code in that app. For Local, its server setting takes only the scheme, host and port, such as `http://192.168.1.20:18062`. Omit `/api`, credentials and verification paths.
+4. Return to the original dialog. Wait for automatic checks or select **检测Pad二维码** on Local or **重新检测扫码状态** on Cloud. After verification completes, wait until the intended account is signed in and online before enabling LangBot.
+
+### Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| Verification is being prepared | Keep the session open and check again. Ask the administrator to check the verification service if the entry never appears. |
+| Local link will not open on the phone | Use the same trusted LAN. On a phone, `127.0.0.1` points to the phone itself. Ask the administrator to check the advertised address, port and reverse proxy and regenerate the entry after corrections. |
+| Sign-in is still pending after verification | Check node status and retry detection in the same dialog. If online, test the bot. Otherwise record the time, error and request ID for support. |
+| Code or session explicitly expired | Check whether the account is already online. If offline, start a fresh sign-in and use only codes and links from that session. |
+| Online but no bot messages | Check the account token, WebSocket connection and push settings before repeating any identity checks. |
+
+Use an authorized account. Keep QR codes, verification links, tokens, identity documents and face data private. Stop if a certificate warning appears and contact your administrator. See the [GWPad Cloud verification guide](https://gwpad.com/user/cloud/docs/pad-face) for more details.
+
+## Connect an account
+
+1. Sign in to WeChat in the GWPad console. Confirm the account is online and copy its account access token. Keep admin keys out of LangBot.
+2. Open **Bots → Create Bot** and select **Personal WeChat · GWPad (formerly WeChatPadPro)**. Existing WeChatPad bots keep their configuration.
+3. Choose the deployment mode and enter the settings below. Create one bot per account, bind a processing flow and enable the bot.
+
+| Setting | Local (`local`) | Cloud (`cloud`) |
+| --- | --- | --- |
+| Account access token | Local Access Token | Cloud Access Token |
+| API URL | `http://127.0.0.1:18062/api` | Leave blank for `https://api.gwpad.com/v1` |
+| WebSocket URL | `ws://127.0.0.1:18089/ws/sync` | Leave blank for `wss://api.gwpad.com/ws/sync` |
+
+The local examples assume both processes share a host network. For separate Docker containers, use a service name and ports reachable from the LangBot container. Use HTTP and WS only on a trusted network. Custom Cloud URLs require HTTPS and WSS. A blank Cloud WebSocket URL uses the API host and port. Omit tokens and tickets from URLs.
+
+## Verify the connection
+
+Send a private message from another account, then mention the bot in a group. Check that each reply stays in its original chat. Disable the previous bot for the same account before migrating to avoid duplicate replies.
+
+- **Cannot connect**. Check the token mode and sign-in status. Enable WebSocket and message push on Local. The adapter requests a fresh ticket on every connection.
+- **No incoming messages**. Verify `wechatpad.message.v2` delivery, WebSocket upgrades on `/ws/sync` and the LangBot group trigger rules.
+- **Quote fails**. With quoting enabled, the first text or media payload uses the original chat's `reply_context`. Media quotes depend on the GWPad client version and message cache. Native mentions and quotes cannot share one text payload. Failed sends are never retried automatically.
+
+Supported messages include text, group mentions, images, voice, files, WeChat emoji and link cards. Use Base64 or a public direct URL for images, audio and files. Voice requires a duration and AMR, MP3, WAV or SILK data. Remote downloads use LangBot's 10 MiB response limit. Raw video transfer is unavailable.
