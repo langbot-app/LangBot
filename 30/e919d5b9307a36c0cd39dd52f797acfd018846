@@ -1,0 +1,26 @@
+sdk/tests/box/test_juicefs_mount.py
+  s_fded1dbcb5b640::t_eb822d9b11cac7 457-459
+  s_fded1dbcb5b640::t_8483ecccfbf4dc 442-456,460-477
+sdk/src/langbot_plugin/box/juicefs_mount.py
+  s_fded1dbcb5b640::t_8483ecccfbf4dc 24-27,181,186-187,193,197-203,401-405,421-427
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "30e919d5b9307a36c0cd39dd52f797acfd018846",
+  "prompts": {},
+  "sessions": {
+    "s_fded1dbcb5b640": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26af8-c5d4-7153-a505-dcdc15d3a5de",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8483ecccfbf4dc": 3,
+    "t_eb822d9b11cac7": 3
+  }
+}
