@@ -2047,14 +2047,13 @@ test('the approval mode is chosen per conversation and switching never approves'
   await assistant.getByTestId('assistant-steps').click();
   await expect(assistant.getByText('Auto-run')).toBeVisible();
   const mode = assistant.getByRole('button', { name: 'Approval mode' });
-  await expect(mode).toHaveText(/Pre-approval/);
+  await expect(mode).toHaveAttribute('data-mode', 'pre_approval');
 
   await mode.click();
   await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText(
     /Pre-approval/,
   );
   await page.getByRole('menuitemradio', { name: /Checkpoint/ }).click();
-  await expect(mode).toHaveText(/Checkpoint/);
   // The icon-only trigger still names the current mode.
   await expect(mode).toHaveAccessibleName('Approval mode: Checkpoint');
   await expect(mode).toHaveAttribute('data-mode', 'checkpoint');
@@ -2136,7 +2135,7 @@ test('a new conversation starts in the mode picked last; older servers keep it r
   await page.goto('/home/bots');
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
   const mode = assistant.getByRole('button', { name: 'Approval mode' });
-  await expect(mode).toHaveText(/Auto/);
+  await expect(mode).toHaveAttribute('data-mode', 'auto');
   await expect(mode).toBeEnabled();
   await assistant.getByRole('textbox').fill('Hello');
   await assistant.getByRole('button', { name: 'Send', exact: true }).click();
@@ -2353,7 +2352,7 @@ test('Auto runs its work but still stops at the choices it needs', async ({
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
   await expect(
     assistant.getByRole('button', { name: 'Approval mode' }),
-  ).toHaveText(/Auto/);
+  ).toHaveAttribute('data-mode', 'auto');
   // A choice is a decision, not work the mode may take over.
   await expect(assistant.getByText('Setup plan')).toBeVisible();
   await expect(assistant.getByText('Approve this plan')).toHaveCount(0);

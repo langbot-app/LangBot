@@ -67,11 +67,14 @@ export default function AssistantApprovalMode({
   disabled,
   saving,
   onChange,
+  iconOnly,
 }: {
   value: ApprovalMode;
   disabled?: boolean;
   saving?: boolean;
   onChange: (mode: ApprovalMode) => void;
+  /** Render as a square icon button to match other toolbar buttons. */
+  iconOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const Icon = ICONS[value];
@@ -83,9 +86,11 @@ export default function AssistantApprovalMode({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size={iconOnly ? 'icon' : 'sm'}
           className={cn(
-            'h-7 shrink-0 gap-1 rounded-lg px-2 text-xs font-medium',
+            iconOnly
+              ? 'size-7 rounded-lg'
+              : 'h-7 shrink-0 gap-1 rounded-lg px-2 text-xs font-medium',
             TRIGGERS[value],
           )}
           aria-label={current}
@@ -94,15 +99,18 @@ export default function AssistantApprovalMode({
           data-testid="assistant-approval-mode"
           data-mode={value}
         >
-          <Icon className="size-3.5" />
-          {/* The model picker keeps the room it needs; the tinted icon names the mode there. */}
-          <span className="hidden max-w-28 truncate @[26rem]:inline">
-            {name}
-          </span>
           {saving ? (
-            <Loader2 className="size-3 animate-spin opacity-60" />
+            <Loader2 className="size-3.5 animate-spin opacity-60" />
           ) : (
-            <ChevronDown className="size-3 opacity-60" />
+            <Icon className="size-3.5" />
+          )}
+          {!iconOnly && (
+            <>
+              <span className="hidden max-w-28 truncate @[26rem]:inline">
+                {name}
+              </span>
+              <ChevronDown className="size-3 opacity-60" />
+            </>
           )}
         </Button>
       </DropdownMenuTrigger>

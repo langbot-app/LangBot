@@ -1809,73 +1809,75 @@ function AssistantPanel({
                       event.target.value = '';
                     }}
                   />
-                  {/* Conversation tools sit on the left; model and send on the right. */}
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-7 rounded-lg"
-                      aria-label={t('assistant.addAttachment')}
-                      title={t('assistant.addAttachment')}
-                      onClick={() => fileInput.current?.click()}
-                    >
-                      <Paperclip className="size-4" />
-                    </Button>
-                    <span
-                      className="shrink-0"
-                      title={
-                        modeSupported
-                          ? undefined
-                          : t('assistant.approvalMode.unsupported')
-                      }
-                    >
-                      <AssistantApprovalMode
-                        value={approvalMode}
-                        disabled={
-                          !modeSupported || working || loading || savingMode
-                        }
-                        saving={savingMode}
-                        onChange={(mode) => void changeApprovalMode(mode)}
-                      />
-                    </span>
-                  </div>
+                  {/* The paperclip is a message tool; the mode decides how the
+                      send runs, so it sits with the model and the send button. */}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 rounded-lg"
+                    aria-label={t('assistant.addAttachment')}
+                    title={t('assistant.addAttachment')}
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    <Paperclip className="size-4" />
+                  </Button>
                   {open && (
-                    <div
-                      className="ml-auto max-w-72 min-w-0 flex-1"
-                      title={t('assistant.modelHint')}
-                    >
-                      <DynamicFormItemComponent
-                        config={{
-                          id: 'assistant-model',
-                          name: 'assistant-model',
-                          type: DynamicFormItemType.LLM_MODEL_SELECTOR,
-                          default: '',
-                          required: false,
-                          label: {
-                            en_US: 'Assistant model',
-                            zh_Hans: '助手模型',
-                          },
-                        }}
-                        field={{
-                          name: 'assistant-model',
-                          value: modelUuid,
-                          onChange: (value: string) => {
-                            // Radix's native form bridge can emit an empty value while
-                            // async options mount. It is not a user model selection.
-                            if (!value) return;
-                            setChosenModel(value);
-                            writeStorage(modelStorageKey, value);
-                            setModelError(false);
-                          },
-                          onBlur: () => {},
-                          ref: () => {},
-                          disabled: false,
-                        }}
-                        requiredModelAbility="func_call"
-                        compactModelSelector
-                        selectedModelLabel={modelName}
-                      />
+                    <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+                      <span
+                        className="shrink-0"
+                        title={
+                          modeSupported
+                            ? undefined
+                            : t('assistant.approvalMode.unsupported')
+                        }
+                      >
+                        <AssistantApprovalMode
+                          value={approvalMode}
+                          disabled={
+                            !modeSupported || working || loading || savingMode
+                          }
+                          saving={savingMode}
+                          onChange={(mode) => void changeApprovalMode(mode)}
+                          iconOnly
+                        />
+                      </span>
+                      <div
+                        className="max-w-72 min-w-0 flex-1"
+                        title={t('assistant.modelHint')}
+                      >
+                        <DynamicFormItemComponent
+                          config={{
+                            id: 'assistant-model',
+                            name: 'assistant-model',
+                            type: DynamicFormItemType.LLM_MODEL_SELECTOR,
+                            default: '',
+                            required: false,
+                            label: {
+                              en_US: 'Assistant model',
+                              zh_Hans: '助手模型',
+                            },
+                          }}
+                          field={{
+                            name: 'assistant-model',
+                            value: modelUuid,
+                            onChange: (value: string) => {
+                              // Radix's native form bridge can emit an empty value while
+                              // async options mount. It is not a user model selection.
+                              if (!value) return;
+                              setChosenModel(value);
+                              writeStorage(modelStorageKey, value);
+                              setModelError(false);
+                            },
+                            onBlur: () => {},
+                            ref: () => {},
+                            disabled: false,
+                          }}
+                          requiredModelAbility="func_call"
+                          compactModelSelector
+                          selectedModelLabel={modelName}
+                        />
+                      </div>
                     </div>
                   )}
                   <div className="flex shrink-0 items-center gap-1.5">
