@@ -33,6 +33,7 @@ def test_name_forms_map_to_one_entry():
         platform_key('qqofficial-omni') == platform_key('qqofficial') == platform_key('qqofficial-eba') == 'qqofficial'
     )
     assert platform_key('onebot-v11') == 'aiocqhttp'
+    assert platform_key('gwpad') == 'personal_wechat'
     assert platform_key('wechatpad') == platform_key('openclaw_weixin') == 'personal_wechat'
     assert platform_key('some-plugin-adapter') is None
     assert platform_key(None) is None
