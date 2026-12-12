@@ -149,6 +149,10 @@ const ru: Dict = {
   logsFolder: 'Папка журналов',
   dataFolder: 'Папка данных',
   errorTitle: 'Что-то пошло не так',
+  loginWaitingTitle: 'Завершите вход в аккаунт LangBot в браузере',
+  loginWaitingBody: 'Страница входа открыта в браузере. Окно LangBot откроется после входа.',
+  loginFailedTitle: 'Не удалось войти в аккаунт LangBot',
+  cancel: 'Отмена',
   retry: 'Повторить',
   cloudTitle: 'Нужно, чтобы бот работал 24/7?',
   cloudBody:

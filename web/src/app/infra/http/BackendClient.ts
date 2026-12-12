@@ -2798,6 +2798,24 @@ export class BackendClient extends BaseHttpClient {
     );
   }
 
+  /** Redeems a one-time LangBot Desktop window code for its Account session. */
+  public async redeemLauncherCode(
+    code: string,
+  ): Promise<{ token: string; user: string; workspace_uuid?: string }> {
+    const response = await this.instance.post(
+      '/api/v1/user/launcher-session/redeem',
+      { code },
+      { skipWorkspace: true } as RequestConfig,
+    );
+    if (response.data.code !== 0) {
+      throw {
+        code: response.data.code,
+        msg: response.data.msg || 'Unknown error',
+      };
+    }
+    return response.data.data;
+  }
+
   public async bindSpaceAccount(
     code: string,
     state: string,

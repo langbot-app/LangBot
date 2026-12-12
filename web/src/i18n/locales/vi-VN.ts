@@ -1359,6 +1359,10 @@ const viVN = {
     spaceLoginProcessingDescription:
       'Vui lòng chờ trong khi chúng tôi hoàn tất đăng nhập...',
     spaceLoginSuccessDescription: 'Đang chuyển hướng đến LangBot...',
+    desktopHandoffTitle: 'Đã đăng nhập LangBot Desktop',
+    desktopHandoffDescription:
+      'Bạn có thể đóng trang này và quay lại LangBot Desktop.',
+    desktopLauncherOpening: 'Đang mở LangBot...',
     spaceLoginError: 'Đăng nhập thất bại',
     spaceLoginNoCode: 'Thiếu mã ủy quyền',
     backToLogin: 'Quay lại đăng nhập',

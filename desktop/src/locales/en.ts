@@ -156,6 +156,10 @@ const en: Dict = {
   logsFolder: 'Logs folder',
   dataFolder: 'Data folder',
   errorTitle: 'Something went wrong',
+  loginWaitingTitle: 'Finish signing in to your LangBot Account in the browser',
+  loginWaitingBody: 'The sign-in page is open in your browser. The LangBot window opens once you finish.',
+  loginFailedTitle: 'LangBot Account sign-in failed',
+  cancel: 'Cancel',
   retry: 'Retry',
   cloudTitle: 'Need your bot online 24/7?',
   cloudBody:

@@ -4,6 +4,7 @@
 
 mod instance;
 mod lbctl;
+mod session;
 mod settings;
 mod sysproxy;
 mod telemetry;
@@ -369,10 +370,41 @@ fn show_dashboard(app: &AppHandle, source: Option<String>) -> Result<(), String>
         window.show().map_err(|e| e.to_string())?;
         return window.set_focus().map_err(|e| e.to_string());
     }
-    let parsed = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    if session::running() {
+        // A browser sign-in is already pending; the window opens when it ends.
+        return Ok(());
+    }
+    // Signing in may wait minutes for the browser, so the window is built
+    // once the URL is known, off the caller's thread.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let signed_in = {
+            let (app, base) = (app.clone(), url.clone());
+            tauri::async_runtime::spawn_blocking(move || session::window_url(&app, &base, false))
+                .await
+                .unwrap_or_else(|_| url.clone())
+        };
+        if let Err(message) = build_dashboard(&app, &url, &signed_in) {
+            eprintln!("failed to open the LangBot window: {message}");
+        }
+    });
+    Ok(())
+}
+
+/// Builds the LangBot window for the local WebUI at `base`, first loading
+/// `initial` (a signed-in `/auth/launcher` URL or `base` itself).
+fn build_dashboard(app: &AppHandle, base: &str, initial: &str) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("dashboard") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        return window.set_focus().map_err(|e| e.to_string());
+    }
+    let parsed = tauri::Url::parse(base).map_err(|e| e.to_string())?;
+    let initial = tauri::Url::parse(initial).map_err(|e| e.to_string())?;
     let local_origin = parsed.origin();
     let opener = app.clone();
-    WebviewWindowBuilder::new(app, "dashboard", WebviewUrl::External(parsed))
+    let base = base.to_string();
+    WebviewWindowBuilder::new(app, "dashboard", WebviewUrl::External(initial))
         .title("LangBot")
         .inner_size(1280.0, 820.0)
         .min_inner_size(900.0, 600.0)
@@ -386,6 +418,27 @@ fn show_dashboard(app: &AppHandle, source: Option<String>) -> Result<(), String>
             if target.origin() == local_origin || matches!(target.scheme(), "about" | "data" | "blob") {
                 return true;
             }
+            if session::is_window_sign_in(target, &parsed) {
+                // "Sign in with LangBot Account" inside the window: sign in
+                // through the launcher, then load the signed-in session here.
+                let (app, base) = (opener.clone(), base.clone());
+                tauri::async_runtime::spawn(async move {
+                    let fresh_app = app.clone();
+                    let next = tauri::async_runtime::spawn_blocking(move || session::window_url(&fresh_app, &base, true))
+                        .await;
+                    if let (Ok(next), Some(window)) = (next, app.get_webview_window("dashboard")) {
+                        if let Ok(url) = tauri::Url::parse(&next) {
+                            if url.path() == "/auth/launcher" {
+                                let _ = window.navigate(url);
+                            }
+                            let _ = window.unminimize();
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                });
+                return false;
+            }
             if matches!(target.scheme(), "http" | "https" | "mailto") {
                 let _ = opener.opener().open_url(target.as_str(), None::<&str>);
             }
@@ -394,6 +447,11 @@ fn show_dashboard(app: &AppHandle, source: Option<String>) -> Result<(), String>
         .build()
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cancel_login() {
+    session::cancel_login();
 }
 
 /// Injected into the LangBot window before the WebUI loads. Marks the page as
@@ -646,6 +704,7 @@ pub fn run() {
             migrate_plan,
             migrate,
             set_ui_prefs,
+            cancel_login,
             download_bytes
         ])
         .setup(|app| {
