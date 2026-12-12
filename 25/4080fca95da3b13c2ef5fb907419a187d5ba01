@@ -1,0 +1,25 @@
+src/langbot/pkg/api/http/service/monitoring.py
+  s_8a9e489fd30dca::t_6466810a6e35ea 215-238
+src/langbot/pkg/core/app.py
+  s_8a9e489fd30dca::t_6466810a6e35ea 411-412
+tests/unit_tests/core/test_app_resource_maintenance.py
+  s_8a9e489fd30dca::t_c1fc9406d79432 5,38,40-43,48,95-97,131-132,134
+src/langbot/pkg/persistence/session_summary_backfill.py
+  s_8a9e489fd30dca::t_6466810a6e35ea 27,40,54-57,244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "254080fca95da3b13c2ef5fb907419a187d5ba01",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
