@@ -26,7 +26,8 @@ function links(node, result = []) {
 test("every sitemap page has meaningful canonical Markdown and HTML discovery", async () => {
   const manifest = JSON.parse(await readFile(path.join(root, "scripts/blog-articles-manifest.json"), "utf8"));
   const recipes = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
-  assert.equal(urls.length, 515 + zhOnlyArticleRoutes.length + manifest.articles.length + recipes);
+  for (const locale of locales) assert.ok(urls.includes(`${base}/${locale}/usage/platforms/wechat/gwpad`));
+  assert.equal(urls.length, 518 + zhOnlyArticleRoutes.length + manifest.articles.length + recipes);
   for (const url of urls) {
     const route = relative(url);
     const text = await read(`${route}.md`);
