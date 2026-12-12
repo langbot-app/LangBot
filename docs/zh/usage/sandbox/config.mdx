@@ -148,6 +148,8 @@ Host 后端不提供 cgroup 内存隔离，因此该值不能限制 Host 上的 
 | `e2b.sandbox_url` | 空 | 自建 E2B 沙箱数据面代理地址（如 CubeSandbox 的 `http://host`），也可用 `E2B_SANDBOX_URL` |
 | `e2b.template` | 空 | 默认 E2B 模板 ID |
 
+只读模板检查根据 E2B 的构建状态或 CubeSandbox 返回的模板状态判断是否就绪，不会创建沙盒。
+
 E2B 不需要本机 Docker 或 Nsjail，每次执行都走远程沙箱。
 
 在 LangBot Cloud 的工作区设置中打开「执行环境」，选择 E2B。平台提供托管沙箱时，可在两种来源之间切换，保存后重新获取全局 Box 即可使用新配置。

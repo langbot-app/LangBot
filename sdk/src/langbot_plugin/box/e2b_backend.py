@@ -410,8 +410,12 @@ class E2BSandboxBackend(BaseSandboxBackend):
                     "template_validation": "unsupported",
                 }
             response.raise_for_status()
-            builds = response.json()["builds"]
-            ready = any(item.get("status") == "ready" for item in builds)
+            detail = response.json()
+            if "builds" in detail:
+                ready = any(item.get("status") == "ready" for item in detail["builds"])
+            else:
+                # CubeSandbox reports readiness directly on the template.
+                ready = detail["status"].strip().lower() == "ready"
             return {
                 "available": ready,
                 "reason": None if ready else "template_not_ready",
