@@ -32,7 +32,9 @@ def _set_outcome_check(*, allow_unknown: bool) -> None:
     condition = (
         "outcome IN ('ok', 'denied', 'error', 'unknown')" if allow_unknown else "outcome IN ('ok', 'denied', 'error')"
     )
-    with op.batch_alter_table(TABLE) as batch:
+    # A partial SQLite upgrade can precede ORM creation of the parent workspaces
+    # table. Keep the foreign key definition without reflecting its target.
+    with op.batch_alter_table(TABLE, reflect_kwargs={'resolve_fks': False}) as batch:
         if CHECK in checks:
             batch.drop_constraint(CHECK, type_='check')
         batch.create_check_constraint(CHECK, condition)
