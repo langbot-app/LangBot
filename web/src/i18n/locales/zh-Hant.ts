@@ -183,6 +183,19 @@ const zhHant = {
     current: '目前生效：{{backend}}',
     unsaved: '尚未儲存',
     configureE2b: '設定 E2B',
+    e2bModes: {
+      platformCheckHint: '僅檢查連線，不會建立沙箱或扣除積分。',
+      title: 'E2B 來源模式',
+      platformTitle: 'LangBot 官方雲沙盒',
+      platformDesc: '平台託管 CubeSandbox，免填金鑰，按秒扣除工作區積分。',
+      customTitle: '自有 E2B（BYO）',
+      customDesc: '使用自有 E2B / CubeSandbox 位址與金鑰，不消耗平台積分。',
+      platformSummary:
+        '預設規格：{{cpus}} 核 / {{gib}} GiB · 費率：{{perSec}} 積分/秒（{{perHour}} 積分/小時）',
+      platformPolicy:
+        '首次啟動最低計費 {{minSeconds}} 秒（續計按實際秒數） · 最低啟動餘額 {{minBalance}} 積分',
+      billingRulesLink: '檢視沙箱計費規則',
+    },
     apiUrl: 'API 位址',
     sandboxUrl: '沙盒服務位址',
     template: '範本',

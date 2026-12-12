@@ -63,6 +63,7 @@ from ..notification import email as email_notification_module
 from ..alerts import service as alert_service_module
 from ..cloud import bootstrap as cloud_bootstrap_module
 from ..cloud import launch as cloud_launch_module
+from ..cloud import sandbox_config as cloud_sandbox_config_module
 from ..cloud import support_admin as cloud_support_admin_module
 from ..cloud import directory_projection as cloud_directory_projection_module
 from ..cloud import entitlements as cloud_entitlements_module
@@ -174,6 +175,8 @@ class Application:
     deployment_admission: cloud_bootstrap_module.DeploymentAdmissionGuard = None
     directory_projection_service: cloud_directory_projection_module.DirectoryProjectionService | None = None
     cloud_model_catalog_service: cloud_model_catalog_module.CloudModelCatalogSyncService | None = None
+    cloud_sandbox_config_service: cloud_sandbox_config_module.CloudSandboxConfigSyncService | None = None
+    cloud_usage_reporter: cloud_sandbox_config_module.CloudUsageReporter | None = None
     manifest_refresh_service: cloud_bootstrap_module.CloudManifestRefreshService | None = None
 
     entitlement_resolver: cloud_entitlements_module.EntitlementResolver | None = None
@@ -435,6 +438,12 @@ class Application:
                 self.task_mgr.create_task(
                     self.cloud_model_catalog_service.run(),
                     name='cloud-model-catalog-sync',
+                    scopes=[core_entities.LifecycleControlScope.APPLICATION],
+                )
+            if self.cloud_sandbox_config_service is not None:
+                self.task_mgr.create_task(
+                    self.cloud_sandbox_config_service.run(),
+                    name='cloud-sandbox-config-sync',
                     scopes=[core_entities.LifecycleControlScope.APPLICATION],
                 )
             if self.manifest_refresh_service is not None:

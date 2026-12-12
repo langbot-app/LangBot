@@ -102,8 +102,11 @@ async def test_monitoring_sessions_accept_only_conversation_filters(monkeypatch,
     [
         ('get_workspace_sandbox', 'get', {'refresh': True}),
         ('set_workspace_sandbox', 'update', {'backend': 'docker', 'e2b': None, 'limits': None}),
+        ('set_workspace_sandbox', 'update', {'backend': 'e2b', 'e2b_source': 'platform'}),
         ('check_workspace_sandbox', 'check', {'e2b': None}),
+        ('check_workspace_sandbox', 'check', {'e2b_source': 'platform'}),
         ('test_workspace_sandbox', 'test', {'e2b': None}),
+        ('test_workspace_sandbox', 'test', {'e2b_source': 'workspace'}),
     ],
 )
 async def test_sandbox_mcp_uses_application_boundary(monkeypatch, tool, operation, args):
@@ -113,7 +116,9 @@ async def test_sandbox_mcp_uses_application_boundary(monkeypatch, tool, operatio
     server = LangBotMCPServer(app)
     server.application_api.execute = AsyncMock(return_value={'backend': 'docker'})
     await server.mcp.call_tool(tool, args)
-    server.application_api.execute.assert_awaited_once_with('workspace.sandbox.' + operation, context, args)
+    operation_id = 'workspace.sandbox.' + operation
+    expected = server.application_api.operation(operation_id).input_type.model_validate(args).model_dump()
+    server.application_api.execute.assert_awaited_once_with(operation_id, context, expected)
 
 
 @pytest.mark.asyncio

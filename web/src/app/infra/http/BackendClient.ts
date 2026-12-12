@@ -20,6 +20,7 @@ import type {
   WorkflowSharePreview,
 } from '@/app/infra/entities/space-share';
 import type {
+  E2BSourceMode,
   WorkspaceSandboxSettings,
   E2BConfigInput,
 } from '@/app/infra/entities/workspace';
@@ -285,27 +286,34 @@ export class BackendClient extends BaseHttpClient {
     backend: string,
     e2b?: E2BConfigInput,
     limits?: import('@/app/infra/entities/workspace').WorkspaceLimits,
+    e2bSource?: E2BSourceMode,
   ): Promise<WorkspaceSandboxSettings> {
     return this.put('/api/v1/workspaces/current/sandbox', {
       backend,
       ...(e2b ? { e2b } : {}),
+      ...(e2bSource ? { e2b_source: e2bSource } : {}),
       ...(limits ? { limits } : {}),
     });
   }
 
   public checkWorkspaceSandbox(
     e2b?: E2BConfigInput,
+    e2bSource?: E2BSourceMode,
   ): Promise<WorkspaceSandboxSettings> {
-    return this.post(
-      '/api/v1/workspaces/current/sandbox/check',
-      e2b ? { e2b } : {},
-    );
+    return this.post('/api/v1/workspaces/current/sandbox/check', {
+      ...(e2b ? { e2b } : {}),
+      ...(e2bSource ? { e2b_source: e2bSource } : {}),
+    });
   }
 
   public testWorkspaceSandbox(
-    e2b: E2BConfigInput,
+    e2b?: E2BConfigInput,
+    e2bSource?: E2BSourceMode,
   ): Promise<WorkspaceSandboxSettings> {
-    return this.post('/api/v1/workspaces/current/sandbox/test', { e2b });
+    return this.post('/api/v1/workspaces/current/sandbox/test', {
+      ...(e2b ? { e2b } : {}),
+      ...(e2bSource ? { e2b_source: e2bSource } : {}),
+    });
   }
 
   public getWorkspaceLanguage(): Promise<{
