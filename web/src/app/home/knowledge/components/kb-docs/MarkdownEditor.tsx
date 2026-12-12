@@ -16,6 +16,7 @@ import { TableKit } from '@tiptap/extension-table';
 import {
   Heading1,
   Heading2,
+  ImagePlus,
   List,
   ListOrdered,
   Pilcrow,
@@ -26,11 +27,21 @@ import { useTranslation } from 'react-i18next';
 import EntityLoadState from '@/components/EntityLoadState';
 import SelectionToolbar from './SelectionToolbar';
 import { restorePosition, type ReadingPosition } from './DocumentCanvas';
+import { EditorImage, imageMarkdown, type InsertedImage } from './EditorImage';
 
 type ReadingRange = { from: number; to: number };
 
+export type MarkdownEditorHandle = {
+  focus: () => void;
+  insertImages: (
+    images: InsertedImage[],
+    point?: { left: number; top: number },
+  ) => void;
+};
+
 type Props = {
-  ref?: Ref<{ focus: () => void }>;
+  ref?: Ref<MarkdownEditorHandle>;
+  onPickImages: () => void;
   value: string;
   disabled: boolean;
   source: boolean;
@@ -135,14 +146,20 @@ const blocks = [
     Icon: SquareCode,
     run: (chain: ChainedCommands) => chain.setCodeBlock(),
   },
+  {
+    key: 'insertImage',
+    Icon: ImagePlus,
+  },
 ];
 
 function RichEditor({
   editor,
   onExit,
+  onPickImages,
 }: {
   editor: Editor;
   onExit?: () => void;
+  onPickImages: () => void;
 }) {
   const { t } = useTranslation();
   const [index, setIndex] = useState(0);
@@ -185,9 +202,12 @@ function RichEditor({
   function execute(command: (typeof blocks)[number]) {
     const to = editor.state.selection.from;
     editor.view.focus();
-    command
-      .run(editor.chain().deleteRange({ from: to - slash.length, to }))
-      .run();
+    const chain = editor.chain().deleteRange({ from: to - slash.length, to });
+    if (command.run) command.run(chain).run();
+    else {
+      chain.run();
+      onPickImages();
+    }
   }
 
   function keyDown(event: KeyboardEvent) {
@@ -272,6 +292,7 @@ function RichEditor({
 
 export default function MarkdownEditor({
   ref,
+  onPickImages,
   value,
   disabled,
   onChange,
@@ -298,6 +319,7 @@ export default function MarkdownEditor({
         trailingNode: false,
       }),
       TableKit,
+      EditorImage,
       Markdown,
     ],
     editorProps: {
@@ -321,7 +343,31 @@ export default function MarkdownEditor({
     else if (ready && editor) editor.view.focus();
     else pendingFocus.current = true;
   }
-  useImperativeHandle(ref, () => ({ focus }));
+  useImperativeHandle(ref, () => ({
+    focus,
+    insertImages(images, point) {
+      if (source && textarea.current) {
+        const field = textarea.current;
+        field.setRangeText(
+          images.map(imageMarkdown).join('\n\n'),
+          field.selectionStart,
+          field.selectionEnd,
+          'end',
+        );
+        onChange(field.value);
+        field.focus({ preventScroll: true });
+      } else if (editor && !editor.isDestroyed) {
+        const { from, to } = editor.state.selection;
+        const target = point ? editor.view.posAtCoords(point)?.pos : undefined;
+        const nodes = images.map((attrs) => ({ type: 'image', attrs }));
+        editor
+          .chain()
+          .insertContentAt(target ?? { from, to }, nodes)
+          .focus()
+          .run();
+      }
+    },
+  }));
 
   // Only reload on a mode change. Replacing the document on each keystroke loses its selection.
   useLayoutEffect(() => {
@@ -389,7 +435,11 @@ export default function MarkdownEditor({
           }}
         />
       ) : ready && editor ? (
-        <RichEditor editor={editor} onExit={onExit} />
+        <RichEditor
+          editor={editor}
+          onExit={onExit}
+          onPickImages={onPickImages}
+        />
       ) : (
         <EntityLoadState />
       )}
