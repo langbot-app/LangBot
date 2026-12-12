@@ -104,7 +104,7 @@ async def test_nested_invoke_parser_uses_target_for_every_chunk_and_parse(bridge
     assert all(request['context'] == expected.model_dump() for request in connection.requests)
     assert b''.join(base64.b64decode(chunk['data']['chunk_base64']) for chunk in chunks) == file_bytes
     assert {chunk['data']['file_key'] for chunk in chunks} == {parse['data']['context']['file_key']}
-    connector._setting_for_plugin.assert_awaited_once_with('author-b', 'parser-b', require_enabled=True)
+    connector._setting_for_plugin.assert_awaited_once_with('author-b', 'parser-b', require_enabled=True, context=None)
     assert runtime_handler.current_action_context is None
     assert runtime_handler.resolve_outbound_action_context(None) is None
 

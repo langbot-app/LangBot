@@ -1776,9 +1776,23 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         plugin_name: str,
         *,
         require_enabled: bool = False,
+        context: ExecutionContext | None = None,
     ) -> tuple[ExecutionContext, persistence_plugin.PluginSetting]:
-        execution_context = await self._current_execution_context()
-        settings = await self._load_workspace_settings(execution_context)
+        settings = None
+        if context is None:
+            execution_context = await self._current_execution_context()
+        else:
+            revision = self._workspace_sync_revision
+            execution_context, settings = await self._prepare_workspace_context(context)
+            # Only reuse a fresh read from this dispatch. A query cache hit may
+            # predate revocation, and reconciliation can wait on Runtime RPCs.
+            if (
+                self._workspace_sync_cache_key(execution_context) is not None
+                or revision != self._workspace_sync_revision
+            ):
+                settings = None
+        if settings is None:
+            settings = await self._load_workspace_settings(execution_context)
         for setting in settings:
             if setting.plugin_author == plugin_author and setting.plugin_name == plugin_name:
                 if require_enabled and getattr(setting, 'tombstoned_at', None):
@@ -1798,11 +1812,13 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         plugin_name: str,
         *,
         require_enabled: bool = True,
+        context: ExecutionContext | None = None,
     ) -> InstallationBinding:
         execution_context, setting = await self._setting_for_plugin(
             plugin_author,
             plugin_name,
             require_enabled=require_enabled,
+            context=context,
         )
         if self.runtime_profile == 'oss_dev' and (
             not isinstance(setting.install_info, dict)
@@ -4116,16 +4132,19 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         with runtime_handler.installation_scope(binding):
             return await runtime_handler.rag_on_kb_delete(plugin_author, plugin_name, kb_id)
 
-    async def call_rag_retrieve(self, plugin_id: str, retrieval_context: dict[str, Any]) -> dict[str, Any]:
+    async def call_rag_retrieve(
+        self, plugin_id: str, retrieval_context: dict[str, Any], *, context: ExecutionContext
+    ) -> dict[str, Any]:
         """Call plugin to retrieve knowledge.
 
         Args:
             plugin_id: Target plugin ID (author/name).
             retrieval_context: RetrievalContext data.
+            context: Trusted Workspace execution context for this retrieval.
         """
         plugin_author, plugin_name = self._parse_plugin_id(plugin_id)
+        binding = await self._target_binding(plugin_author, plugin_name, context=context)
         runtime_handler = self._runtime_handler()
-        binding = await self._target_binding(plugin_author, plugin_name)
         with runtime_handler.installation_scope(binding):
             return await runtime_handler.retrieve_knowledge(plugin_author, plugin_name, '', retrieval_context)
 

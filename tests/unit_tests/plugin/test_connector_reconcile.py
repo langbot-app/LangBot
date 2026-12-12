@@ -18,6 +18,7 @@ from langbot_plugin.runtime.plugin.mgr import PluginInstallSource
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.application.api import ApplicationAPI
+from langbot.pkg.api.application.contracts import ApplicationAPIException
 from langbot.pkg.api.application.plugin_capabilities import LEGACY_CAPABILITIES
 from langbot.pkg.plugin.connector import (
     _PluginInstallationSnapshot,
@@ -25,6 +26,7 @@ from langbot.pkg.plugin.connector import (
     PluginInstallationDesiredState,
     PluginRuntimeConnector,
 )
+from langbot.pkg.plugin.errors import PluginNotInstalledError
 
 
 def connection_result_connector(execute_async: AsyncMock) -> PluginRuntimeConnector:
@@ -1543,6 +1545,50 @@ async def test_event_dispatch_reuses_reconciled_settings_and_refreshes_next_even
     assert connector._load_workspace_settings.await_count == 2
     connector.handler.emit_event.assert_awaited_once()
     connector._apply_desired_state.assert_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('query_uuid', [None, 'query-a'])
+async def test_rag_dispatch_reads_settings_once_and_rejects_subsequent_disable(query_uuid):
+    binding = execution_binding('workspace-a')
+    setting = plugin_setting('01', 'a' * 64)
+    settings = {'workspace-a': [setting]}
+    connector = shared_connector([[binding]], settings)
+    connector.handler = runtime_handler()
+    connector.handler.retrieve_knowledge = AsyncMock(return_value={'results': []})
+    context = ExecutionContext(**vars(binding), query_uuid=query_uuid)
+    await connector.require_workspace_context(context)
+    connector._load_workspace_settings.reset_mock()
+
+    await connector.call_rag_retrieve('author/plugin-01', {}, context=context)
+    connector._load_workspace_settings.assert_awaited_once()
+    assert connector.handler.installation_scope.call_args.args[0].installation_uuid == setting.installation_uuid
+
+    # A different Core disabled the plugin without invalidating this query's cache.
+    disabled = plugin_setting('01', 'a' * 64)
+    disabled.enabled = False
+    settings['workspace-a'] = [disabled]
+    with pytest.raises(ApplicationAPIException) as error:
+        await connector.call_rag_retrieve('author/plugin-01', {}, context=context)
+    assert error.value.error.code == 'permission_denied'
+    connector.handler.retrieve_knowledge.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_rag_dispatch_rechecks_settings_after_runtime_update():
+    binding = execution_binding('workspace-a')
+    settings = {'workspace-a': [plugin_setting('01', 'a' * 64)]}
+    connector = shared_connector([[binding]], settings)
+    connector.handler = runtime_handler()
+    connector.handler.retrieve_knowledge = AsyncMock()
+
+    async def uninstall_during_apply(_desired):
+        settings['workspace-a'] = []
+
+    connector._apply_desired_state = uninstall_during_apply
+    with pytest.raises(PluginNotInstalledError):
+        await connector.call_rag_retrieve('author/plugin-01', {}, context=ExecutionContext(**vars(binding)))
+    connector.handler.retrieve_knowledge.assert_not_awaited()
 
 
 @pytest.mark.asyncio
