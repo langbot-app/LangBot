@@ -8,6 +8,7 @@ from lark_oapi.api.im.v1 import EventMessage, GetMessageRequest, Mention, Messag
 
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 from langbot.pkg.platform import lark_resource
+from langbot.pkg.platform.adapters import with_private_thread
 from langbot.pkg.platform.adapters.lark.message_converter import LarkMessageConverter
 from langbot.pkg.platform.adapters.lark.types import ADAPTER_NAME
 from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
@@ -157,7 +158,7 @@ class LarkEventConverter(abstract_platform_adapter.AbstractEventConverter):
             chat_id = getattr(message, 'chat_id', '') or chat_id
             group = platform_entities.UserGroup(id=chat_id, name='')
 
-        return platform_events.MessageReceivedEvent(
+        received = platform_events.MessageReceivedEvent(
             type='message.received',
             adapter_name=ADAPTER_NAME,
             message_id=getattr(message, 'message_id', ''),
@@ -169,6 +170,7 @@ class LarkEventConverter(abstract_platform_adapter.AbstractEventConverter):
             timestamp=LarkEventConverter._timestamp(getattr(message, 'create_time', None)),
             source_platform_object=event,
         )
+        return with_private_thread(received, getattr(message, 'thread_id', None))
 
     @staticmethod
     def user_from_event(event: lark_oapi.im.v1.P2ImMessageReceiveV1) -> platform_entities.User:

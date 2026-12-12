@@ -61,7 +61,7 @@ class AgentWorkspaceTurn:
             or ap.box_service.managed_admission_required
         ):
             return None
-        # The Host's conversation scope includes runner, binding, bot, workspace and thread.
+        # The Host's conversation scope includes runner, binding, bot, workspace and any envelope thread.
         # Neither request variables nor the Runner's reuse_key grant access to a directory.
         identity = [
             context.instance_uuid,
@@ -70,6 +70,11 @@ class AgentWorkspaceTurn:
             installation.installation_uuid,
             str(native.sender.id),
         ]
+        # Some adapters deliver a thread inside a single private chat. Keep the
+        # original directory key for unthreaded messages and leave Runner state unchanged.
+        thread_id = getattr(native, '_private_thread_id', None)
+        if thread_id and not event.thread_id:
+            identity.append(thread_id)
         digest = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
         return cls(
             run_id,

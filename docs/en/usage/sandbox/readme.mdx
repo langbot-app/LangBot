@@ -90,7 +90,7 @@ box:
     retention_days: 30
 ```
 
-Box allocates a directory on first use. The next turn can read files in `/workspace` even after the idle sandbox has been released. Each directory belongs to a Workspace, bot, Agent binding, Runner installation, sender and conversation, including the thread. Rebinding the Agent or reinstalling the Runner can select a new directory. The Runner cannot select another directory through `reuse_key`.
+Box allocates a directory on first use. The next turn can read files in `/workspace` even after the idle sandbox has been released. Each directory belongs to a Workspace, bot, Agent binding, Runner installation, sender and conversation. When Slack, Telegram or Lark supplies a thread ID for a private message, each thread gets its own directory. Messages without a thread ID use the main directory for that chat. Rebinding the Agent or reinstalling the Runner can select a new directory. The Runner cannot select another directory through `reuse_key`.
 
 Each Workspace allows 32 directories by default (1–1024). At the limit, new allocations fail. While enabled, hourly maintenance removes sleeping directories after 30 days of inactivity by default. Set `retention_days: 0` to disable expiry. Cleanup skips directories whose backend or storage provider no longer matches. With the default `local` storage, persist the Box data directory across container replacements. JuiceFS requires automatic mounting as described below.
 
@@ -108,7 +108,9 @@ The Workspace assistant has a sandbox of its own to run code, work with files an
 
 It needs Docker, nsjail or E2B with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
 
-With local storage, Docker and nsjail keep files below `.langbot-durable-workspaces` in the working directory of Box Runtime: include it in backups, and keep it on a persistent volume in container deployments. With E2B they are in the paused sandbox.
+With local storage, Docker and nsjail keep files under `workspaces/.langbot-durable-workspaces` in the Box Runtime data directory. Include it in backups and keep it on a persistent volume in container deployments. E2B keeps files in the paused sandbox.
+
+If Docker startup fails and Box cannot confirm container removal, Box keeps an `<owner>.docker-start` file in that directory and blocks reuse of the affected workspace. This applies to the assistant and private Agent chats. Stop Box Runtime and check the recorded container name and workspace owner. Once you confirm that the container is gone and all other writers have stopped, remove only that workspace's `.docker-start` file and restart Box Runtime. Keep the file if you cannot confirm this.
 
 ### Use JuiceFS for the assistant workspace
 
@@ -147,6 +149,8 @@ An interrupted session can leave `.langbot-active`. Before removing this marker 
 ### Automatic JuiceFS mounts
 
 Only trusted deployment administrators should configure this mode. Upgrade Core, the SDK and Box Runtime together. Set `box.workspace_storage.provider` to `juicefs` in Core and disable assistant checkpoints. This mode serves the assistant and private Agent chats with file retention enabled.
+
+The Docker daemon also needs access to `files/` on each automatic mount. If the Box user can read the directory but Docker reports `stat ... permission denied` during the bind mount, check the daemon's access to the FUSE mount.
 
 1. On each Box node, keep the root of the same dedicated volume mounted without `--subdir`. Apply the cache and writeback restrictions above. The Box account needs access to that admin mount, permission to create directories and set quotas, and permission to mount and unmount FUSE. Provide `/dev/fuse`, `fusermount3` and the JuiceFS client.
 2. Create a private local directory owned by the Box account with mode `0700`. Use separate, non-nested absolute paths without symlinks for this directory and the admin mount. Adapt the following settings to your deployment in the Box Runtime service environment only.

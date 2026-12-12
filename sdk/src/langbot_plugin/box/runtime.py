@@ -181,6 +181,8 @@ class _RuntimeSession:
     idle_ttl_sec: int | None = None
     owned_workspace: tuple[str, int, int] | None = None
     volume: DurableWorkspace | None = None
+    # Status reads must not wait for a guest command, but must finish before detach.
+    volume_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
     active_started_at: float = dataclasses.field(default_factory=time.time)
     billed_up_to: float = 0.0
     billing_window_index: int = 0
@@ -2387,6 +2389,15 @@ done
             session.needs_resume = False
             session.liveness_checked_at = time.monotonic()
 
+    def _durable_session_busy(self, session: _RuntimeSession) -> bool:
+        sid = session.info.session_id
+        return bool(
+            session.lock.locked()
+            or self._active_exec_counts.get(sid)
+            or self._session_leases.get(sid)
+            or any(p.is_running for p in session.managed_processes.values())
+        )
+
     async def finish_durable_turn(
         self, session_id: str, generation: str, turn_id: str
     ) -> bool:
@@ -2404,12 +2415,7 @@ done
             if (
                 session.durable_turns
                 or session.closing
-                or session.lock.locked()
-                or self._active_exec_counts.get(session_id)
-                or self._session_leases.get(session_id)
-                or any(
-                    process.is_running for process in session.managed_processes.values()
-                )
+                or self._durable_session_busy(session)
             ):
                 return False
             cleanup = self._drop_session_locked(session_id)
@@ -2725,7 +2731,11 @@ done
             and isinstance(session.volume, MountedWorkspace)
             and awake
         ):
-            async with session.lock:
+            if session.volume.generation > context.placement_generation:
+                raise BoxSessionConflictError(
+                    f"Cannot inspect a newer {self._storage.label} placement"
+                )
+            async with session.volume_lock:
                 if not session.closing:
                     result.update(
                         await self._artifact_work(
@@ -3267,28 +3277,48 @@ done
             },
         }
 
-    def _check_agent_workspace_turn(
+    async def _prepare_agent_workspace_turn(
         self, spec: BoxSpec, context: ActionContext, register_turn: bool
     ) -> None:
         if register_turn and not spec.durable_turn_id:
             raise BoxValidationError("Agent workspaces require a tracked turn")
         if not register_turn and not spec.expected_session_generation:
             raise BoxValidationError("Agent workspaces require a bound session")
-        # The same owner may have a different session ID after a limits change.
+        # The owner lock spans this check, any retirement and the next acquisition.
+        # A limits change can give the same owner a different session ID.
         key = context.instance_uuid, context.workspace_uuid
-        for sessions in (self._sessions, self._closing_sessions):
-            for sid, session in sessions.items():
-                if (
-                    session.info.durable_workspace != spec.durable_workspace
-                    or session.workspace_key != key
-                ):
-                    continue
-                if sid != spec.session_id or (
-                    register_turn
-                    and not session.closing
-                    and session.durable_turns != {spec.durable_turn_id}
-                ):
-                    raise BoxSessionConflictError("Agent workspace is busy")
+        async with self._lock:
+            session = next(
+                (
+                    s
+                    for sessions in (self._sessions, self._closing_sessions)
+                    for s in sessions.values()
+                    if s.info.durable_workspace == spec.durable_workspace
+                    and s.workspace_key == key
+                ),
+                None,
+            )
+            if session is None:
+                return
+            sid = session.info.session_id
+            if sid == spec.session_id and (
+                not register_turn or session.durable_turns == {spec.durable_turn_id}
+            ):
+                return
+            # finish_durable_turn may have released the last turn during a
+            # transfer, storage probe or command. Retire that generation before
+            # admitting its successor, without waiting for the idle reaper.
+            if not register_turn or (
+                not session.closing
+                and (
+                    session.durable_turns != set()
+                    or self._durable_session_busy(session)
+                )
+            ):
+                raise BoxSessionConflictError("Agent workspace is busy")
+            cleanup = self._drop_session_locked(sid)
+        if cleanup is not None:
+            await self._wait_for_session_cleanup(sid, cleanup)
 
     async def _get_or_create_session(
         self,
@@ -3323,7 +3353,9 @@ done
             )
             async with self._durable_owner_lock(owner_key):
                 if re.fullmatch(r"agent-[a-f0-9]{26}", spec.durable_workspace):
-                    self._check_agent_workspace_turn(spec, context, register_turn)
+                    await self._prepare_agent_workspace_turn(
+                        spec, context, register_turn
+                    )
                 return await self._acquire_session(
                     spec,
                     track_active_exec=track_active_exec,
@@ -3638,6 +3670,8 @@ done
                         )
                         if isinstance(volume, MountedWorkspace):
                             backend_spec._workspace_bind_identity = owned_workspace[1:]
+                        elif isinstance(volume, LocalWorkspace):
+                            backend_spec._local_workspace = volume
 
                     admission_error = None
 
@@ -3783,16 +3817,19 @@ done
                             raise admission_error
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
                 except BaseException:
+                    pending = (
+                        backend_spec is not None
+                        and backend_spec._workspace_start_pending
+                    )
                     if volume is not None and info is None:
-                        await self._artifact_work(
-                            volume.close,
-                            backend_spec is None
-                            or not backend_spec._workspace_start_pending,
-                        )
+                        await self._artifact_work(volume.close, not pending)
                     if (
                         info is None
                         and owned_workspace is not None
-                        and not spec.durable_workspace
+                        and (
+                            not spec.durable_workspace
+                            or (isinstance(volume, LocalWorkspace) and pending)
+                        )
                     ):
                         # A failed start does not prove that every backend consumer exited.
                         self._failed_start_workspaces[spec.session_id] = (
@@ -4228,7 +4265,7 @@ done
     ) -> None:
         cleaned_up = False
         try:
-            async with runtime_session.lock:
+            async with runtime_session.lock, runtime_session.volume_lock:
                 process_error: Exception | None = None
                 for mp in list(runtime_session.managed_processes.values()):
                     try:

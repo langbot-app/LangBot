@@ -4,9 +4,12 @@ import datetime as dt
 import enum
 import ntpath
 import posixpath
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import pydantic
+
+if TYPE_CHECKING:
+    from .workspace_storage import LocalWorkspace
 
 
 DEFAULT_BOX_IMAGE = "rockchin/langbot-sandbox:latest"
@@ -377,6 +380,7 @@ class BoxSpec(pydantic.BaseModel):
         default=None
     )
     _workspace_start_pending: bool = pydantic.PrivateAttr(default=False)
+    _local_workspace: LocalWorkspace | None = pydantic.PrivateAttr(default=None)
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)
     backend: Literal["docker", "nsjail", "e2b", "host"] | None = None
     cmd: str = ""

@@ -128,6 +128,7 @@ class LocalWorkspace(DurableWorkspace):
     def __init__(self, path: Path, checkpoints: bool):
         self.path = path
         self.checkpoints = checkpoints
+        self._start_identity: tuple[int, int] | None = None
 
     @classmethod
     def for_owner(
@@ -146,7 +147,41 @@ class LocalWorkspace(DurableWorkspace):
             raise BoxValidationError(
                 "Runtime workspace directory escapes its configured root"
             )
-        return resolved / path.name
+        path = resolved / path.name
+        if os.path.lexists(path.with_suffix(".docker-start")):
+            raise BoxSessionConflictError(
+                "Local workspace fenced by an unconfirmed Docker start. Verify the "
+                "recorded container has stopped before removing its .docker-start record"
+            )
+        return path
+
+    def begin_docker_start(self, container: str) -> None:
+        """Keep an owner-scoped record outside the bind mount until startup is resolved."""
+        marker = self.path.with_suffix(".docker-start")
+        try:
+            with marker.open("x", encoding="utf-8") as handle:
+                info = os.fstat(handle.fileno())
+                self._start_identity = info.st_dev, info.st_ino
+                handle.write(container + "\n")
+        except FileExistsError:
+            raise BoxSessionConflictError(
+                "Local workspace start already pending"
+            ) from None
+
+    def confirm_docker_start(self) -> None:
+        if self._start_identity is not None:
+            marker = self.path.with_suffix(".docker-start")
+            info = marker.lstat()
+            if (info.st_dev, info.st_ino) != self._start_identity:
+                raise BoxSessionConflictError(
+                    "Local workspace start record was replaced"
+                )
+            marker.unlink()
+            self._start_identity = None
+
+    def close(self, stopped: bool = True) -> None:
+        if stopped:
+            self.confirm_docker_start()
 
     def acquire(self, quota_mb: int, max_entries: int) -> tuple[str, int, int]:
         self.path = self.checked_path(self.path, create_parent=True)

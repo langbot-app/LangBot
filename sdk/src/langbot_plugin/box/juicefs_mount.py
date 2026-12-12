@@ -18,7 +18,7 @@ import time
 from urllib.parse import parse_qsl, urlsplit
 
 from .errors import BoxSessionConflictError, BoxValidationError
-from .juicefs_workspace import _check_client, _check_mount, _counters
+from .juicefs_workspace import _check_client, _check_generation, _check_mount, _counters
 
 
 def _owner(owner: str) -> str:
@@ -98,6 +98,31 @@ def _check_quota(path: Path, quota_mb: int, max_entries: int) -> None:
         raise BoxValidationError(
             "Automatic JuiceFS quotas must match the requested byte and inode limits"
         )
+
+
+def _discard_unpublished(
+    path: Path, directory: os.stat_result, records: dict[Path, os.stat_result]
+) -> None:
+    """Roll back only an incomplete directory created by this attempt."""
+    try:
+        if not os.path.samestat(path.lstat(), directory):
+            return
+        if set(path.iterdir()) != records.keys():
+            return
+        for marker, created in records.items():
+            current = marker.lstat()
+            if not os.path.samestat(current, created) or current.st_nlink != 1:
+                return
+            # A failed flush/close may still publish the last marker. Another
+            # node can already be mounting this owner, so leave it intact.
+            if marker.name == ".langbot-owner" and current.st_size >= len(path.name):
+                return
+        for marker in reversed(records):
+            marker.unlink()
+        path.rmdir()
+    except OSError:
+        # Preserve the provisioning failure and leave uncertain data alone.
+        pass
 
 
 class JuiceFSMountManager:
@@ -188,10 +213,12 @@ class JuiceFSMountManager:
     def exists(self, owner: str) -> bool:
         return self._directory(owner, _identity(self.admin, "")[0]) is not None
 
-    def has_files(self, owner: str) -> bool:
+    def has_files(self, owner: str, *, generation: int | None = None) -> bool:
         path = self._directory(owner, _identity(self.admin, "")[0])
         if path is None:
             return False
+        if generation is not None:
+            _check_generation(path, generation, claim=False)
         try:
             info = (path / "files").lstat()
         except FileNotFoundError:
@@ -224,6 +251,8 @@ class JuiceFSMountManager:
             raise BoxSessionConflictError(
                 "Concurrent JuiceFS owner provisioning"
             ) from None
+        directory = path.lstat()
+        records: dict[Path, os.stat_result] = {}
         try:
             self._run(
                 self.binary,
@@ -237,17 +266,14 @@ class JuiceFSMountManager:
                 "--inodes",
                 str(max_entries),
             )
-        except BoxValidationError:
-            # Never recursively clean a directory another writer may have populated.
-            try:
-                path.rmdir()
-            except OSError:
-                pass
+            for name, value in ((".langbot-auto", volume), (".langbot-owner", owner)):
+                record = path / name
+                with record.open("xb") as marker:
+                    records[record] = os.fstat(marker.fileno())
+                    marker.write(value.encode())
+        except (BoxValidationError, OSError):
+            _discard_unpublished(path, directory, records)
             raise
-        with (path / ".langbot-auto").open("xb") as marker:
-            marker.write(volume.encode())
-        with (path / ".langbot-owner").open("xb") as marker:
-            marker.write(owner.encode())
 
     def _record(self, owner: str) -> Path:
         return self.root / f".langbot-mount-{_owner(owner)}"

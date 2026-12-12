@@ -75,6 +75,22 @@ async def test_directory_limit_and_retention(provisioned):
     await reserve_agent_directory(box, ctx, _B, 'docker')
 
 
+async def test_busy_batch_does_not_starve_sleeping_directories(provisioned):
+    box, ctx, policy = provisioned
+    names = [f'agent-{n:026x}' for n in range(17)]
+    policy['max_directories'] = len(names)
+    for name in names:
+        await reserve_agent_directory(box, ctx, name, 'docker')
+
+    box.client.get_durable_workspace.side_effect = lambda name, **kwargs: {'exists': True, 'awake': name != names[-1]}
+    now = dt.datetime.now(dt.UTC) + dt.timedelta(days=2)
+    assert await cleanup_idle_agent_directories(box, ctx, now=now) == 0
+    assert box.client.get_durable_workspace.await_count == 16
+    assert await cleanup_idle_agent_directories(box, ctx, now=now + dt.timedelta(hours=1)) == 1
+    assert box.client.delete_durable_workspace.await_args.args[0].durable_workspace == names[-1]
+    await reserve_agent_directory(box, ctx, _A, 'docker')
+
+
 async def test_inflight_delete_reserves_slot_and_blocks_reopen(provisioned):
     box, ctx, _ = provisioned
     now = dt.datetime.now(dt.UTC) + dt.timedelta(days=2)

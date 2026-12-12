@@ -4,6 +4,7 @@ import time
 import typing
 
 from langbot.libs.slack_api.slackevent import SlackEvent
+from langbot.pkg.platform.adapters import with_private_thread
 from langbot.pkg.platform.adapters.slack.message_converter import SlackMessageConverter
 from langbot.pkg.platform.adapters.slack.types import ADAPTER_NAME
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
@@ -166,7 +167,7 @@ class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
             chat_id = event.channel_id or ''
             group = platform_entities.UserGroup(id=str(chat_id), name=str(chat_id))
 
-        return platform_events.MessageReceivedEvent(
+        message = platform_events.MessageReceivedEvent(
             type='message.received',
             adapter_name=ADAPTER_NAME,
             message_id=event.message_id or event.get('event', {}).get('event_ts') or '',
@@ -178,6 +179,7 @@ class SlackEventConverter(abstract_platform_adapter.AbstractEventConverter):
             timestamp=_timestamp_value(event),
             source_platform_object=SlackEvent(_public_payload(dict(event))),
         )
+        return with_private_thread(message, event.get('event', {}).get('thread_ts'))
 
     @staticmethod
     def platform_specific(event: SlackEvent, action: str) -> platform_events.PlatformSpecificEvent:

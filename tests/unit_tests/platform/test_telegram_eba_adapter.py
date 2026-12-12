@@ -344,7 +344,9 @@ async def test_telegram_converter_maps_message_and_edited_message_events():
     update = make_update(
         {
             'message': base_message_payload(
-                text='hello @test_bot', entities=[{'type': 'mention', 'offset': 6, 'length': 9}]
+                text='hello @test_bot',
+                entities=[{'type': 'mention', 'offset': 6, 'length': 9}],
+                message_thread_id=7,
             )
         }
     )
@@ -354,6 +356,7 @@ async def test_telegram_converter_maps_message_and_edited_message_events():
     assert event.type == 'message.received'
     assert event.chat_type == platform_entities.ChatType.PRIVATE
     assert event.chat_id == 123
+    assert event._private_thread_id == '7'
     assert event.sender.id == 456
     assert platform_message.At in event.message_chain
     assert isinstance(event.message_chain[0], platform_message.At)

@@ -15,6 +15,7 @@ import langbot_plugin.api.entities.builtin.platform.events as platform_events
 import langbot_plugin.api.entities.builtin.platform.entities as platform_entities
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 
+from langbot.pkg.platform.adapters import with_private_thread
 from langbot.pkg.platform.adapters.telegram.message_converter import TelegramMessageConverter
 
 
@@ -143,7 +144,7 @@ class TelegramEventConverter(abstract_platform_adapter.AbstractEventConverter):
         if ct == platform_entities.ChatType.GROUP:
             group = _make_user_group(chat)
 
-        return platform_events.MessageReceivedEvent(
+        event = platform_events.MessageReceivedEvent(
             type='message.received',
             timestamp=message.date.timestamp() if message.date else 0.0,
             adapter_name='telegram-omni',
@@ -155,6 +156,7 @@ class TelegramEventConverter(abstract_platform_adapter.AbstractEventConverter):
             group=group,
             source_platform_object=update,
         )
+        return with_private_thread(event, getattr(message, 'message_thread_id', None))
 
     @staticmethod
     async def _convert_edited_message(

@@ -1,5 +1,6 @@
 """Automatic JuiceFS management without a running metadata service."""
 
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import subprocess
@@ -119,6 +120,22 @@ def test_lifecycle_provisions_once_and_reads_sleeping_status(manager, client):
     assert sum(c[1] == "quota" for c in client.calls) == 1
 
 
+@pytest.mark.parametrize("has_files", [False, True])
+def test_sleeping_status_checks_generation_without_claiming(manager, client, has_files):
+    manager.ensure(OWNER, 64, 4000)
+    manager.unmount(OWNER)
+    directory = manager.admin / OWNER
+    (directory / ".langbot-generation-2").touch()
+    if has_files:
+        (directory / "files").mkdir()
+    with pytest.raises(BoxSessionConflictError, match="newer placement"):
+        manager.has_files(OWNER, generation=1)
+    assert manager.has_files(OWNER, generation=3) is has_files
+    assert (directory / ".langbot-generation-2").exists()
+    assert not (directory / ".langbot-generation-3").exists()
+    assert not client.mounted
+
+
 def test_active_writer_requires_proof_of_an_unused_fresh_client(manager, client):
     manager.ensure(OWNER, 64, 4000)
     marker = manager.root / OWNER / ".langbot-active"
@@ -227,6 +244,80 @@ def test_quota_command_failure_is_private_and_retriable(manager, monkeypatch):
         manager.ensure(OWNER, 64, 4000)
     assert "secret" not in str(error.value)
     assert not manager.exists(OWNER)
+
+
+@pytest.mark.parametrize("name", [".langbot-auto", ".langbot-owner"])
+def test_marker_open_failure_can_retry_first_use(manager, client, monkeypatch, name):
+    directory = manager.admin / OWNER
+    original = Path.open
+
+    def fail_open(path, mode="r", *args, **kwargs):
+        if path == directory / name and mode == "xb":
+            raise OSError("marker unavailable")
+        return original(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", fail_open)
+        with pytest.raises(OSError, match="marker unavailable"):
+            manager.ensure(OWNER, 64, 4000)
+    assert not directory.exists()
+    assert not manager.exists(OWNER) and not manager.has_files(OWNER)
+    assert not client.mounted
+    assert manager.ensure(OWNER, 64, 4000)
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_failed_marker_write_preserves_a_visible_claim(
+    manager, client, monkeypatch, published
+):
+    directory = manager.admin / OWNER
+    original = Path.open
+
+    @contextmanager
+    def fail_write(path, mode="r", *args, **kwargs):
+        with original(path, mode, *args, **kwargs) as stream:
+            if path != directory / ".langbot-owner" or mode != "xb":
+                yield stream
+                return
+
+            def write(data):
+                stream.write(data if published else data[:2])
+                stream.flush()
+                if published:
+                    assert manager.exists(OWNER)
+                raise OSError("write failed")
+
+            yield SimpleNamespace(fileno=stream.fileno, write=write)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", fail_write)
+        with pytest.raises(OSError, match="write failed"):
+            manager.ensure(OWNER, 64, 4000)
+    assert manager.exists(OWNER) is published
+    assert manager.ensure(OWNER, 64, 4000)
+    assert sum(cmd[1] == "quota" for cmd in client.calls) == (1 if published else 2)
+
+
+def test_marker_failure_leaves_replaced_records_untouched(manager, client, monkeypatch):
+    directory = manager.admin / OWNER
+    original = Path.open
+
+    def replace_record(path, mode="r", *args, **kwargs):
+        if path == directory / ".langbot-owner" and mode == "xb":
+            auto = directory / ".langbot-auto"
+            auto.rename(manager.admin / "original")
+            auto.write_text("replacement")
+            raise OSError("write failed")
+        return original(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", replace_record)
+        with pytest.raises(OSError, match="write failed"):
+            manager.ensure(OWNER, 64, 4000)
+    assert (directory / ".langbot-auto").read_text() == "replacement"
+    with pytest.raises(BoxSessionConflictError, match="not provisioned"):
+        manager.ensure(OWNER, 64, 4000)
+    assert not client.mounted
 
 
 def test_effective_byte_and_inode_limits_must_match(manager, client):

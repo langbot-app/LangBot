@@ -67,8 +67,9 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
     if not raw:
         return 0
     records = json.loads(raw)
+    # Rotate deferred entries behind unvisited ones without extending their retention.
     expired = sorted(
-        (item['used'], name)
+        (item.get('checked', item['used']), item['used'], name)
         for name, item in records.items()
         if item['used'] <= cutoff and item['provider'] == provider and _NAME.fullmatch(name)
     )
@@ -87,7 +88,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
     count = 0
     candidates = [
         (used, name)
-        for used, name in expired
+        for _, used, name in expired
         if records[name]['backend'] == selection['backend']
         and records[name].get('deleting', 0) <= now.timestamp() - 3600
     ]
@@ -99,7 +100,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
             # Reconcile a lost response on a later maintenance pass.
             if entry.get('deleting', 0) > now.timestamp() - 3600:
                 continue
-            entry['deleting'] = now.timestamp()
+            entry['checked'] = entry['deleting'] = now.timestamp()
         deleted = False
         deleting = False
         try:

@@ -5,6 +5,7 @@ from datetime import timedelta
 import errno
 import logging
 import os
+from pathlib import Path
 import secrets
 from unittest.mock import patch
 
@@ -403,6 +404,32 @@ async def check_asleep(runtime, ctx, view, *, exists):
     assert not view.is_mount()
 
 
+async def test_retry_first_use_after_owner_marker_failure(tmp_path, monkeypatch, admin):
+    ctx = context("managed-provision-retry")
+    root = tmp_path / "retry-first-use"
+    async with box(root, monkeypatch, None, [ctx]) as runtime:
+        owner = runtime._durable_owner(ctx, "assistant")
+        original = Path.open
+
+        def fail_owner_marker(path, mode="r", *args, **kwargs):
+            if path == admin / owner / ".langbot-owner" and mode == "xb":
+                raise OSError(errno.EIO, "marker write failed")
+            return original(path, mode, *args, **kwargs)
+
+        with patch.object(Path, "open", fail_owner_marker):
+            with pytest.raises(OSError, match="marker write failed"):
+                await runtime.create_session(request(ctx), ctx)
+        assert not (admin / owner).exists()
+        assert (await runtime.get_capacity(ctx))["used"] == 0
+        await check_asleep(runtime, ctx, root / owner, exists=False)
+
+        await runtime.create_session(request(ctx), ctx)
+        stats = os.statvfs(root / owner / "files")
+        assert stats.f_blocks * stats.f_frsize == 64 * 1024**2
+        assert stats.f_files == 4000
+    assert not (root / owner).is_mount()
+
+
 async def test_first_use_sleep_and_fresh_runtime(tmp_path, monkeypatch, admin):
     a = context("managed-handoff")
     root = tmp_path / "first"
@@ -469,6 +496,8 @@ async def test_reset_sleeping_owner_preserves_other_mount(tmp_path, monkeypatch,
         assert not (admin / owner / "files").exists()
 
         stale = context("managed-a", generation=1)
+        with pytest.raises(BoxSessionConflictError, match="placement"):
+            await runtime.get_durable_workspace("assistant", stale)
         with pytest.raises(BoxSessionConflictError):
             await runtime.create_session(request(stale), stale)
         assert not (root / owner).is_mount()

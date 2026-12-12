@@ -96,6 +96,28 @@ def _counters(path: Path) -> tuple[int, int, int, int]:
     )
 
 
+def _check_generation(root: Path, generation: int, *, claim: bool) -> None:
+    # Look up the current name in the private mount root. An old client
+    # may cache the inode at a fixed path even after another client renames it.
+    prefix = ".langbot-generation-"
+    records = [name for name in os.listdir(root) if name.startswith(prefix)]
+    if (
+        len(records) > 1
+        or (records and not records[0][len(prefix) :].isascii())
+        or (records and not records[0][len(prefix) :].isdigit())
+    ):
+        raise BoxValidationError("Invalid JuiceFS placement record")
+    previous = int(records[0][len(prefix) :]) if records else -1
+    if previous > generation:
+        raise BoxSessionConflictError("JuiceFS workspace belongs to a newer placement")
+    if claim and previous < generation:
+        target = root / f"{prefix}{generation}"
+        if records:
+            (root / records[0]).rename(target)
+        else:
+            target.touch(exist_ok=False)
+
+
 class JuiceFSWorkspace(MountedWorkspace):
     provider = "juicefs"
     label = "JuiceFS"
@@ -152,29 +174,6 @@ class JuiceFSWorkspace(MountedWorkspace):
             os.close(fd)
             raise
 
-    def _check_generation(self, *, claim: bool) -> None:
-        # Look up the current name in the private mount root. An old client
-        # may cache the inode at a fixed path even after another client renames it.
-        prefix = ".langbot-generation-"
-        records = [name for name in os.listdir(self.root) if name.startswith(prefix)]
-        if (
-            len(records) > 1
-            or (records and not records[0][len(prefix) :].isascii())
-            or (records and not records[0][len(prefix) :].isdigit())
-        ):
-            raise BoxValidationError("Invalid JuiceFS placement record")
-        previous = int(records[0][len(prefix) :]) if records else -1
-        if previous > self.generation:
-            raise BoxSessionConflictError(
-                "JuiceFS workspace belongs to a newer placement"
-            )
-        if claim and previous < self.generation:
-            target = self.root / f"{prefix}{self.generation}"
-            if records:
-                (self.root / records[0]).rename(target)
-            else:
-                target.touch(exist_ok=False)
-
     def acquire(self, quota_mb: int, max_entries: int) -> tuple[str, int, int]:
         import fcntl
 
@@ -186,7 +185,7 @@ class JuiceFSWorkspace(MountedWorkspace):
                 raise BoxSessionConflictError(
                     "JuiceFS workspace already has an active writer"
                 ) from exc
-            self._check_generation(claim=False)
+            _check_generation(self.root, self.generation, claim=False)
             self._check_limits(self.root, quota_mb, max_entries)
             # A daemon-owned container can outlive the process holding flock.
             # A crash or an unconfirmed start must block even a higher placement.
@@ -217,7 +216,7 @@ class JuiceFSWorkspace(MountedWorkspace):
                     if time.monotonic() >= deadline:
                         raise
                     time.sleep(0.1)
-            self._check_generation(claim=True)
+            _check_generation(self.root, self.generation, claim=True)
             return self.identity
         except OSError as exc:
             raise BoxValidationError(
@@ -258,7 +257,7 @@ class JuiceFSWorkspace(MountedWorkspace):
         try:
             fd = self._open_owner()
             try:
-                self._check_generation(claim=False)
+                _check_generation(self.root, self.generation, claim=False)
                 try:
                     info = self.files.lstat()
                 except FileNotFoundError:
@@ -322,7 +321,11 @@ class AutomaticJuiceFSWorkspace(JuiceFSWorkspace):
     def describe(self, max_entries: int = 0) -> dict:
         # Polling a sleeping workspace must never mount it or refresh its idle time.
         if not self._attached:
-            return {"exists": self._mount_manager().has_files(self.root.name)}
+            return {
+                "exists": self._mount_manager().has_files(
+                    self.root.name, generation=self.generation
+                )
+            }
         return super().describe(max_entries)
 
     def acquire(self, quota_mb: int, max_entries: int) -> tuple[str, int, int]:
