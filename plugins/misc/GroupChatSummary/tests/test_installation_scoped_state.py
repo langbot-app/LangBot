@@ -326,6 +326,79 @@ def test_dedicated_binding_less_worker_keeps_the_legacy_key(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_string_config_from_the_webui_does_not_crash_on_compare_or_slice():
+    """Numeric and boolean config used to be stored as JSON strings.
+
+    Pre-fix, recording messages raised
+    ``TypeError: '>' not supported between instances of 'int' and 'str'``
+    and ``messages[-default_summary_count:]`` raised
+    ``TypeError: bad operand type for unary -: 'str'``.
+    The string ``"false"`` was also truthy, so auto-summary could run when
+    the operator had turned it off.
+    """
+
+    messages = ["m0", "m1", "m2", "m3", "m4"]
+    with pytest.raises(TypeError, match="'>' not supported"):
+        if len(messages) > "3":
+            pass
+    with pytest.raises(TypeError, match="unary -"):
+        messages[-"2":]
+    assert bool("false") is True
+
+    async def scenario():
+        host = FakeHost()
+        plugin = _plugin(host)
+        binding = _binding("installation-a")
+        string_config = {
+            "max_messages": "3",
+            "default_summary_count": "2",
+            "auto_summary_enabled": "false",
+            "auto_summary_threshold": "200",
+            "language": "zh_Hans",
+        }
+
+        with bind_invocation(host, config=string_config, binding=binding):
+            for index in range(5):
+                await _record(plugin, "group-1", f"m-{index}", bot_uuid="bot-1")
+            assert plugin.get_message_count("group", "group-1") == 3
+            recent = plugin.get_recent_messages("group", "group-1")
+            assert [item["text"] for item in recent] == ["m-3", "m-4"]
+            assert plugin._get_max_messages() == 3
+            assert plugin._auto_summary_enabled() is False
+        assert plugin._tasks == {}
+
+        enabled = _plugin(host)
+        hold = asyncio.Event()
+
+        async def fake_generate_summary(**kwargs):
+            await hold.wait()
+            return "summary"
+
+        enabled.generate_summary = fake_generate_summary  # type: ignore[assignment]
+        enabled_config = {
+            **string_config,
+            "auto_summary_enabled": "False",
+            "auto_summary_threshold": "1",
+        }
+        # "False" is still false; only an explicit true value arms the trigger.
+        with bind_invocation(host, config=enabled_config, binding=binding):
+            await _record(enabled, "group-2", "hello", bot_uuid="bot-1")
+        assert enabled._tasks == {}
+
+        enabled_config["auto_summary_enabled"] = "true"
+        with bind_invocation(host, config=enabled_config, binding=binding):
+            await _record(enabled, "group-3", "hello", bot_uuid="bot-1")
+        for _ in range(50):
+            if enabled._tasks:
+                break
+            await asyncio.sleep(0)
+        assert enabled._tasks
+        await enabled.on_installation_revoked(binding)
+        assert enabled._tasks == {}
+
+    asyncio.run(scenario())
+
+
 def test_shared_profile_without_binding_refuses(monkeypatch):
     """A shared worker with no trusted binding must not fall back to a shared key."""
 

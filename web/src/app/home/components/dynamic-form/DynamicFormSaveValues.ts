@@ -29,6 +29,46 @@ const STRING_FIELD_TYPES = new Set([
   'session-selector',
 ]);
 
+const INTEGER_FIELD_TYPES = new Set(['integer', 'int']);
+const FLOAT_FIELD_TYPES = new Set(['float', 'number']);
+const BOOLEAN_FIELD_TYPES = new Set(['boolean', 'bool']);
+
+function coerceInteger(value: unknown): number | undefined {
+  if (typeof value === 'boolean') return undefined;
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.trunc(value);
+  }
+  if (typeof value === 'string' && /^[+-]?\d+$/.test(value.trim())) {
+    return Number(value.trim());
+  }
+  return undefined;
+}
+
+function coerceFloat(value: unknown): number | undefined {
+  if (typeof value === 'boolean') return undefined;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed !== '') {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return undefined;
+}
+
+function coerceBoolean(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const lowered = value.trim().toLowerCase();
+    if (lowered === 'true') return true;
+    if (lowered === 'false') return false;
+    return undefined;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return value !== 0;
+  return undefined;
+}
+
 /**
  * Coerce empty dynamic-form defaults into controlled React values.
  * Metadata from older adapters and runners can omit `default`; inputs must
@@ -41,8 +81,14 @@ export function normalizeDynamicFormFieldValue(
   if (spec.name === 'mcp-resources' || ARRAY_FIELD_TYPES.has(spec.type)) {
     return Array.isArray(value) ? value : [];
   }
-  if (spec.type === 'boolean') {
-    return typeof value === 'boolean' ? value : false;
+  if (BOOLEAN_FIELD_TYPES.has(spec.type)) {
+    return coerceBoolean(value) ?? false;
+  }
+  if (INTEGER_FIELD_TYPES.has(spec.type)) {
+    return coerceInteger(value) ?? value;
+  }
+  if (FLOAT_FIELD_TYPES.has(spec.type)) {
+    return coerceFloat(value) ?? value;
   }
   if (STRING_FIELD_TYPES.has(spec.type)) {
     return typeof value === 'string' ? value : '';
@@ -136,8 +182,10 @@ function normalizeModelFallbackValue(value: unknown): {
 
 /**
  * Build the value snapshot emitted to parent forms for persistence.
- * Only single-line string fields trim surrounding whitespace; multiline text
- * and every other dynamic form field type preserve their original values.
+ * Single-line string fields trim surrounding whitespace. Integer, float, and
+ * boolean fields, including the manifest aliases `int`, `number`, and `bool`,
+ * are coerced so a value previously saved as a string is stored as a number
+ * or boolean. Other field types preserve their original values.
  */
 export function normalizeDynamicFormValuesForSave(
   specs: readonly DynamicFormSaveValueSpec[],
@@ -147,6 +195,12 @@ export function normalizeDynamicFormValuesForSave(
     const value = formValues[spec.name] ?? spec.default;
     if (spec.type === 'model-fallback-selector') {
       values[spec.name] = normalizeModelFallbackValue(value);
+    } else if (INTEGER_FIELD_TYPES.has(spec.type)) {
+      values[spec.name] = coerceInteger(value) ?? value;
+    } else if (FLOAT_FIELD_TYPES.has(spec.type)) {
+      values[spec.name] = coerceFloat(value) ?? value;
+    } else if (BOOLEAN_FIELD_TYPES.has(spec.type)) {
+      values[spec.name] = coerceBoolean(value) ?? value;
     } else {
       values[spec.name] =
         spec.type === 'string' && typeof value === 'string'
