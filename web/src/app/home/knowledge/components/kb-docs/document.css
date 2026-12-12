@@ -1,4 +1,7 @@
 /* The reader, history preview and TipTap share document typography. */
+.kb-document ::highlight(kb-passage) {
+  background: color-mix(in srgb, #fbbf24 34%, transparent);
+}
 .kb-document {
   --kb-page-top: clamp(2rem, 5.2vh, 4rem);
   --kb-title-size: clamp(1.5rem, 2.1vw, 1.8125rem);
@@ -54,18 +57,23 @@
   letter-spacing: -0.028em;
 }
 
-.kb-document .kb-title::after,
-.kb-document .markdown-body > h1:first-child::after {
-  content: var(--kb-edited, none);
+.kb-document .kb-details,
+.kb-document .kb-editor .markdown-body > h1:first-child::after {
   display: block;
-  margin-top: 0.75rem;
   color: var(--muted-foreground);
   font-size: 0.8125rem;
   font-weight: 400;
   letter-spacing: normal;
   line-height: 1.5;
-  pointer-events: none;
   user-select: none;
+}
+.kb-document .kb-details {
+  margin-block: calc(0.75rem - var(--kb-gap)) var(--kb-gap);
+}
+.kb-document .kb-editor .markdown-body > h1:first-child::after {
+  content: var(--kb-edited, none);
+  margin-top: 0.75rem;
+  pointer-events: none;
 }
 
 .kb-document .markdown-body h2 {
@@ -87,12 +95,15 @@
 .kb-document .markdown-body li::marker {
   color: var(--muted-foreground);
 }
-.kb-document .markdown-body :is(a, button) {
-  color: var(--primary);
+.kb-document .markdown-body :is(a, button:not(.kb-details button)) {
+  color: #2167b8;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
   text-underline-offset: 0.18em;
   cursor: pointer;
+}
+.dark .kb-document .markdown-body :is(a, button:not(.kb-details button)) {
+  color: #8bbfff;
 }
 .kb-document .markdown-body blockquote {
   padding-inline: 1rem;

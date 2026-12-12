@@ -27,6 +27,7 @@ export default function DocumentHistory({
   onRestore,
   onUnavailable,
   onClose,
+  onReturnFocus,
 }: {
   kbId: string;
   fileId: string;
@@ -34,6 +35,7 @@ export default function DocumentHistory({
   canManage: boolean;
   onUnavailable: () => void;
   onClose: () => void;
+  onReturnFocus: () => void;
   onRestore: (document: KnowledgeDocument) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -135,6 +137,10 @@ export default function DocumentHistory({
       }}
     >
       <SheetContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onReturnFocus();
+        }}
         className="w-full gap-0 sm:max-w-[min(940px,90vw)]"
         aria-describedby={undefined}
       >

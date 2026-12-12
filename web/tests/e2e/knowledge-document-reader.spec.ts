@@ -458,6 +458,198 @@ test('full-text hits open the source PDF at the reported page and omit vector di
   );
 });
 
+test('hits without page metadata open the matching passage and keep its position on return', async ({
+  page,
+}) => {
+  await library(page);
+  const finalLine = 'Last ferry leaves at 23:06.';
+  const markdown = '# Port guide\n\n' + 'Schedule\n\n'.repeat(300) + finalLine;
+  await page.route(basePath + '/files', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          files: files.slice(0, 2).map((f, i) => ({
+            ...f,
+            status: 'completed',
+            document_version: i,
+          })),
+        },
+      },
+    }),
+  );
+  await page.route(basePath + '/files/timetable/document', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          version: 1,
+          file_id: 'timetable',
+          markdown,
+          created_at: '2026-12-12T10:00:00',
+        },
+      },
+    }),
+  );
+  await page.route(basePath + '/retrieve', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          results: [
+            {
+              id: 'hit',
+              metadata: { file_id: 'timetable' },
+              content: [{ type: 'text', text: 'Schedule\n\n' + finalLine }],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  const query = page.getByRole('button', { name: 'Retrieve Test' });
+  await query.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByPlaceholder('Enter query text...').fill('Last ferry');
+  await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
+  const match = page.locator('article').getByText(finalLine, { exact: true });
+  await expect(match).toBeInViewport();
+  await page.getByRole('button', { name: 'Handbook.md', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Timetable.pdf', exact: true })
+    .click();
+  await expect(page.locator('iframe[title="Timetable.pdf"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Parsed text' }).click();
+  await expect(match).toBeInViewport();
+  const article = page.locator('article[data-kb-scroll]');
+  await article.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  const stamp = article.getByRole('button', { name: /Edited|Just edited/ });
+  await stamp.click();
+  await expect(
+    page.getByRole('dialog', { name: 'Version history' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(stamp).toBeFocused();
+});
+
+async function openUpload(page: Page) {
+  await page.getByRole('button', { name: 'Add document', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Upload', exact: true }).click();
+  const input = page.locator('#file-upload');
+  await expect(input).toBeFocused();
+  return input;
+}
+
+test('upload checks empty files, PDF headers and DOC support before sending any bytes', async ({
+  page,
+}) => {
+  await library(page);
+  let transfers = 0;
+  await page.route('**/api/v1/artifacts', (route) => {
+    transfers++;
+    return route.abort();
+  });
+  await page.route('**/api/v1/knowledge/parsers**', (route) =>
+    route.fulfill({ json: { code: 0, data: { parsers: [] } } }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  const alert = page.getByRole('dialog').getByRole('alert');
+  await input.setInputFiles({
+    name: 'empty.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.alloc(0),
+  });
+  await expect(alert).toContainText('This file is empty');
+  await input.setInputFiles({
+    name: 'broken.PDF',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('not a PDF'),
+  });
+  await expect(alert).toContainText('Missing PDF header');
+  await input.setInputFiles({
+    name: 'old.doc',
+    mimeType: 'application/msword',
+    buffer: Buffer.from('legacy'),
+  });
+  await expect(alert).toContainText('Save the DOC file as DOCX');
+  expect(transfers).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('button', { name: 'Add document', exact: true }),
+  ).toBeFocused();
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+});
+
+test('retry keeps the selected file and opens its exact artifact even with a duplicate name and timestamp', async ({
+  page,
+}) => {
+  await library(page);
+  await page.route('**/api/v1/knowledge/parsers**', (route) =>
+    route.fulfill({ json: { code: 0, data: { parsers: [] } } }),
+  );
+  let attempts = 0;
+  let linked = false;
+  await page.route('**/api/v1/artifacts', (route) => {
+    expect(route.request().postDataBuffer()?.toString()).toContain(
+      'Updated handbook',
+    );
+    if (++attempts === 1) {
+      return route.fulfill({
+        status: 503,
+        json: { msg: 'Storage unavailable' },
+      });
+    }
+    return route.fulfill({ json: { code: 0, data: { id: 'art-new' } } });
+  });
+  await page.route(basePath + '/files/artifact', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ artifact_id: 'art-new' });
+    linked = true;
+    return route.fulfill({ json: { code: 0, data: { task_id: 7 } } });
+  });
+  await page.route(basePath + '/files', (route) => {
+    if (!linked) return route.fallback();
+    const rows = [
+      ...files,
+      { ...files[0], uuid: 'new-guide', artifact_id: 'art-new' },
+    ];
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: { files: rows.map((file) => ({ ...file, status: 'completed' })) },
+      },
+    });
+  });
+  await page.route(basePath + '/files/new-guide/original', (route) =>
+    route.fulfill({ contentType: 'text/markdown', body: '# Updated handbook' }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+  const input = await openUpload(page);
+  await input.setInputFiles({
+    name: 'Handbook.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Updated handbook'),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  await expect(dialog.getByRole('alert')).toHaveText('Storage unavailable');
+  await expect(dialog.getByText('Handbook.md', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { name: 'Updated handbook' }),
+  ).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
 test('a ZIP upload uses archive ingestion and keeps the workspace on both requests', async ({
   page,
 }) => {

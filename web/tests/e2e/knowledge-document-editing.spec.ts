@@ -268,8 +268,71 @@ test('keeps the PDF original and detects stale edits to parsed text', async ({
   await expect(page.locator('article .markdown-body')).toHaveText(
     'Train at 11',
   );
+  await page.getByRole('button', { name: 'links.md', exact: true }).click();
+  await page.getByRole('button', { name: 'board.pdf', exact: true }).click();
+  await expect(page.locator('article .markdown-body')).toHaveText(
+    'Train at 11',
+  );
+  await expect(
+    page.getByRole('button', { name: 'Parsed text' }),
+  ).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Original file' }).click();
   await expect(page.locator('iframe[title="board.pdf"]')).toBeVisible();
+});
+
+test('new documents remain separate in the directory and leaving warns about unsaved drafts', async ({
+  page,
+}) => {
+  const { mutations } = await library(page);
+  const add = page.getByRole('button', { name: 'Add document' });
+  const title = page.getByRole('textbox', { name: 'Document title' });
+  const body = page.getByRole('textbox', { name: 'Document content' });
+  for (const name of ['Outbound v1.0', 'Inbound']) {
+    await add.click();
+    await page.getByRole('menuitem', { name: 'New document' }).click();
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue('');
+    await title.fill(name);
+    await title.press('Enter');
+    await expect(body).toBeFocused();
+    await body.fill('Timetable for ' + name);
+  }
+  await page.getByRole('button', { name: 'board.pdf', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Draft$/ })).toHaveCount(2);
+  await page.getByRole('button', { name: 'Outbound v1.0 Draft' }).click();
+  await expect(body).toHaveText('Timetable for Outbound v1.0');
+  await page
+    .locator('[data-knowledge-reader] header a[href="/home/knowledge"]')
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Discard changes' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(body).toHaveText('Timetable for Outbound v1.0');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Outbound v1.0.md', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Inbound Draft' }).click();
+  await expect(body).toHaveText('Timetable for Inbound');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Draft$/ })).toHaveCount(0);
+  expect(mutations).toEqual(['create']);
+});
+
+test('an untitled draft with content can be saved without a filename', async ({
+  page,
+}) => {
+  const { texts } = await library(page);
+  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page
+    .getByRole('textbox', { name: 'Document content' })
+    .fill('Departure note');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: 'Untitled.md', exact: true }),
+  ).toBeVisible();
+  expect(texts.new).toEqual(['Departure note']);
 });
 
 test('viewers can read latest revisions and inspect history without mutations', async ({

@@ -157,9 +157,12 @@ export default function KBDetailContent({ id }: { id: string }) {
   }, [id, isCreateMode, kbInfo?.name, knowledgeBases, setDetailEntityName, t]);
 
   const [files, setFiles] = useState<KnowledgeBaseFile[]>([]);
+  const sourceJump = useRef(0);
   const [selection, setSelection] = useState<{
     id: string;
     page?: number;
+    passage?: string;
+    jump?: number;
   } | null>(null);
   const [overlay, setOverlay] = useState<'settings' | 'retrieve' | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -368,8 +371,13 @@ export default function KBDetailContent({ id }: { id: string }) {
       retrieveFunction={retrieveFunction}
       files={files}
       showDistance={searchType !== 'full_text' && searchType !== 'hybrid'}
-      onOpenSource={(fileId, page) => {
-        setSelection({ id: fileId, page });
+      onOpenSource={(fileId, page, passage) => {
+        setSelection({
+          id: fileId,
+          page,
+          passage: page ? undefined : passage,
+          jump: ++sourceJump.current,
+        });
         dismissOverlay();
       }}
     />
@@ -429,6 +437,9 @@ export default function KBDetailContent({ id }: { id: string }) {
               onSelect={(id) => setSelection(id ? { id } : null)}
               onFiles={setFiles}
               canManage={canManage}
+              isLangRAG={
+                kbInfo.knowledge_engine_plugin_id === 'langbot-team/LangRAG'
+              }
               ragEngineName={kbInfo.knowledge_engine?.name}
               ragEngineCapabilities={kbInfo.knowledge_engine?.capabilities}
               onRetrieve={() => openOverlay('retrieve')}

@@ -1364,7 +1364,7 @@ export class BackendClient extends BaseHttpClient {
     file: File,
     parserPluginId: string | undefined,
     workspaceUuid: string,
-  ): Promise<object> {
+  ): Promise<{ task_id: number; artifact_id?: string }> {
     const config = { workspaceUuid };
     const filesPath = `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/files`;
     if (file.name.toLowerCase().endsWith('.zip')) {
@@ -1382,11 +1382,12 @@ export class BackendClient extends BaseHttpClient {
       form,
       config,
     );
-    return this.post(
+    const result = await this.post<{ task_id: number }>(
       `${filesPath}/artifact`,
       { artifact_id: id, parser_plugin_id: parserPluginId },
       config,
     );
+    return { ...result, artifact_id: id };
   }
 
   public getKnowledgeBaseFiles(

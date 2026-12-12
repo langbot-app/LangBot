@@ -25,6 +25,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import EntityLoadState from '@/components/EntityLoadState';
 import SelectionToolbar from './SelectionToolbar';
+import { restorePosition, type ReadingPosition } from './DocumentCanvas';
 
 type ReadingRange = { from: number; to: number };
 
@@ -34,8 +35,13 @@ type Props = {
   disabled: boolean;
   source: boolean;
   autoFocus?: boolean;
-  scrollTop?: number;
-  focusPoint?: { x: number; y: number; range?: ReadingRange };
+  position?: ReadingPosition;
+  focusPoint?: {
+    x: number;
+    y: number;
+    range?: ReadingRange;
+    sourceOffset?: number;
+  };
   onChange: (value: string) => void;
   onSourceChange: (source: boolean) => void;
   onSourceRequiredChange?: (required: boolean) => void;
@@ -271,7 +277,7 @@ export default function MarkdownEditor({
   onChange,
   source,
   autoFocus,
-  scrollTop,
+  position,
   focusPoint,
   onSourceChange,
   onSourceRequiredChange,
@@ -310,7 +316,8 @@ export default function MarkdownEditor({
     editor?.setEditable(!disabled, false);
   }, [editor, disabled]);
   function focus() {
-    if (source && textarea.current) textarea.current.focus();
+    if (source && textarea.current)
+      textarea.current.focus({ preventScroll: true });
     else if (ready && editor) editor.view.focus();
     else pendingFocus.current = true;
   }
@@ -325,9 +332,16 @@ export default function MarkdownEditor({
       onSourceChange(true);
       return;
     }
+    const viewport = (
+      source ? textarea.current : editor.view.dom
+    )?.closest<HTMLElement>('[data-kb-scroll]');
+    if (viewport)
+      restorePosition(viewport, position, source ? 'source' : 'text');
     if (pendingFocus.current || autoFocus) {
-      const viewport = editor.view.dom.closest<HTMLElement>('[data-kb-scroll]');
-      if (viewport && scrollTop !== undefined) viewport.scrollTop = scrollTop;
+      if (source && initialPoint.current?.sourceOffset !== undefined) {
+        const offset = initialPoint.current.sourceOffset;
+        textarea.current?.setSelectionRange(offset, offset);
+      }
       if (!source && initialPoint.current?.range) {
         restoreSelection(editor, initialPoint.current.range);
       } else if (!source && initialPoint.current) {
