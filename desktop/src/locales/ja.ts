@@ -149,6 +149,10 @@ const ja: Dict = {
   logsFolder: 'ログフォルダ',
   dataFolder: 'データフォルダ',
   errorTitle: '操作に失敗しました',
+  loginWaitingTitle: 'ブラウザで LangBot アカウントにサインインしてください',
+  loginWaitingBody: 'ブラウザでサインインページを開きました。完了すると LangBot ウィンドウが開きます。',
+  loginFailedTitle: 'LangBot アカウントのサインインに失敗しました',
+  cancel: 'キャンセル',
   retry: '再試行',
   cloudTitle: '24 時間 365 日動かしたいなら',
   cloudBody:

@@ -148,6 +148,10 @@ const zhHant: Dict = {
   logsFolder: '記錄資料夾',
   dataFolder: '資料資料夾',
   errorTitle: '操作失敗',
+  loginWaitingTitle: '在瀏覽器中完成 LangBot 帳號登入',
+  loginWaitingBody: '已在瀏覽器開啟登入頁。登入完成後 LangBot 視窗會自動開啟。',
+  loginFailedTitle: 'LangBot 帳號登入失敗',
+  cancel: '取消',
   retry: '重試',
   cloudTitle: '需要 7×24 小時線上？',
   cloudBody:

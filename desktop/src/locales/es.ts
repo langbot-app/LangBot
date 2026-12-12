@@ -152,6 +152,10 @@ const es: Dict = {
   logsFolder: 'Carpeta de registros',
   dataFolder: 'Carpeta de datos',
   errorTitle: 'Algo salió mal',
+  loginWaitingTitle: 'Termina de iniciar sesión en tu cuenta de LangBot en el navegador',
+  loginWaitingBody: 'La página de inicio de sesión está abierta en tu navegador. La ventana de LangBot se abrirá al terminar.',
+  loginFailedTitle: 'No se pudo iniciar sesión en la cuenta de LangBot',
+  cancel: 'Cancelar',
   retry: 'Reintentar',
   cloudTitle: '¿Necesitas tu bot activo 24/7?',
   cloudBody:
