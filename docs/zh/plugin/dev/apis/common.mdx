@@ -263,7 +263,7 @@ class DigestPlugin(BasePlugin):
 | 字段 | 说明 |
 | --- | --- |
 | `schedule_type` | 必填：`cron`、`interval` 或 `once` |
-| `cron_expression` | `cron` 类型必填，5 段标准 cron 表达式 |
+| `cron_expression` | `cron` 类型必填。使用五段式 cron 表达式，例如 `0 9 * * SUN-TUE` 表示每周日、周一和周二的 09:00 执行。 |
 | `interval_seconds` | `interval` 类型必填，至少 60 |
 | `run_at` | `once` 类型必填，ISO 8601 时间，必须晚于当前时间 |
 | `timezone` | IANA 时区名，例如 `Asia/Shanghai`；创建时不传则使用工作区时区 |

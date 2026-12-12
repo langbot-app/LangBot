@@ -1575,6 +1575,10 @@ def test_workspace_template_overrides_task_image():
     [
         ("ready", True, "ready", None),
         ("building", False, "not_ready", "template_not_ready"),
+        ("cube_ready", True, "ready", None),
+        ("cube_pending", False, "not_ready", "template_not_ready"),
+        ("missing_status", False, "failed", "template_query_failed"),
+        ("builds_first", False, "not_ready", "template_not_ready"),
         ("disabled", True, "unsupported", None),
         ("not_found", False, "not_found", "template_not_found"),
         ("forbidden", True, "unsupported", None),
@@ -1608,8 +1612,19 @@ async def test_lightweight_template_check_never_creates(
                 403, json={"message": "private-key provider diagnostic"}
             )
         if request.url.path.startswith("/templates/aliases/"):
+            if case.startswith("cube_"):
+                return httpx.Response(400, json={"message": "invalid alias"})
             return httpx.Response(
                 200, json={"templateID": "resolved-id", "public": False}
+            )
+        if case in ("cube_ready", "cube_pending"):
+            status = "READY" if case == "cube_ready" else "PENDING"
+            return httpx.Response(200, json={"templateID": "chosen", "status": status})
+        if case == "missing_status":
+            return httpx.Response(200, json={"templateID": "resolved-id"})
+        if case == "builds_first":
+            return httpx.Response(
+                200, json={"status": "READY", "builds": [{"status": "building"}]}
             )
         if case == "forbidden_template":
             return httpx.Response(
@@ -1640,7 +1655,9 @@ async def test_lightweight_template_check_never_creates(
     assert paths[0] == "/templates/aliases/chosen"
     if case != "forbidden":
         assert paths[-1] == (
-            "/templates/chosen" if case == "disabled" else "/templates/resolved-id"
+            "/templates/chosen"
+            if case == "disabled" or case.startswith("cube_")
+            else "/templates/resolved-id"
         )
 
 

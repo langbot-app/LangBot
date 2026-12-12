@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.alerts import service as alert_module
 from langbot.pkg.alerts.service import AlertService
+from langbot.pkg.core.app import Application
 from langbot.pkg.entity.persistence import alert as alert_entity
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.user import User
@@ -528,7 +529,14 @@ async def test_usage_database_events_reach_workspace_heartbeat(env):
     service.observe_failure(WS, 'bot_offline', 'bot-1', 'Bot')
     await _drain(service)
     await service.tick()
-    payload = await heartbeat.build_heartbeat_payload(service.ap, workspace_uuid=WS)
+    app = Application()
+    app.instance_config = service.ap.instance_config
+    app.persistence_mgr = service.ap.persistence_mgr
+    app.alert_service = service
+    app.workspace_service = SimpleNamespace(
+        list_active_execution_bindings=AsyncMock(return_value=[SimpleNamespace(workspace_uuid=WS)])
+    )
+    (payload,) = await heartbeat.build_heartbeat_payloads(app.heartbeat_source())
     batch = payload['features']['usage']
     assert batch['v'] == 1
     assert batch['c'] == [

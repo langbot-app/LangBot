@@ -164,6 +164,17 @@ def build_plan():
     full_unit = unit and targets == FULL[0]
     full_e2e = any(flags[flag] for flag in ('core_full', 'sdk', 'compatibility', 'permissions', 'box'))
     full_e2e = full_e2e or any(path.startswith('tests/e2e/') for path in paths)
+    heartbeat = any(
+        path
+        in {
+            'src/langbot/pkg/telemetry/heartbeat.py',
+            'src/langbot/pkg/telemetry/telemetry.py',
+            'src/langbot/pkg/core/heartbeat.py',
+            'src/langbot/pkg/persistence/heartbeat.py',
+            'tests/integration/api/test_telemetry_heartbeat.py',
+        }
+        for path in paths
+    )
     box = flags['box'] or flags['sdk'] or flags['compatibility']
     box = box or any(path.startswith('tests/integration/box/') for path in paths)
     scheduled_tasks_prefixes = (
@@ -196,7 +207,7 @@ def build_plan():
         'sqlalchemy-compat': flags['compatibility'] or flags['persistence'],
         'integration': unit and integration == FULL[1],
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
-        'postgres-contracts': flags['persistence'] or flags['permissions'] or flags['compatibility'],
+        'postgres-contracts': heartbeat or flags['persistence'] or flags['permissions'] or flags['compatibility'],
         'scheduled-tasks-contracts': scheduled_tasks,
         'e2e': full_e2e or flags['frontend'],
         'local-agent-contracts': full_e2e,
@@ -209,6 +220,7 @@ def build_plan():
         'full_unit': full_unit,
         'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
         'full_e2e': full_e2e,
+        'heartbeat_e2e': heartbeat and not full_e2e,
         'unit_targets': targets,
         'integration_targets': [] if plan['integration'] else integration,
     }

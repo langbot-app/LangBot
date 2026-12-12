@@ -61,6 +61,19 @@ def _operation_name_branches(tree):
             yield node
 
 
+class HeartbeatBoundaryTests(unittest.TestCase):
+    def test_heartbeat_receives_no_application(self):
+        path = REPO_ROOT / 'src/langbot/pkg/telemetry/heartbeat.py'
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.arg):
+                self.assertNotIn(node.arg, {'ap', 'app', 'application'}, f'{path}:{node.lineno}')
+            elif isinstance(node, ast.Attribute):
+                self.assertNotIn(node.attr, {'ap', 'app', 'application', 'Application'}, f'{path}:{node.lineno}')
+            elif isinstance(node, ast.Name):
+                self.assertNotEqual(node.id, 'Application', f'{path}:{node.lineno}')
+
+
 class OperationDispatchTests(unittest.TestCase):
     def test_generic_execution_uses_operation_metadata(self):
         root = REPO_ROOT / 'src/langbot/pkg/api/application'
@@ -125,6 +138,39 @@ class ModuleGraphGateTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
+
+    def test_service_boundaries_apply_without_imports_and_follow_file_scope(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / 'src/langbot/pkg/metrics'
+            pkg.mkdir(parents=True)
+            graph = self._write_graph(
+                root,
+                {
+                    'metrics': {
+                        'layer': 'infrastructure',
+                        'application_service_access': {'sender.py': ['user_service']},
+                    },
+                },
+            )
+            (pkg / 'sender.py').write_text('getattr(self.ap, "user_service", None)')
+            sample = pkg / 'heartbeat.py'
+            sample.write_text('source.snapshots()\ncounts.get("email_service")\nsettings["email_service"]')
+            ok = self._run(root, graph)
+            self.assertEqual(ok.returncode, 0, ok.stdout)
+            sample.write_text(
+                dedent("""\
+                alias = self.ap
+                alias.workspace_service.list_active_execution_bindings()
+                getattr(alias, 'user_service', None)
+                alias.plugin_connector.installation_count(ws)
+                self.ap.__dict__['skill_mgr']
+                vars(alias).get('alert_service')
+            """)
+            )
+            blocked = self._run(root, graph)
+            self.assertEqual(blocked.returncode, 1, blocked.stdout)
+            self.assertEqual(blocked.stdout.count('IMPLICIT_SERVICE_DEPENDENCY'), 5, blocked.stdout)
 
     def test_blocks_undeclared_edges_and_allows_type_checking_imports(self):
         with TemporaryDirectory() as tmp:

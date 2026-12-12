@@ -37,8 +37,17 @@ INSTALL = 'installation-1'
 FEATURES = ['durable_workspace', 'durable_turn_release', 'agent_workspace_turn']
 
 
-def ingress(context=CONTEXT, chat='alice', sender='alice', thread=None, agent='agent', route='route', runner=RUNNER_ID):
-    native = MessageReceivedEvent(chat_id=chat, sender=User(id=sender))
+def ingress(
+    context=CONTEXT,
+    chat='alice',
+    sender='alice',
+    thread=None,
+    agent='agent',
+    route='route',
+    runner=RUNNER_ID,
+    message_thread=None,
+):
+    native = MessageReceivedEvent(chat_id=chat, sender=User(id=sender), thread_id=message_thread)
     event = AgentEventEnvelope(
         event_id='event',
         event_type='message.received',
@@ -127,40 +136,16 @@ def test_stable_owner_only_uses_host_identity(api):
     api.box.create_session.assert_not_called()
 
 
-async def test_private_slack_threads_reuse_only_their_own_directory(api):
-    from langbot.libs.slack_api.slackevent import SlackEvent
-    from langbot.pkg.platform.adapters.slack.event_converter import SlackEventConverter
-    from langbot.pkg.platform.botmgr import RuntimeBot
+def test_private_message_threads_partition_only_unscoped_conversations(api):
+    def owner(**kwargs):
+        return prepare(api.box, **kwargs)._agent_box_turn.name
 
-    bot = object.__new__(RuntimeBot)
-    bot.bot_entity = SimpleNamespace(uuid=CONTEXT.bot_uuid)
-    converter = SlackEventConverter()
-    _, _, binding = ingress()
-    query = SimpleNamespace(_sandbox_backend='docker')
-    installation = SimpleNamespace(installation_uuid=INSTALL)
-    owners = []
-    for index, thread in enumerate(('100.1', '100.1', '100.2', None)):
-        message = dict(type='message', channel_type='im', user='U1', channel='D1', text='hello', ts=f'101.{index}')
-        if thread:
-            message['thread_ts'] = thread
-        native = await converter.target2yiri(SlackEvent({'event': message}))
-        # Message policy copies the event before the Agent receives it.
-        native = native.model_copy(update={'message_chain': native.message_chain})
-        wire = native.model_dump(mode='json', exclude={'source_platform_object', 'legacy_event'})
-        assert '_private_thread_id' not in wire
-        event = bot._eba_event_to_agent_envelope(native, converter).model_copy(
-            update={'workspace_id': CONTEXT.workspace_uuid}
-        )
-        assert event.conversation_id == 'person_U1' and event.thread_id is None
-        state = build_state_context(event, binding, SimpleNamespace(id=binding.runner_id))
-        turn = AgentWorkspaceTurn.for_run(
-            api.box.ap, query, str(index), CONTEXT, event, native, binding, installation, state
-        )
-        owners.append(turn.name)
-
-    assert owners[0] == owners[1]
-    assert len(set(owners)) == 3
-    assert owners[-1] == prepare(api.box, chat='U1', sender='U1')._agent_box_turn.name
+    main = owner()
+    first = owner(message_thread='topic-1')
+    assert first == owner(run='next', message_thread='topic-1')
+    assert len({main, first, owner(message_thread='topic-2')}) == 3
+    # Do not hash the platform thread a second time for an already scoped run.
+    assert owner(thread='topic-1', message_thread='topic-1') == owner(thread='topic-1')
 
 
 def test_opt_in_and_native_private_message_required(api):

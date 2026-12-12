@@ -263,7 +263,7 @@ The handler's return value is converted to a string and shown as the run summary
 | Field | Description |
 | --- | --- |
 | `schedule_type` | Required: `cron`, `interval` or `once` |
-| `cron_expression` | Required for `cron`; a standard 5-field cron expression |
+| `cron_expression` | Required for `cron`. A five-field cron expression such as `0 9 * * SUN-TUE` runs at 09:00 on Sunday, Monday and Tuesday. |
 | `interval_seconds` | Required for `interval`; at least 60 |
 | `run_at` | Required for `once`; an ISO 8601 time in the future |
 | `timezone` | IANA time zone such as `Asia/Shanghai`; defaults to the Workspace time zone on creation |

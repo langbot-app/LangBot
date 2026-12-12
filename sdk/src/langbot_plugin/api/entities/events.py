@@ -60,6 +60,7 @@ class MessageReceived(BaseEventModel):
     )
     chat_type: platform_entities.ChatType = platform_entities.ChatType.PRIVATE
     chat_id: typing.Union[int, str] = ""
+    thread_id: str | None = None
     group: typing.Optional[platform_entities.UserGroup] = None
     platform_event: typing.Optional[platform_events.MessageReceivedEvent] = (
         pydantic.Field(default=None, exclude=True)
@@ -85,6 +86,7 @@ class MessageReceived(BaseEventModel):
             sender=event.sender,
             chat_type=event.chat_type,
             chat_id=event.chat_id,
+            thread_id=event.thread_id,
             group=event.group,
             platform_event=event,
         )

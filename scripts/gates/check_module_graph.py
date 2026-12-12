@@ -18,6 +18,8 @@ Inspired by Tach / architectural fitness functions, this zero-dependency static 
    edge (hard invariant: ``refactor_admitted=true`` requires ``coverage_tier="sufficient"``
    and ``mutation_status="verified"``) and supports ``--check-refactor-admission`` to verify
    that removed legacy upward edges were admitted on the base baseline.
+7. In opted-in packages, restrict service lookups to the files and attributes
+   declared under ``application_service_access``, even when no import is involved.
 """
 
 from __future__ import annotations
@@ -63,6 +65,11 @@ def _parse_graph(raw: object, source_label: str) -> dict:
             raise ValueError(f'Module {name!r} spec must be an object')
         if layers and spec.get('layer') not in layers:
             raise ValueError(f'Module {name!r} has unknown layer {spec.get("layer")!r}')
+        access = spec.get('application_service_access', {})
+        if not isinstance(access, dict) or any(
+            not isinstance(names, list) or not all(isinstance(item, str) for item in names) for names in access.values()
+        ):
+            raise ValueError(f'Module {name!r} application_service_access must map file paths to service names')
         for field in ('depends_on', 'legacy_upward_depends_on'):
             deps = spec.get(field, [])
             if not isinstance(deps, list):
@@ -355,6 +362,34 @@ def discover_packages(root: Path) -> set[str]:
     return {entry.name for entry in pkg_root.iterdir() if entry.is_dir() and not entry.name.startswith(('__', '.'))}
 
 
+def _service_lookups(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """Check member names independently of the receiver, including aliases of the app."""
+
+    def attribute_dict(expr):
+        return (isinstance(expr, ast.Attribute) and expr.attr == '__dict__') or (
+            isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == 'vars'
+        )
+
+    for node in ast.walk(tree):
+        name = None
+        if isinstance(node, ast.Attribute):
+            name = node.attr
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if (
+                node.func.id in {'getattr', 'hasattr'}
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+            ):
+                name = node.args[1].value
+        elif isinstance(node, ast.Subscript) and attribute_dict(node.value) and isinstance(node.slice, ast.Constant):
+            name = node.slice.value
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'get':
+            if attribute_dict(node.func.value) and node.args and isinstance(node.args[0], ast.Constant):
+                name = node.args[0].value
+        if isinstance(name, str) and name.endswith(('_mgr', '_service', '_connector')):
+            yield node.lineno, name
+
+
 def _collect_type_checking_nodes(tree: ast.AST) -> set[int]:
     guarded: set[int] = set()
     for node in ast.walk(tree):
@@ -548,6 +583,21 @@ def check_repo(
             with tokenize.open(path) as handle:
                 source = handle.read()
             tree = ast.parse(source, filename=rel_path)
+
+            access = modules[src_mod].get('application_service_access')
+            if access is not None:
+                allowed_services = access.get('/'.join(parts[4:]), [])
+                for line, name in _service_lookups(tree):
+                    if name not in allowed_services:
+                        violations.append(
+                            GraphViolation(
+                                path=rel_path,
+                                line=line,
+                                code='IMPLICIT_SERVICE_DEPENDENCY',
+                                detail=f'`{src_mod}` looks up `{name}` outside its declared boundary',
+                                guidance='inject a narrow interface from Core instead of looking up application services',
+                            )
+                        )
 
             for line, targets in _runtime_imports(rel_path, tree):
                 seen_on_stmt: set[tuple[str, str | None]] = set()

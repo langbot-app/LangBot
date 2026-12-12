@@ -70,9 +70,9 @@ class AgentWorkspaceTurn:
             installation.installation_uuid,
             str(native.sender.id),
         ]
-        # Some adapters deliver a thread inside a single private chat. Keep the
-        # original directory key for unthreaded messages and leave Runner state unchanged.
-        thread_id = getattr(native, '_private_thread_id', None)
+        # The conversation key already includes any Runner thread. Older SDK
+        # events may lack the optional platform thread ID.
+        thread_id = getattr(native, 'thread_id', None)
         if thread_id and not event.thread_id:
             identity.append(thread_id)
         digest = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()

@@ -345,9 +345,7 @@ async def test_lark_message_converter_maps_inbound_components():
 
 @pytest.mark.asyncio
 async def test_lark_event_converter_maps_group_and_private_message():
-    group = lark_event('group')
-    group.event.message.thread_id = 'topic'
-    group_event = await LarkEventConverter.target2yiri(group, DummyAPIClient())
+    group_event = await LarkEventConverter.target2yiri(lark_event('group'), DummyAPIClient())
 
     assert isinstance(group_event, platform_events.MessageReceivedEvent)
     assert group_event.adapter_name == 'lark-omni'
@@ -355,15 +353,26 @@ async def test_lark_event_converter_maps_group_and_private_message():
     assert group_event.chat_id == 'chat-1'
     assert group_event.group.id == 'chat-1'
     assert group_event.sender.id == 'user-1'
-    assert not hasattr(group_event, '_private_thread_id')
 
-    private = lark_event('p2p', content='{"text":"hello"}')
-    private.event.message.thread_id = 'topic'
-    private_event = await LarkEventConverter.target2yiri(private, DummyAPIClient())
+    private_event = await LarkEventConverter.target2yiri(
+        lark_event('p2p', content='{"text":"hello"}'),
+        DummyAPIClient(),
+    )
     assert private_event.chat_type == platform_entities.ChatType.PRIVATE
     assert private_event.chat_id == 'user-1'
     assert private_event.group is None
-    assert private_event._private_thread_id == 'topic'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('chat_type', ['p2p', 'group'])
+@pytest.mark.parametrize('thread_id', [None, '', 'omt_1'])
+async def test_lark_converter_preserves_explicit_thread_only(chat_type, thread_id):
+    raw = lark_event(chat_type, content='{"text":"hello"}')
+    raw.event.message.root_id = 'om_root'
+    raw.event.message.thread_id = thread_id
+    event = await LarkEventConverter.target2yiri(raw, DummyAPIClient())
+    assert event.thread_id == (thread_id or None)
+    assert event.chat_id == ('user-1' if chat_type == 'p2p' else 'chat-1')
 
 
 @pytest.mark.asyncio

@@ -17,11 +17,12 @@ from langbot.pkg.api.http.service.schedule import ScheduleService
 from langbot.pkg.entity.persistence import agent_run, monitoring, user  # noqa: F401
 from langbot.pkg.entity.persistence.base import Base
 from langbot.pkg.entity.persistence.workspace import Workspace
+from langbot.pkg.persistence import heartbeat
 from langbot.pkg.persistence.repositories.schedule import SchedulerRepository
 from langbot.pkg.schedule.clock import FakeClock
 from langbot.pkg.schedule.engine import SchedulerEngine
 from langbot.pkg.schedule.spi import ErrorBucket, ExecutorRegistry, ScheduledExecutionResult
-from langbot.pkg.telemetry import heartbeat, usage
+from langbot.pkg.telemetry import usage
 
 from tests.unit_tests.schedule.test_reminders import _tool, env  # noqa: F401
 
@@ -234,7 +235,7 @@ async def test_heartbeat_counts_configured_active_and_reminder_tasks(repository)
             return await connection.execute(statement)
 
     ap = app(persistence_mgr=SimpleNamespace(execute_async=execute_async))
-    assert await heartbeat._workspace_schedule_counts(ap, WORKSPACE) == {
+    assert await heartbeat._workspace_schedule_counts(ap.persistence_mgr, WORKSPACE) == {
         'schedule': 2,
         'schedule_active': 1,
         'schedule_reminder': 1,

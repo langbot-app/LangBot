@@ -90,7 +90,7 @@ box:
     retention_days: 30
 ```
 
-Box allocates a directory on first use. The next turn can read files in `/workspace` even after the idle sandbox has been released. Each directory belongs to a Workspace, bot, Agent binding, Runner installation, sender and conversation. When Slack, Telegram or Lark supplies a thread ID for a private message, each thread gets its own directory. Messages without a thread ID use the main directory for that chat. Rebinding the Agent or reinstalling the Runner can select a new directory. The Runner cannot select another directory through `reuse_key`.
+Box allocates a directory on first use. The next turn can read files in `/workspace` even after the idle sandbox has been released. Each directory belongs to a Workspace, bot, Agent binding, Runner installation, sender and conversation. When a private message includes a platform thread ID, each thread gets its own directory. Messages without a thread ID use the main directory for that chat. Rebinding the Agent or reinstalling the Runner can select a new directory. The Runner cannot select another directory through `reuse_key`.
 
 Each Workspace allows 32 directories by default (1–1024). At the limit, new allocations fail. While enabled, hourly maintenance removes sleeping directories after 30 days of inactivity by default. Set `retention_days: 0` to disable expiry. Cleanup skips directories whose backend or storage provider no longer matches. With the default `local` storage, persist the Box data directory across container replacements. JuiceFS requires automatic mounting as described below.
 
