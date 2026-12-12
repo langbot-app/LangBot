@@ -120,7 +120,7 @@ LangRAG 的「观测面板」默认汇总现有知识库的记录。选择单个
 - 活跃告警，包括高错误率、检索零结果过高、p95 延迟过高、持久化异常等
 - 隐私友好的事件数据：不会存储原始 query 文本；query、document、collection 标识会尽量使用 hash 表示
 
-近期诊断数据通过 SDK 的安装隔离存储保存，插件重启后仍可保留。历史记录最多保留 100 条事件、192 KiB，仅用于诊断，不作为计费或审计账本。本版本不读取旧的本地 JSONL 历史，`LANGRAG_OBSERVABILITY_DIR` 不再生效；知识文档和向量不受影响。
+LangRAG 通过 SDK 按插件安装实例隔离存储诊断信息。在支持批量写入的运行环境中，检索记录分批保存，打开诊断页面时会立即保存待写入的记录。重启或停用插件时，最后一批尚未保存的记录可能丢失。历史记录最多保留 100 条事件、192 KiB，仅用于诊断，不作为计费或审计账本。本版本不读取旧的本地 JSONL 历史，`LANGRAG_OBSERVABILITY_DIR` 不再生效。知识文档和向量不受影响。
 
 页面后端还通过 LangBot Page API 暴露 `/snapshot`、`/export`、`/clear` 和 `/metrics`。其中 `/metrics` 返回 Prometheus text format，便于接入外部监控系统。
 

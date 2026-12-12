@@ -1,16 +1,18 @@
+import asyncio
+from contextvars import ContextVar
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from benchmarks.sdk_stubs import install_stubs
 
 install_stubs()
 
 from benchmarks.state_fixture import attach_installation_state
-from components.observability.installation import KEY
+from components.observability.installation import KEY, MAX_EVENTS, InstallationTelemetry
 from components.observability.telemetry import LangRAGTelemetry, hash_text
 from components.pages.observability import LangRAGObservabilityPage
 from langbot_plugin.api.definition.components.page import PageRequest
@@ -153,6 +155,132 @@ class TelemetryTests(unittest.TestCase):
         event, = snapshot["recent"]["retrieval"]
         self.assertEqual(event["collection_id"], "kb1")
         self.assertEqual(event["result_count"], 1)
+
+
+class RetrievalBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dedicated_batches_without_waiting_for_storage_or_retaining_queries(self):
+        scope = ContextVar("scope", default="initialize")
+        writes = []
+        started, release = asyncio.Event(), asyncio.Event()
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.plugin_runtime_handler = SimpleNamespace(bound_action_context="a")
+        plugin.get_installation_binding = lambda: "a"
+        store = plugin.telemetry
+        await store.initialize()
+        save = plugin.set_plugin_storage
+
+        async def blocked(key, raw):
+            writes.append((scope.get(), json.loads(raw)))
+            started.set()
+            await release.wait()
+            await save(key, raw)
+
+        plugin.set_plugin_storage = blocked
+        scope.set("retrieval")
+        with patch("components.observability.installation.FLUSH_INTERVAL", 0):
+            for i in range(3):
+                await store.record_retrieval(
+                    query="private query", collection_id="kb", status="completed", duration_ms=i,
+                )
+            self.assertNotIn("private query", str(store._pending))
+            await asyncio.wait_for(started.wait(), 1)
+            self.assertEqual(len(writes), 1)
+            self.assertEqual(writes[0][0], "initialize")
+            self.assertEqual([row["duration_ms"] for row in writes[0][1]], [0, 1, 2])
+            for i in range(MAX_EVENTS + 2):
+                await store.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=i)
+            self.assertEqual(len(store._pending["a"]), MAX_EVENTS)
+            release.set()
+            await asyncio.wait_for(store._writer, 1)
+        self.assertEqual(len(writes), 2)
+        self.assertEqual([row["duration_ms"] for row in writes[1][1]], list(range(2, MAX_EVENTS + 2)))
+        self.assertIsNone(store._writer)
+
+    async def test_shared_flush_uses_current_binding_and_clear_cannot_resurrect_a_batch(self):
+        binding = ContextVar("binding")
+        data = {}
+
+        async def keys():
+            return [KEY] if binding.get() in data else []
+
+        async def get(key):
+            return data[binding.get()]
+
+        async def save(key, raw):
+            data[binding.get()] = raw
+
+        plugin = SimpleNamespace(
+            get_installation_binding=binding.get, get_plugin_storage_keys=keys,
+            get_plugin_storage=get, set_plugin_storage=save,
+        )
+        store = InstallationTelemetry(plugin, supports_revocation=True)
+        await store.initialize()
+
+        async def record(owner):
+            binding.set(owner)
+            await store.record_retrieval(query="q", collection_id=owner, status="completed", duration_ms=1)
+
+        with patch("components.observability.installation.SHARED_BATCH_SIZE", 2):
+            for owner in ("a", "b", "removed"):
+                await record(owner)
+            self.assertIsNone(store._writer)
+            self.assertEqual(data, {})
+            store.release_binding("removed")
+            self.assertNotIn("removed", store._pending)
+            await record("b")
+            self.assertEqual([event["collection_id"] for event in json.loads(data["b"])], ["b", "b"])
+            binding.set("a")
+            self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], 1)
+            await record("a")
+            await store.clear()
+            self.assertEqual((await store.snapshot())["counters"], {})
+            binding.set("b")
+            self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], 2)
+
+    async def test_shared_retrieval_does_not_queue_behind_an_inflight_batch(self):
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.get_installation_binding = lambda: "a"
+        store = InstallationTelemetry(plugin, supports_revocation=True)
+        started, release = asyncio.Event(), asyncio.Event()
+        save = plugin.set_plugin_storage
+
+        async def blocked(key, raw):
+            started.set()
+            await release.wait()
+            await save(key, raw)
+
+        plugin.set_plugin_storage = blocked
+
+        async def record():
+            await store.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=1)
+
+        with patch("components.observability.installation.SHARED_BATCH_SIZE", 1):
+            first = asyncio.create_task(record())
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+                await asyncio.wait_for(record(), 1)
+            finally:
+                release.set()
+                await first
+        self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], 2)
+
+    async def test_revoked_dedicated_initialize_scope_keeps_synchronous_writes(self):
+        active = ContextVar("active", default=False)
+
+        def current_binding():
+            if not active.get():
+                raise RuntimeError("Plugin invocation has ended")
+            return "a"
+
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.plugin_runtime_handler = SimpleNamespace(bound_action_context="a")
+        plugin.get_installation_binding = current_binding
+        active.set(True)
+        await plugin.telemetry.initialize()
+        plugin.telemetry._dedicated_context.run(active.set, False)
+        await plugin.telemetry.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=1)
+        self.assertEqual(len(json.loads(await plugin.get_plugin_storage(KEY))), 1)
+        self.assertIsNone(plugin.telemetry._writer)
 
 
 class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):

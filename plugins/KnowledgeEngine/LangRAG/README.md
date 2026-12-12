@@ -144,9 +144,11 @@ If automatic search falls back from hybrid to vector, the two attempts have sepa
 - privacy-conscious event data: query text is not stored; query, document, and
   collection identifiers are represented with hashes where possible
 
-Recent diagnostics are stored through the SDK's installation-scoped plugin
-storage and survive plugin restarts. The retained history is bounded to 100
-events and 192 KiB; it is diagnostic history, not an accounting ledger.
+LangRAG saves diagnostics in the SDK's installation-scoped storage. It batches
+retrieval events on supported runtimes. Opening the diagnostics page flushes
+pending entries. Restarting or disabling a plugin can lose the last unsaved
+batch. History is limited to 100 events and 192 KiB and is intended for
+diagnostics only.
 This version does not load the old local JSONL history or honor
 `LANGRAG_OBSERVABILITY_DIR`. Knowledge documents and vectors are unaffected.
 
