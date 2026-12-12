@@ -698,7 +698,9 @@ class AgentRunOrchestrator:
                                     workspace_id=event.workspace_id,
                                     run_id=run_id,
                                     status=terminal_status,
-                                    status_reason=terminal_reason if terminal_status == 'cancelled' else str(exc),
+                                    status_reason=terminal_reason
+                                    if terminal_status in {'cancelled', 'timeout'}
+                                    else str(exc),
                                     usage=terminal_usage,
                                 )
                             raise
@@ -878,12 +880,13 @@ class AgentRunOrchestrator:
             raise
         except Exception as exc:
             if finalized is None:
+                is_timeout = (
+                    terminal_status == 'timeout'
+                    or (isinstance(exc, RunnerExecutionError) and exc.error_code == 'runner.timeout')
+                    or self._is_deadline_exhausted(context)
+                )
                 execution_outcome = (
-                    'cancelled'
-                    if terminal_status == 'cancelled'
-                    else 'timeout'
-                    if self._is_deadline_exhausted(context)
-                    else 'failed'
+                    'cancelled' if terminal_status == 'cancelled' else 'timeout' if is_timeout else 'failed'
                 )
             else:
                 status = finalized.get('status', 'unknown')
@@ -906,15 +909,23 @@ class AgentRunOrchestrator:
                     terminal_usage,
                 )
                 raise TerminalWriteDeferred(str(exc)) from exc
+            attempted_outcome = execution_outcome
             if finalized is None:
-                await self._finalize_run(
+                finalized = await self._finalize_run(
                     workspace_id=event.workspace_id,
                     run_id=run_id,
                     status=execution_outcome,
-                    status_reason=terminal_reason if execution_outcome == 'cancelled' else str(exc),
+                    status_reason=(
+                        terminal_reason
+                        if execution_outcome in {'cancelled', 'timeout'} and terminal_reason is not None
+                        else str(exc)
+                    ),
                     usage=failed_usage,
                 )
-            if execution_outcome == 'timeout' and isinstance(exc, PersistenceWriteTimeoutError):
+                ledger_status = finalized.get('status') if isinstance(finalized, dict) else None
+                if isinstance(ledger_status, str):
+                    execution_outcome = 'success' if ledger_status == 'completed' else ledger_status
+            if attempted_outcome == 'timeout' and isinstance(exc, PersistenceWriteTimeoutError):
                 raise RunnerExecutionError(
                     descriptor.id, 'Runner timed out', retryable=True, error_code='runner.timeout'
                 ) from exc
