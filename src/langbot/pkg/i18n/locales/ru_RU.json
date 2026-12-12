@@ -202,5 +202,14 @@
   "Resumed {count} reminder(s)": "Возобновлено напоминаний: {count}",
   "You can only manage reminders you set yourself": "Вы можете управлять только своими напоминаниями",
   "No such reminder in this chat": "В этом чате нет такого напоминания",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "Использование: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Использование: {command} [list | cancel <id|all> | off | on]",
+  "The bot is already configured for the new LINE adapter, but its runtime is unavailable.": "Бот уже настроен на новый адаптер LINE, но его экземпляр недоступен.",
+  "Only a saved legacy LINE bot can use this upgrade.": "Это обновление доступно только для сохранённых ботов LINE со старым адаптером.",
+  "Bot settings changed. Reload the bot and try again.": "Настройки бота изменились. Обновите страницу бота и повторите попытку.",
+  "The new LINE adapter is unavailable.": "Новый адаптер LINE недоступен.",
+  "Check the saved LINE credentials and connection settings before upgrading.": "Перед обновлением проверьте сохранённые учётные данные и настройки подключения LINE.",
+  "LINE upgrade failed. The previous settings and runtime state were restored.": "Не удалось обновить LINE. Прежние настройки и рабочее состояние восстановлены.",
+  "LINE upgrade failed. The previous settings were restored, but runtime recovery failed.": "Не удалось обновить LINE. Прежние настройки восстановлены, но восстановить рабочий экземпляр не удалось.",
+  "LINE upgrade failed. Refresh the bot and check its settings and runtime status.": "Не удалось обновить LINE. Обновите страницу бота и проверьте его настройки и рабочее состояние.",
+  "The bot revision is required to upgrade LINE.": "Для обновления LINE необходима версия настроек бота."
 }

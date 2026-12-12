@@ -1,3 +1,5 @@
+import datetime
+
 import sqlalchemy
 
 from .base import Base
@@ -50,6 +52,7 @@ class Bot(Base):
     name = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
     description = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
     adapter = sqlalchemy.Column(sqlalchemy.String(255), nullable=False)
+    line_legacy_upgraded = sqlalchemy.Column(sqlalchemy.Boolean, nullable=False, server_default=sqlalchemy.false())
     adapter_config = sqlalchemy.Column(sqlalchemy.JSON, nullable=False)
     enable = sqlalchemy.Column(sqlalchemy.Boolean, nullable=False, default=False)
     event_bindings = sqlalchemy.Column(sqlalchemy.JSON, nullable=False, server_default='[]')
@@ -70,7 +73,8 @@ class Bot(Base):
         sqlalchemy.DateTime,
         nullable=False,
         server_default=sqlalchemy.func.now(),
-        onupdate=sqlalchemy.func.now(),
+        # Retain microseconds so consecutive edits invalidate an upgrade confirmation.
+        onupdate=lambda: datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
     )
 
     __table_args__ = (

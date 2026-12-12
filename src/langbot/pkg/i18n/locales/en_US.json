@@ -202,5 +202,14 @@
   "Resumed {count} reminder(s)": "Resumed {count} reminder(s)",
   "You can only manage reminders you set yourself": "You can only manage reminders you set yourself",
   "No such reminder in this chat": "No such reminder in this chat",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "Usage: {command} [list | cancel <id|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "Usage: {command} [list | cancel <id|all> | off | on]",
+  "The bot is already configured for the new LINE adapter, but its runtime is unavailable.": "The bot is already configured for the new LINE adapter, but its runtime is unavailable.",
+  "Only a saved legacy LINE bot can use this upgrade.": "Only a saved legacy LINE bot can use this upgrade.",
+  "Bot settings changed. Reload the bot and try again.": "Bot settings changed. Reload the bot and try again.",
+  "The new LINE adapter is unavailable.": "The new LINE adapter is unavailable.",
+  "Check the saved LINE credentials and connection settings before upgrading.": "Check the saved LINE credentials and connection settings before upgrading.",
+  "LINE upgrade failed. The previous settings and runtime state were restored.": "LINE upgrade failed. The previous settings and runtime state were restored.",
+  "LINE upgrade failed. The previous settings were restored, but runtime recovery failed.": "LINE upgrade failed. The previous settings were restored, but runtime recovery failed.",
+  "LINE upgrade failed. Refresh the bot and check its settings and runtime status.": "LINE upgrade failed. Refresh the bot and check its settings and runtime status.",
+  "The bot revision is required to upgrade LINE.": "The bot revision is required to upgrade LINE."
 }

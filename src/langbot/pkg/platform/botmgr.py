@@ -349,12 +349,52 @@ class RuntimeBot:
             f'Available fields: {", ".join(available)}'
         )
 
+    @staticmethod
+    def _legacy_line_unresolved_self_mention(event: platform_events.EBAEvent) -> bool:
+        source = getattr(event, 'source_platform_object', None)
+        if not getattr(source, 'webhook_event_id', None):
+            return False
+
+        # An empty target only represents the bot when LINE marks the
+        # mention as self in the signed webhook and it was converted to At.
+        mention = getattr(getattr(source, 'message', None), 'mention', None)
+        mentions = getattr(mention, 'mentionees', None) or ()
+        return any(getattr(item, 'is_self', False) is True for item in mentions) and any(
+            isinstance(component, platform_message.At) and component.target == ''
+            for component in getattr(event, 'message_chain', ())
+        )
+
+    @classmethod
+    def _legacy_line_message_route_data(
+        cls, event: platform_events.EBAEvent, data: dict[str, typing.Any]
+    ) -> dict[str, typing.Any]:
+        if data.get('type') != 'message.received':
+            return data
+
+        # Preserve the filter values an existing LINE bot used. The original
+        # EBA event stays intact for dispatch, reply, deduplication and monitoring.
+        data = {**data, 'adapter_name': 'LINEAdapter'}
+        if isinstance(data.get('group'), dict):
+            data['group'] = {**data['group'], 'name': ''}
+        source = getattr(event, 'source_platform_object', None)
+        webhook_event_id = getattr(source, 'webhook_event_id', None)
+        if webhook_event_id:
+            data['message_id'] = webhook_event_id
+            if data.get('is_at_bot') is not True:
+                data['is_at_bot'] = cls._legacy_line_unresolved_self_mention(event)
+        timestamp = getattr(source, 'timestamp', None)
+        if timestamp:
+            data['timestamp'] = timestamp
+        return data
+
     @classmethod
     def _match_event_filters(
         cls,
         event: platform_events.EBAEvent,
         filters: typing.Any,
         bot_account_id: str | None = None,
+        *,
+        line_legacy_routes: bool = False,
     ) -> bool:
         if not filters:
             return True
@@ -362,6 +402,8 @@ class RuntimeBot:
             return False
 
         event_data = cls._augment_event_data(cls._safe_model_dump(event), bot_account_id=bot_account_id)
+        if line_legacy_routes:
+            event_data = cls._legacy_line_message_route_data(event, event_data)
         return all(
             cls._match_event_filter(event_data, event_filter)
             for event_filter in filters
@@ -392,6 +434,7 @@ class RuntimeBot:
         bot_account_id: str | None = None,
         *,
         strict_fields: bool = False,
+        line_legacy_routes: bool = False,
     ) -> tuple[dict[str, typing.Any] | None, list[dict[str, typing.Any]]]:
         """Evaluate Bot event bindings with the same precedence used at runtime.
 
@@ -446,7 +489,9 @@ class RuntimeBot:
                 diagnostic_steps.append(step)
                 continue
 
-            if not cls._match_event_filters(event, binding.get('filters'), bot_account_id=bot_account_id):
+            if not cls._match_event_filters(
+                event, binding.get('filters'), bot_account_id=bot_account_id, line_legacy_routes=line_legacy_routes
+            ):
                 step['failure_code'] = 'filters_mismatch'
                 step['reason'] = 'Event data does not satisfy binding filters'
                 diagnostic_steps.append(step)
@@ -471,6 +516,12 @@ class RuntimeBot:
             step['reason'] = 'Another matching binding has higher priority or earlier order'
         return selected_binding, diagnostic_steps
 
+    def _uses_legacy_line_routes(self) -> bool:
+        return (
+            getattr(self.bot_entity, 'adapter', None) == 'line-omni'
+            and getattr(self.bot_entity, 'line_legacy_upgraded', False) is True
+        )
+
     def _resolve_eba_event_binding(
         self,
         event: platform_events.EBAEvent,
@@ -479,7 +530,11 @@ class RuntimeBot:
         """Resolve the highest priority Bot event binding for a platform event."""
         bot_account_id = getattr(getattr(self, 'adapter', None), 'bot_account_id', None) or None
         selected, _ = self._evaluate_eba_event_bindings(
-            self._get_event_bindings(), event, event_type, bot_account_id=bot_account_id
+            self._get_event_bindings(),
+            event,
+            event_type,
+            bot_account_id=bot_account_id,
+            line_legacy_routes=self._uses_legacy_line_routes(),
         )
         return selected
 
@@ -491,7 +546,11 @@ class RuntimeBot:
         """Return the selected event binding plus per-binding diagnostic steps."""
         bot_account_id = getattr(getattr(self, 'adapter', None), 'bot_account_id', None) or None
         return self._evaluate_eba_event_bindings(
-            self._get_event_bindings(), event, event_type, bot_account_id=bot_account_id
+            self._get_event_bindings(),
+            event,
+            event_type,
+            bot_account_id=bot_account_id,
+            line_legacy_routes=self._uses_legacy_line_routes(),
         )
 
     @staticmethod
@@ -661,8 +720,18 @@ class RuntimeBot:
         return {}
 
     @classmethod
-    def _compact_event_data(cls, event: platform_events.EBAEvent) -> dict[str, typing.Any]:
+    def _compact_event_data(
+        cls,
+        event: platform_events.EBAEvent,
+        *,
+        line_legacy_routes: bool = False,
+        bot_account_id: str | None = None,
+    ) -> dict[str, typing.Any]:
         raw_event_data = cls._safe_model_dump(event)
+        if line_legacy_routes and isinstance(event, platform_events.MessageReceivedEvent):
+            raw_event_data = cls._augment_event_data(raw_event_data, bot_account_id=bot_account_id)
+            raw_event_data = cls._legacy_line_message_route_data(event, raw_event_data)
+            raw_event_data['bot_account_id'] = '' if cls._legacy_line_unresolved_self_mention(event) else bot_account_id
         compact: dict[str, typing.Any] = {}
         for key, value in raw_event_data.items():
             if key == 'source_platform_object' or key.startswith('_'):
@@ -693,7 +762,11 @@ class RuntimeBot:
         metadata = {
             'kind': 'adapter_event_received',
             'event_type': event_type,
-            'event_data': self._compact_event_data(event),
+            'event_data': self._compact_event_data(
+                event,
+                line_legacy_routes=self._uses_legacy_line_routes(),
+                bot_account_id=getattr(adapter, 'bot_account_id', None),
+            ),
             'adapter': getattr(self.bot_entity, 'adapter', None) or adapter.__class__.__name__,
             'bot_uuid': self.bot_entity.uuid,
         }
@@ -1695,6 +1768,9 @@ class RuntimeBot:
             object.__setattr__(query, '_message_log_trace', getattr(event, '_message_log_trace', None))
             object.__setattr__(query, '_policy_ingress_id', getattr(event, '_policy_ingress_id', None))
             object.__setattr__(query, '_policy_route', route)
+            if group and self._uses_legacy_line_routes() and self._legacy_line_unresolved_self_mention(event):
+                # The account lookup may finish before group policy sees this query.
+                object.__setattr__(query, '_bot_mention_target', '')
             await self.ap.message_policy_mgr.bind_query(query)
             await self._notify_platform_listeners(event, query=query)
             ctx = await self.ap.plugin_connector.emit_event(message_received_event(query), query._listener_plugins)

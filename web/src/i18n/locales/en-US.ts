@@ -2185,6 +2185,19 @@ const enUS = {
     saveAndEnable: 'Save and enable',
     searchAdapters: 'Search adapters',
     noMatchingAdapters: 'No matching adapters found',
+    lineUpgrade: {
+      title: 'Upgrade LINE adapter',
+      confirm: 'Upgrade to event-driven LINE',
+      description:
+        'The bot keeps its ID, webhook URL, saved credentials, enabled state, routes, and message policy. Message delivery may pause briefly. Chat history stays available. LangBot starts a new active conversation. The configured Runner may retain model context.',
+      unsavedChanges: 'Save or discard your changes before upgrading.',
+      success: 'LINE adapter upgraded',
+      error: 'Could not upgrade the LINE adapter',
+      refreshFailed:
+        'Could not refresh the saved bot settings. Refresh them before retrying the upgrade.',
+      reviewChangedSettings:
+        'The saved bot settings changed. Review them before confirming the upgrade again.',
+    },
     legacyAdapters: 'Legacy adapters',
     legacyAdapterBadge: 'Legacy',
     communityMaintainedBadge: 'Community maintained',

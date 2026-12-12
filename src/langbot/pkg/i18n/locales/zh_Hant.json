@@ -202,5 +202,14 @@
   "Resumed {count} reminder(s)": "已恢復 {count} 條提醒",
   "You can only manage reminders you set yourself": "你只能管理自己設定的提醒",
   "No such reminder in this chat": "本會話沒有這條提醒",
-  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <編號|all> | off | on]"
+  "Usage: {command} [list | cancel <id|all> | off | on]": "用法：{command} [list | cancel <編號|all> | off | on]",
+  "The bot is already configured for the new LINE adapter, but its runtime is unavailable.": "機器人已設定為使用新版 LINE 轉接器，但目前的執行個體無法使用。",
+  "Only a saved legacy LINE bot can use this upgrade.": "只有已儲存的舊版 LINE 機器人可以使用此升級。",
+  "Bot settings changed. Reload the bot and try again.": "機器人設定已變更。請重新載入機器人後再試一次。",
+  "The new LINE adapter is unavailable.": "新版 LINE 轉接器無法使用。",
+  "Check the saved LINE credentials and connection settings before upgrading.": "升級前請檢查已儲存的 LINE 憑證和連線設定。",
+  "LINE upgrade failed. The previous settings and runtime state were restored.": "LINE 升級失敗。已還原原有設定和執行狀態。",
+  "LINE upgrade failed. The previous settings were restored, but runtime recovery failed.": "LINE 升級失敗。已還原原有設定，但無法還原執行個體。",
+  "LINE upgrade failed. Refresh the bot and check its settings and runtime status.": "LINE 升級失敗。請重新整理機器人詳細資料，並檢查設定及執行狀態。",
+  "The bot revision is required to upgrade LINE.": "升級 LINE 需要提供機器人設定版本。"
 }

@@ -11,6 +11,7 @@ import React, {
   useState,
 } from 'react';
 import i18n from 'i18next';
+import { cloneDeep, isEqual } from 'lodash';
 import { IChooseAdapterEntity } from '@/app/home/bots/components/bot-form/ChooseEntity';
 import {
   DynamicFormItemConfig,
@@ -260,13 +261,33 @@ function preserveEditorManagedConfig(
   return next;
 }
 
+function savedBotFormValues(bot: Bot) {
+  return {
+    name: bot.name,
+    description: bot.description,
+    adapter: bot.adapter,
+    adapter_config: bot.adapter_config,
+    enable: bot.enable ?? true,
+    event_bindings: bot.event_bindings ?? [],
+    message_policy: bot.message_policy,
+    plugin_processors: bot.plugin_processors ?? [],
+    command_settings: bot.command_settings ?? {
+      enabled: true,
+      prefixes: ['/'],
+      processors: [],
+    },
+  };
+}
+
 export interface BotFormHandle {
   syncBasicInfo: (values: { name: string; description: string }) => void;
+  syncSavedBot: (bot: Bot, ownEdit?: Partial<Bot>) => boolean | null;
+  getSavedLineRevision: () => string | undefined;
 }
 
 interface BotFormProps {
   initBotId?: string;
-  onFormSubmit: (value: z.infer<ReturnType<typeof getFormSchema>>) => void;
+  onFormSubmit: (saved?: Bot) => void;
   onNewBotCreated: (botId: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onAdapterLabelChange?: (label: string) => void;
@@ -308,6 +329,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
   const isInitializing = useRef(true);
+  const savedAdapter = useRef<string | null>(null);
+  const savedBot = useRef<Bot | null>(null);
 
   const [adapterNameToDynamicConfigMap, setAdapterNameToDynamicConfigMap] =
     useState(new Map<string, IDynamicFormItemSchema[]>());
@@ -461,6 +484,11 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
 
   useImperativeHandle(ref, () => ({
     syncBasicInfo(values) {
+      if (savedAdapter.current === 'LINE' && isDirty) {
+        form.setValue('name', values.name);
+        form.setValue('description', values.description);
+        return;
+      }
       form.reset(
         {
           ...form.getValues(),
@@ -470,11 +498,44 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
         { keepDirtyValues: true },
       );
     },
+    getSavedLineRevision() {
+      if (isDirty || isLoading || savedAdapter.current !== 'LINE') return;
+      return savedBot.current?.updated_at;
+    },
+    syncSavedBot(bot, ownEdit) {
+      if (!initialDataLoaded || isLoading || !savedBot.current) return null;
+      const changed = !isEqual(
+        savedBotFormValues({ ...savedBot.current, ...ownEdit }),
+        savedBotFormValues(bot),
+      );
+      if (isDirty) {
+        // Keep dirty inputs. Advance their baseline only when the saved
+        // settings match the metadata change just made in this editor.
+        if (!ownEdit || changed) return null;
+        savedBot.current = bot;
+      } else {
+        loadSavedBot(bot);
+      }
+      return changed;
+    },
   }));
 
   useEffect(() => {
     setBotFormValues();
   }, [initBotId, loadAttempt]);
+
+  function loadSavedBot(bot: Bot, keepDirty = false) {
+    savedBot.current = bot;
+    savedAdapter.current = bot.adapter;
+    // Reset both the inputs and the dirty baseline to the saved snapshot.
+    form.reset(savedBotFormValues(bot), { keepDirty });
+    handleAdapterSelect(bot.adapter, true);
+    const runtimeValues = bot.adapter_runtime_values as
+      | { webhook_full_url?: string; extra_webhook_full_url?: string }
+      | undefined;
+    setWebhookUrl(runtimeValues?.webhook_full_url ?? '');
+    setExtraWebhookUrl(runtimeValues?.extra_webhook_full_url ?? '');
+  }
 
   function setBotFormValues() {
     setInitialDataLoaded(false);
@@ -483,34 +544,9 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
     initBotFormComponent()
       .then(() => {
         if (initBotId) {
-          return getBotConfig(initBotId)
-            .then((val) => {
-              // Use form.reset() to set values AND update the dirty baseline,
-              // so isDirty stays false after initial load.
-              form.reset({
-                name: val.name,
-                description: val.description,
-                adapter: val.adapter,
-                adapter_config: val.adapter_config,
-                enable: val.enable,
-                event_bindings: val.event_bindings || [],
-                message_policy: val.message_policy,
-                plugin_processors: val.plugin_processors || [],
-                command_settings: val.command_settings || {
-                  enabled: true,
-                  prefixes: ['/'],
-                  processors: [],
-                },
-              });
-              handleAdapterSelect(val.adapter, true);
-
-              if (val.webhook_full_url) {
-                setWebhookUrl(val.webhook_full_url);
-              } else {
-                setWebhookUrl('');
-              }
-              setExtraWebhookUrl(val.extra_webhook_full_url || '');
-            })
+          return httpClient
+            .getBot(initBotId)
+            .then(({ bot }) => loadSavedBot(bot))
             .catch((err) => {
               setLoadFailed(true);
               toast.error(
@@ -521,6 +557,8 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
               isInitializing.current = false;
             });
         } else {
+          savedAdapter.current = null;
+          savedBot.current = null;
           form.reset();
           setWebhookUrl('');
           setExtraWebhookUrl('');
@@ -626,41 +664,6 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
       );
     });
     setAdapterNameToDynamicConfigMap(adapterNameToDynamicConfigMap);
-  }
-
-  async function getBotConfig(botId: string): Promise<
-    z.infer<typeof formSchema> & {
-      webhook_full_url?: string;
-      extra_webhook_full_url?: string;
-    }
-  > {
-    return new Promise((resolve, reject) => {
-      httpClient
-        .getBot(botId)
-        .then((res) => {
-          const bot = res.bot;
-          const runtimeValues = bot.adapter_runtime_values as
-            Record<string, unknown> | undefined;
-          resolve({
-            adapter: bot.adapter,
-            description: bot.description,
-            name: bot.name,
-            adapter_config: bot.adapter_config,
-            enable: bot.enable ?? true,
-            event_bindings: bot.event_bindings ?? [],
-            message_policy: bot.message_policy,
-            plugin_processors: bot.plugin_processors ?? [],
-            command_settings: bot.command_settings,
-            webhook_full_url: runtimeValues?.webhook_full_url as
-              string | undefined,
-            extra_webhook_full_url: runtimeValues?.extra_webhook_full_url as
-              string | undefined,
-          });
-        })
-        .catch((err) => {
-          reject(err);
-        });
-    });
   }
 
   function handleAdapterSelect(adapterName: string, preserveConfig = false) {
@@ -856,43 +859,81 @@ const BotForm = forwardRef<BotFormHandle, BotFormProps>(function BotForm(
   }
 
   function onDynamicFormSubmit() {
+    if (isLoading) return;
     if (!initBotId) {
       void createDraft();
       return;
     }
     setIsLoading(true);
+    const submittedValues = cloneDeep(form.getValues());
+    const expectedUpdatedAt =
+      savedAdapter.current === 'LINE'
+        ? savedBot.current?.updated_at
+        : undefined;
     const updateBot: Bot = {
       uuid: initBotId,
-      name: form.getValues().name,
-      description: form.getValues().description ?? '',
-      adapter: form.getValues().adapter,
-      adapter_config: form.getValues().adapter_config,
+      name: submittedValues.name,
+      description: submittedValues.description ?? '',
+      adapter: submittedValues.adapter,
+      adapter_config: submittedValues.adapter_config,
       enable: true,
-      event_bindings: (form.getValues().event_bindings ?? []).map((binding) =>
+      event_bindings: (submittedValues.event_bindings ?? []).map((binding) =>
         binding.target_type === 'discard'
           ? binding
           : { ...binding, policy: normalizeRouteOverride(binding.policy) },
       ),
-      plugin_processors: form.getValues().plugin_processors ?? [],
-      command_settings: form.getValues().command_settings,
-      ...(form.getValues().message_policy
-        ? { message_policy: form.getValues().message_policy }
+      plugin_processors: submittedValues.plugin_processors ?? [],
+      command_settings: submittedValues.command_settings,
+      ...(submittedValues.message_policy
+        ? { message_policy: submittedValues.message_policy }
         : {}),
     };
     httpClient
-      .updateBot(initBotId, updateBot)
-      .then(() => {
-        // Reset dirty baseline to current values so isDirty becomes false
-        form.reset({ ...form.getValues(), enable: true });
-        onFormSubmit(form.getValues());
+      .updateBot(initBotId, {
+        ...updateBot,
+        ...(savedAdapter.current && { expected_adapter: savedAdapter.current }),
+        ...(expectedUpdatedAt && { expected_updated_at: expectedUpdatedAt }),
+      })
+      .then(async () => {
+        savedAdapter.current = updateBot.adapter;
+        if (updateBot.adapter === 'LINE') {
+          await refreshSavedLineAfterWrite(initBotId, submittedValues);
+        } else {
+          // Reset dirty baseline to current values so isDirty becomes false.
+          form.reset({ ...form.getValues(), enable: true });
+          onFormSubmit();
+        }
         toast.success(t('bots.saveSuccess'));
       })
-      .catch((err) => {
+      .catch(async (err) => {
+        // The regular PUT persists the change even when runtime apply fails.
+        if (err.code === 'bot_apply_failed') {
+          savedAdapter.current = updateBot.adapter;
+          if (updateBot.adapter === 'LINE') {
+            await refreshSavedLineAfterWrite(initBotId, submittedValues, true);
+          }
+        }
         showBotError(err, t('bots.saveError'), t);
       })
       .finally(() => {
         setIsLoading(false);
       });
+  }
+
+  async function refreshSavedLineAfterWrite(
+    botId: string,
+    submitted: z.infer<typeof formSchema>,
+    keepDirty = false,
+  ) {
+    try {
+      const { bot } = await httpClient.getBot(botId);
+      // Apply the exact snapshot that supplied the next revision. Preserve
+      // inputs typed while saving and leave their previous revision in place.
+      if (isEqual(form.getValues(), submitted)) loadSavedBot(bot, keepDirty);
+      onFormSubmit(bot);
+    } catch (error) {
+      showBotError(error, t('common.loadFailedTitle'), t);
+    }
   }
 
   const hasProcessing =

@@ -25,6 +25,18 @@ Request handling reuses the proven behaviour of the legacy adapter: `WebhookPars
 
 `bot_account_id` is resolved through `get_bot_info` on startup and is used to drop the adapter's own messages.
 
+## In-place upgrade
+
+The Bot detail action calls `POST /api/v1/platform/bots/{bot_uuid}/upgrade-line` with `expected_updated_at` from the saved Bot detail. The endpoint invokes `bot.line.upgrade`, a dangerous Workspace operation with discovery exposure `none`. Account and API key principals require `RESOURCE_MANAGE`. Bot ownership comes from the authenticated Workspace context.
+
+The service verifies the source adapter and saved target configuration, then uses a conditional write to change the existing Bot row to `line-omni`. The stored configuration, enablement and route settings carry over. Both adapters use `/bots/{bot_uuid}` and verify `X-Line-Signature` with the saved channel secret. Enabled Bots replace the runtime through the PlatformManager lifecycle. Disabled Bots keep their disabled state. The response reports `upgraded` or `already_upgraded`. Runtime application failures report configuration and runtime restoration separately. After complete recovery, the WebUI reloads the form and revision from the same Bot snapshot before permitting another confirmation. If the saved settings changed, it closes the confirmation for the operator to review the refreshed form. Ordinary saves from a legacy LINE form send `expected_updated_at` from the loaded snapshot. The Bot service checks it in the write and rejects a stale save with `409 bot_changed`. The service records the upgrade in the server-owned `line_legacy_upgraded` column. Explicit adapter writes on a marked Bot must include `expected_adapter` matching the saved adapter, which protects the Bot from forms opened before the upgrade feature shipped. The marker stays with the Bot after a later manual platform switch. Only its LINE Omni runtime uses the migration compatibility behavior.
+
+For upgraded LINE Bots, message route matching and route previews preserve the legacy values of `group.name`, `adapter_name`, `message_id`, and `timestamp`. When account discovery is pending or unavailable, the routing filter and group reply policy use the self-mention confirmed by the signed LINE event. Core keeps that fact through message aggregation, and route previews use the same mention target. Delivered events keep their native EBA shape. Pushes and replies use a common converter. If a top-level text or public HTTPS image converts successfully for an upgraded Bot, unsupported components can be omitted and the converted parts keep their order. When unsupported content is present without a legacy-sendable component, the converter reports it as an error.
+
+A successful switch clears the Bot's in-memory active conversation pointer. Monitoring history remains associated with the same Workspace and Bot UUID, and persisted Runner transcripts are retained. The Chat or Agent and its Runner determine which prior turns enter a later model request. Wildcard routes for Agents and Workflows can match additional non-message events emitted by `line-omni`.
+
+The [LINE platform guide](../../../docs/en/usage/platforms/line.mdx) covers the user workflow and post-upgrade checks. The [loopback integration tests](../../../tests/integration/api/test_line_in_place_upgrade.py) cover HTTP authorization, the signed callback, SDK reply requests and history before and after the switch.
+
 ## Events
 
 | Event | Notes |

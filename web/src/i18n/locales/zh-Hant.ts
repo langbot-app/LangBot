@@ -2065,6 +2065,19 @@ const zhHant = {
     saveAndEnable: '儲存並啟用',
     searchAdapters: '搜尋適配器',
     noMatchingAdapters: '找不到符合條件的適配器',
+    lineUpgrade: {
+      title: '升級 LINE 適配器',
+      confirm: '升級到新版 LINE',
+      description:
+        '機器人 ID、Webhook 位址、已儲存的憑證、啟用狀態、路由和訊息策略都會保留。訊息收發可能短暫中斷。聊天記錄仍可查看。LangBot 會開始新的活躍對話，所設定的 Runner 可能保留模型上下文。',
+      unsavedChanges: '請先儲存或捨棄尚未儲存的變更。',
+      success: 'LINE 適配器已升級',
+      error: '無法升級 LINE 適配器',
+      refreshFailed:
+        '無法重新載入已儲存的機器人設定。請先重新載入設定，再重試升級。',
+      reviewChangedSettings:
+        '已儲存的機器人設定已變更。請先檢查設定，再次確認升級。',
+    },
     legacyAdapters: '舊版適配器',
     legacyAdapterBadge: '過時',
     communityMaintainedBadge: '社群維護',

@@ -6,6 +6,18 @@ icon: "/images/platforms/line.svg"
 
 This article explains how to connect LangBot with the LINE platform to implement LINE bot functionality.
 
+## Upgrade an existing legacy LINE bot
+
+In **Bots**, open the saved legacy LINE bot. In **Configuration**, click **Upgrade LINE adapter** and confirm the upgrade to `line-omni`. You need permission to edit the bot.
+
+LangBot keeps the bot ID, Webhook URL, saved Channel Access Token and Channel Secret, enabled state, routing rules, and message policy. An enabled bot may briefly stop receiving or replying to messages while LangBot switches adapters. Its history remains associated with the same bot. LangBot resets the in-memory active conversation. Whether the model sees earlier turns depends on the configured Chat or Agent and its Runner.
+
+For bots upgraded in place, existing message route filters keep their legacy values. Group routes and reply rules continue to recognize a LINE self-mention while the bot account lookup is pending or unavailable. In messages sent proactively or in reply, sendable text and images with public HTTPS URLs are preserved when they are combined with files, synthesized speech, or inline images. Reload any bot editor opened before the upgrade before saving. If the saved settings changed while an upgrade was rolling back, review the refreshed settings before confirming again.
+
+The newer adapter emits more LINE events, including group membership changes. Existing wildcard routes for agents and workflows can match those events.
+
+For an enabled bot, use **Verify** in the LINE Developers console to check that the existing Webhook accepts callbacks. Then send a message in LINE and check for a reply to verify message processing and outbound delivery.
+
 ## Creating a LINE Bot
 
 ### Register a LINE Developer Account

@@ -2194,6 +2194,19 @@ const jaJP = {
     saveAndEnable: '保存して有効化',
     searchAdapters: 'アダプターを検索',
     noMatchingAdapters: '一致するアダプターが見つかりません',
+    lineUpgrade: {
+      title: 'LINE アダプターをアップグレード',
+      confirm: 'イベント駆動版 LINE にアップグレード',
+      description:
+        'ボット ID、Webhook URL、保存済みの認証情報、有効・無効の状態、ルート、メッセージポリシーは引き継がれます。メッセージの送受信が一時的に中断する場合があります。チャット履歴は引き続き参照できます。LangBot は新しいアクティブな会話を開始します。設定した Runner によってはモデルコンテキストが引き継がれます。',
+      unsavedChanges: 'アップグレードの前に変更を保存するか破棄してください。',
+      success: 'LINE アダプターをアップグレードしました',
+      error: 'LINE アダプターをアップグレードできませんでした',
+      refreshFailed:
+        '保存済みのボット設定を読み込めませんでした。設定を再読み込みしてから、アップグレードを再試行してください。',
+      reviewChangedSettings:
+        '保存済みのボット設定が変更されました。設定を確認してから、アップグレードを再度確定してください。',
+    },
     legacyAdapters: '旧式アダプター',
     legacyAdapterBadge: '旧式',
     communityMaintainedBadge: 'コミュニティ',
