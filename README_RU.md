@@ -10,7 +10,7 @@
 <h3>ИИ-агенты, которые работают в ваших чатах</h3>
 <h4>Подключите ИИ-ассистентов к Slack, Discord, Telegram, WeChat, QQ, Lark и другим мессенджерам, чтобы они помогали с сообществом, снимали с команды рутину и отвечали на вопросы клиентов. Открытый исходный код: разверните у себя или пользуйтесь онлайн.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / Русский / [Tiếng Việt](README_VI.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / Русский / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)

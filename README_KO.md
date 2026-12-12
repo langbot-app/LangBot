@@ -10,7 +10,7 @@
 <h3>채팅 안에서 일하는 AI 에이전트</h3>
 <h4>Slack, Discord, Telegram, LINE, WeChat, QQ, Lark 등 채팅 앱에 AI 어시스턴트를 붙여 커뮤니티를 돌보고, 팀의 반복 업무를 덜고, 고객 질문에 답하게 하세요. 오픈소스이며 직접 설치하거나 온라인으로 바로 쓸 수 있습니다.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / 한국어 / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / 한국어 / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
