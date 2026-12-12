@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import operator
+import uuid
 from typing import Any
 
 import sqlalchemy as sa
@@ -28,6 +29,26 @@ _comparisons = {
 
 def _scope(table, workspace_uuid, kb_id):
     return sa.and_(table.c.workspace_uuid == workspace_uuid, table.c.kb_id == kb_id)
+
+
+# LangRAG upload identities are Host file UUIDs. Revision builds use a private
+# namespace until their source revision and all chunk rows can be published together.
+_DRAFT_PREFIX = 'edit:'
+
+
+def draft_document_id(file_id: str) -> str:
+    return f'{_DRAFT_PREFIX}{uuid.uuid4().hex}:{file_id}'
+
+
+def draft_owner(document_id: str) -> str | None:
+    if not document_id.startswith(_DRAFT_PREFIX):
+        return None
+    nonce, separator, file_id = document_id[len(_DRAFT_PREFIX) :].partition(':')
+    return file_id if separator and len(nonce) == 32 and file_id else None
+
+
+def _read_scope(table, workspace_uuid, kb_id):
+    return sa.and_(_scope(table, workspace_uuid, kb_id), ~table.c.document_id.startswith(_DRAFT_PREFIX))
 
 
 def _filters(filters: dict | None) -> list:
@@ -105,6 +126,8 @@ class TextStore:
         for index, (chunk_id, text) in enumerate(zip(ids, documents, strict=True)):
             attrs = dict(metadata[index]) if metadata is not None else {}
             document_id = attrs.get('file_id') or attrs.get('document_id') or chunk_id
+            if owner := draft_owner(document_id):
+                attrs.update(file_id=owner, document_id=owner, index_generation=document_id)
             docs[document_id] = {**scope, 'document_id': document_id, 'name': attrs.get('document_name')}
             if attrs.get('text') == text:
                 del attrs['text']
@@ -160,7 +183,7 @@ class TextStore:
         workspace_uuid = execution_context.workspace_uuid
         query = (
             knowledge_search_query(self.db, _chunks, terms)
-            .where(_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters))
+            .where(_read_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters))
             .limit(top_k)
         )
         async with self.db.tenant_uow(workspace_uuid):
@@ -177,7 +200,7 @@ class TextStore:
 
     async def list_chunks(self, execution_context, knowledge_base_uuid, filters=None, limit=20, offset=0):
         workspace_uuid = execution_context.workspace_uuid
-        conditions = [_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters)]
+        conditions = [_read_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters)]
         async with self.db.tenant_uow(workspace_uuid):
             total = (
                 await self.db.execute_async(sa.select(sa.func.count()).select_from(_chunks).where(*conditions))
@@ -204,7 +227,7 @@ class TextStore:
         text_offset=0,
     ):
         """Return source passages in document order, grouping QA pairs/children by source position."""
-        scope = _scope(_chunks, execution_context.workspace_uuid, knowledge_base_uuid)
+        scope = _read_scope(_chunks, execution_context.workspace_uuid, knowledge_base_uuid)
         async with self.db.tenant_uow(execution_context.workspace_uuid) as uow:
             position = None
             if chunk_id is not None:
@@ -230,7 +253,7 @@ class TextStore:
                         ),
                     )
                     .where(
-                        _scope(_documents, execution_context.workspace_uuid, knowledge_base_uuid),
+                        _read_scope(_documents, execution_context.workspace_uuid, knowledge_base_uuid),
                         _documents.c.document_id == document_id,
                         KnowledgeBase.deleting.is_(False),
                     )
@@ -292,10 +315,35 @@ class TextStore:
     async def get_by_ids(self, execution_context, knowledge_base_uuid, ids, filters=None) -> dict[str, dict]:
         workspace_uuid = execution_context.workspace_uuid
         query = sa.select(_chunks.c.chunk_id, _chunks.c.text, _chunks.c.attributes).where(
-            _scope(_chunks, workspace_uuid, knowledge_base_uuid), _chunks.c.chunk_id.in_(ids), *_filters(filters)
+            _read_scope(_chunks, workspace_uuid, knowledge_base_uuid), _chunks.c.chunk_id.in_(ids), *_filters(filters)
         )
         async with self.db.tenant_uow(workspace_uuid):
             return {row.chunk_id: _item(row) for row in await self.db.execute_async(query)}
+
+    async def publish_draft(self, execution_context, kb_id, file_id, generation, name):
+        """Swap the chunks in the caller's revision CAS transaction, retaining the public document ID."""
+        if draft_owner(generation) != file_id:
+            raise ValueError('Invalid knowledge document generation')
+        workspace_uuid = execution_context.workspace_uuid
+        scope = {'workspace_uuid': workspace_uuid, 'kb_id': kb_id}
+        insert = upsert_insert(self.db, _documents).values(**scope, document_id=file_id, name=name)
+        await self.db.execute_async(
+            insert.on_conflict_do_update(index_elements=['workspace_uuid', 'kb_id', 'document_id'], set_={'name': name})
+        )
+        chunk_scope = _scope(_chunks, workspace_uuid, kb_id)
+        await self.db.execute_async(_chunks.delete().where(chunk_scope, _chunks.c.document_id == file_id))
+        await self.db.execute_async(
+            _chunks.update().where(chunk_scope, _chunks.c.document_id == generation).values(document_id=file_id)
+        )
+        await self.delete_document(execution_context, kb_id, generation)
+
+    async def delete_document(self, execution_context, kb_id, document_id):
+        # The document FK cascades to its chunks and the SQLite FTS delete trigger.
+        await self.db.execute_async(
+            _documents.delete().where(
+                _scope(_documents, execution_context.workspace_uuid, kb_id), _documents.c.document_id == document_id
+            )
+        )
 
     async def delete(self, execution_context, knowledge_base_uuid, file_ids=None, filters=None) -> int:
         workspace_uuid = execution_context.workspace_uuid
@@ -303,15 +351,26 @@ class TextStore:
         if not conditions:
             return 0
         async with self.db.tenant_write_uow(workspace_uuid, operation='knowledge'):
-            deleted = await self.db.execute_async(
-                _chunks.delete().where(_scope(_chunks, workspace_uuid, knowledge_base_uuid), *conditions)
-            )
+            match = sa.and_(_read_scope(_chunks, workspace_uuid, knowledge_base_uuid), *conditions)
+            # Empty Markdown documents have no chunk rows. Never prune an unrelated blank document.
+            affected = file_ids
+            if not affected:
+                affected = (
+                    (await self.db.execute_async(sa.select(_chunks.c.document_id).distinct().where(match)))
+                    .scalars()
+                    .all()
+                )
+            deleted = await self.db.execute_async(_chunks.delete().where(match))
             has_chunks = sa.exists().where(
                 _chunks.c.workspace_uuid == _documents.c.workspace_uuid,
                 _chunks.c.kb_id == _documents.c.kb_id,
                 _chunks.c.document_id == _documents.c.document_id,
             )
             await self.db.execute_async(
-                _documents.delete().where(_scope(_documents, workspace_uuid, knowledge_base_uuid), ~has_chunks)
+                _documents.delete().where(
+                    _scope(_documents, workspace_uuid, knowledge_base_uuid),
+                    _documents.c.document_id.in_(affected),
+                    ~has_chunks,
+                )
             )
             return deleted.rowcount

@@ -19,11 +19,12 @@ from langbot.pkg.core.task_boundary import run_in_workspace_uow
 from langbot.pkg.entity.persistence import rag as persistence_rag
 from langbot.pkg.i18n import t
 from langbot.pkg.plugin.errors import PluginNotInstalledError
+from langbot.pkg.rag.service.text_store import draft_document_id, draft_owner
 from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFoundError
 from langbot.pkg.telemetry import usage
 
 from .base import KnowledgeBaseInterface
-from .settings import effective_retrieval_settings, retrieval_mode
+from .settings import LANGRAG_PLUGIN_ID, effective_retrieval_settings, retrieval_mode
 
 
 _MAX_ZIP_ARCHIVE_ENTRIES = 1024
@@ -222,6 +223,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     'extension': file.extension,
                     'file_size': file_size,
                     'mime_type': mime_type,
+                    **({'extra': {'return_markdown': True}} if self._supports_markdown_index() else {}),
                 },
                 f'artifact:{file.uuid}' if file.artifact_id else file.file_name,  # scoped runtime handle
                 parsed_content=parsed_content,
@@ -246,6 +248,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 execution_context,
                 file.uuid,
                 'completed',
+                markdown=(result.get('metadata') or {}).get('markdown') if self._supports_markdown_index() else None,
                 engine_document_id=engine_document_id,
                 expected_statuses=('processing',),
             ):
@@ -299,6 +302,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         *,
         engine_document_id: str | None = None,
         expected_statuses: tuple[str, ...] | None = None,
+        markdown: str | None = None,
     ) -> bool:
         """Commit one detached-task status/identity transition in its tenant UoW."""
 
@@ -318,6 +322,10 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 statement = statement.where(persistence_rag.File.status.in_(expected_statuses))
             result = await self.ap.persistence_mgr.execute_async(statement)
             changed = getattr(result, 'rowcount', 0) > 0
+            if changed and isinstance(markdown, str):
+                from .document_versions import record_initial_markdown
+
+                await record_initial_markdown(self.ap, execution_context, self.get_uuid(), file_uuid, markdown)
             if not changed and engine_document_id is not None:
                 # A different Host may already have recovered observation. Save
                 # the late identity without claiming that the attempt completed.
@@ -733,6 +741,112 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             execution_context, self.get_uuid(), **selection
         )
 
+    def _supports_markdown_index(self):
+        kb = self.knowledge_base_entity
+        return kb.knowledge_engine_plugin_id == LANGRAG_PLUGIN_ID and kb.retrieval_mode in {
+            'full_text',
+            'hybrid',
+            'vector',
+        }
+
+    async def parse_original_markdown(self, execution_context, file) -> str:
+        """Ask the original's engine parser for the complete text, before any chunking."""
+        if not self._supports_markdown_index() or not file.artifact_id:
+            raise ValueError('Editable source is unavailable for this document')
+        await self._require_plugin_runtime_context(execution_context)
+        engines = await self.ap.plugin_connector.list_knowledge_engines()
+        if not any(
+            engine.get('plugin_id') == LANGRAG_PLUGIN_ID and 'parsed_markdown' in engine.get('capabilities', [])
+            for engine in engines
+        ):
+            raise ValueError('Update LangRAG to read the parsed original')
+        generation = draft_document_id(file.uuid)
+        metadata = {
+            'document_id': generation,
+            'filename': file.file_name,
+            'file_size': 0,
+            'mime_type': mimetypes.guess_type(file.file_name)[0] or 'application/octet-stream',
+            'extra': {'return_markdown': True, 'parse_only': True},
+        }
+        result = await self._ingest_document(execution_context, metadata, f'artifact:{file.uuid}')
+        markdown = (result.get('metadata') or {}).get('markdown')
+        if result.get('status') == 'completed' and isinstance(markdown, str):
+            return markdown
+        raise ValueError('The knowledge engine could not return the parsed original')
+
+    async def stage_markdown_index(self, execution_context, file, markdown: str) -> str:
+        """Build with the KB's configured LangRAG strategy and embeddings, outside the publish transaction."""
+        if not self._supports_markdown_index():
+            raise ValueError('This knowledge engine does not support Markdown editing')
+        await self._assert_execution_context(execution_context)
+        generation = draft_document_id(file.uuid)
+        # Empty documents have a readable source and no searchable chunks.
+        if not markdown.strip():
+            return generation
+        try:
+            result = await self._ingest_document(
+                execution_context,
+                {
+                    'document_id': generation,
+                    'filename': file.display_name or file.file_name,
+                    'file_size': len(markdown.encode('utf-8')),
+                    'mime_type': 'text/markdown',
+                },
+                '',
+                parsed_content={'text': markdown},
+            )
+            if result.get('status') != 'completed' or result.get('document_id') != generation:
+                raise ValueError(result.get('error_message') or 'The knowledge engine could not build this revision')
+        except (Exception, asyncio.CancelledError):
+            await self.discard_markdown_index(execution_context, generation)
+            raise
+        return generation
+
+    async def publish_markdown_index(self, execution_context, file, generation):
+        """The caller has locked/inserted the file and owns the revision CAS transaction."""
+        await self._assert_execution_context(execution_context)
+        await self.ap.rag_runtime_service.text_store.publish_draft(
+            execution_context, self.get_uuid(), file.uuid, generation, file.display_name or file.file_name
+        )
+        await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.update(persistence_rag.File)
+            .where(
+                persistence_rag.File.workspace_uuid == execution_context.workspace_uuid,
+                persistence_rag.File.kb_id == self.get_uuid(),
+                persistence_rag.File.uuid == file.uuid,
+            )
+            .values(index_generation=generation, engine_document_id=file.uuid)
+        )
+
+    async def discard_markdown_index(self, execution_context, generation):
+        """Remove an abandoned build or retired physical vectors, never the published source rows."""
+        await self._assert_execution_context(execution_context)
+        file = persistence_rag.File
+        active = sqlalchemy.select(file.uuid).where(
+            file.workspace_uuid == execution_context.workspace_uuid,
+            file.kb_id == self.get_uuid(),
+            sqlalchemy.or_(
+                file.index_generation == generation,
+                sqlalchemy.and_(
+                    file.index_generation.is_(None),
+                    sqlalchemy.or_(file.engine_document_id == generation, file.uuid == generation),
+                ),
+            ),
+        )
+        async with self.ap.persistence_mgr.tenant_write_uow(
+            execution_context.workspace_uuid, operation='knowledge'
+        ) as uow:
+            if (await uow.execute(active)).first():
+                return
+            if draft_owner(generation):
+                await self.ap.rag_runtime_service.text_store.delete_document(
+                    execution_context, self.get_uuid(), generation
+                )
+        if self.knowledge_base_entity.retrieval_mode in {'vector', 'hybrid'}:
+            await self.ap.vector_db_mgr.delete_by_file_id(
+                execution_context=execution_context, knowledge_base_uuid=self.get_uuid(), file_ids=[generation]
+            )
+
     @usage.observe_runtime('kb.file.delete')
     async def delete_file(self, execution_context: ExecutionContext, file_id: str):
         await self._assert_execution_context(execution_context)
@@ -776,12 +890,22 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     holder_type='knowledge_file',
                     holder_id=file.uuid,
                 )
-            await self.ap.persistence_mgr.execute_async(
+            statement = (
                 sqlalchemy.delete(persistence_rag.File)
                 .where(persistence_rag.File.workspace_uuid == execution_context.workspace_uuid)
                 .where(persistence_rag.File.kb_id == self.knowledge_base_entity.uuid)
                 .where(persistence_rag.File.uuid == file_id)
             )
+            if self._supports_markdown_index():
+                statement = statement.returning(persistence_rag.File.index_generation)
+            removed = await self.ap.persistence_mgr.execute_async(statement)
+            generation = removed.scalar_one_or_none() if self._supports_markdown_index() else None
+            if generation:
+                await self.ap.rag_runtime_service.text_store.delete_document(
+                    execution_context, self.get_uuid(), file_id
+                )
+        if generation:
+            await self.discard_markdown_index(execution_context, generation)
 
     def get_uuid(self) -> str:
         """Get the UUID of the knowledge base"""

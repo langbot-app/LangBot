@@ -518,6 +518,60 @@ _BINDINGS = (
         False,
     ),
     (
+        'knowledge.document.create',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'create_document',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'knowledge.document.get',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
+        'knowledge.document.save',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'save_document',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
+        'knowledge.document.versions',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'list_document_versions',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
+        'knowledge.document.version',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document_version',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
+        'knowledge.document.restore',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'restore_document_version',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
         'knowledge.file.list',
         'knowledge_service',
         'knowledge',
@@ -1028,7 +1082,9 @@ def _contract(operation_id, method):
                     'adapter_config': {'type': 'object'},
                 },
             }
-        if operation_id == 'knowledge.file.chunks' and name == 'limit':
+        if operation_id.startswith('knowledge.document.') and name in {'version', 'expected_version'}:
+            constraints = {'ge': 1}
+        elif operation_id == 'knowledge.file.chunks' and name == 'limit':
             constraints = {'ge': 1, 'le': 100}
         elif name in {'limit', 'max_count', 'max_entries'}:
             constraints = {'ge': 1, 'le': 100_000 if '.export.' in operation_id else 1000}
@@ -1087,6 +1143,12 @@ def _operation(operation_id, service_name, method, permission, side_effect):
         else frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY})
         if operation_id
         in {
+            'knowledge.document.create',
+            'knowledge.document.get',
+            'knowledge.document.save',
+            'knowledge.document.versions',
+            'knowledge.document.version',
+            'knowledge.document.restore',
             'bot.routes.bind',
             'bot.platform_api.call',
             'knowledge.file.store_artifact',
