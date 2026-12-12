@@ -151,6 +151,150 @@ async def test_dify_files_need_explicit_source_and_completed_turn(monkeypatch, f
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base_url", "returned_url", "end_url", "end_owned", "expected_name"),
+    [
+        ("https://configured.test/dify/v1", FILE_URL, FILE_URL, True, "summary.xlsx"),
+        ("https://configured.test/dify/v1", "/dify" + FILE_URL, "/dify" + FILE_URL, True, "summary.xlsx"),
+        (
+            "https://configured.test/dify/v1",
+            "https://configured.test:443/dify" + FILE_URL,
+            "https://configured.test/dify" + FILE_URL,
+            True,
+            "summary.xlsx",
+        ),
+        (
+            "https://configured.test/dify/v1",
+            FILE_URL,
+            "/dify" + FILE_URL.split("?", 1)[0],
+            False,
+            "summary.xlsx",
+        ),
+        (
+            "https://configured.test/tools/dify/v1",
+            "/files/5d840d0f-951d-463d-8acc-281e4a99c603/image-preview?timestamp=1&nonce=n&sign=s",
+            "/tools/dify/files/5d840d0f-951d-463d-8acc-281e4a99c603/image-preview",
+            False,
+            "output.png",
+        ),
+    ],
+)
+async def test_dify_subpath_base_url_preserves_prefix_and_deduplicates(
+    monkeypatch, base_url, returned_url, end_url, end_owned, expected_name
+):
+    with load_runner("dify-agent") as (module, runner):
+        value = context(
+            {
+                "api-key": "fixture-secret",
+                "base-url": base_url,
+                "app-type": "chat",
+                "response-mode": "streaming",
+            }
+        )
+        prefix = "/tools/dify" if "/tools/dify/" in base_url else "/dify"
+        item = {
+            "url": returned_url,
+            "type": "image" if expected_name == "output.png" else "document",
+            "belongs_to": "assistant",
+            **({"filename": "summary.xlsx", "mime_type": MIME} if expected_name == "summary.xlsx" else {}),
+        }
+        end_item = {
+            "url": end_url,
+            "type": item["type"],
+            **({"belongs_to": "assistant"} if end_owned else {}),
+        }
+        downloads = []
+
+        def endpoint(req):
+            if req.method == "GET":
+                assert req.url.host == "configured.test"
+                expected_suffix = returned_url.split("?", 1)[0]
+                if expected_suffix.startswith("https://"):
+                    expected_suffix = "/files/" + expected_suffix.split("/files/", 1)[1]
+                elif expected_suffix.startswith(prefix + "/files/"):
+                    expected_suffix = expected_suffix[len(prefix) :]
+                assert req.url.path == prefix + expected_suffix
+                assert req.url.query.decode("ascii") == returned_url.split("?", 1)[1]
+                assert "authorization" not in req.headers
+                downloads.append(str(req.url))
+                return httpx.Response(
+                    200,
+                    content=FILE,
+                    headers={"content-type": "image/png" if expected_name == "output.png" else MIME},
+                )
+            stream = [
+                {"event": "message_file", **item},
+                {"event": "message", "answer": "done"},
+                {
+                    "event": "message_end",
+                    "files": [end_item, {"url": "https://[::1"}],
+                },
+            ]
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content="".join("data: " + json.dumps(e) + "\n\n" for e in stream).encode(),
+            )
+
+        transport(monkeypatch, endpoint)
+        events = [event async for event in runner.run(value)]
+        assert kind(events[-1]) == "run.completed", events
+        if module.RemoteOutputs is None:
+            assert not downloads and not selected(events)
+        else:
+            assert len(downloads) == 1
+            assert selected(events) == ["owned-output"]
+            value._api.register_run_output.assert_awaited_once()
+            assert value._api.register_run_output.await_args.args == (expected_name, FILE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "/other" + FILE_URL,
+        "//configured.test/dify" + FILE_URL,
+        "/dify/files/../secret",
+        "/files/tools/../../../etc/passwd",
+        "/files/probe.png",
+        "/dify" + FILE_URL + "#frag",
+        "/dify" + FILE_URL + "#",
+        "https://user@configured.test/dify" + FILE_URL,
+        "https://configured.test:8443/dify" + FILE_URL,
+        "https://configured.test:bad/dify" + FILE_URL,
+    ],
+)
+async def test_dify_subpath_rejects_unsafe_or_out_of_scope_file_urls(monkeypatch, bad_url):
+    with load_runner("dify-agent") as (module, runner):
+        value = context({"api-key": "test", "base-url": "https://configured.test/dify/v1"})
+        if module.RemoteOutputs is None:
+            pytest.skip("Requires RemoteOutputs")
+        reads = []
+
+        def endpoint(req):
+            if req.method == "GET":
+                reads.append(str(req.url))
+                return httpx.Response(200, content=FILE)
+            stream = [
+                {"event": "message_file", "type": "document", "belongs_to": "assistant", "url": bad_url},
+                {"event": "message", "answer": "done"},
+                {"event": "message_end", "files": []},
+            ]
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content="".join("data: " + json.dumps(e) + "\n\n" for e in stream).encode(),
+            )
+
+        transport(monkeypatch, endpoint)
+        events = [e async for e in runner.run(value)]
+        assert kind(events[-1]) == "run.failed"
+        assert events[-1].data["code"] == "dify.output_file_origin"
+        assert reads == []
+        value._api.register_run_output.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("form", ["body", "json", "ignore", "disabled"])
 async def test_n8n_transmits_authorized_bytes_and_registers_only_binary_response(monkeypatch, form):
     with load_runner("n8n-agent") as (module, runner):
