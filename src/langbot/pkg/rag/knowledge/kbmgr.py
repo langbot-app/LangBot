@@ -88,9 +88,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
             await run_in_workspace_uow(self.ap, execution_context.workspace_uuid, reconcile)
 
-    async def _assert_execution_context(self, execution_context: ExecutionContext) -> None:
-        """Reject stale or cross-Workspace runtime access."""
-
+    def _assert_runtime_scope(self, execution_context: ExecutionContext) -> None:
         if not isinstance(execution_context, ExecutionContext):
             raise WorkspaceRequiredError('ExecutionContext is required for knowledge runtime access')
         if (
@@ -101,6 +99,11 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             raise WorkspaceNotFoundError('Knowledge base not found')
         if self.knowledge_base_entity.workspace_uuid != execution_context.workspace_uuid:
             raise WorkspaceNotFoundError('Knowledge base not found')
+
+    async def _assert_execution_context(self, execution_context: ExecutionContext) -> None:
+        """Reject stale or cross-Workspace runtime access."""
+
+        self._assert_runtime_scope(execution_context)
         binding = await self.ap.workspace_service.get_execution_binding(
             execution_context.workspace_uuid,
             expected_generation=execution_context.placement_generation,
@@ -831,7 +834,6 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         query: str,
         settings: dict | None = None,
     ) -> list[rag_context.RetrievalResultEntry]:
-        await self._assert_execution_context(execution_context)
         # Merge stored retrieval_settings with per-request overrides
         stored = self.knowledge_base_entity.retrieval_settings or {}
         merged = effective_retrieval_settings(self.knowledge_base_entity.retrieval_mode, {**stored, **(settings or {})})
@@ -1240,7 +1242,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             ValueError: If no RAG plugin is configured for this KB.
             Exception: If the plugin retrieval call fails.
         """
-        await self._assert_execution_context(execution_context)
+        self._assert_runtime_scope(execution_context)
         kb = self.knowledge_base_entity
         plugin_id = kb.knowledge_engine_plugin_id
         if not plugin_id:
@@ -1262,12 +1264,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             'filters': filters,
         }
 
-        await self._require_plugin_runtime_context(execution_context)
-        result = await self.ap.plugin_connector.call_rag_retrieve(
+        # The connector checks the live Workspace binding and generation immediately before dispatch.
+        await self.ap.plugin_connector.require_workspace_context(execution_context)
+        return await self.ap.plugin_connector.call_rag_retrieve(
             plugin_id,
             retrieval_context,
         )
-        return result
 
     async def _delete_document(self, execution_context: ExecutionContext, document_id: str) -> bool:
         """Call plugin to delete document."""
@@ -1644,9 +1646,13 @@ class RAGManager:
         context: RequestContext | ExecutionContext,
         kb_uuid: str,
     ) -> RuntimeKnowledgeBase | None:
-        execution_context = await self._to_execution_context(context)
-        runtime = self.knowledge_bases.get((execution_context.workspace_uuid, kb_uuid))
-        if runtime and runtime._supports_markdown_index():
+        # Share the transaction for placement and index state reads only, never the plugin call.
+        workspace_uuid = require_workspace_uuid(context)
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid):
+            execution_context = await self._to_execution_context(context)
+            runtime = self.knowledge_bases.get((execution_context.workspace_uuid, kb_uuid))
+            if not runtime or not runtime._supports_markdown_index():
+                return runtime
             # Other Core processes may have completed a transition. In-flight edits retain
             # their captured epoch; new operations use fresh plugin settings.
             kb = persistence_rag.KnowledgeBase
@@ -1657,17 +1663,17 @@ class RAGManager:
                     )
                 )
             ).first()
-            if row is None:
-                return None
-            prior = runtime.knowledge_base_entity
-            if (
-                row.vector_operation != prior.vector_operation
-                or row.retrieval_mode != prior.retrieval_mode
-                or (row.vector_index_state or {}).get('epoch') != (prior.vector_index_state or {}).get('epoch')
-            ):
-                entity = kb(**row._mapping) if isinstance(row, sqlalchemy.Row) else row
-                runtime = RuntimeKnowledgeBase(self.ap, entity, execution_context)
-                self._cache_runtime(runtime)
+        if row is None:
+            return None
+        prior = runtime.knowledge_base_entity
+        if (
+            row.vector_operation != prior.vector_operation
+            or row.retrieval_mode != prior.retrieval_mode
+            or (row.vector_index_state or {}).get('epoch') != (prior.vector_index_state or {}).get('epoch')
+        ):
+            entity = kb(**row._mapping) if isinstance(row, sqlalchemy.Row) else row
+            runtime = RuntimeKnowledgeBase(self.ap, entity, execution_context)
+            self._cache_runtime(runtime)
         return runtime
 
     async def remove_knowledge_base_from_runtime(

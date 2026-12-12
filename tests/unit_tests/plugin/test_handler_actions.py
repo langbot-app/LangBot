@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock
 
@@ -2203,7 +2204,7 @@ def knowledge_host(monkeypatch):
     monkeypatch.setattr(session_registry, '_global_registry', registry)
     app = SimpleNamespace(
         logger=Mock(),
-        persistence_mgr=SimpleNamespace(),
+        persistence_mgr=SimpleNamespace(tenant_uow=nullcontext),
         plugin_connector=SimpleNamespace(
             require_workspace_context=AsyncMock(side_effect=lambda context: context),
             call_rag_retrieve=AsyncMock(
