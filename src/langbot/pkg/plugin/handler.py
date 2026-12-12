@@ -61,6 +61,7 @@ from ..agent.runner.config_resolver import RunnerConfigResolver
 from ..agent.runner import config_schema
 from ..agent.runner.platform_tools import execute_platform_tool, resolve_platform_api_call
 from ..pipeline.pool import get_query_execution_context
+from ..schedule.spi import RecursionGuard
 
 
 from . import agent_pull_actions, runner_actions, agent_state_actions
@@ -2827,9 +2828,7 @@ class RuntimeConnectionHandler(handler.Handler):
             if operation_id.startswith('schedule.') and data.get('run_id'):
                 origin = data.get('origin_schedule_task_uuid')
                 if origin:
-                    from importlib import import_module
-
-                    guard = import_module('langbot.pkg.schedule.spi').RecursionGuard(max_depth=2)
+                    guard = RecursionGuard(max_depth=2)
                     arguments = data.get('arguments') or {}
                     target = arguments.get('schedule_uuid') or arguments.get('task_uuid')
                     guard.check(
