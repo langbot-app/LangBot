@@ -43,6 +43,7 @@ web/src/app/home/layout.tsx
   s_493720a1c19d57::t_fe7e9e0d09687e 307-312
   s_493720a1c19d57::t_ec63ad387dfff8 236-237,241
   s_493720a1c19d57::t_534fbede49b7c5 365,368-371
+  s_493720a1c19d57::t_3b95375cb6aca8 240
 tests/integration/api/test_application_resources.py
   s_493720a1c19d57::t_3123b966c7c8df 19,227-239,241-257,260-271
   s_493720a1c19d57::t_12ebabcc302333 240,258-259,272-273,341,379,403-405
@@ -113,6 +114,7 @@ plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
 web/src/app/home/knowledge/components/kb-docs/DocumentRow.tsx
   s_493720a1c19d57::t_24facb138ef142 1-121
   s_493720a1c19d57::t_aad146b898561e 122-134,136-156
+  s_493720a1c19d57::t_8f21a4a7652cca 135
 docs/en/deploy/langbot/package.mdx
   s_493720a1c19d57::t_a3b41a86846e44 28
 docs/ja/deploy/settings.mdx
@@ -452,6 +454,7 @@ src/langbot/pkg/persistence/alembic/versions/0070_knowledge_file_names.py
     "t_39c4d5becf58f7": 1,
     "t_3ab82af89868ee": 1,
     "t_3b4a951c4eae32": 1,
+    "t_3b95375cb6aca8": 33,
     "t_3f2babf3662636": 1,
     "t_43b416bd7983eb": 7,
     "t_4604b0df935fda": 7,
@@ -488,6 +491,7 @@ src/langbot/pkg/persistence/alembic/versions/0070_knowledge_file_names.py
     "t_856c618115354d": 5,
     "t_881713f12d698a": 7,
     "t_8b4c417589a501": 1,
+    "t_8f21a4a7652cca": 33,
     "t_92c13ab612deb6": 13,
     "t_931a58c53fc561": 1,
     "t_95a8f1a0f17537": 1,
