@@ -69,3 +69,29 @@ def test_jitter_is_stable_and_independent_of_python_hash_seed():
         for _ in range(3)
     }
     assert len(values) == 1
+
+@pytest.mark.parametrize(
+    ('expression', 'expected'),
+    [
+        ('0 9 * * MON-FRI', {1, 2, 3, 4, 5}),
+        ('0 9 * * SUN-TUE', {0, 1, 2}),
+        ('0 9 * * SUN-SAT', {0, 1, 2, 3, 4, 5, 6}),
+        ('0 9 * * FRI-SUN', {0, 5, 6}),
+        ('0 9 * * MON-SUN', {0, 1, 2, 3, 4, 5, 6}),
+        ('0 9 * * SUN-SUN', {0}),
+        ('0 9 * * WED', {3}),
+    ],
+)
+def test_cron_weekday_ranges(expression, expected):
+    spec = parse_schedule({'schedule_type': 'cron', 'cron_expression': expression, 'timezone': 'UTC'})
+    assert spec.cron.day_of_week == frozenset(expected)
+
+
+def test_sunday_starting_weekday_range_next_run():
+    spec = parse_schedule({'schedule_type': 'cron', 'cron_expression': '0 9 * * SUN-SAT', 'timezone': 'UTC'})
+    assert spec.next_run(dt.datetime(2026, 12, 12, 10)) == dt.datetime(2026, 12, 13, 9)
+
+
+def test_descending_weekday_range_is_rejected():
+    with pytest.raises(ValueError, match='ascending'):
+        parse_schedule({'schedule_type': 'cron', 'cron_expression': '0 9 * * FRI-MON', 'timezone': 'UTC'})
