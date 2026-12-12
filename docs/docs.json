@@ -601,7 +601,8 @@
                   {
                     "group": "WeChat",
                     "pages": [
-                      "en/usage/platforms/wechat/weixin"
+                      "en/usage/platforms/wechat/weixin",
+                      "en/usage/platforms/wechat/gwpad"
                     ],
                     "icon": "/images/platforms/wechat.svg"
                   }
@@ -1069,6 +1070,7 @@
                     "icon": "/images/platforms/wechat.svg",
                     "pages": [
                       "zh/usage/platforms/wechat/weixin",
+                      "zh/usage/platforms/wechat/gwpad",
                       "zh/usage/platforms/wechat/wechatpad"
                     ]
                   },
@@ -1631,7 +1633,8 @@
                   {
                     "group": "WeChat",
                     "pages": [
-                      "ja/usage/platforms/wechat/weixin"
+                      "ja/usage/platforms/wechat/weixin",
+                      "ja/usage/platforms/wechat/gwpad"
                     ],
                     "icon": "/images/platforms/wechat.svg"
                   }
