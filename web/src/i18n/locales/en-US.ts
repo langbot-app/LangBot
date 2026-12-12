@@ -1364,6 +1364,10 @@ const enUS = {
     spaceLoginProcessingDescription:
       'Please wait while we complete your login...',
     spaceLoginSuccessDescription: 'Redirecting to LangBot...',
+    desktopHandoffTitle: 'Signed in to LangBot Desktop',
+    desktopHandoffDescription:
+      'You can close this page and return to LangBot Desktop.',
+    desktopLauncherOpening: 'Opening LangBot...',
     spaceLoginError: 'Login Failed',
     spaceLoginNoCode: 'Missing authorization code',
     backToLogin: 'Back to Login',

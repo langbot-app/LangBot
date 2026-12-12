@@ -1387,6 +1387,10 @@ const esES = {
     spaceLoginProcessingDescription:
       'Por favor espera mientras completamos tu inicio de sesión...',
     spaceLoginSuccessDescription: 'Redirigiendo a LangBot...',
+    desktopHandoffTitle: 'Sesión iniciada en LangBot Desktop',
+    desktopHandoffDescription:
+      'Puedes cerrar esta página y volver a LangBot Desktop.',
+    desktopLauncherOpening: 'Abriendo LangBot...',
     spaceLoginError: 'Error de inicio de sesión',
     spaceLoginNoCode: 'Falta el código de autorización',
     backToLogin: 'Volver al inicio de sesión',

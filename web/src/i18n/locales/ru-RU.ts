@@ -1373,6 +1373,10 @@ const ruRU = {
     spaceLoginProcessingDescription:
       'Пожалуйста, подождите, пока мы завершим вход...',
     spaceLoginSuccessDescription: 'Перенаправление в LangBot...',
+    desktopHandoffTitle: 'Вход в LangBot Desktop выполнен',
+    desktopHandoffDescription:
+      'Можно закрыть эту страницу и вернуться в LangBot Desktop.',
+    desktopLauncherOpening: 'Открываем LangBot...',
     spaceLoginError: 'Ошибка входа',
     spaceLoginNoCode: 'Отсутствует код авторизации',
     backToLogin: 'Вернуться к входу',

@@ -1369,6 +1369,10 @@ const jaJP = {
     spaceLoginProcessingDescription:
       'ログインを完了しています。しばらくお待ちください...',
     spaceLoginSuccessDescription: 'LangBot にリダイレクト中...',
+    desktopHandoffTitle: 'LangBot Desktop にサインインしました',
+    desktopHandoffDescription:
+      'このページを閉じて LangBot Desktop に戻ってください。',
+    desktopLauncherOpening: 'LangBot を開いています...',
     spaceLoginError: 'ログインに失敗しました',
     spaceLoginNoCode: '認証コードがありません',
     backToLogin: 'ログインに戻る',
