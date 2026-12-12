@@ -1,12 +1,13 @@
 # Features
 
-> LangBot is an open-source, production-grade, LLM-native instant messaging bot development platform. Build AI agents for Discord, Telegram, Slack, QQ, WeChat, WeCom, Lark, DingTalk and more — with built-in Agent, RAG knowledge base, MCP, Skills and a code sandbox, plus deep integration with Dify, Coze, n8n and Langflow.
+> AI agents that work in your chats. Open-source platform connecting LLMs, Dify, Coze and n8n to Slack, Discord, Telegram, WeChat, QQ and Lark, with built-in workflows, knowledge bases, MCP, Skills and a code sandbox.
 
-LangBot is an **open-source, production-grade**, LLM-native instant messaging bot development platform. With a single codebase you can bring AI agents to Discord, Telegram, Slack, QQ, WeChat, WeCom, Lark, DingTalk and more — with built-in **Agent, RAG knowledge base, MCP, Skills and a code sandbox**, deep integration with Agent platforms like Dify, Coze, n8n and Langflow, and everything configured and monitored from a browser-based web panel — no hand-written config files.
-**Don't want to self-host?** Try LangBot Cloud (https://space.langbot.app/cloud) — no server required, sign up and start instantly.
+LangBot brings AI agents into the chat apps your community and team already use. It connects models like OpenAI, Anthropic Claude, Gemini and DeepSeek, as well as apps built in Dify, Coze, n8n and Langflow, to Slack, Discord, Telegram, LINE, QQ, WeChat, WeCom, Lark and DingTalk. You configure and monitor everything from a browser dashboard with no hand-written config files, using built-in workflows, knowledge bases, MCP, Skills and a code sandbox.
+**Don't want to self-host?** Try LangBot Cloud (https://cloud.langbot.app), the online version. No server needed; sign up and start.
 
 ## Core Capabilities at a Glance
 - **AI Conversation & Agent** — multi-turn dialogue, tool calling (function calling), multimodal (image/audio/file) and streaming output, ready out of the box.
+- **Workflows (Beta)** — arrange fixed steps on a visual canvas: start from a message, command, schedule, platform event or webhook, then classify, call a model, Agent or API, store data and reply. Describe it in one sentence and the Workspace assistant builds it on the canvas, tests it and switches it on. See Workflows.
 - **RAG Knowledge Base** — a built-in knowledge-base engine (vector retrieval + Rerank re-scoring) so your bot answers from your private knowledge, extensible via plugins to seamlessly connect external knowledge-base services like RAGFlow, Dify and FastGPT.
 - **All-Platform Coverage** — one codebase reaches Discord, Telegram, Slack, LINE, KOOK, Matrix, QQ, WeChat, WeCom, Lark, DingTalk and more.
 - **Deep Agent Platform Integration** — native connectors for Dify, Coze, n8n, Langflow, Deerflow, Aliyun Bailian, Ant TBox and other orchestration & workflow platforms.
@@ -38,7 +39,7 @@ LangBot covers mainstream global IM platforms through a unified adapter layer �
 | Matrix | ✅ | Reaches Signal, WhatsApp, Messenger, iMessage, Mattermost, Google Chat, IRC, XMPP, Zulip and more via bridges |
 | Email | ✅ | Use email as a conversation channel |
 | Web Page Bot | ✅ | Embeddable chat widget for web pages |
-| WhatsApp | 🚧 | In development (also usable via Matrix bridge) |
+| WhatsApp | ✅ | Official WhatsApp Business Cloud API, community maintained (also usable via Matrix bridge) |
 🚧: In development
 For fine-grained, per-platform feature support (sending/receiving images, audio, files, rich text, streaming responses, etc.), see the platform features document.
 
@@ -61,6 +62,7 @@ LangBot uses **LiteLLM as a unified model request backend**, so beyond the built
 | OpenRouter (https://openrouter.ai/) | ✅ | Global LLM gateway |
 | Ollama (https://ollama.com/) | ✅ | Local LLM running platform |
 | LMStudio (https://lmstudio.ai/) | ✅ | Local LLM running platform |
+| Rapid-MLX (https://github.com/raullenchai/Rapid-MLX) | ✅ | Local LLM (Apple Silicon) |
 | SiliconFlow (https://siliconflow.cn/) | ✅ | LLM gateway (MaaS) |
 | Aliyun Bailian (https://bailian.console.aliyun.com/) | ✅ | LLM gateway (MaaS) / Agent platform |
 | Volc Engine Ark (https://console.volcengine.com/ark) | ✅ | LLM gateway (MaaS) / Agent platform |

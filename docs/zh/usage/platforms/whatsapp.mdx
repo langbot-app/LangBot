@@ -1,0 +1,162 @@
+---
+title: "WhatsApp"
+description: "用 LangBot 搭建 WhatsApp AI 机器人，通过 WhatsApp Business Cloud API 把大模型与智能体接入 WhatsApp 商业账号。"
+icon: "/images/platforms/whatsapp.svg"
+---
+
+本文介绍如何将 LangBot 与 WhatsApp Business Cloud API 对接，实现 WhatsApp 机器人功能。适配器只使用 Meta 官方 API，不使用非官方 Web 协议。
+
+<Note>
+WhatsApp 适配器由社区维护，在适配器选择页上标注「社区维护」。遇到问题或想参与改进，欢迎到 [GitHub](https://github.com/langbot-app/LangBot/issues) 反馈或提交 PR。
+</Note>
+
+## 创建 Meta 应用并添加 WhatsApp 产品
+
+1. 访问 [Meta for Developers](https://developers.facebook.com/)，使用 Meta 账号登录并进入应用面板。
+2. 创建一个新应用，并为应用添加 **WhatsApp** 产品。
+3. 添加产品后，可在应用面板的 **WhatsApp > API Setup** 中看到用于测试的商家号码和 WhatsApp 商业账号。
+
+## 获取配置信息
+
+在 Meta 应用面板中收集下面这些配置项：
+
+| 配置项 | 获取位置 | 说明 |
+| --- | --- | --- |
+| Phone Number ID（号码 ID） | WhatsApp > API Setup | 是号码 ID，不是电话号码本身 |
+| WhatsApp Business Account ID（商业账号 ID） | WhatsApp > API Setup | 用于列出消息模板 |
+| Access Token（访问令牌） | Business Settings 中的 System User | 需要使用永久令牌，见下方说明 |
+| App Secret（应用密钥） | App settings > Basic | 用于校验入站 Webhook 的 `X-Hub-Signature-256` |
+
+**关于访问令牌：** API Setup 页面提供的访问令牌是临时令牌，会过期，不能长期使用。需要在 **Business Settings** 中创建 System User，为其授予 WhatsApp 商业账号的权限，并生成永久访问令牌。
+
+## 对接 LangBot
+
+接下来打开 LangBot 配置页面：
+
+1. 点击 "机器人"，然后点击 "添加"。
+2. 在 "平台/适配器选择" 中选择 "WhatsApp"。
+3. 填写配置信息：
+   - **Access Token**：商家号码的永久访问令牌
+   - **Phone Number ID**：WhatsApp > API Setup 中显示的号码 ID
+   - **WhatsApp Business Account ID**：商业账号 ID
+   - **Verify Token**：自行设定一个令牌，随后需要填入 Meta 应用面板
+   - **App Secret**：App settings > Basic 中的应用密钥
+   - **Graph API Version**（可选）：默认 `v27.0`
+   - **Fallback Template Name**（可选）：24 小时客服窗口关闭后发送的模板名称，留空则在窗口外直接发送失败
+   - **Fallback Template Language**（可选）：回退模板的语言代码，默认 `en_US`
+   - **Inline Media Limit in bytes**（可选）：默认 `10485760`；不超过该大小的入站媒体会下载进消息，更大的资源改为按需流式读取
+4. 点击 "保存" 完成配置。
+
+页面中的 **Webhook Callback URL** 由 LangBot 生成，只用于展示和复制。
+
+## 配置 Webhook
+
+<Info>
+推荐您先参照[配置 HTTP 反向代理](/zh/workshop/production/proxy-and-ssl)来配置 LangBot 回调地址。
+</Info>
+
+<Tip>
+**不想配置公网和域名？** [LangBot Cloud](https://space.langbot.app/cloud) 自带域名和 HTTPS，开箱即用。
+</Tip>
+
+1. 在 LangBot 的机器人页面复制 **Webhook Callback URL**（形如 `https://你的域名/bots/机器人UUID`）。
+2. 打开 Meta 应用面板，进入 **WhatsApp > Configuration > Webhook**。
+3. 将回调地址粘贴到 Callback URL。
+4. 在 Verify Token 中填入与 LangBot 中完全相同的 **Verify Token**，点击 **Verify**。
+5. 验证通过后，在 Webhook fields 中订阅 `messages` 字段。
+
+入站消息通过统一的 Webhook 地址 `/bots/<机器人 UUID>`（GET + POST）进入 LangBot，不需要为该适配器单独开放端口。
+
+### Webhook 校验
+
+- **验证握手（GET）**：Meta 会带上 `hub.mode=subscribe` 和 `hub.verify_token`，校验通过后适配器以纯文本原样返回 `hub.challenge`；令牌不匹配时返回 403。
+- **签名校验（POST）**：请求必须携带 `X-Hub-Signature-256: sha256=<以 App Secret 为密钥、对原始请求体计算的 HMAC-SHA256>`，签名缺失或无效时返回 401。
+- **快速应答与去重**：适配器先返回 200 再处理消息。Meta 会对任何非 200 的响应重试，最长可达 7 天，因此适配器会按消息 ID、以及"消息 ID + 状态"去重。
+- **其他处理**：属于其他号码 ID 的载荷会被忽略；超过 4 MiB 的请求体会被拒绝（413）。
+
+## 事件
+
+适配器支持 `message.received`、`message.reaction`、`interaction.callback` 和 `platform.specific` 四类事件。
+
+| WhatsApp 事件 | LangBot 事件 |
+| --- | --- |
+| 文本、图片、贴纸、音频、视频、文档、位置、联系人消息 | `message.received` |
+| 模板快捷回复按钮 | `message.received` |
+| 交互式回复中命中 `send_interaction` 发出的按钮或列表行 | `interaction.callback` |
+| 其他交互式回复（按钮回复、列表回复） | `message.received` |
+| `reaction` 消息 | `message.reaction`，通过 `is_add` 区分新增与移除 |
+| `statuses[]` 投递状态（sent / delivered / read / played / failed） | `platform.specific`，`action` 为 `whatsapp.status` |
+| 订单消息 | `platform.specific`，`action` 为 `whatsapp.order` |
+| 系统消息 | `platform.specific`，`action` 为 `whatsapp.system` |
+| 不支持的消息类型 | `platform.specific`，`action` 为 `whatsapp.unsupported` |
+
+补充说明：
+
+- 入站媒体会被下载并内联进消息；超过内联上限的媒体改为按需流式读取。
+- 迟到的状态 Webhook 不会让消息状态回退。
+- 投递状态事件无法到达聊天（原「流水线」），只有 Agent、事件处理器、工作流和插件监听器能收到。
+- 已启用 WhatsApp 用户名的用户，Webhook 中不带电话号码，适配器会使用其商业作用域用户 ID（BSUID）作为标识。
+
+## 24 小时客服窗口与模板回退
+
+WhatsApp 只允许在**客服窗口**内发送自由格式消息。窗口由用户的每条消息开启，持续 24 小时；窗口之外只能发送已审核通过的模板消息。
+
+- 配置了 **Fallback Template Name** 时，窗口关闭后适配器会改为发送该模板：回复文本作为模板的单个正文参数；如果模板本身没有变量，适配器会去掉参数重试一次。
+- 没有配置回退模板时，窗口外的发送会失败，Meta 返回重新触达错误 `131047`。
+
+## 平台限制
+
+适配器会校验 Meta 的以下限制：
+
+| 类别 | 限制 |
+| --- | --- |
+| 文本正文 | 4096 字符，超长自动拆分 |
+| 媒体标题 | 1024 字符 |
+| 回复按钮 | 最多 3 个；ID 最长 256 字符，标题最长 20 字符 |
+| 列表 | 最多 10 个分组、合计最多 10 行；行 ID 200 字符、行标题 24 字符、行描述 72 字符、分组标题 24 字符、按钮文字 20 字符 |
+| 交互消息外框 | 头部 60 字符、底部 60 字符 |
+| 图片 | 5 MB |
+| 音频 | 16 MB |
+| 视频 | 16 MB |
+| 文档 | 100 MB |
+| 贴纸 | 500 KB |
+
+其他限制：
+
+- **不支持流式输出**：回复会一次性完整发送。
+- **不支持编辑与删除**：消息发送后无法编辑或删除。
+- **不支持的通用 API**：编辑、删除、转发、获取消息、全部群组 API、获取用户信息、获取好友列表、获取文件地址、更新交互都会抛出 `NotSupportedError`。
+- **没有资料查询 API**：联系人名称只能来自 Webhook。
+- **媒体下载地址**：需要携带访问令牌，且 5 分钟后过期。
+- **群消息**：会映射为群聊会话。
+
+支持的通用 API：`send_message`、`reply_message`（必需），`upload_file`、`call_platform_api`、`send_interaction`、`get_interaction_capabilities`（可选）。回复可以引用原消息；媒体可通过链接发送，也可先上传再发送。
+
+通过 `call_platform_api` 可调用的平台专属动作：`send_template`、`send_interactive_buttons`、`send_interactive_list`、`mark_as_read`、`get_media_url`、`get_phone_number_info`、`get_business_profile`、`list_templates`。
+
+## 常见问题
+
+### Webhook 验证失败
+
+- 确认回调地址可以从公网通过 HTTPS 访问。
+- 确认 Meta 面板中填写的 Verify Token 与 LangBot 中的完全一致。
+- 确认 LangBot 服务正在运行，且反向代理把 `/bots/<机器人 UUID>` 的 GET 请求转到了 LangBot。
+
+### 收不到消息
+
+- 确认已在 Webhook fields 中订阅 `messages` 字段。
+- 确认机器人已启用，并且事件路由中为 `message.received` 绑定了处理器。
+- 检查号码 ID 是否填对：载荷中号码 ID 与配置不一致的请求会被忽略。
+- 查看 LangBot 日志中是否有签名校验失败（401）的记录。
+
+### 窗口外发送失败
+
+- 用户超过 24 小时没有发消息时，只能发送已审核通过的模板消息。
+- 配置 **Fallback Template Name** 后，窗口外的回复会改用该模板发送，回退模板语言需与模板一致。
+- 未配置回退模板时，发送会失败并返回 Meta 错误 `131047`。
+
+### 媒体收不到
+
+- 媒体下载地址需要访问令牌，且 5 分钟后过期，请确认访问令牌有效。
+- 超过内联媒体上限的媒体不会内联进消息，改为按需流式读取。
+- 媒体类型与大小需在 Meta 限制之内，超出会发送失败。

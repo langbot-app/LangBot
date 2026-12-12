@@ -24,7 +24,7 @@ resources/
 - `insight/` — 6 pages
 - `plugin/` — 29 pages
 - `recipes/` — 141 pages
-- `usage/` — 38 pages
+- `usage/` — 40 pages
 - `workshop/` — 7 pages
 
 ## articles
@@ -84,7 +84,7 @@ resources/
 - `insight/community.txt` — Community Resources
 - `insight/data-collection-policy.txt` — Data Collection Policy
 - `insight/features.txt` — Features
-- `insight/guide.txt` — Welcome to LangBot Documentation
+- `insight/guide.txt` — LangBot Documentation
 - `insight/platform-features.txt` — Platform Feature Support
 - `insight/troubleshooting.txt` — Troubleshooting
 
@@ -298,12 +298,14 @@ resources/
 - `usage/platforms/wecom/wecom.txt` — WeCom
 - `usage/platforms/wecom/wecombot.txt` — WeCom Intelligent Bot
 - `usage/platforms/wecom/wecomcs.txt` — WeCom Customer Service
+- `usage/platforms/whatsapp.txt` — WhatsApp
 - `usage/platforms/wxoa.txt` — WeChat Official Account
 - `usage/sandbox/config.txt` — Sandbox Configuration
 - `usage/sandbox/readme.txt` — Sandbox
 - `usage/sandbox/runtime-relationships.txt` — Runtimes and Extensions
 - `usage/skills/readme.txt` — Skills
 - `usage/workflows.txt` — Workflows
+- `usage/workspace-assistant.txt` — Workspace Assistant
 
 ## workshop
 

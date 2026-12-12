@@ -120,6 +120,7 @@ docker compose --profile all up -d
 - **Matrix** (Signal, WhatsApp 등과 브리지 가능)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 플랫폼별 세부 지원 내용은 [플랫폼별 기능](https://langbot.app/docs/en/insight/platform-features)을 참고하세요.
 

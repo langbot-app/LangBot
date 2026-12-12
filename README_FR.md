@@ -120,6 +120,7 @@ Ces adaptateurs sont maintenus par la communauté et ne font pas partie des test
 - **Matrix** (passerelles possibles vers Signal, WhatsApp et d'autres)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 Pour le détail de chaque plateforme, voir [Fonctionnalités par plateforme](https://langbot.app/docs/en/insight/platform-features).
 

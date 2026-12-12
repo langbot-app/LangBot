@@ -514,6 +514,25 @@ spec:
 
 其他未实现的 optional API 抛 `NotSupportedError`。客服发送的错误码和返回值见 [OfficialAccount 适配器记录](adapters/officialaccount.md#customer-service-sends)。
 
+WhatsApp（`whatsapp-omni`）单独记录，该适配器没有任何群组 API：
+
+| API | WhatsApp | 条件 |
+| --- | --- | --- |
+| `send_message` | Y（required） | 文本按 4096 字符拆分；媒体有链接时按链接发送，否则先上传再按媒体 ID 发送；群目标使用 group recipient type，BSUID 目标使用 `recipient` 字段。 |
+| `reply_message` | Y（required） | 回复入站事件，`quote_origin=True` 时附带原消息 ID 作为 `context`。 |
+| `upload_file` | Y（optional） | 上传字节并返回用于发送该资源的媒体 ID。 |
+| `call_platform_api` | Y（optional） | 仅开放 manifest 声明的 action。 |
+| `send_interaction` | Y（optional） | 动作渲染为最多 3 个回复按钮，单个 `select` 字段渲染为最多 10 行的列表。 |
+| `get_interaction_capabilities` | Y（optional） | 声明 `select` 字段、`supports_updates=False`、最多 1 个字段、10 个选项、3 个动作。 |
+| `edit_message` / `delete_message` | N | WhatsApp 不支持消息编辑与删除，抛 `NotSupportedError`。 |
+| `forward_message` / `get_message` | N | 该适配器未实现，抛 `NotSupportedError`。 |
+| 全部群组 API | N | `get_group_info`、`get_group_list`、`get_group_member_list`、`get_group_member_info`、`set_group_name`、`mute_member`、`unmute_member`、`kick_member`、`leave_group` 均抛 `NotSupportedError`。 |
+| `get_user_info` / `get_friend_list` | N | 没有资料查询 API，联系人名称来自 Webhook；抛 `NotSupportedError`。 |
+| `get_file_url` | N | 媒体下载地址需要访问令牌且 5 分钟后过期，无法直接给出 URL；抛 `NotSupportedError`。 |
+| `update_interaction` | N | 已发送的 WhatsApp 消息无法编辑，交互不会被更新；抛 `NotSupportedError`。 |
+
+其他未实现的 optional API 抛 `NotSupportedError`。24 小时客服窗口、Meta 限制与验证状态见 [WhatsApp 适配器记录](adapters/whatsapp.md)。
+
 ## 6. MessageChain 扩展
 
 ### 6.1 保留的通用组件

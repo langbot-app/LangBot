@@ -120,6 +120,7 @@ Estos adaptadores los mantiene la comunidad y quedan fuera de las pruebas oficia
 - **Matrix** (puede hacer de puente con Signal, WhatsApp y otros)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 Para ver los detalles de cada plataforma, consulta [Funciones por plataforma](https://langbot.app/docs/en/insight/platform-features).
 

@@ -120,6 +120,7 @@ docker compose --profile all up -d
 - **Matrix**（Signal、WhatsApp などとブリッジ可能）
 - **Mattermost**
 - **Satori**
+- **WhatsApp**（Business Cloud API）
 
 プラットフォームごとの対応状況は[プラットフォーム機能一覧](https://langbot.app/docs/ja/insight/platform-features)を参照してください。
 

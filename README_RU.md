@@ -120,6 +120,7 @@ docker compose --profile all up -d
 - **Matrix** (мосты в Signal, WhatsApp и другие)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 Подробности по каждой платформе — в разделе [Возможности платформ](https://langbot.app/docs/en/insight/platform-features).
 

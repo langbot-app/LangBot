@@ -1,0 +1,206 @@
+apiVersion: v1
+kind: MessagePlatformAdapter
+
+metadata:
+  name: whatsapp-omni
+  label:
+    en_US: WhatsApp
+    zh_Hans: WhatsApp
+    zh_Hant: WhatsApp
+    ja_JP: WhatsApp
+  description:
+    en_US: WhatsApp Business Cloud API adapter with event-driven orchestration, receiving messages through the unified webhook.
+    zh_Hans: WhatsApp Business Cloud API 适配器，支持事件驱动编排，通过统一 Webhook 接收消息。
+    zh_Hant: WhatsApp Business Cloud API 適配器，支援事件驅動編排，透過統一 Webhook 接收訊息。
+    ja_JP: WhatsApp Business Cloud API アダプター。イベント駆動オーケストレーションに対応し、統合 Webhook でメッセージを受信します。
+  icon: whatsapp.svg
+
+spec:
+  community_maintained: true
+  categories:
+    - popular
+    - global
+  help_links:
+    zh: https://langbot.app/docs/zh/usage/platforms/whatsapp
+    en: https://langbot.app/docs/en/usage/platforms/whatsapp
+    ja: https://langbot.app/docs/ja/usage/platforms/whatsapp
+  config:
+    - name: webhook_url
+      label:
+        en_US: Webhook Callback URL
+        zh_Hans: Webhook 回调地址
+        zh_Hant: Webhook 回調地址
+        ja_JP: Webhook コールバック URL
+      description:
+        en_US: Copy this URL into the Meta App Dashboard under WhatsApp > Configuration > Webhook, then add the verify token below.
+        zh_Hans: 将此地址填入 Meta 应用面板的 WhatsApp > 配置 > Webhook，并填入下方的验证令牌。
+        zh_Hant: 將此位址填入 Meta 應用程式面板的 WhatsApp > 設定 > Webhook，並填入下方的驗證權杖。
+        ja_JP: この URL を Meta アプリダッシュボードの WhatsApp > 設定 > Webhook に貼り付け、下の検証トークンを入力してください。
+      type: webhook-url
+      required: false
+      default: ""
+    - name: access_token
+      label:
+        en_US: Access Token
+        zh_Hans: 访问令牌
+        zh_Hant: 存取權杖
+        ja_JP: アクセストークン
+      description:
+        en_US: Permanent access token of the business phone number, used to send messages and download media.
+        zh_Hans: 商家号码的永久访问令牌，用于发送消息和下载媒体。
+        zh_Hant: 商家號碼的永久存取權杖，用於傳送訊息與下載媒體。
+        ja_JP: ビジネス電話番号の永続アクセストークン。メッセージ送信とメディア取得に使用します。
+      type: string
+      required: true
+      default: ""
+    - name: phone_number_id
+      label:
+        en_US: Phone Number ID
+        zh_Hans: 号码 ID
+        zh_Hant: 號碼 ID
+        ja_JP: 電話番号 ID
+      description:
+        en_US: The phone number ID shown in WhatsApp > API Setup, not the phone number itself.
+        zh_Hans: WhatsApp > API 设置中显示的号码 ID，不是电话号码本身。
+        zh_Hant: WhatsApp > API 設定中顯示的號碼 ID，不是電話號碼本身。
+        ja_JP: WhatsApp > API セットアップに表示される電話番号 ID（電話番号そのものではありません）。
+      type: string
+      required: true
+      default: ""
+    - name: waba_id
+      label:
+        en_US: WhatsApp Business Account ID
+        zh_Hans: WhatsApp 商业账号 ID
+        zh_Hant: WhatsApp 商業帳號 ID
+        ja_JP: WhatsApp ビジネスアカウント ID
+      description:
+        en_US: The Business Account ID, used to list message templates.
+        zh_Hans: 商业账号 ID，用于列出消息模板。
+        zh_Hant: 商業帳號 ID，用於列出訊息範本。
+        ja_JP: ビジネスアカウント ID。メッセージテンプレートの取得に使用します。
+      type: string
+      required: true
+      default: ""
+    - name: verify_token
+      label:
+        en_US: Verify Token
+        zh_Hans: 验证令牌
+        zh_Hant: 驗證權杖
+        ja_JP: 検証トークン
+      description:
+        en_US: The token you choose in the Meta App Dashboard; Meta echoes it back during webhook verification.
+        zh_Hans: 你在 Meta 应用面板中自行填写的令牌，Meta 在验证 Webhook 时会回传它。
+        zh_Hant: 你在 Meta 應用程式面板中自行填寫的權杖，Meta 在驗證 Webhook 時會回傳它。
+        ja_JP: Meta アプリダッシュボードで設定するトークン。Webhook 検証時に Meta が返送します。
+      type: string
+      required: true
+      default: ""
+    - name: app_secret
+      label:
+        en_US: App Secret
+        zh_Hans: 应用密钥
+        zh_Hant: 應用程式密鑰
+        ja_JP: アプリシークレット
+      description:
+        en_US: App secret from App settings > Basic, used to verify the X-Hub-Signature-256 of incoming webhooks.
+        zh_Hans: 应用设置 > 基本 中的应用密钥，用于校验入站 Webhook 的 X-Hub-Signature-256。
+        zh_Hant: 應用程式設定 > 基本 中的應用程式密鑰，用於驗證入站 Webhook 的 X-Hub-Signature-256。
+        ja_JP: アプリ設定 > 基本 のアプリシークレット。受信 Webhook の X-Hub-Signature-256 検証に使用します。
+      type: string
+      required: true
+      default: ""
+    - name: graph_api_version
+      label:
+        en_US: Graph API Version
+        zh_Hans: Graph API 版本
+        zh_Hant: Graph API 版本
+        ja_JP: Graph API バージョン
+      description:
+        en_US: Meta Graph API version used for every request. Leave empty to use the adapter default.
+        zh_Hans: 所有请求使用的 Meta Graph API 版本，留空则使用适配器默认值。
+        zh_Hant: 所有請求使用的 Meta Graph API 版本，留空則使用適配器預設值。
+        ja_JP: すべてのリクエストで使用する Meta Graph API バージョン。空欄でアダプターの既定値になります。
+      type: string
+      required: false
+      default: "v27.0"
+    - name: fallback_template_name
+      label:
+        en_US: Fallback Template Name
+        zh_Hans: 回退模板名称
+        zh_Hant: 回退範本名稱
+        ja_JP: フォールバックテンプレート名
+      description:
+        en_US: Template sent when the 24-hour customer service window has closed. Leave empty to fail the send instead.
+        zh_Hans: 24 小时客服窗口关闭后发送的模板名称。留空则在窗口外直接发送失败。
+        zh_Hant: 24 小時客服視窗關閉後傳送的範本名稱。留空則在視窗外直接傳送失敗。
+        ja_JP: 24 時間のカスタマーサービスウィンドウが閉じたときに送信するテンプレート名。空欄の場合は送信が失敗します。
+      type: string
+      required: false
+      default: ""
+    - name: fallback_template_language
+      label:
+        en_US: Fallback Template Language
+        zh_Hans: 回退模板语言
+        zh_Hant: 回退範本語言
+        ja_JP: フォールバックテンプレートの言語
+      description:
+        en_US: Language code of the fallback template, for example en_US or zh_CN.
+        zh_Hans: 回退模板的语言代码，例如 en_US 或 zh_CN。
+        zh_Hant: 回退範本的語言代碼，例如 en_US 或 zh_CN。
+        ja_JP: "フォールバックテンプレートの言語コード（例: en_US、zh_CN）。"
+      type: string
+      required: false
+      default: "en_US"
+    - name: max_media_bytes
+      label:
+        en_US: Inline Media Limit (bytes)
+        zh_Hans: 内联媒体上限（字节）
+        zh_Hant: 內嵌媒體上限（位元組）
+        ja_JP: インラインメディア上限（バイト）
+      description:
+        en_US: Inbound media up to this size is downloaded into the message; larger assets are streamed on demand instead.
+        zh_Hans: 不超过该大小的入站媒体会下载进消息；更大的资源改为按需流式读取。
+        zh_Hant: 不超過該大小的入站媒體會下載進訊息；更大的資源改為按需串流讀取。
+        ja_JP: このサイズ以下の受信メディアはメッセージに埋め込み、それ以上はオンデマンドでストリーミングします。
+      type: integer
+      required: false
+      default: 10485760
+
+  supported_events:
+    - message.received
+    - message.reaction
+    - interaction.callback
+    - platform.specific
+
+  supported_apis:
+    required:
+      - send_message
+      - reply_message
+    optional:
+      - upload_file
+      - call_platform_api
+      - send_interaction
+      - get_interaction_capabilities
+
+  platform_specific_apis:
+    - action: send_template
+      description: { en_US: "Send a template message", zh_Hans: "发送模板消息" }
+    - action: send_interactive_buttons
+      description: { en_US: "Send up to three reply buttons", zh_Hans: "发送最多三个回复按钮" }
+    - action: send_interactive_list
+      description: { en_US: "Send a list of up to ten rows", zh_Hans: "发送最多十行的列表" }
+    - action: mark_as_read
+      description: { en_US: "Mark an inbound message as read", zh_Hans: "将入站消息标记为已读" }
+    - action: get_media_url
+      description: { en_US: "Resolve a media id to its download URL", zh_Hans: "将媒体 ID 解析为下载地址" }
+    - action: get_phone_number_info
+      description: { en_US: "Return the business phone number details", zh_Hans: "返回商家号码详情" }
+    - action: get_business_profile
+      description: { en_US: "Return the public business profile", zh_Hans: "返回公开的商业资料" }
+    - action: list_templates
+      description: { en_US: "List the message templates of the business account", zh_Hans: "列出商业账号的消息模板" }
+
+execution:
+  python:
+    path: ./adapter.py
+    attr: WhatsAppAdapter

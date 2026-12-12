@@ -125,3 +125,4 @@ The WebUI uses these endpoints, which you can also call with a member token:
 - `PUT /api/v1/plugins/{author}/{plugin_name}/permissions` takes `workspace_operations`, `capabilities` and `confirm`. With `confirm: false` the lists must be a subset of the current grants, so this form can only revoke. With `confirm: true` the full confirmation rules above apply.
 - Plugin list and detail responses include `permission_status` with `compatibility_mode` and `pending_confirmation`.
 The matching Application API operations are `plugin.permissions.get` and `plugin.permissions.update`. LangBot's MCP server exposes `get_plugin_permissions` and `revoke_plugin_permissions`; MCP clients authenticated with an API key cannot confirm new grants.
+Session push links: `bot.push_webhook.list` is assistant-only and returns metadata without credentials. Creating, updating, rotating, testing and deleting links are management actions, not plugin permissions.

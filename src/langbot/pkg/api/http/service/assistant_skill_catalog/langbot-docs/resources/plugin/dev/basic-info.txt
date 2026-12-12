@@ -97,7 +97,7 @@ For example:
 spec:
   config:
     - name: github_token  # Required; configuration item name, used for retrieval in the plugin
-      type: string  # Required; configuration item type, supports string, integer, float, boolean, select, prompt-editor, llm-model-selector, bot-selector, tools-selector, etc.
+      type: string  # Required; configuration item type, supports string, integer, float, boolean, select, prompt-editor, llm-model-selector, bot-selector, session-selector, tools-selector, etc.
       label:  # Required; configuration item display name, supports multilingual. Language codes follow RFC 4646 standard.
         en_US: Github Token
         zh_Hans: Github Token
@@ -284,6 +284,45 @@ Using the Bot UUID in the plugin:
 bot_uuid = self.get_config()['bot']
 print(bot_uuid)  # Output: '550e8400-e29b-41d4-a716-446655440000'
 ```
+
+### type: session-selector / session-multi-selector
+Chat selectors. The user picks a chat from the bots' recent chats (grouped by bot, searchable by ID or user name) or types one by hand. `session-selector` stores one chat as a string; `session-multi-selector` stores a list of strings. Each value is `person_<user ID>` for a private chat or `group_<group ID>` for a group, the same format as message policy access lists and Monitoring.
+```yaml
+- name: bot
+  type: bot-selector
+  ...
+- name: notify_chat
+  type: session-selector
+  bot_field: bot             # Optional; only list chats of the bot chosen in the `bot` field
+  session_types: [group]     # Optional; person, group or both (default both)
+  ...
+- name: watched_chats
+  type: session-multi-selector
+  allow_wildcard: true       # Optional; also accept group_*, person_* and *_<user ID> (default false)
+  default: []
+  ...
+```
+| Attribute | Meaning |
+| --- | --- |
+| `bot_field` | Name of a `bot-selector` field in the same form. Until a bot is chosen there, chats of every bot are offered. |
+| `session_types` | Allowed chat types: `person`, `group`, or both (default). |
+| `allow_wildcard` | Accept wildcards: `group_*` (all groups), `person_*` (all private chats), `*_<user ID>` (that user in any chat). Default `false`. |
+Groups have no name yet; they show their ID and the last person who spoke there.
+Parse values in the plugin with the SDK helpers:
+```python
+from langbot_plugin.utils.session import parse_session
+kind, target_id = parse_session(self.get_config()['notify_chat'])
+
+# ('group', '123456'); raises ValueError for anything else
+await self.plugin.send_message(
+    bot_uuid=self.get_config()['bot'],
+    target_type=kind,
+    target_id=target_id,
+    message_chain=chain,
+)
+```
+`parse_session(value, allow_wildcard=True)` also accepts wildcards, and `format_session(kind, id)` builds a value.
+LangBot versions without these types render them as a plain text box. A `session-selector` still works there (users type `group_123456`), but a `session-multi-selector` cannot hold a list. If you use `session-multi-selector`, declare `metadata.compatibility.langbot.min` as the first LangBot version that supports it (a release later than 4.12.1).
 
 ### type: tools-selector
 Tool selector. Displays a multi-select tool selector where you can choose registered tools (plugin tools and MCP tools), with the final result represented as an array of tool names.

@@ -122,6 +122,7 @@ docker compose --profile all up -d
 - **Matrix**（可桥接 Signal、WhatsApp 等平台）
 - **Mattermost**
 - **Satori**
+- **WhatsApp**（Business Cloud API）
 
 各平台具体支持的消息类型和交互细节，见[完整平台说明](https://langbot.app/docs/zh/insight/platform-features)。
 

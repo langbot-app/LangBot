@@ -14,6 +14,7 @@ OMNI_ADAPTER_NAMES = frozenset(
         'wecomcs',
         'officialaccount',
         'line',
+        'whatsapp',
     }
 )
 

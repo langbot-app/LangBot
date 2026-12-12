@@ -454,26 +454,28 @@ class PlatformSpecificEvent(Event):
 
 下表标注各通用事件在主要平台上的支持情况：
 
-| 事件 | Telegram | Discord | OneBot(QQ) | 飞书 | 钉钉 | Slack | 微信 | LINE | KOOK |
-|------|----------|---------|-----------|------|------|-------|------|------|------|
-| `message.received` | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| `message.edited` | Y | Y | N | Y | N | Y | N | N | Y |
-| `message.deleted` | Y | Y | Y | Y | N | Y | Y | N | Y |
-| `message.reaction` | Y | Y | Y | Y | Y | Y | N | N | Y |
-| `feedback.received` | N | N | N | Y | N | N | Y | N | N |
-| `group.member_joined` | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| `group.member_left` | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| `group.member_banned` | Y | Y | Y | N | N | N | N | N | N |
-| `group.info_updated` | Y | Y | Y | Y | Y | Y | N | N | Y |
-| `friend.request_received` | N | Y | Y | N | N | N | Y | Y | Y |
-| `friend.added` | N | Y | Y | N | N | N | Y | Y | N |
-| `bot.invited_to_group` | Y | Y | Y | Y | Y | Y | Y | N | Y |
-| `bot.removed_from_group` | Y | Y | Y | Y | N | N | Y | N | Y |
-| `bot.muted` | Y | N | Y | N | N | N | N | N | N |
-| `bot.unmuted` | Y | N | Y | N | N | N | N | N | N |
-| `platform.specific` | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| 事件 | Telegram | Discord | OneBot(QQ) | 飞书 | 钉钉 | Slack | 微信 | LINE | KOOK | WhatsApp |
+|------|----------|---------|-----------|------|------|-------|------|------|------|----------|
+| `message.received` | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| `message.edited` | Y | Y | N | Y | N | Y | N | N | Y | N |
+| `message.deleted` | Y | Y | Y | Y | N | Y | Y | N | Y | N |
+| `message.reaction` | Y | Y | Y | Y | Y | Y | N | N | Y | Y |
+| `feedback.received` | N | N | N | Y | N | N | Y | N | N | N |
+| `group.member_joined` | Y | Y | Y | Y | Y | Y | Y | Y | Y | N |
+| `group.member_left` | Y | Y | Y | Y | Y | Y | Y | Y | Y | N |
+| `group.member_banned` | Y | Y | Y | N | N | N | N | N | N | N |
+| `group.info_updated` | Y | Y | Y | Y | Y | Y | N | N | Y | N |
+| `friend.request_received` | N | Y | Y | N | N | N | Y | Y | Y | N |
+| `friend.added` | N | Y | Y | N | N | N | Y | Y | N | N |
+| `bot.invited_to_group` | Y | Y | Y | Y | Y | Y | Y | N | Y | N |
+| `bot.removed_from_group` | Y | Y | Y | Y | N | N | Y | N | Y | N |
+| `bot.muted` | Y | N | Y | N | N | N | N | N | N | N |
+| `bot.unmuted` | Y | N | Y | N | N | N | N | N | N | N |
+| `platform.specific` | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
 
 > 注：此表为初步评估，具体以各平台 SDK/API 文档为准，实施时逐个确认。
+
+> 注：WhatsApp（`whatsapp-omni`）另外在 manifest 中声明 `interaction.callback`，该事件不在本表的通用事件行内；其状态与限制见 [WhatsApp 适配器记录](adapters/whatsapp.md)。
 
 ## 5. 事件生命周期
 
