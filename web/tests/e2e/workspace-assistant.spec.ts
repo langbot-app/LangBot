@@ -2050,8 +2050,14 @@ test('the approval mode is chosen per conversation and switching never approves'
   await expect(mode).toHaveText(/Pre-approval/);
 
   await mode.click();
+  await expect(page.getByRole('menuitemradio', { checked: true })).toHaveText(
+    /Pre-approval/,
+  );
   await page.getByRole('menuitemradio', { name: /Checkpoint/ }).click();
   await expect(mode).toHaveText(/Checkpoint/);
+  // The icon-only trigger still names the current mode.
+  await expect(mode).toHaveAccessibleName('Approval mode: Checkpoint');
+  await expect(mode).toHaveAttribute('data-mode', 'checkpoint');
   expect(switched).toEqual([{ revision: 3, approval_mode: 'checkpoint' }]);
   // The waiting batch is still waiting for its own answer.
   expect(turn).toBeNull();

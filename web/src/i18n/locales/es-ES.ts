@@ -417,6 +417,10 @@ const esES = {
   assistant: {
     approvalMode: {
       label: 'Modo de aprobación',
+      current: 'Modo de aprobación: {{mode}}',
+      default: 'Predeterminado',
+      scopeHint:
+        'Se aplica a esta conversación. Las nuevas conversaciones empiezan con tu última elección.',
       auto: 'Automático',
       autoDescription:
         'Ejecuta todos los pasos, incluidos los cambios, y solo se detiene cuando debes elegir un plan.',

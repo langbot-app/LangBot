@@ -386,6 +386,9 @@ const zhHans = {
   assistant: {
     approvalMode: {
       label: '审批模式',
+      current: '审批模式：{{mode}}',
+      default: '默认',
+      scopeHint: '对当前对话生效，新对话会沿用你上次的选择。',
       auto: '自动',
       autoDescription:
         '自动执行所有步骤（包括修改），只在需要你决策方案时停下。',

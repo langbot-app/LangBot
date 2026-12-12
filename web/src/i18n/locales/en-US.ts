@@ -411,6 +411,10 @@ const enUS = {
   assistant: {
     approvalMode: {
       label: 'Approval mode',
+      current: 'Approval mode: {{mode}}',
+      default: 'Default',
+      scopeHint:
+        'Applies to this conversation. New conversations start with your last choice.',
       auto: 'Auto',
       autoDescription:
         'Runs every step, including changes, and only stops when you need to choose a plan.',

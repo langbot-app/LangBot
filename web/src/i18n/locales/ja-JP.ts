@@ -418,6 +418,9 @@ const jaJP = {
   assistant: {
     approvalMode: {
       label: '承認モード',
+      current: '承認モード：{{mode}}',
+      default: 'デフォルト',
+      scopeHint: 'この会話に適用されます。新しい会話は前回の選択で始まります。',
       auto: '自動',
       autoDescription:
         '変更を含むすべての手順を実行し、プランの選択が必要なときだけ停止します。',

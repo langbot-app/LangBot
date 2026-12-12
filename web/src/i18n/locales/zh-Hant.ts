@@ -385,6 +385,9 @@ const zhHant = {
   assistant: {
     approvalMode: {
       label: '審批模式',
+      current: '審批模式：{{mode}}',
+      default: '預設',
+      scopeHint: '對目前對話生效，新對話會沿用你上次的選擇。',
       auto: '自動',
       autoDescription:
         '自動執行所有步驟（包括修改），只在需要你決策方案時停下。',

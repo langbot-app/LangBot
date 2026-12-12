@@ -408,6 +408,10 @@ const viVN = {
   assistant: {
     approvalMode: {
       label: 'Chế độ phê duyệt',
+      current: 'Chế độ phê duyệt: {{mode}}',
+      default: 'Mặc định',
+      scopeHint:
+        'Áp dụng cho cuộc trò chuyện này. Cuộc trò chuyện mới sẽ dùng lựa chọn gần nhất của bạn.',
       auto: 'Tự động',
       autoDescription:
         'Chạy mọi bước, kể cả thay đổi, và chỉ dừng khi bạn cần chọn phương án.',
