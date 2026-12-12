@@ -3585,6 +3585,15 @@ done
                                 "host_path_mode": BoxHostMountMode.NONE,
                             }
                         )
+                        # CubeSandbox only reports endAt for a timed sandbox. The
+                        # E2B client needs it to verify the platform allocation.
+                        if (
+                            spec.credential_source == "platform"
+                            and not spec.durable_workspace
+                            and spec.idle_ttl_sec is None
+                            and self.session_ttl_sec > 0
+                        ):
+                            backend_spec.idle_ttl_sec = self.session_ttl_sec
                     else:
                         if spec.host_path_mode == BoxHostMountMode.NONE:
                             raise BoxValidationError(
