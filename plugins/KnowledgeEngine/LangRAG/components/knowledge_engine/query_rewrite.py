@@ -1,9 +1,10 @@
 """Query rewriting strategies for retrieval augmentation.
 
-Provides HyDE, Multi-Query, and Step-Back rewriting to improve recall quality.
+Provides keyword expansion, HyDE, Multi-Query, and Step-Back rewriting to improve recall quality.
 Each strategy rewrites/expands the user query before embedding and searching.
 """
 
+import json
 import logging
 
 from langbot_plugin.api.entities.builtin.provider.message import Message
@@ -12,6 +13,11 @@ from components.observability.telemetry import add_stage_duration, hash_text, te
 logger = logging.getLogger(__name__)
 
 MULTI_QUERY_COUNT = 3
+
+KEYWORD_PROMPT = """Suggest up to six short search terms that a reference document might use
+for the user's question. Prefer synonyms, formal terminology and useful alternative spellings
+in the language of the question. Keep identifiers intact. Do not answer the question.
+Return only a JSON array of strings, e.g. ["术语一", "术语二"]. If none are useful, return []."""
 
 HYDE_PROMPT = """Please write a short passage that would answer the following question.
 Write as if you are writing a paragraph from a reference document.
@@ -90,6 +96,51 @@ async def _timed_call(stage_durations: dict[str, float] | None, stage: str, call
     finally:
         if stage_durations is not None:
             add_stage_duration(stage_durations, stage, telemetry.elapsed_ms(started_at))
+
+
+async def expand_query_keywords(
+    plugin, model_uuid: str, query: str, stage_durations: dict[str, float]
+) -> str:
+    """Append bounded lexical alternatives without replacing the original question."""
+    if not model_uuid:
+        logger.warning("Keyword expansion has no rewrite model; searching the original query")
+        return query
+
+    try:
+        response = await _timed_call(
+            stage_durations,
+            "rewrite_llm",
+            lambda: plugin.invoke_llm(
+                model_uuid,
+                [Message(role="system", content=KEYWORD_PROMPT), Message(role="user", content=query)],
+            ),
+        )
+    except Exception as exc:
+        logger.warning("Keyword expansion failed (%s); searching the original query", type(exc).__name__)
+        return query
+
+    try:
+        text = _extract_text(response).removeprefix("```json").removesuffix("```").strip()
+        candidates = json.loads(text) if len(text) <= 2048 else None
+    except (ValueError, TypeError, AttributeError):
+        candidates = None
+
+    terms: dict[str, str] = {}
+    original = query.casefold()
+    if isinstance(candidates, list):
+        for term in candidates:
+            if not isinstance(term, str):
+                continue
+            phrase = " ".join(term.split())
+            if 0 < len(phrase) <= 64 and any(ch.isalnum() for ch in phrase) and phrase.casefold() not in original:
+                terms.setdefault(phrase.casefold(), phrase)
+            if len(terms) == 6:
+                break
+    if not terms:
+        logger.info("Keyword expansion produced no usable terms; searching the original query")
+        return query
+    logger.info("Keyword expansion added %d terms", len(terms))
+    return " ".join([query, *terms.values()])
 
 
 async def retrieve_with_rewrite(

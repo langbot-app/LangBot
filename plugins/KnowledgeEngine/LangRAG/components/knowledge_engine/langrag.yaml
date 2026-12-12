@@ -184,14 +184,16 @@ spec:
         en_US: Query Rewriting
         zh_Hans: 查询重写
       description:
-        en_US: 'Off: direct search; HyDE: hypothetical document; Multi-Query: query expansion; Step-Back: abstract generalization'
-        zh_Hans: 'Off：直接检索；HyDE：假设文档嵌入；Multi-Query：多查询扩展；Step-Back：回退抽象提问'
+        en_US: 'Off: direct search; Keywords: add synonyms and terminology to lexical search; HyDE: hypothetical document; Multi-Query: query expansion; Step-Back: abstract generalization'
+        zh_Hans: '关闭时直接检索；关键词扩展为全文或混合检索补充同义词和正式术语；HyDE 生成假设文档，Multi-Query 生成多个问题，Step-Back 生成抽象问题。'
       type: select
       required: false
       default: "off"
       options:
         - name: "off"
           label: { en_US: "Off", zh_Hans: "关闭" }
+        - name: keywords
+          label: { en_US: "LLM keyword expansion", zh_Hans: "LLM 关键词扩展" }
         - name: hyde
           label: { en_US: "HyDE", zh_Hans: "HyDE（假设文档）" }
         - name: multi_query
