@@ -439,6 +439,42 @@ def test_conflicting_initialization_never_removes_another_owners_data(
     assert (directory / "unmanaged").exists()
 
 
+@pytest.mark.parametrize("outcome", ["transient", "persistent", "writer", "denied"])
+def test_unmount_retries_only_transient_busy(manager, client, monkeypatch, outcome):
+    manager.ensure(OWNER, 64, 4000)
+    detach = manager._run
+    monkeypatch.delattr(manager, "_run")
+    attempts = []
+
+    def unmount(cmd, **options):
+        assert cmd == ("fusermount3", "-u", str(manager.root / OWNER))
+        assert options["env"]["LC_ALL"] == "C"
+        attempts.append(cmd)
+        if outcome == "transient" and len(attempts) == 2:
+            return SimpleNamespace(stdout=detach(*cmd))
+        if outcome == "writer":
+            (manager.root / OWNER / ".langbot-active").touch()
+        error = (
+            b"Permission denied" if outcome == "denied" else b"Device or resource busy"
+        )
+        raise subprocess.CalledProcessError(1, cmd, stderr=b"private: " + error + b"\n")
+
+    monkeypatch.setattr(subprocess, "run", unmount)
+    monkeypatch.setattr(mount.time, "sleep", lambda seconds: None)
+    if outcome == "transient":
+        manager.unmount(OWNER)
+        assert len(attempts) == 2 and not client.mounted
+        assert not manager._record(OWNER).exists()
+    else:
+        error = BoxSessionConflictError if outcome == "writer" else BoxValidationError
+        with pytest.raises(error) as failure:
+            manager.unmount(OWNER)
+        assert "private" not in str(failure.value)
+        assert len(attempts) == (4 if outcome == "persistent" else 1)
+        assert client.mounted and manager._record(OWNER).exists()
+        client.child.terminate.assert_not_called()
+
+
 def test_unmount_command_never_inherits_metadata_password(manager, monkeypatch):
     run = Mock(return_value=SimpleNamespace(stdout=b""))
     monkeypatch.setattr(subprocess, "run", run)

@@ -21,6 +21,10 @@ from .errors import BoxSessionConflictError, BoxValidationError
 from .juicefs_workspace import _check_client, _check_generation, _check_mount, _counters
 
 
+class _MountBusy(BoxValidationError):
+    """The kernel still has a reference to the mount."""
+
+
 def _owner(owner: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{40}", owner):
         raise BoxValidationError("Invalid durable workspace owner")
@@ -174,20 +178,29 @@ class JuiceFSMountManager:
         }
 
     def _run(self, *cmd: str) -> bytes:
+        unmount = cmd[0] == "fusermount3"
         try:
             env = self._env()
             if cmd[0] != self.binary:
                 env.pop("META_PASSWORD", None)
+            if unmount:
+                env["LC_ALL"] = "C"
             return subprocess.run(
                 cmd,
                 check=True,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE if unmount else subprocess.DEVNULL,
                 timeout=30,
                 env=env,
             ).stdout
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError) as exc:
+            if (
+                unmount
+                and isinstance(exc, subprocess.CalledProcessError)
+                and (exc.stderr or b"").rstrip().endswith(b"Device or resource busy")
+            ):
+                raise _MountBusy("JuiceFS mount is busy") from None
             raise BoxValidationError("JuiceFS management command failed") from None
 
     def _directory(self, owner: str, volume: str) -> Path | None:
@@ -385,7 +398,11 @@ class JuiceFSMountManager:
         set created_here only for a fresh client that has not started a guest.
         """
         path = self.root / _owner(owner)
-        if self.is_mounted(owner):
+        # A short-lived kernel reference can outlast the final file operation.
+        # Revalidate the mount and writer on every attempt. Never force detach.
+        for attempt in range(4):
+            if not self.is_mounted(owner):
+                break
             try:
                 (path / ".langbot-active").lstat()
             except FileNotFoundError:
@@ -401,7 +418,13 @@ class JuiceFSMountManager:
                     raise BoxSessionConflictError(
                         "Cannot detach an active JuiceFS workspace"
                     )
-            self._run("fusermount3", "-u", str(path))
+            try:
+                self._run("fusermount3", "-u", str(path))
+                break
+            except _MountBusy:
+                if attempt == 3:
+                    raise
+                time.sleep(0.1)
         self._stop_child(owner)
         self.purge_cache(owner)
 
