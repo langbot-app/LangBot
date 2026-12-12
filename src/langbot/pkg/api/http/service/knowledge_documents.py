@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from langbot.pkg.api.authz import Permission, require_permission
 from langbot.pkg.api.context import ExecutionContext, RequestContext
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase, KnowledgeFileVersion
+from langbot.pkg.rag.knowledge import document_images
 from langbot.pkg.rag.knowledge.document_versions import record_initial_markdown
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
@@ -69,6 +70,33 @@ def _version_scope(workspace, kb_id, file_id):
 
 
 class KnowledgeDocumentService:
+    async def create_document_image(self, context: RequestContext, kb_uuid: str, content: bytes) -> dict:
+        await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
+        return await document_images.create_image(self.ap, context, content)
+
+    async def read_document_image(
+        self, context: RequestContext, kb_uuid: str, artifact_id: str, file_id: str | None = None
+    ) -> dict:
+        await self._document_runtime(context, kb_uuid, Permission.RESOURCE_VIEW)
+        if not document_images.IMAGE_ID.fullmatch(artifact_id):
+            raise WorkspaceNotFoundError('Image not found')
+        result = None
+        if file_id:
+            await self._document_file(context.workspace_uuid, kb_uuid, file_id)
+            try:
+                result = await self.ap.artifact_service.read_business(
+                    context, artifact_id, holder_type=document_images.HOLDER, holder_id=file_id
+                )
+            except FileNotFoundError:
+                # The author may have just pasted an image into an existing draft.
+                pass
+        if result is None:
+            result = await self.ap.artifact_service.read(context, artifact_id)
+            if result['metadata']['lifecycle'] != 'temporary':
+                raise WorkspaceNotFoundError('Image not found')
+        mime = await document_images.inspect_image(self.ap, result['content'], decode=False)
+        return {'mime_type': mime, 'content': result['content']}
+
     async def _document_runtime(self, context, kb_id, permission):
         require_permission(context, permission)
         execution = ExecutionContext.from_request(context)
@@ -179,14 +207,14 @@ class KnowledgeDocumentService:
             engine_document_id=file_id,
             document_version=0,
         )
-        return await self._publish_revision(runtime, execution, file, markdown, 1, new_file=True)
+        return await self._publish_revision(context, runtime, execution, file, markdown, 1, new_file=True)
 
     async def save_document(
         self, context: RequestContext, kb_uuid: str, file_id: str, expected_version: int, markdown: str
     ) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
         file = await self._editable_file(runtime, execution, kb_uuid, file_id)
-        return await self._change_revision(runtime, execution, file, expected_version, markdown)
+        return await self._change_revision(context, runtime, execution, file, expected_version, markdown)
 
     async def restore_document_version(
         self, context: RequestContext, kb_uuid: str, file_id: str, version: int, expected_version: int
@@ -194,12 +222,12 @@ class KnowledgeDocumentService:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
         file = await self._editable_file(runtime, execution, kb_uuid, file_id)
         target = await self._snapshot(execution, file, version)
-        return await self._change_revision(runtime, execution, file, expected_version, target['markdown'])
+        return await self._change_revision(context, runtime, execution, file, expected_version, target['markdown'])
 
-    async def _change_revision(self, runtime, execution, file, expected_version, markdown):
+    async def _change_revision(self, context, runtime, execution, file, expected_version, markdown):
         if expected_version != file.document_version:
             raise DocumentConflict('The document changed. Reload the latest version before saving.')
-        return await self._publish_revision(runtime, execution, file, markdown, expected_version + 1)
+        return await self._publish_revision(context, runtime, execution, file, markdown, expected_version + 1)
 
     async def _discard_generation(self, runtime, execution, generation):
         try:
@@ -207,7 +235,8 @@ class KnowledgeDocumentService:
         except Exception:
             self.ap.logger.exception('Could not reclaim superseded knowledge index %s', generation)
 
-    async def _publish_revision(self, runtime, execution, file, markdown, version, *, new_file=False):
+    async def _publish_revision(self, context, runtime, execution, file, markdown, version, *, new_file=False):
+        markdown, images = await document_images.prepare_images(self.ap, context, file.uuid, markdown)
         if len(markdown.encode('utf-8')) > MAX_MARKDOWN_BYTES:
             raise DocumentTooLarge('LangRAG supports up to 4 MiB of Markdown per document')
         if '\x00' in markdown:
@@ -253,6 +282,7 @@ class KnowledgeDocumentService:
                     )
                     if changed.rowcount != 1:
                         raise DocumentConflict('The document changed. Reload the latest version before saving.')
+                await document_images.bind_images(self.ap, context, file.uuid, images)
                 revision = sa.insert(KnowledgeFileVersion).values(workspace_uuid=workspace, file_id=file.uuid)
                 created_at = (
                     await uow.execute(

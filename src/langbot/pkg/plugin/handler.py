@@ -47,6 +47,7 @@ import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 
 from ..api.http.context import ExecutionContext
 from ..api.application import capabilities
+from ..rag.knowledge import vision as knowledge_vision
 from ..telemetry import features as telemetry_features
 from ..entity.persistence import plugin as persistence_plugin
 from ..entity.persistence import bstorage as persistence_bstorage
@@ -1813,6 +1814,16 @@ class RuntimeConnectionHandler(handler.Handler):
             remove_think = _resolve_remove_think(data, query)
             effective_funcs = funcs_obj if 'func_call' in (llm_model.model_entity.abilities or []) else []
 
+            if session and getattr(query, '_kb_hits', None):
+                messages = await knowledge_vision.with_knowledge_images(
+                    self.ap,
+                    execution_context,
+                    query,
+                    llm_model,
+                    [provider_message.Message.model_validate(message) for message in messages],
+                    session,
+                    get_session_registry(),
+                )
             result = await capabilities.invoke_llm(
                 self.ap,
                 execution_context,
@@ -1903,6 +1914,15 @@ class RuntimeConnectionHandler(handler.Handler):
             remove_think = _resolve_remove_think(data, query)
             effective_funcs = funcs_obj if 'func_call' in (llm_model.model_entity.abilities or []) else []
 
+            messages_obj = await knowledge_vision.with_knowledge_images(
+                self.ap,
+                execution_context,
+                query,
+                llm_model,
+                messages_obj,
+                session,
+                get_session_registry(),
+            )
             async with aclosing(
                 llm_model.provider.invoke_llm_stream(
                     query=query,
@@ -2664,6 +2684,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     settings=settings,
                 )
                 results = [entry.model_dump(mode='json') for entry in entries]
+                knowledge_vision.remember_hits(query, kb_id, results)
                 return handler.ActionResponse.success(data={'results': results})
             except Exception as e:
                 # The error only travels back to the calling plugin; log it so
@@ -2699,9 +2720,10 @@ class RuntimeConnectionHandler(handler.Handler):
 
             await self._require_active_action_context(action_context)
             await authorize_action(self.ap, action_context, 'read_knowledge_base', data)
-            _, error = await self._query_for_pipeline_kb(data, action_context)
+            query, error = await self._query_for_pipeline_kb(data, action_context)
             if error:
                 return error
+            knowledge_vision.remember_page(query, data['kb_id'], result)
             return handler.ActionResponse.success(data=result)
 
         # ================= Agent History/Event APIs =================

@@ -25,6 +25,7 @@ from langbot.pkg.telemetry import usage
 
 from .vector_index import VectorIndexConflict
 from .base import KnowledgeBaseInterface
+from . import document_images
 from .settings import LANGRAG_PLUGIN_ID, effective_retrieval_settings, retrieval_mode
 
 
@@ -139,6 +140,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         task_context: taskmgr.TaskContext,
         parser_plugin_id: str | None = None,
         file_size: int | None = None,
+        source_context: RequestContext | None = None,
+        archive=None,
     ):
         key = (execution_context.workspace_uuid, self.get_uuid(), file.uuid)
         current_task = asyncio.current_task()
@@ -214,6 +217,23 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 del file_bytes  # Ingestion only needs the parser result and the storage handle.
                 dispatched = False
 
+            # Keep immutable upload bytes, but send only image references into
+            # the Markdown pipeline, before the parser budget and chunking.
+            images = set()
+            if source_context and self._supports_markdown_index():
+                markdown = None
+                if parsed_content is not None:
+                    markdown = parsed_content.get('text')
+                elif file.extension in {'md', 'markdown', 'txt'}:
+                    raw = (await self._read_artifact_file(execution_context, file))['content']
+                    markdown = document_images.markdown_with_images(raw, archive)
+                    del raw
+                if isinstance(markdown, str):
+                    markdown, images = await document_images.prepare_images(
+                        self.ap, source_context, file.uuid, markdown, archive=archive
+                    )
+                    parsed_content = {**(parsed_content or {}), 'text': markdown}
+
             # From dispatch until a valid response, failure is an unknown outcome.
             dispatched = True
             result = await self._ingest_document(
@@ -250,6 +270,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 file.uuid,
                 'completed',
                 markdown=(result.get('metadata') or {}).get('markdown') if self._supports_markdown_index() else None,
+                image_context=source_context,
+                images=images,
                 engine_document_id=engine_document_id,
                 expected_statuses=('processing',),
             ):
@@ -304,6 +326,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         engine_document_id: str | None = None,
         expected_statuses: tuple[str, ...] | None = None,
         markdown: str | None = None,
+        image_context=None,
+        images=(),
     ) -> bool:
         """Commit one detached-task status/identity transition in its tenant UoW."""
 
@@ -326,6 +350,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             if changed and isinstance(markdown, str):
                 from .document_versions import record_initial_markdown
 
+                if images:
+                    await document_images.bind_images(self.ap, image_context, file_uuid, images)
                 await record_initial_markdown(self.ap, execution_context, self.get_uuid(), file_uuid, markdown)
             if not changed and engine_document_id is not None:
                 # A different Host may already have recovered observation. Save
@@ -432,7 +458,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         metadata = await self.ap.artifact_service.get(context, artifact_id)
         return await self._store_artifact_metadata(context, metadata, parser_plugin_id)
 
-    async def _store_artifact_metadata(self, context, metadata, parser_plugin_id, *, upload_key=None):
+    async def _store_artifact_metadata(self, context, metadata, parser_plugin_id, *, upload_key=None, archive=None):
         execution_context = ExecutionContext.from_request(context)
         file_name = metadata['name']
         extension = os.path.splitext(file_name)[1].lstrip('.').lower()
@@ -455,6 +481,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             metadata['size'],
             source_context=context,
             upload_key=upload_key,
+            archive=archive,
         )
 
     def _same_index_settings(self):
@@ -470,7 +497,14 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         )
 
     async def _schedule_file(
-        self, execution_context, file_obj_data, parser_plugin_id, file_size, source_context=None, upload_key=None
+        self,
+        execution_context,
+        file_obj_data,
+        parser_plugin_id,
+        file_size,
+        source_context=None,
+        upload_key=None,
+        archive=None,
     ):
         file_uuid = file_obj_data['uuid']
         file_id = file_obj_data['file_name']
@@ -507,7 +541,13 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     )
             ctx = taskmgr.TaskContext.new()
             coroutine = self._store_file_task(
-                execution_context, file_obj, task_context=ctx, parser_plugin_id=parser_plugin_id, file_size=file_size
+                execution_context,
+                file_obj,
+                task_context=ctx,
+                parser_plugin_id=parser_plugin_id,
+                file_size=file_size,
+                source_context=source_context,
+                archive=archive,
             )
             try:
                 wrapper = self.ap.task_mgr.create_user_task(
@@ -584,7 +624,10 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         )
         self._record_upload(execution_context, 'zip', len(zip_bytes))
 
-        supported_extensions = {'txt', 'pdf', 'docx', 'md', 'html'}
+        supported_extensions = {'txt', 'pdf', 'docx', 'md', 'markdown', 'html'}
+        image_extensions = (
+            {'png', 'jpg', 'jpeg', 'gif', 'webp'} if source_context and self._supports_markdown_index() else set()
+        )
         stored_file_tasks = []
 
         try:
@@ -594,6 +637,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     raise ValueError('ZIP archive contains too many entries')
 
                 supported_files: list[zipfile.ZipInfo] = []
+                image_files = {}
                 total_uncompressed_bytes = 0
                 for file_info in zip_ref.filelist:
                     # skip directories and hidden files
@@ -609,12 +653,14 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
                     _, file_ext = os.path.splitext(file_info.filename)
                     file_extension = file_ext.lstrip('.').lower()
-                    if file_extension not in supported_extensions:
+                    if file_extension not in supported_extensions and file_extension not in image_extensions:
                         self.ap.logger.debug(f'Skipping unsupported file in ZIP: {file_info.filename}')
                         continue
                     if file_info.flag_bits & 0x1:
                         raise ValueError('Encrypted ZIP entries are not supported')
                     if file_info.file_size > _MAX_ZIP_FILE_BYTES:
+                        if file_extension in image_extensions:
+                            raise document_images.ImageTooLarge('ZIP image exceeds 10 MiB.')
                         raise ValueError(f'ZIP document exceeds the file size limit: {file_info.filename}')
                     if (
                         file_info.file_size
@@ -624,10 +670,17 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     total_uncompressed_bytes += file_info.file_size
                     if total_uncompressed_bytes > _MAX_ZIP_UNCOMPRESSED_BYTES:
                         raise ValueError('ZIP documents exceed the uncompressed size limit')
+                    if file_extension in image_extensions:
+                        if normalized_name in image_files:
+                            raise ValueError('Duplicate image path in ZIP')
+                        image_files[normalized_name] = file_info
+                        continue
                     supported_files.append(file_info)
                     if len(supported_files) > _MAX_ZIP_DOCUMENTS:
                         raise ValueError('ZIP archive contains too many supported documents')
 
+                # Decompress bounded members once, never extract paths to disk.
+                images = {path: await asyncio.to_thread(zip_ref.read, info) for path, info in image_files.items()}
                 for file_info in supported_files:
                     try:
                         if source_context is not None:
@@ -639,7 +692,13 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                                 mimetypes.guess_type(filename)[0] or 'application/octet-stream',
                             )
                             task_id = await self._store_artifact_metadata(
-                                source_context, artifact, parser_plugin_id, upload_key=zip_file_id
+                                source_context,
+                                artifact,
+                                parser_plugin_id,
+                                upload_key=zip_file_id,
+                                archive=(file_info.filename.replace('\\', '/').strip('/'), images)
+                                if images and filename.lower().endswith(('.md', '.markdown'))
+                                else None,
                             )
                             stored_file_tasks.append(task_id)
                             continue
@@ -684,7 +743,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                         continue
 
             if not stored_file_tasks:
-                raise Exception('No supported files found in ZIP archive')
+                raise ValueError('No supported files found in ZIP archive')
 
             self.ap.logger.info(
                 f'Successfully processed ZIP file {zip_file_id}, extracted {len(stored_file_tasks)} files'
@@ -927,6 +986,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         # The plugin call may outlive the original placement generation.
         await self._assert_execution_context(execution_context)
         async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid):
+            if self._supports_markdown_index():
+                await document_images.release_images(self.ap, execution_context, [file_id])
             if file.artifact_id:
                 await self.ap.artifact_service.release_business(
                     execution_context,
