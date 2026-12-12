@@ -1,0 +1,37 @@
+scripts/gates/test_check_module_graph.py
+  s_462fda99bad0c1::t_2bd5537af10153 142-146,154,156-157,159-160,163-168,171-173
+  s_462fda99bad0c1::t_120dea00b38d8b 147-153,155,161-162,169-170
+  s_462fda99bad0c1::t_05486f81165e6a 158
+  s_462fda99bad0c1::t_d307bf261803c0 64-76
+  s_462fda99bad0c1::t_6ca7d8f15efae0 174
+.github/workflows/run-tests.yml
+  s_462fda99bad0c1::t_b6df8d60e8e4a1 41,156-162,175
+scripts/gates/module_graph.json
+  s_462fda99bad0c1::t_2bd5537af10153 245-247
+scripts/gates/check_module_graph.py
+  s_462fda99bad0c1::t_05486f81165e6a 368,370-372,384,387
+  s_462fda99bad0c1::t_2bd5537af10153 21-22,68-69,71-72,365-366,373-377,383,385-386,388-392,587-600
+  s_462fda99bad0c1::t_120dea00b38d8b 70,367,369,378-382
+  s_462fda99bad0c1::t_7b7b1885c696fb 601
+tools/tests/test_ci_workflows.py
+  s_462fda99bad0c1::t_b6df8d60e8e4a1 416-417,437-440
+tools/ci_core_tests.py
+  s_462fda99bad0c1::t_120dea00b38d8b 168-169
+  s_462fda99bad0c1::t_b6df8d60e8e4a1 167,170-177,210,223
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4f04a2cde8bd53030e798c6e03fcc3117df64e09",
+  "prompts": {},
+  "sessions": {
+    "s_462fda99bad0c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26a60-043d-7f40-ad06-a760c8210169",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
