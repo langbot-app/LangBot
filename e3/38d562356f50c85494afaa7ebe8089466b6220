@@ -1,0 +1,94 @@
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/query_rewrite.py
+  s_493720a1c19d57::t_3f62ede1e13799 74-80,96,102-104
+  s_493720a1c19d57::t_f95df0d70c7dd9 73,81-84,86-95,97-101,178,181-196,204,215,226,241,250,278,290,331,359,396
+plugins/KnowledgeEngine/LangRAG/tests/test_langrag.py
+  s_493720a1c19d57::t_3f62ede1e13799 253-260,558-560,574-576
+plugins/KnowledgeEngine/LangRAG/components/pages/observability.py
+  s_493720a1c19d57::t_b3ee7b2527bd38 23-24
+  s_493720a1c19d57::t_d143bbd544cbdd 3-5,21-22,26-33,39,44-45,47
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
+  s_493720a1c19d57::t_94b345efadbc45 23,183-190,692,776,801,804-805,1022-1023
+plugins/KnowledgeEngine/LangRAG/components/observability/installation.py
+  s_493720a1c19d57::t_b3ee7b2527bd38 19-33,36-39,165-167
+  s_493720a1c19d57::t_d143bbd544cbdd 10,64,76-81,109,130-133,135-151,153-156,161-164,168,170,187-188
+  s_493720a1c19d57::t_e921d176388c31 34-35,172-177
+  s_493720a1c19d57::t_9838a15baec6f4 134,152,157-160,171
+plugins/KnowledgeEngine/LangRAG/components/pages/i18n/zh_Hans.json
+  s_493720a1c19d57::t_465f57469c29c9 2,6-7,9-10,16,32,37-43,47,56-58,60,65,79,81,89-90,94,96-98,127,133-134,136-138,140-141,146,149
+  s_493720a1c19d57::t_3602ae35670198 28,59
+docs/zh/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_2bdc2d1b3e452f 85-86,88-90
+  s_493720a1c19d57::t_26c4cb27713868 87
+plugins/KnowledgeEngine/LangRAG/README.md
+  s_493720a1c19d57::t_2bdc2d1b3e452f 124-125,129,136-137
+  s_493720a1c19d57::t_91106ab39d3743 126-128
+  s_493720a1c19d57::t_f1390efd4f1e73 130-132
+docs/ja/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_2bdc2d1b3e452f 85-86,88-90
+  s_493720a1c19d57::t_b4f7f914ff927b 87
+docs/en/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_2bdc2d1b3e452f 85-86,88-90
+  s_493720a1c19d57::t_07143f4aa13c10 87
+plugins/KnowledgeEngine/LangRAG/components/observability/telemetry.py
+  s_493720a1c19d57::t_b3ee7b2527bd38 770-771
+plugins/KnowledgeEngine/LangRAG/readme/README_zh_Hans.md
+  s_493720a1c19d57::t_2bdc2d1b3e452f 116
+  s_493720a1c19d57::t_cf7df6b400866d 110
+  s_493720a1c19d57::t_f1390efd4f1e73 112
+  s_493720a1c19d57::t_299fa8bb8e6e74 111
+plugins/KnowledgeEngine/LangRAG/tests/test_query_rewrite.py
+  s_493720a1c19d57::t_3f62ede1e13799 73-76,115,127,130-131,156-180
+  s_493720a1c19d57::t_9226d2cd74fa2c 181
+plugins/KnowledgeEngine/LangRAG/components/pages/observability.html
+  s_493720a1c19d57::t_9838a15baec6f4 794-796,1394
+  s_493720a1c19d57::t_faa391a05f3286 805-807,995-998,1020,1234,1238,1243,1254-1257,1279,1301,1314-1320,1325
+  s_493720a1c19d57::t_365b1b70fbf5ec 130,134,138,145,147,149,154-156,366,450-456,459,541-542,549-550,581,584-590,756,867,933-935,970,1049,1198,1212,1226
+  s_493720a1c19d57::t_85847487907e55 112-116,375,496,566-568,577,737,749,787-793,797-804,808,861,985-994,999-1019,1055,1082,1166-1167,1169,1174-1181,1192,1204-1208,1211,1222,1225,1233,1245,1273-1277,1280-1281,1283,1299,1349,1387-1388,1393
+  s_493720a1c19d57::t_57e7c32877aafd 460
+  s_493720a1c19d57::t_cfba96a8f56dbd 1021
+plugins/KnowledgeEngine/LangRAG/tests/test_observability.py
+  s_493720a1c19d57::t_22caa4a78f63c1 136-213
+plugins/KnowledgeEngine/LangRAG/components/pages/i18n/en_US.json
+  s_493720a1c19d57::t_5fde7a12bd4b7e 2,6-7,9-10,16,38-43,57-58,60,79,81,89-90,94,96-98,136,138,140-141
+  s_493720a1c19d57::t_cdffd72dd7015c 28,59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e338d562356f50c85494afaa7ebe8089466b6220",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07143f4aa13c10": 29,
+    "t_22caa4a78f63c1": 29,
+    "t_26c4cb27713868": 29,
+    "t_2bdc2d1b3e452f": 6,
+    "t_3602ae35670198": 29,
+    "t_365b1b70fbf5ec": 29,
+    "t_3f62ede1e13799": 6,
+    "t_465f57469c29c9": 29,
+    "t_5fde7a12bd4b7e": 29,
+    "t_85847487907e55": 29,
+    "t_91106ab39d3743": 29,
+    "t_94b345efadbc45": 6,
+    "t_9838a15baec6f4": 29,
+    "t_b3ee7b2527bd38": 29,
+    "t_b4f7f914ff927b": 29,
+    "t_cdffd72dd7015c": 29,
+    "t_cf7df6b400866d": 29,
+    "t_d143bbd544cbdd": 29,
+    "t_e921d176388c31": 29,
+    "t_f1390efd4f1e73": 6,
+    "t_f95df0d70c7dd9": 6,
+    "t_faa391a05f3286": 29
+  }
+}

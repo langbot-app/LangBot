@@ -1,0 +1,51 @@
+plugins/KnowledgeEngine/LangRAG/readme/README_ja_JP.md
+  s_493720a1c19d57::t_3510eb2ad0b8cd 119
+plugins/KnowledgeEngine/LangRAG/readme/README_zh_Hans.md
+  s_493720a1c19d57::t_3510eb2ad0b8cd 123
+plugins/KnowledgeEngine/LangRAG/main.py
+  s_493720a1c19d57::t_1dc4951ddd74ef 14,27-30
+plugins/KnowledgeEngine/LangRAG/README.md
+  s_493720a1c19d57::t_3510eb2ad0b8cd 147-151
+plugins/KnowledgeEngine/LangRAG/components/observability/installation.py
+  s_493720a1c19d57::t_b56b4fe1fff57e 1-4,7,17-18,54,57,60-61,68-71,80-83,107-108,116,128-139,141-142,145-154,165,167-171,241
+  s_493720a1c19d57::t_a3b1e94b9ff617 59,166,184-192
+  s_493720a1c19d57::t_d46223f9b8ca3f 58,72-79,155-164,172-183,240,275
+  s_493720a1c19d57::t_2993265e8d3dc0 193
+plugins/KnowledgeEngine/LangRAG/tests/test_observability.py
+  s_493720a1c19d57::t_16620ddcb55586 1-2,8,15,160-239,267-283
+  s_493720a1c19d57::t_a3b1e94b9ff617 240-266
+  s_493720a1c19d57::t_8ce3c4f8187c0e 284-285
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d9ffe09e9b833e59f6ffd1d4721270e614b21fd2",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_16620ddcb55586": 4,
+    "t_1dc4951ddd74ef": 4,
+    "t_3082b5ed9de516": 4,
+    "t_322972be200527": 39,
+    "t_3510eb2ad0b8cd": 4,
+    "t_4f1d91a02568a3": 4,
+    "t_56a46ba11168e8": 4,
+    "t_5de7e672320112": 39,
+    "t_a3b1e94b9ff617": 39,
+    "t_ae3329f4f74168": 4,
+    "t_b56b4fe1fff57e": 4,
+    "t_d46223f9b8ca3f": 4,
+    "t_ea912f76c0acb6": 4,
+    "t_f3cc378f94bb07": 39,
+    "t_fce96327e9f66a": 4
+  }
+}
