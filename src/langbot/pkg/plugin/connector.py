@@ -1854,6 +1854,9 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         else:
             revision = self._workspace_sync_revision
             execution_context, settings = await self._prepare_workspace_context(context)
+            if not self.is_enable_plugin:
+                # Preparation skips disabled runtimes. Preserve the 503 before looking up the installation.
+                self._runtime_handler()
             # Only reuse a fresh read from this dispatch. A query cache hit may
             # predate revocation, and reconciliation can wait on Runtime RPCs.
             if (
