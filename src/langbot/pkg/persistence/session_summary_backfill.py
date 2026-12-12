@@ -24,7 +24,7 @@ BATCH_SIZE = 100
 JSON_LIMIT = 65536
 
 
-async def _initialization_pending(session, workspace: str) -> bool:
+async def initialization_pending(session, workspace: str) -> bool:
     value = (
         await session.execute(
             sa.select(WorkspaceMetadata.value).where(
@@ -37,7 +37,7 @@ async def _initialization_pending(session, workspace: str) -> bool:
 
 
 async def require_initialized(session, workspace: str):
-    if await _initialization_pending(session, workspace):
+    if await initialization_pending(session, workspace):
         raise RuntimeError(
             f'Session summaries for Workspace {workspace} require offline initialization. '
             'Stop writers and run: uv run python -m langbot.pkg.persistence.session_summary_backfill '
@@ -45,43 +45,15 @@ async def require_initialized(session, workspace: str):
         )
 
 
-async def require_application_initialized(ap):
-    """Reject startup before producers can replay uninitialized history."""
-    for binding in await ap.workspace_service.list_active_execution_bindings():
-        async with ap.monitoring_service._summary_session(binding.workspace_uuid) as session:
-            await require_initialized(session, binding.workspace_uuid)
-
-
-async def initialize_application_summaries(ap):
-    """Complete OSS initialization before starting HTTP or message producers."""
-    from .mgr import PersistenceMode
-
-    if ap.persistence_mgr.mode != PersistenceMode.OSS_COMPAT:
-        await require_application_initialized(ap)
-        return
-
-    from functools import partial
-
-    backfill = SessionSummaryBackfill(
-        partial(ap.monitoring_service._summary_session, write=True), ap.persistence_mgr.get_db_engine()
-    )
-    for binding in await ap.workspace_service.list_active_execution_bindings():
-        workspace = binding.workspace_uuid
-        async with ap.monitoring_service._summary_session(workspace) as session:
-            pending = await _initialization_pending(session, workspace)
-        if not pending:
-            continue
-        ap.logger.info(f'Initializing session summaries for Workspace {workspace} before starting services.')
-        while not await backfill.run_batch(workspace):
-            await asyncio.sleep(0)
-        ap.logger.info(f'Session summaries for Workspace {workspace} initialized; continuing startup.')
-
-
 class SessionSummaryBackfill:
     def __init__(self, session_scope: SessionScope, dialect: object):
         self._session_scope = session_scope
         self._dialect = dialect
         self._writer = SessionSummaryWriter(dialect)
+
+    async def run(self, workspace: str) -> None:
+        while not await self.run_batch(workspace):
+            await asyncio.sleep(0)
 
     def _json_text(self, column, key):
         relevant = sa.and_(
@@ -269,8 +241,7 @@ async def _main(args):
                 raise ValueError('Apply migration 0040_session_summaries before initializing summaries')
         backfill = SessionSummaryBackfill(scope, engine)
         for workspace in args.workspace:
-            while not await backfill.run_batch(workspace):
-                await asyncio.sleep(0)
+            await backfill.run(workspace)
             print(f'Workspace {workspace}: session summaries initialized')
     finally:
         await engine.dispose()
