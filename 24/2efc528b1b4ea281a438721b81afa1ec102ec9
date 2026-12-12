@@ -1,0 +1,107 @@
+docs/ja/plugin/dev/permissions.mdx
+  s_493720a1c19d57::t_f3ee8876cb53e7 88
+docs/ja/plugin/dev/apis/agent-run.mdx
+  s_493720a1c19d57::t_f3ee8876cb53e7 59,65-66,107
+plugins/misc/AgenticRAG/components/tools/query_knowledge.yaml
+  s_493720a1c19d57::t_7a238278cbe788 9-10,20-21,36-59,75-76
+docs/en/plugin/dev/apis/agent-run.mdx
+  s_493720a1c19d57::t_f3ee8876cb53e7 59,65-66,107
+sdk/tests/api/proxies/test_query_based_api.py
+  s_493720a1c19d57::t_ea965712546395 121-142
+plugins/misc/AgenticRAG/readme/README_th_TH.md
+  s_493720a1c19d57::t_b23f687ed972e7 8,11
+plugins/misc/AgenticRAG/readme/README_ja_JP.md
+  s_493720a1c19d57::t_b23f687ed972e7 8,11
+plugins/misc/AgenticRAG/components/tools/query_knowledge.py
+  s_493720a1c19d57::t_5ea4f6a846b999 85,115-117,119,121,124-125,127,130,136
+  s_493720a1c19d57::t_ea965712546395 128-129,131-132
+  s_493720a1c19d57::t_b23f687ed972e7 134
+  s_493720a1c19d57::t_7a238278cbe788 118,120,122-123,126,133,135,137-138,272
+tests/integration/persistence/test_rag_document_identity.py
+  s_493720a1c19d57::t_ea965712546395 566-633
+sdk/src/langbot_plugin/api/proxies/query_based_api.py
+  s_493720a1c19d57::t_7a238278cbe788 142-159,166-168,174-175
+  s_493720a1c19d57::t_ea965712546395 160-165,169-173
+src/langbot/pkg/api/application/plugin_capabilities.py
+  s_493720a1c19d57::t_18c36aba87065f 3-4,83-84
+sdk/src/langbot_plugin/runtime/io/handlers/plugin.py
+  s_493720a1c19d57::t_7a238278cbe788 619-620,624-625
+  s_493720a1c19d57::t_ea965712546395 621-623
+plugins/misc/AgenticRAG/readme/README_es_ES.md
+  s_493720a1c19d57::t_b23f687ed972e7 8,11
+docs/en/plugin/dev/permissions.mdx
+  s_493720a1c19d57::t_f3ee8876cb53e7 88
+src/langbot/pkg/api/application/execution.py
+  s_493720a1c19d57::t_ea965712546395 19-29,496-503
+  s_493720a1c19d57::t_c03f20edd5d859 135-143,145,147-160,495
+  s_493720a1c19d57::t_7a238278cbe788 144,146
+  s_493720a1c19d57::t_9d0f1163fa97b7 504
+sdk/tests/data/execution_api_catalog.json
+  s_493720a1c19d57::t_0c022f48336a1d 2192-2200,2202-2207,2245,2281,2949-3090
+  s_493720a1c19d57::t_061aa912ddac62 3091-3092
+src/langbot/pkg/plugin/handler.py
+  s_493720a1c19d57::t_b23f687ed972e7 1070
+  s_493720a1c19d57::t_7a238278cbe788 56
+  s_493720a1c19d57::t_c03f20edd5d859 1067-1069,1071,1075-1076,2621-2623,2678-2688,2694-2696,2702-2705
+  s_493720a1c19d57::t_18c36aba87065f 2697-2701
+  s_493720a1c19d57::t_ea965712546395 1072-1074,2689-2693
+  s_493720a1c19d57::t_d4380c714c4a97 2706
+tests/unit_tests/plugin/test_handler_tenancy.py
+  s_493720a1c19d57::t_18c36aba87065f 622-632
+  s_493720a1c19d57::t_ea965712546395 573-621
+docs/zh/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_f3ee8876cb53e7 33-38
+plugins/misc/AgenticRAG/readme/README_zh_Hans.md
+  s_493720a1c19d57::t_b23f687ed972e7 8,11,14
+  s_493720a1c19d57::t_f729f3b0b561d4 15
+plugins/misc/AgenticRAG/components/event_listener/disable_naive_rag.py
+  s_493720a1c19d57::t_7a238278cbe788 22
+docs/ja/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_f3ee8876cb53e7 33-38
+docs/zh/plugin/dev/apis/agent-run.mdx
+  s_493720a1c19d57::t_f3ee8876cb53e7 59,65-66,107
+plugins/misc/AgenticRAG/README.md
+  s_493720a1c19d57::t_b23f687ed972e7 8,11,14-15,65
+plugins/misc/AgenticRAG/readme/README_zh_Hant.md
+  s_493720a1c19d57::t_b23f687ed972e7 8,11
+src/langbot/pkg/rag/service/text_store.py
+  s_493720a1c19d57::t_ea965712546395 195-204,211-217,222-238,244-250,256-262,270-278,286-290
+  s_493720a1c19d57::t_c03f20edd5d859 194,205-210,218-221,239-243,251-255,263-269,279-285,291
+plugins/misc/AgenticRAG/tests/test_shared_runtime.py
+  s_493720a1c19d57::t_5ea4f6a846b999 154,156,159-175
+  s_493720a1c19d57::t_ea965712546395 144-153,155,157-158
+sdk/docs/execution_api.md
+  s_493720a1c19d57::t_0c022f48336a1d 3,62,108
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_493720a1c19d57::t_b23f687ed972e7 730
+  s_493720a1c19d57::t_ea965712546395 732-734
+  s_493720a1c19d57::t_c03f20edd5d859 728-729,731,735
+sdk/tests/api/test_execution_api_consistency.py
+  s_493720a1c19d57::t_0c022f48336a1d 27-30,75
+docs/zh/plugin/dev/permissions.mdx
+  s_493720a1c19d57::t_f3ee8876cb53e7 88
+docs/en/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_f3ee8876cb53e7 33-38
+sdk/src/langbot_plugin/entities/io/actions/enums.py
+  s_493720a1c19d57::t_7a238278cbe788 102
+plugins/misc/AgenticRAG/readme/README_vi_VN.md
+  s_493720a1c19d57::t_b23f687ed972e7 8,11
+sdk/tests/runtime/io/handlers/test_plugin_handler.py
+  s_493720a1c19d57::t_322576bf215000 664-670
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "242efc528b1b4ea281a438721b81afa1ec102ec9",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
