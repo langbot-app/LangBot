@@ -25,6 +25,8 @@ HEADERS = {'X-LangBot-Launcher': KEY}
 @pytest.fixture
 async def desktop(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    # Native installs resolve the data root through LANGBOT_DATA_ROOT, not cwd.
+    monkeypatch.setenv('LANGBOT_DATA_ROOT', str(tmp_path / 'data'))
     (tmp_path / 'data').mkdir()
     (tmp_path / 'data/desktop-launcher.key').write_text(KEY)
     monkeypatch.setattr(constants, 'instance_id', 'desktop-test')
@@ -168,3 +170,13 @@ async def test_bind_handoff_success_and_email_mismatch(desktop):
     result = (await (await poll(client, issued)).get_json())['data']['result']
     assert result['account_type'] == 'space'
     assert await app.user_service.verify_jwt_token(result['token']) == local.user
+
+
+async def test_unexpected_callback_error_fails_handoff(desktop):
+    app, client = desktop
+    issued = await authorize(client, HEADERS)
+    app.user_service.authenticate_space_user = AsyncMock(side_effect=RuntimeError('boom'))
+    assert (await callback(client, issued)).status_code == 500
+    outcome = (await (await poll(client, issued)).get_json())['data']
+    assert outcome['status'] == 'failed'
+    assert outcome['error']['code'] == 'internal_error'

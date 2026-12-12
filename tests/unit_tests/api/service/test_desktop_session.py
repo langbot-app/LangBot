@@ -35,3 +35,12 @@ async def test_code_lifetime_and_single_use(monkeypatch):
     code = sessions.issue_code('session', 'account')
     clock += 60
     assert sessions.redeem(code) is None
+
+
+def test_launcher_key_follows_data_root(tmp_path, monkeypatch):
+    monkeypatch.setenv('LANGBOT_DATA_ROOT', str(tmp_path))
+    assert desktop_session.launcher_key() == b''
+    (tmp_path / 'desktop-launcher.key').write_text('short')
+    assert desktop_session.launcher_key() == b''
+    (tmp_path / 'desktop-launcher.key').write_text('k' * 43 + '\n')
+    assert desktop_session.launcher_key() == b'k' * 43

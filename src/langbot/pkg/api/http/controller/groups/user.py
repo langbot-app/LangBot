@@ -71,7 +71,13 @@ class UserRouterGroup(group.RouterGroup):
 
         @quart.after_this_request
         async def finish(response):
-            payload = await response.get_json()
+            payload = await response.get_json(silent=True)
+            if not isinstance(payload, dict) or 'code' not in payload:
+                record.outcome = {
+                    'status': 'failed',
+                    'error': {'code': 'internal_error', 'msg': 'LangBot Account sign-in failed'},
+                }
+                return response
             if payload['code'] == 0:
                 record.outcome = {'status': 'completed', 'result': payload['data']}
                 return self.success(data={'handoff': 'completed'})

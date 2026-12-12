@@ -56,7 +56,8 @@ Behavior:
 ## Desktop account sessions
 
 Desktop sessions are Account sessions, not Workspace API keys. On non-Cloud
-instances the launcher writes a private `data/desktop-launcher.key` (0600,
+instances the launcher writes a private `desktop-launcher.key` in the data root (`data/`, or
+`LANGBOT_DATA_ROOT` when set, which is how lbctl native installs run; 0600,
 URL-safe text generated from at least 32 random bytes). Core reads it per
 request and compares it with `X-LangBot-Launcher`. Removal disables Desktop;
 rotation takes effect on the next request. Never forward the header to Space.

@@ -8,6 +8,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ....utils import paths
+
 
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
@@ -15,7 +17,7 @@ def _digest(value: str) -> str:
 
 def launcher_key() -> bytes:
     try:
-        value = Path('data/desktop-launcher.key').read_bytes().strip()
+        value = Path(paths.get_data_path('desktop-launcher.key')).read_bytes().strip()
     except OSError:
         return b''
     return value if len(value) >= 32 else b''
