@@ -180,6 +180,28 @@ async def test_ack_waiting_on_external_requeue_checks_committed_attempt(pg_engin
 
 
 @pytest.mark.contract('runner_timestamps')
+async def test_concurrent_delta_retry_renews_only_the_winning_deadline(pg_engine):
+    store = run_ledger_store.RunLedgerStore(pg_engine)
+    await store.create_run(run_id='delta', event_id=None, binding_id=None, runner_id='runner')
+
+    async def append(offset):
+        return await store.append_event(
+            run_id='delta',
+            sequence=1,
+            event_type='message.delta',
+            data={'offset': offset},
+            deadline_at=NOW.timestamp() + offset,
+        )
+
+    first, second = await asyncio.gather(append(10), append(20))
+    assert first == second
+    assert (await store.get_run('delta'))['deadline_at'] == int(NOW.timestamp()) + first['data']['offset']
+    audit = await store.append_audit_event(run_id='delta', event_type='host.cancel_requested')
+    assert audit['sequence'] == 2
+    assert (await store.page_run_events(run_id='delta'))[0] == [first, audit]
+
+
+@pytest.mark.contract('runner_timestamps')
 async def test_run_lifecycle_deadline_events_and_stats(pg_engine):
     store = run_ledger_store.RunLedgerStore(pg_engine)
     deadline = NOW + dt.timedelta(minutes=5)
