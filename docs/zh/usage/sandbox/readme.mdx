@@ -92,7 +92,39 @@ Host 会以 LangBot / Box Runtime 用户的权限直接执行命令，只能处�
 
 需要 Docker、nsjail 或 E2B，并使用 `box.file_transfer_mode: network` 和 `box.workspace_mode: private`（默认值）。`host` 后端没有隔离，助手不会使用；云端暂不支持。不可用时面板会说明原因。
 
-Docker 和 nsjail 的文件在 Box Runtime 工作目录的 `.langbot-durable-workspaces` 下，备份时请一并保留；容器部署要把这个目录挂载到持久卷。E2B 的文件在暂停的沙盒里。
+选择本地存储时，Docker 和 nsjail 的文件在 Box Runtime 工作目录的 `.langbot-durable-workspaces` 下，备份时请一并保留；容器部署要把这个目录挂载到持久卷。E2B 的文件在暂停的沙盒里。
+
+### 为助手选择 JuiceFS 存储
+
+如果工作区较大、换节点后通常只读取少量文件，可以在自托管 Linux 的 Docker 或 nsjail 上选择 JuiceFS。助手仍然读写 `/workspace`。普通 Agent 临时目录、附件导入和 Artifact 发布方式不变。Cloud 托管沙盒、E2B 和 Host 不支持此选项。
+
+1. 升级配套的 Core、SDK 和 Box Runtime。管理员可从 Core 数据库的 `workspaces` 表核对目标行，将 `instance_uuid` 和 `uuid` 分别填入 `INSTANCE_UUID` 和 `WORKSPACE_UUID`。用 Core 的实例 UUID 和工作区 UUID 在 SDK 环境中计算存储标识。这里的实例 UUID 来自 Core，与 Box Runtime 自身的 ID 不同。
+
+```sh
+owner=$(python - "$INSTANCE_UUID" "$WORKSPACE_UUID" <<'PY'
+import sys
+from langbot_plugin.box.juicefs_workspace import durable_owner
+from langbot_plugin.entities.io.context import ActionContext
+ctx = ActionContext(instance_uuid=sys.argv[1], workspace_uuid=sys.argv[2])
+print(durable_owner(ctx, "assistant"))
+PY
+)
+```
+
+2. 在 Box Runtime 上设置 `LANGBOT_BOX_JUICEFS_ROOT` 为不含逗号和冒号的私有绝对路径。每个 Runtime 独占自己的 Box 数据目录。为每个标识准备独立的 JuiceFS 挂载、凭据和缓存。挂载点为 `$LANGBOT_BOX_JUICEFS_ROOT/$owner`。部署方负责挂载和卸载，只有挂载下的 `files/` 进入沙盒。首次配置时在已确认的空挂载根新建 `.langbot-owner`，写入上一步的标识。不要改写已有标记。同一标识在各个节点必须指向同一个卷和子目录，每个节点使用独立缓存。可在已创建的专属子目录上设置原生配额，例如 `juicefs quota set "$META_URL" --path "/$owner" --capacity 64M --inodes 4000`，再使用 `--subdir "/$owner"` 挂载。将密钥留在挂载服务侧。
+3. 使用与挂载进程相同的用户运行 Box，使其能读取 JuiceFS 的 `.config`。挂载参数需包含 `--attr-cache=0s --entry-cache=0s --dir-entry-cache=0s`，保持负缓存、目录列表缓存、打开文件缓存、快速 statfs 和异步回写关闭。Docker 守护进程也须能访问同一路径，镜像须提供 `stat`。挂载根与 `files/` 的原生容量和 inode 限额均不能高于工作区磁盘上限与 `box.limits.max_workspace_entries`。用量按 JuiceFS 的块和 inode 统计。
+4. 如需迁移，先在原来的 `local` 模式下恢复需要的检查点，停止写入，单独备份并验证，然后将文件复制到新挂载下的 `files/`。确认备份可用且新旧内容一致后，再在原模式清空旧沙盒。清空会删除原目录和快照。即使原目录为空或已恢复过快照，留下任意一项仍会阻止切换。请勿直接搬动挂载根的管理标记。
+5. 在 Core 选择存储方式并重启 Core 和 Box。省略该配置或选择 `local` 沿用本地目录。也可设置 `BOX__WORKSPACE_STORAGE__PROVIDER=juicefs`。
+
+```yaml
+box:
+  workspace_storage:
+    provider: juicefs
+```
+
+**运行和恢复**。同一工作区只允许一个写入者。不要同时启用 `box.assistant_workspace_checkpoints`。挂载、归属或配额校验失败时，Box 会拒绝打开，不会另建本地目录。可先让助手写入测试文件，结束回合后再读回验证。重置和到期清理会删除远端工作文件。
+
+异常退出可能留下 `.langbot-active`。确认旧 Runtime、容器和其他写入进程都已停止，核对挂载和归属、备份文件后，才可移除该挂载根下的这个标记并重试。保留 `.langbot-owner` 和部署代次标记。
 
 ### 在另一个 Runtime 恢复助手工作区
 

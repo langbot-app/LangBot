@@ -1,0 +1,188 @@
+<p align="center">
+<a href="https://langbot.app">
+<img width="130" src="res/logo-blue.png" alt="LangBot"/>
+</a>
+
+<div align="center">
+
+<a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
+
+<h3>Sohbetlerinizde çalışan yapay zekâ ajanları.</h3>
+<h4>Topluluğunuzla ilgilenmek, ekibinizi rutin işlerden kurtarmak ve müşteri sorularını yanıtlamak için yapay zekâ asistanlarını Slack, Discord, Telegram, WeChat, QQ, Lark ve diğer sohbet uygulamalarına getirin. Açık kaynak: kendiniz barındırın ya da çevrimiçi kullanın.</h4>
+
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / Türkçe
+
+[![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
+[![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
+[![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
+[![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
+
+<a href="https://langbot.app">Web sitesi</a> ｜
+<a href="https://langbot.app/docs/en/insight/guide">Dokümantasyon</a> ｜
+<a href="https://cloud.langbot.app">Çevrimiçi Kullan</a> ｜
+<a href="https://space.langbot.app/market">Eklenti Pazarı</a> ｜
+<a href="https://langbot.app/en/roadmap">Yol Haritası</a>
+
+</div>
+
+</p>
+
+---
+
+<p align="center">
+<img src="res/langbot-overview.png" alt="İş akışı düzenleyicisi, canlı hata ayıklama sohbeti, izleme ve model ayarlarını gösteren LangBot web paneli" width="720"/>
+</p>
+
+## LangBot Neler Yapabilir
+
+- **Topluluğunuzla ilgilenir**: Discord, Telegram veya QQ gruplarında soruları yanıtlar, tartışmalara katılır ve düzenin korunmasına yardımcı olur. Yeni üyeler nereden başlayacaklarını sorduğunda bot, topluluğunuzun dokümanlarını kullanarak yanıt verir. Bkz. [5 dakikada çok platformlu bir yapay zekâ botu kurun](https://langbot.app/en/blog/deploy-ai-bot-in-5-minutes/) ve [DeepSeek'i WeChat, Discord ve Telegram'a bağlayın](https://langbot.app/en/blog/connect-deepseek-to-wechat/).
+- **Ekibinize yardım eder**: Slack, Lark, DingTalk veya WeCom'a bağlayın; ekip arkadaşlarınız sohbetten çıkmadan şirket içi dokümanlarda arama yapsın, tartışmaları özetlesin veya rutin talepleri halletsin. Dify'da zaten bir ajan mı oluşturdunuz? [Bir Dify ajanını Discord, Telegram ve Slack'te çalıştırın](https://langbot.app/en/blog/dify-agent-discord-telegram-slack/) rehberini izleyerek doğrudan kanallarınıza bağlayın.
+- **Rutin görevleri otomatikleştirir**: Zamanlanmış hatırlatmaları, etkinlik kayıtlarını ve uyarı yönlendirmelerini zamana veya platform olaylarına göre tetiklenen iş akışları olarak çalıştırın. Mevcut n8n akışlarınızı bağlayabilir ya da adımları LangBot'un görsel tuvalinde oluşturabilirsiniz; bkz. [n8n destekli bir sohbet botu oluşturun](https://langbot.app/en/blog/n8n-multi-platform-ai-chatbot/).
+- **Müşteri sorularını yanıtlar**: Ürün kılavuzlarınızı, SSS'lerinizi ve fiyatlandırmanızı bir bilgi tabanına koyun; bot, WeCom müşteri hizmetlerinde veya bir WeChat Resmî Hesabında sık sorulan soruları yanıtlasın.
+
+---
+
+## Hızlı Başlangıç
+
+Başlamak üç adım sürer: bir sohbet uygulaması seçin, bir yapay zekâ seçin ve bir test mesajı gönderin.
+
+### LangBot Cloud (Önerilen)
+
+[![Deploy on LangBot Cloud](res/langbot-cloud.svg)](https://cloud.langbot.app)
+
+[cloud.langbot.app](https://cloud.langbot.app)
+
+Yazılacak kod yok, kiralanacak sunucu yok. Ücretsiz katman LangBot Models'ı içerir, bu yüzden kendi API anahtarınıza ihtiyacınız olmaz; QQ gibi platformlar bir QR taramasıyla bağlanır.
+
+### Tek Satırda Kendi Sunucunuza Kurulum
+
+macOS / Linux:
+
+```bash
+curl -fsSL https://langbot.app/install.sh | bash
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://langbot.app/install.ps1 | iex
+```
+
+Bu komut, LangBot CLI'ı olan [lbctl](https://github.com/langbot-app/langbot-cli)'yi kurar ve LangBot'u yerel olarak (Python otomatik kurulur) ya da Docker ile başlatır. Yönetici yetkisi gerekmez. Kurulum bittiğinde `http://localhost:5300` adresini açın. Güncellemek istediğinizde `lbctl upgrade` komutunu çalıştırın.
+
+### Docker Compose
+
+```bash
+git clone https://github.com/langbot-app/LangBot
+cd LangBot/docker
+docker compose --profile all up -d
+```
+
+### Diğer Kurulum Seçenekleri
+
+[![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/en-US/templates/ZKTBDH)
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
+
+Dokümantasyona bakın: [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manuel](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
+
+---
+
+## Güncel Kalın
+
+Yeni sürümleri ve güncellemeleri takip etmek için [deponun](https://github.com/langbot-app/LangBot) sağ üst köşesindeki Star ve Watch düğmelerine tıklayın.
+
+![star gif](https://langbot.app/star.gif)
+
+---
+
+## Desteklenen Sohbet Uygulamaları
+
+### Resmî Olarak Bakımı Yapılanlar
+
+| Platform | Notlar |
+|---|---|
+| Discord | Resmî destek |
+| Telegram | Resmî destek |
+| Slack | Resmî destek |
+| LINE | Resmî destek |
+| QQ | Kişisel hesap ve Resmî Bot (kanallar, özel mesajlar, grup sohbetleri) |
+| WeChat | Kişisel WeChat ve Resmî Hesap |
+| WeCom | Uygulama mesajları, Müşteri Hizmetleri, AI Bot |
+| Lark | Resmî destek |
+| DingTalk | Resmî destek |
+
+### Topluluk Tarafından Bakımı Yapılanlar
+
+Bu adaptörlerin bakımı topluluk tarafından yapılır ve resmî test kapsamının dışındadır:
+
+- **KOOK**
+- **Matrix** (Signal, WhatsApp ve daha fazlasına köprü kurabilir)
+- **Mattermost**
+- **Satori**
+
+Akış (streaming) ve medya desteği gibi platforma özgü ayrıntılar için [Platform Özellikleri](https://langbot.app/docs/en/insight/platform-features) sayfasına bakın.
+
+---
+
+## Desteklenen Yapay Zekâ Modelleri ve Araçlar
+
+OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Qwen / Alibaba Cloud Bailian, Zhipu, Moonshot ve xAI gibi başlıca bulut modellerini bağlayın veya Ollama ve LM Studio üzerinden yerel modeller çalıştırın. Ayrıca Dify, Coze, n8n ve Langflow'daki mevcut uygulamalarınızı ekleyebilir, MCP üzerinden harici araçlar bağlayabilirsiniz.
+
+Desteklenen sağlayıcıların tam listesi için [dokümantasyona](https://langbot.app/docs/en/insight/features) bakın.
+
+---
+
+## Yetenekler
+
+- **İnsanların zaten kullandığı sohbet uygulamalarında**: Kimsenin araç değiştirmesi veya yeni bir uygulama kurması gerekmez; tüm sohbet uygulamalarını tek bir panelden yönetirsiniz.
+- **Elinizdeki yapay zekâyla çalışır**: Doğrudan bir model seçin, mevcut bir Dify, Coze veya n8n uygulamasını bağlayın ya da kendi belgelerinizi bir bilgi tabanına yükleyin.
+- **Tekrarlanan görevler için iş akışları**: Workspace asistanına neyi otomatikleştirmek istediğinizi söyleyin; akışı tuvalde oluşturur, bir test çalıştırır ve siz onayladıktan sonra etkinleştirir.
+
+Sohbetler çok turlu bağlamı, araç çağırmayı, görselleri ve dosyaları, akışlı yanıtları ve yalıtılmış bir kod sanal alanını (sandbox) destekler. Botları, işlemcileri (Chat / Agent / Workflow) ve bilgi tabanlarını yapılandırma dosyalarını elle düzenlemeden web panelinden yönetir, ekip arkadaşlarınızı iş birliğine davet edersiniz. Daha fazla yetenek eklemek için [eklenti pazarından](https://space.langbot.app/market) eklentiler, MCP sunucuları ve Skill'ler kurun ya da kendi eklentinizi yazın. Daha fazla ayrıntı [Özellikler](https://langbot.app/docs/en/insight/features) sayfasındadır.
+
+### İşletme ve Ekip Operasyonları İçin Tasarlandı
+
+- **Güvenilir çalışma ortamı**: Hata yönetimi, hız sınırlama, erişim kontrolü ve hassas kelime filtreleme.
+- **Gözlemlenebilirlik**: Mesaj geçmişi, model çağrı kayıtları, kullanım ve başarı oranı izleme ile uyarılar.
+- **Rol tabanlı iş birliği**: Sabit rollere (yapılandırma, günlük operasyonlar, salt okunur) ve üye davetlerine sahip çok kullanıcılı çalışma alanları; böylece kimsenin yönetici şifresini paylaşması gerekmez.
+- **Veri dışa aktarma**: Yetkili üyeler mesaj kayıtlarını, model çağrı kayıtlarını ve kullanıcı geri bildirimlerini CSV olarak dışa aktarabilir.
+- **Açık kaynak ve destek**: Ticari kullanıma uygun Apache 2.0 lisansıyla sunulur; ekibinizin doğrudan desteğe ihtiyacı olduğunda kurumsal destek mevcuttur.
+
+---
+
+## LangBot'u Yapay Zekâ Ajanlarına Kurdurun ve Yönettirin
+
+Claude Code, Codex veya Cursor gibi kodlama ajanları kullanıyorsanız, ajanın LangBot'u sizin için kurması, yapılandırması ve doğrulaması için bu istemi kopyalayın:
+
+```text
+Read https://langbot.app/llms.txt first and follow its official guidance to help me deploy and use LangBot, install the LangBot CLI, and configure and manage my instance with the CLI. Adapt to my goals and environment, reuse an existing instance when possible, and verify a real message and reply on my target chat app. Reply in Turkish.
+```
+
+Depo ve araçlar, ajanlar için yapılandırılmış arayüzler de sunar:
+
+- **Yerleşik MCP Sunucusu**: Botları, işlemcileri, eklentileri ve modelleri yönetmek için bir API anahtarıyla (web panelinde **API & MCP** altında yapılandırılır) kimliği doğrulanan bir `/mcp` uç noktası sunar.
+- **CLI (`lbctl`)**: Bağımsız [LangBot CLI](https://github.com/langbot-app/langbot-cli), ajanların Service API aracılığıyla çalışan bir örneği terminalden yönetmesini sağlar.
+- **Depo içi `skills/`**: [`skills/`](skills/) dizini eklenti geliştirme, çekirdek geliştirme, uçtan uca test, kurulum ve MCP kullanımını kapsar.
+- **`AGENTS.md`**: Mimari notları ve geliştirme kurallarıyla birlikte depoda yer alır ([`AGENTS.md`](AGENTS.md)).
+- **`llms.txt`**: Yapay zekâ ajanları için makine tarafından okunabilir talimatlar: `https://langbot.app/llms.txt`.
+- **LangBot Space MCP Sunucusu**: [LangBot Space](https://space.langbot.app), ajanların eklenti pazarındaki eklentileri, MCP sunucularını ve Skill'leri arayıp incelemesi için bir MCP sunucusu (Kişisel Erişim Belirteci ile kimliği doğrulanan) sağlar.
+
+---
+
+## Topluluk
+
+[![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&label=Discord)](https://discord.gg/wdNEHETs87)
+
+- [Discord Topluluğu](https://discord.gg/wdNEHETs87)
+
+---
+
+## Katkıda Bulunanlar
+
+LangBot'u daha iyi hâle getirmeye yardım eden tüm [katkıda bulunanlara](https://github.com/langbot-app/LangBot/graphs/contributors) teşekkürler:
+
+<a href="https://github.com/langbot-app/LangBot/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=langbot-app/LangBot" />
+</a>
+
+[Dokümantasyon kaynağı](https://github.com/langbot-app/LangBot/tree/master/docs) · [langbot-docs arşivi](https://github.com/langbot-app/langbot-docs)

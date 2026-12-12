@@ -639,6 +639,53 @@ class TestGetPluginSettings:
             'artifact_digest': 'a' * 64,
         }
 
+    @pytest.mark.asyncio
+    async def test_coerces_string_scalars_from_stored_manifest_without_rewriting_the_row(self, app):
+        """Load-time coercion fixes plugin reads before the next save."""
+
+        runtime_handler = make_handler(app)
+        setting = SimpleNamespace(
+            enabled=True,
+            priority=0,
+            config={
+                'max_messages': '500',
+                'auto_summary_enabled': 'false',
+                'language': 'zh_Hans',
+            },
+            install_source='local',
+            install_info={
+                '_manifest': {
+                    'spec': {
+                        'config': [
+                            {'name': 'max_messages', 'type': 'int'},
+                            {'name': 'auto_summary_enabled', 'type': 'bool'},
+                            {'name': 'language', 'type': 'select'},
+                        ]
+                    }
+                }
+            },
+            installation_uuid='00000000-0000-4000-8000-000000000001',
+            runtime_revision=1,
+            artifact_digest='a' * 64,
+        )
+        app.persistence_mgr.execute_async.return_value = make_result(setting)
+
+        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_PLUGIN_SETTINGS.value](
+            {
+                'plugin_author': 'test-author',
+                'plugin_name': 'test-plugin',
+            }
+        )
+
+        assert response.code == 0
+        plugin_config = response.data['plugin_config']
+        assert plugin_config['max_messages'] == 500
+        assert plugin_config['auto_summary_enabled'] is False
+        assert plugin_config['language'] == 'zh_Hans'
+        assert 600 > plugin_config['max_messages']
+        assert setting.config['max_messages'] == '500'
+        assert setting.config['auto_summary_enabled'] == 'false'
+
 
 class TestGetConfigFile:
     """Plugin config files remain bound to the trusted runtime placement."""

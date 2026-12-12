@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import datetime
+import functools
 import hashlib
 import json
 import logging
@@ -18,6 +19,12 @@ import typing
 import uuid
 from pathlib import Path
 
+from langbot_plugin.api.agent_tools.coding_relay import (
+    AgentRuntimeDaemonClient,
+    AgentRuntimeDaemonError,
+    agent_runtime_daemon_config_from_plugin_config,
+    get_agent_runtime_daemon_hub,
+)
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.agent_tools.mcp_access import AgentRunMCPAccess
 from langbot_plugin.api.agent_tools.mcp_config import AgentMCPServerConfig
@@ -32,13 +39,6 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerResult,
 )
 
-from pkg.daemon_relay import (
-    AgentRuntimeDaemonClient,
-    AgentRuntimeDaemonError,
-    agent_runtime_daemon_config_from_plugin_config,
-    get_agent_runtime_daemon_hub,
-)
-
 # Older supported SDKs still use the original Codex attachment reader.
 try:
     from langbot_plugin.api.agent_tools.local_inputs import deliver_attachments
@@ -46,8 +46,8 @@ except ModuleNotFoundError as exc:
     if exc.name != "langbot_plugin.api.agent_tools.local_inputs":
         raise
     from pkg.input_files import deliver_attachments
-from pkg.runtime_support import local_workspace, serialize_codex_session, terminate_process_group
-from pkg.steering import resume_checkpoint, run_with_steering
+from langbot_plugin.api.agent_tools.runtime_support import local_workspace, session_guard, terminate_process_group
+from langbot_plugin.api.agent_tools.steering import resume_checkpoint, run_with_steering
 
 SESSION_STATE_KEY = "external.codex_session_id"
 SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
@@ -918,6 +918,10 @@ class NativeCodexRunner(Runner):
                 initial_prompt=prompt,
                 initial_resume_session_id=self._resume_session_id(ctx, config),
                 session_state_key=SESSION_STATE_KEY,
+                attachment_notice=(
+                    "[The attachments of this follow-up message were not received. "
+                    "Ask the user to send them again after this task finishes; do not guess their content.]"
+                ),
             )
             async with contextlib.aclosing(events):
                 outgoing = outputs.finish(ctx, events, error_prefix="codex") if outputs is not None else events
@@ -1639,6 +1643,20 @@ class _CodexAppServerClient:
                 get_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await get_task
+
+
+def serialize_codex_session(function):
+    @functools.wraps(function)
+    async def wrapped(*args, **kwargs):
+        env = kwargs.get("env") or {}
+        home = Path(env.get("CODEX_HOME") or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        # Per-run homes link to the installation's common sessions directory.
+        async with session_guard(str((home / "sessions").resolve()), kwargs.get("resume_session_id") or ""):
+            async with contextlib.aclosing(function(*args, **kwargs)) as stream:
+                async for event in stream:
+                    yield event
+
+    return wrapped
 
 
 @serialize_codex_session

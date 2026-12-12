@@ -18,9 +18,7 @@ def content_text(content):
 
 
 def select_fixture_message(body, fixture, config, request_id):
-    messages = body.get('messages', [])
-    if not isinstance(messages, list) or any(not isinstance(message, dict) for message in messages):
-        raise ValueError('messages must be an array of objects')
+    messages = body['messages']
     latest = next((m.get('content') for m in reversed(messages) if m.get('role') == 'user'), '')
     current = content_text(latest)
     parts = []

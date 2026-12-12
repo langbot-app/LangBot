@@ -270,6 +270,7 @@ class TestAgentServiceDebug:
             'group.member.joined': ['event_get_actor'],
         }
         agent_config['allowed_tools'] = ['exec', 'weather']
+        agent_config['allowed_skills'] = ['triage']
 
         visible_event = {
             'type': result_type,
@@ -279,6 +280,7 @@ class TestAgentServiceDebug:
 
         async def run_runner(event, binding, adapter_context):
             assert binding.delivery_policy.enable_streaming is streaming
+            assert binding.resource_policy.allowed_skill_names == ['triage']
             await adapter_context['_result_observer']({**visible_event, 'private_context': 'must not leak'})
             await adapter_context['_result_observer']({'type': 'state.updated', 'data': {'private': True}})
             if streaming:
@@ -1083,3 +1085,18 @@ async def test_agent_trace_authorizes_history_across_runner_changes(monkeypatch,
         with pytest.raises(ValueError, match='Processor run not found'):
             await service.get_processor_run_events(WORKSPACE_UUID, 'one', 'run')
         store.page_run_events.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'patch, expected', [({}, ['triage']), ({'allowed_skills': []}, []), ({'allowed_skills': None}, None)]
+)
+async def test_agent_skill_selection_survives_partial_updates(patch, expected):
+    app = _make_app()
+    row = _agent_row()
+    config = {**row.config, **patch}
+    row.config['allowed_skills'] = ['triage']
+    service = AgentService(app)
+    service._get_agent_row = AsyncMock(return_value=row)
+    await service.update_agent(WORKSPACE_UUID, row.uuid, {'config': config})
+    values = _compiled_update_values(app.persistence_mgr.execute_async.call_args.args[0])
+    assert values['config']['allowed_skills'] == expected

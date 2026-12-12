@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import pytest
+import yaml
+
 from langbot_plugin.cli.gen import renderer
 
 
@@ -83,6 +86,32 @@ def test_render_template_loads_packaged_templates():
     assert "name: weather" in rendered
     assert "Weather" in rendered
     assert "Lookup weather" in rendered
+
+
+@pytest.mark.parametrize(
+    ("template", "field"),
+    [
+        ("manifest.yaml.example", "plugin_description"),
+        ("components/tools/{tool_name}.yaml.example", "tool_description"),
+        ("components/commands/{cmd_name}.yaml.example", "cmd_description"),
+        (
+            "components/knowledge_engine/{knowledge_engine_name}.yaml.example",
+            "knowledge_engine_description",
+        ),
+        ("components/parser/{parser_name}.yaml.example", "parser_description"),
+        ("components/webhooks/{webhook_name}.yaml.example", "webhook_description"),
+        ("components/runner/{runner_name}.yaml.example", "runner_description"),
+    ],
+)
+def test_scaffold_descriptions_round_trip_as_yaml_strings(template, field):
+    description = "Today's forecast: rain # 天气 🌧"
+    manifest = yaml.safe_load(
+        renderer.render_template(template, **{field: description})
+    )
+
+    assert set(manifest["metadata"]["description"].values()) == {description}
+    if manifest["kind"] == "Tool":
+        assert manifest["spec"]["llm_prompt"] == description
 
 
 def test_runner_template_renders_executable_component():

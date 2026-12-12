@@ -41,6 +41,12 @@ class RunnerConfigResolver:
         if not isinstance(runner_configs, dict):
             raise ValueError("Agent config field 'runner_config' must be an object")
 
+        skills = config.get('allowed_skills')
+        if skills is not None and (
+            not isinstance(skills, list) or any(not isinstance(name, str) or not name.strip() for name in skills)
+        ):
+            raise ValueError("Agent config field 'allowed_skills' must be a list of skill names or null")
+
         for configured_runner_id, runner_config in runner_configs.items():
             if not isinstance(configured_runner_id, str) or not configured_runner_id:
                 raise ValueError("Agent config field 'runner_config' must use non-empty string runner IDs")

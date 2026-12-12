@@ -23,11 +23,14 @@ SUPPORTED_MCP_PROTOCOL_VERSIONS: frozenset[str] = frozenset(
 )
 DEFAULT_LANGBOT_MCP_INSTRUCTIONS = (
     "Use langbot_list_assets to discover run-authorized knowledge_bases, tools, "
-    "platform_tools, and mcp_tools. Use mcp_tools to check which bridge tools are "
+    "platform_tools, skills, workspace_operations, and mcp_tools. Use mcp_tools to check which bridge tools are "
     "authorized for the current run. For knowledge retrieval, pass the kb_id from "
     "knowledge_bases to langbot_retrieve_knowledge when it is authorized in mcp_tools. "
     "For ordinary and platform tools, inspect with langbot_get_tool_detail and invoke "
     "with langbot_call_tool when the respective bridge tool is authorized. "
+    "When authorized, use langbot_activate_skill with a listed skill_name to read its instructions. "
+    "For langbot_call_workspace_operation, use only listed workspace_operations and check "
+    "their input_schema and side effects with include_schemas=true first. "
     "Event-level platform tools have Host-frozen targets. Follow the tool schemas "
     "and stop and report rejected calls. When Box tools are authorized, check "
     "langbot_get_box_status, acquire or select a Box, and use langbot_bind_box "

@@ -9,15 +9,15 @@ its five overgeneralized assertions are not counted as passing tests.
 
 ## Repeatable checks
 
-Use the genuine b5 interpreter, not an SDK-stub test process:
+Run from `plugins/` with the installed SDK wheel matching the candidate:
 
 ```
-$PYTHON -m pytest Runner/certification-tests/test_coding_relay_v1.py Runner/certification-tests/test_coding_native_lifecycle.py -q
+$PYTHON -m pytest Runner/certification-tests/test_coding_native_lifecycle.py -q
 $PYTHON Runner/certification-tests/verify_coding_candidates.py --evidence /absolute/fresh/outside-repo
-CODING_RUNNER_SOURCE_ROOT=/absolute/fresh/outside-repo/extracted $PYTHON -m pytest Runner/certification-tests/test_coding_relay_v1.py Runner/certification-tests/test_coding_native_lifecycle.py -q
+CODING_RUNNER_SOURCE_ROOT=/absolute/fresh/outside-repo/extracted $PYTHON -m pytest Runner/certification-tests/test_coding_native_lifecycle.py -q
 ```
 
-The build script requires a clean committed tree, builds with official b5 `lbp`
+The build script requires a clean committed tree, builds with the installed `lbp`
 from an external Git-archived staging directory, records archive/member hashes,
 verifies installed SDK RECORD, prepares real dependencies, checks cache and no
 shadow SDK, then exercises discovery and real SDK WebSocket RPC on each exact
@@ -39,10 +39,9 @@ credentials, external SSH sessions, live provider replies and two-Workspace
 acceptance remain release/operator gates. Existing approval/steering/MCP and
 multimodal/continuation protocol suites must also stay green.
 
-`pkg/daemon_relay.py` and `pkg/runtime_support.py` are canonical in ACP and copied
-byte-for-byte into the other two packages. Update/test/sync all three, including
-the matching user daemon. The relay's upstream Apache license and original hash
-are recorded in `pkg/RELAY-NOTICE.md` and `pkg/LICENSE-sdk.txt`.
+The SDK owns the coding relay, process lifecycle and turn loop. Run
+`uv run pytest tests/api/test_coding_relay*.py tests/api/test_runtime_support.py tests/api/test_agent_steering.py`
+from `sdk/`. Upgrade each user daemon and its SDK together.
 
 No Core/installed-SDK modification, publication, certificate, signature, or force
 installation is part of this candidate work. Independent exact-digest review and

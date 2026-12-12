@@ -20,6 +20,7 @@ import type {
   WorkflowSharePreview,
 } from '@/app/infra/entities/space-share';
 import type {
+  E2BSourceMode,
   WorkspaceSandboxSettings,
   E2BConfigInput,
 } from '@/app/infra/entities/workspace';
@@ -156,6 +157,7 @@ import type {
   PluginSpaceUploadResult,
   PluginGithubSyncPayload,
   PluginGithubSyncResult,
+  PluginTombstoneInfo,
 } from '@/app/infra/entities/plugin';
 import type { I18nObject } from '@/app/infra/entities/common';
 import { GetBotLogsRequest } from '@/app/infra/http/requestParam/bots/GetBotLogsRequest';
@@ -284,27 +286,34 @@ export class BackendClient extends BaseHttpClient {
     backend: string,
     e2b?: E2BConfigInput,
     limits?: import('@/app/infra/entities/workspace').WorkspaceLimits,
+    e2bSource?: E2BSourceMode,
   ): Promise<WorkspaceSandboxSettings> {
     return this.put('/api/v1/workspaces/current/sandbox', {
       backend,
       ...(e2b ? { e2b } : {}),
+      ...(e2bSource ? { e2b_source: e2bSource } : {}),
       ...(limits ? { limits } : {}),
     });
   }
 
   public checkWorkspaceSandbox(
     e2b?: E2BConfigInput,
+    e2bSource?: E2BSourceMode,
   ): Promise<WorkspaceSandboxSettings> {
-    return this.post(
-      '/api/v1/workspaces/current/sandbox/check',
-      e2b ? { e2b } : {},
-    );
+    return this.post('/api/v1/workspaces/current/sandbox/check', {
+      ...(e2b ? { e2b } : {}),
+      ...(e2bSource ? { e2b_source: e2bSource } : {}),
+    });
   }
 
   public testWorkspaceSandbox(
-    e2b: E2BConfigInput,
+    e2b?: E2BConfigInput,
+    e2bSource?: E2BSourceMode,
   ): Promise<WorkspaceSandboxSettings> {
-    return this.post('/api/v1/workspaces/current/sandbox/test', { e2b });
+    return this.post('/api/v1/workspaces/current/sandbox/test', {
+      ...(e2b ? { e2b } : {}),
+      ...(e2bSource ? { e2b_source: e2bSource } : {}),
+    });
   }
 
   public getWorkspaceLanguage(): Promise<{
@@ -1863,6 +1872,26 @@ export class BackendClient extends BaseHttpClient {
     return this.post(`/api/v1/plugins/${author}/${name}/upgrade`);
   }
 
+  // ============ Plugin idle cleanup (tombstone) ============
+  public getPluginTombstoneInfo(): Promise<PluginTombstoneInfo> {
+    return this.get('/api/v1/plugins/tombstone');
+  }
+
+  public dismissPluginTombstoneNotice(): Promise<PluginTombstoneInfo> {
+    return this.post('/api/v1/plugins/tombstone/dismiss');
+  }
+
+  public restorePlugin(
+    author: string,
+    name: string,
+  ): Promise<AsyncTaskCreatedResp> {
+    return this.post(`/api/v1/plugins/${author}/${name}/restore`);
+  }
+
+  public restoreAllPlugins(): Promise<AsyncTaskCreatedResp> {
+    return this.post('/api/v1/plugins/tombstone/restore-all');
+  }
+
   // ============ MCP API ============
   public getMCPServers(): Promise<ApiRespMCPServers> {
     return this.get('/api/v1/mcp/servers');
@@ -2777,6 +2806,24 @@ export class BackendClient extends BaseHttpClient {
       },
       { skipWorkspace: true },
     );
+  }
+
+  /** Redeems a one-time LangBot Desktop window code for its Account session. */
+  public async redeemLauncherCode(
+    code: string,
+  ): Promise<{ token: string; user: string; workspace_uuid?: string }> {
+    const response = await this.instance.post(
+      '/api/v1/user/launcher-session/redeem',
+      { code },
+      { skipWorkspace: true } as RequestConfig,
+    );
+    if (response.data.code !== 0) {
+      throw {
+        code: response.data.code,
+        msg: response.data.msg || 'Unknown error',
+      };
+    }
+    return response.data.data;
   }
 
   public async bindSpaceAccount(

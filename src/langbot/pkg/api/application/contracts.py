@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
@@ -32,6 +32,9 @@ class ApplicationAPIException(Exception):
         super().__init__(error.message)
 
 
+AuthorizationOrder = Literal['principal_first', 'permission_first']
+
+
 @dataclass(frozen=True, slots=True)
 class Operation:
     operation_id: str
@@ -43,6 +46,9 @@ class Operation:
     version: str = '1'
     principals: frozenset[PrincipalType] | None = None
     streaming: bool = False
+    # Host policy is internal to registration and never part of the public catalog.
+    success_audit: Literal['framework', 'handler'] = field(default='framework', kw_only=True)
+    authorization_order: AuthorizationOrder = field(default='principal_first', kw_only=True)
 
     def as_dict(self) -> dict:
         from .operation_docs import get_operation_doc

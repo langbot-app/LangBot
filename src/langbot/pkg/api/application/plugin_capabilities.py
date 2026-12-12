@@ -6,6 +6,15 @@ from langbot_plugin.entities.io.actions.enums import (
     RuntimeToLangBotAction as RuntimeAction,
 )
 
+# Native and builtin both refer to the sandbox tool loader.
+TOOL_SOURCE_CAPABILITIES = {
+    'plugin': 'plugin_tools',
+    'mcp': 'mcp',
+    'builtin': 'sandbox',
+    'native': 'sandbox',
+    'skill': 'sandbox',
+}
+
 CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
     'langbot.info': frozenset({Permission.RESOURCE_VIEW}),
     'bot.read': frozenset({Permission.RESOURCE_VIEW}),

@@ -42,7 +42,7 @@ from ..agent.runner.host_models import (
 from ..agent.runner.resource_policy import ResourcePolicyProjector
 from ..agent.runner.platform_tools import resolve_agent_platform_tool_names
 from ..agent.runner import input_media
-from ..agent.runner.interaction_store import InteractionAlreadySubmittedError, InteractionExpiredError
+from ..agent.runner.interaction_store import ORPHANED_REASON, InteractionAlreadySubmittedError, InteractionExpiredError
 from langbot_plugin.api.entities.builtin.runner.interaction import InteractionHandle
 from ..entity.persistence import workspace as persistence_workspace
 
@@ -83,6 +83,27 @@ ROUTE_VIRTUAL_FIELDS = {
     'is_at_bot': 'message_chain',
     'chat_type': 'group',
 }
+
+
+def _interrupted_request(request: dict, locale: str) -> dict:
+    """Keep a question readable after the original waiter is gone, without replaying its answer."""
+    title = request['title']
+    fields = request.get('fields') or []
+    if (
+        request.get('kind') == 'form'
+        and not request.get('actions')
+        and len(fields) == 1
+        and fields[0]['type'] in ('text', 'textarea')
+    ):
+        question = fields[0]['label']
+        if question != title:
+            title += f'\n{question}'
+        hint = t(
+            'Check what already ran. Send your task, this question and your answer in a new message.', locale=locale
+        )
+    else:
+        hint = t('No answer was applied. Check what already ran and ask for a new prompt.', locale=locale)
+    return {**request, 'title': f'{title}\n\n{hint}'}
 
 
 def _eba_event_models() -> dict[str, type]:
@@ -1046,12 +1067,10 @@ class RuntimeBot:
             event_types=[event_type],
             runner_id=runner_id,
             runner_config=runner_config,
-            resource_policy=ResourcePolicyProjector.from_runner_config(
+            resource_policy=ResourcePolicyProjector.from_agent_config(
+                config,
                 runner_config,
                 allowed_platform_tool_names=resolve_agent_platform_tool_names(config, event_type),
-                allowed_host_tool_names=config.get('allowed_tools'),
-                override_runner_tools='allowed_tools' in config,
-                allowed_workspace_operations=config.get('allowed_workspace_operations'),
             ),
             state_policy=StatePolicy(state_scopes=['conversation', 'actor', 'subject', 'runner']),
             delivery_policy=DeliveryPolicy(
@@ -3037,6 +3056,16 @@ class RuntimeBot:
                 try:
                     handle = InteractionHandle.model_validate(delivery_result)
                     handle.context.setdefault('request', stale.get('request') or {})
+                    if stale.get('status_reason') == ORPHANED_REASON:
+                        if (
+                            stale.get('workspace_id') != self.workspace_uuid
+                            or stale.get('bot_id') != self.bot_entity.uuid
+                            or stale.get('conversation_id') != conversation_id
+                            or stale.get('actor_id') not in (None, event.actor_id)
+                        ):
+                            return
+                        locale = await get_workspace_language(self.ap, self.workspace_uuid)
+                        handle.context['request'] = _interrupted_request(stale['request'], locale)
                     handle.context['callback_context'] = event.callback_context
                     await adapter.update_interaction(handle, 'expired')
                 except Exception as exc:

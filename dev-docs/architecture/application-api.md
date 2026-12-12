@@ -53,9 +53,40 @@ Application audit records retain the confirming `api_key_uuid`.
 See the public Service API overview in `docs/en/tags/readme.mdx` for requests,
 response formats, SSE handling and capability negotiation.
 
+## Where to put operation policy
+
+When adding an operation, start with its registration. The dispatcher owns the
+order of execution, tenant scope, authorization and audit completion. Use the
+operation ID for lookup and trace identity. Keep decisions that depend on a
+particular operation out of the dispatch loop.
+
+* Use registration metadata for a policy shared by several operations.
+  Workspace operations default to framework audit. Set `success_audit='handler'`
+  only when the handler owns the decision to record a successful change. For
+  example, saving unchanged governance settings produces no change event.
+  Denials, failures and cancellations still go through the framework.
+* Use a dedicated input contract or result adapter for a different payload
+  shape. For example, the Pipeline write adapter reports ignored configuration
+  keys. A service exposing `include_secret` must declare its required permission.
+* Keep the authority for a call in trusted Host code. `authorization_order`
+  determines which denial is reported when multiple checks would fail.
+  Persistent run recovery requires explicit opt-in and the same Workspace
+  and installation checks. These choices stay out of the wire schemas.
+* Wire dependencies between layers at startup. The Box executor takes a
+  delivery interface, and Core supplies the platform implementation. A
+  dynamic import or a lookup through `ap` still creates a dependency.
+
+The lint job checks literal dynamic imports and direct operation-name branches
+in the shared dispatchers. It cannot infer every runtime dependency. Review
+changes to registration and test both the intended behavior and a control
+operation that keeps the default. For audit changes, also check persisted
+records over HTTP with the `p0_permissions` suite.
+
 ## Workspace operations
 
-Workspace sandbox reset is `workspace.sandbox.reset`, available to members, API keys and support administrators with `workspace.update` through `DELETE /api/v1/workspaces/current/sandbox`. It atomically removes this Workspace's backend, private E2B configuration and limit overrides. Repeated reset is supported. In-flight tasks retain their snapshots. The operation has `exposure='none'`, so MCP, Workspace assistant and plugin tools do not acquire it. The SDK proxy catalog is unchanged. `lbctl` requires `workspace.view` for its independent readback.
+The `workspace.sandbox.update`, `.check` and `.test` operations accept an optional `e2b_source` through HTTP and MCP. Use `platform` without a draft for the managed sandbox, or `workspace` with a draft or saved BYO credentials. Selecting the platform keeps saved workspace credentials. Both platform checks are read-only. Only a workspace connection test can create a temporary sandbox. The settings response exposes pricing and availability in `platform_sandbox` without returning platform endpoints or keys.
+
+Workspace sandbox reset is `workspace.sandbox.reset`, available to members, API keys and support administrators with `workspace.update` through `DELETE /api/v1/workspaces/current/sandbox`. It atomically removes this Workspace's backend, credential source, private E2B configuration and limit overrides. Repeated reset is supported. In-flight tasks retain their snapshots. The operation has `exposure='none'`, so MCP, Workspace assistant and plugin tools do not acquire it. The SDK proxy catalog is unchanged. `lbctl` requires `workspace.view` for its independent readback.
 
 The CLI capability response also advertises the existing `plugin.permissions.get` operation. Permission approval continues to use the existing account-only confirmation path. `lbctl` reads requested/effective permissions and directs the user to the WebUI extensions page in the selected Workspace.
 
@@ -120,6 +151,13 @@ converted into success, and writes are never automatically retried. Pipeline
 run timeouts retain the existing `unknown` outcome: a timeout does not establish
 that execution failed or was rolled back.
 
+Revision `0071_operation_log_unknown` accepts this outcome in the audit table.
+Run the Cloud release migration before starting the updated runtime. SQLite
+upgrades rebuild the log table, so allow space for the copy. Downgrade to
+`0070` requires that no `unknown` rows remain. Changing a stored outcome
+would invalidate its audit hash. A migration cannot recover earlier dropped
+events.
+
 Streaming scopes live in isolated producer tasks with bounded queues. Closing
 an Agent debug stream cancels its execution. Management-assistant streaming
 retains its existing detached-run behavior; use the explicit stop operation to
@@ -151,6 +189,14 @@ Workspace and plugin. Arguments cannot override the run ID or fall back to the
 legacy plugin path by omitting it. Plugin-only operations remain explicit and
 cannot be called with a run-bound context. Stream isolation also prevents one
 consumer's context from escaping into another consumer's task.
+
+An `ExecutionOperation` can opt into `shared_admission=True` when its placement
+and grant checks can share a short tenant transaction. The transaction closes
+before the handler runs. Run-bound calls and calls with an audit correlation
+keep separate checks. If the caller already owns a tenant transaction, admission
+uses the existing session without nesting a unit of work. A permission denial
+that the caller handles must not force a rollback of unrelated writes. This
+internal setting stays out of the public catalog.
 
 ### Workflow runs
 

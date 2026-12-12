@@ -38,7 +38,7 @@ async def test_controller_saturates_and_recovers_slots(global_cap, session_cap, 
     controller._assert_query_execution_active = AsyncMock(return_value=context)
     controller._try_claim_steering_before_session_slot = AsyncMock(return_value=False)
     sessions = defaultdict(lambda: SimpleNamespace(_semaphore=asyncio.Semaphore(session_cap)))
-    app.sess_mgr.get_session.side_effect = lambda query: sessions[query.launcher_id]
+    app.sess_mgr.get_scheduling_session = lambda query: sessions[query.launcher_id]
 
     gates = {}
     starts = []

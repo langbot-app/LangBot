@@ -429,7 +429,7 @@ test('saving explains what is missing instead of sending an incomplete task', as
   expect(callsTo(requests, 'POST', '')).toHaveLength(0);
 });
 
-test('editing a plugin schedule keeps its owner and complete handler spec', async ({
+test('editing a plugin schedule sends only the changed interval and metadata', async ({
   page,
 }) => {
   const requests = await openSchedules(page);
@@ -445,14 +445,7 @@ test('editing a plugin schedule keeps its owner and complete handler spec', asyn
   expect(puts[0].postDataJSON()).toEqual({
     name: 'Weekly cleanup',
     description: '',
-    schedule_type: 'interval',
     interval_seconds: 604800,
-    timezone: 'UTC',
-    timeout_seconds: 300,
-    retry_policy: { max_attempts: 0 },
-    misfire_policy: 'skip',
-    action_type: 'plugin_handler',
-    action_spec: pluginAction,
   });
   await row(page, 'Weekly cleanup').click();
   await expect(

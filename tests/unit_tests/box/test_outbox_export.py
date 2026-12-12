@@ -14,7 +14,7 @@ from langbot.pkg.box.service import BoxService
 from langbot_plugin.box.client import BoxRuntimeClient
 from langbot_plugin.box.errors import BoxError, BoxValidationError
 from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus
-from tests.unit_tests.box.test_box_service import _CONTEXT, make_app, make_query
+from tests.utils.box import BOX_CONTEXT as _CONTEXT, make_app, make_query
 from tests.utils.artifact_store import _artifact_store, seed_run  # noqa: F401 -- fixture
 
 

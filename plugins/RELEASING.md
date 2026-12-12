@@ -12,8 +12,9 @@ workflows and the catalog workflow in `../.github/workflows/`, using independent
 interpreters. LocalAgent requires `langbot-plugin>=0.7.18`; its CI installs the
 latest stable PyPI SDK with `uv sync --extra dev --upgrade-package langbot-plugin`
 and reports the installed version before checking contracts and tests. Its lockfile
-is a resolution snapshot. The other Runner tests retain their published SDK pins;
-keep these environments and lockfiles separate.
+is a resolution snapshot. Local development in `plugins/Runner` uses the in-tree SDK.
+Runner CI tests the pinned PyPI SDK separately before testing the in-tree SDK.
+Publish the required SDK before releasing plugins that raise their minimum version.
 
 From the repository root:
 

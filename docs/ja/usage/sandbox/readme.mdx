@@ -92,7 +92,39 @@ Host は LangBot / Box Runtime ユーザーの権限でコマンドを直接実�
 
 Docker、nsjail、E2B のいずれかと、`box.file_transfer_mode: network`・`box.workspace_mode: private`（既定値）が必要です。`host` バックエンドは隔離されないため、アシスタントは使用しません。クラウドは未対応です。使えない理由はパネルに表示されます。
 
-Docker と nsjail のファイルは Box Runtime の作業ディレクトリの `.langbot-durable-workspaces` にあります。バックアップに含め、コンテナ環境では永続ボリュームに置いてください。E2B では一時停止したサンドボックス内に残ります。
+ローカル保存の場合、Docker と nsjail のファイルは Box Runtime の作業ディレクトリの `.langbot-durable-workspaces` にあります。バックアップに含め、コンテナ環境では永続ボリュームに置いてください。E2B では一時停止したサンドボックス内に残ります。
+
+### アシスタントの保存先に JuiceFS を選ぶ
+
+大きなワークスペースを別のホストに移し、最初の処理で一部のファイルだけを読む場合に適しています。セルフホストの Linux 版 Docker または nsjail で使用できます。アシスタントは従来どおり `/workspace` を使います。通常の Agent の一時領域、添付ファイルの取り込み、Artifact の公開方法は変わりません。マネージド Cloud、E2B、Host は対象外です。
+
+1. Core、SDK、Box Runtime を一緒に更新します。Core の `workspaces` テーブルの対象行で `instance_uuid` を `INSTANCE_UUID` に、`uuid` を `WORKSPACE_UUID` に設定します。SDK 環境で Core のインスタンス UUID とワークスペース UUID から保存先の識別子を計算します。Box Runtime 自体の ID とは異なります。
+
+```sh
+owner=$(python - "$INSTANCE_UUID" "$WORKSPACE_UUID" <<'PY'
+import sys
+from langbot_plugin.box.juicefs_workspace import durable_owner
+from langbot_plugin.entities.io.context import ActionContext
+ctx = ActionContext(instance_uuid=sys.argv[1], workspace_uuid=sys.argv[2])
+print(durable_owner(ctx, "assistant"))
+PY
+)
+```
+
+2. Box Runtime で `LANGBOT_BOX_JUICEFS_ROOT` にカンマとコロンを含まない専用の絶対パスを設定します。各 Runtime に専用の Box データディレクトリを割り当てます。識別子ごとに独立した JuiceFS マウント、認証情報、キャッシュを用意し、`$LANGBOT_BOX_JUICEFS_ROOT/$owner` にマウントします。マウントと解除は管理者が行います。サンドボックスに渡すのは `files/` だけです。空のマウントであることを確認してからルートに `.langbot-owner` を新規作成し、先ほどの識別子を書き込みます。既存のマーカーは上書きしないでください。同じ識別子を扱うすべてのノードで同じボリュームとサブディレクトリを使い、キャッシュはノードごとに分けます。例えば、作成済みの専用ディレクトリに `juicefs quota set "$META_URL" --path "/$owner" --capacity 64M --inodes 4000` で制限を設定し、`--subdir "/$owner"` でマウントします。認証情報はマウントサービスで管理します。
+3. JuiceFS の `.config` を読めるように、マウントしたユーザーで Box を実行します。`--attr-cache=0s --entry-cache=0s --dir-entry-cache=0s` を指定し、負のキャッシュ、readdir キャッシュ、open キャッシュ、fast statfs、writeback は無効にします。Docker デーモンからも同じパスにアクセスでき、イメージには `stat` が必要です。マウントルートと `files/` の容量と inode の上限は、ワークスペースの容量制限と `box.limits.max_workspace_entries` 以下にします。使用量は JuiceFS のブロックと inode で集計します。
+4. 移行する場合は、まず `local` のまま必要なチェックポイントを復元します。書き込みを停止し、別途バックアップを取得して検証し、新しいマウントの `files/` にデータをコピーします。内容が一致し、バックアップから復元できることを確認してから元のモードでサンドボックスをリセットします。リセットは元のディレクトリとスナップショットを削除します。空のローカルディレクトリや復元済みのチェックポイントが残っていても切り替えられません。管理マーカーは移動しないでください。
+5. Core で保存先を選び、Core と Box を再起動します。省略時または `local` の場合はローカルディレクトリを使います。環境変数 `BOX__WORKSPACE_STORAGE__PROVIDER=juicefs` でも指定できます。
+
+```yaml
+box:
+  workspace_storage:
+    provider: juicefs
+```
+
+**運用と復旧**。同時に書き込めるのは 1 つのセッションだけです。`box.assistant_workspace_checkpoints` は無効にしてください。マウント、所有者、上限の確認に失敗すると Box はアクセスを拒否します。アシスタントにテストファイルを書かせ、次のターンで読み戻して確認できます。リセットや保存期間満了時にはリモートの作業ファイルも削除されます。
+
+異常終了後に `.langbot-active` が残る場合があります。マウントと所有者を確認し、旧 Runtime、コンテナ、書き込みプロセスのすべてを停止してバックアップを取った後に限り、このマーカーを削除して再試行します。所有者と配置世代のマーカーは残してください。
 
 ### 別の Runtime でアシスタントのワークスペースを復元する
 

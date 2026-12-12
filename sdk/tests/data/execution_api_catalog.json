@@ -6211,6 +6211,11 @@
           "title": "Operation Id",
           "type": "string"
         },
+        "model_selected": {
+          "default": false,
+          "title": "Model Selected",
+          "type": "boolean"
+        },
         "arguments": {
           "additionalProperties": {
             "$ref": "#/$defs/JsonValue"

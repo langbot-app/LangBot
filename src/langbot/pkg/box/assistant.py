@@ -23,6 +23,7 @@ from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.entities.io.context import ActionContext
 
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
+from .connector import _get_box_config
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
 
 SETTINGS_KEY = 'assistant_sandbox'
@@ -33,6 +34,8 @@ LAST_USED_EVERY = datetime.timedelta(hours=1)
 DEFAULT_RETENTION_DAYS = 30
 IDLE_SEC = 600
 QUOTA_MB = 2048
+_JUICEFS_BACKENDS = ('docker', 'nsjail')
+_JUICEFS_BACKEND_ERROR = 'JuiceFS assistant workspaces require a Docker or nsjail Box Runtime on Linux'
 #: How long a call waits for another conversation to finish its command.
 WAIT_SEC = 60
 MAX_TIMEOUT_SEC = 120
@@ -77,6 +80,7 @@ class AssistantSandbox:
     def __init__(self, box):
         self.box = box
         self.ap = box.ap
+        self._storage_mismatch = False
         self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
     @contextlib.asynccontextmanager
@@ -104,6 +108,20 @@ class AssistantSandbox:
         except pydantic.ValidationError:
             return Settings()
 
+    def _uses_juicefs(self) -> bool:
+        return _get_box_config(self.ap).get('workspace_storage', {}).get('provider') == 'juicefs'
+
+    async def _require_juicefs_workspace(self, context, backend) -> None:
+        from .checkpoints import WorkspaceCheckpoints
+
+        if backend not in _JUICEFS_BACKENDS:
+            raise BoxValidationError(_JUICEFS_BACKEND_ERROR)
+        raw, head = await WorkspaceCheckpoints(self.ap).current(context)
+        # clear() leaves an empty writer fence. Keep it, but never hide an old
+        # snapshot by silently starting with an empty JuiceFS directory.
+        if raw is not None and (head.get('entries') != [] or head.get('blobs') != {} or 'activity' in head):
+            raise BoxValidationError('Restore or reset the previous assistant checkpoint before switching to JuiceFS')
+
     async def state(self, context) -> dict:
         """Whether it can be used, and if not why: a code the interface explains."""
         settings = await self.settings(context)
@@ -113,7 +131,11 @@ class AssistantSandbox:
             return {**result, 'state': 'disabled'}
         if box.managed_admission_required:
             return {**result, 'state': 'unsupported'}
+        juicefs = self._uses_juicefs()
+        if juicefs and getattr(box.client, 'supports_juicefs_workspace', False) is not True:
+            return {**result, 'state': 'outdated', 'reason': 'JuiceFS requires an updated Box SDK'}
         status = await box.get_status(context)
+        features = status.get('features', ())
         backend = status.get('backend') or {}
         result['backend'] = backend.get('name')
         if not status.get('available'):
@@ -124,9 +146,23 @@ class AssistantSandbox:
             }
         if backend.get('name') == 'host':
             return {**result, 'state': 'unsafe'}
-        if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in status.get('features', ()):
+        if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in features:
             return {**result, 'state': 'outdated'}
-        if 'durable_turn_release' in status.get('features', ()):
+        self._storage_mismatch = not juicefs and 'juicefs_workspace' in features
+        if self._storage_mismatch:
+            return {
+                **result,
+                'state': 'backend_unavailable',
+                'reason': 'Box Runtime uses JuiceFS but Core selected local storage',
+            }
+        if juicefs:
+            if 'juicefs_workspace' not in features:
+                return {**result, 'state': 'outdated', 'reason': 'JuiceFS requires an updated Box Runtime'}
+            try:
+                await self._require_juicefs_workspace(context, result['backend'])
+            except BoxValidationError as exc:
+                return {**result, 'state': 'backend_unavailable', 'reason': str(exc)}
+        if 'durable_turn_release' in features:
             result['supports_turn_release'] = True
         if not settings.enabled:
             return {**result, 'state': 'off'}
@@ -141,7 +177,10 @@ class AssistantSandbox:
         kept = await self.box.client.get_durable_workspace(
             ASSISTANT_WORKSPACE, action_context=self.box._action_context(execution)
         )
-        return {**state, **kept, 'quota_bytes': await self._quota(context) * 1024 * 1024}
+        quota = await self._quota(context) * 1024 * 1024
+        if self._uses_juicefs() and kept.get('quota_bytes') is not None:
+            quota = min(quota, kept['quota_bytes'])
+        return {**state, **kept, 'quota_bytes': quota}
 
     async def update(self, context, *, enabled: bool | None = None, network: bool | None = None) -> dict:
         settings = await self.settings(context)
@@ -149,6 +188,10 @@ class AssistantSandbox:
             update={k: v for k, v in (('enabled', enabled), ('network', network)) if v is not None}
         )
         async with self._lock(context):
+            if changed != settings and (self._uses_juicefs() or self._storage_mismatch):
+                state = await self.state(context)
+                if state['state'] not in ('ready', 'off'):
+                    raise SandboxUnavailable(state['state'])
             async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
                 await upsert_workspace_metadata(
                     uow,
@@ -199,8 +242,7 @@ class AssistantSandbox:
             self.ap.logger.warning(f'Could not record use of the assistant sandbox: {type(exc).__name__}')
 
     def _checkpoints_enabled(self):
-        config = getattr(getattr(self.ap, 'instance_config', None), 'data', {}) or {}
-        return (config.get('box') or {}).get('assistant_workspace_checkpoints') is True
+        return _get_box_config(self.ap).get('assistant_workspace_checkpoints') is True
 
     async def checkpoint(self, context, *, restore=False):
         if not self._checkpoints_enabled():
@@ -239,6 +281,21 @@ class AssistantSandbox:
 
     async def _delete_workspace(self, execution, spec, *, idle_since=None):
         action = self.box._action_context(execution)
+        if self._uses_juicefs():
+            from .checkpoints import WorkspaceCheckpoints
+
+            async def delete_volume_files():
+                # Recheck after the lock wait. Never clear the old provider's snapshot.
+                await self._require_juicefs_workspace(execution, spec.backend)
+                return await self.box.client.delete_durable_workspace(
+                    spec, action_context=action, only_if_asleep=idle_since is not None
+                )
+
+            if idle_since is None:
+                return await delete_volume_files()
+            return await WorkspaceCheckpoints(self.ap).delete_if_idle(
+                execution, delete_volume_files, idle_since=idle_since
+            )
 
         async def delete_local():
             if idle_since is not None and self._checkpoints_enabled() and spec.backend in ('docker', 'nsjail'):
@@ -295,7 +352,7 @@ class AssistantSandbox:
             execution, spec = await self._spec(context)
             if not await self._delete_workspace(execution, spec, idle_since=last_used):
                 return False
-            if not self._checkpoints_enabled():
+            if not self._checkpoints_enabled() and not self._uses_juicefs():
                 await self._set_last_used(context.workspace_uuid, None)
         return True
 
@@ -354,6 +411,8 @@ class AssistantSandbox:
     async def _payload(self, context) -> tuple[dict, dict]:
         settings = await self.settings(context)
         selection = await self.box.resolve_workspace_selection(context)
+        if self._uses_juicefs() and selection['backend'] not in _JUICEFS_BACKENDS:
+            raise BoxValidationError(_JUICEFS_BACKEND_ERROR)
         payload = {
             'session_id': ASSISTANT_WORKSPACE,
             'durable_workspace': ASSISTANT_WORKSPACE,

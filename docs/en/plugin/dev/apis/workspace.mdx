@@ -46,7 +46,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 A Runner receives a run-bound proxy as `ctx.api.workspace`. It offers the same methods and is authorized by the same installation grants; the difference is that LangBot records each call against the current run.
 
-The Agent or Chat that started the run may restrict which workspace operations the model should see. That selection is delivered in `ctx.resources.workspace_operations`. A Runner that exposes workspace operations to a model as tools should offer only those, and offer none when the list is empty. LangBot's built-in LocalAgent does exactly this.
+A general-purpose Runner can declare `workspace_operations: ['*']` to offer the full public plugin catalog. Grant operations such as `bot.list` and `skill.create` in **Plugin permissions**, then select the subset for the Agent or Chat. Expose only `ctx.resources.workspace_operations` to the model. An empty list grants no operations. In a custom bridge, use `await ctx.api.workspace.call_selected(operation_id, arguments)` so Core verifies both the run selection and current installation grants.
 
 ## Results and errors
 

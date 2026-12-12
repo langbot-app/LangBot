@@ -7,6 +7,12 @@
 
 ---
 
+## 持久助手工作区的存储选择
+
+Core 在 INIT 中发送 `box.workspace_storage.provider`，选择 JuiceFS 时要求 SDK 与 Box Runtime 确认能力。普通临时工作区保持 Runtime 私有目录。部署方在每个写入节点上为同一持久 owner 准备专属挂载，Box 只向 Docker 或 nsjail 绑定 `files/`。Core、Runner 和沙盒均不接收 JuiceFS 凭据。详细步骤见[助手沙盒配置](../../docs/zh/usage/sandbox/readme.mdx)。
+
+`juicefs_workspace.py` 先核对挂载、缓存设置与归属。持锁期间核对部署代次，原子创建活跃标记，等根目录与子树的原生容量和 inode 配额生效后才允许启动。执行和文件操作检查目录身份，使用 statvfs 读取额度。停止后才释放标记和锁，失联时保留标记以阻止误接管。部署必须先停止旧写入者再迁移，不能依赖多客户端配额计数提供一致性。重置只移除工作子树。工作区快照与 JuiceFS 互斥，显式发布仍走原有 Artifact 授权。
+
 ## 1. 全局架构
 
 ```

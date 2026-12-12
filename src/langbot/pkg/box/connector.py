@@ -15,7 +15,7 @@ from langbot_plugin.runtime.io.handler import Handler
 from langbot_plugin.runtime.io.connection import Connection
 
 from langbot_plugin.box.client import ActionRPCBoxClient
-from langbot_plugin.box.errors import BoxRuntimeUnavailableError
+from langbot_plugin.box.errors import BoxRuntimeUnavailableError, BoxValidationError
 from langbot_plugin.box.security import (
     BOX_CONTROL_TOKEN_ENV,
     BOX_CONTROL_TOKEN_HEADER,
@@ -58,7 +58,23 @@ def _get_box_config(ap) -> dict:
     """
     instance_config = getattr(ap, 'instance_config', None)
     config_data = getattr(instance_config, 'data', {}) if instance_config is not None else {}
-    return dict(config_data.get('box', {}) or {})
+    config = dict(config_data.get('box', {}) or {})
+    storage = config.get('workspace_storage', {})
+    if (
+        not isinstance(storage, dict)
+        or storage.keys() - {'provider'}
+        or storage.get('provider', 'local') not in ('local', 'juicefs')
+    ):
+        raise BoxValidationError('box.workspace_storage accepts only provider: local or juicefs')
+    if storage.get('provider') == 'juicefs':
+        admission = config.get('admission') or {}
+        if getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False) or admission.get('required'):
+            raise BoxValidationError('JuiceFS requires a self-hosted Box without managed admission')
+        if config.get('backend', 'local') not in ('local', 'docker', 'nsjail'):
+            raise BoxValidationError('JuiceFS requires a Docker or nsjail Box Runtime on Linux')
+        if config.get('assistant_workspace_checkpoints'):
+            raise BoxValidationError('JuiceFS cannot be combined with box.assistant_workspace_checkpoints')
+    return config
 
 
 def _get_runtime_endpoint(box_cfg: dict) -> str:

@@ -18,7 +18,7 @@ from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.box.workspace import BoxWorkspaceSession
 from tests.unit_tests.box.test_box_admission import _CONTEXT, _controller, _snapshot
-from tests.unit_tests.box.test_box_service import FakeBackend, _InProcessBoxRuntimeClient, make_app
+from tests.utils.box import FakeBackend, InProcessBoxRuntimeClient, make_app
 
 
 class LocalBox:
@@ -28,7 +28,7 @@ class LocalBox:
         self.backend.name = 'docker'
         self.runtime = BoxRuntime(app.logger, backends=[self.backend], data_dir=directory)
         self.runtime.init({'limits': {'max_sessions': capacity}})
-        self.client = _InProcessBoxRuntimeClient(app.logger, self.runtime, namespace_sessions=True)
+        self.client = InProcessBoxRuntimeClient(app.logger, self.runtime, namespace_sessions=True)
         self.service = BoxService(app, client=self.client)
         self.contexts = {
             ws: ExecutionContext(instance_uuid='instance-a', workspace_uuid=ws, placement_generation=1)

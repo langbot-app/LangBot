@@ -1,7 +1,8 @@
-"""Self-tests for the 27-module static dependency graph gate."""
+"""Self-tests for the static dependency graph and operation boundaries."""
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 import subprocess
@@ -15,6 +16,92 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS_DIR.parents[1]
 GATE = SCRIPTS_DIR / 'check_module_graph.py'
 GRAPH_FILE = SCRIPTS_DIR / 'module_graph.json'
+
+
+def _operation_name_branches(tree):
+    identifiers = {'action', 'operation_id'}
+
+    def identifier(expr):
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == 'getattr':
+            return (
+                len(expr.args) >= 2
+                and isinstance(expr.args[1], ast.Constant)
+                and expr.args[1].value in {'action', 'operation_id'}
+            )
+        return (isinstance(expr, ast.Name) and expr.id in identifiers) or (
+            isinstance(expr, ast.Attribute) and expr.attr in {'action', 'operation_id'}
+        )
+
+    def fixed(expr):
+        if isinstance(expr, ast.Constant):
+            return isinstance(expr.value, str)
+        if isinstance(expr, ast.Name):
+            return expr.id.isupper()
+        if isinstance(expr, ast.Attribute):
+            return expr.attr.isupper() or (expr.attr == 'value' and fixed(expr.value))
+        if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name):
+            return expr.func.id in {'set', 'frozenset'} and len(expr.args) == 1 and fixed(expr.args[0])
+        return isinstance(expr, (ast.Set, ast.Tuple, ast.List, ast.Dict))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and identifier(node.value):
+            identifiers.update(target.id for target in node.targets if isinstance(target, ast.Name))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            left = node.left
+            for right in node.comparators:
+                if (identifier(left) and fixed(right)) or (identifier(right) and fixed(left)):
+                    yield node
+                    break
+                left = right
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in {'startswith', 'endswith'} and identifier(node.func.value):
+                yield node
+        elif isinstance(node, ast.Match) and identifier(node.subject):
+            yield node
+
+
+class OperationDispatchTests(unittest.TestCase):
+    def test_generic_execution_uses_operation_metadata(self):
+        root = REPO_ROOT / 'src/langbot/pkg/api/application'
+        branches = []
+        for filename, name in [('api.py', 'ApplicationAPI'), ('execution.py', 'ExecutionAPI')]:
+            tree = ast.parse((root / filename).read_text(encoding='utf-8'))
+            api = next(cls for cls in tree.body if isinstance(cls, ast.ClassDef) and cls.name == name)
+            for method in api.body:
+                if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if method.name == '__init__':
+                    continue
+                for node in _operation_name_branches(method):
+                    branches.append(f'{filename}:{node.lineno} {name}.{method.name}: {ast.unparse(node)}')
+        tree = ast.parse((root / 'service_operations.py').read_text(encoding='utf-8'))
+        adapter = next(fn for fn in tree.body if isinstance(fn, ast.FunctionDef) and fn.name == '_operation')
+        for node in _operation_name_branches(adapter):
+            branches.append(f'service_operations.py:{node.lineno} _operation: {ast.unparse(node)}')
+        if branches:
+            self.fail('Move operation-name policies into metadata or adapters.\n' + '\n'.join(branches))
+
+    def test_distinguishes_name_policies_from_dispatch_and_authorization(self):
+        for expr in (
+            "action != 'vector_search'",
+            'action not in STORAGE_ACTIONS',
+            "operation.action == 'call_tool'",
+            "spec.operation_id.startswith(('one.', 'two.'))",
+            "spec.operation_id in {'one', 'two'}",
+            'Actions.EXPORT.value == operation.action',
+            "getattr(operation, 'action') in ACTIONS",
+            'name = operation.action\nif name in ACTIONS: pass',
+        ):
+            self.assertTrue(list(_operation_name_branches(ast.parse(expr))), expr)
+        for expr in (
+            'handler.actions[operation.action]',
+            'operation.action not in handler.actions',
+            'spec.operation_id not in context.allowed_operation_ids',
+            "capability not in grants['capabilities']",
+            "operation.scope == 'run'",
+        ):
+            self.assertFalse(list(_operation_name_branches(ast.parse(expr))), expr)
 
 
 class ModuleGraphGateTests(unittest.TestCase):
@@ -73,6 +160,60 @@ class ModuleGraphGateTests(unittest.TestCase):
             self.assertIn('FORBIDDEN_MODULE_EDGE', bad.stdout)
             self.assertIn('langbot.pkg.config', bad.stdout)
             self.assertIn('langbot.pkg.pipeline', bad.stdout)
+
+    def test_checks_literal_importlib_calls_with_the_same_edge_rules(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / 'src/langbot/pkg'
+            for mod in ('box', 'platform'):
+                (pkg / mod).mkdir(parents=True)
+            graph = self._write_graph(
+                root,
+                {
+                    'box': {'layer': 'infrastructure', 'depends_on': [], 'private_submodules': ['internal']},
+                    'platform': {'layer': 'domain', 'depends_on': ['box']},
+                },
+            )
+            (pkg / 'platform/good.py').write_text(
+                "from importlib import import_module as load\nload(name='langbot.pkg.box.service')\n",
+                encoding='utf-8',
+            )
+            (pkg / 'box/good.py').write_text(
+                dedent("""\
+                    import importlib
+                    import typing
+                    if typing.TYPE_CHECKING:
+                        importlib.import_module('langbot.pkg.platform.delivery')
+                    importlib.import_module(configured_module)
+                    registry.import_module('langbot.pkg.platform.delivery')
+                """),
+                encoding='utf-8',
+            )
+            good = self._run(root, graph, '--strict')
+            self.assertEqual(good.returncode, 0, (good.stdout, good.stderr))
+
+            (pkg / 'box/bad.py').write_text(
+                dedent("""\
+                    import importlib
+                    import importlib as lib
+                    importlib.import_module('langbot.pkg.platform.delivery')
+                    lib.import_module('..platform.delivery', __package__)
+                    def load():
+                        from importlib import import_module
+                        return import_module('langbot.pkg.platform.delivery')
+                    __import__('langbot.pkg.platform.delivery')
+                """),
+                encoding='utf-8',
+            )
+            (pkg / 'platform/bad.py').write_text(
+                "from importlib import import_module as load\nload('.internal', package='langbot.pkg.box')\n",
+                encoding='utf-8',
+            )
+            bad = self._run(root, graph)
+            self.assertEqual(bad.returncode, 1)
+            for line in (3, 4, 7, 8):
+                self.assertIn(f'box/bad.py:{line}: FORBIDDEN_MODULE_EDGE', bad.stdout)
+            self.assertIn('platform/bad.py:2: PRIVATE_SUBMODULE_IMPORT', bad.stdout)
 
     def test_enforces_private_submodules_hide_internals(self):
         with TemporaryDirectory() as tmp:

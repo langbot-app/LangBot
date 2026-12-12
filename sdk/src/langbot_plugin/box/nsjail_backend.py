@@ -415,6 +415,7 @@ class NsjailBackend(BaseSandboxBackend):
             if (
                 spec.host_path is not None
                 and spec.host_path_mode == BoxHostMountMode.READ_WRITE
+                and spec._workspace_bind_identity is None
             ):
                 os.makedirs(spec.host_path, exist_ok=True)
             (session_dir / "meta.json").write_text(json.dumps(meta, indent=2))

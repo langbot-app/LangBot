@@ -212,6 +212,30 @@ class MonitoringService(ExecutionDetailsMixin):
     def _summary_writer(self):
         return SessionSummaryWriter(self.ap.persistence_mgr.get_db_engine())
 
+    async def initialize_session_summaries(self, workspace: str) -> None:
+        """Only OSS can repair history at startup before any writers start."""
+        from ....persistence.mgr import PersistenceMode
+        from ....persistence.session_summary_backfill import (
+            SessionSummaryBackfill,
+            initialization_pending,
+            require_initialized,
+        )
+
+        persistence = self.ap.persistence_mgr
+        async with self._summary_session(workspace) as session:
+            if persistence.mode != PersistenceMode.OSS_COMPAT:
+                await require_initialized(session, workspace)
+                return
+            if not await initialization_pending(session, workspace):
+                return
+
+        backfill = SessionSummaryBackfill(
+            functools.partial(self._summary_session, write=True), persistence.get_db_engine()
+        )
+        self.ap.logger.info(f'Initializing session summaries for Workspace {workspace} before starting services.')
+        await backfill.run(workspace)
+        self.ap.logger.info(f'Session summaries for Workspace {workspace} initialized; continuing startup.')
+
     @asynccontextmanager
     async def _summary_write_session(self, workspace: str, operation='monitoring.summary'):
         from ....persistence.session_summary_backfill import require_initialized

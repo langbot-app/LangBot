@@ -46,7 +46,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 Runner では、実行に紐づいたプロキシを `ctx.api.workspace` として受け取ります。メソッドも、認可に使われるインストールの許可も同じです。違いは、LangBot が各呼び出しを現在の実行に記録する点です。
 
-実行を開始した Agent やチャットが、モデルに見せるワークスペース操作を絞り込んでいる場合があります。その選択は `ctx.resources.workspace_operations` で渡されます。ワークスペース操作をツールとしてモデルに提供する Runner は、この中の操作だけを提供し、リストが空なら何も提供しないでください。LangBot 組み込みの LocalAgent もそのように動作します。
+汎用 Runner では `workspace_operations: ['*']` でプラグイン向けの公開操作をすべて選択肢にできます。まず **プラグイン権限** で `bot.list` や `skill.create` などを許可し、Agent またはチャットで必要な操作を選択します。モデルには `ctx.resources.workspace_operations` の操作だけを公開してください。空なら何も公開しません。独自のブリッジでは `await ctx.api.workspace.call_selected(operation_id, arguments)` を使うと、Core が実行時の選択と現在のインストール権限を再確認します。
 
 ## 戻り値とエラー
 

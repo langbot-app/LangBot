@@ -23,7 +23,7 @@ import httpx
 import pytest
 
 from tests.e2e.test_network_file_plugin_runtime import _turn
-from tests.e2e.test_runner_plugin_runtime import QA_RUNNER_ID, _ensure_qa_plugin, _init_and_auth, _wait_for_qa_runner
+from tests.e2e.utils.runner_runtime import QA_RUNNER_ID, ensure_qa_plugin, init_and_auth, wait_for_runner
 from tests.e2e.test_skill_network_runtime import _TOOLS, _assert_probe, _create_agent_bot, _probe, _write_skill_runner
 from tests.e2e.test_skill_persistence_replicas import _data
 from tests.integration.skill.test_persistent_skill_replicas import _NAME, _PNG, _zip_package
@@ -75,7 +75,7 @@ def test_content_survives_deployment_replacement(deployment):
     if deployment.phase == 'seed':
         if 'content' in deployment.state:
             pytest.fail('Content was already seeded; verification must not recreate it')
-        token = _init_and_auth(client)
+        token = init_and_auth(client)
         headers = {'Authorization': 'Bearer ' + token}
         first = _data(
             client.post(
@@ -160,7 +160,7 @@ def test_runner_and_grants_survive_deployment_replacement(deployment, tmp_path, 
         if 'content' not in deployment.state:
             pytest.fail('Seed content before the Runner')
         content = deployment.state['content']
-        token = _init_and_auth(client)
+        token = init_and_auth(client)
         headers = {'Authorization': 'Bearer ' + token}
         selection = _data(
             client.put(
@@ -183,7 +183,7 @@ def test_runner_and_grants_survive_deployment_replacement(deployment, tmp_path, 
         source = tmp_path / 'qa-runner'
         _write_skill_runner(source)
         package = Path(shutil.make_archive(str(tmp_path / 'qa-runner'), 'zip', root_dir=source))
-        _ensure_qa_plugin(client, token, package)
+        ensure_qa_plugin(client, token, package)
         grant = _data(client.get(_PERMISSIONS, headers=headers))
         assert grant['enabled'] and not grant['pending_confirmation']
         assert set(grant['grants']['capabilities']) == {'sandbox', 'bot.message.send'}
@@ -221,7 +221,7 @@ def test_runner_and_grants_survive_deployment_replacement(deployment, tmp_path, 
         pytest.fail('Runner seed state is missing')
     saved = deployment.state['runner']
     headers = {'Authorization': 'Bearer ' + saved['token']}
-    assert QA_RUNNER_ID in _wait_for_qa_runner(client, saved['token'], timeout=90)
+    assert QA_RUNNER_ID in wait_for_runner(client, saved['token'], timeout=90)
     assert _data(client.get(_PERMISSIONS, headers=headers)) == saved['grant']
     current = _data(client.get('/api/v1/skills/' + saved['draft_name'], headers=headers))['skill']
     assert current['revision'] == saved['draft_revision']

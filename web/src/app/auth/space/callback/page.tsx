@@ -30,6 +30,8 @@ import { consumeSpaceBindReturnPath } from '@/app/infra/space-bind-return';
 
 type SpaceOAuthLoginResult = {
   token: string;
+  /** Set instead of credentials when LangBot Desktop requested the sign-in. */
+  handoff?: 'completed';
   user?: string;
   workspace_uuid?: string;
   principal_type?: 'account' | 'support_admin';
@@ -81,7 +83,7 @@ function SpaceOAuthCallbackContent() {
   } | null>(null);
 
   const [status, setStatus] = useState<
-    'loading' | 'confirm' | 'success' | 'error'
+    'loading' | 'confirm' | 'success' | 'handoff' | 'error'
   >('loading');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [terminalErrorCode, setTerminalErrorCode] = useState<
@@ -111,6 +113,13 @@ function SpaceOAuthCallbackContent() {
           launchAssertion,
         );
         if (!isMountedRef.current) {
+          return;
+        }
+
+        // LangBot Desktop started this sign-in and collects the session
+        // itself; this browser stays signed out.
+        if (response.handoff === 'completed') {
+          setStatus('handoff');
           return;
         }
 
@@ -214,6 +223,11 @@ function SpaceOAuthCallbackContent() {
           `${window.location.origin}/auth/space/callback?mode=bind`,
         );
         if (!isMountedRef.current) {
+          return;
+        }
+
+        if ((response as { handoff?: string }).handoff === 'completed') {
+          setStatus('handoff');
           return;
         }
 
@@ -371,6 +385,7 @@ function SpaceOAuthCallbackContent() {
               (isBindMode
                 ? t('account.bindSpaceSuccess')
                 : t('common.spaceLoginSuccess'))}
+            {status === 'handoff' && t('common.desktopHandoffTitle')}
             {status === 'error' &&
               (terminalErrorCode
                 ? t(`account.${terminalErrorCode}Title`)
@@ -383,6 +398,7 @@ function SpaceOAuthCallbackContent() {
               t('common.spaceLoginProcessingDescription')}
             {status === 'confirm' && t('account.bindSpaceConfirmDescription')}
             {status === 'success' && t('common.spaceLoginSuccessDescription')}
+            {status === 'handoff' && t('common.desktopHandoffDescription')}
             {status === 'error' && errorMessage}
           </CardDescription>
         </CardHeader>
@@ -418,7 +434,7 @@ function SpaceOAuthCallbackContent() {
               </div>
             </>
           )}
-          {status === 'success' && (
+          {(status === 'success' || status === 'handoff') && (
             <CheckCircle2 className="h-12 w-12 text-green-500" />
           )}
           {status === 'error' && (

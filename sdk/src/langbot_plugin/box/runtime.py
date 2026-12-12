@@ -9,6 +9,7 @@ import hashlib
 import heapq
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import posixpath
@@ -26,12 +27,14 @@ from langbot_plugin.runtime.event_loop_monitor import EventLoopLagMonitor
 from langbot_plugin.runtime.bounded_executor import (
     blocking_work_scope,
     run_blocking_with_backpressure,
+    run_blocking_cleanup,
 )
 
 from .backend import BaseSandboxBackend, CLISandboxBackend, DockerBackend
 from .artifact_cache import ArtifactCache
 from .host_backend import HostProcessBackend
 from .identity import BoxIdentity
+from .juicefs_workspace import JuiceFSWorkspace, durable_owner, storage_provider
 from .e2b_recovery import ManagedE2BRecovery
 from .nsjail_backend import NsjailBackend
 from .errors import (
@@ -64,7 +67,9 @@ from .models import (
     SandboxAdmissionGrant,
     SandboxAdmissionPolicy,
     SandboxAdmissionRevocation,
+    SandboxUsageRecord,
 )
+from .usage import SandboxUsageOutbox
 from .tenancy import (
     box_namespace,
     box_runtime_namespace,
@@ -169,6 +174,14 @@ class _RuntimeSession:
     closing: bool = False
     idle_ttl_sec: int | None = None
     owned_workspace: tuple[str, int, int] | None = None
+    active_started_at: float = dataclasses.field(default_factory=time.time)
+    billed_up_to: float = 0.0
+    billing_window_index: int = 0
+    sandbox_config_revision: int | None = None
+    confirmed_at: float = 0.0
+    usage_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
+    template: str = ""
+    juicefs: JuiceFSWorkspace | None = None
     durable_turns: set[str] | None = None
     recovery_owner: str | None = None
     managed_turns: set[str] | None = None
@@ -277,6 +290,8 @@ class BoxRuntime:
                 )
 
         self._box_config: dict = self._sanitize_box_config(raw_box_config)
+        self.workspace_storage = storage_provider(self._box_config)
+        self._storage_initialized = False
 
         # Build backend list
         if backends is None:
@@ -371,6 +386,7 @@ class BoxRuntime:
         self._active_exec_counts: collections.Counter[str] = collections.Counter()
         self._closing_session_tasks: dict[str, asyncio.Task[None]] = {}
         self._background_tasks: set[asyncio.Task] = set()
+        self._checkpoint_task: asyncio.Task | None = None
         self._identity = BoxIdentity(
             logger,
             instance_id
@@ -384,6 +400,9 @@ class BoxRuntime:
         self.instance_id = self._identity.instance_id
         self._e2b_recovery = ManagedE2BRecovery(
             self._identity.data_dir, self.instance_id, logger
+        )
+        self._usage_outbox = SandboxUsageOutbox(
+            self._identity.data_dir, self.instance_id
         )
         self._artifact_cache: ArtifactCache | None = None
         self._artifact_cache_init_lock = asyncio.Lock()
@@ -567,6 +586,19 @@ class BoxRuntime:
             raise ValueError(
                 "Artifact cache limits require a Box Runtime restart after first use"
             )
+        provider = storage_provider(candidate_config)
+        if provider != self.workspace_storage and (
+            self._storage_initialized
+            or self.workspace_storage == "juicefs"
+            or self._sessions
+            or self._creating_session_tasks
+            or self._closing_sessions
+        ):
+            raise ValueError(
+                "Changing workspace storage requires restarting Box Runtime"
+            )
+        self.workspace_storage = provider
+        self._storage_initialized = True
         self._box_config = candidate_config
         self.max_sessions = max_sessions
         self.max_managed_processes = max_managed_processes
@@ -699,6 +731,15 @@ class BoxRuntime:
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
     ) -> None:
+        if spec.credential_source == "platform" and (
+            spec.backend != "e2b"
+            or spec.e2b_config is None
+            or spec.sandbox_config_revision is None
+            or spec.durable_workspace is not None
+        ):
+            raise BoxAdmissionError(
+                "Platform usage requires a versioned, ephemeral E2B connection"
+            )
         if spec.durable_workspace and (self.admission_required or context is None):
             raise BoxValidationError(
                 "Durable workspaces require a self-hosted Box with private network workspaces"
@@ -745,9 +786,32 @@ class BoxRuntime:
 
     def _durable_owner(self, context: ActionContext, name: str) -> str:
         # Placements and sessions come and go; the Workspace and the name stay.
-        return hashlib.sha256(
-            (box_namespace(context) + ":" + name).encode()
-        ).hexdigest()[:40]
+        return durable_owner(context, name)
+
+    def _juicefs_workspace(self, context: ActionContext, name: str) -> JuiceFSWorkspace:
+        if not self._can_cleanup_orphans or self.admission_required:
+            raise BoxValidationError("JuiceFS requires a locked self-hosted Runtime")
+        root = Path(os.environ.get("LANGBOT_BOX_JUICEFS_ROOT", ""))
+        if not root.is_absolute() or any(c in str(root) for c in ":,"):
+            raise BoxValidationError(
+                "Set LANGBOT_BOX_JUICEFS_ROOT to an absolute Runtime path without commas or colons"
+            )
+        owner = self._durable_owner(context, name)
+        local = (
+            Path(self._runtime_workspace_root()) / ".langbot-durable-workspaces" / owner
+        )
+        if os.path.lexists(local):
+            raise BoxSessionConflictError(
+                "Migrate the existing local workspace before selecting JuiceFS"
+            )
+        return JuiceFSWorkspace(root, owner, context.placement_generation)
+
+    async def _juicefs_usage(self, session: _RuntimeSession) -> tuple[int, int]:
+        return await self._artifact_work(
+            session.juicefs.usage,
+            session.info.workspace_quota_mb,
+            self.max_workspace_entries,
+        )
 
     def _durable_path(self, context: ActionContext, name: str) -> Path:
         root = self._runtime_workspace_root()
@@ -841,7 +905,9 @@ class BoxRuntime:
                 for owner, key in self._failed_start_workspaces.values()
                 if key == (context.instance_uuid, context.workspace_uuid)
             ]
-        owners = [s.owned_workspace for s in sessions if s.owned_workspace is not None]
+        remote = [s for s in sessions if s.juicefs is not None]
+        local = [s for s in sessions if s.juicefs is None]
+        owners = [s.owned_workspace for s in local if s.owned_workspace is not None]
         for index, owner in enumerate([*owners, *failed_workspaces]):
             host_roots.append((f"workspace-{index}", Path(owner[0]), "root", None))
 
@@ -849,14 +915,28 @@ class BoxRuntime:
         for directory in directories:
             directory["scope"] = "runtime_host"
 
+        for index, session in enumerate(remote):
+            async with session.lock:
+                if session.closing:
+                    continue
+                used, entries = await self._juicefs_usage(session)
+                directories.append(
+                    {
+                        "key": f"juicefs-{index}",
+                        "path": DEFAULT_BOX_MOUNT_PATH,
+                        "kind": "root",
+                        "exists": True,
+                        "size_bytes": used,
+                        "file_count": entries,
+                        "error_count": 0,
+                        "scope": "sandbox_sessions",
+                    }
+                )
         sandbox_reports = await asyncio.gather(
-            *(
-                self._sandbox_session_storage(runtime_session)
-                for runtime_session in sessions
-            ),
+            *(self._sandbox_session_storage(s) for s in local),
             return_exceptions=True,
         )
-        directories.extend(self._aggregate_sandbox_storage(sessions, sandbox_reports))
+        directories.extend(self._aggregate_sandbox_storage(local, sandbox_reports))
         return {
             "size_bytes": storage_total_bytes(directories),
             "directories": directories,
@@ -1026,7 +1106,14 @@ done
         policy = self._admission_policy
         # A Workspace-owned (BYO) E2B sandbox runs on the tenant's own E2B
         # account: it keeps the Host's profile network and resource defaults.
-        byo_e2b = policy.required_backend == "e2b" and spec.e2b_config is not None
+        byo_e2b = (
+            policy.required_backend == "e2b"
+            and spec.e2b_config is not None
+            and spec.credential_source != "platform"
+        )
+        platform_e2b = (
+            policy.required_backend == "e2b" and spec.credential_source == "platform"
+        )
         if spec.network != BoxNetworkMode.OFF and not byo_e2b:
             raise BoxAdmissionError("Managed sandbox network access is disabled")
         if spec.mount_path != DEFAULT_BOX_MOUNT_PATH:
@@ -1068,15 +1155,19 @@ done
             "workspace_quota_mb": policy.workspace_quota_mb,
         }
         if not byo_e2b:
-            update.update(
-                {
-                    "network": BoxNetworkMode.OFF,
-                    "cpus": policy.cpus,
-                    "memory_mb": policy.memory_mb,
-                    "pids_limit": policy.pids_limit,
-                    "read_only_rootfs": policy.read_only_rootfs,
-                }
-            )
+            non_byo_update = {
+                "network": BoxNetworkMode.OFF,
+                "pids_limit": policy.pids_limit,
+                "read_only_rootfs": policy.read_only_rootfs,
+            }
+            if not platform_e2b:
+                non_byo_update.update(
+                    {
+                        "cpus": policy.cpus,
+                        "memory_mb": policy.memory_mb,
+                    }
+                )
+            update.update(non_byo_update)
         return spec.model_copy(update=update)
 
     def _workspace_session_ids_locked(self, context: ActionContext) -> list[str]:
@@ -1699,6 +1790,9 @@ done
     async def _enforce_network_workspace_quota(
         self, session: _RuntimeSession, spec: BoxSpec, phase: str
     ) -> None:
+        if session.juicefs is not None:
+            await self._juicefs_usage(session)
+            return
         if spec.workspace_quota_mb <= 0:
             return
         limit = spec.workspace_quota_mb * 1024 * 1024
@@ -1841,6 +1935,8 @@ done
                     raise BoxSessionNotFoundError(
                         f"session {session_id} is being deleted"
                     )
+                if session.juicefs is not None:
+                    await self._juicefs_usage(session)
                 if self.admission_required:
                     await self.require_sandbox_admission(action_context)
                 if session.info.host_path_mode == BoxHostMountMode.READ_ONLY:
@@ -1942,6 +2038,8 @@ done
                     raise BoxSessionNotFoundError(
                         f"session {session_id} is being deleted"
                     )
+                if session.juicefs is not None:
+                    await self._juicefs_usage(session)
                 if self.admission_required:
                     await self.require_sandbox_admission(action_context)
                 if not (directory_archive and path == session.info.mount_path):
@@ -2042,6 +2140,12 @@ done
                 async with self._lock:
                     cleanup_tasks = self._reap_expired_admissions_locked()
                     cleanup_tasks.extend(await self._reap_expired_sessions_locked())
+                # Provider calls must not block admission expiry or hold the registry lock.
+                if self._checkpoint_task is None or self._checkpoint_task.done():
+                    self._checkpoint_task = asyncio.create_task(
+                        self.emit_active_usage_checkpoints()
+                    )
+                    self._track_background_task(self._checkpoint_task)
                 await self._wait_for_session_cleanups(cleanup_tasks)
                 await self.reap_artifact_cache()
             except asyncio.CancelledError:
@@ -2050,6 +2154,10 @@ done
                 self.logger.warning(
                     f"LangBot Box background reaper failed: {exc}", exc_info=True
                 )
+
+    async def finalize_usage(self) -> None:
+        """Stop sessions and commit final windows while the control channel is still available."""
+        await self.shutdown(release_identity=False)
 
     async def shutdown(self, *, release_identity: bool = True):
         self._shutdown_in_progress = True
@@ -2231,6 +2339,12 @@ done
                 session.needs_resume = True
                 session.liveness_checked_at = None
             try:
+                if session.info.credential_source == "platform":
+                    async with session.usage_lock:
+                        await self._confirm_usage(session, time.time())
+                        await self._emit_session_usage(
+                            session, now=session.confirmed_at, final=True
+                        )
                 await asyncio.wait_for(
                     session.backend.pause_managed_session(session.info), timeout=35
                 )
@@ -2259,7 +2373,18 @@ done
                 if self._occupied_session_slots() >= self.max_sessions:
                     raise BoxCapacityExceededError("Box session capacity reached")
                 self._paused_session_ids.remove(sid)
-        await session.backend.resume_managed_session(session.info)
+        if session.info.credential_source == "platform":
+            async with session.usage_lock:
+                # Retry a failed outbox commit before starting another window.
+                await self._emit_session_usage(
+                    session, now=session.confirmed_at, final=True
+                )
+                await session.backend.resume_managed_session(session.info)
+                if not await self._confirm_usage(session, time.time()):
+                    raise BoxError("Cannot verify resumed platform sandbox")
+                session.billed_up_to = session.confirmed_at
+        else:
+            await session.backend.resume_managed_session(session.info)
         async with self._lock:
             self._require_admission_locked(context)
             if self._sessions.get(sid) is not session or session.closing:
@@ -2352,6 +2477,10 @@ done
         verify=False,
     ):
         """Capture or hydrate a sleeping local durable workspace under its acquisition lock."""
+        if self.workspace_storage == "juicefs":
+            raise BoxValidationError(
+                "Workspace checkpoints cannot access JuiceFS volumes"
+            )
         from . import workspace_checkpoint as snapshots
 
         if (
@@ -2503,7 +2632,10 @@ done
                 return False
             self._checkpoint_plans.pop(owner_key[-1], None)
             await self._delete_durable_workspace(spec, context, backend, owner_key)
-            if backend.name in {"docker", "nsjail"}:
+            if self.workspace_storage == "local" and backend.name in {
+                "docker",
+                "nsjail",
+            }:
                 from .workspace_checkpoint import discard_stage
 
                 path = self._durable_path(context, spec.durable_workspace)
@@ -2518,6 +2650,11 @@ done
         backend: BaseSandboxBackend,
         owner_key: tuple,
     ) -> None:
+        if self.workspace_storage == "juicefs" and backend.name not in {
+            "docker",
+            "nsjail",
+        }:
+            raise BoxValidationError("JuiceFS workspaces require Docker or nsjail")
         delete_workspace = getattr(backend, "delete_durable_workspace", None)
         async with self._lock:
             matching = {
@@ -2534,6 +2671,12 @@ done
                 )
                 == owner_key
             }
+            if any(
+                s.juicefs is not None
+                and s.juicefs.generation > context.placement_generation
+                for s in matching.values()
+            ):
+                raise BoxSessionConflictError("Cannot reset a newer JuiceFS placement")
             if delete_workspace is not None:
                 for session in matching.values():
                     session.info._durable_purge = True
@@ -2547,6 +2690,8 @@ done
         session = await self._acquire_session(spec, backend, action_context=context)
         async with session.lock:
             if not session.closing and session.owned_workspace is not None:
+                if session.juicefs is not None:
+                    await self._juicefs_usage(session)
                 # Files of another user go most surely the way they came.
                 await self._run_inside(
                     session, "find /workspace -xdev -mindepth 1 -delete", 120
@@ -2576,6 +2721,10 @@ done
             )
         result = {"awake": awake, "running": running, "exists": awake}
         if not self.network_workspace or self.admission_required:
+            return result
+        if self.workspace_storage == "juicefs":
+            volume = self._juicefs_workspace(context, name)
+            result.update(await self._artifact_work(volume.describe))
             return result
         path = self._durable_path(context, name)
         if await asyncio.to_thread(path.is_dir):
@@ -2637,6 +2786,8 @@ done
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
 
         async with runtime_session.lock:
+            if runtime_session.juicefs is not None:
+                await self._juicefs_usage(runtime_session)
             if self.admission_required:
                 active_processes = sum(
                     1
@@ -2989,6 +3140,7 @@ done
             details = readiness.get("backend", {}).get("details", {})
             return {
                 **({"shell": details["shell"]} if "shell" in details else {}),
+                "sandbox_billing_version": 1,
                 "name": readiness.get("backend", {}).get("name"),
                 "available": bool(readiness.get("ready", False)),
                 "readiness": readiness,
@@ -3098,6 +3250,7 @@ done
             ),
             "session_ttl_sec": self.session_ttl_sec,
             "features": ["durable_workspace", "durable_turn_release"]
+            + (["juicefs_workspace"] if self.workspace_storage == "juicefs" else [])
             if self.network_workspace and not self.admission_required
             else (["managed_turn_release"] if self.managed_turn_release else []),
             "limits": {
@@ -3136,6 +3289,11 @@ done
                 owner_backend = existing_session.backend
             else:
                 owner_backend = await self._get_backend(spec.backend, spec.e2b_config)
+            if self.workspace_storage == "juicefs" and owner_backend.name not in {
+                "docker",
+                "nsjail",
+            }:
+                raise BoxValidationError("JuiceFS workspaces require Docker or nsjail")
             owner_key = self._durable_owner_key(
                 owner_backend, context, spec.durable_workspace
             )
@@ -3232,11 +3390,20 @@ done
                             existing is not None
                             and self.admission_required
                             and existing.backend.name == "e2b"
-                            and existing.backend.connection_config != spec.e2b_config
+                            and (
+                                existing.backend.connection_config != spec.e2b_config
+                                or existing.info.credential_source
+                                != spec.credential_source
+                                or (
+                                    spec.credential_source == "platform"
+                                    and (existing.info.cpus, existing.info.memory_mb)
+                                    != (spec.cpus, spec.memory_mb)
+                                )
+                            )
                         ):
                             if spec.expected_session_generation is not None:
                                 raise BoxSessionConflictError(
-                                    "Bound Box E2B credentials changed; acquire a new Box"
+                                    "Bound Box E2B configuration changed; acquire a new Box"
                                 )
                             cleanup_task = self._drop_session_locked(spec.session_id)
                         elif existing is not None:
@@ -3302,7 +3469,15 @@ done
                             alive = True
                         elif probe_due:
                             try:
-                                alive = await backend.is_session_alive(existing.info)
+                                if existing.info.credential_source == "platform":
+                                    async with existing.usage_lock:
+                                        alive = await self._confirm_usage(
+                                            existing, time.time()
+                                        )
+                                else:
+                                    alive = await backend.is_session_alive(
+                                        existing.info
+                                    )
                             except Exception as exc:
                                 if existing.recovery_owner is not None:
                                     raise
@@ -3399,6 +3574,8 @@ done
 
                 info: BoxSessionInfo | None = None
                 owned_workspace = None
+                juicefs = None
+                backend_spec = None
                 cancelled = False
                 try:
                     if backend.name == "e2b":
@@ -3413,23 +3590,44 @@ done
                             raise BoxValidationError(
                                 "Network workspace mount cannot be disabled"
                             )
-                        owned_workspace = (
-                            self._allocate_durable_workspace(
+                        if (
+                            spec.durable_workspace
+                            and self.workspace_storage == "juicefs"
+                        ):
+                            juicefs = self._juicefs_workspace(
                                 context, spec.durable_workspace
                             )
-                            if spec.durable_workspace
-                            else self._allocate_network_workspace(
+                            owned_workspace = await self._artifact_work(
+                                juicefs.acquire,
+                                spec.workspace_quota_mb,
+                                self.max_workspace_entries,
+                            )
+                        elif spec.durable_workspace:
+                            owned_workspace = self._allocate_durable_workspace(
+                                context, spec.durable_workspace
+                            )
+                        else:
+                            owned_workspace = self._allocate_network_workspace(
                                 context, spec.session_id
                             )
-                        )
                         backend_spec = spec.model_copy(
                             update={"host_path": owned_workspace[0]}
                         )
+                        if juicefs is not None:
+                            backend_spec._workspace_bind_identity = owned_workspace[1:]
 
                     admission_error = None
 
                     async def start_session():
                         nonlocal admission_error
+                        if spec.credential_source == "platform":
+                            if not self._identity.persistent:
+                                raise BoxError(
+                                    "Platform metering requires persistent Box storage"
+                                )
+                            await run_blocking_with_backpressure(
+                                self._usage_outbox.ensure_writable
+                            )
                         recovery_owner = None
                         if spec.durable_workspace:
                             info = await backend.start_durable_session(
@@ -3452,8 +3650,10 @@ done
                             info = await backend.start_session(backend_spec)
                         info.durable_workspace = spec.durable_workspace
                         info.session_generation = uuid.uuid4().hex
+                        info.credential_source = spec.credential_source
                         info._admission_required = self.admission_required
                         info._runtime_workspace_owner = owned_workspace
+                        started_ts = time.time()
                         runtime_session = _RuntimeSession(
                             info=info,
                             backend=backend,
@@ -3475,6 +3675,18 @@ done
                             liveness_checked_at=time.monotonic(),
                             idle_ttl_sec=spec.idle_ttl_sec,
                             owned_workspace=owned_workspace,
+                            active_started_at=started_ts,
+                            billed_up_to=started_ts,
+                            billing_window_index=0,
+                            confirmed_at=started_ts,
+                            sandbox_config_revision=spec.sandbox_config_revision,
+                            template=(
+                                spec.e2b_config.template
+                                if spec.e2b_config is not None
+                                and spec.e2b_config.template
+                                else info.image
+                            ),
+                            juicefs=juicefs,
                             durable_turns=(
                                 {spec.durable_turn_id}
                                 if register_turn
@@ -3548,6 +3760,12 @@ done
                             raise admission_error
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
                 except BaseException:
+                    if juicefs is not None and info is None:
+                        await self._artifact_work(
+                            juicefs.close,
+                            backend_spec is None
+                            or not backend_spec._workspace_start_pending,
+                        )
                     if (
                         info is None
                         and owned_workspace is not None
@@ -3767,6 +3985,124 @@ done
                 cleanup_tasks.append(cleanup_task)
         return cleanup_tasks
 
+    async def _emit_session_usage(
+        self,
+        runtime_session: _RuntimeSession,
+        *,
+        now: float | None = None,
+        final: bool = False,
+    ) -> SandboxUsageRecord | None:
+        if runtime_session.info.credential_source != "platform":
+            return None
+        if (
+            runtime_session.workspace_key is None
+            or not runtime_session.workspace_key[1]
+        ):
+            return None
+        ts = time.time() if now is None else now
+        window_start = runtime_session.billed_up_to or runtime_session.active_started_at
+        elapsed = max(0.0, ts - window_start)
+        if final:
+            duration = int(math.ceil(elapsed)) if elapsed > 0 else 0
+            window_end = ts
+        else:
+            if elapsed < 60.0:
+                return None
+            duration = int(elapsed)
+            window_end = window_start + duration
+        if duration <= 0:
+            if final:
+                runtime_session.billed_up_to = ts
+            return None
+
+        generation = (
+            runtime_session.info.session_generation or runtime_session.info.session_id
+        )
+        window_index = runtime_session.billing_window_index
+        record = SandboxUsageRecord(
+            event_id=f"sbx:{generation}:{window_index}",
+            workspace_uuid=runtime_session.workspace_key[1],
+            session_id=runtime_session.info.session_id,
+            sandbox_id=runtime_session.info.backend_session_id,
+            template=runtime_session.template,
+            cpus=runtime_session.info.cpus,
+            memory_mb=runtime_session.info.memory_mb,
+            sandbox_config_revision=runtime_session.sandbox_config_revision,
+            duration_seconds=duration,
+            window_index=window_index,
+            credential_source="platform",
+            started_at=dt.datetime.fromtimestamp(window_start, tz=_UTC).isoformat(),
+            ended_at=dt.datetime.fromtimestamp(window_end, tz=_UTC).isoformat(),
+        )
+
+        def commit_window():
+            # The usage lock stays held through the durable commit, even on cancellation.
+            self._usage_outbox.append(record)
+            runtime_session.billing_window_index = window_index + 1
+            runtime_session.billed_up_to = window_end
+
+        await run_blocking_cleanup(commit_window)
+        return record
+
+    async def _confirm_usage(self, session: _RuntimeSession, now: float) -> bool:
+        from .e2b_backend import E2BSandboxBackend
+
+        if not isinstance(session.backend, E2BSandboxBackend):
+            raise BoxValidationError("Platform usage requires the E2B backend")
+        if not await session.backend.confirm_platform_allocation(session.info):
+            return False
+        session.confirmed_at = max(session.confirmed_at, now)
+        return True
+
+    async def emit_active_usage_checkpoints(self, now: float | None = None) -> None:
+        ts = time.time() if now is None else now
+        sessions = [
+            s
+            for s in self._sessions.values()
+            if s.info.credential_source == "platform"
+            and not s.closing
+            and ts - s.billed_up_to >= 60
+        ]
+
+        async def checkpoint(session: _RuntimeSession):
+            try:
+                async with session.usage_lock:
+                    if session.closing or session.needs_resume:
+                        return
+                    try:
+                        running = await self._confirm_usage(session, ts)
+                    except BoxValidationError as exc:
+                        self.logger.warning(
+                            "Retiring unverified sandbox %s: %s",
+                            session.info.session_id,
+                            exc,
+                        )
+                        running = False
+                    if running:
+                        await self._emit_session_usage(session, now=ts)
+                        return
+                    # A missing or paused sandbox is no longer billable.
+                    async with self._lock:
+                        if self._sessions.get(session.info.session_id) is session:
+                            self._drop_session_locked(session.info.session_id)
+            except Exception as exc:
+                self.logger.warning(
+                    "Sandbox usage checkpoint failed for %s: %s",
+                    session.info.session_id,
+                    exc,
+                )
+
+        for start in range(0, len(sessions), 16):
+            await asyncio.gather(
+                *(checkpoint(session) for session in sessions[start : start + 16])
+            )
+
+    def peek_usage_records(self, limit: int = 200, offset: int = 0) -> list[dict]:
+        return self._usage_outbox.peek(limit, offset)
+
+    def ack_usage_records(self, event_ids: list[str]) -> int:
+        return self._usage_outbox.ack(event_ids)
+
     def _reap_completed_processes(self) -> None:
         """Bound retained diagnostics without one sleeping task per process."""
         now = dt.datetime.now(_UTC)
@@ -3887,7 +4223,23 @@ done
                     f"backend_session_id={runtime_session.info.backend_session_id} "
                     f"backend={runtime_session.info.backend_name}"
                 )
-                await backend.stop_session(runtime_session.info)
+                if runtime_session.info.credential_source == "platform":
+                    async with runtime_session.usage_lock:
+                        try:
+                            if not runtime_session.needs_resume:
+                                await self._confirm_usage(runtime_session, time.time())
+                        except BoxError as exc:
+                            self.logger.warning(
+                                "Unconfirmed sandbox stop for %s: %s", session_id, exc
+                            )
+                        await backend.stop_session(runtime_session.info)
+                        await self._emit_session_usage(
+                            runtime_session,
+                            now=runtime_session.confirmed_at,
+                            final=True,
+                        )
+                else:
+                    await backend.stop_session(runtime_session.info)
                 if process_error is not None:
                     raise BoxError(
                         f"Failed to terminate managed processes in session {session_id}"
@@ -3900,9 +4252,13 @@ done
                     runtime_session.info.durable_workspace is None
                     or runtime_session.info._durable_purge
                 ):
+                    if runtime_session.juicefs is not None:
+                        await self._juicefs_usage(runtime_session)
                     await backend.remove_owned_workspace(
                         runtime_session.info, runtime_session.owned_workspace
                     )
+                if runtime_session.juicefs is not None:
+                    await self._artifact_work(runtime_session.juicefs.close)
                 if runtime_session.recovery_owner is not None:
                     await self._e2b_recovery.confirm_stopped(
                         runtime_session.recovery_owner, runtime_session.workspace_key
@@ -3977,6 +4333,7 @@ done
             "pids_limit",
             "read_only_rootfs",
             "workspace_quota_mb",
+            "credential_source",
         )
         for field in _COMPAT_FIELDS:
             session_val = getattr(session, field)

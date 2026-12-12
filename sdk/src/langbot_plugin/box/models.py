@@ -372,6 +372,11 @@ class E2BConnectionConfig(pydantic.BaseModel):
 
 
 class BoxSpec(pydantic.BaseModel):
+    # Runtime-only bind sources must not be auto-created by a container daemon.
+    _workspace_bind_identity: tuple[int, int] | None = pydantic.PrivateAttr(
+        default=None
+    )
+    _workspace_start_pending: bool = pydantic.PrivateAttr(default=False)
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)
     backend: Literal["docker", "nsjail", "e2b", "host"] | None = None
     cmd: str = ""
@@ -413,6 +418,8 @@ class BoxSpec(pydantic.BaseModel):
     pids_limit: int = 128
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
+    sandbox_config_revision: int | None = pydantic.Field(default=None, ge=1)
+    credential_source: Literal["platform", "workspace", "local"] = "local"
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
@@ -559,6 +566,7 @@ class BoxProfile(pydantic.BaseModel):
     pids_limit: int = 128
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
+    credential_source: Literal["platform", "workspace", "local"] = "local"
     locked: frozenset[str] = frozenset()
 
     model_config = pydantic.ConfigDict(frozen=True)
@@ -649,8 +657,25 @@ class BoxSessionInfo(pydantic.BaseModel):
     pids_limit: int = 128
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
+    credential_source: Literal["platform", "workspace", "local"] = "local"
     created_at: dt.datetime
     last_used_at: dt.datetime
+
+
+class SandboxUsageRecord(pydantic.BaseModel):
+    event_id: str
+    workspace_uuid: str
+    session_id: str
+    sandbox_id: str
+    template: str = ""
+    cpus: float
+    memory_mb: int
+    duration_seconds: int
+    window_index: int = 0
+    sandbox_config_revision: int | None = None
+    credential_source: Literal["platform", "workspace", "local"] = "local"
+    started_at: str
+    ended_at: str
 
 
 class BoxManagedProcessSpec(pydantic.BaseModel):

@@ -96,6 +96,10 @@ async def test_provider_models_sql_ownership_and_secret_round_trip(resources, fa
     with pytest.raises(ApplicationAPIException) as denied:
         await api.execute(f'model.{family}.get', reader, {'model_uuid': model, 'include_secret': True})
     assert denied.value.error.code == 'permission_denied'
+    manager = context(permissions={Permission.RESOURCE_VIEW, Permission.RESOURCE_MANAGE})
+    with pytest.raises(ApplicationAPIException) as denied:
+        await api.execute(f'model.{family}.get', manager, {'model_uuid': model, 'include_secret': True})
+    assert denied.value.error.code == 'permission_denied'
     for operation, payload in (
         (f'model.{family}.get', {'model_uuid': model}),
         (f'model.{family}.update', {'model_uuid': model, 'model_data': {'name': 'stolen'}}),
@@ -128,6 +132,17 @@ async def test_provider_models_sql_ownership_and_secret_round_trip(resources, fa
         assert (await connection.execute(sa.select(sa.func.count()).select_from(table))).scalar_one() == 1
     await api.execute(f'model.{family}.delete', context(), {'model_uuid': model})
     assert await api.execute(f'model.{family}.list', context(), {}) == []
+
+
+@pytest.mark.asyncio
+async def test_optional_model_defaults_and_missing_resource_have_distinct_results(resources):
+    api, ap, _ = resources
+    ap.instance_config.data['space'] = {'disable_models_service': True}
+    assert await api.execute('model.llm.starred.get', context(), {}) is None
+    assert await api.execute('model.llm.default.get', context(), {}) is None
+    with pytest.raises(ApplicationAPIException) as missing:
+        await api.execute('model.llm.get', context(), {'model_uuid': 'missing'})
+    assert missing.value.error.status_code == 404
 
 
 @pytest.mark.asyncio

@@ -12,6 +12,24 @@ class ResourcePolicyProjector:
     """Build one generic resource policy for Pipeline and Agent bindings."""
 
     @classmethod
+    def from_agent_config(
+        cls,
+        config: dict[str, typing.Any],
+        runner_config: dict[str, typing.Any],
+        *,
+        allowed_platform_tool_names: collections.abc.Iterable[str],
+    ) -> ResourcePolicy:
+        """Use the same owner selections for live, debug, and workflow Agents."""
+        return cls.from_runner_config(
+            runner_config,
+            resolved_skill_names=config.get('allowed_skills'),
+            allowed_platform_tool_names=allowed_platform_tool_names,
+            allowed_host_tool_names=config.get('allowed_tools'),
+            override_runner_tools='allowed_tools' in config,
+            allowed_workspace_operations=config.get('allowed_workspace_operations') or [],
+        )
+
+    @classmethod
     def from_runner_config(
         cls,
         runner_config: dict[str, typing.Any] | None,

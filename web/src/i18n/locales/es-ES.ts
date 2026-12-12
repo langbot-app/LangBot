@@ -3,11 +3,13 @@ import slackSetup from './slack-setup/es-ES';
 import pipelineMigration from './pipeline-migration/es-ES';
 import pluginPermissions from './plugin-permissions/es-ES';
 import pluginCompat from './plugin-compat/es-ES';
+import pluginTombstone from './plugin-tombstone/es-ES';
 import pluginWebhooks from './plugin-webhooks/es-ES';
 import sessionPush from './session-push/es-ES';
 const esES = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -191,6 +193,22 @@ const esES = {
     current: 'Activo: {{backend}}',
     unsaved: 'Sin guardar',
     configureE2b: 'Configurar E2B',
+    e2bModes: {
+      platformCheckHint:
+        'Solo comprueba la conexión. No se crea ningún sandbox ni se descuentan créditos.',
+      title: 'Origen de credenciales E2B',
+      platformTitle: 'Sandbox oficial de LangBot',
+      platformDesc:
+        'CubeSandbox administrado con facturación por segundo con créditos.',
+      customTitle: 'E2B propio (BYO)',
+      customDesc:
+        'Usa tu propio endpoint y clave E2B; sin consumo de créditos.',
+      platformSummary:
+        'Especificación base: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
+      platformPolicy:
+        'Mínimo inicial: {{minSeconds}}s · Saldo mínimo: {{minBalance}} créditos',
+      billingRulesLink: 'Ver reglas de facturación del sandbox',
+    },
     apiUrl: 'URL de API',
     sandboxUrl: 'URL del sandbox',
     template: 'Plantilla',
@@ -1413,6 +1431,10 @@ const esES = {
     spaceLoginProcessingDescription:
       'Por favor espera mientras completamos tu inicio de sesión...',
     spaceLoginSuccessDescription: 'Redirigiendo a LangBot...',
+    desktopHandoffTitle: 'Sesión iniciada en LangBot Desktop',
+    desktopHandoffDescription:
+      'Puedes cerrar esta página y volver a LangBot Desktop.',
+    desktopLauncherOpening: 'Abriendo LangBot...',
     spaceLoginError: 'Error de inicio de sesión',
     spaceLoginNoCode: 'Falta el código de autorización',
     backToLogin: 'Volver al inicio de sesión',
@@ -2734,6 +2756,8 @@ const esES = {
     layout: {
       platformTools: 'Herramientas de plataforma',
       hostTools: 'Herramientas de plugins y MCP',
+      skillActivationHint:
+        'Activa la herramienta activate para que el agente pueda leer las instrucciones de las habilidades seleccionadas.',
       toolsSheetDescription: 'Se aplica al guardar el Agent.',
     },
     apiToolsSelectAll: 'Seleccionar todo',
@@ -2746,6 +2770,8 @@ const esES = {
       autoRefreshLabel: 'Actualización automática',
       autoRefreshOff: 'Actualización: desactivada',
       autoRefreshEvery: 'Actualizar cada {{seconds}} s',
+      runnerDiagnostics:
+        'Capacidades y permisos de {{runner}} · {{missing}} recursos seleccionados no disponibles',
       runStatus: 'Estado de ejecución',
       toolCalls: 'Llamadas a herramientas',
       delivery: 'Envío de mensajes',
@@ -5283,6 +5309,7 @@ const esES = {
       ok: 'Correcto',
       denied: 'Denegado',
       error: 'Fallido',
+      unknown: 'Resultado desconocido',
     },
     actions: {
       content_publish: 'Compartir contenido en Space',

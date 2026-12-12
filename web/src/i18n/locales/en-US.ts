@@ -3,11 +3,13 @@ import wxoaMenu from './wxoa-menu/en-US';
 import pipelineMigration from './pipeline-migration/en-US';
 import pluginPermissions from './plugin-permissions/en-US';
 import pluginCompat from './plugin-compat/en-US';
+import pluginTombstone from './plugin-tombstone/en-US';
 import pluginWebhooks from './plugin-webhooks/en-US';
 import sessionPush from './session-push/en-US';
 const enUS = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -192,6 +194,22 @@ const enUS = {
     current: 'Currently active: {{backend}}',
     unsaved: 'Unsaved',
     configureE2b: 'Configure E2B',
+    e2bModes: {
+      platformCheckHint:
+        'Checks connectivity only. No sandbox is created and no credits are charged.',
+      title: 'E2B Credential Source',
+      platformTitle: 'LangBot Official Sandbox',
+      platformDesc:
+        'Managed CubeSandbox billed per second from Workspace credits.',
+      customTitle: 'Custom E2B (BYO)',
+      customDesc:
+        'Use your own E2B / CubeSandbox endpoint and key; no credits billed.',
+      platformSummary:
+        'Default spec: {{cpus}} vCPU / {{gib}} GiB · Rate: {{perSec}} credits/s ({{perHour}} credits/hr)',
+      platformPolicy:
+        'Minimum charge: {{minSeconds}}s on initial window · Minimum balance: {{minBalance}} credits',
+      billingRulesLink: 'View sandbox billing rules',
+    },
     apiUrl: 'API URL',
     sandboxUrl: 'Sandbox URL',
     template: 'Template',
@@ -1390,6 +1408,10 @@ const enUS = {
     spaceLoginProcessingDescription:
       'Please wait while we complete your login...',
     spaceLoginSuccessDescription: 'Redirecting to LangBot...',
+    desktopHandoffTitle: 'Signed in to LangBot Desktop',
+    desktopHandoffDescription:
+      'You can close this page and return to LangBot Desktop.',
+    desktopLauncherOpening: 'Opening LangBot...',
     spaceLoginError: 'Login Failed',
     spaceLoginNoCode: 'Missing authorization code',
     backToLogin: 'Back to Login',
@@ -2697,6 +2719,8 @@ const enUS = {
     layout: {
       platformTools: 'Platform tools',
       hostTools: 'Plugin & MCP tools',
+      skillActivationHint:
+        'Enable the activate tool so the Agent can read the instructions for selected skills.',
       toolsSheetDescription: 'Takes effect after you save the Agent.',
     },
     apiToolsSelectAll: 'Select all',
@@ -2709,6 +2733,8 @@ const enUS = {
       autoRefreshLabel: 'Auto refresh',
       autoRefreshOff: 'Auto refresh: off',
       autoRefreshEvery: 'Refresh every {{seconds}} s',
+      runnerDiagnostics:
+        '{{runner}} capabilities and grants · {{missing}} selected resources unavailable',
       runStatus: 'Run status',
       toolCalls: 'Tool calls',
       delivery: 'Message delivery',
@@ -5195,6 +5221,7 @@ const enUS = {
       ok: 'Succeeded',
       denied: 'Denied',
       error: 'Failed',
+      unknown: 'Outcome unknown',
     },
     actions: {
       content_publish: 'Share content to Space',

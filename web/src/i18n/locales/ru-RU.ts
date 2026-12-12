@@ -3,11 +3,13 @@ import slackSetup from './slack-setup/ru-RU';
 import pipelineMigration from './pipeline-migration/ru-RU';
 import pluginPermissions from './plugin-permissions/ru-RU';
 import pluginCompat from './plugin-compat/ru-RU';
+import pluginTombstone from './plugin-tombstone/ru-RU';
 import pluginWebhooks from './plugin-webhooks/ru-RU';
 import sessionPush from './session-push/ru-RU';
 const ruRU = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -190,6 +192,21 @@ const ruRU = {
     current: 'Активно: {{backend}}',
     unsaved: 'Не сохранено',
     configureE2b: 'Настроить E2B',
+    e2bModes: {
+      platformCheckHint:
+        'Проверяется только подключение. Песочница не создаётся, кредиты не списываются.',
+      title: 'Источник учетных данных E2B',
+      platformTitle: 'Официальная песочница LangBot',
+      platformDesc: 'Управляемый CubeSandbox с посекундным списанием кредитов.',
+      customTitle: 'Свой E2B (BYO)',
+      customDesc:
+        'Используйте собственный URL и ключ E2B без списания кредитов.',
+      platformSummary:
+        'Базовая конфигурация: {{cpus}} vCPU / {{gib}} GiB · Тариф: {{perSec}} кред./с ({{perHour}} кред./ч)',
+      platformPolicy:
+        'Минимум при запуске: {{minSeconds}} с · Мин. баланс: {{minBalance}} кредитов',
+      billingRulesLink: 'Правила тарификации песочницы',
+    },
     apiUrl: 'URL API',
     sandboxUrl: 'URL песочницы',
     template: 'Шаблон',
@@ -1399,6 +1416,10 @@ const ruRU = {
     spaceLoginProcessingDescription:
       'Пожалуйста, подождите, пока мы завершим вход...',
     spaceLoginSuccessDescription: 'Перенаправление в LangBot...',
+    desktopHandoffTitle: 'Вход в LangBot Desktop выполнен',
+    desktopHandoffDescription:
+      'Можно закрыть эту страницу и вернуться в LangBot Desktop.',
+    desktopLauncherOpening: 'Открываем LangBot...',
     spaceLoginError: 'Ошибка входа',
     spaceLoginNoCode: 'Отсутствует код авторизации',
     backToLogin: 'Вернуться к входу',
@@ -2719,6 +2740,8 @@ const ruRU = {
     layout: {
       platformTools: 'Инструменты платформы',
       hostTools: 'Инструменты плагинов и MCP',
+      skillActivationHint:
+        'Включите инструмент activate, чтобы агент мог прочитать инструкции выбранных навыков.',
       toolsSheetDescription: 'Вступит в силу после сохранения Agent.',
     },
     apiToolsSelectAll: 'Выбрать все',
@@ -2731,6 +2754,8 @@ const ruRU = {
       autoRefreshLabel: 'Автообновление',
       autoRefreshOff: 'Автообновление: выкл.',
       autoRefreshEvery: 'Обновлять каждые {{seconds}} с',
+      runnerDiagnostics:
+        'Возможности и разрешения {{runner}} · недоступно выбранных ресурсов {{missing}}',
       runStatus: 'Статус выполнения',
       toolCalls: 'Вызовы инструментов',
       delivery: 'Отправка сообщений',
@@ -5231,6 +5256,7 @@ const ruRU = {
       ok: 'Успех',
       denied: 'Отказано',
       error: 'Ошибка',
+      unknown: 'Результат неизвестен',
     },
     actions: {
       content_publish: 'Публикация в Space',

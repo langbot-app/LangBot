@@ -35,7 +35,7 @@ from langbot_plugin.runtime.io.handler import Handler
 from langbot_plugin.runtime.security import PLUGIN_FILE_STORAGE_DIR_ENV
 from langbot.pkg.box.runner import RunnerBoxService, exported_message, run_artifact_context
 from langbot.pkg.box.service import BoxService
-from tests.unit_tests.box.test_box_service import _ACTION_CONTEXT, _CONTEXT, make_app, make_query
+from tests.utils.box import BOX_ACTION_CONTEXT as _ACTION_CONTEXT, BOX_CONTEXT as _CONTEXT, make_app, make_query
 
 
 HostProcessBackend = pytest.importorskip('langbot_plugin.box.host_backend').HostProcessBackend

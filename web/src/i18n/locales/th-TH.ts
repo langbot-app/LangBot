@@ -3,11 +3,13 @@ import slackSetup from './slack-setup/th-TH';
 import pipelineMigration from './pipeline-migration/th-TH';
 import pluginPermissions from './plugin-permissions/th-TH';
 import pluginCompat from './plugin-compat/th-TH';
+import pluginTombstone from './plugin-tombstone/th-TH';
 import pluginWebhooks from './plugin-webhooks/th-TH';
 import sessionPush from './session-push/th-TH';
 const thTH = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -184,6 +186,20 @@ const thTH = {
     current: 'ใช้งานอยู่: {{backend}}',
     unsaved: 'ยังไม่บันทึก',
     configureE2b: 'ตั้งค่า E2B',
+    e2bModes: {
+      platformCheckHint:
+        'ตรวจสอบการเชื่อมต่อเท่านั้น ไม่มีการสร้างแซนด์บ็อกซ์หรือหักเครดิต',
+      title: 'แหล่งข้อมูลรับรอง E2B',
+      platformTitle: 'แซนด์บ็อกซ์ทางการของ LangBot',
+      platformDesc: 'CubeSandbox ที่จัดการโดยแพลตฟอร์ม คิดเครดิตรายวินาที',
+      customTitle: 'E2B ของคุณเอง (BYO)',
+      customDesc: 'ใช้ URL และคีย์ E2B ของคุณเอง โดยไม่หักเครดิต',
+      platformSummary:
+        'สเปกเริ่มต้น: {{cpus}} vCPU / {{gib}} GiB · อัตรา: {{perSec}} เครดิต/วินาที ({{perHour}} เครดิต/ชม.)',
+      platformPolicy:
+        'ขั้นต่ำรอบแรก: {{minSeconds}} วินาที · ยอดขั้นต่ำ: {{minBalance}} เครดิต',
+      billingRulesLink: 'ดูเงื่อนไขการคิดค่าบริการแซนด์บ็อกซ์',
+    },
     apiUrl: 'URL ของ API',
     sandboxUrl: 'URL ของแซนด์บ็อกซ์',
     template: 'เทมเพลต',
@@ -1361,6 +1377,9 @@ const thTH = {
     spaceLoginProcessing: 'กำลังเข้าสู่ระบบด้วยบัญชี LangBot',
     spaceLoginProcessingDescription: 'กรุณารอสักครู่ขณะดำเนินการเข้าสู่ระบบ...',
     spaceLoginSuccessDescription: 'กำลังเปลี่ยนเส้นทางไปยัง LangBot...',
+    desktopHandoffTitle: 'ลงชื่อเข้าใช้ LangBot Desktop แล้ว',
+    desktopHandoffDescription: 'ปิดหน้านี้แล้วกลับไปที่ LangBot Desktop ได้เลย',
+    desktopLauncherOpening: 'กำลังเปิด LangBot...',
     spaceLoginError: 'เข้าสู่ระบบล้มเหลว',
     spaceLoginNoCode: 'ไม่พบรหัสยืนยันสิทธิ์',
     backToLogin: 'กลับไปหน้าเข้าสู่ระบบ',
@@ -2637,6 +2656,8 @@ const thTH = {
     layout: {
       platformTools: 'เครื่องมือแพลตฟอร์ม',
       hostTools: 'เครื่องมือปลั๊กอินและ MCP',
+      skillActivationHint:
+        'เปิดใช้เครื่องมือ activate เพื่อให้เอเจนต์อ่านคำแนะนำของทักษะที่เลือกได้',
       toolsSheetDescription: 'มีผลหลังบันทึก Agent',
     },
     apiToolsSelectAll: 'เลือกทั้งหมด',
@@ -2649,6 +2670,8 @@ const thTH = {
       autoRefreshLabel: 'รีเฟรชอัตโนมัติ',
       autoRefreshOff: 'รีเฟรชอัตโนมัติ: ปิด',
       autoRefreshEvery: 'รีเฟรชทุก {{seconds}} วินาที',
+      runnerDiagnostics:
+        'ความสามารถและสิทธิ์ของ {{runner}} · ทรัพยากรที่เลือกไม่พร้อมใช้งาน {{missing}} รายการ',
       runStatus: 'สถานะการทำงาน',
       toolCalls: 'การเรียกเครื่องมือ',
       delivery: 'การส่งข้อความ',
@@ -5095,6 +5118,7 @@ const thTH = {
       ok: 'สำเร็จ',
       denied: 'ถูกปฏิเสธ',
       error: 'ล้มเหลว',
+      unknown: 'ไม่ทราบผลลัพธ์',
     },
     actions: {
       content_publish: 'แชร์เนื้อหาไปยัง Space',

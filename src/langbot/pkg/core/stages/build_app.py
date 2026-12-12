@@ -254,6 +254,18 @@ class BuildAppStage(stage.BootingStage):
             await cloud_model_catalog_service.initialize()
             lap('cloud_model_catalog')
             ap.cloud_model_catalog_service = cloud_model_catalog_service
+            if deployment.sandbox_config_provider is not None:
+                from ...cloud.sandbox_config import CloudSandboxConfigSyncService
+
+                cloud_sandbox_config_service = CloudSandboxConfigSyncService(
+                    ap,
+                    deployment.sandbox_config_provider,
+                    constants.instance_id,
+                )
+                await cloud_sandbox_config_service.initialize()
+                lap('cloud_sandbox_config')
+                ap.cloud_sandbox_config_service = cloud_sandbox_config_service
+            ap.cloud_usage_reporter = deployment.usage_reporter
 
         # Persistence and the Workspace directory are both ready now. Open the
         # cheap global traceability gate if any Workspace already has tracing
@@ -431,6 +443,7 @@ class BuildAppStage(stage.BootingStage):
         from ...agent.schedule_executor import AgentScheduledExecutor
         from ...box.schedule_executor import BoxScriptScheduledExecutor
         from ...platform.schedule_conversation import ConversationScheduledExecutor
+        from ...platform.schedule_delivery import ScheduleDeliveryService
         from ...platform.schedule_executor import BotMessageScheduledExecutor
         from ...plugin.schedule_executor import PluginScheduledExecutor
         from ...workflow.schedule_executor import WorkflowScheduledExecutor
@@ -440,7 +453,9 @@ class BuildAppStage(stage.BootingStage):
         ap.scheduler_mgr.registry.replace(
             'agent', AgentScheduledExecutor(ap, conversation_executor=conversation_executor)
         )
-        ap.scheduler_mgr.registry.replace('box_script', BoxScriptScheduledExecutor(ap))
+        ap.scheduler_mgr.registry.replace(
+            'box_script', BoxScriptScheduledExecutor(ap, delivery_service=ScheduleDeliveryService(ap))
+        )
         ap.scheduler_mgr.registry.replace('bot_message', BotMessageScheduledExecutor(ap))
         ap.scheduler_mgr.registry.replace('plugin_handler', PluginScheduledExecutor(ap))
         ap.scheduler_mgr.registry.replace('workflow', WorkflowScheduledExecutor(ap))
