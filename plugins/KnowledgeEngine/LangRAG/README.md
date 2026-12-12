@@ -129,6 +129,8 @@ Each retrieval shows the search mode requested by LangRAG
 (full-text, vector, or hybrid), result count, duration, and any failure reason.
 Embedding time appears only when the embedding step ran.
 
+If automatic search falls back from hybrid to vector, the two attempts have separate timings. The zero-result rate covers completed searches only. The time selector applies to the window table. Clearing history requires confirmation under **All records** and clears all retained events. The Page API requires an explicit `{"scope":"all"}` for `/clear`.
+
 ### Ingestion, deletion, and retrieval diagnostics
 
 - 1m / 5m / 1h operation windows, rates, error rates, and zero-result rates

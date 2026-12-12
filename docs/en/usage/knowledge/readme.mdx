@@ -11,8 +11,8 @@ Knowledge bases are powered by Knowledge Engine plugins, with different Knowledg
 
 This example uses LangRAG, which defaults to full-text search.
 
-1. Enter a name, select **LangRAG**, leave **Enable vector search** off and click **Save**.
-2. Review the engine settings. To change the index type, chunk size or overlap, expand **Retrieval tuning**. Click **Save** again to initialize the knowledge base. These indexing settings are now read-only.
+1. Enter a name, select **LangRAG** and leave **Enable vector search** off for full-text search.
+2. To change the index type, chunk size or overlap, expand **Retrieval tuning**. Click **Save** to open your documents. These indexing settings become read-only. If an older engine asks you to initialize the base, confirm its settings.
 3. Upload a document. Once indexing finishes, you can search for keywords in the document. Chat still needs a language model.
 
 After initialization, you can still adjust **Top K**, query rewriting and reranking under **Knowledge base settings → Retrieval tuning**.
@@ -46,6 +46,16 @@ Select text to open the floating toolbar, where you can apply bold formatting or
 Click **Save** or press Ctrl+S (⌘S on macOS). The editor saves the text as Markdown and LangRAG updates the index for that document only.
 
 You can also correct the text extracted from an upload. For example, compare an incorrectly parsed train time with the original PDF, then fix the time in the editor. After saving, full-text search and any enabled vector index use the revised text. You can still preview the original upload.
+
+### Interrupted uploads
+
+Current LangRAG knowledge bases publish a document only after indexing succeeds. If processing fails or is interrupted, remove the entry from the document menu and upload the file again. Resolve interrupted uploads before changing the vector index. For legacy vector bases and external engines, ask an administrator to check the upstream task first.
+
+### How agents read illustrations
+
+Full-text search locates passages by text or caption. A vision model can then receive nearby local images. The agent shares the budget across matching documents, up to three images per request, each limited to 1,600 pixels on the longest edge and 512 KiB. Include keywords near each figure. Text inside the image is not indexed automatically.
+
+The built-in parser tries to extract embedded raster images by page from new PDF uploads. It supports up to 100 pages and 32 image resources, limited to 10 MiB each and 40 MiB total. If extraction is unsupported or exceeds these limits, text parsing continues. You can preview the original PDF. The model receives relevant passages and available images. Scanned pages, vector graphics and external image links may be unavailable.
 
 Choose **… → Version history** in the top right, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
 
@@ -85,6 +95,8 @@ Now you can use the knowledge base in `Chat Debug`, or through the bot linked to
 ### Reviewing retrieval history
 
 LangRAG’s **Observability** page shows current knowledge bases by default. Select one with recorded activity or choose **All records** to include retained events from deleted bases. Each retrieval shows the search mode LangRAG called (full-text, vector, or hybrid), how many results it returned, and how long it took. Failed requests include the reason. Embedding time appears only when the embedding step ran.
+
+If automatic search falls back from hybrid to vector, the two attempts have separate timings. The zero-result rate covers completed searches only. The time selector applies to the window table. Clearing history requires confirmation under **All records** and clears all retained events.
 
 You can also inspect legacy vector knowledge bases. Switching knowledge bases on this page leaves retrieval settings unchanged.
 
