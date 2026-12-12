@@ -487,7 +487,8 @@ def test_operation_audit_ownership_over_http(instance):
 
     settings = 'settings.governance.update'
     before = call('settings.governance.get', {}, 'audit-before').json()['data']
-    policy = {'level': 1, 'dedupe_window_seconds': 0}
+    policy = {'level': 2 if before['configured_level'] == 1 else 1, 'dedupe_window_seconds': 0}
+    requests = {'audit-change', 'audit-noop', 'audit-denial'}
     try:
         assert call(settings, policy, 'audit-change').status_code == 200
         assert call(settings, policy, 'audit-noop').status_code == 200
@@ -499,7 +500,7 @@ def test_operation_audit_ownership_over_http(instance):
         while True:
             listing = call('settings.operation_logs.list', {}, 'audit-list')
             assert listing.status_code == 200
-            rows = listing.json()['data']['records']
+            rows = [row for row in listing.json()['data']['records'] if row['request_id'] in requests]
             if any(row['route'] == 'workspace.member.remove' for row in rows):
                 break
             assert time.monotonic() < deadline, 'No permission denial in the audit stream'
