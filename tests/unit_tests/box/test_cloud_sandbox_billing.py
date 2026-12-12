@@ -596,4 +596,3 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
     finally:
         await service.shutdown()
     assert runtime.peek_usage_records() == []
-

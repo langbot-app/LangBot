@@ -46,7 +46,7 @@ async def provider(monkeypatch):
         calls.append(
             (request.method, await request.json() if request.method == "POST" else None)
         )
-        if request.path == "/v2/sandboxes":
+        if request.method == "GET" and request.path == "/v2/sandboxes":
             return web.json_response([])
         if request.method == "POST":
             return web.json_response(sandbox, status=201)
