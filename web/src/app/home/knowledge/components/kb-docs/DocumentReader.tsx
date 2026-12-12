@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useTranslation } from 'react-i18next';
 import { httpClient } from '@/app/infra/http/HttpClient';
@@ -10,9 +17,32 @@ import type {
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
 import '@/styles/github-markdown.css';
-import DocumentCanvas from './DocumentCanvas';
+import DocumentCanvas, {
+  HeadingDetails,
+  type ReadingPosition,
+} from './DocumentCanvas';
 
-export function DocumentMarkdown({
+// Keep the same DOM nodes when the file list refreshes during text selection.
+const FirstOffset = createContext(0);
+const blocks: Components = {
+  h1: function Heading({ node, children }) {
+    const details = useContext(HeadingDetails);
+    const first = useContext(FirstOffset);
+    return (
+      <>
+        <h1>{children}</h1>
+        {node?.position?.start.offset === first && details}
+      </>
+    );
+  },
+  p: ({ node, children }) => (
+    <p data-source-offset={node?.position?.start.offset}>{children}</p>
+  ),
+  img: ({ alt }) => alt || null,
+};
+
+// Opening history or changing a toolbar must not re-parse a long document.
+export const DocumentMarkdown = memo(function DocumentMarkdown({
   text,
   files = [],
   onSelect,
@@ -23,55 +53,57 @@ export function DocumentMarkdown({
 }) {
   return (
     <div className="markdown-body min-w-0">
-      <ReactMarkdown
-        skipHtml
-        remarkPlugins={[remarkGfm]}
-        components={{
-          img: ({ alt }) => alt || null,
-          a: ({ href, children }) => {
-            if (href && /^https?:\/\//i.test(href))
-              return (
-                <a href={href} target="_blank" rel="noopener noreferrer">
-                  {children}
-                </a>
-              );
-            if (href && onSelect) {
-              // Uploaded filenames are flat; a relative link can only select a known file in this KB.
-              let name: string;
-              try {
-                name = decodeURIComponent(
-                  href.replace(/^\.\//, '').split('#')[0],
-                );
-              } catch {
-                return <>{children}</>;
-              }
-              const named = files.filter(
-                (file) => (file.display_name || file.file_name) === name,
-              );
-              // Links written before a rename may still reference the uploaded filename.
-              const targets = named.length
-                ? named
-                : files.filter((file) => file.file_name === name);
-              if (targets.length === 1)
+      <FirstOffset.Provider value={text.search(/\S/)}>
+        <ReactMarkdown
+          skipHtml
+          remarkPlugins={[remarkGfm]}
+          components={{
+            ...blocks,
+            a: ({ href, children }) => {
+              if (href && /^https?:\/\//i.test(href))
                 return (
-                  <button
-                    type="button"
-                    className="text-primary underline"
-                    onClick={() => onSelect(targets[0].uuid)}
-                  >
+                  <a href={href} target="_blank" rel="noopener noreferrer">
                     {children}
-                  </button>
+                  </a>
                 );
-            }
-            return <>{children}</>;
-          },
-        }}
-      >
-        {text}
-      </ReactMarkdown>
+              if (href && onSelect) {
+                // Uploaded filenames are flat; a relative link can only select a known file in this KB.
+                let name: string;
+                try {
+                  name = decodeURIComponent(
+                    href.replace(/^\.\//, '').split('#')[0],
+                  );
+                } catch {
+                  return <>{children}</>;
+                }
+                const named = files.filter(
+                  (file) => (file.display_name || file.file_name) === name,
+                );
+                // Links written before a rename may still reference the uploaded filename.
+                const targets = named.length
+                  ? named
+                  : files.filter((file) => file.file_name === name);
+                if (targets.length === 1)
+                  return (
+                    <button
+                      type="button"
+                      className="text-primary underline"
+                      onClick={() => onSelect(targets[0].uuid)}
+                    >
+                      {children}
+                    </button>
+                  );
+              }
+              return <>{children}</>;
+            },
+          }}
+        >
+          {text}
+        </ReactMarkdown>
+      </FirstOffset.Provider>
     </div>
   );
-}
+});
 
 type Original =
   | { type: 'markdown' | 'text'; text: string }
@@ -87,7 +119,8 @@ function decodeText(bytes: ArrayBuffer): string | undefined {
         ? 'utf-16be'
         : 'utf-8';
   try {
-    return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    const decoded = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    return decoded.includes('\0') ? undefined : decoded;
   } catch {
     return undefined;
   }
@@ -102,6 +135,8 @@ function OriginalReader({
   page,
   onMissing,
   onEdit,
+  positions,
+  onHistory,
 }: ReaderProps & { onMissing: () => void }) {
   const { t } = useTranslation();
   const [original, setOriginal] = useState<Original | null>(null);
@@ -120,7 +155,25 @@ function OriginalReader({
       const mime = blob.type.split(';')[0];
       let preview: Original = { type: 'unavailable' };
       if (mime === 'text/markdown' || mime === 'text/plain') {
-        const text = decodeText(await blob.arrayBuffer());
+        let text = decodeText(await blob.arrayBuffer());
+        // GBK and UTF-32 are decoded on ingestion. Use version one, never a
+        // subsequent correction, when the browser can't decode the upload.
+        if (
+          text === undefined &&
+          file.document_version &&
+          !controller.signal.aborted
+        ) {
+          const initial = await httpClient.getKnowledgeDocumentVersion(
+            kbId,
+            file.uuid,
+            1,
+            {
+              workspaceUuid,
+              signal: controller.signal,
+            },
+          );
+          text = initial.markdown;
+        }
         if (text !== undefined)
           preview = {
             type: mime === 'text/markdown' ? 'markdown' : 'text',
@@ -145,7 +198,14 @@ function OriginalReader({
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [file.uuid, kbId, workspaceUuid, attempt, onMissing]);
+  }, [
+    file.uuid,
+    file.document_version,
+    kbId,
+    workspaceUuid,
+    attempt,
+    onMissing,
+  ]);
 
   if (failed)
     return <EntityLoadState error onRetry={() => setAttempt((n) => n + 1)} />;
@@ -167,6 +227,10 @@ function OriginalReader({
     );
   return (
     <DocumentCanvas
+      documentId={file.uuid}
+      positions={positions}
+      mode="original"
+      onHistory={onHistory}
       editedAt={file.created_at}
       title={
         original.type === 'markdown' && /^\s*#\s/.test(original.text)
@@ -182,7 +246,7 @@ function OriginalReader({
           onSelect={onSelect}
         />
       ) : (
-        <pre className="whitespace-pre-wrap break-words text-sm">
+        <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] font-sans text-base leading-[1.8]">
           {original.text}
         </pre>
       )}
@@ -191,6 +255,8 @@ function OriginalReader({
 }
 
 type ReaderProps = {
+  positions: Map<string, ReadingPosition>;
+  onHistory?: React.MouseEventHandler<HTMLButtonElement>;
   kbId: string;
   workspaceUuid: string;
   file: KnowledgeBaseFile;

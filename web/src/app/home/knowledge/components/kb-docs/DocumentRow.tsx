@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 export default function DocumentRow({
   file,
   selected,
+  hasDraft,
   canManage,
   onSelect,
   onRename,
@@ -32,6 +33,7 @@ export default function DocumentRow({
 }: {
   file: KnowledgeBaseFile;
   selected: boolean;
+  hasDraft: boolean;
   canManage: boolean;
   onSelect: (id: string) => void;
   onRename: (id: string, name: string) => Promise<void>;
@@ -136,6 +138,11 @@ export default function DocumentRow({
           {name}
         </span>
       </button>
+      {hasDraft && canManage && (
+        <span className="text-xs text-muted-foreground">
+          {t('knowledge.editor.draft')}
+        </span>
+      )}
       {canManage && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

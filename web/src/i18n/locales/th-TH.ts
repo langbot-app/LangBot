@@ -4021,7 +4021,12 @@ const thTH = {
     updateKnowledgeBaseSuccess: 'อัปเดตฐานความรู้สำเร็จ',
     updateKnowledgeBaseFailed: 'อัปเดตฐานความรู้ล้มเหลว: ',
     editor: {
+      justEdited: 'เพิ่งแก้ไข',
+      discard: 'ละทิ้งการเปลี่ยนแปลง',
+      leaveWarning:
+        'หากออกจากคลังความรู้นี้ เอกสารใหม่และการแก้ไขที่ยังไม่ได้บันทึกจะสูญหาย',
       untitled: 'ไม่มีชื่อ',
+      draft: 'ฉบับร่าง',
       emptyHint: 'กด + เพื่อสร้างหรืออัปโหลดเอกสาร',
       actions: 'ตัวเลือกเอกสาร',
       title: 'ชื่อเอกสาร',
@@ -4062,17 +4067,24 @@ const thTH = {
       original: 'ไฟล์ต้นฉบับ',
     },
     documentsTab: {
+      parseFailed:
+        'ประมวลผลเอกสารไม่ได้ โปรดตรวจสอบว่าเปิดไฟล์ต้นฉบับได้แล้วอัปโหลดอีกครั้ง',
+      invalidPdf: 'ไม่พบส่วนหัว PDF โปรดเลือกไฟล์ PDF ที่ถูกต้อง',
       fileActions: 'การดำเนินการสำหรับ {{name}}',
       rename: 'เปลี่ยนชื่อ',
       name: 'ชื่อ',
       status: 'สถานะ',
       noResults: 'ไม่มีเอกสาร',
-      dragAndDrop: 'ลากและวางไฟล์ที่นี่หรือคลิกเพื่ออัปโหลด',
+      dragAndDrop: 'ลากไฟล์มาวางที่นี่หรือคลิกเพื่อเลือก',
       uploading: 'กำลังอัปโหลด...',
-      supportedFormats:
-        'รองรับไฟล์ PDF, Word, TXT, Markdown, HTML, ZIP และรูปแบบเอกสารอื่นๆ',
-      uploadSuccess: 'อัปโหลดไฟล์สำเร็จ!',
-      uploadError: 'อัปโหลดไฟล์ล้มเหลว: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · สูงสุด 10 MB',
+      uploadSuccess: 'อัปโหลด {{name}} แล้ว',
+      uploadError: 'อัปโหลดไม่สำเร็จ โปรดลองอีกครั้ง',
+      checkingFile: 'กำลังตรวจสอบรูปแบบไฟล์…',
+      singleFileOnly: 'อัปโหลดทีละไฟล์ หรือใช้ ZIP สำหรับหลายไฟล์',
+      emptyFile: 'ไฟล์นี้ว่างเปล่า โปรดเลือกไฟล์ที่มีเนื้อหา',
+      convertDoc:
+        'บันทึกไฟล์ DOC เป็น DOCX ก่อนอัปโหลด หรือติดตั้งตัวแยกวิเคราะห์ที่รองรับ DOC',
       uploadingFile: 'กำลังอัปโหลดไฟล์...',
       fileSizeExceeded: 'ขนาดไฟล์เกินขีดจำกัด 10MB กรุณาแบ่งเป็นไฟล์ขนาดเล็กลง',
       actions: 'การดำเนินการ',

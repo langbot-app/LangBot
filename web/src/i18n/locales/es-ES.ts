@@ -4171,7 +4171,12 @@ const esES = {
       'Base de conocimiento actualizada correctamente',
     updateKnowledgeBaseFailed: 'Error al actualizar la base de conocimiento: ',
     editor: {
+      justEdited: 'Editado hace un momento',
+      discard: 'Descartar cambios',
+      leaveWarning:
+        'Al salir de esta base de conocimientos, se perderán los documentos nuevos y los cambios sin guardar.',
       untitled: 'Sin título',
+      draft: 'Borrador',
       emptyHint: 'Pulsa + para crear o subir un documento',
       actions: 'Opciones del documento',
       title: 'Título del documento',
@@ -4213,17 +4218,25 @@ const esES = {
       original: 'Archivo original',
     },
     documentsTab: {
+      parseFailed:
+        'No se pudo procesar el documento. Comprueba que puedes abrir el archivo y vuelve a subirlo.',
+      invalidPdf: 'Falta la cabecera del PDF. Elige un archivo PDF válido.',
       fileActions: 'Acciones para {{name}}',
       rename: 'Cambiar nombre',
       name: 'Nombre',
       status: 'Estado',
       noResults: 'No hay documentos',
-      dragAndDrop: 'Arrastra y suelta archivos aquí o haz clic para subir',
+      dragAndDrop: 'Arrastra un archivo aquí o haz clic para elegirlo',
       uploading: 'Subiendo...',
-      supportedFormats:
-        'Admite PDF, Word, TXT, Markdown, HTML, ZIP y otros formatos de documentos',
-      uploadSuccess: '¡Archivo subido correctamente!',
-      uploadError: 'Error al subir el archivo: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Hasta 10 MB',
+      uploadSuccess: 'Se ha subido {{name}}',
+      uploadError: 'Error al subir el archivo. Inténtalo de nuevo.',
+      checkingFile: 'Comprobando el formato del archivo…',
+      singleFileOnly:
+        'Sube un archivo a la vez o usa un ZIP para subir varios.',
+      emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
+      convertDoc:
+        'Guarda el archivo DOC como DOCX antes de subirlo o instala un analizador compatible con DOC.',
       uploadingFile: 'Subiendo archivo...',
       fileSizeExceeded:
         'El tamaño del archivo supera el límite de 10MB. Por favor, divídelo en archivos más pequeños.',

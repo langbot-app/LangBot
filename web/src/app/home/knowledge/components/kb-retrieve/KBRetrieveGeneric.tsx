@@ -14,7 +14,7 @@ import { DocumentMarkdown } from '../kb-docs/DocumentReader';
 interface KBRetrieveGenericProps {
   kbId: string;
   files?: KnowledgeBaseFile[];
-  onOpenSource?: (fileId: string, page?: number) => void;
+  onOpenSource?: (fileId: string, page?: number, passage?: string) => void;
   showDistance?: boolean;
   retrieveFunction: (
     kbId: string,
@@ -136,6 +136,9 @@ export default function KBRetrieveGeneric({
                               page > 0
                               ? page
                               : undefined,
+                            typeof result.metadata.text === 'string'
+                              ? result.metadata.text
+                              : extractTextFromContent(result),
                           )
                         }
                       >

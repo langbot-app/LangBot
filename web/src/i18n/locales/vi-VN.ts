@@ -4088,7 +4088,12 @@ const viVN = {
     updateKnowledgeBaseSuccess: 'Cập nhật cơ sở tri thức thành công',
     updateKnowledgeBaseFailed: 'Cập nhật cơ sở tri thức thất bại: ',
     editor: {
+      justEdited: 'Vừa chỉnh sửa',
+      discard: 'Bỏ thay đổi',
+      leaveWarning:
+        'Khi rời kho kiến thức này, bạn sẽ mất các tài liệu mới và thay đổi chưa lưu.',
       untitled: 'Chưa đặt tên',
+      draft: 'Bản nháp',
       emptyHint: 'Nhấn + để tạo hoặc tải tài liệu lên',
       actions: 'Tùy chọn tài liệu',
       title: 'Tiêu đề tài liệu',
@@ -4129,17 +4134,24 @@ const viVN = {
       original: 'Tệp gốc',
     },
     documentsTab: {
+      parseFailed:
+        'Không thể xử lý tài liệu. Hãy kiểm tra xem tệp có mở được không rồi tải lên lại.',
+      invalidPdf: 'Không tìm thấy tiêu đề PDF. Hãy chọn một tệp PDF hợp lệ.',
       fileActions: 'Thao tác với {{name}}',
       rename: 'Đổi tên',
       name: 'Tên',
       status: 'Trạng thái',
       noResults: 'Không có tài liệu',
-      dragAndDrop: 'Kéo và thả tệp vào đây hoặc nhấp để tải lên',
+      dragAndDrop: 'Thả tệp vào đây hoặc nhấp để chọn',
       uploading: 'Đang tải lên...',
-      supportedFormats:
-        'Hỗ trợ các định dạng PDF, Word, TXT, Markdown, HTML, ZIP và các định dạng tài liệu khác',
-      uploadSuccess: 'Tải tệp lên thành công!',
-      uploadError: 'Tải tệp lên thất bại: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Tối đa 10 MB',
+      uploadSuccess: 'Đã tải {{name}} lên',
+      uploadError: 'Không tải được tệp. Vui lòng thử lại.',
+      checkingFile: 'Đang kiểm tra định dạng tệp…',
+      singleFileOnly: 'Tải từng tệp một hoặc dùng ZIP để tải nhiều tệp.',
+      emptyFile: 'Tệp trống. Vui lòng chọn tệp có nội dung.',
+      convertDoc:
+        'Lưu tệp DOC dưới dạng DOCX trước khi tải lên hoặc cài đặt trình phân tích hỗ trợ DOC.',
       uploadingFile: 'Đang tải tệp lên...',
       fileSizeExceeded:
         'Kích thước tệp vượt quá giới hạn 10MB. Vui lòng chia thành các tệp nhỏ hơn.',

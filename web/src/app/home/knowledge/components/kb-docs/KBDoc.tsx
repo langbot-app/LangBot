@@ -1,4 +1,10 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react';
 import {
   CircleHelp,
   FilePlus2,
@@ -8,7 +14,9 @@ import {
   Upload,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, useBlocker } from 'react-router-dom';
+import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
+import type { ReadingPosition } from './DocumentCanvas';
 import { toast } from 'sonner';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import type {
@@ -69,6 +77,7 @@ export default function KBDoc({
   workspaceUuid,
   canManage,
   supportsDocuments,
+  isLangRAG,
   ragEngineName,
   ragEngineCapabilities,
   selection,
@@ -82,9 +91,15 @@ export default function KBDoc({
   workspaceUuid: string;
   canManage: boolean;
   supportsDocuments: boolean;
+  isLangRAG: boolean;
   ragEngineName?: I18nObject;
   ragEngineCapabilities?: string[];
-  selection: { id: string; page?: number } | null;
+  selection: {
+    id: string;
+    page?: number;
+    passage?: string;
+    jump?: number;
+  } | null;
   onSelect: (id: string | null) => void;
   onFiles: (files: KnowledgeBaseFile[]) => void;
   onRetrieve: () => void;
@@ -94,10 +109,18 @@ export default function KBDoc({
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const addTrigger = useRef<HTMLButtonElement>(null);
+  const directoryTrigger = useRef<HTMLButtonElement>(null);
+  const pendingUpload = useRef<{
+    artifactId?: string;
+    previous: typeof selection;
+  } | null>(null);
   const [directoryOpen, setDirectoryOpen] = useState(false);
-  const [draftName, setDraftName] = useState('');
+  const [draftNames, setDraftNames] = useState<Record<string, string>>({});
+  const nextDraft = useRef(0);
+  const positions = useRef(new Map<string, ReadingPosition>());
   const directoryTitle = useRef<HTMLHeadingElement>(null);
-  const createAfterClose = useRef(false);
+  const createAfterClose = useRef<string | null>(null);
   const previousDocument = useRef<string | null>(null);
   const [actionsContainer, setActionsContainer] =
     useState<HTMLDivElement | null>(null);
@@ -107,7 +130,57 @@ export default function KBDoc({
   const [deleting, setDeleting] = useState(false);
   const drafts = useRef(new Map<string, DocumentDraft>());
   const creating =
-    supportsDocuments && canManage && selection?.id === 'new-document';
+    supportsDocuments && canManage && selection?.id.startsWith('draft:')
+      ? selection.id
+      : null;
+  const pending = Object.keys(draftNames);
+  const draftIds = pending.filter((id) => id.startsWith('draft:')).reverse();
+  if (creating && !draftIds.includes(creating)) draftIds.unshift(creating);
+  const hasChanges = pending.length > 0;
+  useUnsavedChanges(hasChanges);
+  const leave = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      hasChanges &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        new URLSearchParams(nextLocation.search).get('id') !== kbId),
+  );
+  useEffect(() => {
+    if (!hasChanges) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasChanges]);
+
+  // Keep large Markdown bodies out of the directory's render cycle.
+  function updateDraft(id: string, draft?: DocumentDraft) {
+    const previous = drafts.current.get(id);
+    if (draft) drafts.current.set(id, draft);
+    else drafts.current.delete(id);
+    if (previous?.name === draft?.name) return;
+    setDraftNames((names) => {
+      const next = { ...names };
+      if (draft) next[id] = draft.name;
+      else delete next[id];
+      return next;
+    });
+  }
+
+  // A single file is committed before the upload returns. Match its artifact
+  // even when the list contains duplicate names or identical timestamps.
+  const openUploadedFile = useEffectEvent((rows: KnowledgeBaseFile[]) => {
+    const pending = pendingUpload.current;
+    pendingUpload.current = null;
+    if (!pending || pending.previous !== selection) return;
+    if (!pending.artifactId) {
+      onSelect(null); // ZIP imports have multiple members.
+      return;
+    }
+    const match = rows.find((row) => row.artifact_id === pending.artifactId);
+    if (match) onSelect(match.uuid);
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -120,13 +193,14 @@ export default function KBDoc({
         });
         if (controller.signal.aborted) return;
         setFailed(false);
+        openUploadedFile(rows);
         setFiles(
           [...rows].sort((a, b) =>
             (b.created_at ?? '').localeCompare(a.created_at ?? ''),
           ),
         );
         if (rows.some((row) => ['pending', 'processing'].includes(row.status)))
-          timer = setTimeout(list, 5000);
+          timer = setTimeout(list, 1500);
       } catch {
         if (!controller.signal.aborted) setFailed(true);
       }
@@ -136,6 +210,8 @@ export default function KBDoc({
       controller.abort();
       clearTimeout(timer);
     };
+    // The project's hooks lint predates React's stable useEffectEvent.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kbId, workspaceUuid, refresh]);
 
   useEffect(() => {
@@ -161,16 +237,15 @@ export default function KBDoc({
   const selected =
     files?.find((file) => file.uuid === selection?.id) ?? files?.[0];
   const documentName = creating
-    ? draftName.trim() || t('knowledge.editor.untitled')
+    ? draftNames[creating]?.trim() || t('knowledge.editor.untitled')
     : selected?.display_name || selected?.file_name;
 
   function selectDocument(id: string) {
-    if (id === 'new-document' && !creating) {
+    const openingDraft = id.startsWith('draft:');
+    if (openingDraft && !creating)
       previousDocument.current = selected?.uuid ?? null;
-      setDraftName(drafts.current.get('')?.name ?? '');
-    }
     // Wait until the mobile drawer releases its focus trap before mounting the title input.
-    createAfterClose.current = directoryOpen && id === 'new-document';
+    createAfterClose.current = directoryOpen && openingDraft ? id : null;
     setDirectoryOpen(false);
     if (!createAfterClose.current) onSelect(id);
   }
@@ -201,7 +276,11 @@ export default function KBDoc({
       );
     });
     if (created) {
-      setDraftName('');
+      if (creating) {
+        const position = positions.current.get(creating);
+        if (position) positions.current.set(document.file_id, position);
+        positions.current.delete(creating);
+      }
       onSelect(document.file_id);
     }
     setRefresh((n) => n + 1);
@@ -214,7 +293,8 @@ export default function KBDoc({
       await httpClient.deleteKnowledgeBaseFile(kbId, deleteTarget.uuid, {
         workspaceUuid,
       });
-      drafts.current.delete(deleteTarget.uuid);
+      updateDraft(deleteTarget.uuid);
+      positions.current.delete(deleteTarget.uuid);
       setDeleteTarget(null);
       setFiles(
         (prev) => prev?.filter((row) => row.uuid !== deleteTarget.uuid) ?? null,
@@ -238,6 +318,7 @@ export default function KBDoc({
   );
   const addButton = (
     <Button
+      ref={addTrigger}
       type="button"
       size="icon"
       variant="ghost"
@@ -276,11 +357,13 @@ export default function KBDoc({
               <DropdownMenuContent
                 align="end"
                 onCloseAutoFocus={(event) => {
-                  if (creating) event.preventDefault();
+                  if (creating || uploadOpen) event.preventDefault();
                 }}
               >
                 <DropdownMenuItem
-                  onSelect={() => selectDocument('new-document')}
+                  onSelect={() =>
+                    selectDocument('draft:' + ++nextDraft.current)
+                  }
                 >
                   <FilePlus2 />
                   {t('knowledge.editor.create')}
@@ -299,10 +382,30 @@ export default function KBDoc({
           aria-label={t('knowledge.documents')}
           className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2 pb-3"
         >
+          {canManage &&
+            supportsDocuments &&
+            draftIds.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={id === creating ? 'true' : undefined}
+                className="flex h-9 min-w-0 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-start text-sm text-foreground/80 hover:bg-foreground/[0.04] aria-current:bg-foreground/[0.065] aria-current:text-foreground pointer-coarse:h-10 dark:aria-current:bg-foreground/10"
+                onClick={() => selectDocument(id)}
+              >
+                <FilePlus2 className="size-4 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">
+                  {draftNames[id]?.trim() || t('knowledge.editor.untitled')}
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {t('knowledge.editor.draft')}
+                </span>
+              </button>
+            ))}
           {files.map((file) => (
             <DocumentRow
               key={file.uuid}
               file={file}
+              hasDraft={file.uuid in draftNames}
               selected={!creating && selected?.uuid === file.uuid}
               canManage={canManage}
               onSelect={selectDocument}
@@ -351,6 +454,7 @@ export default function KBDoc({
           <Sheet open={directoryOpen} onOpenChange={setDirectoryOpen}>
             <SheetTrigger asChild>
               <Button
+                ref={directoryTrigger}
                 type="button"
                 variant="ghost"
                 size="icon"
@@ -371,8 +475,8 @@ export default function KBDoc({
               onCloseAutoFocus={(event) => {
                 if (createAfterClose.current) {
                   event.preventDefault();
-                  createAfterClose.current = false;
-                  onSelect('new-document');
+                  onSelect(createAfterClose.current);
+                  createAfterClose.current = null;
                 } else if (uploadOpen) event.preventDefault();
               }}
             >
@@ -424,22 +528,31 @@ export default function KBDoc({
             <EntityLoadState />
           ) : creating || selected ? (
             <DocumentPanel
-              key={creating ? 'new-document' : selected!.uuid}
+              key={creating ?? selected!.uuid + ':' + (selection?.jump ?? '')}
+              id={creating ?? selected!.uuid}
+              positions={positions.current}
+              updateDraft={updateDraft}
               actionsContainer={actionsContainer}
-              onDraftNameChange={setDraftName}
               file={creating ? undefined : selected}
+              passage={
+                !creating && selection?.id === selected?.uuid
+                  ? selection?.passage
+                  : undefined
+              }
               files={files}
               kbId={kbId}
               workspaceUuid={workspaceUuid}
               page={
-                selection?.id === selected?.uuid ? selection?.page : undefined
+                !creating && selection?.id === selected?.uuid
+                  ? selection?.page
+                  : undefined
               }
               canManage={canManage}
               supportsDocuments={supportsDocuments}
               drafts={drafts.current}
               onSaved={saved}
               onCancelNew={() => {
-                setDraftName('');
+                if (creating) positions.current.delete(creating);
                 onSelect(previousDocument.current);
               }}
               onSelect={onSelect}
@@ -477,26 +590,61 @@ export default function KBDoc({
       </section>
       {canManage && (
         <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
-          <DialogContent>
+          <DialogContent
+            className="grid-cols-1"
+            aria-describedby={undefined}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              const target = addTrigger.current?.getClientRects().length
+                ? addTrigger.current
+                : directoryTrigger.current;
+              target?.focus();
+            }}
+          >
             <DialogHeader>
               <DialogTitle>
                 {t('knowledge.documentsTab.confirmUpload')}
               </DialogTitle>
-              <DialogDescription>
-                {t('knowledge.documentsTab.supportedFormats')}
-              </DialogDescription>
             </DialogHeader>
             <FileUploadZone
               kbId={kbId}
               workspaceUuid={workspaceUuid}
+              isLangRAG={isLangRAG}
               ragEngineName={ragEngineName}
               ragEngineCapabilities={ragEngineCapabilities}
-              onUploadSuccess={() => {
-                setUploadOpen(false);
-                onSelect(null);
+              onUploadSuccess={(artifactId, active) => {
+                if (active) {
+                  pendingUpload.current = { artifactId, previous: selection };
+                  setUploadOpen(false);
+                }
                 setRefresh((n) => n + 1);
               }}
             />
+          </DialogContent>
+        </Dialog>
+      )}
+      {leave.state === 'blocked' && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) leave.reset();
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{t('knowledge.editor.discard')}</DialogTitle>
+              <DialogDescription>
+                {t('knowledge.editor.leaveWarning')}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={leave.reset}>
+                {t('common.cancel')}
+              </Button>
+              <Button variant="destructive" onClick={leave.proceed}>
+                {t('knowledge.editor.discard')}
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
       )}

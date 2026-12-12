@@ -4108,7 +4108,12 @@ const enUS = {
     updateKnowledgeBaseSuccess: 'Knowledge base updated successfully',
     updateKnowledgeBaseFailed: 'Knowledge base update failed: ',
     editor: {
+      justEdited: 'Just edited',
+      discard: 'Discard changes',
+      leaveWarning:
+        'Leaving this knowledge base will discard all unsaved document changes.',
       untitled: 'Untitled',
+      draft: 'Draft',
       emptyHint: 'Use + to create or upload a document',
       actions: 'Document options',
       title: 'Document title',
@@ -4150,17 +4155,25 @@ const enUS = {
       original: 'Original file',
     },
     documentsTab: {
+      parseFailed:
+        'The document could not be processed. Check that it opens correctly and upload it again.',
+      invalidPdf: 'Missing PDF header. Choose a valid PDF file.',
       fileActions: 'Actions for {{name}}',
       rename: 'Rename',
       name: 'Name',
       status: 'Status',
       noResults: 'No documents',
-      dragAndDrop: 'Drag and drop files here or click to upload',
+      dragAndDrop: 'Drop a file here or click to choose',
       uploading: 'Uploading...',
-      supportedFormats:
-        'Supports PDF, Word, TXT, Markdown, HTML, ZIP and other document formats',
-      uploadSuccess: 'File uploaded successfully!',
-      uploadError: 'File upload failed: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Up to 10 MB',
+      uploadSuccess: 'Uploaded {{name}}',
+      uploadError: 'Upload failed. Please try again.',
+      checkingFile: 'Checking file format…',
+      singleFileOnly:
+        'Upload one file at a time or use a ZIP for multiple files.',
+      emptyFile: 'This file is empty. Choose a file with content.',
+      convertDoc:
+        'Save the DOC file as DOCX before uploading, or install a parser that supports DOC.',
       uploadingFile: 'Uploading file...',
       fileSizeExceeded:
         'File size exceeds 10MB limit. Please split into smaller files.',

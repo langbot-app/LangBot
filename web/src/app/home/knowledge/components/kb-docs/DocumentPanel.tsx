@@ -14,6 +14,7 @@ import {
   Ellipsis,
   FileText,
   History,
+  LoaderCircle,
   Pencil,
   TextCursorInput,
 } from 'lucide-react';
@@ -31,7 +32,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import DocumentCanvas from './DocumentCanvas';
+import DocumentCanvas, { type ReadingPosition } from './DocumentCanvas';
 import DocumentReader, { DocumentMarkdown } from './DocumentReader';
 import DocumentHistory from './DocumentHistory';
 
@@ -44,12 +45,30 @@ export type DocumentDraft = {
   source: boolean;
 };
 type View = 'original' | 'text' | 'edit';
+function isDirty(draft: DocumentDraft) {
+  return draft.initial
+    ? draft.markdown !== draft.initial.markdown
+    : !!(draft.name || draft.markdown);
+}
 type ReadingPoint = {
   x: number;
   y: number;
-  scrollTop: number;
+  sourceOffset?: number;
   range?: { from: number; to: number };
 };
+
+// Keep a source-mode fallback near the paragraph the reader clicked.
+function sourcePosition(event: MouseEvent<HTMLElement>) {
+  const paragraph = (event.target as Element).closest<HTMLElement>(
+    '[data-source-offset]',
+  );
+  if (!paragraph) return;
+  const offset = Number(paragraph.dataset.sourceOffset);
+  const caret = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+  return caret && caret.offsetNode === paragraph.firstChild
+    ? offset + caret.offset
+    : offset;
+}
 
 // ReactMarkdown puts a newline between blocks. Those separators aren't editor text.
 function readingSelection(article: HTMLElement) {
@@ -79,6 +98,10 @@ function readingSelection(article: HTMLElement) {
 }
 
 export default function DocumentPanel({
+  id,
+  positions,
+  passage,
+  updateDraft,
   file,
   files,
   kbId,
@@ -92,8 +115,11 @@ export default function DocumentPanel({
   onSaved,
   onCancelNew,
   actionsContainer,
-  onDraftNameChange,
 }: {
+  id: string;
+  positions: Map<string, ReadingPosition>;
+  passage?: string;
+  updateDraft: (id: string, draft?: DocumentDraft) => void;
   file?: KnowledgeBaseFile;
   files: KnowledgeBaseFile[];
   kbId: string;
@@ -107,12 +133,12 @@ export default function DocumentPanel({
   onSaved: (doc: KnowledgeDocument, name: string, created: boolean) => void;
   onCancelNew: () => void;
   actionsContainer: HTMLDivElement | null;
-  onDraftNameChange?: (name: string) => void;
 }) {
   const { t } = useTranslation();
-  const id = file?.uuid ?? '';
   const name = file?.display_name || file?.file_name || '';
   const isMarkdown = /\.(md|markdown)$/i.test(file?.file_name || '');
+  const isPdf = /\.pdf$/i.test(file?.file_name || '');
+  const isPlainText = /\.txt$/i.test(file?.file_name || '');
   const [unavailable, setUnavailable] = useState(false);
   const canRead =
     supportsDocuments &&
@@ -121,8 +147,16 @@ export default function DocumentPanel({
       (file.status === 'completed' &&
         !!(file.document_version || file.artifact_id)));
   const canEdit = canManage && canRead;
+  // A citation to a particular PDF page always refers to the uploaded bytes.
+  // Otherwise show revisions first and never send Word/HTML to a blank viewer.
   const defaultView =
-    canRead && file?.document_version && (!file.artifact_id || isMarkdown)
+    canRead &&
+    file?.document_version &&
+    !(isPdf && page) &&
+    (passage ||
+      !file.artifact_id ||
+      file.document_version > 1 ||
+      (!isPdf && !isPlainText))
       ? 'text'
       : 'original';
   const [draft, setDraft] = useState<DocumentDraft | null>(() =>
@@ -131,7 +165,8 @@ export default function DocumentPanel({
         (file ? null : { name: '', markdown: '', source: false }))
       : null,
   );
-  const [view, setView] = useState<View>(draft ? 'edit' : defaultView);
+  const [override, setView] = useState<View | null>(draft ? 'edit' : null);
+  const view = override ?? defaultView;
   const [current, setCurrent] = useState<KnowledgeDocument | null>(
     draft?.initial ?? null,
   );
@@ -147,17 +182,20 @@ export default function DocumentPanel({
   const title = useRef<HTMLInputElement>(null);
   const editor = useRef<{ focus: () => void }>(null);
   const focusAfterMenu = useRef(false);
+  const options = useRef<HTMLButtonElement>(null);
+  const historyOpener = useRef<HTMLButtonElement | null>(null);
+  function openHistory(event: MouseEvent<HTMLButtonElement>) {
+    historyOpener.current = event.currentTarget;
+    setShowHistory(true);
+  }
   const mounted = useRef(true);
   const editing = view === 'edit' && canEdit;
-  const dirty =
-    !!draft &&
-    (file
-      ? draft.markdown !== draft.initial?.markdown
-      : !!(draft.name || draft.markdown));
+  const dirty = !!draft && isDirty(draft);
   const needsRead =
     !!file && ((editing && !draft) || (view === 'text' && !current));
   const canSwitchOriginal =
-    file?.artifact_id && (!isMarkdown || (file.document_version ?? 0) > 1);
+    file?.artifact_id &&
+    (isPdf || isPlainText || (isMarkdown && (file.document_version ?? 0) > 1));
   const canClickEdit =
     canEdit &&
     (view === 'text' ||
@@ -171,7 +209,9 @@ export default function DocumentPanel({
   useEffect(() => {
     if (file) return;
     // Let the add menu restore focus to its trigger before focusing the new title.
-    const frame = requestAnimationFrame(() => title.current?.focus());
+    const frame = requestAnimationFrame(() =>
+      title.current?.focus({ preventScroll: true }),
+    );
     return () => cancelAnimationFrame(frame);
   }, [file]);
   const markUnavailable = useCallback(() => {
@@ -215,7 +255,7 @@ export default function DocumentPanel({
   ]);
 
   function change(next: DocumentDraft) {
-    drafts.set(id, next);
+    updateDraft(id, isDirty(next) ? next : undefined);
     setDraft(next);
   }
 
@@ -226,7 +266,7 @@ export default function DocumentPanel({
       ? {
           x: event.clientX,
           y: event.clientY,
-          scrollTop: event.currentTarget.scrollTop,
+          sourceOffset: sourcePosition(event),
           range: readingSelection(event.currentTarget),
         }
       : undefined;
@@ -259,7 +299,7 @@ export default function DocumentPanel({
 
   function leaveEdit() {
     if (saving) return;
-    drafts.delete(id);
+    updateDraft(id);
     setDraft(null);
     setSourceRequired(false);
     setError('');
@@ -274,7 +314,7 @@ export default function DocumentPanel({
     fileName: string,
     created: boolean,
   ) => {
-    drafts.delete(id);
+    updateDraft(id);
     setDraft(null);
     setSourceRequired(false);
     setCurrent(doc);
@@ -284,7 +324,11 @@ export default function DocumentPanel({
   };
 
   async function save() {
-    if (!draft || !canEdit || !dirty || saving || !draft.name.trim()) return;
+    if (!draft || !canEdit || !dirty || saving || !draft.markdown.trim())
+      return;
+    const title = draft.name.trim() || t('knowledge.editor.untitled');
+    const fileName =
+      file || /\.(md|markdown)$/i.test(title) ? title : title + '.md';
     setSaving(true);
     setError('');
     try {
@@ -298,13 +342,15 @@ export default function DocumentPanel({
           )
         : await httpClient.createKnowledgeDocument(
             kbId,
-            draft.name.trim(),
+            fileName,
             draft.markdown,
             { workspaceUuid },
           );
-      if (drafts.get(id) === draft) drafts.delete(id);
-      if (mounted.current) accept(doc, draft.name.trim(), !file);
-      else onSaved(doc, draft.name.trim(), false);
+      if (mounted.current) accept(doc, fileName, !file);
+      else {
+        if (drafts.get(id) === draft) updateDraft(id);
+        onSaved(doc, fileName, false);
+      }
     } catch (err) {
       const apiError = err as CustomApiError;
       setError(
@@ -319,7 +365,7 @@ export default function DocumentPanel({
 
   function toggleOriginal() {
     setDraft(null);
-    drafts.delete(id);
+    updateDraft(id);
     setSourceRequired(false);
     setError('');
     setView(view === 'original' ? 'text' : 'original');
@@ -352,23 +398,46 @@ export default function DocumentPanel({
           {dirty && (
             <Button
               size="sm"
-              disabled={saving || !draft?.name.trim()}
+              disabled={saving || !draft?.markdown.trim()}
+              aria-busy={saving}
               onClick={save}
             >
-              {t('common.save')}
+              {saving && (
+                <LoaderCircle className="animate-spin" aria-hidden="true" />
+              )}
+              {t(saving ? 'common.saving' : 'common.save')}
             </Button>
           )}
         </>
       )}
       {canShowOriginal && !isMarkdown && (
-        <Button size="sm" variant="ghost" onClick={toggleOriginal}>
-          {originalLabel}
-        </Button>
+        <div className="flex shrink-0 items-center rounded-lg bg-muted p-0.5">
+          {(['original', 'text'] as const).map((option) => {
+            const active =
+              option === 'original' ? view === 'original' : view !== 'original';
+            return (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={active}
+                onClick={active ? undefined : toggleOriginal}
+                className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
+              >
+                {t(
+                  option === 'original'
+                    ? 'knowledge.editor.original'
+                    : 'knowledge.editor.parsedText',
+                )}
+              </button>
+            );
+          })}
+        </div>
       )}
       {canRead && (canEdit || file) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              ref={options}
               variant="ghost"
               size="icon"
               className="size-8 text-muted-foreground hover:text-foreground"
@@ -417,7 +486,10 @@ export default function DocumentPanel({
             {file && (
               <DropdownMenuItem
                 disabled={dirty}
-                onSelect={() => setShowHistory(true)}
+                onSelect={() => {
+                  historyOpener.current = options.current;
+                  setShowHistory(true);
+                }}
               >
                 <History />
                 {t('knowledge.editor.history')}
@@ -457,13 +529,31 @@ export default function DocumentPanel({
           {error}
         </p>
       )}
-      {needsRead ? (
+      {file && ['failed', 'interrupted'].includes(file.status) ? (
+        <p
+          role="alert"
+          className="m-auto max-w-sm px-6 pb-12 text-center text-sm leading-relaxed text-muted-foreground"
+        >
+          {t('knowledge.documentsTab.parseFailed')}
+        </p>
+      ) : file &&
+        ['pending', 'processing'].includes(file.status) &&
+        !isMarkdown &&
+        !isPdf &&
+        !isPlainText ? (
+        <EntityLoadState />
+      ) : needsRead ? (
         <EntityLoadState
           error={failed}
           onRetry={() => setRefresh((n) => n + 1)}
         />
       ) : (editing && draft) || (view === 'text' && current) ? (
         <DocumentCanvas
+          positions={positions}
+          passage={editing ? undefined : passage}
+          documentId={id}
+          mode={sourceActive ? 'source' : 'text'}
+          onHistory={file && !editing ? openHistory : undefined}
           title={titleText}
           editedAt={
             current?.created_at ??
@@ -477,11 +567,10 @@ export default function DocumentPanel({
               className="kb-title w-full min-w-0 bg-transparent outline-none placeholder:text-muted-foreground/60"
               aria-label={t('knowledge.editor.title')}
               placeholder={t('knowledge.editor.untitled')}
-              maxLength={255}
+              maxLength={252}
               disabled={saving}
               value={draft.name}
               onChange={(e) => {
-                onDraftNameChange?.(e.target.value);
                 change({ ...draft, name: e.target.value });
               }}
               onKeyDown={(e) => {
@@ -503,7 +592,7 @@ export default function DocumentPanel({
                 disabled={saving}
                 autoFocus={focusBody}
                 focusPoint={focus.current}
-                scrollTop={focus.current?.scrollTop}
+                position={positions.get(id)}
                 onSourceChange={setSource}
                 onSourceRequiredChange={setSourceRequired}
                 onExit={() => {
@@ -523,6 +612,8 @@ export default function DocumentPanel({
       ) : (
         file && (
           <DocumentReader
+            positions={positions}
+            onHistory={canRead ? openHistory : undefined}
             file={file}
             kbId={kbId}
             files={files}
@@ -542,6 +633,12 @@ export default function DocumentPanel({
           canManage={canEdit}
           onUnavailable={markUnavailable}
           onClose={() => setShowHistory(false)}
+          onReturnFocus={() => {
+            const opener = historyOpener.current;
+            (opener?.isConnected ? opener : options.current)?.focus({
+              preventScroll: true,
+            });
+          }}
           onRestore={(doc) => accept(doc, name, false)}
         />
       )}
