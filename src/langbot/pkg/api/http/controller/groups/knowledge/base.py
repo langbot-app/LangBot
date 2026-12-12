@@ -178,7 +178,7 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                 return self.http_status(400, -1, 'File ID is required')
             parser_plugin_id = json_data.get('parser_plugin_id')
             try:
-                task_id = await self.ap.knowledge_service.store_file(
+                task_id, file_uuid = await self.ap.knowledge_service.store_file_with_identity(
                     request_context,
                     knowledge_base_uuid,
                     file_id,
@@ -188,7 +188,7 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                 return self.http_status(exc.status_code, exc.code, str(exc))
             except (ValueError, BadZipFile):
                 return self.http_status(400, 'invalid_input', 'Invalid or unsupported document upload.')
-            return self.success({'task_id': task_id})
+            return self.success({'task_id': task_id, **({'file_uuid': file_uuid} if file_uuid else {})})
 
         async def document_operation(action, context, kb_id, *, file_id=None, version=None, has_body=False):
             payload = await group.require_json_object() if has_body else {}

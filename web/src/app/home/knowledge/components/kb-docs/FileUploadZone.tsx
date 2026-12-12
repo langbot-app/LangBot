@@ -22,7 +22,7 @@ interface FileUploadZoneProps {
   isLangRAG: boolean;
   ragEngineName?: I18nObject;
   ragEngineCapabilities?: string[];
-  onUploadSuccess: (artifactId: string | undefined, active: boolean) => void;
+  onUploadSuccess: (fileUuid: string | undefined, active: boolean) => void;
 }
 
 interface Upload {
@@ -77,7 +77,7 @@ export default function FileUploadZone({
       toast.success(
         t('knowledge.documentsTab.uploadSuccess', { name: file.name }),
       );
-      onUploadSuccess(result.artifact_id, active.current);
+      onUploadSuccess(result.file_uuid, active.current);
     } catch (cause) {
       fail(cause);
     }

@@ -131,7 +131,9 @@ export default function KBRetrieveGeneric({
                         onClick={() =>
                           onOpenSource(
                             source.uuid,
-                            typeof page === 'number' &&
+                            source.artifact_id &&
+                              /\.pdf$/i.test(source.file_name) &&
+                              typeof page === 'number' &&
                               Number.isInteger(page) &&
                               page > 0
                               ? page

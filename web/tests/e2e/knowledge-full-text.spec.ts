@@ -78,6 +78,9 @@ test('LangRAG creates a full-text library in one save without loading embedding 
   const toggle = page.getByRole('switch', { name: 'Enable vector search' });
   await expect(toggle).toBeVisible();
   await expect(toggle).not.toBeChecked();
+  await expect(
+    page.getByRole('switch', { name: 'Keep original uploads' }),
+  ).not.toBeChecked();
   await expect(page.getByText(/Full-text search \(no embedding/)).toHaveCount(
     0,
   );
@@ -97,6 +100,7 @@ test('LangRAG creates a full-text library in one save without loading embedding 
   await page.getByRole('spinbutton').last().fill('768');
   await tuning.click();
   expect(await save(page, 'POST')).toMatchObject({
+    retain_originals: false,
     creation_settings: { embedding_model_uuid: '', chunk_size: 768 },
     retrieval_settings: { search_type: 'full_text', top_k: 7 },
     defer_initialization: false,
@@ -163,6 +167,7 @@ test('turning off vector opt-in before creation clears the model and keeps tunin
 }) => {
   await page.goto('/home/knowledge?id=new');
   await page.locator('input[name="name"]').fill('Handbook');
+  await page.getByRole('switch', { name: 'Keep original uploads' }).click();
   const toggle = page.getByRole('switch', { name: 'Enable vector search' });
   await toggle.click();
   await page
@@ -178,6 +183,7 @@ test('turning off vector opt-in before creation clears the model and keeps tunin
     0,
   );
   expect(await save(page, 'POST')).toMatchObject({
+    retain_originals: true,
     creation_settings: { embedding_model_uuid: '', chunk_size: 360 },
     defer_initialization: false,
     retrieval_settings: { search_type: 'full_text' },
@@ -226,6 +232,7 @@ test('an initialized legacy base keeps its existing vector configuration', async
     name: 'Legacy',
     initialized: true,
     retrieval_mode: 'legacy',
+    retain_originals: true,
     knowledge_engine_plugin_id: engine.plugin_id,
     creation_settings: { embedding_model_uuid: 'model-1' },
     retrieval_settings: { top_k: 9, previous_setting: 'preserve' },
@@ -256,6 +263,10 @@ test('an initialized legacy base keeps its existing vector configuration', async
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
   ).toBeDisabled();
+  const originals = page.getByRole('switch', { name: 'Keep original uploads' });
+  await expect(originals).toBeChecked();
+  await originals.click();
+  expect(await save(page, 'PUT')).toEqual({ retain_originals: false });
   await page.locator('input[name=description]').fill('Revised description');
   expect(await save(page, 'PUT')).toEqual({
     description: 'Revised description',
@@ -299,30 +310,25 @@ test('a document list refresh during auto-upload does not submit the same file t
       route.fulfill({ json: { code: 0, data: { items: [], total: 0 } } }),
   );
   await page.route('**/api/v1/knowledge/bases/docs/files', async (route) => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ file_id: 'document' });
+      linked++;
+      return route.fulfill({ json: { code: 0, data: { task_id: 9 } } });
+    }
     await uploading;
     const files = [
       { uuid: 'previous', file_name: 'previous.md', status: 'completed' },
     ];
     await route.fulfill({ json: { code: 0, data: { files } } });
   });
-  await page.route(
-    '**/api/v1/knowledge/bases/docs/files/artifact',
-    async (route) => {
-      expect(route.request().postDataJSON()).toEqual({
-        artifact_id: 'document',
-      });
-      linked++;
-      await route.fulfill({ json: { code: 0, data: {} } });
-    },
-  );
-  await page.route('**/api/v1/artifacts', async (route) => {
+  await page.route('**/api/v1/files/documents', async (route) => {
     uploads++;
     releaseList();
     await page
       .locator('nav button[aria-current=true]')
       .filter({ hasText: 'previous.md' })
       .waitFor({ state: 'attached' });
-    await route.fulfill({ json: { code: 0, data: { id: 'document' } } });
+    await route.fulfill({ json: { code: 0, data: { file_id: 'document' } } });
   });
   await page.goto('/home/knowledge?id=docs');
   await page.getByRole('button', { name: 'Add document' }).click();

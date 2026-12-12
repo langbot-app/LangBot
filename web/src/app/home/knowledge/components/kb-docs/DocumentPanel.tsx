@@ -163,12 +163,12 @@ export default function DocumentPanel({
       (file.status === 'completed' &&
         !!(file.document_version || file.artifact_id)));
   const canEdit = canManage && canRead;
-  // A citation to a particular PDF page always refers to the uploaded bytes.
+  // A citation can target a PDF page only when the original was retained.
   // Otherwise show revisions first and never send Word/HTML to a blank viewer.
   const defaultView =
     canRead &&
     file?.document_version &&
-    !(isPdf && page) &&
+    !(isPdf && file.artifact_id && page) &&
     (passage ||
       !file.artifact_id ||
       file.document_version > 1 ||
@@ -717,11 +717,7 @@ export default function DocumentPanel({
                 </Button>
               )}
           </div>
-        ) : file &&
-          ['pending', 'processing'].includes(file.status) &&
-          !isMarkdown &&
-          !isPdf &&
-          !isPlainText ? (
+        ) : file && ['pending', 'processing'].includes(file.status) ? (
           <EntityLoadState />
         ) : needsRead ? (
           <EntityLoadState

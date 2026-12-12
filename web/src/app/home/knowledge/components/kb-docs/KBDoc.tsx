@@ -112,7 +112,7 @@ export default function KBDoc({
   const addTrigger = useRef<HTMLButtonElement>(null);
   const directoryTrigger = useRef<HTMLButtonElement>(null);
   const pendingUpload = useRef<{
-    artifactId?: string;
+    fileUuid?: string;
     previous: typeof selection;
   } | null>(null);
   const [directoryOpen, setDirectoryOpen] = useState(false);
@@ -173,17 +173,16 @@ export default function KBDoc({
     });
   }
 
-  // A single file is committed before the upload returns. Match its artifact
-  // even when the list contains duplicate names or identical timestamps.
+  // The file UUID also identifies uploads without a retained original.
   const openUploadedFile = useEffectEvent((rows: KnowledgeBaseFile[]) => {
     const pending = pendingUpload.current;
     pendingUpload.current = null;
     if (!pending || pending.previous !== selection) return;
-    if (!pending.artifactId) {
-      onSelect(null); // ZIP imports have multiple members.
+    if (!pending.fileUuid) {
+      onSelect(null); // ZIP imports and older servers have no single file ID.
       return;
     }
-    const match = rows.find((row) => row.artifact_id === pending.artifactId);
+    const match = rows.find((row) => row.uuid === pending.fileUuid);
     if (match) onSelect(match.uuid);
   });
 
@@ -641,9 +640,9 @@ export default function KBDoc({
               isLangRAG={isLangRAG}
               ragEngineName={ragEngineName}
               ragEngineCapabilities={ragEngineCapabilities}
-              onUploadSuccess={(artifactId, active) => {
+              onUploadSuccess={(fileUuid, active) => {
                 if (active) {
-                  pendingUpload.current = { artifactId, previous: selection };
+                  pendingUpload.current = { fileUuid, previous: selection };
                   setUploadOpen(false);
                 }
                 setRefresh((n) => n + 1);

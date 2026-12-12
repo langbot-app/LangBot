@@ -6,12 +6,14 @@ import json
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from PIL import Image
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
 
 from langbot_plugin.api.entities.builtin.provider.message import Message
 from langbot.pkg.api.context import ExecutionContext
+from langbot.pkg.entity.persistence.rag import KnowledgeBase
 from langbot.pkg.rag.knowledge import document_images, vision
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.rag.service.runtime import RAGRuntimeService
@@ -87,7 +89,8 @@ async def _resolve(d, query, payload):
     return resolved[-1].content
 
 
-async def test_pdf_uses_only_figures_from_matching_page(documents, artifact_replicas):  # noqa: F811
+@pytest.mark.parametrize('retain', [False, True])
+async def test_pdf_uses_only_figures_from_matching_page(documents, artifact_replicas, retain):  # noqa: F811
     d = documents
     red, blue = (255, 0, 0), (0, 0, 255)
     # No colour names in the searchable text. The second label is adjacent to the previous page's image.
@@ -102,6 +105,10 @@ async def test_pdf_uses_only_figures_from_matching_page(documents, artifact_repl
         'document_id': request['file_object']['metadata']['document_id'],
     }
     pdf = await d.ap.artifact_service.create(d.context, 'flight.pdf', raw, 'application/pdf')
+    if retain:
+        await d.ap.persistence_mgr.execute_async(
+            sa.update(KnowledgeBase).where(KnowledgeBase.uuid == d.kb_id).values(retain_originals=True)
+        )
     await runtime.store_artifact(d.context, pdf['id'])
     await tasks[0]
     file = (await rows(runtime))[0]
@@ -114,8 +121,13 @@ async def test_pdf_uses_only_figures_from_matching_page(documents, artifact_repl
     assert [section['page'] for section in parsed['sections']] == [1, 2, 3]
     assert 'Terminal North' not in parsed['sections'][1]['content']
     assert 'Terminal South' in parsed['sections'][1]['content']
-    original = await d.ap.knowledge_service.read_file_original(d.context, d.kb_id, file.uuid)
-    assert original['content'] == raw
+    if retain:
+        original = await d.ap.knowledge_service.read_file_original(d.context, d.kb_id, file.uuid)
+        assert original['content'] == raw
+    else:
+        assert file.artifact_id is None
+        assert (await d.ap.artifact_service.read(d.context, pdf['id']))['content'] == raw
+        assert (await d.client.get(d.url + f'/files/{file.uuid}/original', headers=d.headers)).status_code == 404
     query = SimpleNamespace()
     page = {'document_id': doc['file_id'], 'items': [{'chunk_id': '2', 'text': 'Terminal South'}]}
     vision.remember_page(query, d.kb_id, page)

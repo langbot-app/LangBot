@@ -70,7 +70,7 @@ def _make_app() -> Mock:
     @asynccontextmanager
     async def tenant_uow(workspace_uuid):
         assert workspace_uuid == WORKSPACE_A
-        yield SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(rowcount=1)))
+        yield SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: False)))
 
     app.persistence_mgr.tenant_uow = tenant_uow
 

@@ -653,6 +653,54 @@ test('full-text hits open the source PDF at the reported page and omit vector di
   );
 });
 
+test('a PDF citation opens the parsed passage when no original was retained', async ({
+  page,
+}) => {
+  await library(page);
+  const file = {
+    ...files[1],
+    artifact_id: null,
+    status: 'completed',
+    document_version: 1,
+  };
+  const text = 'The airport train leaves at 22:35.';
+  await page.route(basePath + '/files', (route) =>
+    route.fulfill({ json: { code: 0, data: { files: [file] } } }),
+  );
+  await page.route(basePath + '/files/timetable/document', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          file_id: file.uuid,
+          version: 1,
+          markdown: '# Timetable\n\n' + 'Schedule\n\n'.repeat(200) + text,
+        },
+      },
+    }),
+  );
+  const hit = {
+    id: 'hit',
+    metadata: { file_id: file.uuid, page: 3 },
+    content: [{ type: 'text', text }],
+  };
+  await page.route(basePath + '/retrieve', (route) =>
+    route.fulfill({ json: { code: 0, data: { results: [hit] } } }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  await expect(page.getByRole('heading', { name: 'Timetable' })).toBeVisible();
+  await page.getByRole('button', { name: 'Retrieve Test' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByPlaceholder('Enter query text...').fill('airport');
+  await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
+  await expect(page.locator('article').getByText(text)).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Original file' })).toHaveCount(
+    0,
+  );
+  await expect(page.locator('iframe[title="Timetable.pdf"]')).toHaveCount(0);
+});
+
 test('hits without page metadata open the matching passage and keep its position on return', async ({
   page,
 }) => {
@@ -744,7 +792,7 @@ test('upload checks empty files, PDF headers and DOC support before sending any 
 }) => {
   await library(page);
   let transfers = 0;
-  await page.route('**/api/v1/artifacts', (route) => {
+  await page.route('**/api/v1/files/documents', (route) => {
     transfers++;
     return route.abort();
   });
@@ -782,7 +830,7 @@ test('upload checks empty files, PDF headers and DOC support before sending any 
   ).toBeVisible();
 });
 
-test('retry keeps the selected file and opens its exact artifact even with a duplicate name and timestamp', async ({
+test('retry opens the exact file without an original even with a duplicate name and timestamp', async ({
   page,
 }) => {
   await library(page);
@@ -791,7 +839,7 @@ test('retry keeps the selected file and opens its exact artifact even with a dup
   );
   let attempts = 0;
   let linked = false;
-  await page.route('**/api/v1/artifacts', (route) => {
+  await page.route('**/api/v1/files/documents', (route) => {
     expect(route.request().postDataBuffer()?.toString()).toContain(
       'Updated handbook',
     );
@@ -801,18 +849,25 @@ test('retry keeps the selected file and opens its exact artifact even with a dup
         json: { msg: 'Storage unavailable' },
       });
     }
-    return route.fulfill({ json: { code: 0, data: { id: 'art-new' } } });
-  });
-  await page.route(basePath + '/files/artifact', (route) => {
-    expect(route.request().postDataJSON()).toEqual({ artifact_id: 'art-new' });
-    linked = true;
-    return route.fulfill({ json: { code: 0, data: { task_id: 7 } } });
+    return route.fulfill({ json: { code: 0, data: { file_id: 'upload' } } });
   });
   await page.route(basePath + '/files', (route) => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ file_id: 'upload' });
+      linked = true;
+      return route.fulfill({
+        json: { code: 0, data: { task_id: 7, file_uuid: 'new-guide' } },
+      });
+    }
     if (!linked) return route.fallback();
     const rows = [
       ...files,
-      { ...files[0], uuid: 'new-guide', artifact_id: 'art-new' },
+      {
+        ...files[0],
+        uuid: 'new-guide',
+        artifact_id: null,
+        document_version: 1,
+      },
     ];
     return route.fulfill({
       json: {
@@ -821,8 +876,17 @@ test('retry keeps the selected file and opens its exact artifact even with a dup
       },
     });
   });
-  await page.route(basePath + '/files/new-guide/original', (route) =>
-    route.fulfill({ contentType: 'text/markdown', body: '# Updated handbook' }),
+  await page.route(basePath + '/files/new-guide/document', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          file_id: 'new-guide',
+          version: 1,
+          markdown: '# Updated handbook',
+        },
+      },
+    }),
   );
   await page.goto('/home/knowledge?id=library');
   await expect(

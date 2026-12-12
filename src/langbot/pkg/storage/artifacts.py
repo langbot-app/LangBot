@@ -1138,8 +1138,10 @@ class ArtifactService:
             await uow.execute(sa.update(Artifact).where(*self._scope(context, artifact_id)).values(expires_at=None))
             return self._public(await self._row(uow, context, artifact_id, owner, public=True))
 
-    async def release_business(self, context, artifact_id, *, holder_type='knowledge_file', holder_id):
-        """Detach exactly one authorized KB holder in its deletion transaction, never delete bytes.
+    async def release_business(
+        self, context, artifact_id, *, holder_type='knowledge_file', holder_id, expire_upload=False
+    ):
+        """Detach exactly one authorized KB holder in the caller's transaction.
 
         Only the trusted KB service may call this after destination authorization. File deletion
         may already have happened in the same UoW, so the former File row is not required here.
@@ -1157,11 +1159,14 @@ class ArtifactService:
                 )
             )
             if removed.rowcount and not await self._has_references(uow, context, artifact_id, durable_only=True):
+                # Only consumed, otherwise unreferenced uploads may expire immediately.
+                # An independently supplied artifact keeps its ordinary release grace period.
+                expire_now = expire_upload and not await self._has_references(uow, context, artifact_id)
                 await uow.execute(
                     sa.update(Artifact)
                     .where(*self._scope(context, artifact_id))
                     .values(
-                        expires_at=_now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS),
+                        expires_at=_now() if expire_now else _now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS),
                     )
                 )
 
