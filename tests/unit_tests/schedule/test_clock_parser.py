@@ -3,7 +3,7 @@ import datetime as dt
 import pytest
 
 from langbot.pkg.schedule.clock import FakeClock
-from langbot.pkg.schedule.parser import parse_schedule, preview_next_runs
+from langbot.pkg.schedule.parser import CronExpression, parse_schedule, preview_next_runs
 
 
 def test_fake_clock_can_separate_wall_and_monotonic_jumps():
@@ -16,6 +16,42 @@ def test_fake_clock_can_separate_wall_and_monotonic_jumps():
 def test_cron_supports_names_and_posix_day_or_semantics():
     spec = parse_schedule({'schedule_type': 'cron', 'cron_expression': '0 9 1 * MON', 'timezone': 'UTC'})
     assert spec.next_run(dt.datetime(2026, 6, 2, 10)) == dt.datetime(2026, 6, 8, 9)
+
+
+@pytest.mark.parametrize(
+    ('named', 'numeric'),
+    [
+        ('SUN-SAT', '0-6'),
+        ('SUN-TUE', '0-2'),
+        ('sun-sat/2', '0-6/2'),
+        ('SUN-6', '0-6'),
+        ('SUN-0', '0'),
+        ('SUN-SUN', '7'),
+        ('SUN-7', '7'),
+        ('MON-SUN', '1-7'),
+        ('MON-FRI', '1-5'),
+    ],
+)
+def test_cron_named_weekday_ranges_match_numeric_ranges(named, numeric):
+    assert CronExpression.parse(f'0 9 * * {named}').day_of_week == CronExpression.parse(
+        f'0 9 * * {numeric}'
+    ).day_of_week
+
+
+def test_cron_sunday_start_range_preview():
+    spec = {'schedule_type': 'cron', 'cron_expression': '0 9 * * SUN-SAT', 'timezone': 'UTC'}
+    now = dt.datetime(2026, 12, 12, 10)
+    assert preview_next_runs(spec, 3, now=now) == [
+        dt.datetime(2026, 12, 13, 9),
+        dt.datetime(2026, 12, 14, 9),
+        dt.datetime(2026, 12, 15, 9),
+    ]
+
+
+@pytest.mark.parametrize('weekday_range', ['FRI-MON', '6-1'])
+def test_cron_rejects_descending_weekday_ranges(weekday_range):
+    with pytest.raises(ValueError, match='ranges must be ascending'):
+        CronExpression.parse(f'0 9 * * {weekday_range}')
 
 
 def test_interval_once_preview_and_validation():
