@@ -688,6 +688,15 @@ live Box session or container does not by itself prove busy execution. Business,
 resource and mixed-evidence failures still fail the job. Throughput/P95 remain
 observations on hosted runners; no performance threshold is calibrated or changed.
 
+The Daily mixed table compares phases side by side. Unsent requests never reached
+the server. Successful RPS includes drain time and each case P95 covers successes.
+Average Core CPU uses the change in process-tree CPU seconds between the first
+and last load samples divided by their elapsed time. Estimated CPU per success
+divides the same change by all phase successes, including CPU spent on failed
+requests and background work. Missing samples, counter rollback or a changed
+Core PID or start time yield `n/a`. Legacy samples cannot rule out a restart
+with a higher counter. Compare like workloads on comparable runners.
+
 The contracts and faults lanes each run `--suite scenarios` once under a
 300-second execution guard. Each runs the base cases and the groups for its lane:
 
