@@ -744,6 +744,16 @@ export interface ApiRespKnowledgeBase {
   base: KnowledgeBase;
 }
 
+export interface VectorIndexStatus {
+  status: 'idle' | 'enabling' | 'disabling' | 'failed';
+  enabled: boolean;
+  target_enabled: boolean | null;
+  embedding_model_uuid: string | null;
+  processed: number;
+  total: number;
+  error: string | null;
+}
+
 export interface KnowledgeBase {
   uuid?: string;
   name: string;
@@ -753,6 +763,8 @@ export interface KnowledgeBase {
   emoji?: string;
   // New unified fields
   knowledge_engine_plugin_id?: string;
+  retrieval_mode?: 'legacy' | 'full_text' | 'vector' | 'hybrid';
+  retain_originals?: boolean;
   creation_settings?: Record<string, unknown>;
   retrieval_settings?: Record<string, unknown>;
   initialized?: boolean;
@@ -798,10 +810,32 @@ export interface ApiRespKnowledgeBaseFiles {
   files: KnowledgeBaseFile[];
 }
 
+export interface KnowledgeDocument {
+  file_id: string;
+  version: number;
+  markdown: string;
+  created_at?: string;
+}
+
+export interface KnowledgeDocumentVersion {
+  version: number;
+  created_at: string;
+}
+
 export interface KnowledgeBaseFile {
+  document_version?: number | null;
   uuid: string;
   file_name: string;
+  display_name?: string | null;
   status: string;
+  artifact_id?: string | null;
+  created_at?: string;
+}
+
+export interface KnowledgeFileChunk {
+  id: string;
+  document?: string | null;
+  metadata?: { text?: string; chunk_index?: number };
 }
 
 // plugins

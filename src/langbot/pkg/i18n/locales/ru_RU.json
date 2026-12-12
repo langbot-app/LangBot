@@ -1,6 +1,13 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "Проверьте, какие шаги уже выполнены. Отправьте задачу, этот вопрос и свой ответ в новом сообщении.",
   "No answer was applied. Check what already ran and ask for a new prompt.": "Ответ не применён. Проверьте выполненные шаги и попросите задать вопрос заново.",
+  "Remove interrupted uploads before changing the vector index": "Удалите прерванные загрузки перед изменением векторного индекса.",
+  "Wait for document ingestion to finish before changing the vector index": "Дождитесь окончания обработки документов, затем измените векторный индекс.",
+  "Wait for the upload worker to stop before removing this document": "Дождитесь остановки загрузки перед удалением документа.",
+  "Document changed during deletion. Refresh and retry.": "Документ изменился во время удаления. Обновите страницу и повторите попытку.",
+  "Knowledge base configuration changed. Retry removing the document.": "Настройки базы знаний изменились. Повторите удаление документа.",
+  "Enable a vector database in the instance configuration first": "Сначала включите векторную базу данных в настройках экземпляра.",
+  "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "Векторное хранилище отключено. Включите векторную базу данных или оставьте поле модели эмбеддингов пустым.",
   "LangBot push test": "Проверка отправки LangBot",
   "Regenerating reply": "Ответ генерируется заново",
   "Last turn removed": "Последний обмен удалён",

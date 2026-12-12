@@ -56,10 +56,13 @@ sender_id = event.sender_id
 | `await event_context.create_new_conversation()` | `dict[str, Any]` | 清除聊天当前使用的对话，后续请求会创建新对话 |
 | `await event_context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 列出当前聊天的 Local Agent 绑定的知识库 |
 | `await event_context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 检索当前聊天已绑定的知识库 |
+| `await event_context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 读取同一知识库中命中块的相邻原文 |
 | `event_context.prevent_default()` | - | 阻止当前事件的默认处理 |
 | `event_context.prevent_postorder()` | - | 阻止后续插件继续处理当前事件 |
 
 `reply()` 使用 [MessageChain](/zh/plugin/dev/apis/messages)。请求变量、回复和聊天知识库方法依赖当前请求；没有关联请求的事件不能调用这些方法。`retrieve_knowledge()` 的 `kb_id` 必须来自 `list_pipeline_knowledge_bases()`。
+
+每次指定 `chunk_id`（命中结果的 `id`）或 `document_id`（来自命中元数据）中的一个。按块读取时，`window=1` 表示同时读取前后各一段。按文档读取时传 `offset` 和 `limit`，用返回的 `next_offset` 继续，直到它为 null。单段过长时，用该段的 `chunk_id`、`window=0` 和 `text_offset=next_text_offset` 继续读取。读取沿用当前请求绑定的知识库权限。
 
 `prevent_default()` 只对支持中止默认流程的事件生效，具体事件见[消息生命周期事件](/zh/plugin/dev/apis/pipeline-events#阻止默认行为)。
 
@@ -101,6 +104,7 @@ session = context.session
 | `await context.create_new_conversation()` | `dict[str, Any]` | 清除聊天当前使用的对话，后续请求会创建新对话 |
 | `await context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 列出当前聊天的 Local Agent 绑定的知识库 |
 | `await context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 检索当前聊天已绑定的知识库 |
+| `await context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 读取同一知识库中命中块的相邻原文 |
 
 这些请求方法的行为与 EventListener 相同。命令的注册和返回值见 [Command 组件](/zh/plugin/dev/components/command)。
 

@@ -4107,16 +4107,97 @@ const enUS = {
       'Knowledge base created cannot be modified embedding model',
     updateKnowledgeBaseSuccess: 'Knowledge base updated successfully',
     updateKnowledgeBaseFailed: 'Knowledge base update failed: ',
+    editor: {
+      insertImage: 'Insert image',
+      imageTotalLimit:
+        'Each version can contain up to 32 images totalling at most 40 MiB.',
+      justEdited: 'Just edited',
+      discard: 'Discard changes',
+      leaveWarning:
+        'Leaving this knowledge base will discard all unsaved document changes.',
+      untitled: 'Untitled',
+      draft: 'Draft',
+      emptyHint: 'Use + to create or upload a document',
+      actions: 'Document options',
+      title: 'Document title',
+      updated: 'Edited {{time}}',
+      currentVersion: 'Current version',
+      source: 'Markdown source',
+      placeholder: 'Start writing, or type / for commands…',
+      format: 'Text formatting',
+      commands: 'Insert block',
+      paragraph: 'Paragraph',
+      heading1: 'Heading 1',
+      heading2: 'Heading 2',
+      orderedList: 'Numbered list',
+      quote: 'Blockquote',
+      codeBlock: 'Code block',
+      inlineCode: 'Inline code',
+      strike: 'Strikethrough',
+      link: 'Link',
+      linkUrl: 'Link URL',
+      removeLink: 'Remove link',
+      add: 'Add document',
+      create: 'New document',
+      body: 'Document content',
+      richText: 'Rich text',
+      sourceRequired:
+        'Edit this content in Markdown to preserve its formatting.',
+      heading: 'Heading',
+      bold: 'Bold',
+      italic: 'Italic',
+      list: 'Bulleted list',
+      history: 'Version history',
+      version: 'Version {{version}}',
+      restore: 'Restore this version',
+      historyChanged: 'The document has changed. Select a version again.',
+      conflict:
+        'A newer version was saved. Your draft is still here. Copy your changes before canceling and reopening the latest version.',
+      unavailable: 'The full document text is unavailable for editing.',
+      pdfHint:
+        'The agent uses extracted text and images. The original PDF is not sent to the model.',
+      parsedText: 'Parsed text',
+      original: 'Original file',
+    },
     documentsTab: {
+      image: 'Image',
+      imageLimit:
+        'Each image must be at most 10 MiB and 25 megapixels, with neither side over 32,768 pixels.',
+      invalidImage:
+        'Choose a valid, single-frame PNG, JPEG, WebP or GIF image.',
+      imageUnavailable: 'Image unavailable',
+      loadImage: 'Load external image',
+      openExternalImage: 'Open external image',
+      enlargeImage: 'Enlarge {{name}}',
+      fullImage: 'Show actual size',
+      fitImage: 'Fit to screen',
+      interrupted: 'Interrupted',
+      cleanupHint:
+        'Processing was interrupted. Remove this entry before uploading the original file again.',
+      cleanup: 'Remove interrupted entry',
+      contactAdmin:
+        'Processing was interrupted. Ask an administrator to check the document status.',
+      confirmCleanup:
+        'This removes the document and its index entries. You will need to upload the original file again.',
+      parseFailed:
+        'The document could not be processed. Check that it opens correctly and upload it again.',
+      invalidPdf: 'Missing PDF header. Choose a valid PDF file.',
+      fileActions: 'Actions for {{name}}',
+      rename: 'Rename',
       name: 'Name',
       status: 'Status',
       noResults: 'No documents',
-      dragAndDrop: 'Drag and drop files here or click to upload',
+      dragAndDrop: 'Drop a file here or click to choose',
       uploading: 'Uploading...',
-      supportedFormats:
-        'Supports PDF, Word, TXT, Markdown, HTML, ZIP and other document formats',
-      uploadSuccess: 'File uploaded successfully!',
-      uploadError: 'File upload failed: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Up to 10 MB',
+      uploadSuccess: 'Uploaded {{name}}',
+      uploadError: 'Upload failed. Please try again.',
+      checkingFile: 'Checking file format…',
+      singleFileOnly:
+        'Upload one file at a time or use a ZIP for multiple files.',
+      emptyFile: 'This file is empty. Choose a file with content.',
+      convertDoc:
+        'Save the DOC file as DOCX before uploading, or install a parser that supports DOC.',
       uploadingFile: 'Uploading file...',
       fileSizeExceeded:
         'File size exceeds 10MB limit. Please split into smaller files.',
@@ -4172,10 +4253,38 @@ const enUS = {
       'Knowledge engine cannot be changed after creation',
     basicInfo: 'Basic Information',
     basicInfoDescription: 'Set the knowledge base name, icon and description',
+    librarySettings: 'Knowledge base settings',
+    documentExcerpts: 'Document excerpts',
+    originalUnavailable: 'The original file is unavailable.',
+    passagesUnavailable:
+      'No passages are available to browse. You can search this knowledge base.',
+    passageNumber: 'Passage {{number}}',
+    previewUnavailable: 'Preview is unavailable for this file.',
+    vectorIndex: {
+      loadFailed: 'Could not load vector index status.',
+      enableHint: 'Saving builds a vector index for the existing documents.',
+      disableHint:
+        'Saving removes the vector index. Documents remain available for full-text search.',
+      building: 'Building vector index · {{done}} / {{total}} passages',
+      removing: 'Removing vector index…',
+      failed: 'The vector index update failed.',
+      legacy:
+        'This legacy knowledge base uses its original vector index. Search is available. Editing, reading adjacent passages and switching vector indexing are unavailable.',
+      partialSave:
+        'Other settings were saved, but the vector index update did not start.',
+    },
+    retainOriginals: 'Keep original uploads',
+    retainOriginalsHint:
+      'Applies to future uploads and enables PDF previews. Turning this off keeps previously saved originals.',
+    enableVectors: 'Enable vector search',
+    vectorRequirements:
+      'Requires an embedding model and a vector database. Uses more compute and storage. Hybrid search is the default when enabled.',
     engineSettings: 'Engine Settings',
     engineSettingsDescription:
       'Configuration for the selected knowledge engine',
-    engineSettingsReadonly: 'read-only in edit mode',
+    retrievalTuning: 'Retrieval tuning',
+    indexSettings: 'Document indexing',
+    engineSettingsReadonly: 'Read-only after initialization',
     engineSettingsInvalid:
       'Engine settings validation failed, please check required fields',
     retrievalSettingsInvalid:
@@ -4190,6 +4299,9 @@ const enUS = {
       'Once deleted, all documents and data in this knowledge base will be permanently removed.',
     noEnginesAvailable: 'No knowledge base engines available',
     installEngineHint: 'Please install a "Knowledge Engine" plugin first',
+    createKnowledgeBaseSuccess: 'Knowledge base created.',
+    knowledgeBaseDraftSaved:
+      'Draft saved. Review the settings and save again to finish setup.',
     createKnowledgeBaseFailed: 'Failed to create knowledge base: ',
     loadKnowledgeBaseFailed: 'Failed to load knowledge base: ',
     deleteKnowledgeBaseFailed: 'Failed to delete knowledge base: ',

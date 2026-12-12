@@ -1,0 +1,1008 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  installLangBotApiMocks,
+  makeWorkspaceEntry,
+} from './fixtures/langbot-api';
+
+const basePath = '**/api/v1/knowledge/bases/library';
+const files = [
+  {
+    uuid: 'guide',
+    file_name: 'Handbook.md',
+    artifact_id: 'art-guide',
+    created_at: '2026-12-03',
+  },
+  {
+    uuid: 'timetable',
+    file_name: 'Timetable.pdf',
+    artifact_id: 'art-pdf',
+    created_at: '2026-12-02',
+  },
+  { uuid: 'old', file_name: 'Old.md', created_at: '2025-01-01' },
+  {
+    uuid: 'html',
+    file_name: 'Notes.html',
+    artifact_id: 'art-html',
+    created_at: '2026-01-01',
+  },
+  {
+    uuid: 'missing',
+    file_name: 'Missing.md',
+    artifact_id: 'art-missing',
+    created_at: '2025-01-01',
+  },
+  {
+    uuid: 'private',
+    file_name: 'Private.md',
+    artifact_id: 'art-private',
+    created_at: '2025-01-01',
+  },
+];
+async function library(page: Page, viewer = false, mode = 'full_text') {
+  const ws = makeWorkspaceEntry('library-workspace', 'Library', 'local');
+  if (viewer) {
+    ws.membership.role = 'viewer';
+    ws.permissions = ['workspace.view', 'resource.view'];
+  }
+  await installLangBotApiMocks(page, { authenticated: true, workspaces: [ws] });
+  const engine = {
+    plugin_id: 'langbot-team/LangRAG',
+    name: { en_US: 'LangRAG' },
+    capabilities: ['doc_ingestion', 'doc_parsing'],
+    creation_schema: [],
+    retrieval_schema: [],
+  };
+  const base = {
+    uuid: 'library',
+    name: 'Transit',
+    initialized: true,
+    retrieval_mode: mode,
+    knowledge_engine_plugin_id: engine.plugin_id,
+    knowledge_engine: engine,
+  };
+  await page.route(basePath, (route) =>
+    route.fulfill({ json: { code: 0, data: { base } } }),
+  );
+  await page.route(basePath + '/files', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: { files: files.map((f) => ({ ...f, status: 'completed' })) },
+      },
+    }),
+  );
+  await page.route(basePath + '/files/*/original', async (route) => {
+    const request = route.request();
+    expect(request.headers()['x-workspace-id']).toBe('library-workspace');
+    expect(request.headers().authorization).toBeTruthy();
+    const id = request.url().split('/').at(-2);
+    if (id === 'missing' || id === 'private')
+      return route.fulfill({ status: id === 'missing' ? 410 : 403 });
+    if (id === 'timetable')
+      return route.fulfill({
+        contentType: 'application/pdf',
+        body: '%PDF-1.4\n%%EOF',
+      });
+    if (id === 'html')
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<p>HTML file contents</p>',
+      });
+    await route.fulfill({
+      contentType: 'text/markdown;charset=utf-8',
+      body: '# Departure guide\n\nLeaves at **22:35**. [Timetable](Timetable.pdf)',
+    });
+  });
+}
+
+async function expectReadingActionsHidden(page: Page) {
+  const download = page
+    .getByRole('link', { name: 'Download', exact: true })
+    .or(page.getByRole('button', { name: 'Download', exact: true }));
+  await expect(download).toHaveCount(0);
+  await expect(
+    page.getByRole('button', {
+      name: /^(Indexed passages|Document excerpts)$/,
+    }),
+  ).toHaveCount(0);
+}
+
+for (const mode of ['full_text', 'legacy']) {
+  test(`an interrupted upload explains recovery in ${mode} libraries`, async ({
+    page,
+  }) => {
+    await library(page, false, mode);
+    const files = [
+      { uuid: 'interrupted-file', file_name: 'Late.md', status: 'interrupted' },
+      { uuid: 'failed-file', file_name: 'Broken.md', status: 'failed' },
+    ];
+    await page.route(basePath + '/files', (route) =>
+      route.fulfill({ json: { code: 0, data: { files } } }),
+    );
+    let deleted = 0;
+    await page.route(basePath + '/files/interrupted-file', (route) => {
+      expect(route.request().method()).toBe('DELETE');
+      deleted++;
+      files.shift();
+      return route.fulfill({ json: { code: 0, data: {} } });
+    });
+    await page.goto('/home/knowledge?id=library');
+    const action = page.getByRole('button', {
+      name: 'Remove interrupted entry',
+    });
+    if (mode === 'legacy') {
+      await expect(page.getByText(/Ask an administrator/)).toBeVisible();
+      await expect(action).toHaveCount(0);
+      await page.getByRole('button', { name: 'Actions for Late.md' }).click();
+      await expect(
+        page.getByRole('menuitem', { name: 'Delete' }),
+      ).toHaveAttribute('aria-disabled', 'true');
+      expect(deleted).toBe(0);
+      return;
+    }
+    await expect(
+      page.getByText(/Remove this entry before uploading/),
+    ).toBeVisible();
+    await action.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Late.md');
+    await expect(dialog).toContainText(
+      /removes the document and its index entries/,
+    );
+    expect(deleted).toBe(0);
+    await dialog.getByRole('button', { name: /Confirm/ }).click();
+    await expect(
+      page.getByText(/The document could not be processed/),
+    ).toBeVisible();
+    expect(deleted).toBe(1);
+  });
+}
+
+test('the reader shows document previews without download or index actions', async ({
+  page,
+}) => {
+  await library(page, true);
+  await page.goto('/home/knowledge?id=library');
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+  await expect(page.locator('.markdown-body strong')).toHaveText('22:35');
+  await expectReadingActionsHidden(page);
+  await expect(
+    page.getByRole('button', { name: 'Add document', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Delete', exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Actions for / })).toHaveCount(
+    0,
+  );
+  await page.getByRole('button', { name: 'Timetable', exact: true }).click();
+  const pdf = page.locator('iframe[title="Timetable.pdf"]');
+  await expect(pdf).toBeVisible();
+  await expectReadingActionsHidden(page);
+  const pdfUrl = (await pdf.getAttribute('src'))!;
+  expect(
+    await page.evaluate(
+      async (u) => (await fetch(u)).blob().then((b) => b.type),
+      pdfUrl,
+    ),
+  ).toBe('application/pdf');
+  await page.getByRole('button', { name: 'Notes.html', exact: true }).click();
+  await expect(
+    page.getByText('Preview is unavailable for this file.', { exact: true }),
+  ).toBeVisible();
+  await expectReadingActionsHidden(page);
+  await expect(pdf).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      async (u) =>
+        fetch(u).then(
+          () => true,
+          () => false,
+        ),
+      pdfUrl,
+    ),
+  ).toBe(false);
+  await expect(page.getByText('HTML file contents')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  const settings = page.getByRole('dialog', {
+    name: 'Knowledge base settings',
+  });
+  await expect(settings.locator('input[name="name"]')).toBeDisabled();
+  await expect(settings.locator('input[name="description"]')).toBeDisabled();
+  await expect(settings.getByRole('button', { name: 'Icon' })).toBeDisabled();
+  await expect(settings.getByRole('button', { name: 'Save' })).toHaveCount(0);
+});
+
+test('document images share a scoped request, fit both viewports and open at actual size', async ({
+  page,
+}) => {
+  await library(page, true);
+  const [wide, tall] = await page.evaluate(() =>
+    [
+      [4096, 128],
+      [128, 4096],
+    ].map(([width, height]) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d')!.fillRect(0, 0, width, height);
+      return canvas.toDataURL().split(',')[1];
+    }),
+  );
+  const first = 'art_' + '1'.repeat(32);
+  const second = 'art_' + '2'.repeat(32);
+  const tooWide = Buffer.from(wide, 'base64');
+  tooWide.writeUInt32BE(32769, 16);
+  const fetched: string[] = [];
+  const external = 'https://pictures.example.invalid';
+  const remote: string[] = [];
+  await page.route(external + '/**', (route) => {
+    const request = route.request();
+    remote.push(new URL(request.url()).pathname);
+    for (const key of ['authorization', 'referer', 'x-workspace-id'])
+      expect(request.headers()[key]).toBeUndefined();
+    return route.fulfill({
+      contentType: 'image/png',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: Buffer.from(wide, 'base64'),
+    });
+  });
+  await page.route(basePath + '/images/**', (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const id = url.pathname.split('/').at(-1)!;
+    expect(request.headers()['x-workspace-id']).toBe('library-workspace');
+    expect(request.headers().authorization).toBeTruthy();
+    expect(url.searchParams.get('file_id')).toBe('guide');
+    fetched.push(id);
+    return route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(id === first ? wide : tall, 'base64'),
+    });
+  });
+  await page.route(basePath + '/files/guide/original', (route) =>
+    route.fulfill({
+      contentType: 'text/markdown',
+      body: [
+        '![Panorama](kb-image:' + first + ')',
+        '![Map](kb-image:' + second + ')',
+        '![Map copy](kb-image:' + second + ')',
+        '![Legacy embedded](data:image/png;base64,' + wide + ')',
+        '![Legacy untrusted](data:image/png;base64,' +
+          tooWide.toString('base64') +
+          ')',
+        '![Missing](missing.png)',
+        '![Outside](' + external + '/outside.png)',
+        '<img src="' + external + '/hidden.png">',
+      ].join('\n\n'),
+    }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  const article = page.locator('article[data-kb-scroll]');
+  const image = article.getByRole('img', { name: 'Panorama', exact: true });
+  await expect(image).toBeVisible();
+  const url = (await image.getAttribute('src'))!;
+  expect(url).toMatch(/^blob:/);
+  await article.getByRole('img', { name: 'Map copy' }).scrollIntoViewIfNeeded();
+  await article
+    .getByRole('img', { name: 'Legacy embedded' })
+    .scrollIntoViewIfNeeded();
+  await expect(article).not.toContainText('data:image/png;base64');
+  await expect(
+    article.getByText(/Image unavailable.*Legacy untrusted/),
+  ).toBeVisible();
+  expect(fetched.sort()).toEqual([first, second]);
+  await expect(article.getByText(/Image unavailable.*Missing/)).toBeVisible();
+  expect(remote).toEqual([]);
+  for (const width of [1430, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(
+      await article.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    expect((await image.boundingBox())!.width).toBeLessThanOrEqual(
+      Math.min(width, 720),
+    );
+    expect(
+      (await article
+        .getByRole('img', { name: 'Map', exact: true })
+        .boundingBox())!.height,
+    ).toBeLessThanOrEqual(480);
+  }
+  const zoom = article.getByRole('button', { name: 'Enlarge Panorama' });
+  const map = article.getByRole('button', { name: 'Enlarge Map', exact: true });
+  expect((await zoom.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+  expect((await map.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+  await map.click();
+  const mapDialog = page.getByRole('dialog', { name: 'Map', exact: true });
+  await expect(mapDialog).toBeVisible();
+  const mapPreview = mapDialog.getByRole('img');
+  await expect
+    .poll(() => mapPreview.evaluate((el) => el.clientHeight))
+    .toBe(4096);
+  expect(
+    await mapPreview.evaluate((el) => {
+      const viewport = el.closest('button')!.parentElement!;
+      viewport.scrollTop = viewport.scrollHeight;
+      return viewport.scrollTop;
+    }),
+  ).toBeGreaterThan(3000);
+  await page.keyboard.press('Escape');
+  await expect(map).toBeFocused();
+  await zoom.click();
+  const dialog = page.getByRole('dialog', { name: 'Panorama' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Show actual size' }).click();
+  expect((await dialog.getByRole('img').boundingBox())!.width).toBe(4096);
+  await page.keyboard.press('Escape');
+  await expect(zoom).toBeFocused();
+  await page.setViewportSize({ width: 1430, height: 890 });
+  await article.getByRole('button', { name: /Load external image/ }).click();
+  await expect(article.getByRole('img', { name: 'Outside' })).toBeVisible();
+  expect(remote).toEqual(['/outside.png']);
+  await page
+    .getByRole('button', { name: 'Timetable.pdf', exact: true })
+    .click();
+  await expect(image).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (src) =>
+          fetch(src).then(
+            () => true,
+            () => false,
+          ),
+        url,
+      ),
+    )
+    .toBe(false);
+});
+
+test('document menus rename and delete the chosen row without switching the reader', async ({
+  page,
+}) => {
+  await library(page);
+  let displayName: string | null = null;
+  let deleted = false;
+  const mutations: string[] = [];
+  await page.route(basePath + '/files', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          files: files
+            .filter((file) => !deleted || file.uuid !== 'timetable')
+            .map((file) => ({
+              ...file,
+              display_name: file.uuid === 'timetable' ? displayName : null,
+              status: 'completed',
+            })),
+        },
+      },
+    }),
+  );
+  await page.route(basePath + '/files/timetable', (route) => {
+    const request = route.request();
+    expect(request.headers()['x-workspace-id']).toBe('library-workspace');
+    mutations.push(request.method());
+    if (request.method() === 'PATCH') {
+      expect(request.postDataJSON()).toEqual({ file_name: 'Departures.pdf' });
+      displayName = 'Departures.pdf';
+      return route.fulfill({
+        json: { code: 0, data: { display_name: displayName } },
+      });
+    }
+    expect(request.method()).toBe('DELETE');
+    deleted = true;
+    return route.fulfill({ json: { code: 0, data: {} } });
+  });
+  await page.goto('/home/knowledge?id=library');
+  const rail = page.getByRole('navigation', { name: 'Documents' });
+  const original = page.getByRole('heading', { name: 'Departure guide' });
+  await expect(original).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete File' })).toHaveCount(
+    0,
+  );
+
+  async function openActions(name: string) {
+    await rail.getByRole('button', { name, exact: true }).hover();
+    await rail
+      .getByRole('button', { name: 'Actions for ' + name, exact: true })
+      .click();
+  }
+  const rename = page.getByRole('menuitem', { name: 'Rename', exact: true });
+  const remove = page.getByRole('menuitem', { name: 'Delete', exact: true });
+  const input = rail.getByRole('textbox', { name: 'File Name' });
+  await openActions('Timetable.pdf');
+  await expect(page.getByRole('menuitem')).toHaveCount(2);
+  await expect(remove).toBeVisible();
+  await rename.click();
+  await expect(input).toBeFocused();
+  await input.fill('Cancel.pdf');
+  await input.press('Escape');
+  expect(mutations).toEqual([]);
+
+  await openActions('Timetable.pdf');
+  await rename.click();
+  await input.fill('Departures.pdf');
+  await input.press('Enter');
+  await expect(
+    rail.getByRole('button', { name: 'Departures.pdf', exact: true }),
+  ).toBeVisible();
+  await expect(original).toBeVisible();
+  expect(mutations).toEqual(['PATCH']);
+  await page.getByRole('button', { name: 'Timetable', exact: true }).click();
+  await expect(page.locator('iframe[title="Departures.pdf"]')).toBeVisible();
+  await rail.getByRole('button', { name: 'Handbook.md', exact: true }).click();
+
+  await openActions('Departures.pdf');
+  await remove.click();
+  const confirm = page.getByRole('dialog', { name: 'Confirm Delete' });
+  await expect(
+    confirm.getByText('Departures.pdf', { exact: true }),
+  ).toBeVisible();
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  expect(mutations).toEqual(['PATCH']);
+  await openActions('Departures.pdf');
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Confirm Delete' }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(
+    rail.getByRole('button', { name: 'Departures.pdf', exact: true }),
+  ).toHaveCount(0);
+  await expect(original).toBeVisible();
+  expect(mutations).toEqual(['PATCH', 'DELETE']);
+});
+
+test('legacy indexed passages paginate without totals and original access errors stay distinct', async ({
+  page,
+}) => {
+  await library(page);
+  let privateChunkReads = 0;
+  await page.route(basePath + '/files/*/chunks?**', (route) => {
+    const request = route.request();
+    expect(request.headers()['x-workspace-id']).toBe('library-workspace');
+    if (request.url().includes('/private/')) privateChunkReads++;
+    const offset = Number(new URL(request.url()).searchParams.get('offset'));
+    const items = Array.from({ length: offset === 0 ? 20 : 1 }, (_, i) => ({
+      id: String(offset + i),
+      document: 'Station ' + (offset + i + 1),
+    }));
+    return route.fulfill({ json: { code: 0, data: { total: -1, items } } });
+  });
+  await page.goto('/home/knowledge?id=library');
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+  await expectReadingActionsHidden(page);
+  await page.getByRole('button', { name: 'Old.md', exact: true }).click();
+  await expect(page.getByText('Station 1', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText('Station 21', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Next', exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Missing.md', exact: true }).click();
+  await expect(page.getByText('Station 1', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Private.md', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+  await expect(page.getByText('Station 1', { exact: true })).toHaveCount(0);
+  expect(privateChunkReads).toBe(0);
+});
+
+test('library dialogs preserve the reading position on close, outside click and Escape', async ({
+  page,
+}) => {
+  await library(page);
+  await page.route(basePath + '/files/guide/original', (route) =>
+    route.fulfill({
+      contentType: 'text/markdown',
+      body:
+        '# Departure guide\n\n' +
+        Array.from({ length: 120 }, (_, i) => 'Stop ' + i).join('\n\n'),
+    }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  const heading = page.getByRole('heading', { name: 'Departure guide' });
+  await expect(heading).toBeVisible();
+  const breadcrumb = page.getByRole('navigation', { name: 'breadcrumb' });
+  const header = page.locator('header').filter({ has: breadcrumb });
+  await expect(
+    breadcrumb.getByText('Handbook.md', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Transit', level: 2 }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: /Transit/, level: 1 }),
+  ).toHaveCount(0);
+  const settings = header.getByRole('button', {
+    name: 'Knowledge base settings',
+    exact: true,
+  });
+  const retrieve = header.getByRole('button', {
+    name: 'Retrieve Test',
+    exact: true,
+  });
+  const crumbBox = (await breadcrumb.boundingBox())!;
+  for (const action of [settings, retrieve]) {
+    await expect(action.locator('svg')).toBeVisible();
+    await expect(action).toHaveText('');
+    const box = (await action.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(crumbBox.x + crumbBox.width);
+    const middle = crumbBox.y + crumbBox.height / 2;
+    expect(middle).toBeGreaterThanOrEqual(box.y);
+    expect(middle).toBeLessThanOrEqual(box.y + box.height);
+  }
+  const editInfo = page.getByRole('button', {
+    name: 'Edit basic information',
+    exact: true,
+  });
+  await expect(editInfo).toHaveCount(0);
+  const reader = page.locator('article').filter({ has: heading });
+  const original = (await reader.elementHandle())!;
+  const scroll = await original.evaluate((element) => {
+    element.scrollTop = 400;
+    return element.scrollTop;
+  });
+  expect(scroll).toBeGreaterThan(0);
+
+  for (const action of [settings, retrieve]) {
+    for (const dismiss of ['close', 'outside', 'escape']) {
+      await action.click();
+      const dialog = page.getByRole('dialog', {
+        name: action === settings ? 'Knowledge base settings' : 'Retrieve Test',
+      });
+      await expect(dialog).toBeVisible();
+      if (dismiss === 'close') {
+        const box = (await dialog.boundingBox())!;
+        const viewport = page.viewportSize()!;
+        expect(
+          Math.abs(box.x + box.width / 2 - viewport.width / 2),
+        ).toBeLessThan(3);
+        expect(
+          Math.abs(box.y + box.height / 2 - viewport.height / 2),
+        ).toBeLessThan(3);
+      }
+      if (dismiss === 'close' && action === settings) {
+        await expect(editInfo).toHaveCount(0);
+        await expect(dialog.locator('input[name="name"]')).toBeVisible();
+        await expect(dialog.locator('input[name="description"]')).toBeVisible();
+      }
+      if (dismiss === 'close')
+        await dialog
+          .getByRole('button', { name: 'Close', exact: true })
+          .click();
+      if (dismiss === 'outside') await page.mouse.click(4, 4);
+      if (dismiss === 'escape') await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(
+        page.getByRole('button', { name: 'Handbook.md', exact: true }),
+      ).toHaveAttribute('aria-current', 'true');
+      expect(
+        await original.evaluate((element) => [
+          element.isConnected,
+          element.scrollTop,
+        ]),
+      ).toEqual([true, scroll]);
+    }
+  }
+});
+
+test('full-text hits open the source PDF at the reported page and omit vector distance', async ({
+  page,
+}) => {
+  await library(page);
+  let sourcePage: unknown = 2;
+  await page.route(basePath + '/retrieve', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          results: [
+            {
+              id: 'hit',
+              metadata: { file_id: 'timetable', page: sourcePage },
+              content: [{ type: 'text', text: '**Train 73**' }],
+              distance: 0,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+  const retrieve = page.getByRole('button', {
+    name: 'Retrieve Test',
+    exact: true,
+  });
+  const dialog = page.getByRole('dialog', { name: 'Retrieve Test' });
+  await retrieve.click();
+  await dialog.getByPlaceholder('Enter query text...').fill('train');
+  await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+  await expect(dialog.locator('.markdown-body strong')).toHaveText('Train 73');
+  await expect(page.getByText(/Distance:\s*0/)).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('iframe[title="Timetable.pdf"]')).toHaveAttribute(
+    'src',
+    /#page=2$/,
+  );
+  const pdf = page.locator('iframe[title="Timetable.pdf"]');
+  const sourceUrl = (await pdf.getAttribute('src'))!;
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Knowledge base settings' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(pdf).toHaveAttribute('src', sourceUrl);
+  sourcePage = 'unknown';
+  await page.getByRole('button', { name: 'Retrieve Test' }).click();
+  await dialog.getByPlaceholder('Enter query text...').fill('again');
+  await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('iframe[title="Timetable.pdf"]')).toHaveAttribute(
+    'src',
+    /^blob:[^#]+$/,
+  );
+});
+
+test('a PDF citation opens the parsed passage when no original was retained', async ({
+  page,
+}) => {
+  await library(page);
+  const file = {
+    ...files[1],
+    artifact_id: null,
+    status: 'completed',
+    document_version: 1,
+  };
+  const text = 'The airport train leaves at 22:35.';
+  await page.route(basePath + '/files', (route) =>
+    route.fulfill({ json: { code: 0, data: { files: [file] } } }),
+  );
+  await page.route(basePath + '/files/timetable/document', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          file_id: file.uuid,
+          version: 1,
+          markdown: '# Timetable\n\n' + 'Schedule\n\n'.repeat(200) + text,
+        },
+      },
+    }),
+  );
+  const hit = {
+    id: 'hit',
+    metadata: { file_id: file.uuid, page: 3 },
+    content: [{ type: 'text', text }],
+  };
+  await page.route(basePath + '/retrieve', (route) =>
+    route.fulfill({ json: { code: 0, data: { results: [hit] } } }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  await expect(page.getByRole('heading', { name: 'Timetable' })).toBeVisible();
+  await page.getByRole('button', { name: 'Retrieve Test' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByPlaceholder('Enter query text...').fill('airport');
+  await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
+  await expect(page.locator('article').getByText(text)).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'Original file' })).toHaveCount(
+    0,
+  );
+  await expect(page.locator('iframe[title="Timetable.pdf"]')).toHaveCount(0);
+});
+
+test('hits without page metadata open the matching passage and keep its position on return', async ({
+  page,
+}) => {
+  await library(page);
+  const finalLine = 'Last ferry leaves at 23:06.';
+  const markdown = '# Port guide\n\n' + 'Schedule\n\n'.repeat(300) + finalLine;
+  await page.route(basePath + '/files', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          files: files.slice(0, 2).map((f, i) => ({
+            ...f,
+            status: 'completed',
+            document_version: i,
+          })),
+        },
+      },
+    }),
+  );
+  await page.route(basePath + '/files/timetable/document', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          version: 1,
+          file_id: 'timetable',
+          markdown,
+          created_at: '2026-12-12T10:00:00',
+        },
+      },
+    }),
+  );
+  await page.route(basePath + '/retrieve', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          results: [
+            {
+              id: 'hit',
+              metadata: { file_id: 'timetable' },
+              content: [{ type: 'text', text: 'Schedule\n\n' + finalLine }],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  const query = page.getByRole('button', { name: 'Retrieve Test' });
+  await query.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByPlaceholder('Enter query text...').fill('Last ferry');
+  await dialog.getByRole('button', { name: 'Query', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
+  const match = page.locator('article').getByText(finalLine, { exact: true });
+  await expect(match).toBeInViewport();
+  await page.getByRole('button', { name: 'Handbook.md', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Timetable.pdf', exact: true })
+    .click();
+  await expect(page.locator('iframe[title="Timetable.pdf"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Parsed text' }).click();
+  await expect(match).toBeInViewport();
+  const article = page.locator('article[data-kb-scroll]');
+  await article.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  const stamp = article.getByRole('button', { name: /Edited|Just edited/ });
+  await stamp.click();
+  await expect(
+    page.getByRole('dialog', { name: 'Version history' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(stamp).toBeFocused();
+});
+
+async function openUpload(page: Page) {
+  await page.getByRole('button', { name: 'Add document', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Upload', exact: true }).click();
+  const input = page.locator('#file-upload');
+  await expect(input).toBeFocused();
+  return input;
+}
+
+test('upload checks empty files, PDF headers and DOC support before sending any bytes', async ({
+  page,
+}) => {
+  await library(page);
+  let transfers = 0;
+  await page.route('**/api/v1/files/documents', (route) => {
+    transfers++;
+    return route.abort();
+  });
+  await page.route('**/api/v1/knowledge/parsers**', (route) =>
+    route.fulfill({ json: { code: 0, data: { parsers: [] } } }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  const input = await openUpload(page);
+  const alert = page.getByRole('dialog').getByRole('alert');
+  await input.setInputFiles({
+    name: 'empty.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.alloc(0),
+  });
+  await expect(alert).toContainText('This file is empty');
+  await input.setInputFiles({
+    name: 'broken.PDF',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('not a PDF'),
+  });
+  await expect(alert).toContainText('Missing PDF header');
+  await input.setInputFiles({
+    name: 'old.doc',
+    mimeType: 'application/msword',
+    buffer: Buffer.from('legacy'),
+  });
+  await expect(alert).toContainText('Save the DOC file as DOCX');
+  expect(transfers).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('button', { name: 'Add document', exact: true }),
+  ).toBeFocused();
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+});
+
+test('retry opens the exact file without an original even with a duplicate name and timestamp', async ({
+  page,
+}) => {
+  await library(page);
+  await page.route('**/api/v1/knowledge/parsers**', (route) =>
+    route.fulfill({ json: { code: 0, data: { parsers: [] } } }),
+  );
+  let attempts = 0;
+  let linked = false;
+  await page.route('**/api/v1/files/documents', (route) => {
+    expect(route.request().postDataBuffer()?.toString()).toContain(
+      'Updated handbook',
+    );
+    if (++attempts === 1) {
+      return route.fulfill({
+        status: 503,
+        json: { msg: 'Storage unavailable' },
+      });
+    }
+    return route.fulfill({ json: { code: 0, data: { file_id: 'upload' } } });
+  });
+  await page.route(basePath + '/files', (route) => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ file_id: 'upload' });
+      linked = true;
+      return route.fulfill({
+        json: { code: 0, data: { task_id: 7, file_uuid: 'new-guide' } },
+      });
+    }
+    if (!linked) return route.fallback();
+    const rows = [
+      ...files,
+      {
+        ...files[0],
+        uuid: 'new-guide',
+        artifact_id: null,
+        document_version: 1,
+      },
+    ];
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: { files: rows.map((file) => ({ ...file, status: 'completed' })) },
+      },
+    });
+  });
+  await page.route(basePath + '/files/new-guide/document', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          file_id: 'new-guide',
+          version: 1,
+          markdown: '# Updated handbook',
+        },
+      },
+    }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+  const input = await openUpload(page);
+  await input.setInputFiles({
+    name: 'Handbook.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Updated handbook'),
+  });
+  const dialog = page.getByRole('dialog', { name: 'Upload', exact: true });
+  await expect(dialog.getByRole('alert')).toHaveText('Storage unavailable');
+  await expect(dialog.getByText('Handbook.md', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { name: 'Updated handbook' }),
+  ).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+test('a ZIP upload uses archive ingestion and keeps the workspace on both requests', async ({
+  page,
+}) => {
+  await library(page);
+  await page.route('**/api/v1/knowledge/parsers**', (route) =>
+    route.fulfill({ json: { code: 0, data: { parsers: [] } } }),
+  );
+  await page.route('**/api/v1/files/documents', (route) => {
+    expect(route.request().headers()['x-workspace-id']).toBe(
+      'library-workspace',
+    );
+    return route.fulfill({
+      json: { code: 0, data: { file_id: 'archive-id' } },
+    });
+  });
+  let uploaded = false;
+  await page.route(basePath + '/files', (route) => {
+    if (route.request().method() !== 'POST') {
+      if (uploaded) return route.fallback();
+      return route.fulfill({ json: { code: 0, data: { files: [] } } });
+    }
+    expect(route.request().headers()['x-workspace-id']).toBe(
+      'library-workspace',
+    );
+    expect(route.request().postDataJSON()).toEqual({ file_id: 'archive-id' });
+    uploaded = true;
+    return route.fulfill({ json: { code: 0, data: {} } });
+  });
+  await page.goto('/home/knowledge?id=library');
+  await expect(page.getByText('No documents', { exact: true })).toBeVisible();
+  const upload = page.getByRole('button', {
+    name: 'Add document',
+    exact: true,
+  });
+  const documentSidebar = page.locator('aside').filter({
+    has: page.getByRole('heading', { name: 'Transit', exact: true }),
+  });
+  await expect(upload).toHaveCount(1);
+  await expect(
+    documentSidebar.getByRole('button', { name: 'Add document', exact: true }),
+  ).toBeVisible();
+  await expect(upload.locator('svg')).toBeVisible();
+  await expect(upload).toHaveText('');
+  await upload.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Add document');
+  await upload.click();
+  await page.getByRole('menuitem', { name: 'Upload', exact: true }).click();
+  const linked = page.waitForRequest(
+    (req) =>
+      req.method() === 'POST' &&
+      req.url().endsWith('/knowledge/bases/library/files'),
+  );
+  const input = page.locator('#file-upload');
+  await input.setInputFiles({
+    name: 'Archive.ZIP',
+    mimeType: 'application/zip',
+    buffer: Buffer.from('archive'),
+  });
+  await linked;
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Handbook.md', exact: true }),
+  ).toBeVisible();
+  await expect(upload).toHaveCount(1);
+  await expect(upload).toHaveText('');
+});
+
+for (const mode of ['vector', 'hybrid']) {
+  test('knowledge retrieval distance for ' + mode, async ({ page }) => {
+    await library(page, false, mode);
+    await page.route(basePath + '/retrieve', (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          data: {
+            results: [
+              {
+                id: 'match',
+                metadata: { file_id: 'guide' },
+                content: [{ type: 'text', text: 'Match' }],
+                distance: 0.125,
+              },
+            ],
+          },
+        },
+      }),
+    );
+    await page.goto('/home/knowledge?id=library');
+    await page.getByRole('button', { name: 'Retrieve Test' }).click();
+    await page.getByPlaceholder('Enter query text...').fill('query');
+    await page.getByRole('button', { name: 'Query', exact: true }).click();
+    await expect(page.getByText('Match', { exact: true })).toBeVisible();
+    const distance = page.getByText(/Distance:\s*0\.1250/);
+    if (mode === 'vector') await expect(distance).toBeVisible();
+    else await expect(distance).toHaveCount(0);
+  });
+}

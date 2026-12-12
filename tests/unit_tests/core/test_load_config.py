@@ -64,6 +64,23 @@ def test_content_defaults_preserve_old_config_and_explicit_choices():
     assert current['box']['local'] == {'profile': 'offline'}
 
 
+def test_implicit_chroma_requires_existing_store_and_respects_explicit_backends(tmp_path, monkeypatch):
+    module = get_load_config_module()
+    complete = module._complete_content_defaults
+    monkeypatch.chdir(tmp_path)
+    store = tmp_path / 'data' / 'chroma'
+    store.mkdir(parents=True)
+    assert 'vdb' not in complete({})
+
+    (store / 'chroma.sqlite3').touch()
+    assert complete({})['vdb']['use'] == 'chroma'
+    assert complete({'vdb': {'runtime_cache_limit': 32}})['vdb'] == {'runtime_cache_limit': 32, 'use': 'chroma'}
+    for backend in ('none', 'pgvector'):
+        assert complete({'vdb': {'use': backend}})['vdb']['use'] == backend
+    with patch.dict(os.environ, {'VDB__USE': 'none'}, clear=True):
+        assert module._apply_env_overrides_to_config(complete({}))['vdb']['use'] == 'none'
+
+
 def test_required_migration_source_env_remains_boolean():
     module = get_load_config_module()
     with patch.dict(os.environ, {'SKILLS__MIGRATION__REQUIRE_SOURCE': 'true'}, clear=True):

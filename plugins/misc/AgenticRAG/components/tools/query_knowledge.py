@@ -82,7 +82,7 @@ class QueryKnowledge(Tool):
         else:
             metadata = dict(metadata)
 
-        metadata.setdefault("knowledge_base_id", kb_id)
+        metadata["knowledge_base_id"] = kb_id
         enriched["metadata"] = metadata
         return enriched
 
@@ -111,6 +111,30 @@ class QueryKnowledge(Tool):
             if not knowledge_bases:
                 return "No knowledge bases are configured for the current pipeline."
             return json.dumps(knowledge_bases, ensure_ascii=False)
+
+        elif action == "read":
+            kb_id = params.get("kb_id")
+            if not isinstance(kb_id, str) or not kb_id.strip() or params.get("kb_ids"):
+                return "Provide exactly one kb_id for action 'read'."
+            chunk_id, document_id = params.get("chunk_id"), params.get("document_id")
+            if (chunk_id is None) == (document_id is None):
+                return "Provide a chunk_id or document_id from the query result."
+            target = document_id if chunk_id is None else chunk_id
+            if not isinstance(target, str) or not target.strip():
+                return "The passage or document ID must be a non-empty string."
+            read = getattr(api, "read_knowledge", None)
+            if read is None:
+                return "Passage reading requires a LangBot Plugin SDK with read_knowledge support."
+            selection = {
+                k: params[k]
+                for k in ("chunk_id", "document_id", "window", "offset", "limit", "text_offset")
+                if k in params
+            }
+            try:
+                page = await read(kb_id.strip(), **selection)
+            except Exception as exc:
+                return json.dumps({"error": str(exc)}, ensure_ascii=False)
+            return json.dumps(page, ensure_ascii=False)
 
         elif action == "query":
             query_text = params.get("query_text")
@@ -245,4 +269,4 @@ class QueryKnowledge(Tool):
                 query_id,
                 action,
             )
-            return f"Unknown action: {action}. Use 'list' or 'query'."
+            return f"Unknown action: {action}. Use 'list', 'query', or 'read'."

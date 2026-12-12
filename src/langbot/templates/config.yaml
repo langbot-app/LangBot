@@ -220,7 +220,8 @@ database:
         # runtime role above; never put its password in this file or CLI args.
         operator_dsn_env: 'LANGBOT_CLOUD_MIGRATION_DSN'
 vdb:
-    use: chroma
+    # none disables vector storage. Set a backend such as chroma for vector-enabled knowledge bases.
+    use: none
     # Bound process-local collection/index handles across all Workspaces.
     runtime_cache_limit: 1024
     qdrant:

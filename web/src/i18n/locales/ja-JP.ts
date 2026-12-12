@@ -4122,17 +4122,97 @@ const jaJP = {
       '知識ベース作成後は埋め込みモデルを変更できません',
     updateKnowledgeBaseSuccess: '知識ベースの更新に成功しました',
     updateKnowledgeBaseFailed: '知識ベースの更新に失敗しました：',
+    editor: {
+      insertImage: '画像を挿入',
+      imageTotalLimit: '各バージョンにつき画像は 32 枚、合計 40 MiB までです。',
+      justEdited: 'たった今編集',
+      discard: '変更を破棄',
+      leaveWarning:
+        'このナレッジベースを離れると、未保存の文書と変更が失われます。',
+      untitled: '無題',
+      draft: '下書き',
+      emptyHint: '「＋」から文書を作成またはアップロードできます',
+      actions: '文書のオプション',
+      title: '文書のタイトル',
+      updated: '{{time}} に編集',
+      currentVersion: '現在のバージョン',
+      source: 'Markdown ソース',
+      placeholder: 'ここに入力するか、/ でコマンドを表示…',
+      format: '文字の書式',
+      commands: 'ブロックを挿入',
+      paragraph: '本文',
+      heading1: '見出し 1',
+      heading2: '見出し 2',
+      orderedList: '番号付きリスト',
+      quote: '引用',
+      codeBlock: 'コードブロック',
+      inlineCode: 'インラインコード',
+      strike: '取り消し線',
+      link: 'リンク',
+      linkUrl: 'リンク先 URL',
+      removeLink: 'リンクを削除',
+      add: '文書を追加',
+      create: '新規文書',
+      body: '文書の本文',
+      richText: 'リッチテキスト',
+      sourceRequired: '書式を保持するため、Markdown ソースで編集してください。',
+      heading: '見出し',
+      bold: '太字',
+      italic: '斜体',
+      list: '箇条書き',
+      history: '変更履歴',
+      version: 'バージョン {{version}}',
+      restore: 'このバージョンを復元',
+      historyChanged:
+        '文書が更新されました。もう一度バージョンを選択してください。',
+      conflict:
+        '新しいバージョンが保存されました。下書きをコピーしてから編集をキャンセルし、最新版を開いてください。',
+      unavailable: '編集可能な全文がありません。',
+      pdfHint:
+        'エージェントは抽出したテキストと画像を使用します。元の PDF はモデルに送信されません。',
+      parsedText: '抽出テキスト',
+      original: '元のファイル',
+    },
     documentsTab: {
+      image: '画像',
+      imageLimit:
+        '画像は 1 枚あたり 10 MiB、2,500 万画素までです。長辺は 32,768 ピクセル以下にしてください。',
+      invalidImage:
+        '有効な静止画（PNG、JPEG、WebP、GIF）を選択してください。アニメーションには対応していません。',
+      imageUnavailable: '画像を表示できません',
+      loadImage: '外部画像を読み込む',
+      openExternalImage: '外部画像を開く',
+      enlargeImage: '{{name}}を拡大',
+      fullImage: '元のサイズで表示',
+      fitImage: '画面に合わせる',
+      interrupted: '中断',
+      cleanupHint:
+        '処理が中断されました。この項目を削除してから、元のファイルを再度アップロードしてください。',
+      cleanup: '中断した項目を削除',
+      contactAdmin:
+        '処理が中断されました。管理者に文書の状態の確認を依頼してください。',
+      confirmCleanup:
+        '文書と関連するインデックス項目を削除します。元のファイルを再度アップロードする必要があります。',
+      parseFailed:
+        '文書を処理できませんでした。元のファイルが開けることを確認し、再度アップロードしてください。',
+      invalidPdf:
+        'PDF ヘッダーが見つかりません。有効な PDF ファイルを選択してください。',
+      fileActions: '{{name}} の操作',
+      rename: '名前を変更',
       name: '名前',
       status: 'ステータス',
       noResults: 'ドキュメントがありません',
-      dragAndDrop:
-        'ファイルをここにドラッグ&ドロップするか、クリックしてアップロードしてください',
+      dragAndDrop: 'ファイルをドロップするか、クリックして選択',
       uploading: 'アップロード中...',
-      supportedFormats:
-        'PDF、Word、TXT、Markdownなどのドキュメントファイルをサポートしています',
-      uploadSuccess: 'ファイルのアップロードに成功しました！',
-      uploadError: 'ファイルのアップロードに失敗しました：',
+      supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP ・ 最大 10 MB',
+      uploadSuccess: '{{name}} をアップロードしました',
+      uploadError: 'アップロードに失敗しました。もう一度お試しください。',
+      checkingFile: 'ファイル形式を確認中…',
+      singleFileOnly:
+        '一度にアップロードできるのは1ファイルです。複数の場合は ZIP にまとめてください。',
+      emptyFile: 'ファイルが空です。内容のあるファイルを選択してください。',
+      convertDoc:
+        'DOC ファイルを DOCX 形式で保存してからアップロードするか、DOC 対応のパーサーをインストールしてください。',
       uploadingFile: 'ファイルをアップロード中...',
       fileSizeExceeded:
         'ファイルサイズが10MBの制限を超えています。より小さいファイルに分割してください。',
@@ -4192,9 +4272,37 @@ const jaJP = {
       '作成後にナレッジエンジンを変更することはできません',
     basicInfo: '基本情報',
     basicInfoDescription: 'ナレッジベースの名前、アイコン、説明を設定',
+    librarySettings: 'ナレッジベース設定',
+    documentExcerpts: 'ドキュメントの抜粋',
+    originalUnavailable: '元のファイルは利用できません。',
+    passagesUnavailable:
+      '閲覧できる抜粋はありません。ナレッジベースを検索できます。',
+    passageNumber: '抜粋 {{number}}',
+    previewUnavailable: 'このファイルはプレビューできません。',
+    vectorIndex: {
+      loadFailed: 'ベクトルインデックスの状態を取得できませんでした。',
+      enableHint: '保存すると、既存の文書のベクトルインデックスを作成します。',
+      disableHint:
+        '保存するとベクトルインデックスを削除します。文書と全文検索は引き続き利用できます。',
+      building: 'ベクトルインデックスを作成中 · {{done}} / {{total}} 件',
+      removing: 'ベクトルインデックスを削除中…',
+      failed: 'ベクトルインデックスの更新に失敗しました。',
+      legacy:
+        'この旧形式のナレッジベースでは従来のベクトルインデックスを使用します。検索は可能ですが、本文の編集、前後の段落の追加取得、ベクトルインデックスの切り替えはできません。',
+      partialSave:
+        '他の設定は保存されましたが、ベクトルインデックスの更新は開始されませんでした。',
+    },
+    retainOriginals: 'アップロードした原本を保存',
+    retainOriginalsHint:
+      '今後のアップロードに適用され、PDF の原本をプレビューできます。オフにしても保存済みの原本は削除されません。',
+    enableVectors: 'ベクトル検索を有効にする',
+    vectorRequirements:
+      '埋め込みモデルとベクトルデータベースが必要で、計算量とストレージ使用量が増えます。有効にすると、既定でハイブリッド検索を使用します。',
     engineSettings: 'エンジン設定',
     engineSettingsDescription: '選択したナレッジエンジンの設定',
-    engineSettingsReadonly: '編集モードでは変更できません',
+    retrievalTuning: '検索の調整',
+    indexSettings: 'ドキュメントのインデックス',
+    engineSettingsReadonly: '初期設定後は読み取り専用',
     engineSettingsInvalid:
       'エンジン設定の検証に失敗しました、必須項目を確認してください',
     retrievalSettingsInvalid:
@@ -4209,6 +4317,9 @@ const jaJP = {
     noEnginesAvailable: '利用可能なナレッジエンジンがありません',
     installEngineHint:
       '先に「ナレッジエンジン」プラグインをインストールしてください',
+    createKnowledgeBaseSuccess: 'ナレッジベースを作成しました。',
+    knowledgeBaseDraftSaved:
+      '下書きを保存しました。設定を確認し、もう一度保存するとナレッジベースを利用できます。',
     createKnowledgeBaseFailed: 'ナレッジベースの作成に失敗しました：',
     loadKnowledgeBaseFailed: 'ナレッジベースの読み込みに失敗しました：',
     deleteKnowledgeBaseFailed: 'ナレッジベースの削除に失敗しました：',

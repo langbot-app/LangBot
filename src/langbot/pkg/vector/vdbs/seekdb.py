@@ -313,6 +313,13 @@ class SeekDBVectorDatabase(VectorDatabase):
             for batch in distances
         ]
 
+    async def collection_has_records(self, collection: str) -> bool | None:
+        name = self._normalize_collection_name(collection)
+        if not await asyncio.to_thread(self.client.has_collection, name):
+            return None
+        coll = await asyncio.to_thread(self.client.get_collection, name, embedding_function=None)
+        return bool(await asyncio.to_thread(coll.count))
+
     async def get_or_create_collection(self, collection: str):
         """Get or create collection (without vector size - will use default)."""
         return await self._get_or_create_collection_internal(collection)

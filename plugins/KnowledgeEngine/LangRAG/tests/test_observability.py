@@ -1,13 +1,19 @@
+import asyncio
+from contextvars import ContextVar
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from benchmarks.sdk_stubs import install_stubs
 
 install_stubs()
 
-from components.observability.telemetry import LangRAGTelemetry
+from benchmarks.state_fixture import attach_installation_state
+from components.observability.installation import KEY, MAX_EVENTS, InstallationTelemetry
+from components.observability.telemetry import LangRAGTelemetry, hash_text
 from components.pages.observability import LangRAGObservabilityPage
 from langbot_plugin.api.definition.components.page import PageRequest
 
@@ -105,6 +111,25 @@ class TelemetryTests(unittest.TestCase):
         self.assertIn("langrag_window_error_rate", prometheus)
         self.assertIn("langrag_persistence_enabled", prometheus)
 
+    def test_failed_searches_do_not_dilute_misses_or_trigger_low_sample_alerts(self):
+        store = LangRAGTelemetry()
+        for status in ("completed", "failed", "error", "failed", "failed"):
+            store.record_retrieval(
+                query="q", collection_id="kb", status=status, duration_ms=5, result_count=0
+            )
+        store.record_ingest(
+            document_id="document", filename="manual.md", collection_id="kb",
+            status="completed", duration_ms=3,
+        )
+        snapshot = store.snapshot()
+        self.assertEqual(snapshot["quality"]["retrieval"]["zero_result_rate"], 1)
+        for window in snapshot["windows"].values():
+            self.assertEqual(window["retrieval"]["error_rate"], 0.8)
+            for operation in ("retrieval", "all"):
+                self.assertEqual(window[operation]["evaluated_retrievals"], 1)
+                self.assertEqual(window[operation]["zero_result_rate"], 1)
+        self.assertFalse(any(a["code"].startswith("retrieval_zero_results") for a in snapshot["alerts"]))
+
     def test_persistence_round_trip_uses_jsonl_without_query_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "events.jsonl"
@@ -132,10 +157,231 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(event["result_count"], 1)
 
 
+class RetrievalBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dedicated_batches_without_waiting_for_storage_or_retaining_queries(self):
+        scope = ContextVar("scope", default="initialize")
+        writes = []
+        started, release = asyncio.Event(), asyncio.Event()
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.plugin_runtime_handler = SimpleNamespace(bound_action_context="a")
+        plugin.get_installation_binding = lambda: "a"
+        store = plugin.telemetry
+        await store.initialize()
+        save = plugin.set_plugin_storage
+
+        async def blocked(key, raw):
+            writes.append((scope.get(), json.loads(raw)))
+            started.set()
+            await release.wait()
+            await save(key, raw)
+
+        plugin.set_plugin_storage = blocked
+        scope.set("retrieval")
+        with patch("components.observability.installation.FLUSH_INTERVAL", 0):
+            for i in range(3):
+                await store.record_retrieval(
+                    query="private query", collection_id="kb", status="completed", duration_ms=i,
+                )
+            self.assertNotIn("private query", str(store._pending))
+            await asyncio.wait_for(started.wait(), 1)
+            self.assertEqual(len(writes), 1)
+            self.assertEqual(writes[0][0], "initialize")
+            self.assertEqual([row["duration_ms"] for row in writes[0][1]], [0, 1, 2])
+            for i in range(MAX_EVENTS + 2):
+                await store.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=i)
+            self.assertEqual(len(store._pending["a"]), MAX_EVENTS)
+            release.set()
+            await asyncio.wait_for(store._writer, 1)
+        self.assertEqual(len(writes), 2)
+        self.assertEqual([row["duration_ms"] for row in writes[1][1]], list(range(2, MAX_EVENTS + 2)))
+        self.assertIsNone(store._writer)
+
+    async def test_shared_flush_uses_current_binding_and_clear_cannot_resurrect_a_batch(self):
+        binding = ContextVar("binding")
+        data = {}
+
+        async def keys():
+            return [KEY] if binding.get() in data else []
+
+        async def get(key):
+            return data[binding.get()]
+
+        async def save(key, raw):
+            data[binding.get()] = raw
+
+        plugin = SimpleNamespace(
+            get_installation_binding=binding.get, get_plugin_storage_keys=keys,
+            get_plugin_storage=get, set_plugin_storage=save,
+        )
+        store = InstallationTelemetry(plugin, supports_revocation=True)
+        await store.initialize()
+
+        async def record(owner):
+            binding.set(owner)
+            await store.record_retrieval(query="q", collection_id=owner, status="completed", duration_ms=1)
+
+        with patch("components.observability.installation.SHARED_BATCH_SIZE", 2):
+            for owner in ("a", "b", "removed"):
+                await record(owner)
+            self.assertIsNone(store._writer)
+            self.assertEqual(data, {})
+            store.release_binding("removed")
+            self.assertNotIn("removed", store._pending)
+            await record("b")
+            self.assertEqual([event["collection_id"] for event in json.loads(data["b"])], ["b", "b"])
+            binding.set("a")
+            self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], 1)
+            await record("a")
+            await store.clear()
+            self.assertEqual((await store.snapshot())["counters"], {})
+            binding.set("b")
+            self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], 2)
+
+    async def test_shared_retrieval_does_not_queue_behind_an_inflight_batch(self):
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.get_installation_binding = lambda: "a"
+        store = InstallationTelemetry(plugin, supports_revocation=True)
+        started, release = asyncio.Event(), asyncio.Event()
+        save = plugin.set_plugin_storage
+
+        async def blocked(key, raw):
+            started.set()
+            await release.wait()
+            await save(key, raw)
+
+        plugin.set_plugin_storage = blocked
+
+        async def record():
+            await store.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=1)
+
+        with patch("components.observability.installation.SHARED_BATCH_SIZE", 1):
+            first = asyncio.create_task(record())
+            try:
+                await asyncio.wait_for(started.wait(), 1)
+                await asyncio.wait_for(record(), 1)
+            finally:
+                release.set()
+                await first
+        self.assertEqual((await store.snapshot())["counters"]["retrieval.total"], 2)
+
+    async def test_revoked_dedicated_initialize_scope_keeps_synchronous_writes(self):
+        active = ContextVar("active", default=False)
+
+        def current_binding():
+            if not active.get():
+                raise RuntimeError("Plugin invocation has ended")
+            return "a"
+
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.plugin_runtime_handler = SimpleNamespace(bound_action_context="a")
+        plugin.get_installation_binding = current_binding
+        active.set(True)
+        await plugin.telemetry.initialize()
+        plugin.telemetry._dedicated_context.run(active.set, False)
+        await plugin.telemetry.record_retrieval(query="q", collection_id="kb", status="completed", duration_ms=1)
+        self.assertEqual(len(json.loads(await plugin.get_plugin_storage(KEY))), 1)
+        self.assertIsNone(plugin.telemetry._writer)
+
+
 class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scope_replays_only_matching_events_and_preserves_legacy_history(self):
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.list_knowledge_bases = AsyncMock(return_value=[
+            {"uuid": "text", "name": "Handbook"}, {"uuid": "legacy", "name": "Archive"}
+        ])
+        page = LangRAGObservabilityPage()
+        page.plugin = plugin
+        store = plugin.telemetry
+        await store.record_embedding_batch(
+            collection_id="old-collection", ids=["id"], metas=[], texts=["chunk"],
+            status="completed", duration_ms=3, vectors_stored=1,
+        )
+        for kb, mode, collection in [
+            ("text", "full_text", "text"), ("legacy", "hybrid", "old-collection"),
+            ("removed", "auto", "deleted"),
+        ]:
+            await store.record_retrieval(
+                query="secret query", collection_id=collection, knowledge_base_id=kb,
+                status="failed" if kb == "legacy" else "completed", duration_ms=5,
+                search_type=mode, stage_durations_ms={"vector_search": 4, "rewrite_vector_search": 1},
+                trace_id="tr", trace_spans=[{"name": "vector_search", "span_id": "tr:vector_search"}],
+                retrieval_settings={"vector_weight": 0.7}, error="timeout" if kb == "legacy" else None,
+            )
+        plugin.list_knowledge_bases.assert_not_called()
+        original = await plugin.get_plugin_storage(KEY)
+        active = await store.snapshot("current")
+        self.assertEqual(active["counters"]["retrieval.total"], 2)
+        self.assertEqual(active["knowledge_bases"], {hash_text("text"): "Handbook", hash_text("legacy"): "Archive"})
+        self.assertEqual(active["recent"]["errors"][0]["error"], "timeout")
+        self.assertEqual(active["recent"]["errors"][0]["search_type"], "hybrid")
+        legacy = await store.snapshot(hash_text("legacy"))
+        self.assertEqual(legacy["counters"]["embedding_batch.total"], 1)
+        self.assertIn("hybrid_search", legacy["latency"]["retrieval"]["stages_ms"])
+
+        body = {"scope": hash_text("text")}
+        response = await page.handle_api(PageRequest(endpoint="/export", method="GET", body=body))
+        self.assertIsNone(response.error)
+        data = response.data
+        self.assertEqual(data["windows"]["5m"]["all"]["events"], 1)
+        self.assertEqual(data["recent"]["errors"], [])
+        self.assertEqual(data["recent"]["retrieval"][0]["trace_spans"][0]["span_id"], "tr:full_text_search")
+        self.assertIn("rewrite_full_text_search", data["latency"]["retrieval"]["stages_ms"])
+        self.assertNotIn("vector_search", json.dumps(data))
+        self.assertNotIn("vector_weight", json.dumps(data))
+        metrics = await page.handle_api(PageRequest(endpoint="/metrics", method="GET", body=body))
+        self.assertIn('stage="full_text_search"', metrics.data["body"])
+        self.assertNotIn("embedding_batch", metrics.data["body"])
+        denied = await page.handle_api(PageRequest(endpoint="/clear", method="POST", body=body))
+        self.assertIsNotNone(denied.error)
+        history = await store.snapshot("all")
+        self.assertEqual(history["counters"]["retrieval.total"], 3)
+        self.assertIn("search", history["recent"]["retrieval"][0]["stage_durations_ms"])
+        self.assertEqual(await plugin.get_plugin_storage(KEY), original)
+
+    async def test_historical_auto_fallback_timing_cannot_be_split(self):
+        plugin = await attach_installation_state(SimpleNamespace())
+        await plugin.telemetry.record_retrieval(
+            query="q", collection_id="kb", status="completed", duration_ms=41,
+            search_type="vector", retrieval_settings={"search_type": "auto"},
+            stage_durations_ms={"vector_search": 40},
+            trace_spans=[{"name": "vector_search", "duration_ms": 40}],
+        )
+        raw = await plugin.get_plugin_storage(KEY)
+        snapshot = await plugin.telemetry.snapshot()
+        row, = snapshot["recent"]["retrieval"]
+        self.assertEqual(row["search_type"], "vector")
+        self.assertEqual(row["stage_durations_ms"], {"vector_fallback_total": 40})
+        self.assertEqual(row["trace_spans"][0]["name"], "vector_fallback_total")
+        self.assertEqual(await plugin.get_plugin_storage(KEY), raw)
+
+    async def test_directory_outage_never_widens_current_scope(self):
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.list_knowledge_bases = AsyncMock(side_effect=RuntimeError("directory offline"))
+        await plugin.telemetry.record_retrieval(
+            query="query", collection_id="legacy", status="completed", duration_ms=1,
+            search_type="vector", stage_durations_ms={"vector_search": 1},
+        )
+        snapshot = await plugin.telemetry.snapshot("current")
+        self.assertTrue(snapshot["names_unavailable"])
+        self.assertEqual(snapshot["scope"], "current")
+        self.assertEqual(snapshot["health"], "unknown")
+        self.assertEqual(snapshot["knowledge_bases"], {})
+        self.assertEqual(snapshot["counters"], {})
+        self.assertEqual(snapshot["recent"]["retrieval"], [])
+        with self.assertRaisesRegex(RuntimeError, "current knowledge bases"):
+            await plugin.telemetry.prometheus("current")
+        all_records = await plugin.telemetry.snapshot("all")
+        self.assertIn(hash_text("legacy"), all_records["knowledge_bases"])
+        self.assertEqual(all_records["counters"]["retrieval.total"], 1)
+        scoped = await plugin.telemetry.snapshot(hash_text("legacy"))
+        self.assertIn("vector_search", scoped["latency"]["retrieval"]["stages_ms"])
+        self.assertEqual((await plugin.telemetry.snapshot(hash_text("expired")))["counters"], {})
+        plugin.list_knowledge_bases = AsyncMock(return_value=[{"uuid": "legacy", "name": "Archive"}])
+        refreshed = await plugin.telemetry.snapshot("current")
+        self.assertFalse(refreshed["names_unavailable"])
+        self.assertEqual(refreshed["counters"]["retrieval.total"], 1)
+
     async def test_snapshot_and_clear_endpoints(self):
-        from benchmarks.state_fixture import attach_installation_state
-        from types import SimpleNamespace
         plugin = await attach_installation_state(SimpleNamespace())
         telemetry = plugin.telemetry
         await telemetry.record_delete(
@@ -162,7 +408,12 @@ class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.data["content_type"], "text/plain; version=0.0.4")
         self.assertIn("langrag_operations_total", response.data["body"])
 
-        response = await page.handle_api(PageRequest(endpoint="/clear", method="POST"))
+        for method in ("POST", "DELETE"):
+            for body in (None, {}, {"scope": "current"}, {"scope": ""}, {"scope": 1}):
+                denied = await page.handle_api(PageRequest(endpoint="/clear", method=method, body=body))
+                self.assertIsNotNone(denied.error)
+        self.assertEqual((await telemetry.snapshot())["counters"]["delete.total"], 1)
+        response = await page.handle_api(PageRequest(endpoint="/clear", method="POST", body={"scope": "all"}))
 
         self.assertIsNone(response.error)
         self.assertEqual(response.data["counters"], {})
@@ -173,8 +424,6 @@ class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refreshed.data["recent"]["delete"], [])
 
     async def test_unreadable_storage_fails_the_snapshot_instead_of_stale_data(self):
-        from benchmarks.state_fixture import attach_installation_state
-        from types import SimpleNamespace
         plugin = await attach_installation_state(SimpleNamespace())
         await plugin.telemetry.record_delete(
             collection_id="kb1",
@@ -201,8 +450,6 @@ class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Telemetry unavailable", response.error)
 
     async def test_unknown_endpoint_fails(self):
-        from benchmarks.state_fixture import attach_installation_state
-        from types import SimpleNamespace
         page = LangRAGObservabilityPage()
         page.plugin = await attach_installation_state(SimpleNamespace())
         response = await page.handle_api(

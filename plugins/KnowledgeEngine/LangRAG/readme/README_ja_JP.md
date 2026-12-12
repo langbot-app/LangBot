@@ -45,7 +45,7 @@ LangRAG は、LangBot Host が提供する Parser 出力を優先して利用し
 3. LangRAG がその構造化された解析結果を直接取り込みます。
 4. Parser 出力がない場合は、LangRAG の内蔵パーサーにフォールバックします。
 5. 選択されたインデックス戦略に従って chunks または Q&A ペアを作成します。
-6. LangBot Host が embedding を生成し、ベクトルデータベースへ保存します。
+6. Host が本文を保存して全文索引を作成します。埋め込みモデルを設定した場合は、ベクトルも生成して保存します。
 
 そのため、LangRAG は外部 Parser プラグインと組み合わせて使うことを推奨します。PDF、表、多ページ文書、OCR、画像説明を含むケースでは、外部 Parser によりチャンク品質と検索品質が向上しやすくなります。
 
@@ -55,7 +55,7 @@ LangRAG は、LangBot Host が提供する Parser 出力を優先して利用し
 
 | パラメータ | 説明 | デフォルト |
 | --- | --- | --- |
-| `embedding_model_uuid` | テキストをベクトル化する Embedding モデル | 必須 |
+| `embedding_model_uuid` | ベクトル検索用の埋め込みモデル | 空欄で全文検索 |
 | `index_type` | インデックス戦略: `chunk`、`parent_child`、または `qa` | `chunk` |
 | `chunk_size` | 1 チャンクあたりの文字数 | `512` |
 | `overlap` | チャンク間のオーバーラップ文字数 | `50` |
@@ -69,9 +69,9 @@ LangRAG は、LangBot Host が提供する Parser 出力を優先して利用し
 | パラメータ | 説明 | デフォルト |
 | --- | --- | --- |
 | `top_k` | 返す検索結果の件数 | `5` |
-| `search_type` | 検索モード: `vector`、`full_text`、または `hybrid` | `vector` |
+| `search_type` | 検索モード (`full_text`, `hybrid`, `vector`, `auto`) | `full_text`、ベクトルを有効にした場合は `hybrid` |
 | `vector_weight` | ハイブリッド検索におけるベクトル検索の重み。`0.0` はキーワードのみ、`1.0` はベクトルのみ | `0.7` |
-| `query_rewrite` | クエリ書き換え戦略: `off`、`hyde`、`multi_query`、または `step_back` | `off` |
+| `query_rewrite` | クエリ書き換え戦略: `off`、`keywords`、`hyde`、`multi_query`、または `step_back` | `off` |
 | `rewrite_llm_model_uuid` | クエリ書き換えに使う LLM。書き換え有効時に使用 | 空 |
 | `rerank` | 再ランキング戦略: `off`、`rerank_model`、または `llm` | `off` |
 | `rerank_model_uuid` | 候補結果の再ランキングに使う LangBot rerank モデル | 空 |
@@ -86,6 +86,7 @@ LangRAG は、LangBot Host が提供する Parser 出力を優先して利用し
 
 ## クエリ書き換え
 
+- **keywords** — クエリ書き換え用の LLM を選ぶと、元の質問に最大 6 個の同義語や用語を追加して全文検索またはハイブリッド検索を 1 回実行します。モデルや追加語が利用できない場合は元の質問で検索します。
 - **hyde**: Hypothetical Document Embedding。クエリに対する仮説的な回答を LLM で生成し、その回答を embedding して検索します。
 - **multi_query**: 3 つのクエリバリエーションを生成し、それぞれで検索した結果をスコアで統合します。
 - **step_back**: より抽象的な質問を生成し、元のクエリと抽象化されたクエリの両方で検索します。
@@ -115,7 +116,7 @@ LangRAG には **Observability** という WebUI ページがあります。最�
 - アクティブなアラート。高エラー率、検索ゼロ結果の増加、p95 レイテンシ悪化、永続化問題などを検出します
 - プライバシーに配慮したイベントデータ。元の query テキストは保存せず、query、document、collection の識別子は可能な限り hash で表します
 
-直近の診断データは SDK のインストール単位のストレージに保存され、プラグインの再起動後も保持されます。履歴は最大 100 件、192 KiB に制限され、診断専用です。課金や監査の台帳には使用しないでください。このバージョンでは以前のローカル JSONL 履歴を読み込まず、`LANGRAG_OBSERVABILITY_DIR` も使用しません。ナレッジのドキュメントやベクトルには影響しません。
+診断データは SDK のインストール単位のストレージに保存されます。対応するランタイムでは検索記録をまとめて書き込み、診断ページを開くと保留中の記録も保存します。プラグインの再起動や無効化により、未保存の記録が失われる場合があります。履歴は最大 100 件、192 KiB に制限され、診断専用です。課金や監査の台帳には使用しないでください。このバージョンでは以前のローカル JSONL 履歴を読み込まず、`LANGRAG_OBSERVABILITY_DIR` も使用しません。ナレッジのドキュメントやベクトルには影響しません。
 
 ページバックエンドは LangBot Page API 経由で `/snapshot`、`/export`、`/clear`、`/metrics` も提供します。`/metrics` は Prometheus text format を返すため、外部監視スタックへ接続できます。
 

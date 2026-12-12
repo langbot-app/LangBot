@@ -6,8 +6,8 @@ metadata:
     en_US: LangRAG
     zh_Hans: LangRAG
   description:
-    en_US: Simple Knowledge Engine with document chunking, vector, full-text, and hybrid retrieval
-    zh_Hans: 简单 RAG 引擎，支持文档分块及向量、全文、混合检索
+    en_US: Find passages in your documents that match a question.
+    zh_Hans: 从文档中查找与问题相关的内容。
 spec:
   creation_schema:
     - name: embedding_model_uuid
@@ -15,10 +15,10 @@ spec:
         en_US: Embedding Model
         zh_Hans: 嵌入模型
       description:
-        en_US: Select embedding model for text vectorization
-        zh_Hans: 选择用于文本向量化的嵌入模型
+        en_US: Leave empty for full-text search. Select a model to also index vectors.
+        zh_Hans: 留空时只用全文检索。选择嵌入模型后会同时建立向量索引。
       type: embedding-model-selector
-      required: true
+      required: false
       default: ''
     - name: index_type
       label:
@@ -117,10 +117,10 @@ spec:
     - name: retrieval_preset
       label:
         en_US: Retrieval Preset
-        zh_Hans: 检索预设档位
+        zh_Hans: 检索预设
       description:
-        en_US: 'custom: use explicit settings below; balanced: auto hybrid search + context window; high_precision: balanced plus reranking when configured'
-        zh_Hans: 'custom：按下方细项配置；balanced：自动混合检索 + 上下文窗口；high_precision：在 balanced 基础上自动启用已配置的重排序'
+        en_US: Balanced includes nearby passages by default. High Precision also reranks results if a model is configured.
+        zh_Hans: “均衡增强”默认附上相邻段落。“高精度”还会在已配置重排序模型时对结果重新排序。
       type: select
       required: false
       default: custom
@@ -143,10 +143,11 @@ spec:
         en_US: Search Type
         zh_Hans: 检索类型
       description:
-        en_US: 'Auto: try hybrid then fall back to vector; Vector: semantic similarity; Full-text: keyword matching; Hybrid: combined'
-        zh_Hans: 'Auto：优先混合检索，不支持时回退向量；Vector：语义相似度；Full-text：关键词匹配；Hybrid：混合检索'
+        en_US: Hybrid search combines keyword and semantic matches. Auto uses vector search if hybrid search is unavailable.
+        zh_Hans: 混合检索同时匹配关键词和语义。自动模式优先使用混合检索，不支持时使用向量检索。
       type: select
       required: false
+      # Legacy bases may omit search_type. Core supplies the mode for newer bases.
       default: vector
       options:
         - name: auto
@@ -177,21 +178,23 @@ spec:
       default: 0.7
       show_if:
         field: search_type
-        operator: neq
-        value: full_text
+        operator: in
+        value: [hybrid, auto]
     - name: query_rewrite
       label:
         en_US: Query Rewriting
         zh_Hans: 查询重写
       description:
-        en_US: 'Off: direct search; HyDE: hypothetical document; Multi-Query: query expansion; Step-Back: abstract generalization'
-        zh_Hans: 'Off：直接检索；HyDE：假设文档嵌入；Multi-Query：多查询扩展；Step-Back：回退抽象提问'
+        en_US: Use a language model to rephrase the question before searching. Keyword expansion adds synonyms and related terms to keyword searches.
+        zh_Hans: 启用后，语言模型会在检索前改写问题。关键词扩展可为关键词匹配补充同义词和相关术语。
       type: select
       required: false
       default: "off"
       options:
         - name: "off"
           label: { en_US: "Off", zh_Hans: "关闭" }
+        - name: keywords
+          label: { en_US: "LLM keyword expansion", zh_Hans: "LLM 关键词扩展" }
         - name: hyde
           label: { en_US: "HyDE", zh_Hans: "HyDE（假设文档）" }
         - name: multi_query
@@ -262,8 +265,8 @@ spec:
         en_US: Context Window
         zh_Hans: 上下文窗口
       description:
-        en_US: 'Number of adjacent chunks to include as context for each hit (0 = disabled). Requires vector store ID-based lookup support.'
-        zh_Hans: '为每个命中 chunk 附加的相邻 chunk 数量（0 = 禁用）。需要向量库支持按 ID 查询。'
+        en_US: 'Number of adjacent chunks to include as context for each hit (0 = disabled).'
+        zh_Hans: '为每个命中块附加的相邻块数量（0 = 禁用）。'
       type: integer
       required: false
       default: 0

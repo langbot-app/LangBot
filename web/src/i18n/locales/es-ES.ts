@@ -4170,16 +4170,97 @@ const esES = {
     updateKnowledgeBaseSuccess:
       'Base de conocimiento actualizada correctamente',
     updateKnowledgeBaseFailed: 'Error al actualizar la base de conocimiento: ',
+    editor: {
+      insertImage: 'Insertar imagen',
+      imageTotalLimit:
+        'Cada versión admite hasta 32 imágenes y un máximo de 40 MiB en total.',
+      justEdited: 'Editado hace un momento',
+      discard: 'Descartar cambios',
+      leaveWarning:
+        'Al salir de esta base de conocimientos, se perderán los documentos nuevos y los cambios sin guardar.',
+      untitled: 'Sin título',
+      draft: 'Borrador',
+      emptyHint: 'Pulsa + para crear o subir un documento',
+      actions: 'Opciones del documento',
+      title: 'Título del documento',
+      updated: 'Editado {{time}}',
+      currentVersion: 'Versión actual',
+      source: 'Código Markdown',
+      placeholder: 'Empieza a escribir o pulsa / para ver los comandos…',
+      format: 'Formato de texto',
+      commands: 'Insertar bloque',
+      paragraph: 'Párrafo',
+      heading1: 'Encabezado 1',
+      heading2: 'Encabezado 2',
+      orderedList: 'Lista numerada',
+      quote: 'Cita',
+      codeBlock: 'Bloque de código',
+      inlineCode: 'Código en línea',
+      strike: 'Tachado',
+      link: 'Enlace',
+      linkUrl: 'URL del enlace',
+      removeLink: 'Quitar enlace',
+      add: 'Añadir documento',
+      create: 'Nuevo documento',
+      body: 'Contenido del documento',
+      richText: 'Texto enriquecido',
+      sourceRequired: 'Edita el código Markdown para conservar el formato.',
+      heading: 'Encabezado',
+      bold: 'Negrita',
+      italic: 'Cursiva',
+      list: 'Lista con viñetas',
+      history: 'Historial de versiones',
+      version: 'Versión {{version}}',
+      restore: 'Restaurar esta versión',
+      historyChanged:
+        'El documento ha cambiado. Selecciona una versión de nuevo.',
+      conflict:
+        'Hay una versión más reciente. Copia los cambios de tu borrador antes de cancelar y abrir la última versión.',
+      unavailable: 'No está disponible el texto completo para editar.',
+      pdfHint:
+        'El agente utiliza el texto y las imágenes extraídos. El PDF original no se envía al modelo.',
+      parsedText: 'Texto extraído',
+      original: 'Archivo original',
+    },
     documentsTab: {
+      image: 'Imagen',
+      imageLimit:
+        'Cada imagen admite hasta 10 MiB y 25 megapíxeles, con un máximo de 32 768 píxeles por lado.',
+      invalidImage:
+        'Elige una imagen PNG, JPEG, WebP o GIF válida y sin animación.',
+      imageUnavailable: 'Imagen no disponible',
+      loadImage: 'Cargar imagen externa',
+      openExternalImage: 'Abrir imagen externa',
+      enlargeImage: 'Ampliar {{name}}',
+      fullImage: 'Mostrar tamaño real',
+      fitImage: 'Ajustar a la pantalla',
+      interrupted: 'Interrumpido',
+      cleanupHint:
+        'Se interrumpió el procesamiento. Elimina esta entrada antes de volver a subir el archivo original.',
+      cleanup: 'Eliminar entrada interrumpida',
+      contactAdmin:
+        'Se interrumpió el procesamiento. Pide al administrador que compruebe el estado del documento.',
+      confirmCleanup:
+        'Se eliminarán el documento y sus entradas del índice. Tendrás que volver a subir el archivo original.',
+      parseFailed:
+        'No se pudo procesar el documento. Comprueba que puedes abrir el archivo y vuelve a subirlo.',
+      invalidPdf: 'Falta la cabecera del PDF. Elige un archivo PDF válido.',
+      fileActions: 'Acciones para {{name}}',
+      rename: 'Cambiar nombre',
       name: 'Nombre',
       status: 'Estado',
       noResults: 'No hay documentos',
-      dragAndDrop: 'Arrastra y suelta archivos aquí o haz clic para subir',
+      dragAndDrop: 'Arrastra un archivo aquí o haz clic para elegirlo',
       uploading: 'Subiendo...',
-      supportedFormats:
-        'Admite PDF, Word, TXT, Markdown, HTML, ZIP y otros formatos de documentos',
-      uploadSuccess: '¡Archivo subido correctamente!',
-      uploadError: 'Error al subir el archivo: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Hasta 10 MB',
+      uploadSuccess: 'Se ha subido {{name}}',
+      uploadError: 'Error al subir el archivo. Inténtalo de nuevo.',
+      checkingFile: 'Comprobando el formato del archivo…',
+      singleFileOnly:
+        'Sube un archivo a la vez o usa un ZIP para subir varios.',
+      emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
+      convertDoc:
+        'Guarda el archivo DOC como DOCX antes de subirlo o instala un analizador compatible con DOC.',
       uploadingFile: 'Subiendo archivo...',
       fileSizeExceeded:
         'El tamaño del archivo supera el límite de 10MB. Por favor, divídelo en archivos más pequeños.',
@@ -4238,10 +4319,38 @@ const esES = {
     basicInfo: 'Información básica',
     basicInfoDescription:
       'Establece el nombre, icono y descripción de la base de conocimiento',
+    librarySettings: 'Configuración de la base de conocimiento',
+    documentExcerpts: 'Fragmentos del documento',
+    originalUnavailable: 'El archivo original no está disponible.',
+    passagesUnavailable:
+      'No hay fragmentos disponibles. Puedes buscar en esta base de conocimiento.',
+    passageNumber: 'Fragmento {{number}}',
+    previewUnavailable: 'La vista previa no está disponible para este archivo.',
+    vectorIndex: {
+      loadFailed: 'No se pudo cargar el estado del índice vectorial.',
+      enableHint: 'Al guardar se indexarán los documentos existentes.',
+      disableHint:
+        'Al guardar se eliminará el índice vectorial. Los documentos seguirán disponibles en la búsqueda de texto completo.',
+      building: 'Creando el índice vectorial · {{done}} / {{total}} fragmentos',
+      removing: 'Eliminando el índice vectorial…',
+      failed: 'No se pudo actualizar el índice vectorial.',
+      legacy:
+        'Esta base de conocimiento heredada utiliza su índice vectorial original. Permite buscar, pero no editar, leer pasajes adyacentes ni cambiar la indexación vectorial.',
+      partialSave:
+        'Los demás ajustes se guardaron, pero no se inició la actualización del índice vectorial.',
+    },
+    retainOriginals: 'Conservar los archivos originales',
+    retainOriginalsHint:
+      'Se aplica a las próximas cargas y permite previsualizar los PDF. Al desactivarlo se conservan los originales guardados.',
+    enableVectors: 'Activar la búsqueda vectorial',
+    vectorRequirements:
+      'Requiere un modelo de embeddings y una base de datos vectorial. Consume más recursos de cómputo y almacenamiento. Al activarla, se usa la búsqueda híbrida de forma predeterminada.',
     engineSettings: 'Configuración del motor',
     engineSettingsDescription:
       'Configuración del motor de conocimiento seleccionado',
-    engineSettingsReadonly: 'solo lectura en modo de edición',
+    retrievalTuning: 'Ajustes de recuperación',
+    indexSettings: 'Indexación de documentos',
+    engineSettingsReadonly: 'Solo lectura después de la inicialización',
     engineSettingsInvalid:
       'La configuración del motor no es válida, verifique los campos obligatorios',
     retrievalSettingsInvalid:
@@ -4257,6 +4366,9 @@ const esES = {
     noEnginesAvailable: 'No hay motores de base de conocimiento disponibles',
     installEngineHint:
       'Por favor, instala primero un plugin de "Motor de conocimiento"',
+    createKnowledgeBaseSuccess: 'Base de conocimiento creada.',
+    knowledgeBaseDraftSaved:
+      'Borrador guardado. Revisa la configuración y vuelve a guardar para finalizar.',
     createKnowledgeBaseFailed: 'Error al crear la base de conocimiento: ',
     loadKnowledgeBaseFailed: 'Error al cargar la base de conocimiento: ',
     deleteKnowledgeBaseFailed: 'Error al eliminar la base de conocimiento: ',

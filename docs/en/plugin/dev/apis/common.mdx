@@ -689,13 +689,13 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 
 ### Vector Upsert
 
-Upsert vectors to the host's vector database.
+For a new full-text LangRAG knowledge base, pass `vectors=None` with aligned `ids` and `documents`. Search with `search_type="full_text"` and `query_text`, omitting `query_vector`. New vector-enabled bases require both embeddings and chunk text. Existing collections and other engines keep their original contracts.
 
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict[str, Any]] | None = None,
     documents: list[str] | None = None,
@@ -723,17 +723,16 @@ await self.plugin.vector_upsert(
 
 ### Vector Search
 
-Search similar vectors in the host's vector database.
-
 ```python
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict[str, Any] | None = None,
     search_type: str = "vector",
     query_text: str = "",
+    vector_weight: float | None = None,
 ) -> list[dict[str, Any]]:
     """Vector search
 
@@ -746,7 +745,7 @@ async def vector_search(
         query_text: Raw query text, used for full_text and hybrid search
 
     Returns:
-        List of search results (dict with id, score, metadata, etc.)
+        List of search results (dict with id, distance, metadata, etc.)
     """
 
 # Usage example
@@ -757,11 +756,11 @@ results = await self.plugin.vector_search(
     search_type="hybrid",
     query_text="search query",
 )
-# Return format: [{"id": "chunk_0", "score": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
+# Return format: [{"id": "chunk_0", "distance": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
 ```
 
 <Info>
-Each result returned by `vector_search` is a dict containing `id` (vector ID), `score` (distance score), and `metadata` (metadata provided during upsert). If you need text content in retrieval results, store the text in metadata during ingestion.
+Each hit contains `id`, `metadata` and `distance` (lower is better). Read the passage for Host-indexed chunks from `metadata["text"]`.
 </Info>
 
 ### Vector Delete

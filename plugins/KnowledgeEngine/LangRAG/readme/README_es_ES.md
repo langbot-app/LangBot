@@ -43,7 +43,7 @@ LangRAG ahora prefiere la salida del analizador proporcionada por LangBot Host:
 3. LangRAG ingiere ese resultado estructurado directamente
 4. Si no hay salida del analizador disponible, LangRAG recurre a su analizador interno.
 5. La estrategia de índice seleccionada crea pares de fragmentos/preguntas y respuestas
-6. LangBot Host genera incrustaciones y almacena vectores.
+6. El Host guarda el texto para la búsqueda de texto completo. Si hay un modelo de embeddings, también genera y almacena vectores.
 
 Esto significa que LangRAG funciona mejor cuando se combina con un complemento de análisis externo.
 
@@ -53,7 +53,7 @@ Esto significa que LangRAG funciona mejor cuando se combina con un complemento d
 
 | Parámetro | Descripción | Predeterminado |
 |-----------|-------------|---------|
-|`embedding_model_uuid`| Modelo de incrustación | Requerido |
+| `embedding_model_uuid` | Modelo de embeddings para búsqueda vectorial | Vacío para búsqueda de texto completo |
 |`tipo_índice`| Estrategia de índice:`chunk`,`parent_child`o`qa`|`trozo`|
 |`tamaño_fragmento`| Caracteres por fragmento | 512 |
 |`superposición`| Superposición entre trozos | 50 |
@@ -67,8 +67,8 @@ Esto significa que LangRAG funciona mejor cuando se combina con un complemento d
 | Parámetro | Descripción | Predeterminado |
 |-----------|-------------|---------|
 |`top_k`| Número de resultados a devolver | 5 |
-|`tipo_búsqueda`| Modo de búsqueda:`vector`,`full_text`o`hybrid`|`vector`|
-|`query_rewrite`| Estrategia de reescritura:`off`,`hyde`,`multi_query`o`step_back`|`apagado`|
+| `search_type` | Modo de búsqueda (`full_text`, `hybrid`, `vector`, `auto`) | `full_text`, o `hybrid` con vectores |
+|`query_rewrite`| Estrategia de reescritura:`off`,`keywords`, `hyde`,`multi_query`o`step_back`|`apagado`|
 |`rewrite_llm_model_uuid`| LLM para reescritura de consultas (cuando la reescritura está habilitada) | - |
 |`ventana_contexto`| Número de fragmentos adyacentes que se agregarán alrededor de cada visita | 0 |
 
@@ -80,6 +80,7 @@ Esto significa que LangRAG funciona mejor cuando se combina con un complemento d
 
 ## Reescritura de consultas
 
+- **keywords** — Selecciona un LLM de reescritura para añadir hasta seis sinónimos o términos a la consulta original en una sola búsqueda de texto completo o híbrida. Si el modelo falla o no aporta términos válidos, se utiliza la consulta original.
 -**hyde**- Incrustación de documentos hipotéticos. Genera una respuesta hipotética a la consulta y luego incrusta esa respuesta para su recuperación.
 -**multi_query**: genera 3 variantes de consulta, busca con cada una y combina resultados por puntuación.
 -**step_back**: genera una pregunta más abstracta y busca tanto con la consulta original como con la abstracta.

@@ -1,6 +1,13 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "請先核對已完成的步驟，再傳送一則新訊息，寫明原任務、這個問題和你的回答。",
   "No answer was applied. Check what already ran and ask for a new prompt.": "本次回答未生效。請先核對已完成的步驟，再請助理重新提問。",
+  "Remove interrupted uploads before changing the vector index": "請先清理已中斷的上傳記錄，再變更向量索引。",
+  "Wait for document ingestion to finish before changing the vector index": "請等文件處理完成後再變更向量索引。",
+  "Wait for the upload worker to stop before removing this document": "請等上傳工作停止後再移除此文件。",
+  "Document changed during deletion. Refresh and retry.": "刪除時文件已更新。請重新整理後再試。",
+  "Knowledge base configuration changed. Retry removing the document.": "知識庫設定已變更，請重新移除文件。",
+  "Enable a vector database in the instance configuration first": "請先在執行個體設定中啟用向量資料庫。",
+  "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "已停用向量儲存。請啟用向量資料庫，或將嵌入模型留空。",
   "LangBot push test": "LangBot 推送測試",
   "Regenerating reply": "正在重新產生回覆",
   "Last turn removed": "已刪除最後一輪問答",

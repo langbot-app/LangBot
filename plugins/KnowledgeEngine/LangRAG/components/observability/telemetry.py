@@ -767,6 +767,8 @@ class LangRAGTelemetry:
                 "collection_id": event.get("collection_id"),
                 "collection_id_hash": event.get("collection_id_hash"),
                 "query_hash": event.get("query_hash"),
+                "knowledge_base_id_hash": event.get("knowledge_base_id_hash"),
+                "search_type": event.get("search_type"),
                 "error": event.get("error") or "operation failed",
             }
         )
@@ -840,6 +842,14 @@ class LangRAGTelemetry:
             result[label]["all"] = self._operation_window_stats(window_events, seconds)
         return result
 
+    @staticmethod
+    def _completed_retrievals(events: list[dict]) -> list[dict]:
+        return [
+            event for event in events
+            if event.get("operation") == "retrieval"
+            and str(event.get("status")) not in FAILED_STATUSES
+        ]
+
     def _operation_window_stats(self, events: list[dict], seconds: int) -> dict:
         total = len(events)
         failed = sum(
@@ -850,13 +860,8 @@ class LangRAGTelemetry:
             for duration in (_safe_float(event.get("duration_ms")) for event in events)
             if duration is not None
         ]
-        zero_results = sum(
-            1
-            for event in events
-            if event.get("operation") == "retrieval"
-            and event.get("result_count") == 0
-            and str(event.get("status")) not in FAILED_STATUSES
-        )
+        completed = self._completed_retrievals(events)
+        zero_results = sum(1 for event in completed if event.get("result_count") == 0)
         stage_values: dict[str, list[float]] = {}
         for event in events:
             for stage, value in (event.get("stage_durations_ms") or {}).items():
@@ -868,8 +873,9 @@ class LangRAGTelemetry:
             "events": total,
             "failed": failed,
             "error_rate": round(failed / total, 4) if total else 0,
+            "evaluated_retrievals": len(completed),
             "zero_results": zero_results,
-            "zero_result_rate": round(zero_results / total, 4) if total else 0,
+            "zero_result_rate": round(zero_results / len(completed), 4) if completed else 0,
             "rate_per_min": round(total * 60 / seconds, 4),
             "duration_ms": _latency_stats(durations),
             "stages_ms": {
@@ -879,12 +885,7 @@ class LangRAGTelemetry:
         }
 
     def _quality(self, events: list[dict]) -> dict:
-        retrievals = [event for event in events if event.get("operation") == "retrieval"]
-        completed = [
-            event
-            for event in retrievals
-            if str(event.get("status")) not in FAILED_STATUSES
-        ]
+        completed = self._completed_retrievals(events)
         if not completed:
             return {
                 "retrieval": {
@@ -989,13 +990,13 @@ class LangRAGTelemetry:
                 )
 
         retrieval = five_min.get("retrieval", {})
-        if retrieval.get("events", 0) >= 5:
+        if retrieval.get("evaluated_retrievals", 0) >= 5:
             if retrieval.get("zero_result_rate", 0) >= 0.5:
                 alerts.append(
                     {
                         "severity": "critical",
                         "code": "retrieval_zero_results",
-                        "message": "At least half of 5m retrievals returned no results.",
+                        "message": "At least half of completed searches returned no results in 5m.",
                     }
                 )
             elif retrieval.get("zero_result_rate", 0) >= 0.2:
@@ -1003,7 +1004,7 @@ class LangRAGTelemetry:
                     {
                         "severity": "warning",
                         "code": "retrieval_zero_results_elevated",
-                        "message": "5m retrieval zero-result rate is at or above 20%.",
+                        "message": "At least 20% of completed searches returned no results in 5m.",
                     }
                 )
 

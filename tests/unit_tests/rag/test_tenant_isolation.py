@@ -20,7 +20,7 @@ from langbot.pkg.rag.service.runtime import RAGRuntimeService
 from langbot.pkg.vector.mgr import VectorDBManager
 from langbot.pkg.vector.vdbs.pgvector_db import PgVectorDatabase
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
-from langbot.pkg.workspace.policy import CloudWorkspacePolicy, SingleWorkspacePolicy
+from langbot.pkg.workspace.policy import CloudWorkspacePolicy
 from langbot.pkg.workspace.service import WorkspaceService
 
 
@@ -63,12 +63,18 @@ class _PersistenceManager:
             if column.name not in masked_columns
         }
 
+    def tenant_write_uow(self, workspace_uuid, *, operation):
+        return self.tenant_uow(workspace_uuid)
+
 
 class _RecordingVectorDatabase:
     def __init__(self):
         self.collections: list[str] = []
         self.metadatas: list[list[dict]] = []
         self.calls: list[tuple[str, str]] = []
+
+    async def collection_has_records(self, collection):
+        return True if collection.startswith('legacy-') else None
 
     async def add_embeddings(self, *, collection, ids, embeddings_list, metadatas, documents):
         self.collections.append(collection)
@@ -187,7 +193,6 @@ async def tenant_rag(tmp_path):
     app = SimpleNamespace()
     app.persistence_mgr = _PersistenceManager(engine)
     app.logger = Mock()
-    app.workspace_policy = SingleWorkspacePolicy()
     app.plugin_connector = SimpleNamespace(
         is_enable_plugin=False,
         rag_on_kb_create=AsyncMock(),
@@ -314,6 +319,39 @@ async def test_migrated_local_kb_keeps_legacy_collection_for_every_vector_operat
     ]
 
 
+@pytest.mark.parametrize(
+    ('raw', 'derived', 'use_original'),
+    [(True, None, True), (True, False, True), (False, None, True), (True, True, False), (None, None, False)],
+)
+async def test_migrated_collection_detects_existing_data_and_pins_writes(tenant_rag, raw, derived, use_original):
+    app, engine = tenant_rag
+    async with engine.begin() as connection:
+        await connection.execute(
+            sqlalchemy.update(KnowledgeBase)
+            .where(KnowledgeBase.uuid == 'kb-a')
+            .values(collection_id='raw-kb', legacy_vector_collection=True)
+        )
+    context = _context(WORKSPACE_A)
+    manager = VectorDBManager(app)
+    backend = _RecordingVectorDatabase()
+    manager.vector_db = backend
+    scoped = manager.physical_collection_name(context, 'kb-a')
+    physical = {'raw-kb': raw, scoped: derived}
+    backend.collection_has_records = AsyncMock(side_effect=physical.get)
+    expected = 'raw-kb' if use_original else scoped
+    await manager.search(context, 'kb-a', [0.1], 3)
+    async with engine.connect() as connection:
+        assert (
+            await connection.execute(
+                sqlalchemy.select(KnowledgeBase.legacy_vector_collection).where(KnowledgeBase.uuid == 'kb-a')
+            )
+        ).scalar_one()  # reads never write the marker
+    await manager.delete_by_file_id(context, 'kb-a', ['last'])
+    physical[expected] = False
+    await manager.delete_collection(context, 'kb-a')
+    assert backend.calls == [('search', expected), ('delete_by_file_id', expected), ('delete_collection', expected)]
+
+
 @pytest.mark.parametrize('deny_by', ['projected_workspace', 'multi_workspace_policy'])
 async def test_legacy_marker_is_ignored_outside_single_local_workspace(tenant_rag, deny_by):
     app, engine = tenant_rag
@@ -330,7 +368,7 @@ async def test_legacy_marker_is_ignored_outside_single_local_workspace(tenant_ra
             )
         )
     if deny_by == 'multi_workspace_policy':
-        app.workspace_policy = CloudWorkspacePolicy()
+        app.workspace_service.policy = CloudWorkspacePolicy()
 
     database = _RecordingVectorDatabase()
     manager = VectorDBManager(app)

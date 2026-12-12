@@ -100,6 +100,9 @@ _ALEMBIC_TENANT_TABLES = {
     'knowledge_bases',
     'knowledge_base_files',
     'knowledge_base_chunks',
+    'knowledge_file_versions',
+    'knowledge_documents',
+    'knowledge_text_chunks',
     'webhooks',
     'monitoring_messages',
     'monitoring_llm_calls',
@@ -1342,6 +1345,15 @@ class PersistenceManager:
             ):
                 raise RuntimeError(f'PostgreSQL pgvector ANN index {index_name!r} is invalid')
 
+    def _requires_business_pgvector(self) -> bool:
+        if self.mode != PersistenceMode.OSS_COMPAT:
+            return True
+        instance_config = getattr(self.ap, 'instance_config', None)
+        if instance_config is None:
+            return True
+        config = instance_config.data.get('vdb') or {}
+        return config.get('use') == 'pgvector' and config.get('pgvector', {}).get('use_business_database') is True
+
     async def _validate_postgres_tenant_schema(self, *, validate_runtime_role: bool) -> None:
         """Fail closed when PostgreSQL cannot enforce the tenant contract."""
         engine = self.get_db_engine()
@@ -1431,6 +1443,10 @@ class PersistenceManager:
 
         by_table = {row['table_name']: row for row in rows}
         missing_tables = set(rls_table_names) - set(by_table)
+        expected_policies = self._expected_postgres_tenant_policies()
+        if 'langbot_vectors' in missing_tables and not self._requires_business_pgvector():
+            missing_tables.remove('langbot_vectors')
+            expected_policies.pop('langbot_vectors')
         if missing_tables:
             raise RuntimeError(f'PostgreSQL tenant tables are missing: {sorted(missing_tables)!r}')
 
@@ -1440,7 +1456,6 @@ class PersistenceManager:
         if invalid_rls:
             raise RuntimeError(f'PostgreSQL tenant RLS contract is incomplete for tables: {invalid_rls!r}')
 
-        expected_policies = self._expected_postgres_tenant_policies()
         actual_policies = {(row['table_name'], row['policy_name']): row for row in policy_rows}
         expected_keys = {
             (table_name, policy_name) for table_name, policies in expected_policies.items() for policy_name in policies
@@ -1692,7 +1707,10 @@ class PersistenceManager:
             await self._database_manager().prepare_migration(current_rev, target_revision)
 
             # Apply any remaining release migrations after verified boundaries.
-            await alembic_runner.run_alembic_upgrade(engine, target_revision)
+            if engine.dialect.name == 'postgresql' and not self._requires_business_pgvector():
+                await alembic_runner.run_alembic_upgrade(engine, target_revision, skip_pgvector=True)
+            else:
+                await alembic_runner.run_alembic_upgrade(engine, target_revision)
             self.ap.logger.info(f'Alembic migrations completed at {target_revision}.')
         except Exception as e:
             self.ap.logger.error(f'Alembic migration failed: {e}', exc_info=True)

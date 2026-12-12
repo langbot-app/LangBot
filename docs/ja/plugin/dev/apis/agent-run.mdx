@@ -56,10 +56,13 @@ sender_id = event.sender_id
 | `await event_context.create_new_conversation()` | `dict[str, Any]` | 現在のチャット会話をクリアし、後続リクエストで新しい会話を作成 |
 | `await event_context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 現在のチャットの Local Agent に設定されたナレッジベースを取得 |
 | `await event_context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 現在のチャットに設定されたナレッジベースを検索 |
+| `await event_context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 同じナレッジベース内でヒットした断片の前後を読む |
 | `event_context.prevent_default()` | - | 現在のイベントのデフォルト処理を停止 |
 | `event_context.prevent_postorder()` | - | 後続プラグインによる現在のイベント処理を停止 |
 
 `reply()` は [MessageChain](/ja/plugin/dev/apis/messages) を受け取ります。リクエスト変数、返信、チャットのナレッジベース API には、関連付けられたリクエストが必要です。`retrieve_knowledge()` の `kb_id` は `list_pipeline_knowledge_bases()` の結果から指定します。
+
+各リクエストで `chunk_id`（検索結果の `id`）または `document_id`（検索結果のメタデータ）のどちらかを指定します。断片を指定した場合、`window=1` は前後 1 件ずつを含みます。文書を指定した場合は `offset` と `limit` を渡し、`next_offset` が null になるまで続きを取得できます。長い断片の続きは同じ `chunk_id` と `window=0` を使い、`next_text_offset` を `text_offset` に指定します。読み取りは現在のリクエストに関連付けられたナレッジベースに限られます。
 
 `prevent_default()` はデフォルトフローを停止できるイベントにのみ作用します。詳細は[メッセージライフサイクルイベント](/ja/plugin/dev/apis/pipeline-events#デフォルト動作を阻止)を参照してください。
 
@@ -101,6 +104,7 @@ SDK は現在のサブコマンドに入る前に `context.shift()` を呼び出
 | `await context.create_new_conversation()` | `dict[str, Any]` | 現在のチャット会話をクリアし、後続リクエストで新しい会話を作成 |
 | `await context.list_pipeline_knowledge_bases()` | `list[dict[str, Any]]` | 現在のチャットの Local Agent に設定されたナレッジベースを取得 |
 | `await context.retrieve_knowledge(kb_id, query_text, top_k=5, filters=None)` | `list[dict[str, Any]]` | 現在のチャットに設定されたナレッジベースを検索 |
+| `await context.read_knowledge(kb_id, chunk_id=hit["id"], window=1)` | `dict[str, Any]` | 同じナレッジベース内でヒットした断片の前後を読む |
 
 これらのリクエストメソッドは EventListener と同じ動作です。登録方法と戻り値は [Command コンポーネント](/ja/plugin/dev/components/command)を参照してください。
 

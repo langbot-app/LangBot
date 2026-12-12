@@ -100,7 +100,9 @@ Host 在运行开始时冻结策略。`ctx.commit_run_files(file_ids)` 重新检
 
 要索引已有且有权访问的 Artifact 而不重新上传，可调用 `knowledge.file.store_artifact`，传入 `kb_uuid`、`artifact_id` 和可选的 `parser_plugin_id`；也可向 `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact` 发送包含后两项的 JSON。需要同时具备 `resource.view` 和 `resource.manage`。MCP 工具 `add_knowledge_file_artifact` 使用相同参数。返回值保持现有索引任务的 `task_id` 契约。原上传和 `file_id` 入库路径继续可用。
 
-此账户/API key 入口建立持久的知识文件业务引用，知道 Artifact ID 本身并不授予访问权。此导入路径不接受 Skill 包来源或 run 拥有的来源。删除知识文件或知识库仅解除自身业务引用，不删除其他消费者的引用或共享字节。有效业务引用会阻止 Artifact 删除。
+导入时，Core 验证调用方能否读取 Artifact，并为该文档建立引用。仅知道 Artifact ID 无法获得访问权。此入口不接受 Skill 包或 run 拥有的文件。有效引用会阻止 Artifact 被删除。
+
+LangRAG 知识库的 `retain_originals` 默认为 `false`。导入成功后，Core 会解除该文档的原件引用。设为 `true` 后，后续导入会保留原件。设置变更不会回收已保留的原件。删除文档或知识库只解除自身引用，其他引用和仍在使用的共享文件不受影响。
 
 KnowledgeEngine 插件继续通过 `get_knowledge_file_stream` 读取 `context.file_object.storage_path`。对 Artifact 导入，该字段是不透明的 `artifact:<knowledge_file_uuid>` 标识，不是文件系统路径、URL 或公开下载密钥。Core 先验证已安装调用方是知识库指定的引擎，再通过公共 Artifact 服务读取。不要在本地打开此标识，也不要把它当作对另一插件安装的授权。
 
@@ -121,4 +123,4 @@ JSON RPC 创建使用 `filename`、`content_base64`、可选的 `mime_type` 和 
 
 知识文件导入仅接受账户/API key 拥有的普通上传。已发布的 run 产物和 Skill 包来源仍被排除，避免扩大原权限。知识库删除通过持久删除屏障阻止新的文件加入；删除失败或结果不确定时保留业务引用及可重试的屏障，不回收可能仍在使用的字节。
 
-知识文件列表新增 `artifact_id`（旧文件为 `null`），本次不新增摘要、大小或 MIME 字段。上游知识库删除失败、取消或结果未知时，应重试显式删除操作，Core 重启后也可重试。删除完成前，屏障持续禁止新入库。活跃或中断未完成的入库会在建立屏障前阻止删除。
+知识文件列表中的 `artifact_id` 为 `null` 时，表示该文档没有关联的原件。上游知识库删除失败、取消或结果未知时，应重试显式删除操作，Core 重启后也可重试。删除完成前，屏障持续禁止新入库。活跃或中断未完成的入库会在建立屏障前阻止删除。

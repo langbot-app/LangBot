@@ -25,7 +25,7 @@ uvx --prerelease=allow --refresh langbot==4.11.0b3
 
 ## オプションの SeekDB サポート
 
-デフォルトのインストールでは Chroma を使用し、SeekDB の Python SDK とネイティブコンポーネントは含まれません。SeekDB をベクトルストアとして使用する場合、または組み込み埋め込みモデルを使用する場合だけ `seekdb` extra を指定します：
+デフォルトのインストールには Chroma が含まれ、SeekDB の Python SDK とネイティブコンポーネントは含まれません。SeekDB をベクトルストアとして使用する場合、または組み込み埋め込みモデルを使用する場合だけ `seekdb` extra を指定します：
 
 ```bash
 uvx --from 'langbot[seekdb]@latest' langbot

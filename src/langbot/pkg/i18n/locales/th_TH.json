@@ -1,6 +1,13 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "ตรวจสอบขั้นตอนที่ทำเสร็จแล้ว จากนั้นส่งงานเดิม คำถามนี้ และคำตอบของคุณในข้อความใหม่",
   "No answer was applied. Check what already ran and ask for a new prompt.": "ยังไม่ได้ใช้คำตอบนี้ ตรวจสอบขั้นตอนที่ทำเสร็จแล้วและขอให้ถามอีกครั้ง",
+  "Remove interrupted uploads before changing the vector index": "ลบรายการอัปโหลดที่ถูกขัดจังหวะก่อนเปลี่ยนดัชนีเวกเตอร์",
+  "Wait for document ingestion to finish before changing the vector index": "รอให้ประมวลผลเอกสารเสร็จก่อนเปลี่ยนดัชนีเวกเตอร์",
+  "Wait for the upload worker to stop before removing this document": "รอให้การอัปโหลดหยุดก่อนลบเอกสารนี้",
+  "Document changed during deletion. Refresh and retry.": "เอกสารมีการเปลี่ยนแปลงระหว่างลบ โปรดรีเฟรชแล้วลองอีกครั้ง",
+  "Knowledge base configuration changed. Retry removing the document.": "การตั้งค่าฐานความรู้เปลี่ยนไป โปรดลองลบเอกสารอีกครั้ง",
+  "Enable a vector database in the instance configuration first": "เปิดใช้ฐานข้อมูลเวกเตอร์ในการตั้งค่าอินสแตนซ์ก่อน",
+  "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "ปิดใช้งานพื้นที่จัดเก็บเวกเตอร์อยู่ โปรดเปิดใช้ฐานข้อมูลเวกเตอร์หรือเว้นช่องโมเดลฝังตัวไว้",
   "LangBot push test": "ทดสอบการส่งข้อความ LangBot",
   "Regenerating reply": "กำลังสร้างคำตอบใหม่",
   "Last turn removed": "ลบการโต้ตอบครั้งล่าสุดแล้ว",

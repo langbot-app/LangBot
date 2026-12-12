@@ -141,46 +141,8 @@ class FileParser:
         raise NotImplementedError('Direct .doc parsing not supported. Please convert to .docx first.')
 
     async def _parse_md(self, file_bytes: bytes, filename: str) -> str:
-        """Parses a Markdown file, converting it to structured plain text."""
-        logger.info(f'Parsing Markdown file: {filename}')
-
-        def _parse_markdown_sync():
-            import markdown
-            from bs4 import BeautifulSoup
-
-            md_content = self._decode_text(file_bytes)
-            html_content = markdown.markdown(
-                md_content, extensions=['extra', 'codehilite', 'tables', 'toc', 'fenced_code']
-            )
-            soup = BeautifulSoup(html_content, 'html.parser')
-            text_parts = []
-            for element in soup.children:
-                if element.name in ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']:
-                    level = int(element.name[1])
-                    text_parts.append('#' * level + ' ' + element.get_text().strip())
-                elif element.name == 'p':
-                    text = element.get_text().strip()
-                    if text:
-                        text_parts.append(text)
-                elif element.name in ['ul', 'ol']:
-                    for li in element.find_all('li'):
-                        text_parts.append(f'* {li.get_text().strip()}')
-                elif element.name == 'pre':
-                    code_block = element.get_text().strip()
-                    if code_block:
-                        text_parts.append(f'```\n{code_block}\n```')
-                elif element.name == 'table':
-                    table_str = self._extract_table_to_markdown_sync(element)
-                    if table_str:
-                        text_parts.append(table_str)
-                elif element.name:
-                    text = element.get_text(separator=' ', strip=True)
-                    if text:
-                        text_parts.append(text)
-            cleaned_text = re.sub(r'\n\s*\n', '\n\n', '\n'.join(text_parts))
-            return cleaned_text.strip()
-
-        return await self._run_sync(_parse_markdown_sync)
+        """Keep Markdown links, code fences and emphasis intact for indexing and retrieval."""
+        return await self._run_sync(self._decode_text, file_bytes)
 
     async def _parse_html(self, file_bytes: bytes, filename: str) -> str:
         """Parses an HTML file, extracting structured plain text."""

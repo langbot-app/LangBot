@@ -350,3 +350,152 @@ async def test_vector_upsert_refused_once_kb_deletion_started(artifact_replicas)
     assert ap.vector_db_mgr.upsert.await_count == 1
     # Reads still resolve so the engine can tear the collection down.
     await service.vector_search(ctx, runtime.get_uuid(), [0.1], 1)
+
+
+async def test_knowledge_reader_gets_bound_original_but_cannot_read_unrelated_files(artifact_replicas):
+    from langbot.pkg.api.authz import Permission, PermissionDeniedError
+    from langbot.pkg.api.http.controller.groups.knowledge.base import KnowledgeBaseRouterGroup
+
+    case = artifact_replicas
+    kb, tasks, _ = await setup(case)
+    other, _, _ = await setup(case)
+    ap = case.a.app
+    ap.knowledge_service = KnowledgeService(ap)
+    await KnowledgeBaseRouterGroup(ap, case.a.client.app).initialize()
+    body = '# 时刻表\r\n\r\n**发车** [线路](guide.md)\r\n'.encode()
+    artifact = await ap.artifact_service.create(case.context, '星港.md', body, 'text/html')
+    await kb.store_artifact(case.context, artifact['id'])
+    await asyncio.gather(*tasks)
+    file = (await rows(kb))[0]
+    viewer = replace(
+        case.context,
+        principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid=str(uuid.uuid4())),
+        workspace=replace(case.context.workspace, permissions=frozenset({Permission.RESOURCE_VIEW.value})),
+    )
+    with pytest.raises(FileNotFoundError):
+        await ap.artifact_service.read(viewer, artifact['id'])
+    original = await ap.knowledge_service.read_file_original(viewer, kb.get_uuid(), file.uuid)
+    assert original['content'] == body
+    with pytest.raises(WorkspaceNotFoundError):
+        await ap.knowledge_service.read_file_original(viewer, other.get_uuid(), file.uuid)
+    with pytest.raises(PermissionDeniedError):
+        await ap.knowledge_service.read_file_original(
+            replace(viewer, workspace=replace(viewer.workspace, permissions=frozenset())), kb.get_uuid(), file.uuid
+        )
+    url = f'/api/v1/knowledge/bases/{kb.get_uuid()}/files/{file.uuid}'
+    response = await case.a.client.get(url + '/original', headers=case.headers)
+    assert response.status_code == 200 and await response.get_data() == body
+    assert response.mimetype == 'text/markdown'
+    assert response.headers['Content-Disposition'].startswith('attachment;')
+    assert 'no-store' in response.headers['Cache-Control']
+    assert response.headers['X-Content-Type-Options'] == 'nosniff'
+    assert (await case.a.client.get(url + '/chunks?limit=0', headers=case.headers)).status_code == 400
+    await kb.delete_file(ExecutionContext.from_request(case.context), file.uuid)
+    assert (await case.a.client.get(url + '/original', headers=case.headers)).status_code == 404
+
+
+async def test_historical_file_lists_only_its_own_stored_passages(artifact_replicas):
+    from langbot.pkg.entity.persistence.rag import Chunk
+
+    case = artifact_replicas
+    kb, _, ctx = await setup(case)
+    ap = kb.ap
+    service = KnowledgeService(ap)
+    file_ids = [str(uuid.uuid4()) for _ in range(2)]
+    for i, file_id in enumerate(file_ids):
+        await ap.persistence_mgr.execute_async(
+            sa.insert(File).values(
+                uuid=file_id,
+                workspace_uuid=ctx.workspace_uuid,
+                kb_id=kb.get_uuid(),
+                file_name=f'{i}.pdf',
+            )
+        )
+        await ap.persistence_mgr.execute_async(
+            sa.insert(Chunk).values(
+                uuid=f'chunk-{i}',
+                file_id=file_id,
+                workspace_uuid=ctx.workspace_uuid,
+                text=f'passage {i}',
+            )
+        )
+    assert await service.list_file_chunks(case.context, kb.get_uuid(), file_ids[0]) == {
+        'items': [{'id': 'chunk-0', 'document': 'passage 0', 'metadata': {}}],
+        'total': 1,
+    }
+    assert await service.list_file_chunks(case.context, kb.get_uuid(), file_ids[0], limit=1, offset=1) == {
+        'items': [],
+        'total': 1,
+    }
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.read_file_original(case.context, kb.get_uuid(), file_ids[0])
+
+
+async def test_rename_changes_only_the_scoped_document_label(artifact_replicas):
+    from langbot.pkg.api.http.controller.groups.knowledge.base import KnowledgeBaseRouterGroup
+    from langbot.pkg.operation_trace.service import classify
+
+    case = artifact_replicas
+    kb, tasks, ctx = await setup(case)
+    ap, client = kb.ap, case.a.client
+    ap.knowledge_service = KnowledgeService(ap)
+    await KnowledgeBaseRouterGroup(ap, client.app).initialize()
+    body = '# 乘车时刻表'.encode()
+    artifact = await ap.artifact_service.create(case.context, 'guide.md', body, 'text/markdown')
+    await kb.store_artifact(case.context, artifact['id'])
+    await asyncio.gather(*tasks)
+    file = (await rows(kb))[0]
+    url = f'/api/v1/knowledge/bases/{kb.get_uuid()}/files/{file.uuid}'
+
+    for invalid in ('', '  ', '../guide.md', 'folder\\guide.md', 'guide\t.md', 'guide.pdf', 'a' * 253 + '.md'):
+        assert (await client.patch(url, headers=case.headers, json={'file_name': invalid})).status_code == 400
+    viewer = await ap.apikey_service.create_api_key(case.context, 'Reader', scopes=['resource.view'])
+    assert (
+        await client.patch(url, headers={'X-API-Key': viewer['key']}, json={'file_name': 'copy.md'})
+    ).status_code == 403
+    assert (
+        await client.patch(
+            url.replace(kb.get_uuid(), str(uuid.uuid4())), headers=case.headers, json={'file_name': 'copy.md'}
+        )
+    ).status_code == 404
+    foreign = replace(case.context, workspace=replace(case.context.workspace, workspace_uuid=str(uuid.uuid4())))
+    with pytest.raises(WorkspaceNotFoundError):
+        await ap.knowledge_service.rename_file(foreign, kb.get_uuid(), file.uuid, 'copy.md')
+
+    name = '指南（二）.md'
+    change = await client.patch(url, headers=case.headers, json={'file_name': '  ' + name + '  '})
+    assert change.status_code == 200, await change.get_data(as_text=True)
+    assert (await change.get_json())['data'] == {'display_name': name}
+    saved = (await rows(kb))[0]
+    assert (saved.uuid, saved.artifact_id, saved.file_name, saved.engine_document_id, saved.display_name) == (
+        file.uuid,
+        artifact['id'],
+        'guide.md',
+        file.engine_document_id,
+        name,
+    )
+    ap.plugin_connector.call_rag_ingest.assert_awaited_once()
+    original = await client.get(url + '/original', headers=case.headers)
+    assert original.status_code == 200 and await original.get_data() == body
+    assert 'guide.md' in original.headers['Content-Disposition']
+
+    ap.plugin_connector.call_rag_retrieve = AsyncMock(
+        return_value={
+            'results': [
+                {
+                    'id': 'chunk',
+                    'metadata': {'file_id': file.uuid, 'document_name': 'guide.md'},
+                    'content': [{'type': 'text', 'text': 'passage', 'file_name': 'guide.md'}],
+                    'distance': 0,
+                },
+            ]
+        }
+    )
+    (hit,) = await kb.retrieve(ctx, 'passage')
+    assert hit.metadata == {'file_id': file.uuid, 'document_name': name}
+    assert hit.content[0].file_name == name and hit.content[0].text == 'passage'
+    trace = classify('PATCH', '/api/v1/knowledge/bases/<knowledge_base_uuid>/files/<file_id>')
+    assert (trace.action, trace.bucket, trace.resource_type) == ('update', 'write', 'file')
+
+    await kb.delete_file(ctx, file.uuid)
+    assert (await client.patch(url, headers=case.headers, json={'file_name': 'deleted.md'})).status_code == 404

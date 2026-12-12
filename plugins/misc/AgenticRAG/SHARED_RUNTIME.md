@@ -16,10 +16,11 @@ claim of live tenant acceptance.
   plugin_runtime_handler=self.plugin.plugin_runtime_handler)` for every tool call
   (`components/tools/query_knowledge.py`); nothing is cached on the shared tool object, so
   concurrent invocations cannot observe each other's query id.
-- `DisableNaiveRAG` reads the per-event query vars and resolves the active LLM's
-  tool-call capability from `self.plugin.get_llm_models()` for every event, then mutates
-  only the received `EventContext` (`set_query_var`, `event.default_prompt`). It retains
-  no tenant state.
+- `DisableNaiveRAG` reads the per-event Host signal `_host_query_knowledge_available`.
+  Only an explicit `True` with selected knowledge bases sets
+  `_skip_automatic_knowledge_retrieval` and adds the system prompt. The listener
+  preserves `_knowledge_base_uuids` for explicit tool calls. Earlier Hosts without
+  this signal keep automatic retrieval enabled.
 - Retrieval authority comes from the task-local SDK invocation; the tool passes the
   runtime handler through to the proxy rather than holding an API client.
 
@@ -34,13 +35,12 @@ query-based API, not by a plugin-computed identity.
 distinct `InstallationBinding` values with the real SDK `bind_invocation(...)` and
 `InstallationBinding`, and asserts (a) each call constructs a fresh proxy carrying that
 call's query id and the shared runtime handler, and (b) the listener's naive-RAG decision
-follows the invocation's model capability and only touches the per-event context.
-Knowledge-base and model replies are simulated; no live network or vendor account is used.
+follows the invocation's tool availability and only touches the per-event context.
+The tests simulate knowledge-base replies and Host signals.
 
 ## Known limits
 
 - `spec.config` is empty: the plugin exposes no installation settings.
-- Knowledge-base retrieval and model metadata depend on Host APIs; their cross-worker
-  aggregation semantics are the Host's, not this plugin's.
+- Core determines which tools are available to the current model and pipeline.
 - No claim of certification; independent review and two-Workspace invocation acceptance
   are still required.

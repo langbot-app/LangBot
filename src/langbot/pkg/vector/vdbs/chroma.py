@@ -15,11 +15,10 @@ from langbot.pkg.vector.vdb import (
     VectorDatabase,
     remember_bounded_mapping,
     runtime_cache_limit,
+    rrf_fuse,
 )
 from langbot.pkg.vector.vdbs.chroma_fts import SQLiteFTSIndex, build_fts_query
 
-# RRF smoothing constant (standard value from the literature)
-_RRF_K = 60
 _FTS_DB_FILENAME = 'fulltext_fts5.sqlite3'
 _FTS_BACKFILL_BATCH = 1000
 
@@ -82,6 +81,13 @@ class ChromaVectorDatabase(VectorDatabase):
             )
             self.ap.logger.info(f"Chroma collection '{collection}' accessed/created.")
         return self._collections[collection]
+
+    async def collection_has_records(self, collection: str) -> bool | None:
+        try:
+            col = await asyncio.to_thread(self.client.get_collection, name=collection)
+        except chromadb.errors.NotFoundError:
+            return None
+        return bool(await asyncio.to_thread(col.count))
 
     async def _backfill_fts_collection(self, col: chromadb.Collection, collection: str) -> None:
         offset = 0
@@ -161,7 +167,11 @@ class ChromaVectorDatabase(VectorDatabase):
         where, matches_nothing = _build_chroma_where(filter)
         if matches_nothing:
             return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
-        col = await self.get_or_create_collection(collection)
+        # An in-flight read after a KB downgrade must not recreate its deleted collection.
+        try:
+            col = await asyncio.to_thread(self.client.get_collection, name=collection)
+        except chromadb.errors.NotFoundError:
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
 
         if search_type == SearchType.FULL_TEXT:
             return await self._full_text_search(col, collection, k, query_text, where)
@@ -324,7 +334,7 @@ class ChromaVectorDatabase(VectorDatabase):
             f'vector_weight={vector_weight}, weights={weights or [1.0, 1.0]}, '
             f'vector_hits={len(vector_ids)}, text_hits={len(text_ids)}'
         )
-        fused = self._rrf_fuse([vector_ids, text_ids], k, weights=weights)
+        fused = rrf_fuse([vector_ids, text_ids], k, weights=weights)
         if not fused:
             return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
 
@@ -375,28 +385,6 @@ class ChromaVectorDatabase(VectorDatabase):
             'distances': [ordered_dists],
             'documents': [ordered_docs],
         }
-
-    @staticmethod
-    def _rrf_fuse(result_lists: list[list[str]], k: int, weights: list[float] | None = None) -> list[tuple[str, float]]:
-        """Reciprocal Rank Fusion over multiple ranked ID lists.
-
-        Returns a list of (doc_id, rrf_score) sorted by descending score,
-        truncated to *k* entries.
-
-        Args:
-            result_lists: Ranked ID lists from different search methods.
-            k: Number of results to return.
-            weights: Per-list weights.  ``None`` means equal weight (1.0 each).
-        """
-        if weights is None:
-            weights = [1.0] * len(result_lists)
-        scores: dict[str, float] = {}
-        for list_idx, ranked_ids in enumerate(result_lists):
-            w = weights[list_idx]
-            for rank, doc_id in enumerate(ranked_ids):
-                scores[doc_id] = scores.get(doc_id, 0.0) + w / (_RRF_K + rank + 1)
-        sorted_results = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-        return sorted_results[:k]
 
     async def delete_by_file_id(self, collection: str, file_id: str) -> None:
         col = await self.get_or_create_collection(collection)
