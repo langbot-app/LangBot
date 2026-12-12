@@ -20,7 +20,6 @@ _MONTHS = {name: value for value, name in enumerate(calendar.month_abbr) if name
 _MONTHS.update({name: value for value, name in enumerate(calendar.month_name) if name})
 _MONTHS.update({name.upper(): value for name, value in list(_MONTHS.items())})
 _DAYS = {'SUN': 0, 'MON': 1, 'TUE': 2, 'WED': 3, 'THU': 4, 'FRI': 5, 'SAT': 6}
-_DAYS.update({name[:3].lower().upper(): value for name, value in zip(calendar.day_name, range(1, 8))})
 _FIELD_RANGES = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
 _NAME_FIELDS = ({}, {}, {}, _MONTHS, _DAYS)
 _MULTISPACE = re.compile(r'\s+')
@@ -55,7 +54,10 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
             start = _field_value(start_raw, index)
             end = _field_value(end_raw, index)
             if end < start:
-                raise ValueError('cron ranges must be ascending')
+                # Weekday ranges may wrap through Sunday, which is both 0 and 7.
+                if index != 4 or end + 7 > high:
+                    raise ValueError('cron ranges must be ascending')
+                end += 7
         else:
             start = _field_value(item, index)
             end = start
