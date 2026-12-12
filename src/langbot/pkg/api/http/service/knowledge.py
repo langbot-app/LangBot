@@ -7,12 +7,14 @@ from ....telemetry import usage
 
 import sqlalchemy
 
+from ....api.authz import Permission, require_permission
 from ....api.context import PrincipalType
 from ....api.http.authz import WorkspaceRequiredError
 from ....api.http.context import ExecutionContext, RequestContext
 from ....core import app
 from ....entity.persistence import rag as persistence_rag
 from ....rag.errors import KnowledgeIngestionInProgressError
+from ....rag.knowledge import vector_index
 from ....rag.knowledge.settings import LANGRAG_PLUGIN_ID, retrieval_mode
 from ....workspace.errors import WorkspaceNotFoundError
 from .knowledge_documents import KnowledgeDocumentService, validate_document_name
@@ -68,6 +70,34 @@ class KnowledgeService(KnowledgeDocumentService):
         if knowledge_base is None or include_secret:
             return knowledge_base
         return redact_secrets(knowledge_base)
+
+    async def get_vector_index(self, context: RequestContext, kb_uuid: str) -> dict:
+        require_permission(context, Permission.RESOURCE_VIEW)
+        return await vector_index.status(self.ap, self._execution_context(context), kb_uuid)
+
+    async def set_vector_index(
+        self, context: RequestContext, kb_uuid: str, enabled: bool, embedding_model_uuid: str | None = None
+    ) -> dict:
+        require_permission(context, Permission.RESOURCE_MANAGE)
+        execution = self._execution_context(context)
+        state, token = await vector_index.prepare(self.ap, execution, kb_uuid, enabled, embedding_model_uuid)
+        if token is not None:
+            worker = vector_index.run(self.ap, execution, kb_uuid, token)
+            try:
+                self.ap.task_mgr.create_user_task(
+                    worker,
+                    kind='knowledge-operation',
+                    name=f'knowledge-vector-index-{kb_uuid}',
+                    label='Update knowledge vector index',
+                    instance_uuid=execution.instance_uuid,
+                    workspace_uuid=execution.workspace_uuid,
+                    placement_generation=execution.placement_generation,
+                )
+            except BaseException:
+                worker.close()
+                await vector_index.fail(self.ap, execution, kb_uuid, token)
+                raise
+        return state
 
     async def create_knowledge_base(
         self,
@@ -270,12 +300,16 @@ class KnowledgeService(KnowledgeDocumentService):
         if not filtered_data:
             return
 
-        await self.ap.persistence_mgr.execute_async(
+        updated = await self.ap.persistence_mgr.execute_async(
             sqlalchemy.update(persistence_rag.KnowledgeBase)
             .values(filtered_data)
+            .where(persistence_rag.KnowledgeBase.vector_operation.is_(None))
             .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)
             .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)
         )
+        if updated.rowcount == 0:
+            await self._raise_vector_conflict_or_missing(workspace_uuid, kb_uuid)
+
         await self.ap.rag_mgr.remove_knowledge_base_from_runtime(context, kb_uuid)
 
         kb = await self.get_knowledge_base(context, kb_uuid, include_secret=True)
@@ -580,6 +614,17 @@ class KnowledgeService(KnowledgeDocumentService):
             await self._delete_knowledge_base_records(context, kb_uuid)
         usage.inc(self.ap, context.workspace_uuid, 'kb.delete', engine=knowledge_base.get('knowledge_engine_plugin_id'))
 
+    async def _raise_vector_conflict_or_missing(self, workspace_uuid: str, kb_uuid: str):
+        row = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.select(persistence_rag.KnowledgeBase.uuid).where(
+                persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid,
+                persistence_rag.KnowledgeBase.uuid == kb_uuid,
+            )
+        )
+        if row.first() is None:
+            raise WorkspaceNotFoundError('Knowledge base not found')
+        raise vector_index.VectorIndexConflict('Wait for the vector index operation to finish')
+
     async def _delete_knowledge_base_records(self, context: RequestContext | ExecutionContext, kb_uuid: str) -> None:
         workspace_uuid = require_workspace_uuid(context)
         # Serialize the durable deletion fence against admission from every Core.
@@ -589,10 +634,11 @@ class KnowledgeService(KnowledgeDocumentService):
                 sqlalchemy.update(persistence_rag.KnowledgeBase)
                 .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)
                 .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)
+                .where(persistence_rag.KnowledgeBase.vector_operation.is_(None))
                 .values(uuid=persistence_rag.KnowledgeBase.uuid)
             )
             if locked.rowcount != 1:
-                raise WorkspaceNotFoundError('Knowledge base not found')
+                await self._raise_vector_conflict_or_missing(workspace_uuid, kb_uuid)
             files = (
                 await self.ap.persistence_mgr.execute_async(
                     sqlalchemy.select(persistence_rag.File)

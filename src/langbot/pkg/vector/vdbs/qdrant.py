@@ -4,6 +4,7 @@ import math
 from typing import Any, Dict, List
 
 from qdrant_client import AsyncQdrantClient, models
+from qdrant_client.http.exceptions import UnexpectedResponse
 from langbot.pkg.core import app
 from langbot.pkg.vector.vdb import VectorDatabase, remember_bounded_set, runtime_cache_limit
 from langbot.pkg.vector.filter_utils import normalize_filter
@@ -85,6 +86,11 @@ class QdrantVectorDatabase(VectorDatabase):
         )
         remember_bounded_set(self._collections, collection, self._runtime_cache_limit)
         self.ap.logger.info(f"Qdrant collection '{collection}' created with dim={vector_size}.")
+
+    async def collection_has_records(self, collection: str) -> bool | None:
+        if not await self.client.collection_exists(collection):
+            return None
+        return bool((await self.client.count(collection_name=collection, exact=True)).count)
 
     async def get_or_create_collection(self, collection: str):
         # Qdrant requires vector size to create a collection; no-op here.
@@ -261,8 +267,10 @@ class QdrantVectorDatabase(VectorDatabase):
 
     async def delete_collection(self, collection: str):
         try:
-            await self.client.delete_collection(collection)
-            self._collections.discard(collection)
-            self.ap.logger.info(f"Qdrant collection '{collection}' deleted.")
-        except Exception:
-            self.ap.logger.warning(f"Qdrant collection '{collection}' not found.")
+            deleted = await self.client.delete_collection(collection)
+            if not deleted and await self.client.collection_exists(collection):
+                raise RuntimeError(f"Qdrant did not delete collection '{collection}'")
+        except UnexpectedResponse as exc:
+            if exc.status_code != 404:
+                raise
+        self._collections.discard(collection)

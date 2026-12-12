@@ -119,19 +119,42 @@ class RAGRuntimeService:
                 documents=documents,
             )
             return
-        if mode != 'full_text':
-            # Backends such as Qdrant require UUID keys. Keep the logical ID for
-            # hydration and the file handle for deletion, never the chunk body.
-            await self.ap.vector_db_mgr.upsert(
-                execution_context=execution_context,
-                knowledge_base_uuid=kb,
-                vectors=vectors,
-                ids=[str(uuid.uuid5(uuid.NAMESPACE_URL, chunk_id)) for chunk_id in ids],
-                metadata=[
-                    {'uuid': chunk_id, 'file_id': meta.get('file_id', '')} for chunk_id, meta in zip(ids, metadatas)
-                ],
+        async with self.ap.persistence_mgr.tenant_write_uow(
+            execution_context.workspace_uuid, operation='knowledge'
+        ) as uow:
+            await self._lock_chunk_writes(uow, execution_context, kb, mode)
+            if mode != 'full_text':
+                await self.upsert_chunk_vectors(
+                    execution_context, kb, vectors, ids, [m.get('file_id', '') for m in metadatas]
+                )
+            await self.text_store.upsert(execution_context, kb, ids, documents, metadatas)
+
+    async def upsert_chunk_vectors(self, execution_context, kb, vectors, ids, file_ids):
+        # Qdrant requires UUID keys. Only store identities; Core hydrates the text.
+        await self.ap.vector_db_mgr.upsert(
+            execution_context=execution_context,
+            knowledge_base_uuid=kb,
+            vectors=vectors,
+            ids=[str(uuid.uuid5(uuid.NAMESPACE_URL, key)) for key in ids],
+            metadata=[{'uuid': key, 'file_id': file_id} for key, file_id in zip(ids, file_ids, strict=True)],
+        )
+
+    async def _lock_chunk_writes(self, uow, context, kb_id, mode):
+        from langbot.pkg.rag.knowledge.vector_index import VectorIndexConflict
+
+        kb = persistence_rag.KnowledgeBase
+        result = await uow.execute(
+            sqlalchemy.update(kb)
+            .where(
+                kb.workspace_uuid == context.workspace_uuid,
+                kb.uuid == kb_id,
+                kb.vector_operation.is_(None),
+                kb.retrieval_mode == mode,
             )
-        await self.text_store.upsert(execution_context, kb, ids, documents, metadatas)
+            .values(uuid=kb.uuid, updated_at=kb.updated_at)
+        )
+        if result.rowcount != 1:
+            raise VectorIndexConflict('The knowledge base index is changing. Retry the document operation.')
 
     async def _vector_file_ids(self, execution_context, kb, file_ids):
         """Vector backends address each physical generation; callers address stable Host files."""
@@ -239,6 +262,15 @@ class RAGRuntimeService:
         kb, mode = await self._resolve_knowledge_base(execution_context, collection_id)
         if not file_ids and not filters:
             return 0
+        if mode == 'legacy':
+            return await self._delete_vectors(execution_context, kb, mode, file_ids, filters)
+        async with self.ap.persistence_mgr.tenant_write_uow(
+            execution_context.workspace_uuid, operation='knowledge'
+        ) as uow:
+            await self._lock_chunk_writes(uow, execution_context, kb, mode)
+            return await self._delete_vectors(execution_context, kb, mode, file_ids, filters)
+
+    async def _delete_vectors(self, execution_context, kb, mode, file_ids, filters):
         if mode == 'full_text':
             return await self.text_store.delete(execution_context, kb, file_ids, filters)
         if file_ids:

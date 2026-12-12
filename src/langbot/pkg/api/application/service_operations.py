@@ -518,6 +518,24 @@ _BINDINGS = (
         False,
     ),
     (
+        'knowledge.vector_index.get',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'get_vector_index',
+        'RESOURCE_VIEW',
+        False,
+    ),
+    (
+        'knowledge.vector_index.set',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'set_vector_index',
+        'RESOURCE_MANAGE',
+        True,
+    ),
+    (
         'knowledge.document.create',
         'knowledge_service',
         'knowledge',
@@ -1143,6 +1161,8 @@ def _operation(operation_id, service_name, method, permission, side_effect):
         else frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY})
         if operation_id
         in {
+            'knowledge.vector_index.get',
+            'knowledge.vector_index.set',
             'knowledge.document.create',
             'knowledge.document.get',
             'knowledge.document.save',

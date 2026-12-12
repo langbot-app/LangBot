@@ -766,3 +766,107 @@ async def test_markdown_version_migration_preserves_files_and_enforces_ownership
         await conn.execute(sa.delete(File).where(File.uuid == 'old'))
         assert not (await conn.execute(sa.select(KnowledgeFileVersion.file_id))).all()
     await run_alembic_downgrade(database, '0070_knowledge_file_names')
+
+
+@pytest.mark.asyncio
+async def test_vector_transition_fences_and_failed_batch(runtime, database, tmp_path, monkeypatch):
+    """A live FTS index remains queryable while backfill fails, is retried, and is disabled."""
+    from langbot.pkg.rag.knowledge import vector_index as vi
+    from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+    from langbot.pkg.rag.service.runtime import RAGRuntimeService
+    from langbot.pkg.vector.mgr import VectorDBManager
+    from langbot.pkg.vector.vdbs.chroma import ChromaVectorDatabase
+
+    ap = runtime.ap
+    await run_alembic_stamp(database, '0068_session_push_webhooks')
+    await run_alembic_upgrade(database, '0069_knowledge_full_text')
+    ap.instance_config = SimpleNamespace(data={'vdb': {'use': 'chroma'}})
+    manager = ap.vector_db_mgr = VectorDBManager(ap)
+    manager.vector_db = ChromaVectorDatabase(ap, base_path=tmp_path / 'p3')
+    service = ap.rag_runtime_service = RAGRuntimeService(ap)
+    await ap.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase)
+        .where(KnowledgeBase.uuid == 'kb-a')
+        .values(retrieval_mode='full_text', knowledge_engine_plugin_id=LANGRAG_PLUGIN_ID)
+    )
+    monkeypatch.setattr(vi.capabilities, 'embedding_model', AsyncMock(return_value='model'))
+    monkeypatch.setattr(vi, '_BATCH_SIZE', 1)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def embed(context, model, texts):
+        if texts == ['second']:
+            entered.set()
+            await release.wait()
+            raise RuntimeError('test provider refused second batch')
+        return [[0.5, 1.0]]
+
+    monkeypatch.setattr(vi.capabilities, 'invoke_embedding', embed)
+    try:
+        await service.vector_upsert(
+            CONTEXT, 'kb-a', None, ['a', 'b'], [{'file_id': 'one'}, {'file_id': 'two'}], ['first', 'second']
+        )
+        initial = await service.vector_list(CONTEXT, 'kb-a')
+        state, token = await vi.prepare(ap, CONTEXT, 'kb-a', True, 'model')
+        assert state['status'] == 'enabling' and not state['enabled'] and state['total'] == 2
+        job = asyncio.create_task(vi.run(ap, CONTEXT, 'kb-a', token))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=20)
+            assert (await vi.status(ap, CONTEXT, 'kb-a'))['processed'] == 1
+            assert (await vi.prepare(ap, CONTEXT, 'kb-a', True, 'model'))[1] is None
+            with pytest.raises(vi.VectorIndexConflict):
+                await vi.prepare(ap, CONTEXT, 'kb-a', False)
+            with pytest.raises(vi.VectorIndexConflict):
+                await service.vector_delete(CONTEXT, 'kb-a', file_ids=['one'])
+            with pytest.raises(vi.VectorIndexConflict):
+                await service.vector_upsert(CONTEXT, 'kb-a', None, ['c'], [{'file_id': 'unexpected'}], ['ignored'])
+            assert (await service.vector_search(CONTEXT, 'kb-a', [], 1, query_text='second'))[0]['id'] == 'b'
+        finally:
+            release.set()
+            with pytest.raises(RuntimeError, match='test provider'):
+                await job
+        assert not manager.vector_db.client.list_collections()
+        assert (await vi.status(ap, CONTEXT, 'kb-a'))['status'] == 'failed'
+        monkeypatch.setattr(vi.capabilities, 'invoke_embedding', AsyncMock(return_value=[[1.0, 0.25, 0.125]]))
+        _, retry = await vi.prepare(ap, CONTEXT, 'kb-a', True, 'model')
+        await vi.run(ap, CONTEXT, 'kb-a', retry)
+        assert (await vi.status(ap, CONTEXT, 'kb-a'))['enabled']
+        assert (await manager.list_by_filter(CONTEXT, 'kb-a'))[1] == 2
+        _, disable = await vi.prepare(ap, CONTEXT, 'kb-a', False)
+        assert (await service.vector_search(CONTEXT, 'kb-a', [], 1, query_text='first'))[0]['id'] == 'a'
+        await vi.run(ap, CONTEXT, 'kb-a', disable)
+        assert not manager.vector_db.client.list_collections()
+        assert (await vi.status(ap, CONTEXT, 'kb-a'))['status'] == 'idle'
+        # An already admitted provider read reaching the physical backend late cannot recreate the collection.
+        assert await manager.search(CONTEXT, 'kb-a', [0.5, 1.0, 0.125], 1) == []
+        assert not manager.vector_db.client.list_collections()
+        assert await service.vector_list(CONTEXT, 'kb-a') == initial
+    finally:
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_interrupted_vector_index_worker_loses_its_fence(runtime, database, monkeypatch):
+    from langbot.pkg.rag.knowledge import vector_index as vi
+    from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+
+    await run_alembic_stamp(database, '0068_session_push_webhooks')
+    await run_alembic_upgrade(database, '0069_knowledge_full_text')
+    ap = runtime.ap
+    ap.vector_db_mgr = SimpleNamespace(enabled=True, delete_collection=AsyncMock())
+    await ap.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase)
+        .where(KnowledgeBase.uuid == 'kb-a')
+        .values(retrieval_mode='full_text', knowledge_engine_plugin_id=LANGRAG_PLUGIN_ID)
+    )
+    monkeypatch.setattr(vi.capabilities, 'embedding_model', AsyncMock(return_value='model'))
+    _, first = await vi.prepare(ap, CONTEXT, 'kb-a', True, 'model')
+    with monkeypatch.context() as patch:
+        patch.setattr(vi, '_LEASE_SECONDS', -1)
+        assert (await vi.status(ap, CONTEXT, 'kb-a'))['status'] == 'failed'
+    _, second = await vi.prepare(ap, CONTEXT, 'kb-a', True, 'model')
+    with pytest.raises(vi.VectorIndexConflict):
+        await vi.run(ap, CONTEXT, 'kb-a', first)
+    assert (await vi.status(ap, CONTEXT, 'kb-a'))['status'] == 'enabling'
+    ap.vector_db_mgr.delete_collection.assert_not_awaited()
+    await vi.run(ap, CONTEXT, 'kb-a', second)
+    assert (await vi.status(ap, CONTEXT, 'kb-a'))['enabled']

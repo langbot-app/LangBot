@@ -196,3 +196,61 @@ async def test_original_backed_document_preserves_first_snapshot(documents):
             sa.select(KnowledgeFileVersion.version).where(KnowledgeFileVersion.file_id == file_id)
         )
     ).all()
+
+
+async def test_vector_index_api_permissions_idempotence_and_task_admission(documents, monkeypatch):
+    from langbot.pkg.core.errors import TaskCapacityError
+    from langbot.pkg.rag.knowledge import vector_index
+    from unittest.mock import Mock
+
+    d = documents
+    path = d.url + '/vector-index'
+    response = await d.client.get(path, headers=d.headers)
+    state = (await response.get_json())['data']
+    assert response.status_code == 200 and state['status'] == 'idle' and state['enabled'] is False
+    assert 'no-store' in response.headers['Cache-Control']
+
+    viewer = replace(
+        d.context, workspace=replace(d.context.workspace, permissions=frozenset({Permission.RESOURCE_VIEW.value}))
+    )
+    with pytest.raises(ApplicationAPIException) as denied:
+        await d.ap.application_api.execute('knowledge.vector_index.set', viewer, {'kb_uuid': d.kb_id, 'enabled': False})
+    assert denied.value.error.status_code == 403
+    invalid = await d.client.put(path, headers=d.headers, json={'enabled': 'false'})
+    assert invalid.status_code == 400
+
+    d.ap.task_mgr = SimpleNamespace(create_user_task=Mock(side_effect=TaskCapacityError('capacity reached')))
+    response = await d.client.put(path, headers=d.headers, json={'enabled': False})
+    assert response.status_code == 200
+    d.ap.task_mgr.create_user_task.assert_not_called()
+
+    monkeypatch.setattr(vector_index, 'prepare', AsyncMock(return_value=(state, 'claimed')))
+    failure = AsyncMock()
+    monkeypatch.setattr(vector_index, 'fail', failure)
+    response = await d.client.put(path, headers=d.headers, json={'enabled': True, 'embedding_model_uuid': 'embed'})
+    assert response.status_code == 429
+    assert failure.await_args.args[1].workspace_uuid == d.context.workspace_uuid
+    assert failure.await_args.args[2:] == (d.kb_id, 'claimed')
+    assert d.ap.task_mgr.create_user_task.call_args.kwargs['workspace_uuid'] == d.context.workspace_uuid
+
+
+async def test_active_vector_task_fences_knowledge_settings_and_deletion(documents):
+    from langbot.pkg.rag.knowledge.vector_index import VectorIndexConflict
+
+    d = documents
+    kb = {'uuid': d.kb_id, 'workspace_uuid': d.context.workspace_uuid, 'name': 'Documents', 'initialized': True}
+    d.ap.rag_mgr.get_knowledge_base_details = AsyncMock(return_value=kb)
+    d.ap.rag_mgr.get_knowledge_base_by_uuid = AsyncMock(return_value=None)
+    await d.ap.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase).where(KnowledgeBase.uuid == d.kb_id).values(vector_operation=str(uuid4()))
+    )
+    with pytest.raises(VectorIndexConflict):
+        await d.ap.knowledge_service.update_knowledge_base(d.context, d.kb_id, {'name': 'Changed'})
+    with pytest.raises(VectorIndexConflict):
+        await d.ap.knowledge_service.delete_knowledge_base(d.context, d.kb_id)
+    row = (
+        await d.ap.persistence_mgr.execute_async(
+            sa.select(KnowledgeBase.name, KnowledgeBase.deleting).where(KnowledgeBase.uuid == d.kb_id)
+        )
+    ).one()
+    assert row.name == 'Documents' and row.deleting is False

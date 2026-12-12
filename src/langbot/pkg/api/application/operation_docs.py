@@ -678,6 +678,22 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='read',
         exposure='all',
     ),
+    'knowledge.vector_index.get': OperationDoc(
+        domain='knowledge',
+        label={'zh_Hans': '查看向量索引', 'en_US': 'View vector index'},
+        summary='Read vector index status.',
+        description='Read the active mode and progress of the current index operation in the selected knowledge base.',
+        risk='read',
+        exposure='none',
+    ),
+    'knowledge.vector_index.set': OperationDoc(
+        domain='knowledge',
+        label={'zh_Hans': '设置向量检索', 'en_US': 'Set vector search'},
+        summary='Enable or disable vector search.',
+        description='Start building or removing the vector index of a Core-indexed LangRAG knowledge base.',
+        risk='write',
+        exposure='none',
+    ),
     'knowledge.document.create': OperationDoc(
         domain='knowledge',
         label={'zh_Hans': '新建 Markdown 文档', 'en_US': 'Create a Markdown document'},

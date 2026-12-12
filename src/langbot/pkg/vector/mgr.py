@@ -212,6 +212,8 @@ class VectorDBManager:
         self,
         execution_context: ExecutionContext,
         knowledge_base_uuid: str,
+        *,
+        for_write: bool = False,
     ) -> str:
         """Resolve a scoped collection or an explicitly migrated OSS handle.
 
@@ -246,8 +248,9 @@ class VectorDBManager:
             raise WorkspaceNotFoundError('Knowledge base not found')
 
         collection_id, legacy_vector_collection, workspace_source = row
+        scoped = self.physical_collection_name(execution_context, knowledge_base_uuid)
         if legacy_vector_collection:
-            policy = getattr(self.ap, 'workspace_policy', None)
+            policy = getattr(self.ap.workspace_service, 'policy', None)
             is_single_workspace = policy is not None and not getattr(
                 policy,
                 'multi_workspace_enabled',
@@ -255,12 +258,38 @@ class VectorDBManager:
             )
             is_local_workspace = workspace_source == persistence_workspace.WorkspaceSource.LOCAL.value
             if is_single_workspace and is_local_workspace and isinstance(collection_id, str) and collection_id.strip():
-                return collection_id
+                # Older Hosts read the policy from the wrong object and could have written
+                # to the derived name even with a migrated row. Probe without creating either collection.
+                backend = await self._ensure_backend()
+                kb = persistence_rag.KnowledgeBase
+                selector = (
+                    kb.workspace_uuid == execution_context.workspace_uuid,
+                    kb.uuid == knowledge_base_uuid,
+                    kb.legacy_vector_collection.is_(True),
+                )
+                raw_exists = await backend.collection_has_records(collection_id) is not None
+                if raw_exists and not await backend.collection_has_records(scoped):
+                    # A writer may just have pinned the derived collection before clearing its last row.
+                    async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid):
+                        result = await self.ap.persistence_mgr.execute_async(
+                            sqlalchemy.select(kb.uuid).where(*selector)
+                        )
+                        return collection_id if result.first() else scoped
+                if for_write:
+                    # Once a mutation uses the derived name, never reveal or delete a shadowed raw collection
+                    # when the last record in the derived collection goes away.
+                    async with self.ap.persistence_mgr.tenant_write_uow(
+                        execution_context.workspace_uuid, operation='knowledge'
+                    ):
+                        await self.ap.persistence_mgr.execute_async(
+                            sqlalchemy.update(kb).where(*selector).values(legacy_vector_collection=False)
+                        )
+                return scoped
             self.ap.logger.warning(
                 'Ignored a legacy vector collection marker outside the local single-Workspace compatibility boundary.'
             )
 
-        return self.physical_collection_name(execution_context, knowledge_base_uuid)
+        return scoped
 
     async def _pgvector_database(self):
         backend = await self._ensure_backend()
@@ -346,6 +375,7 @@ class VectorDBManager:
         collection_name = await self._resolve_physical_collection_name(
             execution_context,
             knowledge_base_uuid,
+            for_write=True,
         )
         source_metadata = metadata or [{} for _ in vectors]
         scoped_metadata = [
@@ -482,6 +512,7 @@ class VectorDBManager:
         collection_name = await self._resolve_physical_collection_name(
             execution_context,
             knowledge_base_uuid,
+            for_write=True,
         )
         pgvector = await self._pgvector_database()
         scope = None
@@ -508,6 +539,7 @@ class VectorDBManager:
         collection_name = await self._resolve_physical_collection_name(
             execution_context,
             knowledge_base_uuid,
+            for_write=True,
         )
         pgvector = await self._pgvector_database()
         if pgvector is not None:
@@ -535,6 +567,7 @@ class VectorDBManager:
         collection_name = await self._resolve_physical_collection_name(
             execution_context,
             knowledge_base_uuid,
+            for_write=True,
         )
         pgvector = await self._pgvector_database()
         if pgvector is not None:

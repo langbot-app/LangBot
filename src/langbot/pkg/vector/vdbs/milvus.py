@@ -207,6 +207,13 @@ class MilvusVectorDatabase(VectorDatabase):
         except Exception as e:
             self.ap.logger.warning(f"Could not verify/create index for collection '{collection}': {e}")
 
+    async def collection_has_records(self, collection: str) -> bool | None:
+        name = self._normalize_collection_name(collection)
+        if not await asyncio.to_thread(self.client.has_collection, collection_name=name):
+            return None
+        rows = await asyncio.to_thread(self.client.query, collection_name=name, limit=1, output_fields=['chunk_uuid'])
+        return bool(rows)
+
     async def get_or_create_collection(self, collection: str):
         """Get or create a Milvus collection (without vector size - will use default).
 
@@ -284,7 +291,9 @@ class MilvusVectorDatabase(VectorDatabase):
             Dictionary with search results in Chroma-compatible format
         """
         collection = self._normalize_collection_name(collection)
-        await self.get_or_create_collection(collection)
+        # Only writes create collections; a delayed query may follow a downgrade.
+        if not await asyncio.to_thread(self.client.has_collection, collection_name=collection):
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]]}
 
         # Perform search
         search_params = {'metric_type': 'COSINE', 'params': {}}

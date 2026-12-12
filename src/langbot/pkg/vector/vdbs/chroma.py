@@ -82,6 +82,13 @@ class ChromaVectorDatabase(VectorDatabase):
             self.ap.logger.info(f"Chroma collection '{collection}' accessed/created.")
         return self._collections[collection]
 
+    async def collection_has_records(self, collection: str) -> bool | None:
+        try:
+            col = await asyncio.to_thread(self.client.get_collection, name=collection)
+        except chromadb.errors.NotFoundError:
+            return None
+        return bool(await asyncio.to_thread(col.count))
+
     async def _backfill_fts_collection(self, col: chromadb.Collection, collection: str) -> None:
         offset = 0
         while True:
@@ -160,7 +167,11 @@ class ChromaVectorDatabase(VectorDatabase):
         where, matches_nothing = _build_chroma_where(filter)
         if matches_nothing:
             return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
-        col = await self.get_or_create_collection(collection)
+        # An in-flight read after a KB downgrade must not recreate its deleted collection.
+        try:
+            col = await asyncio.to_thread(self.client.get_collection, name=collection)
+        except chromadb.errors.NotFoundError:
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
 
         if search_type == SearchType.FULL_TEXT:
             return await self._full_text_search(col, collection, k, query_text, where)

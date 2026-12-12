@@ -42,6 +42,10 @@ class KnowledgeBase(Base):
     # written yet; the first pgvector upsert binds it atomically.
     embedding_dimension = sqlalchemy.Column(sqlalchemy.Integer, nullable=True)
 
+    # An operation token fences workers across processes. Keep progress durable for reconnecting clients.
+    vector_operation = sqlalchemy.Column(sqlalchemy.String(36), nullable=True)
+    vector_index_state = sqlalchemy.Column(sqlalchemy.JSON, nullable=True)
+
     # Field sets for different operations
     MUTABLE_FIELDS = {'name', 'description', 'emoji', 'retrieval_settings'}
     """Fields that can be updated after creation."""
