@@ -1,0 +1,44 @@
+scripts/gates/test_check_module_graph.py
+  s_8a9e489fd30dca::t_aa881fa725bef6 94
+  s_8a9e489fd30dca::t_d3a9d7f986876c 67,77,82-83
+  s_8a9e489fd30dca::t_3db95e5b9ede2a 41-43,87-89
+  s_8a9e489fd30dca::t_8ac88b1dc2a787 5,21,24,32-40,44-45,49-66,68-73,75-76,84-86,90-92,95-104
+  s_8a9e489fd30dca::t_07a4afcf97cd04 1,22-23,31,46-48,204,214
+  s_8a9e489fd30dca::t_29f6aecb5d9418 25-30,74,78-81,93
+  s_8a9e489fd30dca::t_c8d01ef3980b46 164-203,205-213,215-216
+  s_a6324909fcf950::t_5ef5d8edf27777 105-106,217
+scripts/gates/check_module_graph.py
+  s_8a9e489fd30dca::t_d7cb1dc4d5793a 9,28,30,394-410,412,416-420,426-440,552,554,587,603
+  s_8a9e489fd30dca::t_07a4afcf97cd04 1,8,411,413-415,421-425
+dev-docs/architecture/application-api.md
+  s_8a9e489fd30dca::t_c93ceb41447c9e 56-84
+AGENTS.md
+  s_8a9e489fd30dca::t_c93ceb41447c9e 96-97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "16a89bba8ffe4023b351d61aacfbbec4aa436114",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    },
+    "s_a6324909fcf950": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2697f-4161-7a21-be39-b1c50aed51c6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_aa881fa725bef6": 11
+  }
+}
