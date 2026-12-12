@@ -1,0 +1,32 @@
+tests/unit_tests/plugin/test_connector_reconcile.py
+  s_8a9e489fd30dca::t_8c78e72397c512 29
+  s_8a9e489fd30dca::t_6afebd2cfa7fae 21,1550-1591
+  s_8a9e489fd30dca::t_0cbdd418e2242e 1592-1593
+tests/unit_tests/plugin/test_handler_invocation_scope.py
+  s_8a9e489fd30dca::t_6afebd2cfa7fae 107
+tests/unit_tests/rag/test_kbmgr.py
+  s_8a9e489fd30dca::t_6afebd2cfa7fae 227-229,231-234,240-241
+tests/unit_tests/plugin/test_connector_methods.py
+  s_8a9e489fd30dca::t_6afebd2cfa7fae 604
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_8a9e489fd30dca::t_939cbcc1432b64 848,851
+src/langbot/pkg/plugin/connector.py
+  s_8a9e489fd30dca::t_939cbcc1432b64 1779,1781-1788,1793-1795,1815,1821,4135-4137,4143,4146
+  s_8a9e489fd30dca::t_8c78e72397c512 1789-1792
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d64bba0972160b35bf1b47b7adcf1704e6c58fdd",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
