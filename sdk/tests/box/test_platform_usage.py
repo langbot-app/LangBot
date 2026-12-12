@@ -223,8 +223,8 @@ async def managed_runtime(tmp_path):
 async def test_managed_pause_excludes_sleep_from_usage(provider, tmp_path, monkeypatch):
     state, _, spec = provider
     runtime = await managed_runtime(tmp_path)
-    await runtime.create_session(spec, _CONTEXT)
-    session = runtime._sessions["s"]
+    created = await runtime.create_session(spec, _CONTEXT)
+    session = runtime._sessions[created["session_id"]]
     session.managed_turns = set()
     monkeypatch.setattr(session.backend, "pause_managed_session", AsyncMock())
     monkeypatch.setattr(session.backend, "resume_managed_session", AsyncMock())
@@ -234,7 +234,7 @@ async def test_managed_pause_excludes_sleep_from_usage(provider, tmp_path, monke
     await runtime._pause_managed_session(session)
     state["state"] = "paused"
     await runtime.emit_active_usage_checkpoints(now=start + 100)
-    assert runtime._sessions["s"] is session and session.needs_resume
+    assert runtime._sessions[created["session_id"]] is session and session.needs_resume
     state["state"] = "running"
     monkeypatch.setattr(clock, lambda: start + 105)
     await runtime.create_session(spec, _CONTEXT)
