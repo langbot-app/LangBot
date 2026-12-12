@@ -271,7 +271,8 @@ async def main():
         if NAME == 'LangRAG':
             sa, sb = await page(ca, '/snapshot'), await page(cb, '/snapshot')
             assert sa['data']['counters']['ingest.total'] == sb['data']['counters']['ingest.total'] == 1
-            await page(ca, '/clear', 'POST')
+            cleared = await page(ca, '/clear', 'POST', {'scope': 'all'})
+            assert not cleared.get('error'), cleared
             assert (await page(ca, '/snapshot'))['data']['counters'] == {}
             assert (await page(cb, '/snapshot'))['data']['counters']['ingest.total'] == 1
     # Fresh real controller objects recover each installation's durable state.

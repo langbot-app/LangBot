@@ -533,7 +533,9 @@
         "entity",
         "i18n",
         "persistence",
+        "storage",
         "telemetry",
+        "vector",
         "workspace"
       ],
       "legacy_upward_depends_on": [
@@ -830,6 +832,7 @@
         "persistence",
         "pipeline",
         "provider",
+        "rag",
         "schedule",
         "storage",
         "telemetry",
