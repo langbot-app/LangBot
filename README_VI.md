@@ -10,7 +10,7 @@
 <h3>AI agent làm việc ngay trong khung chat</h3>
 <h4>Đưa trợ lý AI vào Slack, Discord, Telegram, WeChat, QQ, Lark và các ứng dụng chat khác để chăm sóc cộng đồng, gánh bớt việc lặt vặt cho nhóm và trả lời câu hỏi của khách hàng. Mã nguồn mở: tự cài đặt hoặc dùng trực tuyến.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / Tiếng Việt
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / Tiếng Việt / [Türkçe](README_TR.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
