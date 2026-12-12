@@ -23,17 +23,23 @@ For semantic search, configure a vector database on the instance, then turn on *
 
 In **Knowledge base settings**, turn on **Enable vector search**. Choose an embedding model from the list that appears below the switch and click **Save**. The instance needs a vector database. LangRAG builds vectors from existing passages in the background. The settings panel shows progress. Full-text search remains available during the build. When the build succeeds, hybrid search becomes the default. If it fails, check the status and retry.
 
-To switch back to full-text search, turn vector search off and save. The background task removes this knowledge base’s vectors. Original files, document text and version history remain available. To switch embedding models, disable vectors and then enable them with the new model. Legacy LangRAG vector knowledge bases continue to use their existing index and retrieval settings.
+To switch back to full-text search, turn vector search off and save. The background task removes this knowledge base’s vectors. Retained originals, document text and version history remain available. To switch embedding models, disable vectors and then enable them with the new model. Legacy LangRAG vector knowledge bases continue to use their existing index and retrieval settings.
 
 On single-workspace upgrades, if both the original and workspace-specific collections contain data for a legacy knowledge base, LangRAG continues using the workspace collection and preserves the original collection.
 
+### Keeping original uploads
+
+**Knowledge base settings → Keep original uploads** is off by default and works independently of vector search. New LangRAG knowledge bases can parse PDF, Word (`.docx`), Markdown and TXT files with full-text search alone. You can read and search the parsed text and view any images the parser extracted. After import, LangBot schedules the temporary upload for cleanup and hides the original preview.
+
+To preview a PDF in its original layout, turn the setting on and save before uploading. Changes apply only to future uploads. Turning it off keeps previously saved originals available. Legacy LangRAG bases keep their existing retrieval method.
+
 ## Reading documents
 
-Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. PDFs open in the browser’s PDF viewer. The top-right icons open knowledge base settings or the retrieval test in a dialog while you read. Click outside the dialog, use its close button or press Esc to return to the same reading position.
+Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer. The top-right icons open knowledge base settings or the retrieval test in a dialog while you read. Click outside the dialog, use its close button or press Esc to return to the same reading position.
 
 Managers can edit the library name, description, icon and retrieval settings together in **Knowledge base settings**. Use the **…** menu on a document row to rename or delete that document. Renaming keeps its file extension.
 
-Individual uploads retain their original names and bytes. When uploading a ZIP, each successfully imported member is available as a separate file. Workspace members with permission to read knowledge can access a retained original while indexing is in progress. Removing the knowledge file closes its download endpoint. For historical files with only an index, browse the available passages or use the retrieval test to find content.
+With **Keep original uploads** on, LangBot keeps each successfully imported file from a ZIP as a separate original. Workspace members with knowledge base read access can view retained originals. Deleting a document closes access to its original through that document. For older files with only an index, browse the available passages or use the retrieval test.
 
 LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks before using legacy encoding detection. This preserves punctuation and accented characters in UTF-8 files. Corrected decoding applies during ingestion, so affected documents already in an index require re-ingestion.
 
@@ -45,7 +51,7 @@ Select text to open the floating toolbar, where you can apply bold formatting or
 
 Click **Save** or press Ctrl+S (⌘S on macOS). The editor saves the text as Markdown and LangRAG updates the index for that document only.
 
-You can also correct the text extracted from an upload. For example, compare an incorrectly parsed train time with the original PDF, then fix the time in the editor. After saving, full-text search and any enabled vector index use the revised text. You can still preview the original upload.
+You can also correct the text extracted from an upload. After saving, full-text search and any enabled vector index use the revised text. If you kept the original PDF, you can still preview it to check your edits.
 
 ### Interrupted uploads
 
@@ -55,7 +61,7 @@ Current LangRAG knowledge bases publish a document only after indexing succeeds.
 
 Full-text search locates passages by text or caption. A vision model can then receive nearby local images. The agent shares the budget across matching documents, up to three images per request, each limited to 1,600 pixels on the longest edge and 512 KiB. Include keywords near each figure. Text inside the image is not indexed automatically.
 
-The built-in parser tries to extract embedded raster images by page from new PDF uploads. It supports up to 100 pages and 32 image resources, limited to 10 MiB each and 40 MiB total. If extraction is unsupported or exceeds these limits, text parsing continues. You can preview the original PDF. The model receives relevant passages and available images. Scanned pages, vector graphics and external image links may be unavailable.
+The built-in parser tries to extract embedded raster images by page from new PDF uploads. It supports up to 100 pages and 32 image resources, limited to 10 MiB each and 40 MiB total. If extraction is unsupported or exceeds these limits, text parsing continues. The model receives relevant passages and available images. Scanned pages, vector graphics and external image links may be unavailable.
 
 Choose **… → Version history** in the top right, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
 

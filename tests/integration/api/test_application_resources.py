@@ -194,12 +194,14 @@ async def test_knowledge_draft_crud_and_secret_projection_with_real_rag_manager(
                 'knowledge_engine_plugin_id': 'test/engine',
                 'defer_initialization': True,
                 'creation_settings': {'api_key': 'knowledge-secret'},
+                'retain_originals': True,
                 'workspace_uuid': 'workspace-b',
             }
         },
     )
     visible = await api.execute('knowledge.base.get', context(permissions={Permission.RESOURCE_VIEW}), {'kb_uuid': kb})
     assert visible['creation_settings']['api_key'] == '***'
+    assert visible['retain_originals'] is True
     assert visible['initialized'] is False
     await api.execute(
         'knowledge.base.update',
@@ -218,6 +220,7 @@ async def test_knowledge_draft_crud_and_secret_projection_with_real_rag_manager(
         row = (await connection.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == kb))).mappings().one()
         assert row['workspace_uuid'] == 'workspace-a'
         assert row['name'] == 'updated'
+        assert row['retain_originals'] is True
         assert row['creation_settings']['api_key'] == 'knowledge-secret'
     await api.execute('knowledge.base.delete', context(), {'kb_uuid': kb})
     async with engine.connect() as connection:
@@ -245,9 +248,16 @@ async def test_knowledge_form_persists_metadata_during_create_initialize_and_upd
     async def stored():
         async with engine.connect() as connection:
             row = (await connection.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == kb))).mappings().one()
-            return row['initialized'], row['name'], row['description'], row['emoji'], row['retrieval_settings']
+            return (
+                row['initialized'],
+                row['name'],
+                row['description'],
+                row['emoji'],
+                row['retrieval_settings'],
+                row['retain_originals'],
+            )
 
-    assert await stored() == (False, 'draft', '', '📋', {})
+    assert await stored() == (False, 'draft', '', '📋', {}, False)
     payload = {
         'kb_uuid': kb,
         'kb_data': {
@@ -256,19 +266,25 @@ async def test_knowledge_form_persists_metadata_during_create_initialize_and_upd
             'name': 'ready',
             'description': 'first',
             'retrieval_settings': {'top_k': 3},
+            'retain_originals': True,
         },
     }
     with pytest.raises(ApplicationAPIException):
         await api.execute('knowledge.base.update', context(), payload)
-    assert await stored() == (False, 'draft', '', '📋', {})
+    assert await stored() == (False, 'draft', '', '📋', {}, False)
     plugin_create.side_effect = None
     await api.execute('knowledge.base.update', context(), payload)
-    assert await stored() == (True, 'ready', 'first', '🚀', {'top_k': 3})
+    assert await stored() == (True, 'ready', 'first', '🚀', {'top_k': 3}, True)
 
     await api.execute(
         'knowledge.base.update', context(), {'kb_uuid': kb, 'kb_data': {'emoji': '🎨', 'description': 'second'}}
     )
-    assert await stored() == (True, 'ready', 'second', '🎨', {'top_k': 3})
+    assert await stored() == (True, 'ready', 'second', '🎨', {'top_k': 3}, True)
+    with pytest.raises(ApplicationAPIException):
+        await api.execute('knowledge.base.update', context(), {'kb_uuid': kb, 'kb_data': {'retain_originals': 'false'}})
+    assert (await stored())[-1] is True
+    await api.execute('knowledge.base.update', context(), {'kb_uuid': kb, 'kb_data': {'retain_originals': False}})
+    assert await stored() == (True, 'ready', 'second', '🎨', {'top_k': 3}, False)
 
 
 @pytest.mark.asyncio

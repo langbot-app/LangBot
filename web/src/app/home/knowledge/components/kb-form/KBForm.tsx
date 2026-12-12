@@ -73,6 +73,7 @@ const getFormSchema = (t: (key: string) => string) =>
     ragEngineId: z
       .string()
       .min(1, { message: t('knowledge.knowledgeEngineRequired') }),
+    retain_originals: z.boolean(),
   });
 
 /**
@@ -164,6 +165,7 @@ export default function KBForm({
       description: '',
       emoji: '📚',
       ragEngineId: '',
+      retain_originals: false,
     },
   });
 
@@ -376,6 +378,7 @@ export default function KBForm({
         description: kb.description ?? '',
         emoji: kb.emoji || '📚',
         ragEngineId: engineId,
+        retain_originals: kb.retain_originals ?? false,
       };
       form.reset(loadedForm);
 
@@ -524,6 +527,7 @@ export default function KBForm({
           ...basicInfo,
           ...settings,
           knowledge_engine_plugin_id: selectedEngineId,
+          ...(isLangRAG && { retain_originals: data.retain_originals }),
           defer_initialization: !canChooseVectors,
         });
         onNewKbCreated(res.uuid);
@@ -542,6 +546,8 @@ export default function KBForm({
       for (const key of ['name', 'description', 'emoji'] as const) {
         if (basicInfo[key] !== baseline.form[key]) patch[key] = basicInfo[key];
       }
+      if (isLangRAG && data.retain_originals !== baseline.form.retain_originals)
+        patch.retain_originals = data.retain_originals;
       if (!engineInitialized) {
         Object.assign(patch, settings, { initialize_engine: true });
       } else if (
@@ -761,6 +767,28 @@ export default function KBForm({
                   </FormItem>
                 )}
               />
+              {isLangRAG && (
+                <FormField
+                  control={form.control}
+                  name="retain_originals"
+                  render={({ field }) => (
+                    <FormItem className="flex items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <FormLabel>{t('knowledge.retainOriginals')}</FormLabel>
+                        <FormDescription className="text-xs leading-5">
+                          {t('knowledge.retainOriginalsHint')}
+                        </FormDescription>
+                      </div>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              )}
             </CardContent>
           </Card>
 

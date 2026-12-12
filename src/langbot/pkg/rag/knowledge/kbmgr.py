@@ -143,6 +143,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         file_size: int | None = None,
         source_context: RequestContext | None = None,
         archive=None,
+        release_original: bool = False,
+        temporary_upload: bool = False,
     ):
         key = (execution_context.workspace_uuid, self.get_uuid(), file.uuid)
         current_task = asyncio.current_task()
@@ -219,8 +221,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 del file_bytes  # Ingestion only needs the parser result and the storage handle.
                 dispatched = False
 
-            # Keep immutable upload bytes, but send only image references into
-            # the Markdown pipeline, before the parser budget and chunking.
+            # Extract images before releasing the upload. Only references enter Markdown.
             images = set()
             if source_context and self._supports_markdown_index():
                 markdown = None
@@ -299,6 +300,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     markdown=markdown,
                     image_context=source_context,
                     images=images,
+                    release_artifact_id=file.artifact_id if release_original else None,
+                    temporary_upload=temporary_upload,
                     engine_document_id=engine_document_id,
                     expected_statuses=('processing',),
                 ):
@@ -319,6 +322,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                         file.uuid,
                         status,
                         engine_document_id=engine_document_id,
+                        release_artifact_id=file.artifact_id if release_original and status == 'failed' else None,
+                        temporary_upload=temporary_upload,
                         expected_statuses=('pending', 'processing') if cancelled else ('processing',),
                     )
                     cleanup_upload = changed and status == 'failed'
@@ -359,12 +364,16 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         markdown: str | None = None,
         image_context=None,
         images=(),
+        release_artifact_id: str | None = None,
+        temporary_upload: bool = False,
     ) -> bool:
         """Commit one detached-task status/identity transition in its tenant UoW."""
 
         async def update() -> bool:
             await self._assert_execution_context(execution_context)
             values = {'status': status}
+            if release_artifact_id:
+                values['artifact_id'] = None
             if engine_document_id is not None:
                 values['engine_document_id'] = engine_document_id
             statement = (
@@ -384,6 +393,13 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 if images:
                     await document_images.bind_images(self.ap, image_context, file_uuid, images)
                 await record_initial_markdown(self.ap, execution_context, self.get_uuid(), file_uuid, markdown)
+            if changed and release_artifact_id:
+                await self.ap.artifact_service.release_business(
+                    execution_context,
+                    release_artifact_id,
+                    holder_id=file_uuid,
+                    expire_upload=temporary_upload,
+                )
             if not changed and engine_document_id is not None:
                 # A different Host may already have recovered observation. Save
                 # the late identity without claiming that the attempt completed.
@@ -410,8 +426,10 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 return await update()
         return await update()
 
-    async def store_uploaded_file(self, context: RequestContext, file_key: str, parser_plugin_id=None) -> int:
-        """Keep the original behind the same KB holder as a direct Artifact upload."""
+    async def store_uploaded_file(
+        self, context: RequestContext, file_key: str, parser_plugin_id=None
+    ) -> tuple[int, str | None]:
+        """Return the upload task and the stable file identity for a single document."""
         execution = ExecutionContext.from_request(context)
         await self._assert_execution_context(execution)
         require_permission(context, Permission.RESOURCE_MANAGE)
@@ -427,11 +445,14 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             raise WorkspaceNotFoundError('Upload not found') from exc
         if file_key.lower().endswith('.zip'):
             task_id = await self._store_zip_file(execution, file_key, parser_plugin_id, source_context=context)
+            file_uuid = None
         else:
             artifact = await self.ap.artifact_service.artifact_for_document_upload(context, file_key, owner)
-            task_id = await self._store_artifact_metadata(context, artifact, parser_plugin_id, upload_key=file_key)
+            task_id, file_uuid = await self._store_artifact_metadata(
+                context, artifact, parser_plugin_id, upload_key=file_key
+            )
         await self.ap.artifact_service.consume_document_upload(context, file_key, owner)
-        return task_id
+        return task_id, file_uuid
 
     async def store_file(
         self,
@@ -487,7 +508,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         execution_context = ExecutionContext.from_request(context)
         await self._assert_execution_context(execution_context)
         metadata = await self.ap.artifact_service.get(context, artifact_id)
-        return await self._store_artifact_metadata(context, metadata, parser_plugin_id)
+        task_id, _ = await self._store_artifact_metadata(context, metadata, parser_plugin_id)
+        return task_id
 
     async def _store_artifact_metadata(self, context, metadata, parser_plugin_id, *, upload_key=None, archive=None):
         execution_context = ExecutionContext.from_request(context)
@@ -505,7 +527,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             status='pending',
             artifact_id=metadata['id'],
         )
-        return await self._schedule_file(
+        task_id = await self._schedule_file(
             execution_context,
             file_obj_data,
             parser_plugin_id,
@@ -514,6 +536,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             upload_key=upload_key,
             archive=archive,
         )
+        return task_id, file_uuid
 
     def _same_index_settings(self):
         kb = persistence_rag.KnowledgeBase
@@ -545,6 +568,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         # Serialize admission with reconciliation, not with remote ingestion.
         async with self.ingestion_admission_lock:
             async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid) as uow:
+                # Snapshot retention at admission, even when another Core changed the setting.
                 admitted = await uow.execute(
                     sqlalchemy.update(persistence_rag.KnowledgeBase)
                     .where(persistence_rag.KnowledgeBase.workspace_uuid == execution_context.workspace_uuid)
@@ -552,8 +576,10 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     .where(persistence_rag.KnowledgeBase.deleting.is_(False))
                     .where(self._same_index_settings())
                     .values(deleting=False)
+                    .returning(persistence_rag.KnowledgeBase.retain_originals)
                 )
-                if admitted.rowcount != 1:
+                retain_originals = admitted.scalar_one_or_none()
+                if retain_originals is None:
                     if self._supports_markdown_index():
                         raise VectorIndexConflict(
                             'The knowledge base index is changing or being removed. Retry the upload.'
@@ -579,6 +605,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 file_size=file_size,
                 source_context=source_context,
                 archive=archive,
+                release_original=not retain_originals and self.get_knowledge_engine_plugin_id() == LANGRAG_PLUGIN_ID,
+                temporary_upload=upload_key is not None,
             )
             try:
                 wrapper = self.ap.task_mgr.create_user_task(
@@ -722,7 +750,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                                 await asyncio.to_thread(zip_ref.read, file_info),
                                 mimetypes.guess_type(filename)[0] or 'application/octet-stream',
                             )
-                            task_id = await self._store_artifact_metadata(
+                            task_id, _ = await self._store_artifact_metadata(
                                 source_context,
                                 artifact,
                                 parser_plugin_id,
@@ -1454,6 +1482,7 @@ class RAGManager:
         description: str = '',
         initialize: bool = True,
         emoji: str = '📚',
+        retain_originals: bool = False,
     ) -> persistence_rag.KnowledgeBase:
         """Create a new knowledge base using a RAG plugin."""
         execution_context = await self._to_execution_context(context)
@@ -1480,6 +1509,7 @@ class RAGManager:
         kb_data = {
             'uuid': kb_uuid,
             'retrieval_mode': mode,
+            'retain_originals': retain_originals,
             'workspace_uuid': execution_context.workspace_uuid,
             'name': name,
             'description': description,

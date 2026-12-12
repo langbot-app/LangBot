@@ -29,6 +29,9 @@ class KnowledgeBase(Base):
         server_default=sqlalchemy.false(),
     )
     creation_settings = sqlalchemy.Column(sqlalchemy.JSON, nullable=True, default=None)
+    retain_originals = sqlalchemy.Column(
+        sqlalchemy.Boolean, nullable=False, default=False, server_default=sqlalchemy.false()
+    )
     # Keep pre-existing plugin-owned collections on their original storage path.
     retrieval_mode = sqlalchemy.Column(sqlalchemy.String(16), nullable=False, default='legacy', server_default='legacy')
     retrieval_settings = sqlalchemy.Column(sqlalchemy.JSON, nullable=True, default=None)
@@ -47,7 +50,7 @@ class KnowledgeBase(Base):
     vector_index_state = sqlalchemy.Column(sqlalchemy.JSON, nullable=True)
 
     # Field sets for different operations
-    MUTABLE_FIELDS = {'name', 'description', 'emoji', 'retrieval_settings'}
+    MUTABLE_FIELDS = {'name', 'description', 'emoji', 'retrieval_settings', 'retain_originals'}
     """Fields that can be updated after creation."""
 
     CREATE_FIELDS = MUTABLE_FIELDS | {'uuid', 'knowledge_engine_plugin_id', 'collection_id', 'creation_settings'}

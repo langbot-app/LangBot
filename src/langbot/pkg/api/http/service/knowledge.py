@@ -99,6 +99,12 @@ class KnowledgeService(KnowledgeDocumentService):
                 raise
         return state
 
+    @staticmethod
+    def _validate_retain_originals(value: object) -> bool:
+        if not isinstance(value, bool):
+            raise ValueError('retain_originals must be a boolean')
+        return value
+
     async def create_knowledge_base(
         self,
         context: RequestContext | ExecutionContext,
@@ -148,6 +154,8 @@ class KnowledgeService(KnowledgeDocumentService):
         }
         if 'emoji' in kb_data:
             create_kwargs['emoji'] = kb_data['emoji']
+        if 'retain_originals' in kb_data:
+            create_kwargs['retain_originals'] = self._validate_retain_originals(kb_data['retain_originals'])
         if defer_initialization:
             create_kwargs['initialize'] = False
         kb = await self.ap.rag_mgr.create_knowledge_base(context, **create_kwargs)
@@ -297,6 +305,8 @@ class KnowledgeService(KnowledgeDocumentService):
         else:
             filtered_data = {k: v for k, v in kb_data.items() if k in persistence_rag.KnowledgeBase.MUTABLE_FIELDS}
 
+        if 'retain_originals' in kb_data:
+            filtered_data['retain_originals'] = self._validate_retain_originals(kb_data['retain_originals'])
         if not filtered_data:
             return
 
@@ -334,6 +344,7 @@ class KnowledgeService(KnowledgeDocumentService):
                         creation_settings=current.get('creation_settings', {}),
                         retrieval_settings=current.get('retrieval_settings', {}),
                         retrieval_mode=current.get('retrieval_mode', 'legacy'),
+                        retain_originals=current.get('retain_originals', False),
                         initialized=False,
                     )
                     .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)
@@ -367,7 +378,17 @@ class KnowledgeService(KnowledgeDocumentService):
         file_id: str,
         parser_plugin_id: str | None = None,
     ) -> int:
-        """存储文件"""
+        """Preserve the task ID returned by the Workspace operation."""
+        task_id, _ = await self.store_file_with_identity(context, kb_uuid, file_id, parser_plugin_id)
+        return task_id
+
+    async def store_file_with_identity(
+        self,
+        context: RequestContext | ExecutionContext,
+        kb_uuid: str,
+        file_id: str,
+        parser_plugin_id: str | None = None,
+    ) -> tuple[int, str | None]:
         execution_context = self._execution_context(context)
         runtime_kb = await self.ap.rag_mgr.get_knowledge_base_by_uuid(execution_context, kb_uuid)
         if runtime_kb is None:
@@ -379,9 +400,10 @@ class KnowledgeService(KnowledgeDocumentService):
             PrincipalType.ACCOUNT,
             PrincipalType.API_KEY,
         }:
-            result = await runtime_kb.store_uploaded_file(context, file_id, parser_plugin_id)
+            task_id, file_uuid = await runtime_kb.store_uploaded_file(context, file_id, parser_plugin_id)
         else:
-            result = await runtime_kb.store_file(execution_context, file_id, parser_plugin_id=parser_plugin_id)
+            task_id = await runtime_kb.store_file(execution_context, file_id, parser_plugin_id=parser_plugin_id)
+            file_uuid = None
 
         # Update the KB's updated_at timestamp
         await self.ap.persistence_mgr.execute_async(
@@ -391,7 +413,7 @@ class KnowledgeService(KnowledgeDocumentService):
             .where(persistence_rag.KnowledgeBase.uuid == kb_uuid)
         )
 
-        return result
+        return task_id, file_uuid
 
     async def store_artifact(
         self, context: RequestContext, kb_uuid: str, artifact_id: str, parser_plugin_id: str | None = None

@@ -764,6 +764,7 @@ export interface KnowledgeBase {
   // New unified fields
   knowledge_engine_plugin_id?: string;
   retrieval_mode?: 'legacy' | 'full_text' | 'vector' | 'hybrid';
+  retain_originals?: boolean;
   creation_settings?: Record<string, unknown>;
   retrieval_settings?: Record<string, unknown>;
   initialized?: boolean;

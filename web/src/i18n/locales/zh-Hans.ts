@@ -4021,6 +4021,9 @@ const zhHans = {
         '此旧版知识库沿用原有向量索引。支持检索，暂不支持编辑正文、按段追读或切换向量索引。',
       partialSave: '其他设置已保存，向量索引更新未启动。',
     },
+    retainOriginals: '保留上传原件',
+    retainOriginalsHint:
+      '仅影响后续上传。开启后可预览 PDF 原件，关闭不会删除已保留的原件。',
     enableVectors: '启用向量检索',
     vectorRequirements:
       '需要嵌入模型和向量库，会增加计算和存储开销。启用后默认使用混合检索。',
