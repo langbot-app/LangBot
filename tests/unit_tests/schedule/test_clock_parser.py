@@ -18,6 +18,34 @@ def test_cron_supports_names_and_posix_day_or_semantics():
     assert spec.next_run(dt.datetime(2026, 6, 2, 10)) == dt.datetime(2026, 6, 8, 9)
 
 
+@pytest.mark.parametrize(
+    ('weekdays', 'dates'),
+    [
+        ('SUN-SAT', range(13, 21)),
+        ('SUN-TUE', [13, 14, 15, 20]),
+        ('sun-sat/2', [13, 15, 17, 19, 20]),
+        ('SUN-2,FRI', [13, 14, 15, 18, 20]),
+        ('SUN-0', [13, 20]),
+        ('SUN-7', [13, 20]),
+        ('SUN-SUN', [13, 20]),
+        ('0-SUN', range(13, 21)),
+        ('MON-SUN', range(13, 21)),
+        ('FRI-SUN', [13, 18, 19, 20]),
+    ],
+)
+def test_cron_preview_across_two_sundays(weekdays, dates):
+    # December 13 and 20 are Sundays. Include both to catch missing or extra runs.
+    spec = parse_schedule('cron', cron_expression=f'0 9 * * {weekdays}')
+    runs = spec.preview_next_runs(len(dates), now=dt.datetime(2026, 12, 12, 10))
+    assert runs == [dt.datetime(2026, 12, day, 9) for day in dates]
+
+
+@pytest.mark.parametrize('weekdays', ['FRI-MON', '7-6', '5-0', '5--1', '8-0', 'SUN-8'])
+def test_cron_rejects_invalid_weekday_ranges(weekdays):
+    with pytest.raises(ValueError):
+        parse_schedule('cron', cron_expression=f'0 9 * * {weekdays}')
+
+
 def test_interval_once_preview_and_validation():
     now = dt.datetime(2026, 1, 1)
     assert preview_next_runs({'schedule_type': 'interval', 'interval_seconds': 60}, 3, now=now) == [
