@@ -1,0 +1,25 @@
+tests/integration/api/test_plugin_permission_lifecycle.py
+  s_8a9e489fd30dca::t_592e2f79db9dc4 490-491,503
+tests/unit_tests/api/test_plugin_audit_chain.py
+  s_8a9e489fd30dca::t_0863d7f500dfd0 320-321
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "018502b02debffd544dbcd7f168bb6a724b2f700",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0863d7f500dfd0": 11,
+    "t_592e2f79db9dc4": 11
+  }
+}
