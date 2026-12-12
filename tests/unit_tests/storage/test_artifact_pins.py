@@ -6,6 +6,7 @@ import datetime as dt
 import logging
 import uuid
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
@@ -22,8 +23,9 @@ from langbot.pkg.api.context import (
 from langbot.pkg.entity.persistence.agent_run import AgentRun
 from langbot.pkg.entity.persistence.artifact import Artifact, ArtifactReference
 from langbot.pkg.entity.persistence.base import Base
-from langbot.pkg.entity.persistence.content import ContentObject
+from langbot.pkg.entity.persistence.content import ContentAlias, ContentObject
 from langbot.pkg.entity.persistence.plugin import PluginSetting
+from langbot.pkg.entity.persistence.skill import SkillVersion
 from langbot.pkg.entity.persistence.workspace import Workspace
 from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
 from langbot.pkg.storage.artifacts import ArtifactService
@@ -89,6 +91,8 @@ async def service(tmp_path):
     tables = [
         Workspace.__table__,
         ContentObject.__table__,
+        ContentAlias.__table__,
+        SkillVersion.__table__,
         Artifact.__table__,
         ArtifactReference.__table__,
         AgentRun.__table__,
@@ -147,6 +151,29 @@ async def _reference_state(engine, artifact_id):
         ).all()
         expires_at = await connection.scalar(sa.select(Artifact.expires_at).where(Artifact.id == artifact_id))
     return {(row[0], row[1]) for row in pins}, expires_at
+
+
+async def test_referenced_external_content_does_not_consume_the_sweep_limit(service):
+    artifacts, engine, _ = service
+    delete = AsyncMock()
+    artifacts.content._s3 = AsyncMock(return_value=(SimpleNamespace(delete=delete), {}))
+    protected, free = ('ct1_' + digit * 64 for digit in '12')
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.insert(ContentObject),
+            [dict(_content(ref), backend='s3', value=None, locator={'key': ref}) for ref in (protected, free)],
+        )
+        await connection.execute(
+            sa.insert(ContentAlias).values(workspace_uuid=WORKSPACE, key='keep', content_ref=protected)
+        )
+
+    context = await _system_context()
+    assert await artifacts.collect_expired(context, limit=1) == 1
+    delete.assert_awaited_once_with(free)
+    async with engine.begin() as connection:
+        await connection.execute(sa.delete(ContentAlias).where(ContentAlias.content_ref == protected))
+    assert await artifacts.collect_expired(context, limit=1) == 1
+    delete.assert_awaited_with(protected)
 
 
 async def test_retain_pin_keeps_artifact_persistent_and_release_rearms_expiry(service) -> None:
