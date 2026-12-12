@@ -26,7 +26,7 @@ from langbot.pkg.plugin.connector import (
     PluginInstallationDesiredState,
     PluginRuntimeConnector,
 )
-from langbot.pkg.plugin.errors import PluginNotInstalledError
+from langbot.pkg.plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError
 
 
 def connection_result_connector(execute_async: AsyncMock) -> PluginRuntimeConnector:
@@ -1545,6 +1545,19 @@ async def test_event_dispatch_reuses_reconciled_settings_and_refreshes_next_even
     assert connector._load_workspace_settings.await_count == 2
     connector.handler.emit_event.assert_awaited_once()
     connector._apply_desired_state.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rag_dispatch_checks_workspace_then_reports_disabled_runtime_before_plugin_lookup():
+    binding = execution_binding('workspace-a')
+    connector = shared_connector([[binding]], {'workspace-a': []})
+    connector.is_enable_plugin = False
+
+    with pytest.raises(PluginRuntimeNotConnectedError):
+        await connector.call_rag_retrieve('author/plugin-01', {}, context=ExecutionContext(**vars(binding)))
+
+    connector.ap.workspace_service.get_execution_binding.assert_awaited_once_with('workspace-a', expected_generation=1)
+    connector._load_workspace_settings.assert_not_awaited()
 
 
 @pytest.mark.asyncio
