@@ -71,6 +71,7 @@ from ..api.http.context import ExecutionContext, PrincipalContext, PrincipalType
 from ..api.application import ApplicationAPI
 
 if TYPE_CHECKING:
+    from ..telemetry.heartbeat import HeartbeatSource
     from ..workflow.scheduler import WorkflowScheduler
     from ..agent.runner import RunnerRegistry, AgentRunOrchestrator, RunnerDefaultConfigService
     from .startup_timing import StartupTimer
@@ -259,6 +260,30 @@ class Application:
         self._stopping = False
         self._shutdown_task: asyncio.Task | None = None
         self.event_loop_monitor = event_loop_monitor.EventLoopLagMonitor()
+
+    def heartbeat_source(self) -> HeartbeatSource:
+        """Wire the heartbeat after boot, once the plugin and skill managers exist."""
+        from ..telemetry import usage
+        from .heartbeat import RuntimeHeartbeatSource
+
+        def set_default_workspace(workspace_uuid: str) -> None:
+            self._telemetry_default_workspace = workspace_uuid
+
+        return RuntimeHeartbeatSource(
+            config=self.instance_config,
+            persistence=self.persistence_mgr,
+            workspaces=self.workspace_service,
+            platform=self.platform_mgr,
+            pipelines=self.pipeline_mgr,
+            plugins=self.plugin_connector,
+            tools=self.tool_mgr,
+            rag=self.rag_mgr,
+            skills=self.skill_mgr,
+            box=self.box_service,
+            alerts=self.alert_service,
+            enabled=lambda: usage.enabled(self),
+            set_default_workspace=set_default_workspace,
+        )
 
     def get_runtime_resource_stats(self) -> dict[str, object]:
         """Return aggregate O(1) counters for liveness and soak validation."""
@@ -502,7 +527,9 @@ class Application:
                 from ..telemetry import heartbeat as telemetry_heartbeat
 
                 self.task_mgr.create_task(
-                    telemetry_heartbeat.heartbeat_loop(self),
+                    telemetry_heartbeat.heartbeat_loop(
+                        self.heartbeat_source(), send=self.telemetry.send, logger=self.logger
+                    ),
                     name='telemetry-heartbeat',
                     scopes=[core_entities.LifecycleControlScope.APPLICATION],
                 )
