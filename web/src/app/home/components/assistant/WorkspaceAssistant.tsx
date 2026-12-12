@@ -1833,6 +1833,7 @@ function AssistantPanel({
                       disabled={
                         !modeSupported || working || loading || savingMode
                       }
+                      saving={savingMode}
                       onChange={(mode) => void changeApprovalMode(mode)}
                     />
                   </span>
