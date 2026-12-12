@@ -1,0 +1,34 @@
+src/langbot/pkg/plugin/connector.py
+  s_8a9e489fd30dca::t_ac3e82dc8e6fd9 1787-1789
+tests/unit_tests/plugin/test_connector_reconcile.py
+  s_8a9e489fd30dca::t_c5c9f580d8256f 29,1550-1560
+  s_493720a1c19d57::t_59fba0211ae7cc 1561-1562
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e3f862f1c31c140c07bd330813b8358e386cfccb",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_ac3e82dc8e6fd9": 5,
+    "t_c5c9f580d8256f": 5
+  }
+}
