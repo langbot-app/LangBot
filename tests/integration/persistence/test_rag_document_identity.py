@@ -450,6 +450,40 @@ async def test_fresh_metadata_then_migration_is_idempotent(database):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('start', ['0070_backfill_plugin_inbound', '0072_knowledge_vector_index'])
+async def test_plugin_and_knowledge_heads_preserve_existing_retrieval(database, start):
+    await create_schema(database)
+    async with database.begin() as conn:
+        await conn.execute(sa.text('ALTER TABLE workspaces DROP COLUMN plugin_activity_observed_since'))
+        await conn.execute(sa.text('ALTER TABLE knowledge_bases DROP COLUMN retrieval_mode'))
+        await conn.execute(
+            sa.update(KnowledgeBase)
+            .where(KnowledgeBase.uuid == 'kb-a')
+            .values(
+                creation_settings={'embedding_model_uuid': 'existing'}, retrieval_settings={'search_type': 'vector'}
+            )
+        )
+    await run_alembic_stamp(database, '0068_session_push_webhooks')
+    await run_alembic_upgrade(database, start)
+    if start == '0072_knowledge_vector_index':
+        async with database.begin() as conn:
+            await conn.execute(
+                sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-b').values(retrieval_mode='full_text')
+            )
+
+    await run_alembic_upgrade(database)
+    assert await get_alembic_current(database) == current_head()
+    async with database.connect() as conn:
+        kb = (await conn.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a'))).mappings().one()
+        assert kb['retrieval_mode'] == 'legacy' and kb['collection_id'] == 'kb-a'
+        assert kb['creation_settings'] == {'embedding_model_uuid': 'existing'}
+        assert kb['retrieval_settings'] == {'search_type': 'vector'}
+        mode = await conn.scalar(sa.select(KnowledgeBase.retrieval_mode).where(KnowledgeBase.uuid == 'kb-b'))
+        assert mode == ('full_text' if start == '0072_knowledge_vector_index' else 'legacy')
+        assert await conn.scalar(sa.select(Workspace.plugin_activity_observed_since)) is not None
+
+
+@pytest.mark.asyncio
 async def test_text_chunks_follow_document_identity_and_knowledge_base(database):
     from langbot.pkg.rag.service.text_store import TextStore
 
