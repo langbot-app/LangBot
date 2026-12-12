@@ -828,6 +828,7 @@ async def test_api_key_context_returns_bound_identity_without_workspace_permissi
             'plugin.install.marketplace',
             'plugin.install.local',
             'plugin.upgrade',
+            'plugin.restore',
             'plugin.get',
             'plugin.permissions.get',
             'plugin.list',

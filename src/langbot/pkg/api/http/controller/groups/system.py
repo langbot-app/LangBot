@@ -69,6 +69,7 @@ SYSTEM_CAPABILITY_OPERATIONS = (
     'plugin.install.marketplace',
     'plugin.install.local',
     'plugin.upgrade',
+    'plugin.restore',
     'plugin.space_upload',
     'plugin.get',
     'plugin.permissions.get',
