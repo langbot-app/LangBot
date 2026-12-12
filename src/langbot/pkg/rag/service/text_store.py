@@ -47,7 +47,7 @@ def draft_owner(document_id: str) -> str | None:
     return file_id if separator and len(nonce) == 32 and file_id else None
 
 
-def _read_scope(table, workspace_uuid, kb_id):
+def published_scope(table, workspace_uuid, kb_id):
     return sa.and_(_scope(table, workspace_uuid, kb_id), ~table.c.document_id.startswith(_DRAFT_PREFIX))
 
 
@@ -183,7 +183,7 @@ class TextStore:
         workspace_uuid = execution_context.workspace_uuid
         query = (
             knowledge_search_query(self.db, _chunks, terms)
-            .where(_read_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters))
+            .where(published_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters))
             .limit(top_k)
         )
         async with self.db.tenant_uow(workspace_uuid):
@@ -200,7 +200,7 @@ class TextStore:
 
     async def list_chunks(self, execution_context, knowledge_base_uuid, filters=None, limit=20, offset=0):
         workspace_uuid = execution_context.workspace_uuid
-        conditions = [_read_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters)]
+        conditions = [published_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters)]
         async with self.db.tenant_uow(workspace_uuid):
             total = (
                 await self.db.execute_async(sa.select(sa.func.count()).select_from(_chunks).where(*conditions))
@@ -227,7 +227,7 @@ class TextStore:
         text_offset=0,
     ):
         """Return source passages in document order, grouping QA pairs/children by source position."""
-        scope = _read_scope(_chunks, execution_context.workspace_uuid, knowledge_base_uuid)
+        scope = published_scope(_chunks, execution_context.workspace_uuid, knowledge_base_uuid)
         async with self.db.tenant_uow(execution_context.workspace_uuid) as uow:
             position = None
             if chunk_id is not None:
@@ -253,7 +253,7 @@ class TextStore:
                         ),
                     )
                     .where(
-                        _read_scope(_documents, execution_context.workspace_uuid, knowledge_base_uuid),
+                        published_scope(_documents, execution_context.workspace_uuid, knowledge_base_uuid),
                         _documents.c.document_id == document_id,
                         KnowledgeBase.deleting.is_(False),
                     )
@@ -315,7 +315,9 @@ class TextStore:
     async def get_by_ids(self, execution_context, knowledge_base_uuid, ids, filters=None) -> dict[str, dict]:
         workspace_uuid = execution_context.workspace_uuid
         query = sa.select(_chunks.c.chunk_id, _chunks.c.text, _chunks.c.attributes).where(
-            _read_scope(_chunks, workspace_uuid, knowledge_base_uuid), _chunks.c.chunk_id.in_(ids), *_filters(filters)
+            published_scope(_chunks, workspace_uuid, knowledge_base_uuid),
+            _chunks.c.chunk_id.in_(ids),
+            *_filters(filters),
         )
         async with self.db.tenant_uow(workspace_uuid):
             return {row.chunk_id: _item(row) for row in await self.db.execute_async(query)}
@@ -351,7 +353,7 @@ class TextStore:
         if not conditions:
             return 0
         async with self.db.tenant_write_uow(workspace_uuid, operation='knowledge'):
-            match = sa.and_(_read_scope(_chunks, workspace_uuid, knowledge_base_uuid), *conditions)
+            match = sa.and_(published_scope(_chunks, workspace_uuid, knowledge_base_uuid), *conditions)
             # Empty Markdown documents have no chunk rows. Never prune an unrelated blank document.
             affected = file_ids
             if not affected:

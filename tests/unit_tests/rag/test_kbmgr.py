@@ -144,6 +144,7 @@ async def test_langrag_storage_is_fixed_at_creation_and_honors_disabled_vectors(
     manager = RAGManager(app)
     kb = await manager.create_knowledge_base(CONTEXT_A, 'Text', plugin_id, {})
     assert kb.retrieval_mode == 'full_text'
+    app.persistence_mgr.execute_async.return_value = _Result(first=kb)
     runtime = await manager.get_knowledge_base_by_uuid(CONTEXT_A, kb.uuid)
     app.plugin_connector.call_rag_retrieve.return_value = {'results': []}
     await runtime.retrieve(CONTEXT_A, 'find me', {'search_type': 'vector'})

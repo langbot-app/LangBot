@@ -426,6 +426,17 @@ class ValkeySearchVectorDatabase(VectorDatabase):
     # ------------------------------------------------------------------ #
     # VectorDatabase ABC implementation
     # ------------------------------------------------------------------ #
+    async def collection_has_records(self, collection: str) -> bool | None:
+        client = await self._ensure_client()
+        options = FtSearchOptions(nocontent=True, limit=FtSearchLimit(0, 0), dialect=2)
+        try:
+            result = await ft.search(client, self._index_name(collection), '*', options)
+        except RequestError as exc:
+            if self._is_missing_index_error(exc):
+                return None
+            raise
+        return bool(int(result[0]))
+
     async def get_or_create_collection(self, collection: str):
         """Ensure a client exists.
 
@@ -760,17 +771,12 @@ class ValkeySearchVectorDatabase(VectorDatabase):
     async def delete_collection(self, collection: str):
         client = await self._ensure_client()
         index = self._index_name(collection)
+        try:
+            await ft.dropindex(client, index)
+        except RequestError as exc:
+            if not self._is_missing_index_error(exc):
+                raise
         self._ensured_indexes.discard(index)
-
-        if await self._index_exists(client, index):
-            try:
-                await ft.dropindex(client, index)
-            except RequestError:
-                # The index was already dropped (e.g. by a concurrent process)
-                # between the existence check and this call — benign. Other
-                # errors (connection / auth) must propagate so the caller knows
-                # the operation failed rather than silently SCAN-deleting next.
-                pass
 
         # DROPINDEX does not remove the underlying hashes; delete them too.
         prefix = self._key_prefix(collection)
@@ -783,6 +789,8 @@ class ValkeySearchVectorDatabase(VectorDatabase):
                 deleted += len(keys)
             if cursor in (b'0', '0', 0):
                 break
+        else:
+            raise RuntimeError(f"Valkey did not finish deleting collection '{collection}'")
         self.ap.logger.info(f"Valkey Search collection '{collection}' deleted ({deleted} keys removed)")
 
     # ------------------------------------------------------------------ #
@@ -798,7 +806,9 @@ class ValkeySearchVectorDatabase(VectorDatabase):
             await ft.info(client, index)
             remember_bounded_set(self._ensured_indexes, index, self._runtime_cache_limit)
             return True
-        except RequestError:
+        except RequestError as exc:
+            if not self._is_missing_index_error(exc):
+                raise
             return False
 
     async def _delete_search_results(self, client: GlideClient, index: str, query: str) -> int:

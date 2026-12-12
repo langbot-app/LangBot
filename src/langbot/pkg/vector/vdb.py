@@ -70,6 +70,11 @@ class SearchType(str, enum.Enum):
 
 
 class VectorDatabase(abc.ABC):
+    async def collection_has_records(self, collection: str) -> bool | None:
+        """Probe a historical physical handle without creating it. None means no named collection."""
+        # Backends addressed solely by workspace and KB (pgvector) have no physical name to recover.
+        return None
+
     async def close(self) -> None:
         """Release backend clients and in-process caches."""
 

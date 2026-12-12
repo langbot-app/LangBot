@@ -12,6 +12,7 @@ from langbot.pkg.entity.persistence.rag import File, KnowledgeBase, KnowledgeFil
 from langbot.pkg.rag.knowledge.document_versions import record_initial_markdown
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
+from langbot.pkg.rag.knowledge.vector_index import VectorIndexConflict
 
 
 # LangRAG's parser also enforces this ceiling on the UTF-8 text it can index.
@@ -213,7 +214,7 @@ class KnowledgeDocumentService:
             raise ValueError('Markdown cannot contain NUL characters')
         try:
             generation = await runtime.stage_markdown_index(execution, file, markdown)
-        except (WorkspaceNotFoundError, DocumentUnavailable):
+        except (WorkspaceNotFoundError, DocumentUnavailable, VectorIndexConflict):
             raise
         except Exception as exc:
             raise DocumentIndexError('Indexing failed. Retry saving the document.') from exc
@@ -256,7 +257,7 @@ class KnowledgeDocumentService:
                 await uow.execute(revision.values(version=version, markdown=markdown))
                 try:
                     await runtime.publish_markdown_index(execution, file, generation)
-                except WorkspaceNotFoundError:
+                except (WorkspaceNotFoundError, VectorIndexConflict):
                     raise
                 except Exception as exc:
                     raise DocumentIndexError('Indexing failed. Retry saving the document.') from exc

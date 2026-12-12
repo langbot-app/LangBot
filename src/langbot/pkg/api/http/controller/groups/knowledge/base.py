@@ -4,6 +4,7 @@ from urllib.parse import quote
 import quart
 
 from .....application import ApplicationAPIException
+from ......rag.knowledge.vector_index import VectorIndexConflict
 
 from ....authz import Permission, has_permission
 from ....context import RequestContext
@@ -92,6 +93,8 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                         knowledge_base_uuid,
                         json_data,
                     )
+                except VectorIndexConflict as exc:
+                    return self.http_status(exc.status_code, exc.code, str(exc))
                 except ValueError as e:
                     return self.http_status(400, -1, str(e))
                 changes = settings_service.changed_fields(
@@ -104,8 +107,42 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                 if rule is not None and changes:
                     quart.g.operation_log_summary = settings_service.build_summary(rule, changes)
                 return self.success(data={'uuid': knowledge_base_uuid})
-            await self.ap.knowledge_service.delete_knowledge_base(request_context, knowledge_base_uuid)
+            try:
+                await self.ap.knowledge_service.delete_knowledge_base(request_context, knowledge_base_uuid)
+            except VectorIndexConflict as exc:
+                return self.http_status(exc.status_code, exc.code, str(exc))
             return self.success({})
+
+        async def vector_index_operation(knowledge_base_uuid, request_context, *, write):
+            payload = await group.require_json_object() if write else {}
+            payload['kb_uuid'] = knowledge_base_uuid
+            try:
+                result = await self.ap.application_api.execute(
+                    'knowledge.vector_index.set' if write else 'knowledge.vector_index.get', request_context, payload
+                )
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            response = self.success(data=result)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
+
+        @self.route(
+            '/<knowledge_base_uuid>/vector-index',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def read_vector_index(knowledge_base_uuid: str, request_context: RequestContext):
+            return await vector_index_operation(knowledge_base_uuid, request_context, write=False)
+
+        @self.route(
+            '/<knowledge_base_uuid>/vector-index',
+            methods=['PUT'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def update_vector_index(knowledge_base_uuid: str, request_context: RequestContext):
+            return await vector_index_operation(knowledge_base_uuid, request_context, write=True)
 
         @self.route(
             '/<knowledge_base_uuid>/files',
