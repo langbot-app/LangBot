@@ -87,6 +87,7 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'knowledge_bases': 'workspace_uuid',
     'knowledge_base_files': 'workspace_uuid',
     'knowledge_base_chunks': 'workspace_uuid',
+    'knowledge_file_versions': 'workspace_uuid',
     'knowledge_documents': 'workspace_uuid',
     'knowledge_text_chunks': 'workspace_uuid',
     'webhooks': 'workspace_uuid',

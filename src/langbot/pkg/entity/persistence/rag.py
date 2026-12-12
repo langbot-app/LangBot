@@ -100,6 +100,8 @@ class File(Base):
     # Server-owned engine identity; the public Host file UUID never changes.
     engine_document_id = sqlalchemy.Column(sqlalchemy.Text, nullable=True)
     artifact_id = sqlalchemy.Column(sqlalchemy.String(40), nullable=True)
+    index_generation = sqlalchemy.Column(sqlalchemy.String(128), nullable=True)
+    document_version = sqlalchemy.Column(sqlalchemy.Integer, nullable=False, default=0, server_default='0')
 
     __table_args__ = (
         sqlalchemy.UniqueConstraint('workspace_uuid', 'uuid', name='uq_knowledge_base_files_workspace_uuid'),
@@ -116,6 +118,25 @@ class File(Base):
             ondelete='RESTRICT',
         ),
         sqlalchemy.Index('ix_knowledge_base_files_workspace_kb', 'workspace_uuid', 'kb_id'),
+    )
+
+
+class KnowledgeFileVersion(Base):
+    """Immutable Markdown revisions. The owning file supplies the knowledge-base identity."""
+
+    __tablename__ = 'knowledge_file_versions'
+    workspace_uuid = sqlalchemy.Column(sqlalchemy.String(36), primary_key=True)
+    file_id = sqlalchemy.Column(sqlalchemy.String(255), primary_key=True)
+    version = sqlalchemy.Column(sqlalchemy.Integer, primary_key=True)
+    markdown = sqlalchemy.Column(sqlalchemy.Text, nullable=False)
+    created_at = sqlalchemy.Column(sqlalchemy.DateTime, nullable=False, server_default=sqlalchemy.func.now())
+
+    __table_args__ = (
+        sqlalchemy.ForeignKeyConstraint(
+            ['workspace_uuid', 'file_id'],
+            ['knowledge_base_files.workspace_uuid', 'knowledge_base_files.uuid'],
+            ondelete='CASCADE',
+        ),
     )
 
 

@@ -133,6 +133,19 @@ class RAGRuntimeService:
             )
         await self.text_store.upsert(execution_context, kb, ids, documents, metadatas)
 
+    async def _vector_file_ids(self, execution_context, kb, file_ids):
+        """Vector backends address each physical generation; callers address stable Host files."""
+        file = persistence_rag.File
+        query = sqlalchemy.select(file.uuid, file.index_generation).where(
+            file.workspace_uuid == execution_context.workspace_uuid,
+            file.kb_id == kb,
+            file.uuid.in_(file_ids),
+            file.index_generation.is_not(None),
+        )
+        async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid) as uow:
+            active = dict((await uow.execute(query)).all())
+        return [active.get(file_id, file_id) for file_id in file_ids]
+
     async def vector_search(
         self,
         execution_context: ExecutionContext,
@@ -157,6 +170,8 @@ class RAGRuntimeService:
                 query_text=query_text,
                 vector_weight=vector_weight,
             )
+        if top_k <= 0:
+            return []
         if mode == 'full_text' or search_type == 'full_text':
             return await self.text_store.search(execution_context, kb, query_text, top_k, filters)
         if search_type not in ('vector', 'hybrid') or not query_vector:
@@ -169,17 +184,26 @@ class RAGRuntimeService:
 
         hybrid = search_type == 'hybrid' and weight < 1
         limit = max(top_k * 3, 20) if hybrid or filters else top_k
-        hits = await self.ap.vector_db_mgr.search(
-            execution_context=execution_context,
-            knowledge_base_uuid=kb,
-            query_vector=query_vector,
-            limit=limit,
-            filter={'file_id': filters['file_id']} if filters and 'file_id' in filters else None,
-        )
-        # Recheck filters against authoritative metadata. A failed dual write
-        # can leave an orphan vector, which must never become a search result.
-        ids = [hit['metadata']['uuid'] for hit in hits]
-        chunks = await self.text_store.get_by_ids(execution_context, kb, ids, filters)
+        vector_filter = None
+        if filters and isinstance(filters.get('file_id'), str):
+            (physical,) = await self._vector_file_ids(execution_context, kb, [filters['file_id']])
+            vector_filter = {'file_id': physical}
+        requested = limit
+        while True:
+            hits = await self.ap.vector_db_mgr.search(
+                execution_context=execution_context,
+                knowledge_base_uuid=kb,
+                query_vector=query_vector,
+                limit=requested,
+                filter=vector_filter,
+            )
+            # A pending revision or failed dual write may leave its vectors ahead of live results.
+            # Only hydrate visible SQL rows; increase the candidate set when these would crowd it out.
+            ids = [hit['metadata']['uuid'] for hit in hits]
+            chunks = await self.text_store.get_by_ids(execution_context, kb, ids, filters)
+            if len(chunks) >= limit or len(hits) < requested or requested >= 16384:
+                break
+            requested = min(16384, requested * 2)
         if not hybrid:
             return [
                 {'id': key, 'distance': hit['distance'], 'metadata': chunks[key]['metadata']}
@@ -218,15 +242,20 @@ class RAGRuntimeService:
         if mode == 'full_text':
             return await self.text_store.delete(execution_context, kb, file_ids, filters)
         if file_ids:
+            physical = await self._vector_file_ids(execution_context, kb, file_ids) if mode != 'legacy' else file_ids
             await self.ap.vector_db_mgr.delete_by_file_id(
-                execution_context=execution_context, knowledge_base_uuid=kb, file_ids=file_ids
+                execution_context=execution_context, knowledge_base_uuid=kb, file_ids=physical
             )
             count = len(file_ids)
         else:
             if mode != 'legacy' and set(filters) != {'file_id'}:
                 raise ValueError('Vector-enabled Host collections require a file_id deletion filter')
+            physical_filter = filters
+            if mode != 'legacy' and isinstance(filters.get('file_id'), str):
+                (physical,) = await self._vector_file_ids(execution_context, kb, [filters['file_id']])
+                physical_filter = {'file_id': physical}
             count = await self.ap.vector_db_mgr.delete_by_filter(
-                execution_context=execution_context, knowledge_base_uuid=kb, filter=filters
+                execution_context=execution_context, knowledge_base_uuid=kb, filter=physical_filter
             )
         if mode != 'legacy':
             return await self.text_store.delete(execution_context, kb, file_ids, filters)

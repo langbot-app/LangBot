@@ -146,6 +146,86 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
             )
             return self.success({'task_id': task_id})
 
+        async def document_operation(action, context, kb_id, *, file_id=None, version=None, has_body=False):
+            payload = await group.require_json_object() if has_body else {}
+            payload['kb_uuid'] = kb_id
+            if file_id is not None:
+                payload['file_id'] = file_id
+                quart.g.operation_log_resource_id = file_id
+            if version is not None:
+                payload['version'] = version
+            try:
+                result = await self.ap.application_api.execute(f'knowledge.document.{action}', context, payload)
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+            response = self.success(data=result)
+            response.headers['Cache-Control'] = 'private, no-store'
+            return response
+
+        @self.route(
+            '/<knowledge_base_uuid>/documents',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def create_document(knowledge_base_uuid: str, request_context: RequestContext):
+            return await document_operation('create', request_context, knowledge_base_uuid, has_body=True)
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/document',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def read_document(knowledge_base_uuid: str, file_id: str, request_context: RequestContext):
+            return await document_operation('get', request_context, knowledge_base_uuid, file_id=file_id)
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/document',
+            methods=['PUT'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def save_document(knowledge_base_uuid: str, file_id: str, request_context: RequestContext):
+            return await document_operation(
+                'save', request_context, knowledge_base_uuid, file_id=file_id, has_body=True
+            )
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/versions',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def list_document_versions(knowledge_base_uuid: str, file_id: str, request_context: RequestContext):
+            return await document_operation('versions', request_context, knowledge_base_uuid, file_id=file_id)
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/versions/<int:version>',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def read_document_version(
+            knowledge_base_uuid: str, file_id: str, version: int, request_context: RequestContext
+        ):
+            return await document_operation(
+                'version', request_context, knowledge_base_uuid, file_id=file_id, version=version
+            )
+
+        @self.route(
+            '/<knowledge_base_uuid>/files/<file_id>/versions/<int:version>/restore',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def restore_document_version(
+            knowledge_base_uuid: str, file_id: str, version: int, request_context: RequestContext
+        ):
+            return await document_operation(
+                'restore', request_context, knowledge_base_uuid, file_id=file_id, version=version, has_body=True
+            )
+
         @self.route(
             '/<knowledge_base_uuid>/files/artifact',
             methods=['POST'],

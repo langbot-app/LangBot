@@ -631,3 +631,138 @@ async def test_read_passages_returns_ordered_scoped_source_text(runtime, databas
         await conn.execute(sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(deleting=True))
     with pytest.raises(WorkspaceNotFoundError):
         await runtime.read_passages(CONTEXT, chunk_id='qa2')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['full_text', 'hybrid'])
+async def test_revision_visibility_and_failed_rebuild(runtime, database, tmp_path, mode):
+    from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+    from langbot.pkg.rag.service.runtime import RAGRuntimeService
+    from langbot.pkg.vector.mgr import VectorDBManager
+    from langbot.pkg.vector.vdbs.chroma import ChromaVectorDatabase
+
+    ap = runtime.ap
+    await run_alembic_stamp(database, '0068_session_push_webhooks')
+    await run_alembic_upgrade(database, '0069_knowledge_full_text')
+    ap.rag_runtime_service = service = RAGRuntimeService(ap)
+    file = await seed(runtime, status='completed')
+    runtime.knowledge_base_entity.knowledge_engine_plugin_id = LANGRAG_PLUGIN_ID
+    runtime.knowledge_base_entity.retrieval_mode = mode
+    await ap.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(retrieval_mode=mode)
+    )
+    if mode == 'hybrid':
+        ap.instance_config = SimpleNamespace(data={'vdb': {'use': 'chroma'}})
+        ap.vector_db_mgr = VectorDBManager(ap)
+        ap.vector_db_mgr.vector_db = ChromaVectorDatabase(ap, base_path=tmp_path / 'vectors')
+    store = service.text_store
+
+    async def upsert(doc_id, text, vector, count=1):
+        await service.vector_upsert(
+            CONTEXT,
+            'kb-a',
+            [vector] * count if mode == 'hybrid' else None,
+            [f'{doc_id}_{i}' for i in range(count)],
+            [{'document_id': doc_id, 'file_id': doc_id, 'chunk_index': i} for i in range(count)],
+            [text] * count,
+        )
+
+    async def ingest(_plugin, request):
+        doc_id = request['file_object']['metadata']['document_id']
+        text = request['parsed_content']['text']
+        await upsert(doc_id, text, [1.0, 0.0])
+        if text == 'failure':
+            return {'document_id': doc_id, 'status': 'failed', 'error_message': 'second batch failed'}
+        return {'document_id': doc_id, 'status': 'completed'}
+
+    try:
+        await upsert(file.uuid, 'yesterday', [0.1, 0.9], count=2)
+        await upsert('sibling', 'neighbor', [0.0, 1.0])
+        ap.plugin_connector.call_rag_ingest.side_effect = ingest
+        with pytest.raises(ValueError, match='second batch failed'):
+            await runtime.stage_markdown_index(CONTEXT, file, 'failure')
+        gen = await runtime.stage_markdown_index(CONTEXT, file, 'tomorrow')
+        for hidden in ('tomorrow', 'failure'):
+            assert not await store.search(CONTEXT, 'kb-a', hidden, 10)
+        assert (await runtime.read_passages(CONTEXT, document_id=file.uuid))['items'][0]['text'] == 'yesterday'
+        if mode == 'hybrid':
+            assert (await service.vector_search(CONTEXT, 'kb-a', [1.0, 0.0], 1))[0]['metadata']['text'] == 'yesterday'
+        async with ap.persistence_mgr.tenant_write_uow(CONTEXT.workspace_uuid, operation='knowledge'):
+            await runtime.publish_markdown_index(CONTEXT, file, gen)
+        # A lost commit acknowledgement must not allow a retry to discard the published index.
+        await runtime.discard_markdown_index(CONTEXT, gen)
+        await runtime.discard_markdown_index(CONTEXT, file.uuid)
+        assert not await store.search(CONTEXT, 'kb-a', 'yesterday', 10)
+        assert (await store.search(CONTEXT, 'kb-a', 'neighbor', 1))[0]['id'] == 'sibling_0'
+        assert (await runtime.read_passages(CONTEXT, document_id=file.uuid))['items'] == [
+            {'chunk_id': f'{gen}_0', 'position': 0, 'text': 'tomorrow'}
+        ]
+        with pytest.raises(WorkspaceNotFoundError):
+            await runtime.read_passages(CONTEXT, chunk_id=f'{file.uuid}_1')
+        if mode == 'hybrid':
+            (hit,) = await service.vector_search(CONTEXT, 'kb-a', [1.0, 0.0], 1, filters={'file_id': file.uuid})
+            assert hit['metadata']['file_id'] == file.uuid and hit['metadata']['text'] == 'tomorrow'
+            assert (await ap.vector_db_mgr.list_by_filter(CONTEXT, 'kb-a'))[1] == 2
+        blank = await runtime.stage_markdown_index(CONTEXT, file, '')
+        async with ap.persistence_mgr.tenant_write_uow(CONTEXT.workspace_uuid, operation='knowledge'):
+            await runtime.publish_markdown_index(CONTEXT, file, blank)
+        await runtime.discard_markdown_index(CONTEXT, gen)
+        assert not (await runtime.read_passages(CONTEXT, document_id=file.uuid))['items']
+        assert (await store.list_chunks(CONTEXT, 'kb-a'))[1] == 1
+        await service.vector_delete(CONTEXT, 'kb-a', file_ids=['sibling'])
+        assert not (await runtime.read_passages(CONTEXT, document_id=file.uuid))['items']
+    finally:
+        if mode == 'hybrid':
+            await ap.vector_db_mgr.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_markdown_version_migration_preserves_files_and_enforces_ownership(database):
+    from langbot.pkg.entity.persistence.rag import KnowledgeFileVersion
+
+    await create_schema(database)
+    async with database.begin() as conn:
+        await conn.execute(
+            sa.insert(File).values(uuid='old', workspace_uuid='workspace-a', kb_id='kb-a', file_name='old.md')
+        )
+        await conn.execute(sa.text('ALTER TABLE knowledge_base_files DROP COLUMN document_version'))
+        await conn.execute(sa.text('ALTER TABLE knowledge_base_files DROP COLUMN index_generation'))
+    await run_alembic_stamp(database, '0070_knowledge_file_names')
+    await run_alembic_upgrade(database, '0071_knowledge_file_versions')
+    async with database.begin() as conn:
+        if database.dialect.name == 'postgresql':
+            assert (
+                await conn.execute(
+                    sa.text(
+                        "SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'knowledge_file_versions'::regclass"
+                    )
+                )
+            ).one() == (True, True)
+            await conn.execute(sa.text("SET LOCAL langbot.workspace_uuid = 'workspace-a'"))
+        assert (await conn.execute(sa.select(File.file_name, File.document_version, File.index_generation))).one() == (
+            'old.md',
+            0,
+            None,
+        )
+        await conn.execute(
+            sa.insert(KnowledgeFileVersion).values(
+                workspace_uuid='workspace-a', file_id='old', version=1, markdown='old'
+            )
+        )
+    with pytest.raises(sa.exc.DBAPIError):
+        async with database.begin() as conn:
+            if database.dialect.name == 'postgresql':
+                await conn.execute(sa.text("SET LOCAL langbot.workspace_uuid = 'workspace-b'"))
+            await conn.execute(
+                sa.insert(KnowledgeFileVersion).values(
+                    workspace_uuid='workspace-b', file_id='old', version=2, markdown='other'
+                )
+            )
+    with pytest.raises(RuntimeError, match='before downgrade'):
+        await run_alembic_downgrade(database, '0070_knowledge_file_names')
+    async with database.begin() as conn:
+        if database.dialect.name == 'postgresql':
+            await conn.execute(sa.text("SET LOCAL langbot.workspace_uuid = 'workspace-a'"))
+        await conn.execute(sa.delete(File).where(File.uuid == 'old'))
+        assert not (await conn.execute(sa.select(KnowledgeFileVersion.file_id))).all()
+    await run_alembic_downgrade(database, '0070_knowledge_file_names')

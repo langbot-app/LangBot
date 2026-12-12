@@ -128,6 +128,7 @@ class LangRAG(KnowledgeEngine):
         return [
             KnowledgeEngineCapability.DOC_INGESTION,
             KnowledgeEngineCapability.DOC_PARSING,
+            "parsed_markdown",
         ]
 
     # ========== Lifecycle Hooks ==========
@@ -260,7 +261,7 @@ class LangRAG(KnowledgeEngine):
         expansion only needs one representative vector per adjacent unit
         because the stored metadata ``text`` field carries the display context.
         """
-        doc_id = meta.get("document_id", "")
+        doc_id = meta.get("index_generation") or meta.get("document_id", "")
         index_type = meta.get("index_type", "chunk")
 
         if index_type == "parent_child":
@@ -461,7 +462,7 @@ class LangRAG(KnowledgeEngine):
             # 1. Parse file content (prefer pre-parsed content from external Parser plugin)
             sections = None
             doc_metadata = None
-            if context.parsed_content and context.parsed_content.text:
+            if context.parsed_content is not None:
                 stage_started = telemetry.start_timer()
                 text_content = context.parsed_content.text
                 parser_source = "external"
@@ -532,13 +533,19 @@ class LangRAG(KnowledgeEngine):
             telemetry_text_length = len(text_content) if text_content else 0
             telemetry_content_hash = hash_text(text_content)
 
-            if not text_content:
+            # Return the parser output before chunking. Overlapping chunks cannot reconstruct it.
+            source = (
+                {"markdown": text_content}
+                if metadata_extra.get("return_markdown") and text_content is not None
+                else {}
+            )
+            if metadata_extra.get("parse_only") or not text_content:
                 telemetry_status = DocumentStatus.COMPLETED
-                logger.warning(f"No text content extracted from file: {filename}")
                 return IngestionResult(
                     document_id=doc_id,
                     status=DocumentStatus.COMPLETED,
                     chunks_created=0,
+                    metadata=source,
                 )
 
             # 3. Build chunks via strategy (async generator)
@@ -616,6 +623,7 @@ class LangRAG(KnowledgeEngine):
                 document_id=doc_id,
                 status=DocumentStatus.COMPLETED,
                 chunks_created=total_stored,
+                metadata=source,
             )
 
         except Exception as e:

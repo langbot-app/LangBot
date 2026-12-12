@@ -15,11 +15,12 @@ from ....entity.persistence import rag as persistence_rag
 from ....rag.errors import KnowledgeIngestionInProgressError
 from ....rag.knowledge.settings import LANGRAG_PLUGIN_ID, retrieval_mode
 from ....workspace.errors import WorkspaceNotFoundError
+from .knowledge_documents import KnowledgeDocumentService, validate_document_name
 from .secrets import redact_secrets, restore_secret_placeholders
 from .tenant import TenantContext, require_workspace_uuid
 
 
-class KnowledgeService:
+class KnowledgeService(KnowledgeDocumentService):
     """知识库服务"""
 
     ap: app.Application
@@ -502,22 +503,17 @@ class KnowledgeService:
             .where(persistence_rag.File.kb_id == kb_uuid)
         )
         files = result.all()
-        return [self.ap.persistence_mgr.serialize_model(persistence_rag.File, file) for file in files]
+        return [
+            self.ap.persistence_mgr.serialize_model(persistence_rag.File, file, masked_columns=['index_generation'])
+            for file in files
+        ]
 
     async def rename_file(self, context: RequestContext, kb_uuid: str, file_id: str, file_name: str) -> dict:
         """Rename the knowledge file without changing its original, storage path, or index."""
         from ....api.authz import Permission, require_permission
 
         require_permission(context, Permission.RESOURCE_MANAGE)
-        name = file_name.strip()
-        if (
-            not name
-            or len(name) > 255
-            or name in {'.', '..'}
-            or any(c in name for c in '/\\')
-            or any(ord(c) < 32 or ord(c) == 127 for c in file_name)
-        ):
-            raise ValueError('Invalid document name')
+        name = validate_document_name(file_name)
 
         file, kb = persistence_rag.File, persistence_rag.KnowledgeBase
         scope = (

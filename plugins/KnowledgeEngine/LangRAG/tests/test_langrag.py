@@ -183,6 +183,28 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plugin.search["query_text"], "星港")
         self.assertEqual(response.results[0].content[0]["text"], "# 星港列车")
 
+    async def test_full_markdown_is_captured_before_chunking_and_can_be_read_without_indexing(self):
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        source = "# 手册\n\n" + "带 **格式** 的段落。\n\n" * 32
+        context = ingest_context(source)
+        context.file_object.metadata.extra = {"return_markdown": True}
+        result = await engine.ingest(context)
+        self.assertGreater(result.chunks_created, 1)
+        self.assertEqual(result.metadata["markdown"], source)
+
+        plugin.upserts.clear()
+        context.parsed_content = None
+        context.file_object.metadata.filename = "original.md"
+        context.file_object.metadata.extra["parse_only"] = True
+        async def read_original(_path):
+            return source.encode()
+        plugin.get_knowledge_file_stream = read_original
+        result = await engine.ingest(context)
+        self.assertEqual(result.metadata["markdown"], source)
+        self.assertEqual(result.chunks_created, 0)
+        self.assertFalse(plugin.upserts)
+
     async def test_ingest_uses_external_parse_result_without_reading_file(self):
         engine = LangRAG()
         plugin = RecordingIngestPlugin()
