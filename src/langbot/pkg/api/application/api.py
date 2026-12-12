@@ -21,7 +21,10 @@ from .streaming import isolated_stream
 
 class ApplicationAPI:
     def __init__(self, ap, *, operations: Iterable[Operation] | None = None):
+        from .reminders import RUN_OPERATIONS, operations as reminder_operations
+
         self.ap = ap
+        self._run_operations = RUN_OPERATIONS
         if operations is None:
             from .service_operations import operations as service_operations
             from .auxiliary import operations as auxiliary_operations
@@ -32,7 +35,6 @@ class ApplicationAPI:
             from .artifact_operations import operations as artifact_operations
             from .assistant_operations import operations as assistant_operations
             from .web_operations import operations as web_operations
-            from .reminders import operations as reminder_operations
 
             operations = [
                 *service_operations(),
@@ -61,9 +63,8 @@ class ApplicationAPI:
         allows exactly this one operation.
         """
         from .processor_context import build_processor_request_context
-        from .reminders import RUN_OPERATIONS
 
-        if operation_id not in RUN_OPERATIONS:
+        if operation_id not in self._run_operations:
             raise PermissionDeniedError(operation_id)
         authorization = session.get('authorization') or {}
         context = await build_processor_request_context(
@@ -109,10 +110,9 @@ class ApplicationAPI:
             PrincipalType.PLUGIN,
         }:
             raise AuthenticationDeniedError('This principal cannot invoke Workspace management operations')
-        # Plugin-only operations still report a missing Workspace permission as
-        # permission_denied. Principal restrictions remain authoritative after
-        # the permission check, so an authorized account cannot invoke them.
-        if spec.operation_id.startswith(('schedule.self.', 'schedule.reminder.')):
+        # Preserve the documented denial when multiple access checks would fail.
+        permission_first = spec.authorization_order == 'permission_first'
+        if permission_first:
             require_permission(context, spec.permission)
         if spec.principals is not None and context.principal.principal_type not in spec.principals:
             raise AuthenticationDeniedError('This operation requires a different principal')
@@ -123,7 +123,8 @@ class ApplicationAPI:
             raise PermissionDeniedError('allowed_operation_ids')
         if context.allowed_operation_ids is not None and spec.operation_id not in context.allowed_operation_ids:
             raise PermissionDeniedError(spec.operation_id)
-        require_permission(context, spec.permission)
+        if not permission_first:
+            require_permission(context, spec.permission)
         try:
             payload = spec.input_type.model_validate(input)
         except ValidationError as exc:
@@ -253,13 +254,7 @@ class ApplicationAPI:
         )
         if not isinstance(principal_id, str) or not principal_id.strip():
             return
-        # These successful handlers already emit their richer domain records.
-        if outcome == 'ok' and spec.operation_id in {
-            'workspace.member.update',
-            'workspace.member.remove',
-            'workspace.invitation.create',
-            'settings.governance.update',
-        }:
+        if outcome == 'ok' and spec.success_audit == 'handler':
             return
         service = getattr(self.ap, 'workspace_settings_service', None)
         if service is None:

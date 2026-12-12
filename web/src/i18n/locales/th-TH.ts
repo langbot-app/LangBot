@@ -5076,6 +5076,7 @@ const thTH = {
       ok: 'สำเร็จ',
       denied: 'ถูกปฏิเสธ',
       error: 'ล้มเหลว',
+      unknown: 'ไม่ทราบผลลัพธ์',
     },
     actions: {
       content_publish: 'แชร์เนื้อหาไปยัง Space',

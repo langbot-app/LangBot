@@ -35,6 +35,7 @@ from .errors import (
     MarketplacePluginVersionNotFoundError,
 )
 from .archive import inspect_plugin_archive_metadata
+from .config_coercion import coerce_plugin_config
 from .certification import (
     AdmissionDisposition,
     PluginCertificationFacts,
@@ -389,6 +390,10 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             'failed_installations': 0,
             'missing_artifacts': 0,
         }
+
+    def installation_count(self, workspace_uuid: str) -> int:
+        """Count projected installations, including disabled plugins, without a Runtime call."""
+        return len(self._workspace_installations.get(workspace_uuid, ()))
 
     def _invalidate_workspace_caches(self, workspace_uuid: str | None = None) -> None:
         """Invalidate request-local synchronization observations."""
@@ -3345,6 +3350,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
     async def set_plugin_config(self, plugin_author: str, plugin_name: str, config: dict[str, Any]) -> dict[str, Any]:
         runtime_handler = self._runtime_handler()
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
+        install_info = setting.install_info if isinstance(setting.install_info, dict) else {}
+        config = coerce_plugin_config(config, install_info.get('_manifest'))
         next_revision = setting.runtime_revision + 1
         statement = (
             sqlalchemy.update(persistence_plugin.PluginSetting)

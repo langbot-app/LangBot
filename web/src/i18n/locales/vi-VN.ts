@@ -5157,6 +5157,7 @@ const viVN = {
       ok: 'Thành công',
       denied: 'Bị từ chối',
       error: 'Thất bại',
+      unknown: 'Không rõ kết quả',
     },
     actions: {
       content_publish: 'Chia sẻ nội dung lên Space',

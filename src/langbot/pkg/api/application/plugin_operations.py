@@ -24,6 +24,7 @@ from ...i18n import t
 from ...plugin.archive import inspect_plugin_archive_metadata
 from ...plugin.github import validate_github_plugin_install_info
 from ...plugin.github_mirror import GitHubSources
+from ...plugin.config_coercion import coerce_plugin_config
 from ...plugin.management import (
     count_plugin_components,
     normalize_plugin_asset_path,
@@ -262,7 +263,8 @@ async def _stored_config(ap, context, payload, plugin):
         .where(persistence_plugin.PluginSetting.plugin_name == payload.plugin_name)
     )
     config = result.scalar_one_or_none()
-    return config if config is not None else plugin['plugin_config']
+    stored = config if config is not None else plugin['plugin_config']
+    return coerce_plugin_config(stored, plugin.get('manifest') if isinstance(plugin, dict) else None)
 
 
 async def list_plugins(ap, context, payload):
@@ -300,6 +302,7 @@ async def get_config(ap, context, payload):
 async def update_config(ap, context, payload):
     plugin = await _get(ap, context, payload)
     config = restore_plugin_secret_placeholders(payload.config, await _stored_config(ap, context, payload, plugin))
+    config = coerce_plugin_config(config, plugin.get('manifest') if isinstance(plugin, dict) else None)
     await _fence(ap, context)
     await ap.plugin_connector.set_plugin_config(payload.author, payload.plugin_name, config)
     return {}

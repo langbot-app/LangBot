@@ -426,8 +426,8 @@ async def test_recursive_chain_and_workspace_operation_audit(host):
         PrincipalContext(PrincipalType.PLUGIN, installation_uuid='third'),
         WorkspaceContext('workspace', None, None, frozenset()),
     )
-    spec = SimpleNamespace(operation_id='bot.list', version='1', side_effect=False)
-    api = ApplicationAPI(host.ap, operations=[])
+    api = ApplicationAPI(host.ap)
+    spec = api.operation('bot.list')
     async with audit_action(host.ap, host.caller, 'call_tool'):
         with outbound_tool_call(host.ap, host.target) as first:
             with audit_correlation_scope(first):

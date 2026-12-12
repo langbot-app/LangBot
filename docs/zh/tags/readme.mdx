@@ -41,6 +41,8 @@ Workspace 身份只来自认证后的请求上下文，输入顶层的 `workspac
 
 API Key 可通过 `plugin.permissions.update` 或现有插件权限路由确认权限，但必须具备 `resource.manage` 以及每项 capability、Workspace 操作要求的全部权限，包括保留的授权，不能授予自己没有的权限。兼容模式仍须一次确认全部列出的权限 ID。操作日志记录确认者的 API Key。调用前可检查 `/api/v1/system/capabilities` 的 `operation.invoke`、`operation.stream`、`plugin.permissions.confirm_api_key` 标识。
 
+操作日志中的 `outcome` 为 `unknown`（结果未知）时，表示写操作已开始，但系统未能确认最终结果。重试前请先查询相关资源的当前状态，避免重复执行已生效的操作。
+
 ## 获取 API Key
 
 点击 WebUI 侧栏的 `API Keys` 按钮，创建一个 API Key。

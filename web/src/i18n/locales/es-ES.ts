@@ -5265,6 +5265,7 @@ const esES = {
       ok: 'Correcto',
       denied: 'Denegado',
       error: 'Fallido',
+      unknown: 'Resultado desconocido',
     },
     actions: {
       content_publish: 'Compartir contenido en Space',
