@@ -205,3 +205,13 @@ async def test_permission_denial_precedes_principal_restriction(host, name):
         with pytest.raises(ApplicationAPIException) as denied:
             await api.execute(name, context(allowed), {})
         assert denied.value.error.code == code
+
+
+def test_service_registration_requires_explicit_secret_permission():
+    from langbot.pkg.api.application.service_operations import _operation
+
+    async def get_record(context, include_secret: bool = False) -> dict:
+        return {}
+
+    with pytest.raises(TypeError, match='Missing secret permission'):
+        _operation('example.get', 'example_service', get_record, 'RESOURCE_VIEW', False)

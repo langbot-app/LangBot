@@ -170,6 +170,24 @@ async def test_member_mutations_preserve_owner_and_invitation_secret(foundation)
 
 
 @pytest.mark.asyncio
+async def test_invitation_created_before_delivery_is_cancelled(foundation, monkeypatch):
+    from langbot.pkg.workspace.invitation_delivery import InvitationDeliveryService
+
+    api, ap, context, _ = foundation
+    await ap.workspace_settings_service.set_operation_level(context.workspace_uuid, 1, dedupe_window_seconds=0)
+
+    async def cancel_delivery(self, **kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(InvitationDeliveryService, 'deliver_invitation', cancel_delivery)
+    with pytest.raises(asyncio.CancelledError):
+        await api.execute('workspace.invitation.create', context, {'email': 'pending@example.com'})
+    await ap.workspace_settings_service.flush_pending()
+    records = (await api.execute('settings.operation_logs.list', context, {}))['records']
+    assert [(row['action'], row['outcome']) for row in records] == [('create', 'unknown'), ('member_invite', 'ok')]
+
+
+@pytest.mark.asyncio
 async def test_language_wizard_and_governance_persist_without_http(foundation):
     api, ap, context, _ = foundation
     assert (await api.execute('workspace.language.update', context, {'language': 'zh_Hans'}))['language'] == 'zh_Hans'
