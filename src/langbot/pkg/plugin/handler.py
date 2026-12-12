@@ -3017,11 +3017,13 @@ class RuntimeConnectionHandler(handler.Handler):
     async def remove_plugin_installation(
         self,
         binding: InstallationBinding,
+        *,
+        tombstone: bool = False,
     ) -> dict[str, Any]:
         with self.installation_scope(binding):
             return await self.call_action(
                 LangBotToRuntimeAction.REMOVE_PLUGIN_INSTALLATION,
-                RemovePluginInstallationRequest().model_dump(),
+                RemovePluginInstallationRequest(tombstone=tombstone).model_dump(exclude_defaults=True),
                 timeout=120,
             )
 

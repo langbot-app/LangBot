@@ -3,11 +3,13 @@ import wxoaMenu from './wxoa-menu/zh-Hant';
 import pipelineMigration from './pipeline-migration/zh-Hant';
 import pluginPermissions from './plugin-permissions/zh-Hant';
 import pluginCompat from './plugin-compat/zh-Hant';
+import pluginTombstone from './plugin-tombstone/zh-Hant';
 import pluginWebhooks from './plugin-webhooks/zh-Hant';
 import sessionPush from './session-push/zh-Hant';
 const zhHant = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -1285,6 +1287,9 @@ const zhHant = {
     spaceLoginProcessing: '正在透過 LangBot 帳號登入',
     spaceLoginProcessingDescription: '請稍候，正在完成登入...',
     spaceLoginSuccessDescription: '正在跳轉到 LangBot...',
+    desktopHandoffTitle: '已在 LangBot Desktop 中登入',
+    desktopHandoffDescription: '可以關閉此頁面，回到 LangBot Desktop 繼續。',
+    desktopLauncherOpening: '正在開啟 LangBot...',
     spaceLoginError: '登入失敗',
     spaceLoginNoCode: '缺少授權碼',
     backToLogin: '返回登入',

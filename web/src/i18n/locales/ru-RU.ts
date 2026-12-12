@@ -3,11 +3,13 @@ import slackSetup from './slack-setup/ru-RU';
 import pipelineMigration from './pipeline-migration/ru-RU';
 import pluginPermissions from './plugin-permissions/ru-RU';
 import pluginCompat from './plugin-compat/ru-RU';
+import pluginTombstone from './plugin-tombstone/ru-RU';
 import pluginWebhooks from './plugin-webhooks/ru-RU';
 import sessionPush from './session-push/ru-RU';
 const ruRU = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -1371,6 +1373,10 @@ const ruRU = {
     spaceLoginProcessingDescription:
       'Пожалуйста, подождите, пока мы завершим вход...',
     spaceLoginSuccessDescription: 'Перенаправление в LangBot...',
+    desktopHandoffTitle: 'Вход в LangBot Desktop выполнен',
+    desktopHandoffDescription:
+      'Можно закрыть эту страницу и вернуться в LangBot Desktop.',
+    desktopLauncherOpening: 'Открываем LangBot...',
     spaceLoginError: 'Ошибка входа',
     spaceLoginNoCode: 'Отсутствует код авторизации',
     backToLogin: 'Вернуться к входу',

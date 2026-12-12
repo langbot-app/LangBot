@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import configparser
 import contextlib
 import hashlib
@@ -877,22 +878,42 @@ def test_dify_agent_and_stale_recovery(deployment):
     case = 'dify-agent-stale'
     key = PLUGINS['dify'][1]
     with protocol_route(deployment, case, 'dify', {'app-type': 'agent'}) as (client, bot, runner, db, _):
+        first_start = len(vendor.snapshot())
         first = send_message(client, bot, 'AGENT_PROBE', sync=False)['accepted_message_id']
+        first_ingress = f'platform:{bot}:{first}'
         deadline = time.monotonic() + 30
         callbacks = []
-        while True:
+        has_final_text = False
+        images = []
+        while not (has_final_text and images):
             path, data = vendor.callbacks.get(timeout=max(0, deadline - time.monotonic()))
             if path != '/callback/' + case:
                 continue
+            assert data['session_id'] == f'session-{bot}'
             callbacks.append(data)
             text = ''.join(part.get('text', '') for part in data['message'])
             if data['is_final'] and 'AGENT_OK' in text:
-                break
-        images = [part for item in callbacks for part in item['message'] if part.get('type') == 'Image']
-        assert any('/dify/files/probe.png' in str(img.get('url', '')) for img in images), callbacks
-        fetched = httpx.get(images[0]['url'], trust_env=False, timeout=10)
-        assert fetched.status_code == 200 and fetched.content == simulators.PNG
-        terminal_conversation(db, bot, runner, f'platform:{bot}:{first}', 'completed')
+                has_final_text = True
+            images.extend(part for part in data['message'] if part.get('type') == 'Image')
+        downloads = [e for e in vendor.snapshot()[first_start:] if e['method'] == 'GET']
+        assert len(downloads) == 1, vendor.snapshot()[first_start:]
+        assert downloads[0]['path'] == '/dify' + simulators.DIFY_FILE_PATH
+        assert downloads[0]['auth_present'] is False and downloads[0]['raw_query'] == simulators.DIFY_FILE_QUERY
+        assert len(images) == 1 and not images[0].get('url'), images
+        encoded_image = str(images[0].get('base64', ''))
+        assert encoded_image.startswith('data:image/png;base64,'), images
+        assert base64.b64decode(encoded_image.split(',', 1)[1]) == simulators.PNG
+        terminal_conversation(db, bot, runner, first_ingress, 'completed')
+        run_id = db.execute(
+            "SELECT run_id FROM agent_run WHERE bot_id=? AND runner_id=? AND json_extract(metadata_json, '$.ingress_event_id')=?",
+            (bot, runner, first_ingress),
+        ).fetchone()[0]
+        completed_events = db.execute(
+            "SELECT data_json FROM agent_run_event WHERE run_id=? AND type='message.completed'",
+            (run_id,),
+        ).fetchall()
+        assert len(completed_events) == 1
+        assert len(json.loads(completed_events[0][0]).get('file_ids') or []) == 1
         wait_for(lambda: len(saved_session(db, runner, bot, key)) == 1, 'initial dify session not persisted')
         before = saved_session(db, runner, bot, key)
 
@@ -903,6 +924,9 @@ def test_dify_agent_and_stale_recovery(deployment):
         wait_for(lambda: saved_session(db, runner, bot, key) != before, 'recovered dify session not persisted')
         after = saved_session(db, runner, bot, key)
         assert after != before
+        assert list(after.keys()) == list(before.keys()) and len(after) == 1
+        recovered_id = next(iter(after.values()))
+        assert recovered_id and recovered_id != next(iter(before.values()))
         calls = [
             e['body']['conversation_id'] for e in vendor.snapshot()[start:] if e['path'] == '/dify/v1/chat-messages'
         ]

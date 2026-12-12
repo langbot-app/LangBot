@@ -3,11 +3,13 @@ import slackSetup from './slack-setup/th-TH';
 import pipelineMigration from './pipeline-migration/th-TH';
 import pluginPermissions from './plugin-permissions/th-TH';
 import pluginCompat from './plugin-compat/th-TH';
+import pluginTombstone from './plugin-tombstone/th-TH';
 import pluginWebhooks from './plugin-webhooks/th-TH';
 import sessionPush from './session-push/th-TH';
 const thTH = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -1333,6 +1335,9 @@ const thTH = {
     spaceLoginProcessing: 'กำลังเข้าสู่ระบบด้วยบัญชี LangBot',
     spaceLoginProcessingDescription: 'กรุณารอสักครู่ขณะดำเนินการเข้าสู่ระบบ...',
     spaceLoginSuccessDescription: 'กำลังเปลี่ยนเส้นทางไปยัง LangBot...',
+    desktopHandoffTitle: 'ลงชื่อเข้าใช้ LangBot Desktop แล้ว',
+    desktopHandoffDescription: 'ปิดหน้านี้แล้วกลับไปที่ LangBot Desktop ได้เลย',
+    desktopLauncherOpening: 'กำลังเปิด LangBot...',
     spaceLoginError: 'เข้าสู่ระบบล้มเหลว',
     spaceLoginNoCode: 'ไม่พบรหัสยืนยันสิทธิ์',
     backToLogin: 'กลับไปหน้าเข้าสู่ระบบ',

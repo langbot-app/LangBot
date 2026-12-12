@@ -9,11 +9,11 @@ metadata:
     vi_VN: {{ webhook_label }}
     es_ES: {{ webhook_label }}
   description:
-    en_US: '{{ webhook_description }}'
-    zh_Hans: '{{ webhook_description }}'
-    th_TH: '{{ webhook_description }}'
-    vi_VN: '{{ webhook_description }}'
-    es_ES: '{{ webhook_description }}'
+    en_US: {{ webhook_description | yaml_string }}
+    zh_Hans: {{ webhook_description | yaml_string }}
+    th_TH: {{ webhook_description | yaml_string }}
+    vi_VN: {{ webhook_description | yaml_string }}
+    es_ES: {{ webhook_description | yaml_string }}
 spec: {}
 execution:
   python:

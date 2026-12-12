@@ -3,11 +3,13 @@ import slackSetup from './slack-setup/es-ES';
 import pipelineMigration from './pipeline-migration/es-ES';
 import pluginPermissions from './plugin-permissions/es-ES';
 import pluginCompat from './plugin-compat/es-ES';
+import pluginTombstone from './plugin-tombstone/es-ES';
 import pluginWebhooks from './plugin-webhooks/es-ES';
 import sessionPush from './session-push/es-ES';
 const esES = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -1385,6 +1387,10 @@ const esES = {
     spaceLoginProcessingDescription:
       'Por favor espera mientras completamos tu inicio de sesión...',
     spaceLoginSuccessDescription: 'Redirigiendo a LangBot...',
+    desktopHandoffTitle: 'Sesión iniciada en LangBot Desktop',
+    desktopHandoffDescription:
+      'Puedes cerrar esta página y volver a LangBot Desktop.',
+    desktopLauncherOpening: 'Abriendo LangBot...',
     spaceLoginError: 'Error de inicio de sesión',
     spaceLoginNoCode: 'Falta el código de autorización',
     backToLogin: 'Volver al inicio de sesión',

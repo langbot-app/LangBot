@@ -9,11 +9,11 @@ metadata:
     vi_VN: {{ parser_label }}
     es_ES: {{ parser_label }}
   description:
-    en_US: '{{ parser_description }}'
-    zh_Hans: '{{ parser_description }}'
-    th_TH: '{{ parser_description }}'
-    vi_VN: '{{ parser_description }}'
-    es_ES: '{{ parser_description }}'
+    en_US: {{ parser_description | yaml_string }}
+    zh_Hans: {{ parser_description | yaml_string }}
+    th_TH: {{ parser_description | yaml_string }}
+    vi_VN: {{ parser_description | yaml_string }}
+    es_ES: {{ parser_description | yaml_string }}
 spec:
   supported_mime_types:
     - application/pdf

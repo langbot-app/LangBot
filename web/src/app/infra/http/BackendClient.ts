@@ -156,6 +156,7 @@ import type {
   PluginSpaceUploadResult,
   PluginGithubSyncPayload,
   PluginGithubSyncResult,
+  PluginTombstoneInfo,
 } from '@/app/infra/entities/plugin';
 import type { I18nObject } from '@/app/infra/entities/common';
 import { GetBotLogsRequest } from '@/app/infra/http/requestParam/bots/GetBotLogsRequest';
@@ -1861,6 +1862,26 @@ export class BackendClient extends BaseHttpClient {
     return this.post(`/api/v1/plugins/${author}/${name}/upgrade`);
   }
 
+  // ============ Plugin idle cleanup (tombstone) ============
+  public getPluginTombstoneInfo(): Promise<PluginTombstoneInfo> {
+    return this.get('/api/v1/plugins/tombstone');
+  }
+
+  public dismissPluginTombstoneNotice(): Promise<PluginTombstoneInfo> {
+    return this.post('/api/v1/plugins/tombstone/dismiss');
+  }
+
+  public restorePlugin(
+    author: string,
+    name: string,
+  ): Promise<AsyncTaskCreatedResp> {
+    return this.post(`/api/v1/plugins/${author}/${name}/restore`);
+  }
+
+  public restoreAllPlugins(): Promise<AsyncTaskCreatedResp> {
+    return this.post('/api/v1/plugins/tombstone/restore-all');
+  }
+
   // ============ MCP API ============
   public getMCPServers(): Promise<ApiRespMCPServers> {
     return this.get('/api/v1/mcp/servers');
@@ -2775,6 +2796,24 @@ export class BackendClient extends BaseHttpClient {
       },
       { skipWorkspace: true },
     );
+  }
+
+  /** Redeems a one-time LangBot Desktop window code for its Account session. */
+  public async redeemLauncherCode(
+    code: string,
+  ): Promise<{ token: string; user: string; workspace_uuid?: string }> {
+    const response = await this.instance.post(
+      '/api/v1/user/launcher-session/redeem',
+      { code },
+      { skipWorkspace: true } as RequestConfig,
+    );
+    if (response.data.code !== 0) {
+      throw {
+        code: response.data.code,
+        msg: response.data.msg || 'Unknown error',
+      };
+    }
+    return response.data.data;
   }
 
   public async bindSpaceAccount(

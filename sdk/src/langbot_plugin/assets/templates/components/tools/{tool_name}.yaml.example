@@ -9,14 +9,14 @@ metadata:
     vi_VN: {{ tool_label }}
     es_ES: {{ tool_label }}
   description:
-    en_US: '{{ tool_description }}'
-    zh_Hans: '{{ tool_description }}'
-    th_TH: '{{ tool_description }}'
-    vi_VN: '{{ tool_description }}'
-    es_ES: '{{ tool_description }}'
+    en_US: {{ tool_description | yaml_string }}
+    zh_Hans: {{ tool_description | yaml_string }}
+    th_TH: {{ tool_description | yaml_string }}
+    vi_VN: {{ tool_description | yaml_string }}
+    es_ES: {{ tool_description | yaml_string }}
 spec:
   parameters: {}
-  llm_prompt: '{{ tool_description }}'
+  llm_prompt: {{ tool_description | yaml_string }}
 execution:
   python:
     path: {{ tool_name }}.py

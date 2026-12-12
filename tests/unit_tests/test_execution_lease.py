@@ -28,6 +28,7 @@ from langbot.pkg.utils.execution_lease import (
     reconcile_execution_leases,
     register_execution_scope,
     run_execution_lease_tick,
+    terminal_run_outcome,
 )
 from langbot.pkg.workspace.errors import (
     WorkspaceExecutionUnavailableError,
@@ -462,3 +463,47 @@ async def test_maintain_execution_leases_logs_reaps_survives_errors_and_warns_on
         )
     finally:
         await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ('event_type', 'data', 'expected'),
+    [
+        (
+            'run.failed',
+            {'code': 'runner.timeout', 'error': 'Action call_tool call timed out'},
+            ('timeout', 'Action call_tool call timed out'),
+        ),
+        (
+            'run.failed',
+            {'code': 'runner.timeout'},
+            ('timeout', 'runner.timeout'),
+        ),
+        (
+            'run.failed',
+            {'code': ' runner.timeout ', 'error': 'Worker timed out'},
+            ('timeout', 'Worker timed out'),
+        ),
+        (
+            'run.failed',
+            {'code': 'cancelled', 'error': 'Run cancelled'},
+            ('cancelled', 'Run cancelled'),
+        ),
+        (
+            'run.failed',
+            {'code': 'runner.error', 'error': 'boom'},
+            ('failed', 'boom'),
+        ),
+        (
+            'run.cancelled',
+            {'reason': 'user_stop'},
+            ('cancelled', 'user_stop'),
+        ),
+        (
+            'run.completed',
+            {'finish_reason': 'stop'},
+            ('completed', 'stop'),
+        ),
+    ],
+)
+def test_terminal_run_outcome_maps_reserved_failure_codes(event_type, data, expected) -> None:
+    assert terminal_run_outcome(event_type, data) == expected

@@ -2381,11 +2381,19 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         if not base_url:
             raise errors.RequesterError('Base URL required for model scanning')
 
+        native_anthropic = self._requester_name() == 'anthropic-messages'
         headers = {}
-        if api_key:
-            headers['Authorization'] = f'Bearer {api_key}'
-
         models_url = f'{base_url}/models'
+        if native_anthropic:
+            if not base_url.endswith('/v1'):
+                models_url = f'{base_url}/v1/models'
+            # Anthropic pages the list and returns 20 models by default.
+            models_url = f'{models_url}?limit=1000'
+            headers['anthropic-version'] = '2023-06-01'
+            if api_key:
+                headers['x-api-key'] = api_key
+        elif api_key:
+            headers['Authorization'] = f'Bearer {api_key}'
 
         try:
             async with httpx.AsyncClient(
@@ -2394,7 +2402,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 event_hooks=httpclient.httpx_response_limit_hooks(),
             ) as client:
                 response = await client.get(models_url, headers=headers)
-                if response.status_code == 404 and not base_url.rstrip('/').endswith('/v1'):
+                if not native_anthropic and response.status_code == 404 and not base_url.endswith('/v1'):
                     # Some OpenAI-compatible servers (notably a bare Ollama host,
                     # e.g. http://host:11434) expose the model list under /v1/models
                     # rather than /models. Providers whose configured base_url

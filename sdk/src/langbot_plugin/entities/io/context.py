@@ -462,6 +462,7 @@ class ApplyPluginInstallationRequest(pydantic.BaseModel):
 
 class RemovePluginInstallationRequest(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
+    tombstone: pydantic.StrictBool = False
 
 
 ActionEnvelopeContext = InstallationBinding | ActionContext

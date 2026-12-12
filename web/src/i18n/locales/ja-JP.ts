@@ -3,11 +3,13 @@ import wxoaMenu from './wxoa-menu/ja-JP';
 import pipelineMigration from './pipeline-migration/ja-JP';
 import pluginPermissions from './plugin-permissions/ja-JP';
 import pluginCompat from './plugin-compat/ja-JP';
+import pluginTombstone from './plugin-tombstone/ja-JP';
 import pluginWebhooks from './plugin-webhooks/ja-JP';
 import sessionPush from './session-push/ja-JP';
 const jaJP = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -1367,6 +1369,10 @@ const jaJP = {
     spaceLoginProcessingDescription:
       'ログインを完了しています。しばらくお待ちください...',
     spaceLoginSuccessDescription: 'LangBot にリダイレクト中...',
+    desktopHandoffTitle: 'LangBot Desktop にサインインしました',
+    desktopHandoffDescription:
+      'このページを閉じて LangBot Desktop に戻ってください。',
+    desktopLauncherOpening: 'LangBot を開いています...',
     spaceLoginError: 'ログインに失敗しました',
     spaceLoginNoCode: '認証コードがありません',
     backToLogin: 'ログインに戻る',

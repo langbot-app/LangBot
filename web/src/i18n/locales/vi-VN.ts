@@ -3,11 +3,13 @@ import slackSetup from './slack-setup/vi-VN';
 import pipelineMigration from './pipeline-migration/vi-VN';
 import pluginPermissions from './plugin-permissions/vi-VN';
 import pluginCompat from './plugin-compat/vi-VN';
+import pluginTombstone from './plugin-tombstone/vi-VN';
 import pluginWebhooks from './plugin-webhooks/vi-VN';
 import sessionPush from './session-push/vi-VN';
 const viVN = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -1357,6 +1359,10 @@ const viVN = {
     spaceLoginProcessingDescription:
       'Vui lòng chờ trong khi chúng tôi hoàn tất đăng nhập...',
     spaceLoginSuccessDescription: 'Đang chuyển hướng đến LangBot...',
+    desktopHandoffTitle: 'Đã đăng nhập LangBot Desktop',
+    desktopHandoffDescription:
+      'Bạn có thể đóng trang này và quay lại LangBot Desktop.',
+    desktopLauncherOpening: 'Đang mở LangBot...',
     spaceLoginError: 'Đăng nhập thất bại',
     spaceLoginNoCode: 'Thiếu mã ủy quyền',
     backToLogin: 'Quay lại đăng nhập',

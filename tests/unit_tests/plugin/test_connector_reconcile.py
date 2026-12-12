@@ -279,6 +279,21 @@ async def test_reconcile_reload_projects_certified_exact_artifact_to_shared_exec
 
 
 @pytest.mark.asyncio
+async def test_tombstoned_installation_is_not_registered_or_replayed():
+    binding = execution_binding('workspace-a')
+    setting = plugin_setting('01', 'a' * 64)
+    setting.tombstoned_at = datetime.datetime(2026, 12, 11)
+    connector = shared_connector([[binding]], {'workspace-a': [setting]})
+    connector.handler = runtime_handler()
+
+    await connector._prepare_connected_runtime()
+
+    connector.handler.register_installation_binding.assert_not_called()
+    connector.handler.reconcile_plugin_installations.assert_awaited_once_with((), timeout=300.0)
+    assert setting.enabled
+
+
+@pytest.mark.asyncio
 async def test_reconcile_reload_defaults_legacy_installation_to_dedicated_execution():
     binding = execution_binding('workspace-a')
     setting = plugin_setting('01', 'a' * 64)

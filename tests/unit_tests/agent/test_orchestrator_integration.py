@@ -2502,3 +2502,165 @@ async def test_activity_is_chat_only_even_with_legacy_agent_context(
     obsolete_sender.assert_not_awaited()
     if processor_type == 'agent':
         query.adapter.reply_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_runner_timeout_result_finalizes_run_as_timeout_before_host_deadline(clean_agent_state, monkeypatch):
+    from langbot.pkg.agent.runner import orchestrator as orchestrator_mod
+
+    recorded = []
+    monkeypatch.setattr(orchestrator_mod, 'record_execution', lambda *args, **kwargs: recorded.append(kwargs))
+
+    db_engine = clean_agent_state
+    usage = {'prompt_tokens': 12, 'completion_tokens': 4, 'total_tokens': 16}
+    plugin_connector = FakePluginConnector(
+        results=[
+            {
+                'type': 'run.failed',
+                'data': {
+                    'code': 'runner.timeout',
+                    'error': 'Action call_tool call timed out',
+                    'retryable': True,
+                },
+                'usage': usage,
+            }
+        ]
+    )
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 30
+
+    with pytest.raises(RunnerExecutionError) as exc_info:
+        [message async for message in orchestrator.run_from_query(query)]
+
+    assert exc_info.value.error_code == 'runner.timeout'
+    assert exc_info.value.retryable is True
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'timeout'
+    assert run['status_reason'] == 'Action call_tool call timed out'
+    assert run['usage'] == usage
+    assert recorded and recorded[-1]['outcome'] == 'timeout'
+
+
+@pytest.mark.asyncio
+async def test_invoker_timeout_exception_finalizes_run_as_timeout_before_host_deadline(clean_agent_state, monkeypatch):
+    from langbot.pkg.agent.runner import orchestrator as orchestrator_mod
+    from langbot_plugin.entities.io.errors import ActionCallTimeoutError
+
+    recorded = []
+    monkeypatch.setattr(orchestrator_mod, 'record_execution', lambda *args, **kwargs: recorded.append(kwargs))
+
+    db_engine = clean_agent_state
+    plugin_connector = FakePluginConnector(error=ActionCallTimeoutError('call_tool timed out'))
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 30
+
+    with pytest.raises(RunnerExecutionError) as exc_info:
+        [message async for message in orchestrator.run_from_query(query)]
+
+    assert exc_info.value.error_code == 'runner.timeout'
+    assert exc_info.value.retryable is True
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'timeout'
+    assert recorded and recorded[-1]['outcome'] == 'timeout'
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cancel_before_finalize_keeps_cancelled_telemetry_outcome(clean_agent_state, monkeypatch):
+    from langbot.pkg.agent.runner import orchestrator as orchestrator_mod
+    from langbot_plugin.entities.io.errors import ActionCallTimeoutError
+
+    recorded = []
+    monkeypatch.setattr(orchestrator_mod, 'record_execution', lambda *args, **kwargs: recorded.append(kwargs))
+
+    db_engine = clean_agent_state
+    plugin_connector = SelfFinalizingPluginConnector(
+        db_engine,
+        'cancelled',
+        error=ActionCallTimeoutError('call_tool timed out'),
+    )
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 30
+
+    with pytest.raises(RunnerExecutionError) as exc_info:
+        [message async for message in orchestrator.run_from_query(query)]
+
+    assert exc_info.value.error_code == 'runner.timeout'
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'cancelled'
+    assert recorded and recorded[-1]['outcome'] == 'cancelled'
+
+
+@pytest.mark.asyncio
+async def test_timeout_event_with_failing_observer_preserves_timeout_status_reason(clean_agent_state):
+    db_engine = clean_agent_state
+    plugin_connector = FakePluginConnector(
+        results=[
+            {
+                'type': 'run.failed',
+                'data': {
+                    'code': 'runner.timeout',
+                    'error': 'Action call_tool call timed out',
+                    'retryable': True,
+                },
+            }
+        ]
+    )
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    plan = orchestrator.query_bridge.build_plan(query)
+
+    async def failing_observer(_result_dict):
+        raise RuntimeError('observer broke after run.failed')
+
+    with pytest.raises(RuntimeError, match='observer broke after run.failed'):
+        [
+            item
+            async for item in orchestrator.run(
+                plan.event,
+                plan.binding,
+                bound_plugins=plan.bound_plugins,
+                adapter_context={'_execution_context': TEST_CONTEXT, '_result_observer': failing_observer},
+            )
+        ]
+
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'timeout'
+    assert run['status_reason'] == 'Action call_tool call timed out'
+
+
+@pytest.mark.asyncio
+async def test_persistence_timeout_after_concurrent_cancel_still_raises_runner_timeout(clean_agent_state, monkeypatch):
+    import time
+    from langbot.pkg.agent.runner import orchestrator as orchestrator_mod
+    from langbot.pkg.persistence.dialect import PersistenceWriteTimeoutError
+
+    recorded = []
+    monkeypatch.setattr(orchestrator_mod, 'record_execution', lambda *args, **kwargs: recorded.append(kwargs))
+
+    db_engine = clean_agent_state
+    plugin_connector = SelfFinalizingPluginConnector(
+        db_engine,
+        'cancelled',
+        results=[{'type': 'message.delta', 'data': {'chunk': {'role': 'assistant', 'content': 'hi'}}}],
+    )
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 5
+
+    async def timeout_on_append(*args, **kwargs):
+        plugin_connector.contexts[0]['runtime']['deadline_at'] = time.time() - 1
+        raise PersistenceWriteTimeoutError('write timed out')
+
+    monkeypatch.setattr(orchestrator.journal, 'append_run_result', timeout_on_append)
+
+    with pytest.raises(RunnerExecutionError) as exc_info:
+        [message async for message in orchestrator.run_from_query(query)]
+
+    assert exc_info.value.error_code == 'runner.timeout'
+    assert exc_info.value.retryable is True
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'cancelled'
+    assert recorded and recorded[-1]['outcome'] == 'cancelled'

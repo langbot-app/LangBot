@@ -272,7 +272,11 @@ class ChatMessageHandler(handler.MessageHandler):
                 self.ap.logger.error(f'Conversation({query.query_id}) Request Failed: {error_info}')
 
                 strategy = query.pipeline_config['output']['misc'].get('exception-handling', 'show-hint')
-                if strategy == 'hide':
+                from ....plugin.errors import PluginTombstonedError
+
+                if isinstance(e, RunnerNotFoundError) and isinstance(e.__cause__, PluginTombstonedError):
+                    user_notice = str(e.__cause__)
+                elif strategy == 'hide':
                     user_notice = None
                 elif strategy == 'show-error':
                     from ....telemetry.execution import redact_text

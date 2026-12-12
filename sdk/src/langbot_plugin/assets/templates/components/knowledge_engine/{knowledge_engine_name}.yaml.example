@@ -9,11 +9,11 @@ metadata:
     vi_VN: {{ knowledge_engine_label }}
     es_ES: {{ knowledge_engine_label }}
   description:
-    en_US: '{{ knowledge_engine_description }}'
-    zh_Hans: '{{ knowledge_engine_description }}'
-    th_TH: '{{ knowledge_engine_description }}'
-    vi_VN: '{{ knowledge_engine_description }}'
-    es_ES: '{{ knowledge_engine_description }}'
+    en_US: {{ knowledge_engine_description | yaml_string }}
+    zh_Hans: {{ knowledge_engine_description | yaml_string }}
+    th_TH: {{ knowledge_engine_description | yaml_string }}
+    vi_VN: {{ knowledge_engine_description | yaml_string }}
+    es_ES: {{ knowledge_engine_description | yaml_string }}
 spec:
   creation_schema:
     - name: chunk_size

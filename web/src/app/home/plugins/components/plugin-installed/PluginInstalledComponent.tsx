@@ -38,6 +38,7 @@ import {
   usePluginInstallTasks,
 } from '@/app/home/plugins/components/plugin-install-task';
 import { installableVersion } from '@/app/infra/entities/plugin';
+import { usePluginTombstone } from '@/app/home/plugins/components/plugin-tombstone';
 
 export interface PluginInstalledComponentRef {
   refreshPluginList: () => void;
@@ -103,6 +104,8 @@ const PluginInstalledComponent = forwardRef<
   const navigate = useNavigate();
   const { addTask, setSelectedTaskId } = usePluginInstallTasks();
   const { refreshPlugins, refreshMCPServers, refreshSkills } = useSidebarData();
+  const { refresh: refreshTombstones, restore: restorePlugin } =
+    usePluginTombstone();
   const [extensionList, setExtensionList] = useState<ExtensionCardVO[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [showOperationModal, setShowOperationModal] = useState(false);
@@ -193,6 +196,7 @@ const PluginInstalledComponent = forwardRef<
               status: plugin.status,
               debug: plugin.debug,
               hasUpdate,
+              tombstone: plugin.tombstone ?? null,
             }),
           );
         } else if (item.type === 'mcp') {
@@ -233,6 +237,9 @@ const PluginInstalledComponent = forwardRef<
       }
 
       setExtensionList(sortExtensionsWithDebugFirst(extensions));
+      // Keep the unloaded-plugin summary in step with the list (e.g. after
+      // an unloaded plugin was deleted).
+      if (!silent) void refreshTombstones();
     } catch (error) {
       console.error('Failed to fetch extension list:', error);
       if (!silent) setExtensionList([]);
@@ -625,6 +632,9 @@ const PluginInstalledComponent = forwardRef<
                           : undefined
                       }
                       onUploadToSpace={() => setSpaceUploadTarget(vo)}
+                      onRestoreClick={() =>
+                        void restorePlugin(vo.author, vo.name)
+                      }
                     />
                   </div>
                 ))}
@@ -647,6 +657,7 @@ const PluginInstalledComponent = forwardRef<
                       : undefined
                   }
                   onUploadToSpace={() => setSpaceUploadTarget(vo)}
+                  onRestoreClick={() => void restorePlugin(vo.author, vo.name)}
                 />
               </div>
             );

@@ -3,11 +3,13 @@ import wxoaMenu from './wxoa-menu/zh-Hans';
 import pipelineMigration from './pipeline-migration/zh-Hans';
 import pluginPermissions from './plugin-permissions/zh-Hans';
 import pluginCompat from './plugin-compat/zh-Hans';
+import pluginTombstone from './plugin-tombstone/zh-Hans';
 import pluginWebhooks from './plugin-webhooks/zh-Hans';
 import sessionPush from './session-push/zh-Hans';
 const zhHans = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -1290,6 +1292,9 @@ const zhHans = {
     spaceLoginProcessing: '正在通过 LangBot 账号登录',
     spaceLoginProcessingDescription: '请稍候，正在完成登录...',
     spaceLoginSuccessDescription: '正在跳转到 LangBot...',
+    desktopHandoffTitle: '已在 LangBot Desktop 中登录',
+    desktopHandoffDescription: '可以关闭此页面，回到 LangBot Desktop 继续。',
+    desktopLauncherOpening: '正在打开 LangBot...',
     spaceLoginError: '登录失败',
     spaceLoginNoCode: '缺少授权码',
     backToLogin: '返回登录',
