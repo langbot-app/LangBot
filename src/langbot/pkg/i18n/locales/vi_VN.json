@@ -1,4 +1,6 @@
 {
+  "Check what already ran. Send your task, this question and your answer in a new message.": "Kiểm tra các bước đã thực hiện. Gửi nhiệm vụ, câu hỏi này và câu trả lời của bạn trong một tin nhắn mới.",
+  "No answer was applied. Check what already ran and ask for a new prompt.": "Câu trả lời chưa được áp dụng. Kiểm tra các bước đã thực hiện và yêu cầu đặt lại câu hỏi.",
   "LangBot push test": "Kiểm tra gửi tin LangBot",
   "Regenerating reply": "Đang tạo lại phản hồi",
   "Last turn removed": "Đã xóa lượt trao đổi cuối",

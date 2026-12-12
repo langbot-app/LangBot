@@ -161,6 +161,7 @@ class NsjailWorkerController(stdio_client_controller.StdioClientController):
     """Track memory events for exactly one jail, even after nsjail removes it."""
 
     worker_label: str
+    oom_killed: bool = False
 
     async def run(self, new_connection_callback):
         attempt = None
@@ -188,6 +189,7 @@ class NsjailWorkerController(stdio_client_controller.StdioClientController):
                             .splitlines()
                         )
                         if int(events.get("oom_kill", 0)):
+                            self.oom_killed = True
                             logger.warning(
                                 "%s: OOM-killed (cgroup memory) in worker subtree",
                                 self.worker_label,

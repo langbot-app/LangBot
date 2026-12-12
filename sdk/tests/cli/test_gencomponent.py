@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import runpy
+from unittest.mock import AsyncMock, Mock
+
+import pytest
 import yaml
 
 from langbot_plugin.cli.commands import gencomponent
@@ -118,7 +122,11 @@ def test_generate_webhook_component_is_discoverable(tmp_path, monkeypatch):
     assert "class OrderPaidWebhook(Webhook):" in source
 
 
-def test_generate_runner_declares_usage_and_builds(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+async def test_generate_runner_declares_usage_and_builds(tmp_path, monkeypatch):
+    from langbot_plugin.api.entities.builtin.runner import RunnerContext
+    from langbot_plugin.api.proxies.runner import PermissionDeniedError
+    from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
     from langbot_plugin.cli.commands.buildplugin import build_plugin_process
     from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
 
@@ -140,4 +148,73 @@ def test_generate_runner_declares_usage_and_builds(tmp_path, monkeypatch):
     )
     assert component is not None
     assert component.spec["usages"] == ["agent"]
+    assert component.spec["permissions"] == {"knowledge_bases": ["retrieve"]}
+    assert component.spec["capabilities"] == {"knowledge_retrieval": True}
+    [selector] = component.spec["config"]
+    assert selector["type"] == "knowledge-base-multi-selector"
+    assert selector["default"] == []
+    assert (
+        "permissions"
+        not in yaml.safe_load((tmp_path / "manifest.yaml").read_text())["spec"]
+    )
     assert build_plugin_process(str(tmp_path / "dist"))
+
+    runner = runpy.run_path("components/runner/echo.py")[
+        component.execution.python.attr
+    ]()
+    handler = Mock()
+    handler.call_action = AsyncMock()
+    runner.bind_runtime(plugin_runtime_handler=handler)
+    ctx = RunnerContext.model_validate(
+        {
+            "run_id": "demo",
+            "trigger": {"type": "message.received"},
+            "event": {
+                "event_id": "event",
+                "event_type": "message.received",
+                "source": "test",
+            },
+            "input": {"text": "Welcome"},
+            "delivery": {"surface": "pipeline"},
+            "resources": {
+                "knowledge_bases": [{"kb_id": "docs", "operations": ["retrieve"]}]
+            },
+            "runtime": {},
+        }
+    )
+
+    async def reply():
+        [event] = [item async for item in runner.invoke(ctx)]
+        assert event.type == "run.completed"
+        return event.data["message"]["content"]
+
+    assert await reply() == "Received: Welcome"
+    handler.call_action.assert_not_called()
+    ctx.config[selector["name"]] = ["docs"]
+    handler.call_action.return_value = {
+        "results": [
+            {
+                "content": [
+                    {"type": "text", "text": "Welcome aboard!"},
+                    {"type": "image_url"},
+                ]
+            }
+        ]
+    }
+    assert await reply() == "Welcome aboard!"
+    assert handler.call_action.await_args.args[:2] == (
+        PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE,
+        {
+            "run_id": "demo",
+            "kb_id": "docs",
+            "query_text": "Welcome",
+            "top_k": 1,
+            "filters": {},
+        },
+    )
+    handler.call_action.return_value = {"results": []}
+    assert await reply() == "No matching text."
+    ctx.config[selector["name"]] = ["unbound"]
+    with pytest.raises(PermissionDeniedError):
+        await reply()
+    assert handler.call_action.await_count == 2

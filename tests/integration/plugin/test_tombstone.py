@@ -1,0 +1,136 @@
+import datetime
+import os
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.bstorage import BinaryStorage
+from langbot.pkg.entity.persistence.mcp import MCPServer
+from langbot.pkg.entity.persistence.operation_log import WorkspaceOperationLog
+from langbot.pkg.entity.persistence.plugin import PluginSetting
+from langbot.pkg.entity.persistence.user import User
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
+from langbot.pkg.persistence.plugin_idle import touch
+from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceMessageUsageDaily
+from langbot.pkg.plugin import tombstone
+from langbot.pkg.operation_trace.service import WorkspaceSettingsService
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('mode', 'postgres'), [('cloud', False), ('oss', False), ('oss', True)])
+async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
+    url = (
+        os.getenv('TEST_TOMBSTONE_EMPTY_POSTGRES_URL')
+        if postgres
+        else f'sqlite+aiosqlite:///{tmp_path / "roundtrip.db"}'
+    )
+    if not url:
+        pytest.skip('Requires disposable empty PostgreSQL database')
+    engine = create_async_engine(url)
+    tables = (
+        User,
+        WorkspaceMetadata,
+        Workspace,
+        WorkspaceMessageUsageDaily,
+        PluginSetting,
+        MCPServer,
+        BinaryStorage,
+        WorkspaceOperationLog,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(
+            lambda conn: Base.metadata.create_all(conn, tables=[model.__table__ for model in tables])
+        )
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def transaction(scope):
+        async with sessions.begin() as session:
+            yield SimpleNamespace(session=session, execute=session.execute, get_db_engine=lambda: engine)
+
+    limits = {'plugins.max': 2}
+    app = SimpleNamespace(
+        workspace_settings_service=WorkspaceSettingsService,
+        persistence_mgr=SimpleNamespace(tenant_uow=transaction),
+        deployment=SimpleNamespace(mode=mode),
+        entitlement_resolver=SimpleNamespace(
+            resolve=AsyncMock(return_value=SimpleNamespace(limits=limits, limit=limits.__getitem__))
+        ),
+        instance_config=SimpleNamespace(data={'plugin': {'tombstone': {'enabled': True}}}),
+        plugin_connector=SimpleNamespace(
+            validate_workspace_context=AsyncMock(),
+            _synchronize_workspace=AsyncMock(),
+            _wait_for_installed_plugin_ready=AsyncMock(),
+        ),
+    )
+    scope = 'workspace-test'
+    execution = SimpleNamespace(workspace_uuid=scope)
+    old = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - datetime.timedelta(days=4)
+    async with sessions.begin() as session:
+        session.add(Workspace(uuid=scope, instance_uuid='instance', name='Test', slug='test', created_at=old))
+        await session.flush()
+        for name in ('shared', 'dedicated'):
+            session.add(
+                PluginSetting(
+                    workspace_uuid=scope,
+                    plugin_author='test',
+                    plugin_name=name,
+                    config={'answer': 42},
+                    artifact_digest='a' * 64,
+                    permission_grants={'storage': True},
+                    created_at=old,
+                )
+            )
+        session.add(
+            BinaryStorage(
+                workspace_uuid=scope,
+                unique_key='test',
+                key='test',
+                owner_type='plugin',
+                owner='test/dedicated',
+                value=b'saved',
+            )
+        )
+
+    try:
+        config = app.instance_config.data['plugin']['tombstone']
+        config['enabled'] = False
+        assert (await tombstone.info(app, scope))['policy'] is None
+        assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
+        config['enabled'] = True
+        if mode == 'cloud':
+            assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
+        limits['plugins.idle_tombstone_days'] = 3
+        assert await tombstone.sweep_one(app, execution, dry_run=True) == 2
+        app.plugin_connector._synchronize_workspace.assert_not_awaited()
+        async with transaction(scope) as uow:
+            await touch(uow, scope, datetime.datetime.now(datetime.UTC).replace(tzinfo=None))
+        assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
+        async with transaction(scope) as uow:
+            await touch(uow, scope, old, throttle=False)
+        assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
+        assert (await tombstone.info(app, scope))['notice_at']
+        assert (await tombstone.info(app, scope, dismiss=True))['notice_at'] is None
+        limits['plugins.max'] = 1
+        app.instance_config.data['system'] = {'limitation': {'max_extensions': 1}}
+        with pytest.raises(ValueError, match='Maximum number'):
+            await tombstone.restore(app, execution)
+        await tombstone.restore(app, execution, ('test', 'dedicated'))
+        limits['plugins.max'] = 2
+        app.instance_config.data['system']['limitation'].clear()
+        await tombstone.restore(app, execution)
+        assert await tombstone.sweep_one(app, execution, dry_run=True) == 0
+        async with sessions.begin() as session:
+            assert (await session.scalars(sa.select(BinaryStorage.value))).one() == b'saved'
+            assert (await session.scalars(sa.select(WorkspaceOperationLog.principal_type))).one() == 'system'
+            for row in await session.scalars(sa.select(PluginSetting)):
+                assert row.tombstoned_at is None and row.enabled and row.runtime_revision == 3
+                assert row.config == {'answer': 42} and row.permission_grants == {'storage': True}
+                assert row.artifact_digest == 'a' * 64
+    finally:
+        await engine.dispose()

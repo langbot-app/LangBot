@@ -13,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
 from ...persistence.dialect import PersistenceWriteTimeoutError, is_unique_violation, reserve_write_lock
+from ...persistence.repositories import run_ledger
 from ...persistence.write_admission import run_write_transaction
 from ...storage.media import MediaCache
 from ...utils.inflight import inflight_hub
@@ -395,28 +396,20 @@ class RunLedgerStore:
                 if not parent_exists:
                     raise ValueError(f'Run {run_id} not found')
                 assigned_sequence = await self._next_host_sequence(session, run_id)
-            result = await session.execute(
-                sqlalchemy.select(AgentRunEvent).where(
-                    AgentRunEvent.run_id == run_id,
-                    AgentRunEvent.sequence == assigned_sequence,
-                )
-            )
-            existing = result.scalars().first()
-            if existing is not None:
-                return existing, False
-
-            row = AgentRunEvent(
+            row, appended = await run_ledger.insert_event_once(
+                session,
                 run_id=run_id,
                 sequence=assigned_sequence,
-                type=event_type,
-                data_json=_json_dumps(data or {}),
-                usage_json=_json_dumps(usage),
+                event_type=event_type,
+                data=data or {},
+                usage=usage,
                 created_at=as_naive_utc(_utc_now()),
                 source=source,
-                metadata_json=_json_dumps(metadata),
+                metadata=metadata,
             )
-            session.add(row)
-            if deadline_at is not None or event_type == 'run.completed' or isinstance(usage, dict):
+            if not appended:
+                return row, False
+            if event_type == 'run.completed' or isinstance(usage, dict):
                 run = await self._get_run_row(session, run_id)
                 if run is not None:
                     if deadline_at is not None:
@@ -436,6 +429,8 @@ class RunLedgerStore:
                         # Keep the cumulative snapshot for cancellation or timeout recovery.
                         run.usage_json = _json_dumps(usage)
                         run.updated_at = row.created_at
+            elif deadline_at is not None:
+                await run_ledger.update_deadline(session, run_id, _epoch_to_datetime(deadline_at))
             return row, True
 
         row, appended = await self._run_write_tx(write, operation_name='append_event')
@@ -685,8 +680,46 @@ class RunLedgerStore:
             source_authorization = _json_loads(original, {})
             previous_id = source_authorization.get('recovery_run_id')
             previous = await self._get_run_row(session, previous_id) if previous_id else None
+            resuming = metadata.get('recovery', {}).get('mode') == 'resume'
+            resume_id = source_authorization.get('resume_run_id')
+            # Before resume_run_id was recorded, recovery_run_id covered either kind of attempt.
+            if not resume_id and previous is not None:
+                prior = _run_metadata(previous).get('recovery')
+                if isinstance(prior, dict) and prior.get('mode') == 'resume':
+                    source_authorization['resume_run_id'] = resume_id = previous_id
             if previous is not None and previous.status not in TERMINAL_STATUSES:
+                if resuming and previous_id != resume_id:
+                    raise ValueError('A retry is already running; inspect its outcome before resuming')
                 return previous, False
+            if resuming:
+                # Keep the checkpoint owner even if an explicit retry later replaces recovery_run_id.
+                if resume_id:
+                    child = previous if resume_id == previous_id else await self._get_run_row(session, resume_id)
+                    if child is None:
+                        raise ValueError('Previous resume is unavailable; inspect its effects before retrying')
+                    if child.status == 'completed':
+                        return child, False
+                    # A failed admission before the Runner made progress must not consume a checkpoint.
+                    progress = await session.scalar(
+                        sqlalchemy.select(AgentRunEvent.id)
+                        .where(
+                            AgentRunEvent.run_id == resume_id,
+                            AgentRunEvent.source == 'runner',
+                            AgentRunEvent.type.in_(
+                                [
+                                    'tool.call.started',
+                                    'tool.call.completed',
+                                    'message.completed',
+                                    'state.updated',
+                                    'action.requested',
+                                ]
+                            ),
+                        )
+                        .limit(1)
+                    )
+                    if progress is not None:
+                        raise ValueError(f'Resume the latest attempt {resume_id} instead of replaying earlier work')
+                source_authorization['resume_run_id'] = run_id
             source_authorization['recovery_run_id'] = run_id
             updated = await session.execute(
                 sqlalchemy.update(AgentRun)
@@ -731,17 +764,19 @@ class RunLedgerStore:
             run = await self._get_run_row(session, run_id)
             return _json_loads(run.authorization_json, {}) if run is not None else {}
 
-    async def authorize_recovery_run(self, run_id: str, *, authorization: dict, deadline_at: float | None) -> None:
+    async def authorize_recovery_run(
+        self, run_id: str, *, authorization: dict, deadline_at: float | None, runner_diagnostics: dict | None = None
+    ) -> None:
         """Replace inherited authority with grants rebuilt from the current configuration."""
 
         async def write(session):
-            updated = await session.execute(
-                sqlalchemy.update(AgentRun)
-                .where(AgentRun.run_id == run_id, AgentRun.status == 'running')
-                .values(authorization_json=_json_dumps(authorization), deadline_at=_epoch_to_datetime(deadline_at))
-            )
-            if updated.rowcount != 1:
+            run = await self._get_locked_run(session, run_id)
+            if run is None or run.status != 'running':
                 raise ValueError('Recovery run is no longer active')
+            run.authorization_json = _json_dumps(authorization)
+            run.deadline_at = _epoch_to_datetime(deadline_at)
+            if runner_diagnostics is not None:
+                run.metadata_json = _json_dumps({**_run_metadata(run), 'runner_diagnostics': runner_diagnostics})
 
         return await self._run_write_tx(write, operation_name='authorize_recovery_run')
 

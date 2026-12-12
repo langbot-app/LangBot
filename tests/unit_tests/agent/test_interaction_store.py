@@ -275,3 +275,63 @@ async def test_delivery_failure_is_terminal(store):
     assert record is not None
     assert record['status'] == 'delivery_failed'
     assert record['status_reason'] == 'adapter rejected card'
+
+
+@pytest.mark.asyncio
+async def test_interrupted_question_is_unique_and_limited_to_original_delivery_scope(store):
+    request = {
+        'title': 'Trip',
+        'kind': 'form',
+        'fields': [{'id': 'destination', 'label': 'Where?', 'type': 'text', 'default': 'old value'}],
+    }
+    params = dict(
+        blocking=True,
+        request=request,
+        thread_id='thread',
+        delivery_target={'target_type': 'group', 'target_id': 'chat-1'},
+    )
+    row, _ = await _create(store, **params)
+    scope = dict(
+        source_run=row,
+        processor_type='pipeline',
+        processor_id='pipeline-1',
+        actor_id='user-1',
+        target_type='group',
+        target_id='chat-1',
+    )
+    assert await store.get_interrupted_question(**scope) is None
+    await store.cancel_orphaned_pending(set())
+    assert await store.get_interrupted_question(**scope) == {'title': 'Trip', 'label': 'Where?'}
+    for key in ('run_id', 'workspace_id', 'bot_id', 'thread_id', 'runner_id', 'binding_id'):
+        assert await store.get_interrupted_question(**{**scope, 'source_run': {**row, key: 'other'}}) is None
+    for key in ('processor_type', 'processor_id', 'actor_id', 'target_type', 'target_id'):
+        assert await store.get_interrupted_question(**{**scope, key: 'other'}) is None
+    await _create(store, interaction_id='another', **params)
+    await store.cancel_orphaned_pending(set())
+    assert await store.get_interrupted_question(**scope) is None
+
+
+@pytest.mark.asyncio
+async def test_interrupted_question_excludes_approvals_and_unsafe_replies(store):
+    field = {'id': 'where', 'label': 'Where?', 'type': 'text'}
+    form = {'title': 'Trip', 'kind': 'form', 'fields': [field]}
+    target = {'target_type': 'group', 'target_id': 'chat-1'}
+    for index, changes in enumerate(
+        [
+            {'request': {**form, 'kind': 'confirmation'}},
+            {'request': {**form, 'actions': [{'id': 'accept', 'label': 'Accept'}]}},
+            {'request': {**form, 'fields': [field, {**field, 'id': 'second'}]}},
+            {'request': {**form, 'fields': [{**field, 'type': 'boolean'}]}},
+            {'delivery_target': {**target, 'target_id': 'different'}},
+            {'actor_id': None},
+        ]
+    ):
+        params = dict(run_id=f'case-{index}', blocking=True, request=form, delivery_target=target)
+        row, _ = await _create(store, **{**params, **changes})
+        await store.cancel_orphaned_pending(set())
+        assert (
+            await store.get_interrupted_question(
+                source_run=row, processor_type='pipeline', processor_id='pipeline-1', actor_id='user-1', **target
+            )
+            is None
+        )

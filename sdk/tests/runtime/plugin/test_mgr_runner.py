@@ -292,11 +292,24 @@ class TestListRunners:
         plugin = create_mock_plugin(
             "test-author", "test-plugin", [("default", MockRunner())]
         )
-        plugin.components[0].manifest.spec["resume"] = True
+        plugin.components[0].manifest.spec.update(
+            resume=True,
+            resume_checkpoint="committed_events",
+            resume_questions=True,
+            capabilities={"interactions": True},
+            permissions={"interactions": ["request"]},
+        )
         mgr.plugins = [plugin]
         runners = await mgr.list_runners()
         assert runners[0]["manifest"]["metadata"]["supports_resume"] is True
+        assert (
+            runners[0]["manifest"]["metadata"]["resume_checkpoint"]
+            == "committed_events"
+        )
+        assert runners[0]["manifest"]["metadata"]["resume_questions"] is True
         assert "resume" not in runners[0]["manifest"]["capabilities"]
+        plugin.components[0].manifest.spec["permissions"] = {}
+        assert await mgr.list_runners() == []
 
     @pytest.mark.anyio
     async def test_single_plugin_multiple_runners(self):

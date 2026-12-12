@@ -61,9 +61,11 @@ from ..agent.runner.config_resolver import RunnerConfigResolver
 from ..agent.runner import config_schema
 from ..agent.runner.platform_tools import execute_platform_tool, resolve_platform_api_call
 from ..pipeline.pool import get_query_execution_context
+from ..schedule.spi import RecursionGuard
 
 
 from . import agent_pull_actions, runner_actions, agent_state_actions
+from .config_coercion import coerce_plugin_config
 from .agent_run_support import (
     _validate_agent_run_session,
 )
@@ -1292,7 +1294,11 @@ class RuntimeConnectionHandler(handler.Handler):
             if setting is not None:
                 data['enabled'] = setting.enabled
                 data['priority'] = setting.priority
-                data['plugin_config'] = setting.config
+                install_info = setting.install_info if isinstance(setting.install_info, dict) else {}
+                # Coerce on read so a plugin sees ints/bools even when an older
+                # WebUI save left numeric and boolean fields as strings. The
+                # stored row is not rewritten here.
+                data['plugin_config'] = coerce_plugin_config(setting.config, install_info.get('_manifest'))
                 data['install_source'] = setting.install_source
                 data['install_info'] = setting.install_info
                 data['installation_uuid'] = setting.installation_uuid
@@ -2805,22 +2811,15 @@ class RuntimeConnectionHandler(handler.Handler):
             operation_id = data['operation_id']
             if operation_id not in context.allowed_operation_ids:
                 fail('permission_denied', 'Workspace operation has not been granted', denied_operations=[operation_id])
-            if operation_id.startswith('artifact.') and data.get('run_id'):
+            # A model can only use the operations frozen for its run. Plugin-owned
+            # calls still use installation grants, except run-bound artifacts and schedules.
+            if data.get('model_selected') or (
+                data.get('run_id') and operation_id.startswith(('artifact.', 'schedule.'))
+            ):
+                if not data.get('run_id'):
+                    fail('permission_denied', 'A model-selected operation requires an active run')
                 session, error = await _validate_agent_run_session(
-                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Artifact'
-                )
-                if error:
-                    return error
-                frozen = {item['id'] for item in session['authorization'].get('workspace_operations', [])}
-                if operation_id not in frozen:
-                    fail(
-                        'permission_denied',
-                        'Workspace operation has not been granted',
-                        denied_operations=[operation_id],
-                    )
-            if operation_id.startswith('schedule.') and data.get('run_id'):
-                session, error = await _validate_agent_run_session(
-                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Scheduled task'
+                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Workspace operation'
                 )
                 if error:
                     return error
@@ -2831,11 +2830,10 @@ class RuntimeConnectionHandler(handler.Handler):
                         'Workspace operation has not been granted for this agent run',
                         denied_operations=[operation_id],
                     )
+            if operation_id.startswith('schedule.') and data.get('run_id'):
                 origin = data.get('origin_schedule_task_uuid')
                 if origin:
-                    from importlib import import_module
-
-                    guard = import_module('langbot.pkg.schedule.spi').RecursionGuard(max_depth=2)
+                    guard = RecursionGuard(max_depth=2)
                     arguments = data.get('arguments') or {}
                     target = arguments.get('schedule_uuid') or arguments.get('task_uuid')
                     guard.check(
@@ -2858,6 +2856,16 @@ class RuntimeConnectionHandler(handler.Handler):
             yield
         finally:
             self._outbound_installation_context.reset(token)
+
+    def has_installation_binding(self, binding: InstallationBinding, *, plugin_author: str, plugin_name: str) -> bool:
+        """Check the inbound fence without publishing a new binding."""
+        registered = self._installation_bindings.get(binding.installation_uuid)
+        return (
+            registered is not None
+            and registered[0] == binding
+            and registered[1].plugin_author == plugin_author
+            and registered[1].plugin_name == plugin_name
+        )
 
     def register_installation_binding(
         self,
@@ -3017,11 +3025,13 @@ class RuntimeConnectionHandler(handler.Handler):
     async def remove_plugin_installation(
         self,
         binding: InstallationBinding,
+        *,
+        tombstone: bool = False,
     ) -> dict[str, Any]:
         with self.installation_scope(binding):
             return await self.call_action(
                 LangBotToRuntimeAction.REMOVE_PLUGIN_INSTALLATION,
-                RemovePluginInstallationRequest().model_dump(),
+                RemovePluginInstallationRequest(tombstone=tombstone).model_dump(exclude_defaults=True),
                 timeout=120,
             )
 

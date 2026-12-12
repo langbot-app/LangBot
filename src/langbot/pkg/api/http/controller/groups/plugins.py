@@ -30,6 +30,7 @@ from .....utils import httpclient
 from langbot_plugin.runtime.plugin.mgr import PluginInstallSource
 
 
+from .....plugin.config_coercion import coerce_plugin_config
 from .....plugin.management import (
     count_plugin_components,
     parse_github_repo_url,
@@ -161,7 +162,8 @@ class PluginsRouterGroup(group.RouterGroup):
             .where(persistence_plugin.PluginSetting.plugin_name == plugin_name)
         )
         persisted_config = result.scalar_one_or_none()
-        return persisted_config if persisted_config is not None else plugin['plugin_config']
+        config = persisted_config if persisted_config is not None else plugin['plugin_config']
+        return coerce_plugin_config(config, plugin.get('manifest'))
 
     async def _github_query(self, operation, request_context):
         try:
@@ -171,6 +173,58 @@ class PluginsRouterGroup(group.RouterGroup):
             return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
 
     async def initialize(self) -> None:
+        from .....plugin import tombstone
+
+        @self.route(
+            '/tombstone',
+            methods=['GET'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_VIEW,
+        )
+        async def tombstone_info(request_context: RequestContext):
+            return self.success(data=await tombstone.info(self.ap, request_context.workspace_uuid))
+
+        @self.route(
+            '/tombstone/dismiss',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def dismiss_tombstone(request_context: RequestContext):
+            return self.success(data=await tombstone.info(self.ap, request_context.workspace_uuid, dismiss=True))
+
+        async def queue_restore(request_context, target):
+            execution = await self._require_authenticated_plugin_runtime_context(request_context)
+            ctx = taskmgr.TaskContext.new()
+            ctx.metadata.update({'operation': 'restore', 'plugin_name': '/'.join(target) if target else 'all'})
+            wrapper = self.ap.task_mgr.create_user_task(
+                self._run_fenced_plugin_operation(execution, lambda: tombstone.restore(self.ap, execution, target)),
+                kind='plugin-operation',
+                name='plugin-restore',
+                label='Restoring plugins',
+                context=ctx,
+                **self._task_scope(request_context),
+            )
+            return self.success(data={'task_id': wrapper.id})
+
+        @self.route(
+            '/tombstone/restore-all',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def restore_all(request_context: RequestContext):
+            return await queue_restore(request_context, None)
+
+        @self.route(
+            '/<author>/<plugin_name>/restore',
+            methods=['POST'],
+            auth_type=group.AuthType.USER_TOKEN_OR_API_KEY,
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def restore_plugin(author: str, plugin_name: str, request_context: RequestContext):
+            return await queue_restore(request_context, (author, plugin_name))
+
         @self.route(
             '/<author>/<plugin_name>/permissions',
             methods=['GET', 'PUT'],
@@ -650,6 +704,7 @@ class PluginsRouterGroup(group.RouterGroup):
                 )
             except ValueError as exc:
                 return self.http_status(400, -1, str(exc))
+            config = coerce_plugin_config(config, plugin.get('manifest'))
             await self._require_authenticated_plugin_runtime_context(request_context)
             await self.ap.plugin_connector.set_plugin_config(author, plugin_name, config)
 

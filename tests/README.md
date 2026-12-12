@@ -3,6 +3,54 @@
 This directory contains the LangBot backend test suite, including unit tests,
 integration tests, startup E2E tests, and container-backed Box runtime tests.
 
+## Find a focused test for a change
+
+`python3 tools/ci_core_tests.py suggest --base origin/master` inspects the
+branch diff, staged, unstaged and untracked files. Pass the actual PR base.
+For a proposed change use `--paths src/langbot/pkg/platform/botmgr.py`
+instead of `--base`. The command returns JSON recommendations with reasons.
+It reads local refs and never executes the suggested checks.
+
+From the repository root on Linux, run `uv sync --dev --frozen` once. Pick a
+pytest node below and run `uv run --no-sync pytest -q -rs <node>`. For one
+parameter variant, list IDs with `uv run --no-sync pytest --collect-only -qq <node>`,
+then quote the full ID including brackets.
+
+| Change | Pytest node | What to verify |
+| --- | --- | --- |
+| Scripted HTTP models | `tests/unit_tests/provider/test_mock_llm_fault_amplification.py::test_mock_llm_recovery_is_isolated_per_server` | Two servers using the same scenario each fail once, recover, and record only their own requests. |
+| HTTP retry budget | `tests/unit_tests/provider/test_mock_llm_fault_amplification.py::test_http_faults_have_one_shared_retry_budget` | Wire attempt counts and 429/503 recovery match the shared budget for both streaming and ordinary replies. |
+| Interrupted stream | `tests/unit_tests/provider/test_mock_llm_fault_amplification.py::test_partial_progress_never_restarts_retry_budget` | After partial output, a stall or disconnect raises an error with one HTTP attempt and no final chunk. |
+| LocalAgent timeout renewal | `tests/e2e/test_local_runner_fake_provider.py::test_progress_renews_local_agent_tool_loop` | The run outlasts its original timeout, completes both tool calls and records the extended deadline in SQLite. |
+| Tool results | `tests/e2e/test_local_runner_fake_provider.py::test_local_runner_executes_authorized_tool_loop_through_host_action` | The next model request includes the tool result. Tool events precede message and run completion. |
+| RAG context | `tests/e2e/test_local_runner_fake_provider.py::test_local_runner_retrieves_authorized_rag_context_through_host_action` | The fake knowledge base receives the expected query and the retrieved text reaches the model. |
+| Shared provider concurrency | `tests/e2e/test_local_runner_fake_provider.py::test_local_runner_shared_provider_counts_and_group_history` | Token counts overlap, eight conversations retain their own history across two turns, and all 16 runs complete. |
+| Signed HTTP Bot | `tests/e2e/test_runner_plugin_runtime.py::test_http_bot_plugin_lifecycle` | Check routing, plugin enablement and the reply from the installed QA Runner. |
+| LocalAgent commands | `tests/e2e/test_local_agent_commands.py::test_session_model_and_retry` | Check the selected model and exactly one extra request on retry. |
+| Embedding and memory | `tests/e2e/test_longterm_memory_processor.py::test_local_agent_memory_tools_without_pipeline` | Verify memory after restarting Core using deterministic HTTP embeddings. |
+| Workflow command | `tests/e2e/test_workflow_e2e.py::test_workflow_command_and_webhook_triggers` | Check the actual OneBot reply and the workflow execution. |
+| Docker Box | `tests/integration/box/test_outbox_export.py::test_root_owned_output_exports_from_reused_box_without_cross_run_leaks` | Check the exact bytes, ownership and cleanup of files across two runs. |
+| SQLite migration | `tests/integration/persistence/test_migrations.py::test_populated_historical_data_upgrade_downgrade_upgrade` | Row counts and updated plugin settings survive an upgrade, downgrade and second upgrade. |
+
+### Add a scenario
+
+- **HTTP** — [`backend = mock_llm(scenarios)`](utils/mock_llm.py) starts a loopback server per call. Use `mock_llm()` for the built-in faults or pass a [model-to-scenario mapping](../tools/docs/mock-backends.md). The URL in `backend.base_url` includes `/v1`. Check `backend.records(expected=n)` after the response. It waits for at least `n` records and returns all rows so extra attempts stay visible.
+- **LocalAgent** — In a synchronous test under `tests/e2e/`, call [`local_agent.run(probe)`](e2e/utils/local_agent.py) with an async `probe(ap)`. Use `await inject_llm_model(ap)` for scripted responses or `await inject_mock_llm(ap, backend)` for real LiteLLM HTTP.
+- **Tools** — Use `tools = inject_fake_tools(ap, monkeypatch)` to retain Host schema conversion. Check `tools.calls` and the next model input as in the [tool loop and renewal tests](e2e/test_local_runner_fake_provider.py).
+- **Retrieval** — `kb = inject_knowledge_base(ap, *texts)` returns ordered chunks, or no hits when called without texts. Check `kb.retrieve_calls` and `model_input_texts(model)`. Keep the expected evidence out of the question.
+- **HTTP Bot** — Under `tests/e2e/`, request [`qa_runner`](e2e/utils/runner_runtime.py) directly and unpack `client, token = qa_runner`. The fixture installs the QA plugin. Use [`send_bot_text`](e2e/utils/http_bot.py) for signed replies or async receipts. For your own plugin, request `runner_client` and use `init_and_auth`, `install_plugin` and `wait_for_runner`.
+- **Box** — Use [`async with docker_box(app, tmp_path) as box`](utils/box.py) for real container execution. Use `make_app(logger)` and `make_query()` for a lightweight Host and a query with an existing run binding. The SDK Runtime runs in process. For a separate Runtime and TCP file transfer use the [network plugin contract](e2e/test_network_file_plugin_runtime.py).
+- **State** — Each probe boots a fresh Core. Runtime and SQLite data persist within a module. Give independent conversations distinct IDs. Use `with local_agent.ledger() as db:` to read persisted events.
+
+These examples use no vendor credentials. The Box example needs Docker, the
+`python:3.12-alpine` image and a non-root Linux user. LocalAgent needs a source
+checkout with `plugins/`, loopback and access to plugin wheels. For offline runs,
+`LANGBOT_PLUGIN_PYPI_INDEX_URL` can point to a local package index.
+
+A skip leaves the behavior unverified. For broader acceptance, choose the
+[cross-component suite](../dev-docs/CROSS_COMPONENT_TESTING.md) or use the
+[regression tools](../tools/README.md) for workloads and fault injection.
+
 ## Quality Gate Layers
 
 LangBot uses a layered quality gate system for developers and CI:
@@ -480,13 +528,40 @@ Ensure you're using `@pytest.mark.asyncio` decorator for async tests.
 ### Mock not working
 Check that you're mocking at the right level and using `AsyncMock` for async functions.
 
-## Future Enhancements
+## Manual Box benchmarks
 
-- [x] Add integration tests for database migrations (SQLite)
-- [x] Add PostgreSQL migration integration tests (G-003)
-- [x] Add integration tests for full pipeline execution
-- [x] Add API smoke integration tests
-- [ ] Add E2E tests
-- [ ] Add performance benchmarks
-- [ ] Add mutation testing for better coverage quality
-- [ ] Add property-based testing with Hypothesis
+### Compare assistant Box residency
+
+Run the manual HTTP/Docker benchmark on a fixed Linux host. It needs Docker access, a local `python:3.12-alpine` image, and two checkouts with their matching in-tree SDKs installed. Set `baseline` and `candidate` to their absolute paths, and `evidence` to a new output directory. Each policy starts five isolated loopback Cores with SQLite databases, real assistants and Docker containers, and deterministic OpenAI-compatible model replies.
+
+```bash
+harness="$candidate/tests/e2e/benchmark_assistant_box_lifecycle.py"
+mkdir -p "$evidence"
+pids=()
+for policy in ttl early; do
+    checkout="$candidate"
+    if [[ "$policy" == ttl ]]; then checkout="$baseline"; fi
+    (
+        cd "$checkout"
+        PYTHONPATH="$checkout" uv run --frozen --group dev python "$harness" \
+            --policy "$policy" --output "$evidence/$policy"
+    ) &
+    pids+=("$!")
+done
+result=0
+for pid in "${pids[@]}"; do wait "$pid" || result=1; done
+exit "$result"
+```
+
+Compare each policy's `summary.json`. Short bursts include the first cold turn and seven more turns 250 ms apart. After the last response, each replica waits 635 wall-clock seconds so that the baseline's 600-second TTL and reaper cadence can elapse. The next turn reads back the same file. A final pair of overlapping conversations verifies that the first finisher leaves the shared Box available to its peer.
+
+Latency covers the HTTP turn request through the correct final response. Docker start/die timestamps determine container-seconds clipped to each phase. The long-wait phase includes the time between the last short response and the resumed response. Its denominator is five resumed turns; its nearest-rank P95 is the maximum. Normalized seconds per 1,000 turns describe this request pattern and do not measure provider billing. Per-replica measurements and Docker events are saved alongside the summary.
+
+### Check the E2B provider's pause and resume behavior
+
+Set `E2B_API_KEY`, `E2B_API_URL`, `E2B_SANDBOX_URL` and, if needed, `E2B_TEMPLATE` for a test account. The following check uses one tagged sandbox, two concurrent assistant turns and the authenticated Box RPC. It checks the provider's running and paused states, reads back the same 128 bytes from the same sandbox after resume, and checks cleanup. The Box integration CI also exercises the E2B Python SDK against a local HTTP test server.
+
+```bash
+LANGBOT_FILE_TRANSFER_BACKEND=e2b uv run --frozen pytest -qs \
+  sdk/tests/e2e/test_box_file_transfer_live.py::test_durable_turn_sleeps_and_reopens_files
+```

@@ -1,18 +1,29 @@
 from __future__ import annotations
 
+import sys
 from typing import Any, Callable
 
 import pydantic
+import yaml
 
 from jinja2 import Environment, PackageLoader
 from langbot_plugin.cli.utils.form import NUMBER_LOWER_UNDERSCORE_REGEXP
+
+
+def _yaml_string(value: str) -> str:
+    """Render one quoted YAML scalar without wrapping it across template lines."""
+    return yaml.safe_dump(
+        value, default_style='"', allow_unicode=True, width=sys.maxsize
+    ).rstrip("\n")
 
 
 def get_template_environment():
     """
     获取Jinja2模板环境
     """
-    return Environment(loader=PackageLoader("langbot_plugin.assets", "templates"))
+    env = Environment(loader=PackageLoader("langbot_plugin.assets", "templates"))
+    env.filters["yaml_string"] = _yaml_string
+    return env
 
 
 def render_template(template_name: str, **context) -> str:

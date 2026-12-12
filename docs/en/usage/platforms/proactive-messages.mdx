@@ -21,6 +21,7 @@ The table summarises the platforms' official developer documentation as checked 
 | Discord | Yes | Channels the bot can post in; direct messages fail when the user does not accept them; 50 requests per second per bot. | [Rate limits](https://docs.discord.com/developers/topics/rate-limits) |
 | Slack | Yes | The bot must be in the channel; about 1 message per second per channel. | [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage) |
 | LINE | Limited | Only to users who added the account as a friend and did not block it; push messages use the monthly quota of your LINE plan (Japan free plan: 200 per month), replies are free. | [Pricing](https://developers.line.biz/en/docs/messaging-api/pricing/) |
+| WhatsApp | Limited | Free-form messages are only allowed inside the 24-hour customer service window that opens with every user message; outside it only approved template messages can be sent, and the adapter can send a configured fallback template. | [Non-template messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages.md) |
 | KOOK | Yes | Up to 10,000 messages per day per developer account, across all its bots. | [Rate limits](https://developer.kookapp.cn/doc/rate-limit) |
 | OneBot (NapCat etc.) | Yes | Unofficial client with no published limits; frequent proactive messages risk restrictions on the QQ account. | — |
 | Personal WeChat (unofficial protocols) | Yes | Unofficial protocol; proactive messages risk restrictions on the WeChat account. | — |

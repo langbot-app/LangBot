@@ -19,6 +19,7 @@ from langbot.pkg.api.application.plugin_capabilities import (
     LEGACY_CAPABILITIES,
 )
 from langbot.pkg.api.application.plugin_permissions import (
+    auto_confirm_declared,
     change_permissions,
     describe_permissions,
     effective_grants,
@@ -259,6 +260,51 @@ def test_missing_and_empty_declarations_are_distinct(app):
         'workspace_operations': [],
         'capabilities': [],
     }
+
+
+def test_public_catalog_excludes_private_operations_and_requires_concrete_grants(app):
+    operations = app.application_api._operations
+    operations['bot.delete'] = Operation(
+        'bot.delete', Permission.RESOURCE_MANAGE, AsyncMock(), Input, dict, side_effect=True
+    )
+    operations['bot.get'] = replace(operations['bot.get'], streaming=True)
+    operations['stats.basic'] = replace(operations['stats.basic'], principals=frozenset({PrincipalType.ACCOUNT}))
+    operations['schedule.self.get'] = Operation(
+        'schedule.self.get',
+        Permission.RESOURCE_VIEW,
+        AsyncMock(),
+        Input,
+        dict,
+        principals=frozenset({PrincipalType.PLUGIN}),
+    )
+    assert expand_declaration(app, {'workspace_operations': ['*']})['workspace_operations'] == [
+        'bot.delete',
+        'bot.list',
+    ]
+    for invalid in (['bot.*'], ['*', 'bot.list'], ['unknown.*']):
+        with pytest.raises(ApplicationAPIException):
+            expand_declaration(app, {'workspace_operations': invalid})
+
+
+@pytest.mark.asyncio
+async def test_catalog_auto_confirmation_preserves_only_selected_operations(app):
+    setting = installation({'workspace_operations': ['*'], 'capabilities': ['sandbox']}, {}, enabled=False)
+    member = context()
+    state = await auto_confirm_declared(app, member, setting)
+    assert state['grants'] == {'workspace_operations': [], 'capabilities': ['sandbox']}
+    assert all(row.get('opt_in', False) == (row['category'] == 'workspace_operations') for row in state['permissions'])
+    with pytest.raises(ApplicationAPIException):
+        await change_permissions(app, member, setting, workspace_operations=['*'], capabilities=[], confirm=True)
+    await change_permissions(
+        app, member, setting, workspace_operations=['bot.list'], capabilities=['sandbox'], confirm=True
+    )
+    app.application_api._operations['bot.delete'] = Operation(
+        'bot.delete', Permission.RESOURCE_MANAGE, AsyncMock(), Input, dict, side_effect=True
+    )
+    state = await auto_confirm_declared(app, member, setting)
+    assert state['grants']['workspace_operations'] == ['bot.list']
+    assert any(row['id'] == 'bot.delete' and not row['granted'] for row in state['permissions'])
+    assert not state['pending_confirmation']
 
 
 def test_wildcard_is_a_confirmation_time_snapshot(app):

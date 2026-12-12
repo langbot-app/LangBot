@@ -9,6 +9,10 @@ class PluginNotInstalledError(ValueError):
     """The plugin has no installation in the current Workspace."""
 
 
+class PluginTombstonedError(ValueError):
+    """The plugin remains installed but requires manual restoration."""
+
+
 class PluginInstallationFailedError(RuntimeError):
     """Stable Runtime desired-state failure for one plugin installation."""
 

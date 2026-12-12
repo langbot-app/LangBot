@@ -10,11 +10,12 @@
 <h3>让 AI 在对话里干活</h3>
 <h4>把 AI 助手接进微信、QQ、飞书、钉钉、Slack、Discord 等聊天软件，帮你照看社群、分担团队杂事、回答客户问题。开源，可以自己部署，也可以直接在线用。</h4>
 
-[English](README.md) / 简体中文 / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md)
+[English](README.md) / 简体中文 / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
+[![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
 [![QQ Group](https://img.shields.io/badge/%E7%A4%BE%E5%8C%BAQQ%E7%BE%A4-1030838208-blue)](https://qm.qq.com/q/IrlV8QFacU)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/langbot-app/LangBot)
+[![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask%20AI-1f6feb)](https://deepwiki.com/langbot-app/LangBot)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/langbot-app/LangBot)](https://github.com/langbot-app/LangBot/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/langbot-app/LangBot?style=social)](https://github.com/langbot-app/LangBot/stargazers)
 [![star](https://gitcode.com/RockChinQ/LangBot/star/badge.svg)](https://gitcode.com/RockChinQ/LangBot)
@@ -23,7 +24,7 @@
 <a href="https://langbot.app/docs/zh/insight/guide">文档</a> ｜
 <a href="https://cloud.langbot.app">在线使用</a> ｜
 <a href="https://space.langbot.app/market">扩展市场</a> ｜
-<a href="https://langbot.featurebase.app/roadmap">路线图</a>
+<a href="https://langbot.app/zh/roadmap">路线图</a>
 
 </div>
 
@@ -121,6 +122,7 @@ docker compose --profile all up -d
 - **Matrix**（可桥接 Signal、WhatsApp 等平台）
 - **Mattermost**
 - **Satori**
+- **WhatsApp**（Business Cloud API）
 
 各平台具体支持的消息类型和交互细节，见[完整平台说明](https://langbot.app/docs/zh/insight/platform-features)。
 

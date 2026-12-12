@@ -66,12 +66,11 @@ export default function LineAdapterUpgrade({
       showBotError(error, t('bots.lineUpgrade.error'), t);
       const failure = error as {
         code?: string;
-        data?: { configuration_restored?: boolean; runtime_restored?: boolean };
+        data?: { configuration_restored?: boolean };
       } | null;
       if (
         failure?.code === 'line_upgrade_failed' &&
-        failure.data?.configuration_restored === true &&
-        failure.data.runtime_restored === true
+        failure.data?.configuration_restored === true
       ) {
         await refreshAfterRollback();
       }

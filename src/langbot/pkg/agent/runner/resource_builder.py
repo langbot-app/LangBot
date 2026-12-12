@@ -48,6 +48,16 @@ class AgentResourceBuilder:
     def __init__(self, ap: app.Application):
         self.ap = ap
 
+    async def installation_for_run(self, execution_context: ExecutionContext, descriptor: RunnerDescriptor):
+        """Resolve the current installation once, outside the cached Runner descriptor."""
+        connector = self.ap.plugin_connector
+        lookup = getattr(connector, '_setting_for_plugin', None)
+        if not callable(lookup):
+            return None
+        await connector.require_workspace_context(execution_context)
+        _, setting = await lookup(descriptor.plugin_author, descriptor.plugin_name, require_enabled=True)
+        return setting
+
     async def build_resources_from_binding(
         self,
         execution_context: ExecutionContext,
@@ -55,6 +65,7 @@ class AgentResourceBuilder:
         binding: AgentBinding,
         descriptor: RunnerDescriptor,
         tool_catalog: typing.Iterable[dict[str, typing.Any]] | None = None,
+        installation=None,
     ) -> AgentResources:
         """Build AgentResources from event and binding.
 
@@ -77,8 +88,7 @@ class AgentResourceBuilder:
         platform_interaction_enabled = (
             binding.processor_type in {'agent', 'pipeline'}
             and binding.delivery_policy.enable_interactions
-            and getattr(descriptor.capabilities, 'interactions', False)
-            and 'request' in (getattr(manifest_perms, 'interactions', []) or [])
+            and descriptor.supports_interactions()
         )
         platform_operations = (
             [operation for operation in ('detail', 'call') if operation in set(manifest_perms.tools)]
@@ -130,10 +140,7 @@ class AgentResourceBuilder:
         )
         storage = self._build_storage_from_binding(manifest_perms, binding)
         workspace_operations = await self._build_workspace_operations_from_binding(
-            execution_context,
-            event,
-            binding,
-            descriptor,
+            execution_context, event, binding, descriptor, installation
         )
 
         resources: AgentResources = {
@@ -149,12 +156,53 @@ class AgentResourceBuilder:
 
         return resources
 
+    def apply_installation_grants(self, resources: AgentResources, setting) -> bool:
+        """Intersect resolved resources with current grants and return Box availability."""
+        from ...api.application.plugin_capabilities import TOOL_SOURCE_CAPABILITIES
+        from ...api.application.plugin_permissions import effective_grants
+        from .platform_tools import PLATFORM_TOOLS_BY_NAME
+
+        grants = set(effective_grants(self.ap, setting)['capabilities'])
+
+        def allowed(tool: ToolResource) -> bool:
+            if tool['tool_type'] == 'platform':
+                definition = PLATFORM_TOOLS_BY_NAME.get(tool['tool_name'])
+                if not definition:
+                    return False
+                if definition.scope == 'event':
+                    return True
+                return ('bot.message.send' if definition.api == 'send_message' else 'bot.platform_api') in grants
+            return TOOL_SOURCE_CAPABILITIES.get(tool['tool_type'] or '') in grants
+
+        resources['tools'] = [tool for tool in resources['tools'] if allowed(tool)]
+        platform = resources['platform_capabilities']
+        if 'authorized_tools' in platform:
+            visible = [tool['tool_name'] for tool in resources['tools'] if tool['tool_type'] == 'platform']
+            platform.setdefault('unavailable_tools', []).extend(
+                {'name': name, 'reason': 'installation_permission_missing'}
+                for name in platform['authorized_tools']
+                if name not in visible
+            )
+            platform['authorized_tools'] = visible
+        if 'models.invoke' not in grants:
+            resources['models'] = []
+        if 'knowledge.read' not in grants:
+            resources['knowledge_bases'] = []
+        if 'sandbox' not in grants:
+            resources['skills'] = []
+        if 'storage.plugin' not in grants:
+            resources['storage']['plugin_storage'] = False
+        if 'storage.workspace' not in grants:
+            resources['storage']['workspace_storage'] = False
+        return 'sandbox' in grants
+
     async def _build_workspace_operations_from_binding(
         self,
         execution_context: ExecutionContext,
         event: AgentEventEnvelope,
         binding: AgentBinding,
         descriptor: RunnerDescriptor,
+        setting=None,
     ) -> list[dict[str, typing.Any]] | None:
         """Deliver the selected subset of installation grants as model preferences."""
         from ...api.application.plugin_permissions import installation_context
@@ -163,10 +211,8 @@ class AgentResourceBuilder:
         selected = binding.resource_policy.allowed_workspace_operations or []
         if not selected:
             return []
-        await self.ap.plugin_connector.require_workspace_context(execution_context)
-        _, setting = await self.ap.plugin_connector._setting_for_plugin(
-            descriptor.plugin_author, descriptor.plugin_name
-        )
+        if setting is None:
+            setting = await self.installation_for_run(execution_context, descriptor)
         installation = self.ap.plugin_connector._binding_from_setting(execution_context, setting)
         context = await installation_context(self.ap, installation, run_id=event.event_id)
         operations = list_granted(self.ap, context, consumer='processor', granted=selected)

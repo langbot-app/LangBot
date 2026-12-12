@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import time
+from collections import deque
+from pathlib import Path
 from typing import Any
 
 
@@ -40,6 +42,24 @@ def sample_process_resources() -> dict[str, int | float]:
     return snapshot
 
 
+def worker_memory(parent: Path | None) -> dict[str, int | None]:
+    if parent is None:
+        return {}
+    try:
+        limit = (parent / "memory.max").read_text().strip()
+        events = dict(
+            line.split() for line in (parent / "memory.events").read_text().splitlines()
+        )
+        return {
+            "current_bytes": int((parent / "memory.current").read_text()),
+            "max_bytes": None if limit == "max" else int(limit),
+            "max_events": int(events["max"]),
+            "oom_kill": int(events["oom_kill"]),
+        }
+    except (OSError, KeyError, ValueError):
+        return {}
+
+
 class RuntimeOpsMetrics:
     """Process-lifetime counters for the Cloud Plugin Runtime ops dashboard.
 
@@ -53,6 +73,7 @@ class RuntimeOpsMetrics:
     """
 
     __slots__ = (
+        "worker_exits",
         "started_at",
         "shared_processes_started_total",
         "shared_registrations_total",
@@ -77,6 +98,7 @@ class RuntimeOpsMetrics:
     )
 
     def __init__(self) -> None:
+        self.worker_exits: deque[tuple[float, bool]] = deque()
         self.started_at = time.monotonic()
         self.shared_processes_started_total = 0
         self.shared_registrations_total = 0
@@ -102,6 +124,20 @@ class RuntimeOpsMetrics:
     @property
     def uptime_seconds(self) -> float:
         return max(time.monotonic() - self.started_at, 0.0)
+
+    def recent_worker_exits(self) -> dict[str, int]:
+        cutoff = time.monotonic() - 600
+        while self.worker_exits and self.worker_exits[0][0] <= cutoff:
+            self.worker_exits.popleft()
+        return {
+            "unexpected": len(self.worker_exits),
+            "oom": sum(oom for _, oom in self.worker_exits),
+        }
+
+    def record_worker_exit(self, oom: bool) -> None:
+        self.worker_exits.append((time.monotonic(), oom))
+        while self.worker_exits[0][0] <= self.worker_exits[-1][0] - 600:
+            self.worker_exits.popleft()
 
     def record_shared_backoff(self, delay_seconds: float) -> None:
         """Record one shared-worker restart delay before it is slept off."""

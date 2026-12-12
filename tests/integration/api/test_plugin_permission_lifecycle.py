@@ -238,7 +238,7 @@ class Instance:
 
 
 @pytest.fixture(scope='module')
-def instance():
+def instance(request):
     evidence = ROOT / '.qa' / 'permissions'
     evidence.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix='permissions-e2e-', dir=evidence))
@@ -251,6 +251,8 @@ def instance():
     create_test_directories(private)
     config = yaml.safe_load(config_path.read_text())
     config['api']['host'] = '127.0.0.1'
+    if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
+        config['plugin']['tombstone'] = {'enabled': True, 'dry_run': False}
     config['system']['jwt']['secret'] = secrets.token_urlsafe(32)
     config['plugin'].update(
         enable=True,
@@ -288,6 +290,8 @@ def instance():
         PYTHONNOUSERSITE='1',
     )
     command = [sys.executable, '-m', 'langbot']
+    if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
+        command = [sys.executable, str(ROOT / 'tests/fixtures/tombstone_instance.py')]
     metadata = {
         'command': command,
         'ports': ports,
@@ -307,7 +311,7 @@ def instance():
             (directory / 'instance-metadata.json').write_text(json.dumps(metadata, indent=2))
             print(f'PERMISSION_E2E_ARTIFACTS={directory}', flush=True)
             with httpx.Client(base_url=f'http://127.0.0.1:{ports[0]}', timeout=120, trust_env=False) as client:
-                deadline = time.monotonic() + 180
+                deadline = time.monotonic() + int(os.environ.get('LANGBOT_PERMISSION_STARTUP_TIMEOUT', '180'))
                 while time.monotonic() < deadline:
                     assert process.poll() is None, f'Core exited; inspect {directory.name} logs'
                     try:
@@ -370,6 +374,49 @@ def instance():
 
 
 @pytest.mark.contract('permission_lifecycle')
+def test_oss_plugin_tombstone_policy_is_absent(instance):
+    response = instance.request('read idle plugin policy', 'GET', '/api/v1/plugins/tombstone')
+    assert response.status_code == 200
+    assert response.json() == {'code': 0, 'msg': 'ok', 'data': {'policy': None, 'notice_at': None}}
+
+
+@pytest.mark.contract('permission_lifecycle')
+@pytest.mark.parametrize(('instance', 'days'), [('tombstone', 4), ('recent-monitoring', 1)], indirect=['instance'])
+def test_oss_tombstone_policy_without_subscription(instance, days):
+    response = instance.request('read manually enabled policy', 'GET', '/api/v1/plugins/tombstone')
+    assert response.status_code == 200
+    policy = response.json()['data']['policy']
+    assert policy['idle_tombstone_days'] == 3 and policy['upgrade_url'] is None
+    name = 'idle-probe'
+    instance.install(name, '0.1.0', ['stats.basic'])
+    assert instance.change(name, ['stats.basic'], confirm=True).status_code == 200
+    assert instance.call(name, wait_ready=True).json()['data']['ok']
+    private = instance.directory / 'instance'
+    (private / 'age-fixture').write_text(str(days))
+    deadline = time.monotonic() + 60
+    while not (private / 'scan-count').exists() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert int((private / 'scan-count').read_text()) == int(days >= 3)
+    if days < 3:
+        assert instance.call(name, wait_ready=True).json()['data']['ok']
+        return
+    response = instance.request('restore idle plugin', 'POST', f'/api/v1/plugins/permissionse2e/{name}/restore')
+    task_id = response.json()['data']['task_id']
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        task = instance.request(
+            'poll restore', 'GET', f'/api/v1/system/tasks/{task_id}', identity='api_key', record=False
+        ).json()['data']
+        if task['status'] in {'succeeded', 'failed', 'cancelled'}:
+            assert task['status'] == 'succeeded', task
+            break
+        time.sleep(0.3)
+    else:
+        pytest.fail('Restore timed out')
+    assert instance.call(name, wait_ready=True).json()['data']['ok']
+
+
+@pytest.mark.contract('permission_lifecycle')
 def test_real_permission_lifecycle(instance):
     contract_errors = []
     instance.install('strict-probe', '0.1.0', ['stats.basic'])
@@ -426,6 +473,46 @@ def test_real_legacy_confirmation_and_application_denial(instance):
     denied = instance.call('legacy-probe', wait_ready=True)
     assert denied.status_code == 200 and denied.json()['data']['ok'] is False, denied.text
     assert denied.json()['data']['error']['code'] == 'permission_denied', denied.text
+
+
+@pytest.mark.contract('permission_transport')
+def test_operation_audit_ownership_over_http(instance):
+    """Read the persisted audit stream through the same public API as the caller."""
+
+    def call(operation, body, request_id, *, identity='member'):
+        auth = instance.member if identity == 'member' else instance.api_key
+        return instance.client.post(
+            f'/api/v1/operations/{operation}', headers={**auth, 'X-Request-Id': request_id}, json=body
+        )
+
+    settings = 'settings.governance.update'
+    before = call('settings.governance.get', {}, 'audit-before').json()['data']
+    policy = {'level': 2 if before['configured_level'] == 1 else 1, 'dedupe_window_seconds': 0}
+    requests = {'audit-change', 'audit-noop', 'audit-denial'}
+    try:
+        assert call(settings, policy, 'audit-change').status_code == 200
+        assert call(settings, policy, 'audit-noop').status_code == 200
+        denied = call('workspace.member.remove', {'account_uuid': 'missing'}, 'audit-denial', identity='api_key')
+        assert denied.status_code == 401 and denied.json()['code'] == 'invalid_authentication'
+
+        # The denial follows both updates in the writer queue.
+        deadline = time.monotonic() + 10
+        while True:
+            listing = call('settings.operation_logs.list', {}, 'audit-list')
+            assert listing.status_code == 200
+            rows = [row for row in listing.json()['data']['records'] if row['request_id'] in requests]
+            if any(row['route'] == 'workspace.member.remove' for row in rows):
+                break
+            assert time.monotonic() < deadline, 'No permission denial in the audit stream'
+            time.sleep(0.1)
+        changes = [row for row in rows if row['action'] == 'settings_update']
+        assert [(row['request_id'], row['outcome']) for row in changes] == [('audit-change', 'ok')]
+        assert not any(row['route'] == settings for row in rows)
+        denials = [row for row in rows if row['route'] == 'workspace.member.remove']
+        assert [(row['request_id'], row['outcome']) for row in denials] == [('audit-denial', 'denied')]
+    finally:
+        restore = {'level': before['configured_level'], 'dedupe_window_seconds': before['dedupe_window_seconds']}
+        assert call(settings, restore, 'audit-restore').status_code == 200
 
 
 @pytest.mark.contract('permission_transport')

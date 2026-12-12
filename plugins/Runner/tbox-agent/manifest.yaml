@@ -3,7 +3,10 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: TboxAgent
-  version: 0.2.5
+  version: 0.2.6
+  compatibility:
+    langbot:
+      min: "4.12.3"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/tbox-agent
   label:
     en_US: Tbox Agent

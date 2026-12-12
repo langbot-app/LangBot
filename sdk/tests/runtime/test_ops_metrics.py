@@ -8,6 +8,32 @@ import pytest
 from langbot_plugin.runtime import ops_metrics
 
 
+def test_parent_memory_events_and_limit(tmp_path):
+    (tmp_path / "memory.events").write_text("oom_kill 2\nmax 7\n")
+    (tmp_path / "memory.current").write_text("4160\n")
+    (tmp_path / "memory.max").write_text("8192\n")
+    assert ops_metrics.worker_memory(tmp_path) == {
+        "current_bytes": 4160,
+        "max_bytes": 8192,
+        "max_events": 7,
+        "oom_kill": 2,
+    }
+    (tmp_path / "memory.max").write_text("max\n")
+    assert ops_metrics.worker_memory(tmp_path)["max_bytes"] is None
+
+
+def test_recent_worker_exit_window(monkeypatch):
+    now = 10.0
+    monkeypatch.setattr(ops_metrics.time, "monotonic", lambda: now)
+    metrics = ops_metrics.RuntimeOpsMetrics()
+    metrics.record_worker_exit(True)
+    now += 1
+    metrics.record_worker_exit(False)
+    assert metrics.recent_worker_exits() == {"oom": 1, "unexpected": 2}
+    now += 599
+    assert metrics.recent_worker_exits() == {"oom": 0, "unexpected": 1}
+
+
 def test_sample_process_resources_returns_empty_without_proc(monkeypatch):
     def _missing(*args, **kwargs):
         raise FileNotFoundError("no /proc")

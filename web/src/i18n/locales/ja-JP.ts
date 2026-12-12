@@ -3,11 +3,13 @@ import wxoaMenu from './wxoa-menu/ja-JP';
 import pipelineMigration from './pipeline-migration/ja-JP';
 import pluginPermissions from './plugin-permissions/ja-JP';
 import pluginCompat from './plugin-compat/ja-JP';
+import pluginTombstone from './plugin-tombstone/ja-JP';
 import pluginWebhooks from './plugin-webhooks/ja-JP';
 import sessionPush from './session-push/ja-JP';
 const jaJP = {
   pluginPermissions,
   pluginCompat,
+  pluginTombstone,
   pluginWebhooks,
   sessionPush,
   planRevision: {
@@ -191,6 +193,21 @@ const jaJP = {
     current: '現在の設定：{{backend}}',
     unsaved: '未保存',
     configureE2b: 'E2B を設定',
+    e2bModes: {
+      platformCheckHint:
+        '接続だけを確認します。サンドボックスは作成されず、クレジットも消費しません。',
+      title: 'E2B 接続ソース',
+      platformTitle: 'LangBot 公式サンドボックス',
+      platformDesc: 'プラットフォーム管理の CubeSandbox（クレジット秒課金）。',
+      customTitle: '独自 E2B (BYO)',
+      customDesc:
+        '独自の E2B / CubeSandbox エンドポイントとキーを使用（課金なし）。',
+      platformSummary:
+        '標準仕様: {{cpus}} vCPU / {{gib}} GiB · 料金: {{perSec}} クレジット/秒 ({{perHour}} クレジット/時)',
+      platformPolicy:
+        '初回最小課金: {{minSeconds}}秒 · 最小残高: {{minBalance}} クレジット',
+      billingRulesLink: 'サンドボックス課金ルールを見る',
+    },
     apiUrl: 'API URL',
     sandboxUrl: 'サンドボックス URL',
     template: 'テンプレート',
@@ -1367,6 +1384,10 @@ const jaJP = {
     spaceLoginProcessingDescription:
       'ログインを完了しています。しばらくお待ちください...',
     spaceLoginSuccessDescription: 'LangBot にリダイレクト中...',
+    desktopHandoffTitle: 'LangBot Desktop にサインインしました',
+    desktopHandoffDescription:
+      'このページを閉じて LangBot Desktop に戻ってください。',
+    desktopLauncherOpening: 'LangBot を開いています...',
     spaceLoginError: 'ログインに失敗しました',
     spaceLoginNoCode: '認証コードがありません',
     backToLogin: 'ログインに戻る',
@@ -2693,6 +2714,8 @@ const jaJP = {
     layout: {
       platformTools: 'プラットフォームツール',
       hostTools: 'プラグイン・MCP ツール',
+      skillActivationHint:
+        '選択したスキルの手順を読み込むには、activate ツールを有効にしてください。',
       toolsSheetDescription: 'Agent を保存すると反映されます。',
     },
     apiToolsSelectAll: 'すべて選択',
@@ -2705,6 +2728,8 @@ const jaJP = {
       autoRefreshLabel: '自動更新',
       autoRefreshOff: '自動更新：オフ',
       autoRefreshEvery: '{{seconds}} 秒ごとに更新',
+      runnerDiagnostics:
+        '{{runner}} の機能と権限 · 選択したリソースのうち {{missing}} 件が利用不可',
       runStatus: '実行状態',
       toolCalls: 'ツール呼び出し',
       delivery: 'メッセージ送信',
@@ -5203,6 +5228,7 @@ const jaJP = {
       ok: '成功',
       denied: '拒否',
       error: '失敗',
+      unknown: '結果不明',
     },
     actions: {
       content_publish: 'コンテンツを Space に共有',

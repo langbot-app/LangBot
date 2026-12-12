@@ -25,7 +25,10 @@
   "lbctl_versions": ["0.4.1"],          // 本批次内见过的 lbctl UA 版本，最多 5 个
   "workflow_count": 3,                  // 工作流数量；无法得到时为 -1（2026-12 起）
   "workflow_enabled_count": 2,          // 其中已启用的数量；无法得到时为 -1
-  "workflow_table_count": 1             // 工作流数据表数量；无法得到时为 -1
+  "workflow_table_count": 1,            // 工作流数据表数量；无法得到时为 -1
+  "schedule_count": 4,                  // 未归档的定时任务数（成员、插件、工作流创建的，不含聊天提醒）；无法得到时为 -1（LANG-974 起）
+  "schedule_active_count": 3,           // 其中正在运行（active、enabled、未手动暂停）的数量；无法得到时为 -1
+  "schedule_reminder_count": 2          // 聊天中设置的未归档提醒数；无法得到时为 -1
 }
 ```
 
@@ -75,6 +78,11 @@
 | `assistant.output` | type, action | 产出或改动：资源类别（操作 id 去掉动词，如 `workflow.table`；导出文件为 `artifact`）+ create/update/delete |
 | `assistant.approval` | decision | approved/declined/superseded |
 | `assistant.feedback` | rating | up/down，不含备注 |
+| `schedule.run` | action, owner, trigger, outcome, reason | 定时任务的一次运行（LANG-974）。action = agent/bot_message/conversation/workflow/plugin_handler/box_script；owner = user/plugin/workflow/conversation（聊天提醒）；trigger = schedule/manual/retry；outcome = ok/failed/skipped/misfired/cancelled/interrupted；reason = `SCHEDULE_REASONS` 中的原因代码，ok 时为 "" |
+| `schedule.size` | action, dur, lag | 真正执行了的运行。dur = <1s/<10s/<60s/<5m/>=5m；lag = 开始时间相对计划时间的延迟，同一分桶，手动和重试运行为 "" |
+| `schedule.circuit` | action | 连续失败导致熔断打开的次数 |
+| `schedule.manage` | op, action, cadence, by | op = create/update/pause/resume/archive/delete/trigger/cancel_run/self_upsert（插件更新自己的任务；新建计为 create）；cadence = once/interval/cron；by = webui/assistant/api/plugin/agent。聊天提醒不计入 |
+| `schedule.reminder` | op, cadence, by | 聊天提醒：op = create/cancel/pause/resume；cadence 只在 create 时有值，其余为 ""；by = agent（运行中的 Agent 工具）/command（`/remind`）/webui/assistant/api |
 
 以上新增指标（LANG-811）的观测点在 `api/http/service/workflow_usage.py` 和 `assistant_usage.py`，取值范围见 `telemetry/usage.py` 的 `METRIC_ENUMS`。名称、文本、参数、结果、资源 id 和错误消息一律不进入这些函数的输出，未知值归一为 `other`。**Space 必须先上线对应白名单，再发布 Core。**
 
@@ -118,3 +126,11 @@ Core 新增一个未在文档中公开的环境变量 `LANGBOT_TELEMETRY_HEARTBE
 - `api.call` 的 MCP group 增加 `mcp:workflow`、`mcp:schedule`。
 - 执行链：每次工作流运行都属于一条执行链。机器人事件触发的运行沿用该事件的链；定时、Webhook 和试运行没有平台事件，由 `WorkflowService._execute_traced` 自建一条链，根节点是模拟的 `platform_event`（`schedule.triggered` / `webhook.received` / `message.received`，`synthetic=true`），试运行标记 `debug=true`、`origin=webui|api`。运行在链上记一个 `family=runner, operation=execute, mode=workflow, runner=workflow` 节点（outcome success/failed/cancelled，步骤里的 Agent、工具和平台 API 节点都挂在它下面，error 已脱敏）；机器人路由投递时还有 `event_route` 节点 `mode=workflow`。Space 的节点 mode 白名单必须包含 `workflow`。
 - 执行链 `resources.workflow`（LANG-811）：`run_count`，以及最多 8 次运行的 `runs[]`，每项为 `trigger`、`step_count`、`nodes`（各步骤类型的次数，始终完整）和 `steps[]`（`type`、`detail`、`outcome`、`ms`、`err`，按经过顺序，整条链合计最多 64 个）。由 `telemetry/resources.py` 的 `note_workflow_run` 写入，不新增节点行。
+
+### 7. 定时任务（2026-12，LANG-974）
+
+- 运行计数由 `SchedulerEngine.run_observer` 产生。`pkg.schedule` 不能依赖遥测，组合层（`core/stages/build_app.py`）把 `api/http/service/schedule_usage.run_observer(ap)` 挂上。引擎在两处调用：运行完成并写库成功后（`_complete`，含超时、执行器异常、宿主关闭导致的 interrupted），以及认领时直接跳过、没有执行动作的运行（错过宽限期 `misfired`、熔断中、任务或工作区并发上限 `skipped`）。用户取消的运行在动作被中止时计一次 `cancelled`。观察器抛出的异常只记 debug 日志，不影响运行。
+- 任务变更在 `ScheduleService` 每次成功写入后计数（与操作审计同一位置）；提醒在 `ReminderService` 中计数，`/remind` 命令传 `by='command'`，工作区管理入口按调用方计。
+- reason 只取白名单内的代码，执行器写入的其他 `status_reason`（可能含自由文本）一律记为 `other`。不上报任务名、指令、提示词、目标、cron 表达式、时间、结果摘要或错误消息。
+- Space 的 `GET /api/v1/telemetry/usage-metrics?prefix=schedule.` 返回 `codes`：每个 action 上未成功运行的 `outcome:reason` 排行；环境分布 `schedules` 汇总最新心跳中的 `schedule_*_count`（只统计上报了该字段的 Workspace）。管理后台「功能使用 → 定时任务」展示这些数据。
+- **发布顺序：先上线 Space 白名单，再发布 Core。** 旧 Space 会逐条丢弃未知 metric，不会拒绝心跳。

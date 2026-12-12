@@ -52,7 +52,7 @@ LangBot 向 `space.url` 配置的 LangBot Space 服务（默认为 `https://spac
 
 ## 心跳、问卷与旧版本数据
 
-活跃工作区在启动约 30 秒后首次发送 `instance_heartbeat`。普通部署此后每天发送，Cloud runtime 每 5 分钟刷新。心跳包含部署平台、数据库/向量数据库类型、沙箱配置与可用性、适配器类型，以及机器人、聊天、插件、Agent、工作流（及其中已启用的数量）及其数据表、事件处理器、事件绑定、MCP、知识库和技能等资源数量；同时包含机器人消息策略与命令配置的汇总计数（`non_neutral_policy_bots`、`commands_disabled_bots`、`custom_prefix_bots`、`builtin_disabled_bots`、`silent_denial_bots`、`all_plugins_bots`、`route_policy_overrides`），不主动包含资源正文或连接凭据。
+活跃工作区在启动约 30 秒后首次发送 `instance_heartbeat`。普通部署此后每天发送，Cloud runtime 每 5 分钟刷新。心跳包含部署平台、数据库/向量数据库类型、沙箱配置与可用性、适配器类型，以及机器人、聊天、插件、Agent、工作流（及其中已启用的数量）及其数据表、定时任务（及其中正在运行的数量）与聊天中设置的提醒、事件处理器、事件绑定、MCP、知识库和技能等资源数量；同时包含机器人消息策略与命令配置的汇总计数（`non_neutral_policy_bots`、`commands_disabled_bots`、`custom_prefix_bots`、`builtin_disabled_bots`、`silent_denial_bots`、`all_plugins_bots`、`route_policy_overrides`），不主动包含资源正文或连接凭据。
 
 自愿参与的应用内问卷会发送问卷 ID、提交的回答、实例 ID、版本及完成/关闭状态。问卷回答是用户主动提供的内容。
 
@@ -60,11 +60,13 @@ Space 仍兼容旧版本的 `query` 和 `feature_execution` 数据。旧查询�
 
 ### 功能用量汇总
 
-心跳还携带进程内用量计数：知识库创建、更新、删除、文件上传、入库、检索与迁移；提示词库浏览与应用、分享预览与投稿、插件/MCP/skill 安装；机器人命令执行（`command.run`）、策略拦截（`policy.drop`）、生命周期钩子拦截（`hook.intercept`）与出口转换（`output.transform`）；工作流运行（`workflow.run`：触发方式与是否成功）、经过的步骤类型（`workflow.step`）及其细分（`workflow.step.detail`）和异常类名（`workflow.step.error`）、运行长度（`workflow.size`）、试运行（`workflow.test`）、保存（`workflow.save`）以及保存时增删的步骤类型（`workflow.design`）；工作区助手（见下文）；以及 HTTP/MCP 调用，包括 lbctl 命令及客户端版本。维度仅包括操作类别、命令分类（内置命令名或 `plugin`/`processor` 类别）、拦截规则项与层（`bot`/`route`）、客户端类型、HTTP 状态码类别、公开的引擎插件 ID、文件后缀类别、大小与耗时分桶、结果和异常类名。安装计数包含来源类别，以及 MCP 安装是否仍需填写配置。
+心跳还携带进程内用量计数：知识库创建、更新、删除、文件上传、入库、检索与迁移；提示词库浏览与应用、分享预览与投稿、插件/MCP/skill 安装；机器人命令执行（`command.run`）、策略拦截（`policy.drop`）、生命周期钩子拦截（`hook.intercept`）与出口转换（`output.transform`）；工作流运行（`workflow.run`：触发方式与是否成功）、经过的步骤类型（`workflow.step`）及其细分（`workflow.step.detail`）和异常类名（`workflow.step.error`）、运行长度（`workflow.size`）、试运行（`workflow.test`）、保存（`workflow.save`）以及保存时增删的步骤类型（`workflow.design`）；工作区助手和定时任务（均见下文）；以及 HTTP/MCP 调用，包括 lbctl 命令及客户端版本。维度仅包括操作类别、命令分类（内置命令名或 `plugin`/`processor` 类别）、拦截规则项与层（`bot`/`route`）、客户端类型、HTTP 状态码类别、公开的引擎插件 ID、文件后缀类别、大小与耗时分桶、结果和异常类名。安装计数包含来源类别，以及 MCP 安装是否仍需填写配置。
 
 这些计数不包含工作流名称、步骤名称或内容、数据表行、知识库名称、文件名或文件内容、提示词名称或文本、检索问题、URL、凭据或错误消息。心跳另外包含最多 16 个已加载知识引擎 ID、可获取时的文件数（Cloud runtime 中不可用）、经校验的部署来源与工具版本，以及最多 5 个 lbctl 版本。不新增遥测请求或纯前端漏斗埋点。
 
 工作区助手的计数包括：新建会话数，每轮的发起方式、结束状态、失败代码、长度和耗时，以千为单位的 token 数，模型调用结果（只区分 LangBot 官方模型和自有模型，不含模型名），使用过的内置工具、LangBot 操作和内置技能，提议的改动是否被确认，点赞/点踩，以及产出或改动的资源类别与变更（例如 `workflow` / `create`）。**其中不包含对话内容、工具参数或结果、名称、生成的内容、文件以及反馈备注。** 工作区设置中所说的完整助手记录只保存在实例自己的数据库里，不属于遥测。
+
+定时任务的计数包括：每次到点或手动触发的运行（`schedule.run`：任务做什么——Agent、机器人消息、会话、工作流、插件处理器或沙箱脚本，由谁拥有——成员、插件、工作流或聊天提醒，如何触发——到点、手动或重试，结果，以及未完成时 LangBot 自身定义的原因代码，如 `timeout`、`misfire_grace_exceeded`），运行耗时与相对计划时间的延迟分桶（`schedule.size`），连续失败后熔断的次数（`schedule.circuit`），任务的创建、修改、暂停、恢复、归档、删除、手动触发和取消运行（`schedule.manage`：附带动作类型、周期类型——单次、间隔或 cron——以及来自 WebUI、助手、API 密钥、插件或运行中的 Agent），以及聊天中提醒的设置、取消、静音和恢复（`schedule.reminder`）。**其中不包含任务名称、指令或提示词、发送对象、cron 表达式、时间、运行结果或错误消息。**
 
 每个 Workspace 最多保留 512 个计数键，进程最多跟踪 10,000 个 Workspace。计数随既有心跳按差值上报，确认后扣除，发送失败则保留。不写入本地持久存储，因此重启和容量上限可能造成计数丢失。Space 按 UTC 日期汇总，用量与内容事件汇总保留 180 天。`space.disable_telemetry: true` 同时关闭这些计数的累加和上报。
 

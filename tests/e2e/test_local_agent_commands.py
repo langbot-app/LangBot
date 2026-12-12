@@ -3,34 +3,32 @@ import time
 
 import pytest
 
-from tests.e2e import test_runner_plugin_runtime as runtime
-from tests.e2e import test_llm_request_chain as wire
-from tests.e2e.test_local_runner_fake_provider import LOCAL_RUNNER_ID, _package_local_agent_plugin
-from tools.base.http_bot import signed_headers
-
-runner_runtime_ports = runtime.runner_runtime_ports
-runner_runtime_process = runtime.runner_runtime_process
-runner_langbot_process = runtime.runner_langbot_process
-runner_e2e_tmpdir = runtime.runner_e2e_tmpdir
-runner_e2e_port = runtime.runner_e2e_port
-runner_e2e_config_path = runtime.runner_e2e_config_path
-runner_client = runtime.runner_client
-provider_wire = wire.provider_wire
+from tests.e2e.utils import runner_runtime as runtime
+from tests.e2e.utils.http_bot import send_bot_text
+from tests.e2e.utils.local_agent import LOCAL_RUNNER_ID, package_local_agent_plugin
 
 
-@pytest.mark.e2e
-def test_local_agent_without_model(runner_client, runner_e2e_tmpdir):
-    client = runner_client
-    token = runtime._init_and_auth(client)
-    headers = {'Authorization': 'Bearer ' + token}
-    runtime._install_qa_plugin(client, token, _package_local_agent_plugin(runner_e2e_tmpdir), LOCAL_RUNNER_ID)
-    assert LOCAL_RUNNER_ID in runtime._wait_for_qa_runner(client, token, runner_id=LOCAL_RUNNER_ID)
+@pytest.fixture
+def local_agent_api(runner_client, runner_e2e_tmpdir):
+    token = runtime.init_and_auth(runner_client)
+    package = package_local_agent_plugin(runner_e2e_tmpdir)
+    runtime.install_plugin(runner_client, token, package, LOCAL_RUNNER_ID)
+    assert LOCAL_RUNNER_ID in runtime.wait_for_runner(runner_client, token, runner_id=LOCAL_RUNNER_ID)
+    headers = {'Authorization': f'Bearer {token}'}
 
     def api(method, path, **kwargs):
-        result = client.request(method, '/api/v1/' + path, headers=headers, **kwargs).json()
+        response = runner_client.request(method, '/api/v1/' + path, headers=headers, **kwargs)
+        assert response.is_success, response.text
+        result = response.json()
         assert result['code'] == 0, result
         return result['data']
 
+    return api
+
+
+@pytest.mark.e2e
+def test_local_agent_without_model(runner_client, local_agent_api):
+    api = local_agent_api
     agent = api(
         'POST',
         'agents',
@@ -54,11 +52,7 @@ def test_local_agent_without_model(runner_client, runner_e2e_tmpdir):
         },
     )['uuid']
     for index, kind in enumerate(('person', 'group'), start=1):
-        body = json.dumps(
-            {'session_type': kind, 'session_id': kind, 'message': [{'type': 'Plain', 'text': 'missing model'}]}
-        ).encode()
-        reply = client.post('/bots/' + bot, content=body, headers=signed_headers(body, 'qa-sign'))
-        assert reply.status_code == 202
+        send_bot_text(runner_client, bot, 'missing model', session_id=kind, session_type=kind, sync=False)
         deadline = time.monotonic() + 30
         while True:
             runs = api('GET', f'agents/{agent}/runs')['items']
@@ -74,24 +68,19 @@ def test_local_agent_without_model(runner_client, runner_e2e_tmpdir):
 
 
 @pytest.mark.e2e
-def test_session_model_and_retry(runner_client, runner_e2e_tmpdir, provider_wire):
-    client = runner_client
-    token = runtime._init_and_auth(client)
-    client.headers['Authorization'] = f'Bearer {token}'
-    runtime._install_qa_plugin(client, token, _package_local_agent_plugin(runner_e2e_tmpdir), LOCAL_RUNNER_ID)
-    assert LOCAL_RUNNER_ID in runtime._wait_for_qa_runner(client, token, runner_id=LOCAL_RUNNER_ID)
-
-    def api(method, path, **kwargs):
-        response = client.request(method, '/api/v1/' + path, **kwargs).json()
-        assert response['code'] == 0, response
-        return response['data']
-
+def test_session_model_and_retry(runner_client, local_agent_api, mock_llm):
+    api = local_agent_api
+    backend = mock_llm({name: {'steps': [{'content': 'hello world'}]} for name in ('mock-a', 'mock-b')})
     api('PUT', 'workspaces/current/language', json={'language': 'zh_Hans'})
-    url, records = provider_wire
     provider = api(
         'POST',
         'provider/providers',
-        json={'name': 'QA', 'requester': 'openai-chat-completions', 'base_url': url, 'api_keys': ['fake-key']},
+        json={
+            'name': 'QA',
+            'requester': 'openai-chat-completions',
+            'base_url': backend.base_url,
+            'api_keys': ['fake-key'],
+        },
     )['uuid']
     primary, _ = [
         api('POST', 'provider/models/llm', json={'name': name, 'provider_uuid': provider, 'abilities': []})['uuid']
@@ -121,31 +110,22 @@ def test_session_model_and_retry(runner_client, runner_e2e_tmpdir, provider_wire
     api('POST', f'platform/bots/{bot}/admins', json={'launcher_type': 'person', 'launcher_id': 'admin'})
 
     def send(text, sender='admin'):
-        body = json.dumps(
-            {'session_id': sender, 'session_type': 'person', 'message': [{'type': 'Plain', 'text': text}]}
-        ).encode()
-        result = client.post(
-            f'/bots/{bot}/sync',
-            content=body,
-            headers=signed_headers(body, 'qa-signer'),
-        ).json()
-        assert result['code'] == 0, result
-        return ''.join(part['text'] for part in result['data']['message'] if part.get('type') == 'Plain')
+        reply = send_bot_text(runner_client, bot, text, session_id=sender, secret='qa-signer')
+        return ''.join(part['text'] for part in reply['message'] if part.get('type') == 'Plain')
 
     def chat(text, model, sender='admin'):
+        count = len(backend.records())
         assert 'hello world' in send(text, sender)
-        assert records[-1]['body']['model'] == model
+        assert backend.records(expected=count + 1)[-1]['request']['model'] == model
 
     chat('first turn', 'mock-a')
     assert send('/model mock-b') == '已切换为 mock-b（仅当前会话）'
     chat('second turn', 'mock-b')
-    count = len(records)
+    count = len(backend.records())
     assert '正在重新生成' in send('/retry')
-    deadline = time.monotonic() + 20
-    while len(records) == count and time.monotonic() < deadline:
-        time.sleep(0.1)
+    records = backend.records(expected=count + 1, timeout=20)
     assert len(records) == count + 1
-    body = records[-1]['body']
+    body = records[-1]['request']
     assert body['model'] == 'mock-b'
     assert 'second turn' in str([msg for msg in body['messages'] if msg['role'] == 'user'][-1]['content'])
     chat('other session', 'mock-a', 'other')

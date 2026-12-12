@@ -29,6 +29,9 @@ class PluginSetting(Base):
         default=lambda: hashlib.sha256(f'pending:{uuid.uuid4()}'.encode()).hexdigest(),
     )
     runtime_revision = sqlalchemy.Column(sqlalchemy.Integer, nullable=False, default=1)
+    tombstoned_at = sqlalchemy.Column(sqlalchemy.DateTime, nullable=True)
+    tombstone_reason = sqlalchemy.Column(sqlalchemy.String(64), nullable=True)
+    tombstone_idle_days = sqlalchemy.Column(sqlalchemy.Integer, nullable=True)
     enabled = sqlalchemy.Column(sqlalchemy.Boolean, nullable=False, default=True)
     priority = sqlalchemy.Column(sqlalchemy.Integer, nullable=False, default=0)
     config = sqlalchemy.Column(sqlalchemy.JSON, nullable=False, default=dict)

@@ -1,4 +1,6 @@
 {
+  "Check what already ran. Send your task, this question and your answer in a new message.": "请先核对已完成的步骤，再发一条新消息，写明原任务、这个问题和你的回答。",
+  "No answer was applied. Check what already ran and ask for a new prompt.": "本次回答未生效。请先核对已完成的步骤，再请助手重新提问。",
   "LangBot push test": "LangBot 推送测试",
   "Regenerating reply": "正在重新生成",
   "Last turn removed": "已删除最后一轮问答",

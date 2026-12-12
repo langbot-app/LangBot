@@ -226,8 +226,14 @@ async def test_payload_and_cloud_no_new_sql(ap, monkeypatch):
     ap.persistence_mgr = SimpleNamespace(mode=SimpleNamespace(value='cloud_runtime'), execute_async=AsyncMock())
     ap.rag_mgr = SimpleNamespace(
         knowledge_bases={
-            ('ws', 'kb'): SimpleNamespace(get_knowledge_engine_plugin_id=lambda: 'author/engine'),
-            ('other', 'kb'): SimpleNamespace(get_knowledge_engine_plugin_id=lambda: 'private/other'),
+            ('ws', 'kb'): SimpleNamespace(
+                execution_context=SimpleNamespace(workspace_uuid='ws'),
+                get_knowledge_engine_plugin_id=lambda: 'author/engine',
+            ),
+            ('other', 'kb'): SimpleNamespace(
+                execution_context=SimpleNamespace(workspace_uuid='other'),
+                get_knowledge_engine_plugin_id=lambda: 'private/other',
+            ),
         }
     )
     monkeypatch.setenv('LANGBOT_DEPLOY_SOURCE', 'lbctl')

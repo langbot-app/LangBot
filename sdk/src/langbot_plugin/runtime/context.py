@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any, Literal
+from langbot_plugin.runtime.ops_metrics import worker_memory
 
 from langbot_plugin.runtime.io.controllers.stdio import (
     server as stdio_controller_server,
@@ -174,8 +175,25 @@ class RuntimeContext:
 
         from langbot_plugin.runtime.plugin.worker_observability import worker_snapshot
 
+        workers = worker_snapshot(plugin_manager)
         return {
-            "workers": worker_snapshot(plugin_manager),
+            "workers": workers,
+            "resident_workers": {
+                mode: sum(
+                    row["mode"] == mode and row["pid"] is not None for row in workers
+                )
+                for mode in ("dedicated", "shared")
+            },
+            "worker_memory": worker_memory(
+                getattr(
+                    getattr(plugin_manager, "worker_launcher", None),
+                    "cgroup_v2_mount",
+                    None,
+                )
+            ),
+            "worker_exits_10m": ops_metrics.recent_worker_exits()
+            if ops_metrics
+            else {},
             "event_loop": (
                 event_loop_monitor.snapshot() if event_loop_monitor is not None else {}
             ),

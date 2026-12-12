@@ -3,6 +3,7 @@ export {
   usePluginInstallTasks,
   InstallStage,
   pluginTaskKey,
+  RESTORE_ALL_PLUGIN_NAME,
 } from './PluginInstallTaskContext';
 export type {
   PluginInstallTask,

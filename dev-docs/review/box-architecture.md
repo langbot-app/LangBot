@@ -7,6 +7,12 @@
 
 ---
 
+## 持久助手工作区的存储选择
+
+Core 在 INIT 中发送 `box.workspace_storage.provider`，选择 JuiceFS 时要求 SDK 与 Box Runtime 确认能力。普通临时工作区保持 Runtime 私有目录。部署方在每个写入节点上为同一持久 owner 准备专属挂载，Box 只向 Docker 或 nsjail 绑定 `files/`。Core、Runner 和沙盒均不接收 JuiceFS 凭据。详细步骤见[助手沙盒配置](../../docs/zh/usage/sandbox/readme.mdx)。
+
+`juicefs_workspace.py` 先核对挂载、缓存设置与归属。持锁期间核对部署代次，原子创建活跃标记，等根目录与子树的原生容量和 inode 配额生效后才允许启动。执行和文件操作检查目录身份，使用 statvfs 读取额度。停止后才释放标记和锁，失联时保留标记以阻止误接管。部署必须先停止旧写入者再迁移，不能依赖多客户端配额计数提供一致性。重置只移除工作子树。工作区快照与 JuiceFS 互斥，显式发布仍走原有 Artifact 授权。
+
 ## 1. 全局架构
 
 ```
@@ -235,6 +241,12 @@ Session 生命周期:
 1. 显式 `box.backend` 配置（`docker` / `nsjail` / `e2b`）
 2. `local` (默认) → Docker / Podman / nsjail CLI 顺序探测
 3. `get_status` 调用时若当前 backend 不可用，会尝试重新选择 (commit `e5617c7`)
+
+自托管助手在创建具名工作区会话时可以登记轮次。最后一个已登记的轮次结束且无执行、传输、托管进程时，Runtime 回收该代会话并保留工作区。旧客户端参与的会话仍使用空闲超时。
+
+具名工作区保存多页快照时，Runtime 在首次扫描后暂存本次操作的文件清单和 inode 元数据。后续页按摘要读取待发送的文件，最后复核目录与文件身份。工作区被重新打开、删除或 placement 变化会使原捕获失效。缓存的清单受容量限制，淘汰后调用方可重新发起保存。已有目标的恢复在 Core 的 revision CAS 和 Runtime 的空闲检查下比对完整本地内容；匹配时只传清单。空白目标仍从 ContentStore 下载所有所需内容并原子安装。旧 writer 的周期清理会跳过其他 Runtime 已接管的恢复点。
+
+固定大小基准在两个独立 Docker Runtime 上写入 8 个不同的 8 MiB 文件，分别记录首次保存、冷恢复、相同树恢复和单文件改写后的增量保存。准备 `python:3.12-alpine` 后，从仓库根目录运行 `uv run pytest -q -s tests/e2e/bench_workspace_checkpoint.py`。可用 `RESULTS` 指定 JSONL 路径。计时不含沙箱创建，读取量是进程读取并计算摘要的字节数，物理磁盘读量受系统缓存影响。
 
 ### 3.2 Backend 系统
 

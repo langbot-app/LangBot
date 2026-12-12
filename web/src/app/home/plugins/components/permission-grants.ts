@@ -8,6 +8,7 @@ export type PluginPermissionItem = {
   risk: 'read' | 'write' | 'dangerous';
   granted: boolean;
   grantable: boolean;
+  opt_in?: boolean;
   domain?: string;
   summary?: string;
 };
@@ -24,10 +25,7 @@ export type PluginPermissionState = {
   domains?: { domain: string; label: Record<string, string> }[];
 };
 
-/**
- * Selection a freshly loaded panel starts from: the current grants, plus every
- * grantable permission while the installation awaits confirmation.
- */
+/** Preserve grants on upgrade. Catalog operations always require an explicit selection. */
 export function initialPermissionSelection(state: PluginPermissionState) {
   return new Set(
     state.permissions
@@ -35,6 +33,7 @@ export function initialPermissionSelection(state: PluginPermissionState) {
         (item) =>
           item.granted ||
           (state.pending_confirmation &&
+            !item.opt_in &&
             (state.compatibility_mode || item.grantable)),
       )
       .map((item) => item.id),

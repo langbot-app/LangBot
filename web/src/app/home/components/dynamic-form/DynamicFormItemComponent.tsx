@@ -5,6 +5,7 @@ import {
   IDynamicFormItemSchema,
   IFileConfig,
 } from '@/app/infra/entities/form/dynamic';
+import { parseDynamicFormItemType } from './DynamicFormItemConfig';
 import StructuredFieldEditor from './StructuredFieldEditor';
 import PresetSelect from './PresetSelect';
 import { isSimplePrompt } from './StructuredFieldValue';
@@ -157,6 +158,10 @@ export default function DynamicFormItemComponent({
   compactModelSelector?: boolean;
   selectedModelLabel?: string;
 }) {
+  // Manifest aliases such as `int` / `bool` must render as number/switch
+  // controls. Otherwise this component falls through to a text input and the
+  // saved value is a string.
+  config = { ...config, type: parseDynamicFormItemType(config.type) };
   const [llmModels, setLlmModels] = useState<LLMModel[]>([]);
   const [embeddingModels, setEmbeddingModels] = useState<EmbeddingModel[]>([]);
   const [rerankModels, setRerankModels] = useState<RerankModel[]>([]);

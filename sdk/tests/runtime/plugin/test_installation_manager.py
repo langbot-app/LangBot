@@ -305,14 +305,24 @@ async def test_shared_worker_first_attach_starts_last_detach_stops(
     )
     worker = manager.installation_runtimes[binding_a].shared_worker
 
-    await manager.remove_plugin_installation(binding_a)
+    paths = manager.installation_runtimes[binding_a].paths
+    state_file = paths.data_path / "state"
+    state_file.write_bytes(b"persistent")
+    environment = manager.installation_runtimes[
+        binding_a
+    ].dependency_environment.root_path
+    await manager.remove_plugin_installation(binding_a, tombstone=True)
     assert stopped == []
     assert set(worker.slots) == {binding_b}
+    assert environment.is_dir()
+    assert not paths.jail_root_path.exists()
+    assert state_file.read_bytes() == b"persistent"
 
-    await manager.remove_plugin_installation(binding_b)
+    await manager.remove_plugin_installation(binding_b, tombstone=True)
     assert started == [worker]
     assert stopped == [worker]
     assert digest not in manager.shared_workers
+    assert not environment.exists()
 
 
 async def test_shared_revision_fence_detaches_only_stale_slot(tmp_path, monkeypatch):

@@ -59,6 +59,20 @@ async def sandbox_reset(ap, context, payload) -> dict[str, Any]:
         raise ValueError(str(exc)) from exc
 
 
+async def sandbox_checkpoint(ap, context, payload):
+    try:
+        return await ap.box_service.assistant.checkpoint(context)
+    except BoxError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+async def sandbox_restore(ap, context, payload):
+    try:
+        return await ap.box_service.assistant.checkpoint(context, restore=True)
+    except BoxError as exc:
+        raise ValueError(str(exc)) from exc
+
+
 def _records(ap):
     from ..http.service.assistant_records import shared_records
 
@@ -131,6 +145,24 @@ def operations() -> list[Operation]:
             records_export,
             RecordExport,
             dict[str, Any],
+            principals=account,
+        ),
+        Operation(
+            'assistant.sandbox.checkpoint',
+            Permission.WORKSPACE_UPDATE,
+            sandbox_checkpoint,
+            Empty,
+            dict[str, Any],
+            True,
+            principals=account,
+        ),
+        Operation(
+            'assistant.sandbox.restore',
+            Permission.WORKSPACE_UPDATE,
+            sandbox_restore,
+            Empty,
+            dict[str, Any],
+            True,
             principals=account,
         ),
         Operation(

@@ -12,6 +12,7 @@ from typing import Any
 
 from ....schedule import reminders
 from ....schedule.schemas import validate_action_spec
+from . import schedule_usage
 
 OWNER_TYPE = 'conversation'
 ID_LENGTH = 8
@@ -238,6 +239,9 @@ class ReminderService:
         finished = [row for row in rows if row.status in {'completed', 'archived'}]
         for row in finished[KEEP_FINISHED:]:  # list_tasks is newest first
             await self.repository.delete_task(scope.workspace_uuid, row.uuid)
+        schedule_usage.reminder_changed(
+            self.ap, scope.workspace_uuid, 'create', by='agent', cadence=fields['schedule_type']
+        )
         data = reminder_data(task)
         data['confirmation'] = f'Reminder {data["id"]} is set: {data["when"]}; next run {data["next_run"]} ({zone}).'
         return data
@@ -264,13 +268,14 @@ class ReminderService:
         creator = ((row.action_spec_json or {}).get('reminder') or {}).get('creator_id')
         return creator or ''
 
-    async def cancel(self, scope: ReminderScope, reminder_id: str) -> int:
+    async def cancel(self, scope: ReminderScope, reminder_id: str, *, by: str = 'agent') -> int:
         rows = await self._selected(scope, reminder_id)
         for row in rows:
             await self.repository.archive_task(scope.workspace_uuid, row.uuid, reason='reminder_cancelled')
+        schedule_usage.reminder_changed(self.ap, scope.workspace_uuid, 'cancel', by=by, amount=len(rows))
         return len(rows)
 
-    async def set_paused(self, scope: ReminderScope, paused: bool) -> int:
+    async def set_paused(self, scope: ReminderScope, paused: bool, *, by: str = 'command') -> int:
         """Silence or resume every reminder the requester may manage in this chat."""
         rows = [row for row in await self._selected(scope, 'all') if (row.status == 'active') == paused]
         changed = 0
@@ -285,6 +290,9 @@ class ReminderService:
                     await self.repository.archive_task(scope.workspace_uuid, row.uuid, reason='reminder_missed')
                     continue
             changed += 1
+        schedule_usage.reminder_changed(
+            self.ap, scope.workspace_uuid, 'pause' if paused else 'resume', by=by, amount=changed
+        )
         return changed
 
     # ------------------------------------------------------- member management
@@ -299,7 +307,7 @@ class ReminderService:
             and (not conversation_id or item['conversation_id'] == conversation_id)
         ]
 
-    async def cancel_for_workspace(self, workspace_uuid: str, reminder_id: str) -> int:
+    async def cancel_for_workspace(self, workspace_uuid: str, reminder_id: str, *, by: str = 'other') -> int:
         matches = [
             row
             for row in await self.repository.list_tasks(workspace_uuid, include_archived=False)
@@ -308,4 +316,5 @@ class ReminderService:
         if len(matches) != 1:
             raise ValueError('No such reminder')
         await self.repository.archive_task(workspace_uuid, matches[0].uuid, reason='reminder_cancelled')
+        schedule_usage.reminder_changed(self.ap, workspace_uuid, 'cancel', by=by)
         return 1

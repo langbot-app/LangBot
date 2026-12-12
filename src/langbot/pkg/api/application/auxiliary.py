@@ -50,6 +50,7 @@ class SandboxRead(Input):
 
 class SandboxDraft(Input):
     e2b: dict[str, str] | None = None
+    e2b_source: Literal['platform', 'workspace'] | None = None
 
 
 class SandboxUpdate(SandboxDraft):
@@ -671,7 +672,7 @@ async def sandbox_get(ap, context, payload):
 
 async def sandbox_update(ap, context, payload):
     return await ap.box_service.set_workspace_backend(
-        context, payload.backend, e2b_draft=payload.e2b, limits=payload.limits
+        context, payload.backend, e2b_draft=payload.e2b, e2b_source=payload.e2b_source, limits=payload.limits
     )
 
 
@@ -680,12 +681,14 @@ async def sandbox_reset(ap, context, payload):
 
 
 async def sandbox_check(ap, context, payload):
-    return await ap.box_service.get_workspace_backend_settings(context, refresh=True, e2b_draft=payload.e2b)
+    return await ap.box_service.get_workspace_backend_settings(
+        context, refresh=True, e2b_draft=payload.e2b, e2b_source=payload.e2b_source
+    )
 
 
 async def sandbox_test(ap, context, payload):
     return await ap.box_service.get_workspace_backend_settings(
-        context, refresh=True, e2b_draft=payload.e2b, validate_e2b_template=True
+        context, refresh=True, e2b_draft=payload.e2b, e2b_source=payload.e2b_source, validate_e2b_template=True
     )
 
 
@@ -753,9 +756,17 @@ def operations() -> list[Operation]:
             dict,
             True,
             principals=account,
+            success_audit='handler',
         ),
         Operation(
-            'workspace.member.remove', Permission.MEMBER_REMOVE, member_remove, Member, dict, True, principals=account
+            'workspace.member.remove',
+            Permission.MEMBER_REMOVE,
+            member_remove,
+            Member,
+            dict,
+            True,
+            principals=account,
+            success_audit='handler',
         ),
         Operation(
             'workspace.invitation.list',
@@ -773,6 +784,7 @@ def operations() -> list[Operation]:
             dict,
             True,
             principals=account,
+            success_audit='handler',
         ),
         Operation(
             'workspace.invitation.revoke',
@@ -784,7 +796,15 @@ def operations() -> list[Operation]:
             principals=account,
         ),
         Operation('settings.governance.get', Permission.AUDIT_VIEW, governance_get, Empty, dict),
-        Operation('settings.governance.update', Permission.AUDIT_VIEW, governance_update, Governance, dict, True),
+        Operation(
+            'settings.governance.update',
+            Permission.AUDIT_VIEW,
+            governance_update,
+            Governance,
+            dict,
+            True,
+            success_audit='handler',
+        ),
         Operation('settings.operation_logs.list', Permission.AUDIT_VIEW, logs_list, LogPage, dict),
         Operation('settings.operation_logs.filters', Permission.AUDIT_VIEW, logs_filters, Empty, dict),
         Operation('settings.operation_logs.export', Permission.AUDIT_VIEW, logs_export, LogFilters, dict),

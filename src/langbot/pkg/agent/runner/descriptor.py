@@ -78,6 +78,12 @@ class RunnerDescriptor(pydantic.BaseModel):
         """Check if runner supports knowledge retrieval."""
         return self.capabilities.knowledge_retrieval
 
+    def supports_interactions(self) -> bool:
+        return self.capabilities.interactions and 'request' in self.permissions.interactions
+
+    def supports_resume(self) -> bool:
+        return self.raw_manifest.get('metadata', {}).get('supports_resume') is True
+
     def supports_steering(self) -> bool:
         """Check if runner supports run steering/follow-up input."""
         return bool(getattr(self.capabilities, 'steering', False))

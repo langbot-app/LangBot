@@ -11,6 +11,7 @@ import pytest
 
 from langbot_plugin.box import e2b_backend
 from langbot_plugin.box.errors import (
+    BoxCapacityExceededError,
     BoxError,
     BoxSessionConflictError,
     BoxValidationError,
@@ -232,7 +233,7 @@ def listing(sandbox, *items):
 
 async def test_e2b_creates_one_that_pauses_and_pauses_it(backend, mock_e2b_module):  # noqa: F811
     listing(mock_e2b_module)
-    mock_e2b_module.pause = mock.AsyncMock()
+    mock_e2b_module.pause.return_value = True
     session = await backend.start_durable_session(spec(context()), "owner-1")
     options = mock_e2b_module.create.await_args.kwargs
     assert options["lifecycle"] == {"on_timeout": "pause"}
@@ -632,7 +633,7 @@ async def test_reset_waits_for_inflight_durable_lifecycle(
         entered.set()
         await release.wait()
         order.append(stage + " finished")
-        return mock_e2b_module
+        return mock_e2b_module if stage == "creation" else True
 
     if stage == "creation":
         mock_e2b_module.create.side_effect = blocked
@@ -737,4 +738,303 @@ async def test_acquisition_waits_until_reset_finishes(
         await asyncio.gather(
             *[task for task in (reset, creation) if task], return_exceptions=True
         )
+        await stop(runtime)
+
+
+async def test_last_tracked_turn_releases_only_its_bound_generation(
+    tmp_path, monkeypatch
+):
+    runtime = await start(tmp_path, monkeypatch)
+    ctx = context()
+    try:
+        first = spec(ctx, durable_turn_id="a" * 32)
+        second = spec(ctx, durable_turn_id="b" * 32)
+        info = await runtime.create_session(first, ctx)
+        assert info["durable_turn_tracked"]
+        generation = info["session_generation"]
+        await runtime.create_session(second, ctx)
+        assert not await runtime.finish_durable_turn(
+            first.session_id, generation, first.durable_turn_id
+        )
+        assert (await runtime.get_capacity(ctx))["used"] == 1
+        assert not await runtime.finish_durable_turn(
+            second.session_id, "stale", second.durable_turn_id
+        )
+        assert await runtime.finish_durable_turn(
+            second.session_id, generation, second.durable_turn_id
+        )
+        assert (await runtime.get_capacity(ctx))["used"] == 0
+        reopened = await runtime.create_session(first, ctx)
+        assert reopened["session_generation"] != generation
+        assert not await runtime.finish_durable_turn(
+            first.session_id, generation, first.durable_turn_id
+        )
+    finally:
+        await stop(runtime)
+
+
+@pytest.mark.parametrize("busy", ["untracked", "command", "transfer", "process"])
+async def test_busy_durable_workspace_keeps_its_generation(tmp_path, monkeypatch, busy):
+    runtime = await start(tmp_path, monkeypatch)
+    ctx = context()
+    request = spec(ctx, durable_turn_id="a" * 32)
+    sid = request.session_id
+    assert "durable_turn_id" not in request.model_dump(mode="json")
+    try:
+        info = await runtime.create_session(request, ctx)
+        if busy == "untracked":
+            await runtime.create_session(spec(ctx), ctx)
+        elif busy == "command":
+            runtime._active_exec_counts[sid] += 1
+        elif busy == "transfer":
+            runtime._session_leases[sid] += 1
+        else:
+            runtime._sessions[sid].managed_processes["background"] = SimpleNamespace(
+                is_running=True
+            )
+        assert not await runtime.finish_durable_turn(
+            sid, info["session_generation"], request.durable_turn_id
+        )
+        assert (
+            runtime._sessions[sid].info.session_generation == info["session_generation"]
+        )
+    finally:
+        runtime._sessions[sid].managed_processes.clear()
+        await stop(runtime)
+
+
+async def test_failed_durable_pause_is_reported(backend, mock_e2b_module):  # noqa: F811
+    listing(mock_e2b_module)
+    session = await backend.start_durable_session(spec(context()), "owner")
+    mock_e2b_module.pause.side_effect = RuntimeError("busy")
+    with pytest.raises(BoxError, match="Failed to pause E2B"):
+        await backend.stop_session(session)
+    mock_e2b_module.kill.assert_not_awaited()
+
+
+async def test_failed_sleep_retains_the_workspace_capacity_until_cleanup_succeeds(
+    tmp_path, monkeypatch
+):
+    runtime = await start(tmp_path, monkeypatch)
+    ctx = context()
+    first = spec(ctx, workspace_max_sessions=1, durable_turn_id="a" * 32)
+    peer = spec(ctx, "another", durable_workspace="another", workspace_max_sessions=1)
+    try:
+        info = await runtime.create_session(first, ctx)
+        backend = runtime._sessions[first.session_id].backend
+        backend.stop_session.side_effect = RuntimeError("provider busy")
+        with pytest.raises(BoxError, match="provider busy"):
+            await runtime.finish_durable_turn(
+                first.session_id, info["session_generation"], first.durable_turn_id
+            )
+        assert (await runtime.get_capacity(ctx))["used"] == 1
+        with pytest.raises(BoxCapacityExceededError):
+            await runtime.create_session(peer, ctx)
+        backend.stop_session.side_effect = None
+        session = runtime._sessions[first.session_id]
+        session.info.last_used_at -= __import__("datetime").timedelta(
+            seconds=runtime.session_ttl_sec + 1
+        )
+        async with runtime._lock:
+            cleanup = await runtime._reap_expired_sessions_locked()
+        await runtime._wait_for_session_cleanups(cleanup)
+        assert (await runtime.get_capacity(ctx))["used"] == 0
+        await runtime.create_session(peer, ctx)
+    finally:
+        await stop(runtime)
+
+
+async def test_checkpoint_capture_cursor_fenced_by_owner_generation_and_reopen(
+    tmp_path, monkeypatch
+):
+    from langbot_plugin.box import workspace_checkpoint as codec
+
+    ctx = context()
+    runtime = await start(tmp_path, monkeypatch)
+    runtime.max_rpc_file_bytes = 20000
+    try:
+        root = await directory(runtime, ctx)
+        for n in range(4):
+            (root / str(n)).write_bytes(bytes([n]) * 8192)
+        await runtime.delete_session(spec(ctx).session_id)
+        _, packet = await runtime.workspace_checkpoint(
+            spec(ctx), ctx, set(), attempt="a" * 32
+        )
+        _, sent = codec.decode(packet, 20000, 65536, 24)
+        for attempt, identity in (("b" * 32, ctx), ("a" * 32, context(generation=2))):
+            with pytest.raises(BoxValidationError, match="capture expired"):
+                await runtime.workspace_checkpoint(
+                    spec(identity), identity, set(sent), attempt=attempt, first=False
+                )
+        await directory(runtime, ctx)
+        await runtime.delete_session(spec(ctx).session_id)
+        with pytest.raises(BoxValidationError, match="capture expired"):
+            await runtime.workspace_checkpoint(
+                spec(ctx), ctx, set(sent), attempt="a" * 32, first=False
+            )
+    finally:
+        await stop(runtime)
+
+
+@pytest.mark.parametrize(
+    ("pause_result", "observed_id", "observed_state", "confirmed"),
+    [
+        (False, "sandbox-test-123", "paused", True),
+        (TimeoutError("lost acknowledgement"), "sandbox-test-123", "paused", True),
+        (None, "sandbox-test-123", "running", False),
+        (False, "other-sandbox", "paused", False),
+        (TimeoutError("lost acknowledgement"), None, None, False),
+    ],
+)
+async def test_e2b_uncertain_pause_verifies_the_exact_sandbox(
+    backend,  # noqa: F811
+    mock_e2b_module,  # noqa: F811
+    pause_result,
+    observed_id,
+    observed_state,
+    confirmed,
+):
+    listing(mock_e2b_module)
+    session = await backend.start_durable_session(spec(context()), "owner")
+    if isinstance(pause_result, Exception):
+        mock_e2b_module.pause.side_effect = pause_result
+    else:
+        mock_e2b_module.pause.return_value = pause_result
+    if observed_id is None:
+        mock_e2b_module.get_info.side_effect = RuntimeError("provider unavailable")
+    else:
+        mock_e2b_module.get_info.return_value = SimpleNamespace(
+            sandbox_id=observed_id, state=observed_state
+        )
+    if confirmed:
+        await backend.stop_session(session)
+    else:
+        with pytest.raises(BoxError, match="Failed to pause E2B sandbox"):
+            await backend.stop_session(session)
+    mock_e2b_module.get_info.assert_awaited_once_with(
+        sandbox_id=session.backend_session_id, **backend._connection_kwargs()
+    )
+    mock_e2b_module.connect.assert_not_awaited()
+    mock_e2b_module.kill.assert_not_awaited()
+
+
+async def test_e2b_slot_remains_occupied_until_pause_is_confirmed(
+    tmp_path,
+    backend,  # noqa: F811
+    mock_e2b_module,  # noqa: F811
+):
+    runtime = BoxRuntime(
+        _LOGGER,
+        backends=[backend],
+        max_sessions=1,
+        instance_id="durable-instance",
+        data_dir=tmp_path,
+    )
+    runtime.init({"backend": "e2b"})
+    runtime._backend = backend
+    runtime._initialized_backends.add("e2b")
+    ctx = context()
+    request = spec(
+        ctx,
+        backend="e2b",
+        durable_turn_id="a" * 32,
+        idle_ttl_sec=68,
+        workspace_max_sessions=1,
+    )
+    listing(mock_e2b_module)
+    started, finish_command, pausing, finish_pause = (asyncio.Event() for _ in range(4))
+    command_result = mock_e2b_module.commands.run.return_value
+
+    async def active_command(*args, **kwargs):
+        started.set()
+        await finish_command.wait()
+        return command_result
+
+    async def rejected_pause(*args, **kwargs):
+        pausing.set()
+        await finish_pause.wait()
+        return False
+
+    try:
+        info = await runtime.create_session(request, ctx)
+        generation = info["session_generation"]
+        sid = request.session_id
+        assert (await runtime.get_capacity(ctx)) == {
+            "used": 1,
+            "limit": 1,
+            "remaining": 0,
+        }
+        mock_e2b_module.commands.run.side_effect = active_command
+        execution = asyncio.create_task(
+            runtime.execute(
+                request.model_copy(update={"expected_session_generation": generation}),
+                action_context=ctx,
+            )
+        )
+        await asyncio.wait_for(started.wait(), 5)
+        assert not await runtime.finish_durable_turn(
+            sid, generation, request.durable_turn_id
+        )
+        mock_e2b_module.pause.assert_not_awaited()
+        finish_command.set()
+        await execution
+
+        next_turn = request.model_copy(update={"durable_turn_id": "b" * 32})
+        assert (await runtime.create_session(next_turn, ctx))[
+            "session_generation"
+        ] == generation
+        mock_e2b_module.pause.side_effect = rejected_pause
+        mock_e2b_module.get_info.return_value = SimpleNamespace(
+            sandbox_id=info["backend_session_id"], state="running"
+        )
+        release = asyncio.create_task(
+            runtime.finish_durable_turn(sid, generation, next_turn.durable_turn_id)
+        )
+        await asyncio.wait_for(pausing.wait(), 5)
+        assert await runtime.get_capacity(ctx) == {
+            "used": 1,
+            "limit": 1,
+            "remaining": 0,
+        }
+        assert (await runtime.get_status())["active_sessions"] == 1
+        assert (await runtime.get_capacity(context("other")))["remaining"] == 0
+        finish_pause.set()
+        with pytest.raises(BoxError, match="not confirmed paused"):
+            await release
+        assert (await runtime.get_capacity(ctx))["used"] == 1
+
+        mock_e2b_module.pause.side_effect = None
+        mock_e2b_module.pause.return_value = True
+        remote_id = info["backend_session_id"]
+        owner = runtime._durable_owner(ctx, "assistant")
+        listing(
+            mock_e2b_module,  # noqa: F811
+            SimpleNamespace(
+                sandbox_id=remote_id,
+                metadata={
+                    e2b_backend._DURABLE_METADATA: owner,
+                    e2b_backend._DURABLE_NETWORK_METADATA: "off",
+                },
+            ),
+        )
+        reopened = await runtime.create_session(next_turn, ctx)
+        assert (
+            reopened["backend_session_id"] == remote_id
+            and reopened["session_generation"] != generation
+        )
+        assert mock_e2b_module.connect.await_args.kwargs["timeout"] == 68
+        assert mock_e2b_module.create.await_count == 1
+        assert await runtime.finish_durable_turn(
+            sid, reopened["session_generation"], next_turn.durable_turn_id
+        )
+        assert await runtime.get_capacity(ctx) == {
+            "used": 0,
+            "limit": 1,
+            "remaining": 1,
+        }
+        assert (await runtime.get_status())["active_sessions"] == 0
+        mock_e2b_module.kill.assert_not_awaited()
+    finally:
+        finish_command.set()
+        finish_pause.set()
         await stop(runtime)

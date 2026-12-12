@@ -18,6 +18,7 @@ from linebot.v3.messaging import MessagingApi
 from langbot.pkg.agent.runner.transcript_store import TranscriptStore
 from langbot.pkg.api.application import ApplicationAPIException
 from langbot.pkg.api.authz import Permission
+from langbot.pkg.api.context import PrincipalType
 from langbot.pkg.api.http.controller.groups.webhooks import WebhookRouterGroup
 from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.core.taskmgr import AsyncTaskManager
@@ -349,6 +350,9 @@ async def test_upgrade_keeps_line_ingress_routes_replies_and_history(line_stack)
 @pytest.mark.asyncio
 async def test_upgrade_is_scoped_versioned_and_idempotent_for_disabled_bot(line_stack):
     api, ap, engine, client, _ = line_stack
+    operation = api.operation('bot.line.upgrade')
+    assert operation.permission == Permission.RESOURCE_MANAGE
+    assert operation.principals == {PrincipalType.ACCOUNT, PrincipalType.API_KEY}
     uuid = await create_line(client, enabled=False)
     original = await stored_bot(engine, uuid)
     detail = await bot_detail(client, uuid)
@@ -509,17 +513,20 @@ async def test_apply_failure_reports_actual_restore_outcome(line_stack, monkeypa
         assert runtime.bot_entity.adapter == 'LINE'
         await run_line_turn(ap, client, runtime, PERSON, 'after-restore')
         assert replies == [(TOKEN, 'reply-after-restore', ['test answer to after-restore'])]
-        status, body = await upgrade(client, uuid, detail['updated_at'])
-        assert status == 409 and body['code'] == 'bot_changed', body
-        current = await bot_detail(client, uuid)
-        assert current['updated_at'] != detail['updated_at']
-        monkeypatch.setattr(RuntimeBot, 'run', run)
-        status, body = await upgrade(client, uuid, current['updated_at'])
-        assert status == 200 and body['data']['status'] == 'upgraded', body
     else:
         assert runtime is None
         probe = webhook_body()
         assert await callback(client, f'/bots/{uuid}', probe, sign(probe, SECRET)) == 404
+
+    status, body = await upgrade(client, uuid, detail['updated_at'])
+    assert status == 409 and body['code'] == 'bot_changed', body
+    current = await bot_detail(client, uuid)
+    assert current['updated_at'] != detail['updated_at']
+    monkeypatch.setattr(RuntimeBot, 'run', run)
+    monkeypatch.setattr(ap.platform_mgr, 'load_bot', load_bot)
+    status, body = await upgrade(client, uuid, current['updated_at'])
+    assert status == 200 and body['data']['status'] == 'upgraded', body
+    assert (await ap.platform_mgr.get_bot_by_uuid(context(), uuid)).bot_entity.adapter == 'line-omni'
 
 
 @pytest.mark.asyncio

@@ -5,64 +5,21 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-import threading
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from tests.e2e import test_local_runner_fake_provider as local
+from tests.e2e.utils import local_agent as local
 
-pytest_plugins = ['tests.e2e.test_local_runner_fake_provider']
 pytestmark = [pytest.mark.e2e, pytest.mark.local_agent]
 
 MEMORY_TOOLS = ['remember', 'recall_memory', 'update_profile', 'forget']
 
 
-@pytest.fixture
-def memory_embedding_url():
-    """Serve deterministic embeddings over the actual provider HTTP protocol."""
-
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_POST(self):
-            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            payload = json.dumps(
-                {
-                    'object': 'list',
-                    'model': request['model'],
-                    'data': [
-                        {'object': 'embedding', 'index': index, 'embedding': [0.1, 0.2, 0.3]}
-                        for index, _ in enumerate(request['input'])
-                    ],
-                    'usage': {'prompt_tokens': 1, 'total_tokens': 1},
-                }
-            ).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f'http://127.0.0.1:{server.server_port}/v1'
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-
-
 def test_local_agent_memory_tools_without_pipeline(
-    local_agent_e2e_tmpdir,
-    local_agent_e2e_config_path,
-    local_agent_runtime_process,
-    memory_embedding_url,
+    local_agent,
+    mock_llm,
     monkeypatch,
 ):
     """Read/write across runs and Host restart without Pipeline or KB grants."""
@@ -75,12 +32,14 @@ def test_local_agent_memory_tools_without_pipeline(
     persistent_client = chroma.PersistentClient
     monkeypatch.setattr(chroma, 'PersistentClient', lambda *, path: persistent_client(path=str(Path(path).resolve())))
 
-    config = yaml.safe_load(local_agent_e2e_config_path.read_text())
+    vector = [0.1, 0.2, 0.3]
+    embedding_server = mock_llm({'memory-test-embedding': {'kind': 'embedding', 'vector': vector}})
+    config = yaml.safe_load(local_agent.config_path.read_text())
     config['api']['host'] = '127.0.0.1'
-    local_agent_e2e_config_path.write_text(yaml.safe_dump(config))
+    local_agent.config_path.write_text(yaml.safe_dump(config))
 
     plugin_root = Path(__file__).parents[2] / 'plugins' / 'KnowledgeEngine' / 'LongTermMemory'
-    archive = Path(shutil.make_archive(str(local_agent_e2e_tmpdir / 'long-term-memory'), 'zip', plugin_root))
+    archive = Path(shutil.make_archive(str(local_agent.root / 'long-term-memory'), 'zip', plugin_root))
     counter = 0
     memory_kb_id = None
 
@@ -101,7 +60,7 @@ def test_local_agent_memory_tools_without_pipeline(
             ),
             'Memory tool turn complete.',
         )
-        event = local._event(
+        event = local.make_event(
             event_id=f'memory-event-{uuid.uuid4()}',
             conversation_id=f'memory-turn-{uuid.uuid4()}',
             text=f'Call {name} for this memory test.',
@@ -109,24 +68,24 @@ def test_local_agent_memory_tools_without_pipeline(
         event.bot_id = bot
         event.actor.actor_id = speaker
         event.delivery.reply_target = {'target_type': 'group', 'target_id': group}
-        binding = local._binding(
+        binding = local.make_binding(
             binding_id='memory-processor',
             allowed_tool_names=MEMORY_TOOLS if tools is None else tools,
             allowed_kb_uuids=[],
             runner_config={'knowledge-bases': [], 'box-enabled': False, 'tool-execution-mode': 'serial'},
         )
-        outputs = await local._run_runner(ap, event, binding)
-        assert local._content_text(outputs[-1].content) == 'Memory tool turn complete.'
+        outputs = await local.run_turn(ap, event, binding)
+        assert local.content_text(outputs[-1].content) == 'Memory tool turn complete.'
         assert not ap.query_pool.cached_queries
         results = [m for m in model._invoke_payloads[-1]['messages'] if m.role == 'tool']
         assert results, 'LocalAgent must receive an actual tool result before its final model call'
-        return local._message_text(results[-1])
+        return local.message_text(results[-1])
 
     async def write_and_read(ap):
         nonlocal memory_kb_id
-        model = await local._inject_llm_model(ap)
+        model = await local.inject_llm_model(ap)
         await ap.plugin_connector.install_plugin(PluginInstallSource.LOCAL, {'plugin_file': archive.read_bytes()})
-        await local._confirm_plugin_permissions(
+        await local.confirm_plugin_permissions(
             ap, await ap.plugin_connector._current_execution_context(), 'langbot-team', 'LongTermMemory'
         )
         for _ in range(60):
@@ -142,7 +101,7 @@ def test_local_agent_memory_tools_without_pipeline(
             {
                 'name': 'Memory test local embedding',
                 'requester': 'openai-chat-completions',
-                'base_url': memory_embedding_url,
+                'base_url': embedding_server.base_url,
                 'api_keys': ['local-test-key'],
             },
         )
@@ -207,17 +166,17 @@ def test_local_agent_memory_tools_without_pipeline(
         await ap.rag_runtime_service.vector_upsert(
             context,
             kb.uuid,
-            [[0.1, 0.2, 0.3]],
+            [vector],
             [items[0]['id']],
             metadata=[metadata],
             documents=[result['episodes'][0]['content']],
         )
         return result['episodes'][0]['id']
 
-    episode_id = local._run_local_agent_probe(local_agent_e2e_tmpdir, write_and_read)
+    episode_id = local_agent.run(write_and_read)
 
     async def read_after_restart(ap):
-        model = await local._inject_llm_model(ap)
+        model = await local.inject_llm_model(ap)
         result = json.loads(await call(ap, model, 'recall_memory', {'query': 'release rendezvous'}))
         assert result['episodes'][0]['id'] == episode_id
         assert 'brief technical answers' in result['speaker_profile']
@@ -420,4 +379,6 @@ def test_local_agent_memory_tools_without_pipeline(
         )
         assert removed.get('error'), removed
 
-    local._run_local_agent_probe(local_agent_e2e_tmpdir, read_after_restart)
+    local_agent.run(read_after_restart)
+    rows = embedding_server.records(expected=1)
+    assert all(row['path'] == '/v1/embeddings' and row['status'] == 200 for row in rows)

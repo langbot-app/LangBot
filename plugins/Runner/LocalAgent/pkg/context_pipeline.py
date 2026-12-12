@@ -10,7 +10,7 @@ import re
 import time
 import typing
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, FunctionCall, Message, ToolCall
 from langbot_plugin.api.entities.builtin.runner import RunnerContext
@@ -248,6 +248,19 @@ class ContextAssembly:
     frame: "ContextFrame | None" = None
     diagnostics: "ContextDiagnostics | None" = None
 
+    async def count_token_breakdown(self, counter: ContextTokenCounter) -> ContextDiagnostics:
+        """Use the run's counter for optional section counts, keeping the full-input budget intact."""
+        if self.frame is None or self.diagnostics is None:
+            raise ValueError("Section counts require an assembled context frame and diagnostics")
+        return replace(
+            self.diagnostics,
+            prompt_tokens=await counter.count(self.frame.prompt),
+            summary_tokens=await counter.count(self.frame.summaries),
+            history_tokens=await counter.count(self.frame.history),
+            rag_tokens=await counter.count(self.frame.rag),
+            current_tokens=await counter.count(self.frame.current),
+        )
+
 
 @dataclass(frozen=True)
 class ContextFrame:
@@ -266,15 +279,15 @@ class ContextFrame:
 
 @dataclass(frozen=True)
 class ContextDiagnostics:
-    """Token diagnostics for the rendered context."""
+    """Section counts stay unset during runtime assembly until explicitly requested."""
 
     tokens_before: int
     tokens_after: int
-    prompt_tokens: int
-    summary_tokens: int
-    history_tokens: int
-    rag_tokens: int
-    current_tokens: int
+    prompt_tokens: int | None = None
+    summary_tokens: int | None = None
+    history_tokens: int | None = None
+    rag_tokens: int | None = None
+    current_tokens: int | None = None
     compacted_message_count: int = 0
 
 
@@ -1062,11 +1075,6 @@ class ContextCompactor:
         diagnostics = ContextDiagnostics(
             tokens_before=tokens_before,
             tokens_after=tokens_after,
-            prompt_tokens=await self._count_messages_async(frame.prompt),
-            summary_tokens=await self._count_messages_async(frame.summaries),
-            history_tokens=await self._count_messages_async(frame.history),
-            rag_tokens=await self._count_messages_async(frame.rag),
-            current_tokens=await self._count_messages_async(frame.current),
             compacted_message_count=compacted_message_count,
         )
 

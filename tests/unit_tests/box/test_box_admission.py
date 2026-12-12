@@ -5,6 +5,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
@@ -466,7 +467,7 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
     from langbot_plugin.box.runtime import BoxRuntime
 
     from langbot.pkg.box.runner import RunnerBoxService
-    from tests.unit_tests.box.test_box_service import _InProcessBoxRuntimeClient
+    from tests.utils.box import InProcessBoxRuntimeClient
 
     monkeypatch.delenv('E2B_API_KEY', raising=False)
     monkeypatch.setattr(e2b_backend, '_check_e2b_available', lambda: True)
@@ -475,7 +476,7 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
     deployment_backend = e2b_backend.E2BSandboxBackend(logger)
     runtime = BoxRuntime(logger, backends=[deployment_backend], data_dir=tmp_path / 'box')
     runtime.init(config)
-    client = _InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
     client.get_backends = runtime.get_backends
@@ -497,6 +498,18 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         create=AsyncMock(side_effect=[SimpleNamespace(sandbox_id=name) for name in ('first', 'second', 'managed')]),
         kill=AsyncMock(),
     )
+    checked_accounts = []
+
+    async def confirm_delete(client, request, **kwargs):
+        # Rotation must verify disappearance using the original account and marker.
+        assert request.method == 'GET' and request.url.path == '/v2/sandboxes'
+        assert request.headers['X-API-Key'] == remote.kill.await_args.kwargs['api_key']
+        checked_accounts.append(request.headers['X-API-Key'])
+        marker = remote.create.await_args.kwargs['metadata']['langbot-managed-owner']
+        assert request.url.params['metadata'] == f'langbot-managed-owner={marker}'
+        return httpx.Response(200, json=[], request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, 'send', confirm_delete)
     monkeypatch.setattr(e2b_backend, '_AsyncSandbox', remote)
     monkeypatch.setattr(
         e2b_backend.E2BSandboxBackend, 'inspect_template', AsyncMock(return_value={'name': 'e2b', 'available': True})
@@ -580,6 +593,7 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
             await next_core.get_status(_CONTEXT)
         assert runtime.get_sessions_for_workspace(action) == []
         assert remote.kill.await_args.kwargs['sandbox_id'] == 'managed'
+        assert checked_accounts == ['key-a', 'key-b', 'managed-key']
         with pytest.raises(BoxAdmissionError):
             await runtime.require_sandbox_admission(action)
     finally:

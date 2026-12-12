@@ -371,7 +371,7 @@ This plugin intentionally does not implement an agent platform, task board, work
 
 ## Shared-worker candidate / daemon upgrade
 
-This version pins `langbot-plugin==0.6.0b5` and remains dedicated; no shared-worker eligibility is claimed.
+This version requires `langbot-plugin>=0.7.35,<0.8` and remains dedicated; no shared-worker eligibility is claimed.
 It is a candidate, not a certificate or proof of vendor execution. Local,
 remote-SSH and daemon modes remain available. Native children use the worker's
 nsjail/cgroup policy, not the separate Box managed-process quota.
@@ -387,8 +387,9 @@ nsjail/cgroup policy, not the separate Box managed-process quota.
   workers. Assign a unique explicit `daemon-port` per installation and configure
   TLS routing for remote clients; port conflicts fail with configuration guidance.
 - Upgrade **both `daemon.py` and its entire `pkg/` directory** from this exact
-  plugin version on the target. Stock b5/older clients are rejected: the bundled
-  plugin-owned relay negotiates `coding-relay-v1`. No installed SDK is patched.
+  plugin version on the target. Install its `requirements.txt` in the daemon
+  environment and upgrade the Plugin Runtime SDK before switching plugins.
+  Both ends must support the SDK's `coding-relay-v1` protocol.
 - A daemon ID cannot replace a connected socket. Jobs/events/MCP/finish belong
   to the accepted socket incarnation. Cancellation revokes run tools and waits
   for client process-group cleanup before acknowledging, or fences that daemon.

@@ -59,6 +59,7 @@ def mock_e2b_module():
 
     mock_async_sandbox.get_info = mock.AsyncMock(return_value=SimpleNamespace())
     mock_async_sandbox.set_timeout = mock.AsyncMock()
+    mock_async_sandbox.pause = mock.AsyncMock(return_value=True)
 
     # Mock AsyncSandbox.kill
     mock_async_sandbox.kill = mock.AsyncMock(return_value=True)
@@ -1320,34 +1321,28 @@ async def test_box_restart_reuses_only_verified_ready_revision(backend, tmp_path
 # ── _check_e2b_available ──────────────────────────────────────────────
 
 
-def test_check_e2b_available_caches_result():
-    """_check_e2b_available caches the import check result."""
-    # Reset the cache
-    import langbot_plugin.box.e2b_backend as e2b_backend
+@pytest.fixture
+def empty_e2b_import_cache(monkeypatch):
+    from langbot_plugin.box import e2b_backend
 
-    e2b_backend._e2b_available = None
+    for field in ("_e2b_available", "_AsyncSandbox", "_CommandResult"):
+        monkeypatch.setattr(e2b_backend, field, None)
 
-    # First call
+
+def test_check_e2b_available_caches_result(empty_e2b_import_cache):
+    """The second check uses the cached SDK without importing it again."""
     with mock.patch.dict("sys.modules", {"e2b": mock.MagicMock()}):
-        result1 = _check_e2b_available()
+        assert _check_e2b_available()
+    with mock.patch(
+        "builtins.__import__", side_effect=AssertionError("unexpected import")
+    ):
+        assert _check_e2b_available()
 
-    # Second call should use cached result
-    result2 = _check_e2b_available()
 
-    assert result1 == result2
-
-
-def test_check_e2b_available_returns_false_on_import_error():
+def test_check_e2b_available_returns_false_on_import_error(empty_e2b_import_cache):
     """_check_e2b_available returns False when import fails."""
-    import langbot_plugin.box.e2b_backend as e2b_backend
-
-    e2b_backend._e2b_available = None
-    e2b_backend._AsyncSandbox = None
-
     with mock.patch("builtins.__import__", side_effect=ImportError("No e2b")):
-        result = _check_e2b_available()
-
-    assert result is False
+        assert not _check_e2b_available()
 
 
 @pytest.mark.anyio

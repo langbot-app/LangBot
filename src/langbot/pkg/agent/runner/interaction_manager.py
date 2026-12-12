@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import contextlib
 import asyncio
 import json
 import time
@@ -247,8 +248,14 @@ class InteractionManager:
                 if isinstance(handle, dict):
                     handle = InteractionHandle.model_validate(handle)
                 await self.store.record_delivery_success(run_id, request.interaction_id, handle.model_dump(mode='json'))
+            turn = getattr(session.get('execution_query'), '_managed_box_turn', None)
+            waiting = contextlib.nullcontext()
+            if turn and turn.run_id == run_id and not future.done():
+                waiting = turn.waiting(self.ap.box_service.client)
+            expires_at = time.monotonic() + timeout
             try:
-                submission = await asyncio.wait_for(future, timeout=timeout)
+                async with waiting:
+                    submission = await asyncio.wait_for(future, timeout=max(0, expires_at - time.monotonic()))
                 terminal = 'submitted'
             except asyncio.TimeoutError:
                 terminal = 'expired'

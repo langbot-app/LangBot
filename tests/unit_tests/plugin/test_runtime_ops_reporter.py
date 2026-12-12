@@ -240,6 +240,22 @@ class TestSampleAssembly:
 
 class TestUpload:
     @pytest.mark.asyncio
+    async def test_failed_probe_still_posts_disconnected_state(self):
+        reporter = RuntimeOpsReporter(make_app(connector=make_connector(connected=False)))
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(503 if request.method == 'GET' else 200)
+
+        reporter._client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        await reporter._collect_and_send()
+        payload = json.loads(requests[-1].content)
+        assert payload['core']['connected'] is False
+        assert payload['health'] == {}
+        await reporter.stop()
+
+    @pytest.mark.asyncio
     async def test_successful_post_increments_sent(self):
         reporter = RuntimeOpsReporter(make_app())
         reporter._client = httpx.AsyncClient(

@@ -3,7 +3,10 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: LangflowAgent
-  version: 0.2.4
+  version: 0.2.5
+  compatibility:
+    langbot:
+      min: "4.12.3"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/langflow-agent
   label:
     en_US: Langflow Agent
@@ -25,6 +28,16 @@ metadata:
     ru_RU: Запускает поток Langflow как LangBot Runner.
   icon: assets/icon.svg
 spec:
+  permissions:
+    workspace_operations: ['*']
+    capabilities:
+      - bot.message.send
+      - bot.platform_api
+      - knowledge.read
+      - mcp
+      - plugin_tools
+      - sandbox
+      - storage.plugin
   config: []
   components:
     Runner:

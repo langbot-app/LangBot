@@ -16,6 +16,7 @@ import re
 import typing
 import uuid
 
+from langbot_plugin.api.agent_tools.async_asset_gateway import register_assets
 from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 from langbot_plugin.api.entities.builtin.runner import (
@@ -28,7 +29,6 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerContext,
     RunnerResult,
 )
-from pkg.asset_gateway import register_assets
 from pkg.dify_client import (
     AsyncDifyClient,
     DifyAPIError,

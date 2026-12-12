@@ -37,3 +37,48 @@ excluded by the daemon-side filter; nsjail logs skipped directories at DEBUG.
 No automatic unlabeled cleanup is provided. Old runtimes retain their old
 cleanup behavior until upgraded, so upgrade all runtimes sharing a daemon
 before relying on isolation from their startup cleanup.
+
+## Managed E2B recovery
+
+A managed E2B Runtime records each disposable sandbox in its locked data directory
+before contacting the provider. After a crash, it checks the unique creation marker
+and the provider ID before deleting the old sandbox, including a paused one.
+If the create reply was lost, it can recover the ID from a single matching marker.
+The cleanup worker retries temporary failures and holds the workspace slot until
+cleanup is confirmed. This process leaves durable assistant workspaces and
+untagged sandboxes created by earlier releases alone.
+
+Mount persistent storage at `LANGBOT_BOX_DATA_DIR` for each Runtime that must
+recover across Pod replacement. An `emptyDir` survives a container restart in
+the same Pod and disappears when the Pod is removed. A managed E2B create
+requires the Runtime to hold its identity lock and write the recovery journal.
+
+The journal stores the original provider API endpoint and credential encrypted
+with a key derived from `LANGBOT_BOX_CONTROL_TOKEN`. This lets a fresh process
+clean up a workspace-owned sandbox before Core sends a new grant. With no control
+token, a private local key lives in the recovery directory. Protect the entire
+volume as a secret. Drain managed sessions and pending cleanup before rotating
+the token or retiring provider credentials. Restore the previous token if an
+older receipt cannot be decrypted.
+
+## Managed Agent turn release
+
+For managed E2B, Core registers each Agent run that acquires or binds the
+workspace Box. A run releases its hold after temporary file cleanup or while
+waiting for user input. The Runtime pauses the Box once the last hold and
+outstanding operations finish. A new hold within the grace period cancels the
+pause. Listing sessions, checking storage or receiving an approval does not
+wake a paused Box.
+
+Configure `box.managed_turn_idle_sec` in Core. The default is 2 seconds.
+Use 0 to pause immediately or -1 to keep the previous TTL policy. A Core or
+Runtime without turn support retains the previous behavior. This setting
+does not enable Box, change the selected backend or alter assistant workspaces.
+
+A confirmed pause frees one active slot. The workspace keeps its original Box
+ID and generation. Reuse requires a valid grant and available capacity.
+If resume fails, the Runtime keeps the reservation and retries the same Box on
+the next request. Revocation, grant expiry, idle expiry and restart cleanup
+still delete managed sessions. Turn release does not provide durable storage.
+Providers differ in whether they preserve memory and background processes.
+Validate that behavior before enabling workloads that depend on them.

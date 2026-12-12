@@ -46,6 +46,7 @@ from langbot_plugin.runtime.io.handler import (
 )
 from langbot_plugin.runtime.bounded_executor import (
     configure_bounded_default_executor_from_env,
+    run_blocking_with_backpressure,
 )
 from langbot_plugin.utils.log import configure_process_logging, install_loop_logging
 
@@ -409,6 +410,9 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.INIT.value,
             LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT.value,
             LangBotToBoxAction.REVOKE_SANDBOX_ADMISSION_GRANT.value,
+            LangBotToBoxAction.PEEK_USAGE_RECORDS.value,
+            LangBotToBoxAction.ACK_USAGE_RECORDS.value,
+            LangBotToBoxAction.FINALIZE_USAGE.value,
             LangBotToBoxAction.SHUTDOWN.value,
         }
     )
@@ -425,8 +429,12 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.GET_SESSION.value,
             LangBotToBoxAction.GET_SESSIONS.value,
             LangBotToBoxAction.DELETE_SESSION.value,
+            LangBotToBoxAction.RETAIN_MANAGED_TURN.value,
+            LangBotToBoxAction.FINISH_MANAGED_TURN.value,
+            LangBotToBoxAction.FINISH_DURABLE_TURN.value,
             LangBotToBoxAction.DELETE_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.GET_DURABLE_WORKSPACE.value,
+            LangBotToBoxAction.WORKSPACE_CHECKPOINT.value,
             LangBotToBoxAction.START_MANAGED_PROCESS.value,
             LangBotToBoxAction.GET_MANAGED_PROCESS.value,
             LangBotToBoxAction.STOP_MANAGED_PROCESS.value,
@@ -612,7 +620,9 @@ class BoxServerHandler(Handler):
             result["capacity"] = await self._runtime.get_capacity(
                 self._action_context()
             )
-            result["active_sessions"] = len(sessions)
+            result["active_sessions"] = sum(
+                s.get("status") != "paused" for s in sessions
+            )
             result["managed_processes"] = sum(
                 int(session.get("managed_process_count") or 0) for session in sessions
             )
@@ -794,10 +804,43 @@ class BoxServerHandler(Handler):
             await self._runtime.delete_session(physical_session_id)
             return ActionResponse.success({"deleted": data["session_id"]})
 
+        @self.action(LangBotToBoxAction.RETAIN_MANAGED_TURN)
+        async def retain_managed_turn(data: dict[str, Any]) -> ActionResponse:
+            retained = await self._runtime.retain_managed_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+                self._action_context(),
+            )
+            return ActionResponse.success({"retained": retained})
+
+        @self.action(LangBotToBoxAction.FINISH_MANAGED_TURN)
+        async def finish_managed_turn(data: dict[str, Any]) -> ActionResponse:
+            released = await self._runtime.finish_managed_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+                self._action_context(),
+            )
+            return ActionResponse.success({"released": released})
+
+        @self.action(LangBotToBoxAction.FINISH_DURABLE_TURN)
+        async def finish_durable_turn(data: dict[str, Any]) -> ActionResponse:
+            suspended = await self._runtime.finish_durable_turn(
+                self._session_id(data["session_id"]),
+                data["session_generation"],
+                data["turn_id"],
+            )
+            return ActionResponse.success({"suspended": suspended})
+
         @self.action(LangBotToBoxAction.DELETE_DURABLE_WORKSPACE)
         async def delete_durable_workspace(data: dict[str, Any]) -> ActionResponse:
             try:
-                spec = BoxSpec.model_validate(data)
+                payload = dict(data)
+                only_if_asleep = payload.pop("only_if_asleep", False)
+                if type(only_if_asleep) is not bool:
+                    raise ValueError("Invalid retention condition")
+                spec = BoxSpec.model_validate(payload)
             except (pydantic.ValidationError, ValueError):
                 return ActionResponse.error(
                     "BoxValidationError: Invalid durable workspace"
@@ -805,8 +848,60 @@ class BoxServerHandler(Handler):
             spec = spec.model_copy(
                 update={"session_id": self._session_id(spec.session_id)}
             )
-            await self._runtime.delete_durable_workspace(spec, self._action_context())
-            return ActionResponse.success({})
+            deleted = await self._runtime.delete_durable_workspace(
+                spec, self._action_context(), only_if_asleep=only_if_asleep
+            )
+            return ActionResponse.success({"deleted": deleted})
+
+        @self.action(LangBotToBoxAction.WORKSPACE_CHECKPOINT)
+        async def workspace_checkpoint(data: dict[str, Any]) -> ActionResponse:
+            from .models import BoxCheckpointRequest
+
+            request = BoxCheckpointRequest.model_validate(data)
+            context = self._action_context()
+            if request.identity or request.abort:
+                writer, limit = await self._runtime.workspace_checkpoint(
+                    request.spec,
+                    context,
+                    (),
+                    identity=request.identity,
+                    attempt=request.attempt,
+                    abort=request.abort,
+                )
+                return ActionResponse.success({"writer": writer, "limit": limit})
+            if request.restore:
+                try:
+                    archive = await self.read_local_file(
+                        request.file_key, action_context=context
+                    )
+                    writer, _ = await self._runtime.workspace_checkpoint(
+                        request.spec,
+                        context,
+                        (),
+                        archive,
+                        attempt=request.attempt,
+                        first=request.first,
+                        last=request.last,
+                        verify=request.verify,
+                    )
+                finally:
+                    await self.delete_local_file(
+                        request.file_key, action_context=context
+                    )
+            else:
+                writer, archive = await self._runtime.workspace_checkpoint(
+                    request.spec,
+                    context,
+                    set(request.known),
+                    attempt=request.attempt,
+                    first=request.first,
+                )
+                await self.send_file(
+                    archive, "", action_context=context, file_key=request.file_key
+                )
+            return ActionResponse.success(
+                {"writer": writer, "sha256": hashlib.sha256(archive).hexdigest()}
+            )
 
         @self.action(LangBotToBoxAction.GET_DURABLE_WORKSPACE)
         async def get_durable_workspace(data: dict[str, Any]) -> ActionResponse:
@@ -929,6 +1024,36 @@ class BoxServerHandler(Handler):
             result = await self._runtime.revoke_sandbox_admission_grant(revocation)
             return ActionResponse.success(result)
 
+        @self.action(LangBotToBoxAction.FINALIZE_USAGE)
+        async def finalize_usage(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            await self._runtime.finalize_usage()
+            return ActionResponse.success({})
+
+        @self.action(LangBotToBoxAction.PEEK_USAGE_RECORDS)
+        async def peek_usage_records(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            limit = int(data.get("limit", 200))
+            records = await run_blocking_with_backpressure(
+                self._runtime.peek_usage_records,
+                limit=limit,
+                offset=int(data.get("offset", 0)),
+            )
+            return ActionResponse.success({"records": records})
+
+        @self.action(LangBotToBoxAction.ACK_USAGE_RECORDS)
+        async def ack_usage_records(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            raw_ids = data.get("event_ids") or []
+            if not isinstance(raw_ids, list):
+                return ActionResponse.error(
+                    "BoxValidationError: event_ids must be a list"
+                )
+            acked = await run_blocking_with_backpressure(
+                self._runtime.ack_usage_records, [str(item) for item in raw_ids]
+            )
+            return ActionResponse.success({"acked": acked})
+
         @self.action(LangBotToBoxAction.INIT)
         async def init(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()
@@ -971,6 +1096,17 @@ class BoxServerHandler(Handler):
                     "network_workspace": self._runtime.network_workspace,
                     "directory_archive": True,
                     "artifact_cache_preflight": True,
+                    **(
+                        {"juicefs_workspace": True}
+                        if getattr(self._runtime, "workspace_storage", None)
+                        == "juicefs"
+                        else {}
+                    ),
+                    **(
+                        {"managed_turn_release": True}
+                        if getattr(self._runtime, "managed_turn_release", False) is True
+                        else {}
+                    ),
                     **({"file_chunk_256k": True} if large_chunks else {}),
                     **(
                         {"file_chunk_max_bytes": negotiated_max}

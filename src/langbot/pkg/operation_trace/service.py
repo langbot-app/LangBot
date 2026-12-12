@@ -1216,6 +1216,8 @@ def compute_dedupe_key(
 
 
 class WorkspaceSettingsService:
+    record_hash = staticmethod(compute_record_hash)
+
     """Governance settings + operation traceability for one Workspace."""
 
     ap: app.Application

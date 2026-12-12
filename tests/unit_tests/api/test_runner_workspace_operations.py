@@ -613,3 +613,54 @@ async def test_tools_list_never_contains_workspace_operations(test_env):
     tool_names = [t.get('tool_name') for t in resources.get('tools', [])]
     for ws_op in ('bot.list', 'bot.create', 'adapter.list'):
         assert ws_op not in tool_names, f'Workspace operation {ws_op} leaked into tools!'
+
+
+@pytest.mark.asyncio
+async def test_model_workspace_call_checks_live_installation_and_frozen_selection(test_env):
+    """An installation grant alone permits plugin use, never a model-selected call."""
+    registry = get_session_registry()
+    run_id = 'model-workspace'
+    await registry.register(
+        run_id=run_id,
+        runner_id='plugin:langbot-team/LocalAgent/default',
+        query_id=None,
+        plugin_identity='langbot-team/LocalAgent',
+        resources={'workspace_operations': [{'id': 'bot.list'}]},
+        workspace_id='workspace-a',
+    )
+    for field in ('permission_declaration', 'permission_grants'):
+        getattr(test_env.setting, field)['workspace_operations'] = ['bot.list', 'adapter.list']
+    context = ExecutionAPIContext(binding=test_env.binding, run_id=run_id)
+    try:
+
+        async def invoke(operation_id, *, ctx=context):
+            return await test_env.exec_api.invoke(
+                'execution.call_application_operation',
+                ctx,
+                {'operation_id': operation_id, 'arguments': {}, 'model_selected': True},
+            )
+
+        assert (await invoke('bot.list'))['ok']
+        with pytest.raises(ApplicationAPIException, match='not been granted for this agent run'):
+            await invoke('adapter.list')
+        with pytest.raises(ApplicationAPIException, match='requires an active run'):
+            await invoke('bot.list', ctx=ExecutionAPIContext(binding=test_env.binding))
+        test_env.setting.permission_grants['workspace_operations'] = []
+        with pytest.raises(ApplicationAPIException, match='not been granted'):
+            await invoke('bot.list')
+    finally:
+        await registry.unregister(run_id)
+
+
+def test_installation_filters_platform_catalog_without_removing_event_actions(test_env):
+    resources = {
+        'platform_capabilities': {'authorized_tools': ['event_reply', 'platform_send_message']},
+        'tools': [{'tool_name': name, 'tool_type': 'platform'} for name in ('event_reply', 'platform_send_message')],
+        'storage': {},
+    }
+    AgentResourceBuilder(test_env.host).apply_installation_grants(resources, test_env.setting)
+    assert [tool['tool_name'] for tool in resources['tools']] == ['event_reply']
+    assert resources['platform_capabilities']['authorized_tools'] == ['event_reply']
+    assert resources['platform_capabilities']['unavailable_tools'] == [
+        {'name': 'platform_send_message', 'reason': 'installation_permission_missing'}
+    ]
