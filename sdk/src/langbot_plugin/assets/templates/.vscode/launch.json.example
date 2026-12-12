@@ -5,7 +5,7 @@
       "name": "LangBot Plugin Debug",
       "type": "debugpy",
       "request": "launch",
-      "program": "{{ lbp_path }}",
+      "program": {{ lbp_path | tojson }},
       "console": "integratedTerminal",
       "args": ["run"]
     }

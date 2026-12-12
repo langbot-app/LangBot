@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import ntpath
 import subprocess
 
+import pytest
 import yaml
 
 from langbot_plugin.cli.commands import initplugin
@@ -68,7 +70,12 @@ def test_init_git_repo_reports_git_warning(monkeypatch):
     assert prints == [("git_init_warning", b"boom")]
 
 
-def test_init_plugin_process_generates_plugin_scaffold(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "lbp_path",
+    ["/usr/bin/lbp", r"C:\Users\Plugin Author\.venv\Scripts\lbp.exe"],
+    ids=["posix", "windows"],
+)
+def test_init_plugin_process_generates_plugin_scaffold(tmp_path, monkeypatch, lbp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         initplugin,
@@ -80,7 +87,7 @@ def test_init_plugin_process_generates_plugin_scaffold(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(initplugin, "is_git_available", lambda: False)
     monkeypatch.setattr(initplugin, "cli_print", lambda *args: None)
-    monkeypatch.setattr(initplugin, "get_lbp_path", lambda: "/usr/bin/lbp")
+    monkeypatch.setattr(initplugin, "get_lbp_path", lambda: lbp_path)
 
     initplugin.init_plugin_process("demo-plugin")
 
@@ -88,7 +95,10 @@ def test_init_plugin_process_generates_plugin_scaffold(tmp_path, monkeypatch):
     assert (plugin_dir / "manifest.yaml").is_file()
     assert (plugin_dir / "main.py").is_file()
     assert (plugin_dir / "assets" / "icon.svg").is_file()
-    assert (plugin_dir / ".vscode" / "launch.json").is_file()
+    launch_config = json.loads(
+        (plugin_dir / ".vscode" / "launch.json").read_text(encoding="utf-8")
+    )
+    assert launch_config["configurations"][0]["program"] == lbp_path
     assert (plugin_dir / "readme" / "README_zh_Hans.md").is_file()
     assert (plugin_dir / ".github" / "workflows" / "release.yml").is_file()
     manifest = yaml.safe_load((plugin_dir / "manifest.yaml").read_text())
