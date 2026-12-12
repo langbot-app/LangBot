@@ -122,6 +122,7 @@ async def test_file_upload_round_trip_and_workspace_isolation(foundation):
 @pytest.mark.asyncio
 async def test_member_mutations_preserve_owner_and_invitation_secret(foundation):
     api, ap, context, sessions = foundation
+    await ap.workspace_settings_service.set_operation_level(context.workspace_uuid, 1, dedupe_window_seconds=0)
     invite = await api.execute(
         'workspace.invitation.create', context, {'email': 'joined@example.com', 'role': 'viewer'}
     )
@@ -148,6 +149,14 @@ async def test_member_mutations_preserve_owner_and_invitation_secret(foundation)
     with pytest.raises(ApplicationAPIException):
         await api.execute('workspace.member.remove', context, {'account_uuid': context.account_uuid})
     await api.execute('workspace.member.remove', context, {'account_uuid': new_user.uuid})
+    await ap.workspace_settings_service.flush_pending()
+    records = (await api.execute('settings.operation_logs.list', context, {}))['records']
+    assert sorted(row['action'] for row in records if row['outcome'] == 'ok') == [
+        'member_invite',
+        'member_remove',
+        'member_role_update',
+    ]
+    assert len([row for row in records if row['route'] == 'workspace.member.remove']) == 1
     async with sessions() as session:
         row = await session.scalar(
             sqlalchemy.select(WorkspaceMembership).where(WorkspaceMembership.account_uuid == new_user.uuid)

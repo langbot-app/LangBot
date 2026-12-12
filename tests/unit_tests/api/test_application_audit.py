@@ -166,11 +166,42 @@ async def test_late_stream_failure_is_recorded_once(host):
 
 
 @pytest.mark.asyncio
-async def test_domain_audit_exclusion_applies_only_to_success(host):
+async def test_handler_owns_only_success_audit(host):
+    name = 'custom.update'
+    handler = AsyncMock(return_value={})
+    spec = Operation(
+        name, Permission.RESOURCE_MANAGE, handler, Payload, dict, side_effect=True, success_audit='handler'
+    )
+    api = ApplicationAPI(host, operations=[spec])
+    await api.execute(name, context(), {})
+    host.workspace_settings_service.record.assert_not_awaited()
+    handler.side_effect = ValueError('last owner')
+    with pytest.raises(ApplicationAPIException):
+        await api.execute(name, context(), {})
+    with pytest.raises(ApplicationAPIException):
+        await api.execute(name, context(False), {})
+    handler.side_effect = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        await api.execute(name, context(), {})
+    assert [call.kwargs['outcome'] for call in host.workspace_settings_service.record.await_args_list] == [
+        'error',
+        'denied',
+        'unknown',
+    ]
+
+
+@pytest.mark.asyncio
+async def test_operation_name_alone_never_suppresses_audit(host):
     name = 'workspace.member.update'
     await operation_api(host, AsyncMock(return_value={}), name).execute(name, context(), {})
-    host.workspace_settings_service.record.assert_not_awaited()
-    with pytest.raises(ApplicationAPIException):
-        await operation_api(host, AsyncMock(side_effect=ValueError('last owner')), name).execute(name, context(), {})
     host.workspace_settings_service.record.assert_awaited_once()
-    assert host.workspace_settings_service.record.await_args.kwargs['outcome'] == 'error'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('name', ['schedule.self.get', 'schedule.reminder.create'])
+async def test_permission_denial_precedes_principal_restriction(host, name):
+    api = ApplicationAPI(host)
+    for allowed, code in [(False, 'permission_denied'), (True, 'invalid_authentication')]:
+        with pytest.raises(ApplicationAPIException) as denied:
+            await api.execute(name, context(allowed), {})
+        assert denied.value.error.code == code

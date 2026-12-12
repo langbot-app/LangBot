@@ -476,6 +476,45 @@ def test_real_legacy_confirmation_and_application_denial(instance):
 
 
 @pytest.mark.contract('permission_transport')
+def test_operation_audit_ownership_over_http(instance):
+    """Read the persisted audit stream through the same public API as the caller."""
+
+    def call(operation, body, request_id, *, identity='member'):
+        auth = instance.member if identity == 'member' else instance.api_key
+        return instance.client.post(
+            f'/api/v1/operations/{operation}', headers={**auth, 'X-Request-Id': request_id}, json=body
+        )
+
+    settings = 'settings.governance.update'
+    before = call('settings.governance.get', {}, 'audit-before').json()['data']
+    policy = {'level': 1, 'dedupe_window_seconds': 0}
+    try:
+        assert call(settings, policy, 'audit-change').status_code == 200
+        assert call(settings, policy, 'audit-noop').status_code == 200
+        denied = call('workspace.member.remove', {'account_uuid': 'missing'}, 'audit-denial', identity='api_key')
+        assert denied.status_code == 401 and denied.json()['code'] == 'invalid_authentication'
+
+        # The denial follows both updates in the writer queue.
+        deadline = time.monotonic() + 10
+        while True:
+            listing = call('settings.operation_logs.list', {}, 'audit-list')
+            assert listing.status_code == 200
+            rows = listing.json()['data']['records']
+            if any(row['route'] == 'workspace.member.remove' for row in rows):
+                break
+            assert time.monotonic() < deadline, 'No permission denial in the audit stream'
+            time.sleep(0.1)
+        changes = [row for row in rows if row['action'] == 'settings_update']
+        assert [(row['request_id'], row['outcome']) for row in changes] == [('audit-change', 'ok')]
+        assert not any(row['route'] == settings for row in rows)
+        denials = [row for row in rows if row['route'] == 'workspace.member.remove']
+        assert [(row['request_id'], row['outcome']) for row in denials] == [('audit-denial', 'denied')]
+    finally:
+        restore = {'level': before['configured_level'], 'dedupe_window_seconds': before['dedupe_window_seconds']}
+        assert call(settings, restore, 'audit-restore').status_code == 200
+
+
+@pytest.mark.contract('permission_transport')
 def test_real_operations_transport(instance):
     catalog = instance.request('operation catalog', 'GET', '/api/v1/operations', identity='api_key')
     assert catalog.status_code == 200, catalog.text
