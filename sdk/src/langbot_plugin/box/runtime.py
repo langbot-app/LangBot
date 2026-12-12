@@ -12,6 +12,7 @@ import logging
 import os
 from pathlib import Path
 import posixpath
+import re
 import tempfile
 import time
 import uuid
@@ -2583,6 +2584,10 @@ done
         owner_key: tuple,
     ) -> None:
         self._storage.require_backend(backend.name)
+        if issubclass(self._storage, MountedWorkspace):
+            volume = self._durable_volume(context, spec.durable_workspace)
+            if not await self._artifact_work(volume.needs_reset):
+                return
         delete_workspace = getattr(backend, "delete_durable_workspace", None)
         async with self._lock:
             matching = {
@@ -2651,6 +2656,21 @@ done
         result = {"awake": awake, "running": running, "exists": awake}
         if not self.network_workspace or self.admission_required:
             return result
+        # Reuse the live handle for current native usage. Sleeping volumes
+        # expose only the metadata that is available without mounting.
+        if (
+            session is not None
+            and isinstance(session.volume, MountedWorkspace)
+            and awake
+        ):
+            async with session.lock:
+                if not session.closing:
+                    result.update(
+                        await self._artifact_work(
+                            session.volume.describe, self.max_workspace_entries
+                        )
+                    )
+                    return result
         volume = self._durable_volume(context, name)
         try:
             result.update(
@@ -3167,8 +3187,12 @@ done
                 if mp.is_running
             ),
             "session_ttl_sec": self.session_ttl_sec,
-            "features": ["durable_workspace", "durable_turn_release"]
-            + ([self._storage.feature] if self._storage.feature else [])
+            "features": [
+                "durable_workspace",
+                "durable_turn_release",
+                "agent_workspace_turn",
+            ]
+            + self._storage.features()
             if self.network_workspace and not self.admission_required
             else (["managed_turn_release"] if self.managed_turn_release else []),
             "limits": {
@@ -3179,6 +3203,29 @@ done
                 "max_rpc_file_bytes": self.max_rpc_file_bytes,
             },
         }
+
+    def _check_agent_workspace_turn(
+        self, spec: BoxSpec, context: ActionContext, register_turn: bool
+    ) -> None:
+        if register_turn and not spec.durable_turn_id:
+            raise BoxValidationError("Agent workspaces require a tracked turn")
+        if not register_turn and not spec.expected_session_generation:
+            raise BoxValidationError("Agent workspaces require a bound session")
+        # The same owner may have a different session ID after a limits change.
+        key = context.instance_uuid, context.workspace_uuid
+        for sessions in (self._sessions, self._closing_sessions):
+            for sid, session in sessions.items():
+                if (
+                    session.info.durable_workspace != spec.durable_workspace
+                    or session.workspace_key != key
+                ):
+                    continue
+                if sid != spec.session_id or (
+                    register_turn
+                    and not session.closing
+                    and session.durable_turns != {spec.durable_turn_id}
+                ):
+                    raise BoxSessionConflictError("Agent workspace is busy")
 
     async def _get_or_create_session(
         self,
@@ -3212,6 +3259,8 @@ done
                 owner_backend, context, spec.durable_workspace
             )
             async with self._durable_owner_lock(owner_key):
+                if re.fullmatch(r"agent-[a-f0-9]{26}", spec.durable_workspace):
+                    self._check_agent_workspace_turn(spec, context, register_turn)
                 return await self._acquire_session(
                     spec,
                     track_active_exec=track_active_exec,
@@ -3995,6 +4044,8 @@ done
                     await backend.remove_owned_workspace(
                         runtime_session.info, runtime_session.owned_workspace
                     )
+                    # Purge succeeded. An unmount retry must not re-read a deleted tree.
+                    runtime_session.owned_workspace = None
                 if runtime_session.volume is not None:
                     await self._artifact_work(runtime_session.volume.close)
                 if runtime_session.recovery_owner is not None:

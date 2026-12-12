@@ -1038,3 +1038,30 @@ async def test_e2b_slot_remains_occupied_until_pause_is_confirmed(
         finish_command.set()
         finish_pause.set()
         await stop(runtime)
+
+
+async def test_agent_directory_only_allows_one_run_per_owner(tmp_path, monkeypatch):
+    ctx = context()
+    rt = await start(tmp_path, monkeypatch)
+    name = "agent-" + "a" * 26
+    req = spec(ctx, name, durable_workspace=name, durable_turn_id="1" * 32)
+    try:
+        assert "agent_workspace_turn" in (await rt.get_status())["features"]
+        with pytest.raises(BoxValidationError, match="tracked turn"):
+            await rt.create_session(spec(ctx, name, durable_workspace=name), ctx)
+        first = await rt.create_session(req, ctx)
+        repeated = await rt.create_session(req, ctx)
+        assert first["session_generation"] == repeated["session_generation"]
+        for session_id in (name, name + "-new-policy"):
+            other = spec(
+                ctx, session_id, durable_workspace=name, durable_turn_id="2" * 32
+            )
+            with pytest.raises(BoxSessionConflictError, match="busy"):
+                await rt.create_session(other, ctx)
+        assert await rt.finish_durable_turn(
+            req.session_id, first["session_generation"], req.durable_turn_id
+        )
+        second = await rt.create_session(other, ctx)
+        assert second["session_generation"] != first["session_generation"]
+    finally:
+        await stop(rt)

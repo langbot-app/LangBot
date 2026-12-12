@@ -30,6 +30,10 @@ class DurableWorkspace(ABC):
     supports_checkpoints = False
 
     @classmethod
+    def features(cls) -> list[str]:
+        return [cls.feature] if cls.feature else []
+
+    @classmethod
     def validate_runtime(cls, config: dict) -> None:
         """Reject incompatible runtime settings before accepting sessions."""
 
@@ -51,6 +55,10 @@ class DurableWorkspace(ABC):
     @abstractmethod
     def describe(self, max_entries: int) -> dict:
         """Inspect a sleeping or active workspace without acquiring it."""
+
+    def needs_reset(self) -> bool:
+        """A managed provider can avoid provisioning a never-used owner on reset."""
+        return True
 
     def close(self, stopped: bool = True) -> None:
         """Release a claim, including after partial startup. Keep uncertain writers fenced."""

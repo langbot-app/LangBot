@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import stat
 import time
+import weakref
 
 from .errors import BoxSessionConflictError, BoxValidationError
 from .workspace_storage import (
@@ -101,12 +102,25 @@ class JuiceFSWorkspace(MountedWorkspace):
     feature = "juicefs_workspace"
 
     @classmethod
+    def automatic(cls) -> bool:
+        option = os.getenv("LANGBOT_BOX_JUICEFS_AUTO", "0")
+        if option not in ("0", "1"):
+            raise BoxValidationError("LANGBOT_BOX_JUICEFS_AUTO must be 0 or 1")
+        return option == "1"
+
+    @classmethod
+    def features(cls) -> list[str]:
+        return super().features() + (["juicefs_auto_mount"] if cls.automatic() else [])
+
+    @classmethod
     def from_mount(cls, owner: str, generation: int) -> JuiceFSWorkspace:
         root = Path(os.environ.get("LANGBOT_BOX_JUICEFS_ROOT", ""))
         if not root.is_absolute() or any(c in str(root) for c in ":,"):
             raise BoxValidationError(
                 "Set LANGBOT_BOX_JUICEFS_ROOT to an absolute Runtime path without commas or colons"
             )
+        if cls.automatic():
+            return AutomaticJuiceFSWorkspace(root, owner, generation)
         return cls(root, owner, generation)
 
     def __init__(self, parent: Path, owner: str, generation: int):
@@ -283,3 +297,68 @@ class JuiceFSWorkspace(MountedWorkspace):
             if self._lock_fd is not None:
                 fd, self._lock_fd = self._lock_fd, None
                 os.close(fd)
+
+
+class AutomaticJuiceFSWorkspace(JuiceFSWorkspace):
+    """Manage one node's mount while the normal volume claim protects the remote owner."""
+
+    _release_lock: weakref.finalize | None = None
+    _attached = False
+    _created_here = False
+    _manager = None
+
+    def _mount_manager(self):
+        from .juicefs_mount import JuiceFSMountManager
+
+        if self._manager is None:
+            self._manager = JuiceFSMountManager.from_env()
+            if self._manager.root != self.root.parent:
+                raise BoxValidationError("JuiceFS node mount directory changed")
+        return self._manager
+
+    def needs_reset(self) -> bool:
+        return self._mount_manager().exists(self.root.name)
+
+    def describe(self, max_entries: int = 0) -> dict:
+        # Polling a sleeping workspace must never mount it or refresh its idle time.
+        if not self._attached:
+            return {"exists": self._mount_manager().has_files(self.root.name)}
+        return super().describe(max_entries)
+
+    def acquire(self, quota_mb: int, max_entries: int) -> tuple[str, int, int]:
+        import fcntl
+
+        manager = self._mount_manager()
+        owner = self.root.name
+        fd = os.open(
+            manager.root / f".{owner}.lock",
+            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+            0o600,
+        )
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            os.close(fd)
+            raise BoxSessionConflictError(
+                "JuiceFS mount is already in use on this node"
+            ) from exc
+        self._release_lock = weakref.finalize(self, os.close, fd)
+        self._created_here = not manager.is_mounted(owner)
+        manager.ensure(owner, quota_mb, max_entries)
+        self._attached = True
+        return super().acquire(quota_mb, max_entries)
+
+    def close(self, stopped: bool = True) -> None:
+        # A daemon-owned container may outlive the Runtime. Never detach an
+        # uncertain writer, even after a placement change or a lost start reply.
+        super().close(stopped)
+        if stopped and self._attached:
+            # Retain the node claim through a busy unmount and cleanup retry.
+            # The finalizer also covers failed starts without a session.
+            self._mount_manager().unmount(
+                self.root.name, created_here=self._created_here
+            )
+            self._attached = False
+        if self._release_lock is not None:
+            self._release_lock()
+            self._release_lock = None

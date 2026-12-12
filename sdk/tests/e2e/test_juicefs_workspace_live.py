@@ -1,6 +1,6 @@
 """Real JuiceFS, PostgreSQL and MinIO. Only the sandbox process is a double."""
 
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 import errno
 import logging
 import os
@@ -24,17 +24,15 @@ pytestmark = [
 ]
 
 
-@pytest.fixture(scope="module")
-def volume(tmp_path_factory):
+@contextmanager
+def formatted_volume(work):
     # The SDK also runs standalone. Only this opt-in job needs the repo's CI helpers.
     from scripts.probes.box_lazy_workspace import (
         metadata_store,
-        mounted,
         object_store,
         run,
     )
 
-    work = tmp_path_factory.mktemp("juicefs")
     credentials = dict(
         MINIO_ROOT_USER="probe", MINIO_ROOT_PASSWORD=secrets.token_hex(24)
     )
@@ -58,6 +56,16 @@ def volume(tmp_path_factory):
                 SECRET_KEY=credentials["MINIO_ROOT_PASSWORD"],
             ),
         )
+        yield meta
+
+
+@pytest.fixture(scope="module")
+def volume(tmp_path_factory):
+    from scripts.probes.box_lazy_workspace import mounted, run
+
+    work = tmp_path_factory.mktemp("juicefs")
+    with formatted_volume(work) as meta:
+        env = {**os.environ, **meta.env}
         with mounted(_BINARY, meta, work, "admin") as admin:
 
             def mount(
@@ -101,6 +109,8 @@ async def box(root, monkeypatch, volume, contexts, *, missing=False, **options):
     root.mkdir(mode=0o700)
     monkeypatch.setenv("LANGBOT_BOX_JUICEFS_ROOT", str(root))
     monkeypatch.delenv("LANGBOT_BOX_CONFIG", raising=False)
+    if volume is not None:
+        monkeypatch.delenv("LANGBOT_BOX_JUICEFS_AUTO", raising=False)
     runtime = BoxRuntime(
         _LOG,
         backends=[FakeBackend(_LOG, name="docker")],
@@ -108,7 +118,8 @@ async def box(root, monkeypatch, volume, contexts, *, missing=False, **options):
         data_dir=root.parent / (root.name + "-identity"),
     )
     with ExitStack() as stack:
-        for ctx in contexts:
+        # In automatic mode no owner directory or mount exists before first use.
+        for ctx in contexts if volume is not None else ():
             owner = runtime._durable_owner(ctx, "assistant")
             if missing:
                 # A mount point and valid marker left on local disk are not a volume.
