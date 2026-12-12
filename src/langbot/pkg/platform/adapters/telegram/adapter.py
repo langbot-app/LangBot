@@ -33,7 +33,7 @@ from langbot.pkg.platform.adapters.telegram.message_converter import TelegramMes
 from langbot.pkg.platform.adapters.telegram.event_converter import TelegramEventConverter, LegacyEventConverter
 from langbot.pkg.platform.adapters.telegram.api_impl import TelegramAPIMixin
 from langbot.pkg.platform.adapters.telegram.platform_api import PLATFORM_API_MAP
-from langbot.pkg.platform.adapters.telegram.topics import topic_thread_id
+from langbot.pkg.platform.adapters.telegram.topics import telegram_message, topic_thread_id
 from langbot.pkg.platform.adapters.telegram.interaction import (
     interaction_delivery_capabilities,
     interaction_event_from_update,
@@ -306,8 +306,9 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
     ) -> platform_events.MessageResult:
         components = await TelegramMessageConverter.yiri2target(message, self.bot)
 
-        # A ``#<thread>`` suffix is a topic session. Ordinary reply threads are
-        # not stored that way, so this id is safe to send as message_thread_id.
+        # The suffix is the stored session thread for a forum topic or a
+        # channel comment. It does not by itself mean the chat is a forum.
+        # Ordinary reply threads are not given this suffix.
         chat_id_str, _, thread_id_str = str(target_id).partition('#')
         chat_id: int | str = int(chat_id_str) if chat_id_str.lstrip('-').isdigit() else chat_id_str
         message_thread_id = int(thread_id_str) if thread_id_str and thread_id_str.isdigit() else None
@@ -367,12 +368,13 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 'chat_id': message_source.source_platform_object.effective_chat.id,
             }
 
-            thread_id = topic_thread_id(message_source.source_platform_object.message)
+            incoming = telegram_message(message_source.source_platform_object)
+            thread_id = topic_thread_id(incoming)
             if thread_id is not None:
                 args['message_thread_id'] = thread_id
 
-            if quote_origin:
-                args['reply_to_message_id'] = message_source.source_platform_object.message.id
+            if quote_origin and incoming is not None:
+                args['reply_to_message_id'] = incoming.id
 
             if component_type == 'text':
                 if self.config.get('markdown_card', False):
@@ -474,7 +476,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         assert isinstance(event.source_platform_object, Update)
         update = event.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
+        effective_message = telegram_message(update)
         message_thread_id = topic_thread_id(effective_message)
 
         args = self._build_message_args(chat_id, 'Thinking...', message_thread_id)
@@ -497,7 +499,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         assert isinstance(message_source.source_platform_object, Update)
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
+        effective_message = telegram_message(update)
         message_thread_id = topic_thread_id(effective_message)
 
         if message_id not in self.msg_stream_id:
@@ -606,12 +608,13 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         if not isinstance(event.source_platform_object, Update):
             return None
 
-        message = event.source_platform_object.message
+        message = telegram_message(event.source_platform_object)
         if not message:
             return None
 
-        # Reply threads in a normal supergroup also carry message_thread_id.
-        # Only a real topic (forum or private-chat topic mode) is its own session.
+        # Reply threads in a normal supergroup, and replies in a forum's
+        # General topic, also carry message_thread_id. Only a real topic or a
+        # channel comment thread is its own session.
         thread_id = topic_thread_id(message)
         if thread_id is not None:
             if isinstance(event, platform_events.GroupMessage):

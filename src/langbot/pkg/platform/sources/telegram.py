@@ -16,7 +16,7 @@ import time
 import uuid
 import pydantic
 
-from langbot.pkg.platform.adapters.telegram.topics import topic_thread_id
+from langbot.pkg.platform.adapters.telegram.topics import telegram_message, topic_thread_id
 from langbot.pkg.utils import httpclient
 import langbot_plugin.api.definition.abstract.platform.adapter as abstract_platform_adapter
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
@@ -531,7 +531,8 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
     async def send_message(self, target_type: str, target_id: str, message: platform_message.MessageChain):
         components = await TelegramMessageConverter.yiri2target(message, self.bot)
 
-        # A ``#<thread>`` suffix is a topic session, not an ordinary reply thread.
+        # The suffix is the stored session thread for a forum topic or a
+        # channel comment. Ordinary reply threads are not given this suffix.
         chat_id_str, _, thread_id_str = str(target_id).partition('#')
         chat_id: int | str = int(chat_id_str) if chat_id_str.lstrip('-').isdigit() else chat_id_str
         message_thread_id = int(thread_id_str) if thread_id_str and thread_id_str.isdigit() else None
@@ -582,7 +583,7 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
 
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = getattr(update, 'effective_message', None) or getattr(update, 'message', None)
+        effective_message = telegram_message(update)
         message_thread_id = topic_thread_id(effective_message)
         reply_to_message_id = effective_message.id if (quote_origin and effective_message) else None
 
@@ -663,7 +664,7 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         assert isinstance(event.source_platform_object, Update)
         update = event.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
+        effective_message = telegram_message(update)
         message_thread_id = topic_thread_id(effective_message)
 
         args = self._build_message_args(chat_id, 'Thinking...', message_thread_id)
@@ -686,7 +687,7 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         assert isinstance(message_source.source_platform_object, Update)
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
+        effective_message = telegram_message(update)
         message_thread_id = topic_thread_id(effective_message)
 
         if message_id not in self.msg_stream_id:
@@ -861,7 +862,7 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
 
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
-        effective_message = update.effective_message
+        effective_message = telegram_message(update)
         message_thread_id = topic_thread_id(effective_message)
 
         heading = f'[{node_title}]'
@@ -928,12 +929,13 @@ class TelegramAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
         if not isinstance(event.source_platform_object, Update):
             return None
 
-        message = event.source_platform_object.message
+        message = telegram_message(event.source_platform_object)
         if not message:
             return None
 
-        # Reply threads in a normal supergroup also carry message_thread_id.
-        # Only a real topic (forum or private-chat topic mode) is its own session.
+        # Reply threads in a normal supergroup, and replies in a forum's
+        # General topic, also carry message_thread_id. Only a real topic or a
+        # channel comment thread is its own session.
         thread_id = topic_thread_id(message)
         if thread_id is not None:
             if isinstance(event, platform_events.GroupMessage):

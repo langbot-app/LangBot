@@ -7,6 +7,7 @@ topic in a forum supergroup or in a private chat with topic mode enabled.
 
 from __future__ import annotations
 
+import base64
 import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -19,6 +20,8 @@ from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
 from langbot.pkg.platform.adapters.telegram.adapter import TelegramAdapter
 from langbot.pkg.platform.sources.telegram import TelegramAdapter as LegacyTelegramAdapter
 from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
+from langbot.pkg.platform.adapters.telegram.interaction import interaction_event_from_update
+from langbot_plugin.api.entities.builtin.platform import entities as platform_entities
 from langbot_plugin.api.entities.builtin.platform import events as platform_events
 from langbot_plugin.api.entities.builtin.platform import message as platform_message
 
@@ -154,6 +157,10 @@ async def test_non_topic_reply_is_quoted_without_message_thread_id():
     assert kwargs['reply_to_message_id'] == 20
     assert 'message_thread_id' not in kwargs
 
+    await adapter.create_message_card('card', source)
+    assert bot.send_message.await_args.kwargs['text'] == 'Thinking...'
+    assert 'message_thread_id' not in bot.send_message.await_args.kwargs
+
 
 @pytest.mark.asyncio
 async def test_forum_topic_reply_is_sent_into_the_topic():
@@ -173,3 +180,202 @@ async def test_forum_topic_reply_is_sent_into_the_topic():
     kwargs = bot.send_message.await_args.kwargs
     assert kwargs['message_thread_id'] == THREAD_ID
     assert kwargs['reply_to_message_id'] == 20
+
+
+def _channel_post() -> dict:
+    return {
+        'message_id': THREAD_ID,
+        'date': int(datetime.datetime.now(datetime.UTC).timestamp()),
+        'chat': {'id': GROUP_ID, 'type': 'supergroup', 'title': 'Example discussion'},
+        'sender_chat': {'id': GROUP_ID, 'type': 'channel', 'title': 'Example channel'},
+        'is_automatic_forward': True,
+        'text': 'channel post',
+    }
+
+
+def _mock_bot(adapter: TelegramAdapter) -> SimpleNamespace:
+    bot = SimpleNamespace(
+        send_message=AsyncMock(return_value=SimpleNamespace(message_id=901)),
+        send_photo=AsyncMock(return_value=SimpleNamespace(message_id=902)),
+        send_document=AsyncMock(return_value=SimpleNamespace(message_id=903)),
+    )
+    object.__setattr__(adapter, 'bot', bot)
+    return bot
+
+
+def _received(update: telegram.Update) -> platform_events.MessageReceivedEvent:
+    return platform_events.MessageReceivedEvent(message_id=20, source_platform_object=update)
+
+
+@pytest.mark.asyncio
+async def test_direct_channel_comment_keeps_the_thread_on_every_send_path():
+    """A comment whose parent is the automatic channel forward stays in that thread."""
+    adapter = _adapter()
+    update = _update(adapter, reply_to_message=_channel_post(), is_topic_message=False)
+    event = await adapter.legacy_event_converter.target2yiri(update, adapter.bot, BOT_USERNAME)
+    legacy = LegacyTelegramAdapter.model_construct()
+
+    assert adapter.get_launcher_id(event) == f'{GROUP_ID}#{THREAD_ID}'
+    assert legacy.get_launcher_id(event) == f'{GROUP_ID}#{THREAD_ID}'
+
+    bot = _mock_bot(adapter)
+    source = _received(update)
+    text = platform_message.MessageChain([platform_message.Plain(text='answer')])
+    await adapter.reply_message(source, text, quote_origin=False)
+    assert bot.send_message.await_args.kwargs['message_thread_id'] == THREAD_ID
+    assert 'reply_to_message_id' not in bot.send_message.await_args.kwargs
+
+    await adapter.create_message_card('card', source)
+    assert bot.send_message.await_args.kwargs['text'] == 'Thinking...'
+    assert bot.send_message.await_args.kwargs['message_thread_id'] == THREAD_ID
+
+    adapter.msg_stream_id['stream'] = ('group', None, False)
+    chunk = SimpleNamespace(resp_message_id='stream', msg_sequence=1, tool_calls=None)
+    await adapter.reply_message_chunk(source, chunk, text, is_final=False)
+    assert bot.send_message.await_args.kwargs['message_thread_id'] == THREAD_ID
+
+    image = 'data:image/png;base64,' + base64.b64encode(b'image-bytes').decode()
+    await adapter.reply_message(
+        source,
+        platform_message.MessageChain([platform_message.Image(base64=image)]),
+        quote_origin=False,
+    )
+    assert bot.send_photo.await_args.kwargs['message_thread_id'] == THREAD_ID
+
+    await adapter.reply_message(
+        source,
+        platform_message.MessageChain(
+            [platform_message.File(name='note.txt', base64=base64.b64encode(b'file-bytes').decode())]
+        ),
+        quote_origin=False,
+    )
+    assert bot.send_document.await_args.kwargs['message_thread_id'] == THREAD_ID
+
+    legacy_bot = _mock_bot(LegacyTelegramAdapter.model_construct(config={'markdown_card': False}))
+    legacy_adapter = LegacyTelegramAdapter.model_construct(bot=legacy_bot, config={'markdown_card': False})
+    await legacy_adapter.reply_message(event, text, quote_origin=False)
+    assert legacy_bot.send_message.await_args.kwargs['message_thread_id'] == THREAD_ID
+
+    callback = interaction_event_from_update(
+        SimpleNamespace(
+            callback_query=SimpleNamespace(
+                message=SimpleNamespace(
+                    chat=SimpleNamespace(id=GROUP_ID, type='supergroup'),
+                    message_thread_id=THREAD_ID,
+                    is_topic_message=False,
+                    reply_to_message=SimpleNamespace(
+                        is_automatic_forward=True,
+                        sender_chat=SimpleNamespace(type='channel'),
+                    ),
+                ),
+                from_user=SimpleNamespace(id=SENDER_ID),
+            )
+        ),
+        {'callback_token': 'token', 'action_ref': 0},
+    )
+    assert callback.target_id == f'{GROUP_ID}#{THREAD_ID}'
+
+
+@pytest.mark.asyncio
+async def test_nested_comment_is_not_distinguishable_from_an_ordinary_reply():
+    """Bot API omits further reply_to_message, so a reply to another comment drops the thread."""
+    adapter = _adapter()
+    event = await _legacy_event(
+        adapter,
+        reply_to_message={
+            'message_id': THREAD_ID,
+            'date': int(datetime.datetime.now(datetime.UTC).timestamp()),
+            'chat': {'id': GROUP_ID, 'type': 'supergroup', 'title': 'Example discussion'},
+            'from': {'id': SENDER_ID, 'is_bot': False, 'first_name': 'Sender'},
+            'text': 'another comment',
+        },
+        is_topic_message=False,
+    )
+
+    assert adapter.get_launcher_id(event) is None
+    assert LegacyTelegramAdapter.model_construct().get_launcher_id(event) is None
+
+
+@pytest.mark.asyncio
+async def test_forum_general_reply_drops_the_thread_id():
+    adapter = _adapter()
+    forum = {'id': GROUP_ID, 'type': 'supergroup', 'title': 'Example forum', 'is_forum': True}
+    event = await _legacy_event(adapter, chat=forum, is_topic_message=False)
+    assert adapter.get_launcher_id(event) is None
+
+    update = _update(adapter, chat=forum, is_topic_message=False)
+    bot = _mock_bot(adapter)
+    await adapter.reply_message(
+        _received(update),
+        platform_message.MessageChain([platform_message.Plain(text='answer')]),
+        quote_origin=False,
+    )
+    assert 'message_thread_id' not in bot.send_message.await_args.kwargs
+
+
+@pytest.mark.asyncio
+async def test_private_non_topic_thread_stays_on_the_person():
+    adapter = _adapter()
+    event = await _legacy_event(
+        adapter,
+        chat={'id': SENDER_ID, 'type': 'private', 'first_name': 'Sender'},
+        **{'from': {'id': SENDER_ID, 'is_bot': False, 'first_name': 'Sender'}},
+        is_topic_message=False,
+    )
+
+    assert adapter.get_launcher_id(event) is None
+
+
+@pytest.mark.asyncio
+async def test_edited_topic_message_keeps_the_thread_id():
+    adapter = _adapter()
+    forum = {'id': GROUP_ID, 'type': 'supergroup', 'title': 'Example forum', 'is_forum': True}
+    update = telegram.Update.de_json(
+        {'update_id': 1001, 'edited_message': _message(chat=forum, is_topic_message=True)},
+        adapter.bot,
+    )
+    event = platform_events.GroupMessage(
+        sender=platform_entities.GroupMember(
+            id=SENDER_ID,
+            member_name='Sender',
+            permission=platform_entities.Permission.Member,
+            group=platform_entities.Group(
+                id=GROUP_ID,
+                name='Example forum',
+                permission=platform_entities.Permission.Member,
+            ),
+            special_title='',
+        ),
+        message_chain=platform_message.MessageChain([]),
+        source_platform_object=update,
+    )
+
+    assert adapter.get_launcher_id(event) == f'{GROUP_ID}#{THREAD_ID}'
+    assert LegacyTelegramAdapter.model_construct().get_launcher_id(event) == f'{GROUP_ID}#{THREAD_ID}'
+
+    bot = _mock_bot(adapter)
+    await adapter.reply_message(
+        platform_events.MessageReceivedEvent(message_id=20, source_platform_object=update),
+        platform_message.MessageChain([platform_message.Plain(text='answer')]),
+        quote_origin=True,
+    )
+    assert bot.send_message.await_args.kwargs['message_thread_id'] == THREAD_ID
+    assert bot.send_message.await_args.kwargs['reply_to_message_id'] == 20
+
+
+@pytest.mark.asyncio
+async def test_reply_to_anonymous_group_admin_is_not_a_channel_comment():
+    adapter = _adapter()
+    event = await _legacy_event(
+        adapter,
+        reply_to_message={
+            'message_id': THREAD_ID,
+            'date': int(datetime.datetime.now(datetime.UTC).timestamp()),
+            'chat': {'id': GROUP_ID, 'type': 'supergroup', 'title': 'Example group'},
+            'sender_chat': {'id': GROUP_ID, 'type': 'supergroup', 'title': 'Example group'},
+            'text': 'admin',
+        },
+        is_topic_message=False,
+    )
+
+    assert adapter.get_launcher_id(event) is None
