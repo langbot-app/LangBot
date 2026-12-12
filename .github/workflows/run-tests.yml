@@ -38,6 +38,7 @@ jobs:
       full_unit: ${{ steps.plan.outputs.full_unit }}
       runtime_contracts: ${{ steps.plan.outputs.runtime_contracts }}
       full_e2e: ${{ steps.plan.outputs.full_e2e }}
+      heartbeat_e2e: ${{ steps.plan.outputs.heartbeat_e2e }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -152,6 +153,13 @@ jobs:
             --ignore=tests/integration/skill/test_runtime_artifact_cache.py \
             -q --tb=short -rs --junitxml=focused-integration-results.xml
 
+      - name: Check heartbeat delivery when the full E2E suite is not selected
+        if: matrix.python-version == '3.12' && needs.plan.outputs.heartbeat_e2e == 'true'
+        run: |
+          uv run --no-sync pytest tests/e2e/test_message_policy_telemetry.py \
+            -o xfail_strict=true -q --tb=short -rs --junitxml=heartbeat-results.xml
+          python tools/verify_junit.py heartbeat-results.xml
+
       - name: Upload Core test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -164,6 +172,7 @@ jobs:
             sdk-core-results.xml
             runtime-artifact-results.xml
             focused-integration-results.xml
+            heartbeat-results.xml
           if-no-files-found: warn
 
       - name: Check line coverage threshold

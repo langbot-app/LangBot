@@ -413,6 +413,8 @@ class CoverageWorkflowTests(unittest.TestCase):
             (['web/src/app/page.tsx'], {'FRONTEND'}, True, False),
             (['src/langbot/pkg/box/service.py'], {'CORE', 'BOX', 'SDK', 'PERMISSIONS'}, True, True),
             (['src/langbot/pkg/discover/discover.py'], {'CORE'}, False, False),
+            (['src/langbot/pkg/telemetry/heartbeat.py'], {'CORE'}, False, False),
+            (['src/langbot/pkg/core/heartbeat.py'], {'CORE', 'SDK'}, True, True),
         ):
             with self.subTest(paths=paths), tempfile.NamedTemporaryFile() as output:
                 subprocess.run(
@@ -432,6 +434,10 @@ class CoverageWorkflowTests(unittest.TestCase):
                 selection = json.loads(results['selection'])
                 self.assertEqual(selection['e2e'], expect_e2e)
                 self.assertEqual(selection['local-agent-contracts'], expect_local_agent)
+                heartbeat = paths[0].endswith('/heartbeat.py')
+                self.assertEqual(json.loads(results['heartbeat_e2e']), heartbeat and not expect_e2e)
+                if heartbeat:
+                    self.assertTrue(selection['postgres-contracts'])
 
     def test_pr_workflows_protect_non_pr_runs_from_cancellation(self):
         for filename in ('run-tests.yml', 'core-smoke.yml'):
