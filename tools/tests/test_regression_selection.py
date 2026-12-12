@@ -75,20 +75,50 @@ class RegressionSelectionTests(unittest.TestCase):
     def test_failed_setup_still_identifies_the_diagnostic_run(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'run'
-            argv = ['regression_ci', '--lbctl', 'lbctl', '--output', str(output), '--case', 'fallback429']
+            argv = [
+                'regression_ci',
+                '--lbctl',
+                'lbctl',
+                '--output',
+                str(output),
+                '--case',
+                'fallback429',
+                '--collect-coverage',
+                '--database-url',
+                'postgresql://test@localhost/disposable',
+            ]
+            gate = output / 'gate'
+            manifest = gate / 'run-manifest.json'
+            verdict_path = gate / 'gate.json'
+
+            def fail_after_gate(args):
+                gate.mkdir(parents=True)
+                verdict_path.write_text('{"passed": true}')
+                manifest.write_text(json.dumps({'artifacts': [{'path': str(verdict_path), 'sha256': 'outdated'}]}))
+                raise RuntimeError('setup failed')
+
             with (
                 patch('sys.argv', argv),
-                patch.object(ci_engine, 'run', side_effect=RuntimeError('setup failed')) as run,
+                patch.object(ci_engine, 'run', side_effect=fail_after_gate) as run,
                 self.assertRaisesRegex(RuntimeError, 'setup failed'),
             ):
                 main()
             profile, _ = run.call_args.args[0].case_profile
             self.assertEqual(profile['vars']['selected_case'], 'fallback429')
-            verdict = json.loads((output / 'gate/gate.json').read_text())
+            payload = verdict_path.read_bytes()
+            artifact = json.loads(manifest.read_text())['artifacts'][0]
+            self.assertEqual(artifact['sha256'], hashlib.sha256(payload).hexdigest())
+            self.assertEqual(artifact['bytes'], len(payload))
+            verdict = json.loads(payload)
             self.assertFalse(verdict['passed'])
             self.assertEqual(verdict['scope'], 'single_case')
             self.assertEqual(verdict['suite'], 'smoke')
             self.assertEqual(verdict['selected_case'], 'fallback429')
+            report = diagnose(output)
+            self.assertEqual(report['verdict'], 'blocked')
+            self.assertIn('--collect-coverage', report['reproduce'])
+            self.assertIn('LANGBOT_REGRESSION_DATABASE_URL:?', report['reproduce'])
+            self.assertNotIn('postgresql://', json.dumps([verdict, report]))
 
     def test_selected_case_cannot_pass_for_a_complete_suite(self):
         with tempfile.TemporaryDirectory() as directory:

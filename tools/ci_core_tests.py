@@ -285,11 +285,19 @@ def suggest(paths):
     if focused - services:
         pytest('Changed tests and same-name unit tests.', *sorted(focused - services))
     retry_tests = 'tests/unit_tests/provider/test_mock_llm_fault_amplification.py'
-    if touches(
-        'tests/utils/mock_llm.py', 'tools/base/fake_llm', 'tools/runners/mock_llm.py', 'tools/fixtures/mock_llm'
+    if (
+        touches(
+            'src/langbot/pkg/provider/modelmgr/request_policy.py',
+            'src/langbot/pkg/provider/modelmgr/requester.py',
+            'src/langbot/pkg/provider/modelmgr/requesters/litellmchat.',
+            'tests/utils/mock_llm.py',
+            'tools/base/fake_llm',
+            'tools/runners/mock_llm.py',
+            'tools/fixtures/mock_llm',
+        )
+        and retry_tests not in focused
     ):
-        if retry_tests not in focused:
-            pytest('Check real HTTP attempts and retry budgets.', retry_tests)
+        pytest('Check real HTTP attempts and retry budgets.', retry_tests)
     if touches(
         'tests/e2e/utils/runner_runtime.py',
         'tests/e2e/utils/http_bot.py',

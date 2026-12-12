@@ -78,6 +78,16 @@ class SuggestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             suggest(['../other/test_external.py'])
 
+    def test_retry_policy_suggests_wire_attempts_before_service_suites(self):
+        target = 'tests/unit_tests/provider/test_mock_llm_fault_amplification.py'
+        for source in ('request_policy.py', 'requester.py', 'requesters/litellmchat.py'):
+            with self.subTest(source=source):
+                files = ['src/langbot/pkg/provider/modelmgr/' + source]
+                checks = [row['command'] for row in suggest(files)['commands']]
+                self.assertIn(target, ' '.join(checks[:2]))
+                changed = suggest([*files, target])
+                self.assertEqual(sum(target in row['command'] for row in changed['commands']), 1)
+
     def test_langrag_targets_the_plugin_and_docker_commands_are_unique(self):
         result = suggest(['plugins/KnowledgeEngine/LangRAG/main.py'])
         commands = [row['command'] for row in result['commands']]
