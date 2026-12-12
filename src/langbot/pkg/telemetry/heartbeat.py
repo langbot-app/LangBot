@@ -17,6 +17,7 @@ import os
 import re
 import time
 import typing
+from collections import defaultdict
 from datetime import datetime, timezone
 
 import sqlalchemy
@@ -36,6 +37,7 @@ class WorkspaceResourceSnapshot(typing.TypedDict):
     bot_count: int
     pipeline_count: int
     knowledge_base_count: int
+    kb_engines: list[str]
     plugin_count: int
     mcp_server_count: int
     extension_count: int
@@ -195,6 +197,13 @@ def _bot_processor_counts(bots) -> tuple[int, int]:
     return processors, bindings
 
 
+def _knowledge_engine_id(kb) -> str:
+    try:
+        return kb.get_knowledge_engine_plugin_id()[:64]
+    except Exception:
+        return ''
+
+
 async def _count(
     ap: core_app.Application,
     table,
@@ -209,8 +218,7 @@ async def _count(
             # The Cloud runtime role deliberately cannot bypass RLS. Counting
             # every tenant by opening one UoW per Workspace turns a best-effort
             # daily heartbeat into thousands of serial SQL statements. The
-            # already-loaded runtime registries are authoritative for this
-            # process and provide an O(1), connection-free operational count.
+            # already-loaded runtime registries provide a connection-free count.
             if cloud_counter is None:
                 return -1
             return max(int(cloud_counter()), 0)
@@ -233,7 +241,8 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
             'bot_count': 0,
             'pipeline_count': 0,
             'knowledge_base_count': 0,
-            'plugin_count': 0,
+            'kb_engines': [],
+            'plugin_count': ap.plugin_connector.installation_count(binding.workspace_uuid),
             'mcp_server_count': 0,
             'extension_count': 0,
             'skill_count': 0,
@@ -254,34 +263,38 @@ async def _cloud_workspace_resource_counts(ap: core_app.Application, bindings) -
     }
 
     adapter_sets: dict[str, set[str]] = {workspace_uuid: set() for workspace_uuid in counts}
-    for key, bot in getattr(ap.platform_mgr, '_bots_by_key', {}).items():
-        if len(key) >= 2 and key[1] in counts:
-            counts[key[1]]['bot_count'] += 1
-            for metric, count in _message_policy_counts([bot]).items():
-                counts[key[1]][metric] += count
-            processors, bindings = _bot_processor_counts([bot])
-            counts[key[1]]['plugin_processor_count'] += processors
-            counts[key[1]]['event_binding_count'] += bindings
-            adapter = getattr(bot, 'adapter', None)
-            if adapter is not None and getattr(bot, 'enable', False):
-                adapter_sets[key[1]].add(adapter.__class__.__name__)
-    for key in getattr(ap.pipeline_mgr, '_pipelines_by_key', {}):
-        if len(key) >= 2 and key[1] in counts:
-            counts[key[1]]['pipeline_count'] += 1
-    for key in getattr(ap.rag_mgr, 'knowledge_bases', {}):
-        if len(key) >= 1 and key[0] in counts:
-            counts[key[0]]['knowledge_base_count'] += 1
-    for key in getattr(ap.tool_mgr.mcp_tool_loader, '_sessions', {}):
-        if len(key) >= 2 and key[1] in counts:
-            counts[key[1]]['mcp_server_count'] += 1
-    for workspace_uuid, installations in getattr(ap.plugin_connector, '_workspace_installations', {}).items():
+    for bot in ap.platform_mgr.bots:
+        resource = counts.get(bot.workspace_uuid)
+        if resource is None:
+            continue
+        resource['bot_count'] += 1
+        for metric, count in _message_policy_counts([bot]).items():
+            resource[metric] += count
+        processors, event_bindings = _bot_processor_counts([bot])
+        resource['plugin_processor_count'] += processors
+        resource['event_binding_count'] += event_bindings
+        if bot.enable and bot.adapter is not None:
+            adapter_sets[bot.workspace_uuid].add(bot.adapter.__class__.__name__)
+    for pipeline in ap.pipeline_mgr.pipelines:
+        if pipeline.workspace_uuid in counts:
+            counts[pipeline.workspace_uuid]['pipeline_count'] += 1
+    engines = defaultdict(set)
+    for kb in ap.rag_mgr.knowledge_bases.values():
+        workspace_uuid = kb.execution_context.workspace_uuid
         if workspace_uuid in counts:
-            counts[workspace_uuid]['plugin_count'] = len(installations)
-    for key, skills in getattr(ap.skill_mgr, '_skills_by_scope', {}).items():
-        if len(key) >= 2 and key[1] in counts:
-            counts[key[1]]['skill_count'] += len(skills)
+            counts[workspace_uuid]['knowledge_base_count'] += 1
+            if engine := _knowledge_engine_id(kb):
+                engines[workspace_uuid].add(engine)
+    for session in ap.tool_mgr.mcp_tool_loader.sessions.values():
+        workspace_uuid = session.execution_context.workspace_uuid
+        if workspace_uuid in counts:
+            counts[workspace_uuid]['mcp_server_count'] += 1
+    for workspace_uuid, skill_count in ap.skill_mgr.iter_cached_skill_counts():
+        if workspace_uuid in counts:
+            counts[workspace_uuid]['skill_count'] += skill_count
 
     for workspace_uuid, resource in counts.items():
+        resource['kb_engines'] = sorted(engines.get(workspace_uuid, ()))[:16]
         resource['extension_count'] = resource['plugin_count'] + resource['mcp_server_count']
         resource['adapters'] = sorted(adapter_sets[workspace_uuid])
         agent_counts = await _workspace_agent_kind_counts(ap, workspace_uuid)
@@ -332,67 +345,60 @@ async def build_heartbeat_payload(
     except Exception:
         pass
 
-    # Bots / adapters (adapter type names only). The Cloud snapshot already
-    # counts these per Workspace and overrides them below; scanning every bot
-    # of the instance once per Workspace is O(workspaces x bots) and starved
-    # the Cloud event loop (LANG-752).
-    try:
-        platform_mgr = getattr(ap, 'platform_mgr', None)
-        if workspace_resource is None and platform_mgr is not None and getattr(platform_mgr, 'bots', None) is not None:
-            enabled_bots = [bot for bot in platform_mgr.bots if getattr(bot, 'enable', False)]
-            features['bot_count'] = len(platform_mgr.bots)
-            features.update(_message_policy_counts(platform_mgr.bots))
-            adapters = sorted({bot.adapter.__class__.__name__ for bot in enabled_bots if getattr(bot, 'adapter', None)})
-            features['adapters'] = adapters
-            processors, bindings = _bot_processor_counts(platform_mgr.bots)
+    if workspace_resource is not None:
+        # The Cloud pass has already visited each registry once (LANG-752).
+        features.update({key: value for key, value in workspace_resource.items() if key != 'workspace_uuid'})
+    else:
+        try:
+            bots = ap.platform_mgr.bots
+            features['bot_count'] = len(bots)
+            features.update(_message_policy_counts(bots))
+            features['adapters'] = sorted(
+                {bot.adapter.__class__.__name__ for bot in bots if getattr(bot, 'enable', False) and bot.adapter}
+            )
+            processors, bindings = _bot_processor_counts(bots)
             features['plugin_processor_count'] = processors
             features['event_binding_count'] = bindings
-    except Exception:
-        pass
+        except Exception:
+            pass
 
-    # Resource counts
-    features['pipeline_count'] = await _count(
-        ap,
-        persistence_pipeline.LegacyPipeline,
-        cloud_counter=lambda: len(ap.pipeline_mgr._pipelines_by_key),
-    )
-    features['mcp_server_count'] = await _count(
-        ap,
-        persistence_mcp.MCPServer,
-        cloud_counter=lambda: len(ap.tool_mgr.mcp_tool_loader._sessions),
-    )
-    features['knowledge_base_count'] = await _count(
-        ap,
-        persistence_rag.KnowledgeBase,
-        cloud_counter=lambda: len(ap.rag_mgr.knowledge_bases),
-    )
-    if 'bot_count' not in features:
-        features['bot_count'] = await _count(
+        features['pipeline_count'] = await _count(
             ap,
-            persistence_bot.Bot,
-            cloud_counter=lambda: len(ap.platform_mgr._bots_by_key),
+            persistence_pipeline.LegacyPipeline,
+            cloud_counter=lambda: len(ap.pipeline_mgr.pipelines),
         )
+        features['mcp_server_count'] = await _count(
+            ap,
+            persistence_mcp.MCPServer,
+            cloud_counter=lambda: len(ap.tool_mgr.mcp_tool_loader.sessions),
+        )
+        features['knowledge_base_count'] = await _count(
+            ap,
+            persistence_rag.KnowledgeBase,
+            cloud_counter=lambda: len(ap.rag_mgr.knowledge_bases),
+        )
+        if 'bot_count' not in features:
+            features['bot_count'] = await _count(
+                ap,
+                persistence_bot.Bot,
+                cloud_counter=lambda: len(ap.platform_mgr.bots),
+            )
 
-    # Scoped Cloud counts are already available; never issue tenantless RPCs.
-    try:
-        plugin_connector = getattr(ap, 'plugin_connector', None)
-        if workspace_resource is None and plugin_connector is not None:
-            plugins = await plugin_connector.list_plugins()
-            features['plugin_count'] = len(plugins)
-    except Exception:
-        features['plugin_count'] = -1
+        try:
+            plugin_connector = getattr(ap, 'plugin_connector', None)
+            if plugin_connector is not None:
+                plugins = await plugin_connector.list_plugins()
+                features['plugin_count'] = len(plugins)
+        except Exception:
+            features['plugin_count'] = -1
 
-    # Skill count (from the Core SkillRepository cache)
-    try:
-        skill_mgr = getattr(ap, 'skill_mgr', None)
-        if skill_mgr is not None:
-            features['skill_count'] = skill_mgr.total_cached_skill_count()
-    except Exception:
-        pass
+        try:
+            skill_mgr = getattr(ap, 'skill_mgr', None)
+            if skill_mgr is not None:
+                features['skill_count'] = skill_mgr.total_cached_skill_count()
+        except Exception:
+            pass
 
-    # Agent processors: configuration rows, so one scoped count per Workspace.
-    # The Cloud snapshot supplies these already and overrides below.
-    if workspace_resource is None:
         agent_counts = await _workspace_agent_kind_counts(ap, workspace_uuid)
         features['agent_count'] = int(agent_counts.get('agent', 0)) if agent_counts else -1
         features['event_processor_count'] = int(agent_counts.get('event_processor', 0)) if agent_counts else -1
@@ -402,20 +408,16 @@ async def build_heartbeat_payload(
         for key in _SCHEDULE_COUNTS:
             features[f'{key}_count'] = int(agent_counts.get(key, -1)) if agent_counts else -1
 
-    if workspace_resource is not None:
-        features.update({key: value for key, value in workspace_resource.items() if key != 'workspace_uuid'})
-
-    features['kb_engines'] = []
-    try:
-        features['kb_engines'] = sorted(
-            {
-                kb.get_knowledge_engine_plugin_id()[:64]
-                for (ws, _kb_uuid), kb in ap.rag_mgr.knowledge_bases.items()
-                if ws == workspace_uuid and kb.get_knowledge_engine_plugin_id()
+    if 'kb_engines' not in features:
+        try:
+            engines = {
+                engine
+                for kb in ap.rag_mgr.knowledge_bases.values()
+                if kb.execution_context.workspace_uuid == workspace_uuid and (engine := _knowledge_engine_id(kb))
             }
-        )[:16]
-    except Exception:
-        pass
+            features['kb_engines'] = sorted(engines)[:16]
+        except Exception:
+            features['kb_engines'] = []
     features['kb_file_count'] = -1
     cloud_runtime = getattr(getattr(ap.persistence_mgr, 'mode', None), 'value', None) == 'cloud_runtime'
     if not cloud_runtime:
