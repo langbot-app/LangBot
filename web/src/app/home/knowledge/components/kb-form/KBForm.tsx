@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react';
 import EntityLoadState from '@/components/EntityLoadState';
 import {
   type ReactNode,
@@ -174,21 +175,33 @@ export default function KBForm({
     () => parseCreationSchema(selectedEngine?.creation_schema),
     [selectedEngine?.creation_schema],
   );
+  const isLangRAG = selectedEngineId === 'langbot-team/LangRAG';
+  const locked = isEditing && engineInitialized;
   // Earlier LangRAG releases require an embedding model even for keyword queries.
   const canChooseVectors =
-    (!isEditing || !engineInitialized) &&
-    selectedEngineId === 'langbot-team/LangRAG' &&
+    !locked &&
+    isLangRAG &&
     configFormItems.some(
       (item) => item.name === 'embedding_model_uuid' && item.required === false,
     );
+  const indexFields = useMemo(
+    () =>
+      isLangRAG
+        ? configFormItems.filter((item) => item.name !== 'embedding_model_uuid')
+        : configFormItems,
+    [configFormItems, isLangRAG],
+  );
   const modelFields = useMemo(
     () =>
       configFormItems
         .filter((item) => item.name === 'embedding_model_uuid')
-        .map((item) => ({ ...item, required: true, description: undefined })),
-    [configFormItems],
+        .map((item) => ({
+          ...item,
+          required: !locked || !!choice?.enabled,
+          description: undefined,
+        })),
+    [configFormItems, locked, choice?.enabled],
   );
-  const isLangRAG = selectedEngineId === 'langbot-team/LangRAG';
   const canTransition = Boolean(
     initKbId && engineInitialized && isLangRAG && mode && mode !== 'legacy',
   );
@@ -237,17 +250,14 @@ export default function KBForm({
     };
   }, [canTransition, initKbId, workspaceUuid, indexRefresh]);
   const fullTextOnly = canChooseVectors ? !vectorEnabled : storedFullTextOnly;
-  const displayedConfigItems = useMemo(
-    () =>
-      canChooseVectors && vectorEnabled
-        ? configFormItems.map((item) =>
-            item.name === 'embedding_model_uuid'
-              ? { ...item, required: true, description: undefined }
-              : item,
-          )
-        : configFormItems,
-    [canChooseVectors, vectorEnabled, configFormItems],
-  );
+  const hideVectorFields =
+    fullTextOnly || choice?.enabled === false || index?.status === 'disabling';
+  const showModel =
+    isLangRAG &&
+    (isEditing || canChooseVectors) &&
+    !hideVectorFields &&
+    modelFields.length > 0;
+  const tuningRef = useRef<HTMLDetailsElement>(null);
 
   const draftRef = useRef({
     config: configSettings,
@@ -279,6 +289,8 @@ export default function KBForm({
     slot: 'config' | 'retrieval',
     values: Record<string, unknown>,
   ) {
+    // The model selector and index fields share creation_settings.
+    if (isLangRAG) values = { ...draftRef.current[slot], ...values };
     // Normalize only this form's initial emission. Never absorb another field's
     // edits or depend on a timer to decide when the user may start typing.
     if (initialSettings.current.delete(slot) && savedSnapshotRef.current) {
@@ -465,9 +477,7 @@ export default function KBForm({
     const feedback = { position: 'top-center' } as const;
     try {
       if (
-        (canChooseVectors &&
-          vectorEnabled &&
-          !configSettings.embedding_model_uuid) ||
+        (showModel && !locked && !configSettings.embedding_model_uuid) ||
         (choice?.enabled && !choice.model)
       ) {
         toast.error(t('knowledge.embeddingModelRequired'), feedback);
@@ -478,6 +488,7 @@ export default function KBForm({
         configValidateRef.current &&
         !(await configValidateRef.current())
       ) {
+        if (tuningRef.current) tuningRef.current.open = true;
         toast.error(t('knowledge.engineSettingsInvalid'), feedback);
         return;
       }
@@ -486,6 +497,7 @@ export default function KBForm({
         retrievalValidateRef.current &&
         !(await retrievalValidateRef.current())
       ) {
+        if (tuningRef.current) tuningRef.current.open = true;
         toast.error(t('knowledge.retrievalSettingsInvalid'), feedback);
         return;
       }
@@ -573,7 +585,9 @@ export default function KBForm({
     const steps: GuidedTourStep[] = [
       {
         id: 'engine',
-        target: '[data-guide="knowledge-engine"] [role="combobox"]',
+        target: isLangRAG
+          ? '[data-guide="knowledge-engine-name"]'
+          : '[data-guide="knowledge-engine"] [role="combobox"]',
         title: t('guidedTour.knowledge.engine.title'),
         description: t('guidedTour.knowledge.engine.description'),
         action: {
@@ -583,7 +597,7 @@ export default function KBForm({
       },
     ];
 
-    if (configFormItems.length > 0) {
+    if (!isLangRAG && indexFields.length > 0) {
       steps.push({
         id: 'engine-parameters',
         target: '[data-guide="knowledge-engine-parameters"]',
@@ -592,7 +606,10 @@ export default function KBForm({
       });
     }
 
-    if (retrievalFormItems.length > 0) {
+    if (
+      retrievalFormItems.length > 0 ||
+      (isLangRAG && indexFields.length > 0)
+    ) {
       steps.push({
         id: 'retrieval',
         target: '[data-guide="knowledge-retrieval"]',
@@ -608,7 +625,7 @@ export default function KBForm({
       description: t('guidedTour.knowledge.save.description'),
     });
     return steps;
-  }, [configFormItems, retrievalFormItems, t]);
+  }, [indexFields, isLangRAG, retrievalFormItems, t]);
 
   if (loadFailed)
     return renderFrame(
@@ -616,16 +633,62 @@ export default function KBForm({
     );
   if (!initialDataLoaded) return renderFrame(<EntityLoadState />);
 
+  const indexParameters = isEditing && indexFields.length > 0 && (
+    <fieldset
+      disabled={locked}
+      className="min-w-0"
+      data-guide="knowledge-engine-parameters"
+    >
+      <DynamicFormComponent
+        itemConfigList={indexFields}
+        initialValues={configSettings}
+        onSubmit={(val) =>
+          updateSettings('config', val as Record<string, unknown>)
+        }
+        isEditing={locked}
+        externalDependentValues={retrievalSettings}
+        onValidate={(validateFn) => (configValidateRef.current = validateFn)}
+      />
+    </fieldset>
+  );
+  const retrievalParameters = isEditing && retrievalFormItems.length > 0 && (
+    <DynamicFormComponent
+      itemConfigList={retrievalFormItems}
+      hiddenItemNames={
+        hideVectorFields ? ['search_type', 'vector_weight'] : undefined
+      }
+      initialValues={retrievalSettings}
+      onSubmit={(val) =>
+        updateSettings('retrieval', val as Record<string, unknown>)
+      }
+      externalDependentValues={configSettings}
+      onValidate={(validateFn) => (retrievalValidateRef.current = validateFn)}
+    />
+  );
+
   return renderFrame(
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} id="kb-form">
-        <fieldset className="min-w-0 space-y-6" disabled={indexPending}>
-          <Card data-guide="knowledge-basic">
-            <CardHeader>
+        <fieldset className="min-w-0 space-y-5" disabled={indexPending}>
+          <Card
+            data-guide="knowledge-basic"
+            className={
+              locked && isLangRAG
+                ? 'gap-4 border-0 py-0 shadow-none [&>div]:px-0'
+                : 'gap-4'
+            }
+          >
+            <CardHeader
+              className={
+                isLangRAG ? 'flex items-center justify-between' : undefined
+              }
+            >
               <CardTitle>{t('knowledge.basicInfo')}</CardTitle>
-              <CardDescription>
-                {t('knowledge.basicInfoDescription')}
-              </CardDescription>
+              {!isLangRAG && (
+                <CardDescription>
+                  {t('knowledge.basicInfoDescription')}
+                </CardDescription>
+              )}
               <CardAction className="self-center [&>button]:size-10 [&>button]:text-xl">
                 <FormField
                   control={form.control}
@@ -674,41 +737,70 @@ export default function KBForm({
           </Card>
 
           {/* Knowledge engine selection and settings stay together. */}
-          <Card data-guide="knowledge-engine">
-            <CardHeader>
-              <CardTitle>{t('knowledge.engineSettings')}</CardTitle>
-              <CardDescription>
-                {t('knowledge.engineSettingsDescription')}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
+          <Card
+            data-guide="knowledge-engine"
+            className={
+              locked && isLangRAG
+                ? 'rounded-none border-0 border-t pt-5 pb-0 shadow-none [&>div]:px-0'
+                : undefined
+            }
+          >
+            {!isLangRAG && (
+              <CardHeader>
+                <CardTitle>{t('knowledge.engineSettings')}</CardTitle>
+                <CardDescription>
+                  {t('knowledge.engineSettingsDescription')}
+                </CardDescription>
+              </CardHeader>
+            )}
+            <CardContent className="space-y-4">
               <FormField
                 control={form.control}
                 name="ragEngineId"
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem
+                    className={
+                      isEditing && isLangRAG
+                        ? 'flex items-center justify-between'
+                        : undefined
+                    }
+                  >
                     <FormLabel>
                       {t('knowledge.knowledgeEngine')}
-                      <span className="text-destructive">*</span>
+                      {!isEditing && (
+                        <span className="text-destructive">*</span>
+                      )}
                     </FormLabel>
                     <FormControl>
-                      <KnowledgeEngineSelect
-                        engines={ragEngines}
-                        value={field.value}
-                        disabled={isEditing}
-                        loading={loading}
-                        installScope="knowledge-base-create"
-                        onValueChange={handleEngineChange}
-                        onInstalled={handleEngineInstalled}
-                      />
+                      {isEditing && isLangRAG ? (
+                        <span
+                          data-guide="knowledge-engine-name"
+                          className="text-sm text-muted-foreground"
+                        >
+                          {selectedEngine
+                            ? extractI18nObject(selectedEngine.name)
+                            : field.value}
+                        </span>
+                      ) : (
+                        <KnowledgeEngineSelect
+                          engines={ragEngines}
+                          value={field.value}
+                          disabled={isEditing}
+                          loading={loading}
+                          installScope="knowledge-base-create"
+                          onValueChange={handleEngineChange}
+                          onInstalled={handleEngineInstalled}
+                        />
+                      )}
                     </FormControl>
-                    {(!isEditing || !engineInitialized) &&
+                    {!isLangRAG &&
+                      (!isEditing || !engineInitialized) &&
                       selectedEngine?.description && (
                         <FormDescription className="max-w-[28rem] leading-5">
                           {extractI18nObject(selectedEngine.description)}
                         </FormDescription>
                       )}
-                    {isEditing && (
+                    {isEditing && !isLangRAG && (
                       <FormDescription>
                         {t('knowledge.cannotChangeKnowledgeEngine')}
                       </FormDescription>
@@ -741,64 +833,96 @@ export default function KBForm({
                 </p>
               )}
               {canChooseVectors && (
-                <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
-                  <div className="space-y-1">
-                    <label htmlFor="kb-vectors" className="text-sm font-medium">
-                      {t('knowledge.enableVectors')}
-                    </label>
+                <div className="flex items-center justify-between gap-4">
+                  <label htmlFor="kb-vectors" className="text-sm font-medium">
+                    {t('knowledge.enableVectors')}
+                  </label>
+                  <Switch
+                    id="kb-vectors"
+                    aria-describedby={
+                      vectorEnabled ? 'kb-vectors-hint' : undefined
+                    }
+                    checked={vectorEnabled}
+                    onCheckedChange={toggleVectors}
+                  />
+                </div>
+              )}
+              {showModel && (
+                <fieldset
+                  className="min-w-0 space-y-2"
+                  disabled={locked}
+                  data-guide={
+                    isEditing
+                      ? 'knowledge-vector-model'
+                      : 'knowledge-engine-parameters'
+                  }
+                >
+                  <DynamicFormComponent
+                    itemConfigList={modelFields}
+                    initialValues={configSettings}
+                    isEditing={locked}
+                    onSubmit={(val) => {
+                      const model = (val as { embedding_model_uuid: string })
+                        .embedding_model_uuid;
+                      if (
+                        model !== configSettings.embedding_model_uuid &&
+                        !locked
+                      ) {
+                        setConfigSettings((current) => ({
+                          ...current,
+                          embedding_model_uuid: model,
+                        }));
+                      }
+                    }}
+                  />
+                  {canChooseVectors && (
                     <p
                       id="kb-vectors-hint"
                       className="text-sm text-muted-foreground"
                     >
                       {t('knowledge.vectorRequirements')}
                     </p>
-                  </div>
-                  <Switch
-                    id="kb-vectors"
-                    aria-describedby="kb-vectors-hint"
-                    checked={vectorEnabled}
-                    onCheckedChange={toggleVectors}
-                  />
-                </div>
+                  )}
+                </fieldset>
               )}
-              {(isEditing || (canChooseVectors && vectorEnabled)) &&
-                configFormItems.length > 0 && (
-                  <div
-                    data-guide="knowledge-engine-parameters"
-                    className={isEditing ? 'space-y-6' : 'ms-4 border-s-2 ps-4'}
+              {!isLangRAG && indexParameters}
+              {isLangRAG && (indexParameters || retrievalParameters) && (
+                <details ref={tuningRef} className="group border-t pt-2">
+                  <summary
+                    data-guide="knowledge-retrieval"
+                    className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
                   >
-                    {isEditing && <Separator />}
-                    <DynamicFormComponent
-                      itemConfigList={displayedConfigItems}
-                      initialValues={configSettings as Record<string, object>}
-                      onSubmit={(val) =>
-                        updateSettings('config', val as Record<string, unknown>)
-                      }
-                      isEditing={isEditing && engineInitialized}
-                      hiddenItemNames={
-                        !isEditing
-                          ? configFormItems
-                              .filter(
-                                (item) => item.name !== 'embedding_model_uuid',
-                              )
-                              .map((item) => item.name)
-                          : fullTextOnly ||
-                              (canTransition && choice?.enabled === false)
-                            ? ['embedding_model_uuid']
-                            : undefined
-                      }
-                      externalDependentValues={retrievalSettings}
-                      onValidate={(validateFn) =>
-                        (configValidateRef.current = validateFn)
-                      }
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="size-4 text-muted-foreground group-open:rotate-90 rtl:-scale-x-100"
                     />
+                    {t('knowledge.retrievalTuning')}
+                  </summary>
+                  <div className="space-y-5 pt-3">
+                    {retrievalParameters}
+                    {indexParameters && (
+                      <>
+                        {retrievalParameters && <Separator />}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-semibold">
+                            {t('knowledge.indexSettings')}
+                          </h3>
+                          {locked && (
+                            <span className="text-xs text-muted-foreground">
+                              {t('knowledge.engineSettingsReadonly')}
+                            </span>
+                          )}
+                        </div>
+                        {indexParameters}
+                      </>
+                    )}
                   </div>
-                )}
+                </details>
+              )}
             </CardContent>
           </Card>
 
-          {/* Retrieval Settings (dynamic form from retrieval_schema) */}
-          {isEditing && retrievalFormItems.length > 0 && (
+          {!isLangRAG && retrievalParameters && (
             <Card data-guide="knowledge-retrieval">
               <CardHeader>
                 <CardTitle>{t('knowledge.retrievalSettings')}</CardTitle>
@@ -806,22 +930,7 @@ export default function KBForm({
                   {t('knowledge.retrievalSettingsDescription')}
                 </CardDescription>
               </CardHeader>
-              <CardContent>
-                <DynamicFormComponent
-                  itemConfigList={retrievalFormItems}
-                  hiddenItemNames={
-                    fullTextOnly ? ['search_type', 'vector_weight'] : undefined
-                  }
-                  initialValues={retrievalSettings as Record<string, object>}
-                  onSubmit={(val) =>
-                    updateSettings('retrieval', val as Record<string, unknown>)
-                  }
-                  externalDependentValues={configSettings}
-                  onValidate={(validateFn) =>
-                    (retrievalValidateRef.current = validateFn)
-                  }
-                />
-              </CardContent>
+              <CardContent>{retrievalParameters}</CardContent>
             </Card>
           )}
         </fieldset>

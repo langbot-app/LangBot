@@ -9,20 +9,19 @@ Knowledge bases are powered by Knowledge Engine plugins, with different Knowledg
 
 ## Creating a Knowledge Base
 
-On the knowledge base page, click the `Create Knowledge Base` button:
+This example uses LangRAG, which defaults to full-text search.
 
-1. Fill in the knowledge base name
-2. Select a Knowledge Engine (provided by installed plugins)
-3. Fill in the relevant parameters based on the selected engine's configuration form (e.g., embedding model, chunk size, etc.)
-4. Click the `Create` button
+1. Enter a name, select **LangRAG**, leave **Enable vector search** off and click **Save**.
+2. Review the engine settings. To change the index type, chunk size or overlap, expand **Retrieval tuning**. Click **Save** again to initialize the knowledge base. These indexing settings are now read-only.
+3. Upload a document. Once indexing finishes, you can search for keywords in the document. Chat still needs a language model.
 
-New LangRAG knowledge bases use full-text search with **Enable vector search** off by default. Save the engine settings and upload a document. You can search for keywords immediately after indexing. Chat still needs a language model.
+After initialization, you can still adjust **Top K**, query rewriting and reranking under **Knowledge base settings → Retrieval tuning**.
 
 For semantic search, configure a vector database on the instance, then turn on **Enable vector search** and select an [embedding model](/en/usage/models/readme). The new knowledge base builds both indexes and defaults to hybrid search. Existing vector knowledge bases keep their original backend and index.
 
 ### Enabling or disabling vectors for an existing knowledge base
 
-Open **Knowledge base settings**, enable vector search, select an embedding model and save. The instance needs a vector database. LangRAG builds vectors from existing passages in the background. The settings panel shows progress. Full-text search remains available during the build. When the build succeeds, hybrid search becomes the default. If it fails, check the status and retry.
+In **Knowledge base settings**, turn on **Enable vector search**. Choose an embedding model from the list that appears below the switch and click **Save**. The instance needs a vector database. LangRAG builds vectors from existing passages in the background. The settings panel shows progress. Full-text search remains available during the build. When the build succeeds, hybrid search becomes the default. If it fails, check the status and retry.
 
 To switch back to full-text search, turn vector search off and save. The background task removes this knowledge base’s vectors. Original files, document text and version history remain available. To switch embedding models, disable vectors and then enable them with the new model. Legacy LangRAG vector knowledge bases continue to use their existing index and retrieval settings.
 
@@ -52,7 +51,7 @@ Choose **… → Version history** in the top right, then select a version in th
 
 ### Keyword expansion and follow-up reads
 
-If users describe a problem in different words than your documents, open **Knowledge base settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
+If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval tuning → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
 
 With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its neighboring passages or read the same document a page at a time. This works for knowledge bases indexed in the Core database and only within the knowledge bases bound to the current chat.
 

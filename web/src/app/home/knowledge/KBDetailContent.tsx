@@ -208,9 +208,11 @@ export default function KBDetailContent({ id }: { id: string }) {
     }
   }, [id, isCreateMode, loadKbInfo, loadAttempt]);
 
+  const isLangRAG =
+    kbInfo?.knowledge_engine_plugin_id === 'langbot-team/LangRAG';
   const hasDocuments =
     kbInfo?.knowledge_engine?.capabilities?.includes('doc_ingestion') ||
-    kbInfo?.knowledge_engine_plugin_id === 'langbot-team/LangRAG';
+    isLangRAG;
 
   function handleKbDeleted() {
     refreshKnowledgeBases();
@@ -304,14 +306,26 @@ export default function KBDetailContent({ id }: { id: string }) {
   );
 
   function settingsFrame(form: ReactNode) {
+    const deleteAction = canManage && isLangRAG && (
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="me-auto text-muted-foreground hover:text-destructive"
+        onClick={() => setShowDeleteConfirm(true)}
+      >
+        <Trash2 aria-hidden="true" className="size-4" />
+        {t('knowledge.deleteKbAction')}
+      </Button>
+    );
     const contents = (
       <div className="space-y-6">
         <fieldset className="min-w-0" disabled={!canManage}>
           {form}
         </fieldset>
 
-        {/* Danger Zone Card */}
-        {canManage && (
+        {isDraft && deleteAction}
+        {canManage && !isLangRAG && (
           <Card className="border-destructive/50">
             <CardHeader>
               <CardTitle className="text-destructive">
@@ -358,7 +372,14 @@ export default function KBDetailContent({ id }: { id: string }) {
         open={overlay === 'settings'}
         onDismiss={dismissOverlay}
         onReturnFocus={restoreFocus}
-        footer={saveSettings}
+        footer={
+          canManage && (
+            <div className="flex w-full items-center justify-end gap-2">
+              {deleteAction}
+              {saveSettings}
+            </div>
+          )
+        }
       >
         {contents}
       </KnowledgeDialog>
@@ -426,7 +447,7 @@ export default function KBDetailContent({ id }: { id: string }) {
                 </>
               }
               supportsDocuments={
-                kbInfo.knowledge_engine_plugin_id === 'langbot-team/LangRAG' &&
+                isLangRAG &&
                 ['full_text', 'hybrid', 'vector'].includes(
                   kbInfo.retrieval_mode ?? '',
                 )
@@ -437,9 +458,7 @@ export default function KBDetailContent({ id }: { id: string }) {
               onSelect={(id) => setSelection(id ? { id } : null)}
               onFiles={setFiles}
               canManage={canManage}
-              isLangRAG={
-                kbInfo.knowledge_engine_plugin_id === 'langbot-team/LangRAG'
-              }
+              isLangRAG={isLangRAG}
               ragEngineName={kbInfo.knowledge_engine?.name}
               ragEngineCapabilities={kbInfo.knowledge_engine?.capabilities}
               onRetrieve={() => openOverlay('retrieve')}
