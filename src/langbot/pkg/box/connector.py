@@ -44,7 +44,9 @@ _HEARTBEAT_FAILURE_THRESHOLD = 3
 
 # Top-level keys under ``box`` that are LangBot-internal or deprecated and
 # should not be forwarded to the Box runtime.
-_INTERNAL_BOX_CONFIG_KEYS = frozenset({'runtime', 'local_mounts', 'workspace_mode', 'file_transfer_mode'})
+_INTERNAL_BOX_CONFIG_KEYS = frozenset(
+    {'runtime', 'local_mounts', 'workspace_mode', 'file_transfer_mode', 'agent_workspaces'}
+)
 _DEPRECATED_LOCAL_CONFIG_KEYS = frozenset({'host_root', 'default_workspace', 'allowed_mount_roots', 'skills_root'})
 
 
@@ -59,6 +61,23 @@ def _get_box_config(ap) -> dict:
     instance_config = getattr(ap, 'instance_config', None)
     config_data = getattr(instance_config, 'data', {}) if instance_config is not None else {}
     config = dict(config_data.get('box', {}) or {})
+    agent = config.get('agent_workspaces', {})
+    if (
+        not isinstance(agent, dict)
+        or agent.keys() - {'enabled', 'max_directories', 'retention_days'}
+        or type(agent.get('enabled', False)) is not bool
+        or type(agent.get('max_directories', 32)) is not int
+        or not 1 <= agent.get('max_directories', 32) <= 1024
+        or type(agent.get('retention_days', 30)) is not int
+        or not 0 <= agent.get('retention_days', 30) <= 36500
+    ):
+        raise BoxValidationError('Invalid box.agent_workspaces settings')
+    if agent.get('enabled') and (
+        getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False)
+        or (config.get('admission') or {}).get('required')
+        or config.get('backend', 'local') not in ('local', 'docker', 'nsjail')
+    ):
+        raise BoxValidationError('Agent workspaces require a self-hosted Docker or nsjail Box')
     storage = config.get('workspace_storage', {})
     if (
         not isinstance(storage, dict)

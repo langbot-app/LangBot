@@ -5,11 +5,20 @@ on:
     paths:
       - '.github/workflows/box-cold-recovery.yml'
       - 'sdk/src/langbot_plugin/box/**'
+      - 'src/langbot/pkg/box/agent_*.py'
+      - 'src/langbot/pkg/box/runner.py'
+      - 'src/langbot/pkg/agent/runner/orchestrator.py'
+      - 'src/langbot/pkg/plugin/box_actions.py'
+      - 'tests/unit_tests/box/test_agent_*.py'
+      - 'tests/e2e/test_network_file_plugin_runtime.py'
       - 'src/langbot/pkg/box/assistant.py'
       - 'src/langbot/pkg/box/connector.py'
       - 'src/langbot/pkg/box/checkpoints.py'
+      - 'sdk/tests/box/test_juicefs_mount.py'
       - 'sdk/tests/box/test_juicefs_workspace.py'
+      - 'sdk/tests/box/test_workspace_storage.py'
       - 'tests/unit_tests/box/test_juicefs_workspace.py'
+      - 'sdk/tests/e2e/test_juicefs_auto_live.py'
       - 'sdk/tests/e2e/test_juicefs_workspace_live.py'
       - 'sdk/tests/box/test_runtime.py'
       - 'sdk/tests/box/test_durable_workspace.py'
@@ -70,9 +79,28 @@ jobs:
           LANGBOT_TEST_JUICEFS: ${{ runner.temp }}/juicefs
           PYTHONPATH: ${{ github.workspace }}
         run: |
-          ../.venv/bin/python -m pytest -q tests/e2e/test_juicefs_workspace_live.py \
+          ../.venv/bin/python -m pytest -q \
+            tests/e2e/test_juicefs_workspace_live.py tests/e2e/test_juicefs_auto_live.py \
             --junitxml="$RUNNER_TEMP/juicefs-runtime.xml"
           ../.venv/bin/python ../tools/verify_junit.py "$RUNNER_TEMP/juicefs-runtime.xml"
+      - name: Verify private Agent isolation and recovery after restart
+        env:
+          LANGBOT_NETWORK_PLUGIN_E2E: '1'
+          LANGBOT_CORE_NETWORK_BACKEND: docker
+          LANGBOT_NETWORK_AGENT_WORKSPACES: '1'
+          LANGBOT_KEEP_RUNNER_E2E: '1'
+        run: |
+          docker pull python:3.12-alpine
+          uv run --no-sync pytest tests/e2e/test_network_file_plugin_runtime.py \
+            --required-suite network_plugin -q --tb=short -rs --junitxml="$RUNNER_TEMP/agent-workspace.xml"
+          .venv/bin/python tools/verify_junit.py "$RUNNER_TEMP/agent-workspace.xml"
+      - name: Scan private Agent recovery logs
+        if: always() && hashFiles('.qa/network-plugin/full-chain-*/langbot.*.log') != ''
+        run: |
+          .venv/bin/python -m tools.runners.log_scan \
+            --input ".qa/network-plugin/full-chain-*/langbot.*.log" ".qa/network-plugin/full-chain-*/before-restart-langbot.*.log" \
+            --service-map langbot.stdout.log=core,langbot.stderr.log=core,before-restart-langbot.stdout.log=core,before-restart-langbot.stderr.log=core \
+            --allowlist tools/log_scan_allowlist.yaml --output "$RUNNER_TEMP/agent-workspace-scan"
       - name: Recover a populated workspace on a fresh client
         run: |
           mkdir -p "$RUNNER_TEMP/workspaces"
@@ -94,6 +122,8 @@ jobs:
           name: box-cold-workspace-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/juicefs-runtime.xml
+            ${{ runner.temp }}/agent-workspace.xml
+            ${{ runner.temp }}/agent-workspace-scan/log-anomalies.md
             ${{ runner.temp }}/cold-recovery.json
             ${{ runner.temp }}/packages.txt
           if-no-files-found: warn

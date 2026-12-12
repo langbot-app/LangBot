@@ -669,6 +669,14 @@ class Application:
                                         )
                                 if 'assistant_sandbox' in due:
                                     try:
+                                        from ..box.agent_retention import cleanup_idle_agent_directories
+
+                                        await cleanup_idle_agent_directories(self.box_service, context)
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Agent workspace cleanup failed for Workspace {context.workspace_uuid}: {type(exc).__name__}'
+                                        )
+                                    try:
                                         if await self.box_service.assistant.cleanup_idle(context):
                                             self.logger.info(
                                                 f'Assistant sandbox of Workspace {context.workspace_uuid} '

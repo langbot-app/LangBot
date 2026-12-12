@@ -17,6 +17,14 @@ Core 在 INIT 中发送 `box.workspace_storage.provider`，选择 JuiceFS 时要
 
 `juicefs_workspace.py` 先核对挂载、缓存设置与归属。持锁期间核对部署代次，原子创建活跃标记，等根目录与子树的原生容量和 inode 配额生效后才允许启动。执行和文件操作检查目录身份，使用 statvfs 读取额度。停止后才释放标记和锁，失联时保留标记以阻止误接管。部署必须先停止旧写入者再迁移，不能依赖多客户端配额计数提供一致性。重置只移除工作子树。工作区快照与 JuiceFS 互斥，显式发布仍走原有 Artifact 授权。
 
+## 私聊 Agent 目录与自动挂载
+
+普通 Runner 默认沿用临时目录。开启 `box.agent_workspaces.enabled` 后，Host 为机器人绑定的私聊 Agent 从可信会话作用域、发送者、Agent 和实际安装标识派生目录名。Runner 不能指定目录。每一轮均需重新申请并绑定，Host 核对安装、目录及会话代次，先收回本轮文件授权，再归还回合。Runtime 对同一目录的不同回合互斥，重试同一回合不重复计数。工作区元数据记录目录上限和最近申请时间。清理先短事务认领，再请求 Runtime 仅删除休眠目录。未确认的删除保留名额，等待维护任务重新核对。
+
+自动模式复用 JuiceFS 单写约束。由管理员准备专用管理卷，节点按需开通子目录及原生配额，使用独立的内存缓存。节点锁覆盖挂载、使用及卸载，远端锁与活跃标记保护跨节点交接。状态查询不触发新挂载。使用结束后卸载本地视图，重置及到期清理回收工作文件，保留远端归属、配额及放置代次。禁止将管理卷传入沙盒。部署条件见[沙盒指南](../../docs/zh/usage/sandbox/readme.mdx)。
+
+使用 `LANGBOT_NETWORK_AGENT_WORKSPACES=1 LANGBOT_NETWORK_PLUGIN_E2E=1 LANGBOT_CORE_NETWORK_BACKEND=docker` 执行 [network_plugin](../CROSS_COMPONENT_TESTING.md) 以验证真实重启与跨私聊隔离。[真实挂载验收](../../sdk/tests/e2e/test_juicefs_auto_live.py) 使用独立 PostgreSQL、MinIO 和 JuiceFS 客户端，沙盒进程为测试替身。两组结果不能替代同一环境中的 Docker 加 JuiceFS 验收。
+
 ## 1. 全局架构
 
 ```

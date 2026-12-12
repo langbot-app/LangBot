@@ -247,6 +247,7 @@ class AgentRunOrchestrator:
         object.__setattr__(execution_query, '_sandbox_limits', adapter_context.get('_sandbox_limits', {}))
         object.__setattr__(execution_query, '_sandbox_mcp_sessions', adapter_context.get('_sandbox_mcp_sessions'))
 
+        from ...box.agent_workspace import AgentWorkspaceTurn
         from ...box.managed_turn import ManagedBoxTurn
         from ...box.runner import prepare_input_files
 
@@ -468,6 +469,20 @@ class AgentRunOrchestrator:
             )
             if turn:
                 object.__setattr__(execution_query, '_managed_box_turn', turn)
+            if box_allowed:
+                agent_turn = AgentWorkspaceTurn.for_run(
+                    self.ap,
+                    execution_query,
+                    run_id,
+                    execution_context,
+                    event,
+                    adapter_context.get('_platform_event'),
+                    binding,
+                    installation,
+                    state_context,
+                )
+                if agent_turn is not None:
+                    object.__setattr__(execution_query, '_agent_box_turn', agent_turn)
             await self._session_registry.register(
                 run_id=run_id,
                 runner_id=descriptor.id,
@@ -975,15 +990,16 @@ class AgentRunOrchestrator:
                         self.ap.logger,
                         f'Failed to clean transient Box files for run {run_id}',
                     )
-            turn = getattr(execution_query, '_managed_box_turn', None)
-            if turn is not None and turn.run_id == run_id:
-                turn_cancellation = await _await_run_cleanup(
-                    lambda: turn.finish(self.ap.box_service.client),
-                    self.ap.logger,
-                    f'Failed to release managed Box for run {run_id}',
-                )
-                cleanup_cancellation = cleanup_cancellation or turn_cancellation
-                object.__delattr__(execution_query, '_managed_box_turn')
+            for attribute in ('_managed_box_turn', '_agent_box_turn'):
+                turn = getattr(execution_query, attribute, None)
+                if turn is not None and turn.run_id == run_id:
+                    turn_cancellation = await _await_run_cleanup(
+                        lambda turn=turn: turn.finish(self.ap.box_service.client),
+                        self.ap.logger,
+                        f'Failed to release Box turn for run {run_id}',
+                    )
+                    cleanup_cancellation = cleanup_cancellation or turn_cancellation
+                    object.__delattr__(execution_query, attribute)
             if outputs is not None and outputs.run_id == run_id:
 
                 async def expire_output_files():
