@@ -84,7 +84,7 @@ class RuntimeHeartbeatSource:
         config = self.config.data if self.config else {}
         features = {
             'database': config.get('database', {}).get('use', 'sqlite'),
-            'vdb': config.get('vdb', {}).get('use', 'chroma'),
+            'vdb': (config.get('vdb') or {}).get('use') or 'none',
         }
         if self.box is not None:
             try:

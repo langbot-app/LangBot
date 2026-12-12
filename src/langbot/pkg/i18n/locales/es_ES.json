@@ -1,6 +1,7 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "Comprueba qué pasos ya se completaron. Envía la tarea, esta pregunta y tu respuesta en un mensaje nuevo.",
   "No answer was applied. Check what already ran and ask for a new prompt.": "No se aplicó la respuesta. Comprueba qué pasos ya se completaron y pide que se repita la pregunta.",
+  "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "El almacenamiento vectorial está desactivado. Activa una base de datos vectorial o deja vacío el modelo de embeddings.",
   "LangBot push test": "Prueba de envío de LangBot",
   "Regenerating reply": "Regenerando la respuesta",
   "Last turn removed": "Se eliminó el último turno",

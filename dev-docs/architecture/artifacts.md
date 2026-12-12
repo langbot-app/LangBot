@@ -158,6 +158,28 @@ is not a filesystem path or independent permission. Deleting a file/base release
 only its holder. Existing uploads and file IDs remain compatible; denied Artifact
 reads must not fall back to unscoped legacy storage access.
 
+The WebUI imports individual uploads through this operation. Account and API-key
+clients using the older document-upload handle also retain originals. Core verifies
+the upload owner before binding it. ZIP import creates one original per admitted
+member. A Workspace reader can download the retained original through
+`GET /api/v1/knowledge/bases/{kb_uuid}/files/{file_id}/original` with
+`resource.view`. Core finds the file in the requested KB and Workspace and
+uses its business holder for the read. File and KB deletion revoke this path.
+The download preserves bytes, disables caching, and uses an attachment
+disposition. PDFs and Markdown are rendered by the authenticated reader.
+
+A Workspace member with `resource.manage` can set a document's display name with
+`PATCH /api/v1/knowledge/bases/{kb_uuid}/files/{file_id}` and `{"file_name":"New name.md"}`.
+File lists expose the optional `display_name` alongside the original `file_name`.
+The reader continues to retrieve the original and its index by their existing identifiers.
+
+The sibling `chunks` endpoint takes `offset` and `limit` (1–100) and
+returns individual indexed passages. Historical LangRAG collections keep
+their original backend and filter by the file’s engine document ID.
+`total: -1` indicates that a count is unavailable. Retained originals and
+indexed passages are separate resources. These two read operations are
+available to accounts and API keys via HTTP, with no model tool exposure.
+
 SDK convenience proxies `self.plugin.artifacts` and `ctx.api.artifacts` use the
 existing Workspace action, with no new protocol action or capability flag. They
 return typed metadata and decoded bytes, while preserving Host business errors

@@ -198,6 +198,14 @@ uses the existing session without nesting a unit of work. A permission denial
 that the caller handles must not force a rollback of unrelated writes. This
 internal setting stays out of the public catalog.
 
+For new LangRAG bases, Core resolves the collection and retrieval mode in the
+trusted Workspace. The existing `vector_upsert` action accepts null vectors for
+text-only bases and requires chunk documents for both new storage modes.
+`vector_search` accepts a text query without a query vector for full-text
+search. The same installation grants apply. Core reads passages from the
+business database, combines keyword and vector ranks for hybrid search, and
+keeps pre-migration collections on their original backend.
+
 ### Workflow runs
 
 A running workflow is the third trusted caller, next to an installation and a run: `WorkflowExecutionContext`, built by

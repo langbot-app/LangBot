@@ -681,6 +681,36 @@ _BINDINGS = (
         False,
     ),
     (
+        'knowledge.file.rename',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'rename_file',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.file.original',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_file_original',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.file.chunks',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'list_file_chunks',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
         'knowledge.file.store_artifact',
         'knowledge_service',
         'knowledge',
@@ -1178,7 +1208,9 @@ def _contract(operation_id, method):
                     'adapter_config': {'type': 'object'},
                 },
             }
-        if name in {'limit', 'max_count', 'max_entries'}:
+        if operation_id == 'knowledge.file.chunks' and name == 'limit':
+            constraints = {'ge': 1, 'le': 100}
+        elif name in {'limit', 'max_count', 'max_entries'}:
             constraints = {'ge': 1, 'le': 100_000 if '.export.' in operation_id else 1000}
         elif name in {'offset', 'from_index', 'after_sequence', 'before_id'}:
             constraints = {'ge': 0}

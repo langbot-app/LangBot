@@ -3,12 +3,19 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from 'react-i18next';
-import { RetrieveResult } from '@/app/infra/entities/api';
+import type {
+  KnowledgeBaseFile,
+  RetrieveResult,
+} from '@/app/infra/entities/api';
 import { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
+import { DocumentMarkdown } from '../kb-docs/DocumentReader';
 
 interface KBRetrieveGenericProps {
   kbId: string;
+  files?: KnowledgeBaseFile[];
+  onOpenSource?: (fileId: string, page?: number) => void;
+  showDistance?: boolean;
   retrieveFunction: (
     kbId: string,
     query: string,
@@ -24,10 +31,14 @@ export default function KBRetrieveGeneric({
   kbId,
   retrieveFunction,
   getResultTitle,
+  files = [],
+  onOpenSource,
+  showDistance = true,
 }: KBRetrieveGenericProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<RetrieveResult[]>([]);
+  const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const handleRetrieve = async () => {
@@ -36,8 +47,10 @@ export default function KBRetrieveGeneric({
     setLoading(true);
     try {
       setResults([]);
+      setSearched(false);
       const response = await retrieveFunction(kbId, query);
       setResults(response.results);
+      setSearched(true);
     } catch (error) {
       console.error('Retrieve failed:', error);
       toast.error(t('knowledge.retrieveError') + (error as CustomApiError).msg);
@@ -84,7 +97,7 @@ export default function KBRetrieveGeneric({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('knowledge.queryPlaceholder')}
-          onKeyPress={(e) => e.key === 'Enter' && handleRetrieve()}
+          onKeyDown={(e) => e.key === 'Enter' && handleRetrieve()}
         />
         <Button onClick={handleRetrieve} disabled={loading || !query.trim()}>
           {t('knowledge.query')}
@@ -92,31 +105,64 @@ export default function KBRetrieveGeneric({
       </div>
 
       <div className="space-y-3">
-        {results.length === 0 && !loading && (
+        {searched && results.length === 0 && !loading && (
           <p className="text-muted-foreground">{t('knowledge.noResults')}</p>
         )}
 
         {loading ? (
           <p className="text-muted-foreground">{t('common.loading')}</p>
         ) : (
-          results.map((result) => (
-            <Card key={result.id} className="w-full">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-medium flex justify-between items-center">
-                  <span>{getTitle(result)}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {t('knowledge.distance')}:{' '}
-                    {(result.distance ?? 0).toFixed(4)}
-                  </span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm whitespace-pre-wrap">
-                  {extractTextFromContent(result)}
-                </p>
-              </CardContent>
-            </Card>
-          ))
+          results.map((result) => {
+            const source = files.find(
+              (file) => file.uuid === result.metadata.file_id,
+            );
+            const title =
+              source?.display_name || source?.file_name || getTitle(result);
+            const page = result.metadata.page;
+            return (
+              <Card key={result.id} className="w-full">
+                <CardHeader className="pb-3">
+                  <CardTitle className="flex min-w-0 items-center justify-between gap-3 text-sm font-medium">
+                    {source && onOpenSource ? (
+                      <button
+                        type="button"
+                        className="min-w-0 truncate text-start text-primary hover:underline"
+                        title={title}
+                        onClick={() =>
+                          onOpenSource(
+                            source.uuid,
+                            typeof page === 'number' &&
+                              Number.isInteger(page) &&
+                              page > 0
+                              ? page
+                              : undefined,
+                          )
+                        }
+                      >
+                        {title}
+                      </button>
+                    ) : (
+                      <span className="truncate" title={title}>
+                        {title}
+                      </span>
+                    )}
+                    {showDistance && Number.isFinite(result.distance) && (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {t('knowledge.distance')}: {result.distance.toFixed(4)}
+                      </span>
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <DocumentMarkdown
+                    text={extractTextFromContent(result)}
+                    files={files}
+                    onSelect={onOpenSource}
+                  />
+                </CardContent>
+              </Card>
+            );
+          })
         )}
       </div>
     </div>

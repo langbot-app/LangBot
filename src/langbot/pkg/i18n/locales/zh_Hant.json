@@ -1,6 +1,7 @@
 {
   "Check what already ran. Send your task, this question and your answer in a new message.": "請先核對已完成的步驟，再傳送一則新訊息，寫明原任務、這個問題和你的回答。",
   "No answer was applied. Check what already ran and ask for a new prompt.": "本次回答未生效。請先核對已完成的步驟，再請助理重新提問。",
+  "Vector storage is disabled. Enable a vector database or leave the embedding model empty.": "已停用向量儲存。請啟用向量資料庫，或將嵌入模型留空。",
   "LangBot push test": "LangBot 推送測試",
   "Regenerating reply": "正在重新產生回覆",
   "Last turn removed": "已刪除最後一輪問答",

@@ -340,8 +340,11 @@ def upgrade() -> None:
     if conn.dialect.name != 'postgresql':
         return
 
-    op.execute(sa.text('CREATE EXTENSION IF NOT EXISTS vector'))
     columns = _columns(conn, _VECTOR_TABLE)
+    # A fresh OSS database can run without the extension. Always migrate existing vectors.
+    if not columns and op.get_context().config.attributes.get('skip_pgvector'):
+        return
+    op.execute(sa.text('CREATE EXTENSION IF NOT EXISTS vector'))
     if columns:
         scoped_columns = {
             'workspace_uuid',

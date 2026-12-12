@@ -41,26 +41,18 @@ class TestVectorDBManagerInitialization:
         return mocks
 
     @pytest.mark.asyncio
-    async def test_initialize_no_config_defaults_to_chroma(self):
-        """No vdb config defaults to Chroma."""
-        mock_app = self._create_mock_app(None)
-
+    @pytest.mark.parametrize('config', [None, {}, {'use': 'none'}])
+    async def test_disabled_backend_never_constructs_chroma(self, config):
         mocks = self._make_vector_import_mocks()
-        # Create mock Chroma class
-        mock_chroma_class = MagicMock()
-        mocks['langbot.pkg.vector.vdbs.chroma'].ChromaVectorDatabase = mock_chroma_class
-
         with isolated_sys_modules(mocks):
-            # Import after mocking
             from langbot.pkg.vector.mgr import VectorDBManager
 
-            mgr = VectorDBManager(mock_app)
-
+            mgr = VectorDBManager(self._create_mock_app(config))
             await mgr.initialize()
-
-            # Chroma should be instantiated
-            mock_chroma_class.assert_called_once_with(mock_app)
-            mock_app.logger.warning.assert_called()
+            assert mgr.get_supported_search_types() == []
+            with pytest.raises(RuntimeError, match='disabled'):
+                await mgr._ensure_backend()
+            mocks['langbot.pkg.vector.vdbs.chroma'].ChromaVectorDatabase.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_initialize_chroma_backend(self):
@@ -300,27 +292,13 @@ class TestVectorDBManagerInitialization:
             )
 
     @pytest.mark.asyncio
-    async def test_initialize_unknown_backend_defaults_to_chroma(self):
-        """Unknown vdb type defaults to Chroma with warning."""
-        vdb_config = {'use': 'unknown_backend'}
-        mock_app = self._create_mock_app(vdb_config)
+    async def test_unknown_backend_fails_without_falling_back(self):
+        from langbot.pkg.vector.mgr import VectorDBManager
 
-        mocks = self._make_vector_import_mocks()
-        mock_chroma_class = MagicMock()
-        mocks['langbot.pkg.vector.vdbs.chroma'].ChromaVectorDatabase = mock_chroma_class
-
-        with isolated_sys_modules(mocks):
-            from langbot.pkg.vector.mgr import VectorDBManager
-
-            mgr = VectorDBManager(mock_app)
-
+        mgr = VectorDBManager(self._create_mock_app({'use': 'unknown_backend'}))
+        with pytest.raises(ValueError, match='unknown_backend'):
             await mgr.initialize()
-
-            mock_chroma_class.assert_called_once_with(mock_app)
-            mock_app.logger.warning.assert_called()
-            # Should warn about no valid backend
-            warning_msg = mock_app.logger.warning.call_args[0][0]
-            assert 'No valid' in warning_msg or 'defaulting' in warning_msg
+        assert mgr.vector_db is None
 
 
 class TestVectorDBManagerProxies:
@@ -331,7 +309,7 @@ class TestVectorDBManagerProxies:
         mock_app = MagicMock()
         mock_app.instance_config = MagicMock()
         mock_app.instance_config.data = MagicMock()
-        mock_app.instance_config.data.get = MagicMock(return_value=None)
+        mock_app.instance_config.data.get = MagicMock(return_value={'use': 'chroma'})
         mock_app.logger = MagicMock()
 
         mocks = {'langbot.pkg.core.app': MagicMock()}

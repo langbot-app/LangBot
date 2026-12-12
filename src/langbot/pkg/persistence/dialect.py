@@ -408,3 +408,32 @@ def is_unique_violation(
         return False
 
     return False
+
+
+def knowledge_search_query(target, chunks, terms: str):
+    """Return a structured, best-first full-text query; caller adds the tenant and KB predicates."""
+    fields = (chunks.c.chunk_id, chunks.c.text, chunks.c.attributes)
+    if resolve_dialect_name(target) == 'sqlite':
+        fts = sqlalchemy.table(
+            'knowledge_text_fts',
+            sqlalchemy.column('rowid'),
+            sqlalchemy.column('indexed_text'),
+            sqlalchemy.column('rank'),
+        )
+        # FTS5's hidden rank column is BM25 with lower scores first.
+        return (
+            sqlalchemy.select(*fields, (-fts.c.rank).label('relevance'))
+            .join(fts, fts.c.rowid == chunks.c.id)
+            .where(fts.c.indexed_text.match(terms))
+            .order_by(fts.c.rank, chunks.c.id)
+        )
+
+    # The generated tsvector column is PostgreSQL-only and maintained by the database.
+    vector = sqlalchemy.column('search_vector', postgresql.TSVECTOR)
+    query = sqlalchemy.func.websearch_to_tsquery('simple', terms)
+    rank = sqlalchemy.func.ts_rank(vector, query)
+    return (
+        sqlalchemy.select(*fields, rank.label('relevance'))
+        .where(vector.bool_op('@@')(query))
+        .order_by(rank.desc(), chunks.c.id)
+    )

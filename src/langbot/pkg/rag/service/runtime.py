@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import uuid
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
@@ -10,6 +11,8 @@ import sqlalchemy
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence import rag as persistence_rag
+from langbot.pkg.rag.service.text_store import TextStore
+from langbot.pkg.vector.vdb import rrf_fuse
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
 if TYPE_CHECKING:
@@ -28,6 +31,7 @@ class RAGRuntimeService:
 
     def __init__(self, ap: app.Application):
         self.ap = ap
+        self.text_store = TextStore(ap)
 
     async def _validate_execution_context(self, execution_context: ExecutionContext) -> None:
         if not isinstance(execution_context, ExecutionContext):
@@ -48,14 +52,14 @@ class RAGRuntimeService:
         if binding.instance_uuid != execution_context.instance_uuid:
             raise WorkspaceRequiredError('ExecutionContext belongs to another LangBot instance')
 
-    async def _resolve_knowledge_base_uuid(
+    async def _resolve_knowledge_base(
         self,
         execution_context: ExecutionContext,
         collection_id: str,
         *,
         for_write: bool = False,
-    ) -> str:
-        """Resolve a plugin logical handle to a Workspace-owned KB UUID.
+    ) -> tuple[str, str]:
+        """Resolve the Workspace-owned KB and storage mode from trusted state.
 
         ``for_write`` refuses knowledge bases whose deletion has started, so an
         ingestion that outlived its Core cannot repopulate a dropped collection.
@@ -65,7 +69,7 @@ class RAGRuntimeService:
         if not isinstance(collection_id, str) or not collection_id.strip():
             raise WorkspaceNotFoundError('Knowledge base not found')
         statement = (
-            sqlalchemy.select(persistence_rag.KnowledgeBase.uuid)
+            sqlalchemy.select(persistence_rag.KnowledgeBase.uuid, persistence_rag.KnowledgeBase.retrieval_mode)
             .where(persistence_rag.KnowledgeBase.workspace_uuid == execution_context.workspace_uuid)
             .where(
                 sqlalchemy.or_(
@@ -78,37 +82,56 @@ class RAGRuntimeService:
         if for_write:
             statement = statement.where(persistence_rag.KnowledgeBase.deleting.is_(False))
         result = await self.ap.persistence_mgr.execute_async(statement)
-        kb_uuid = result.scalar_one_or_none()
-        if kb_uuid is None:
+        row = result.first()
+        if row is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
-        return kb_uuid
+        return row[0], row[1]
 
     async def vector_upsert(
         self,
         execution_context: ExecutionContext,
         collection_id: str,
-        vectors: list[list[float]],
+        vectors: list[list[float]] | None,
         ids: list[str],
         metadata: list[dict[str, Any]] | None = None,
         documents: list[str] | None = None,
     ) -> None:
-        """Handle VECTOR_UPSERT action."""
-        knowledge_base_uuid = await self._resolve_knowledge_base_uuid(execution_context, collection_id, for_write=True)
-        if len(vectors) != len(ids):
+        """Store text in the business database, leaving pre-migration collections untouched."""
+        kb, mode = await self._resolve_knowledge_base(execution_context, collection_id, for_write=True)
+        if vectors is not None and len(vectors) != len(ids):
             raise ValueError('vectors and ids must have the same length')
-        if metadata is not None and len(metadata) != len(vectors):
-            raise ValueError('metadata must have the same length as vectors')
-        if documents is not None and len(documents) != len(vectors):
-            raise ValueError('documents must have the same length as vectors')
-        metadatas = metadata if metadata else [{} for _ in vectors]
-        await self.ap.vector_db_mgr.upsert(
-            execution_context=execution_context,
-            knowledge_base_uuid=knowledge_base_uuid,
-            vectors=vectors,
-            ids=ids,
-            metadata=metadatas,
-            documents=documents,
-        )
+        if metadata is not None and len(metadata) != len(ids):
+            raise ValueError('metadata and ids must have the same length')
+        if documents is not None and len(documents) != len(ids):
+            raise ValueError('documents and ids must have the same length')
+        if mode != 'legacy' and documents is None:
+            raise ValueError('Host-indexed knowledge bases require documents')
+        if mode != 'full_text' and vectors is None:
+            raise ValueError('This knowledge base requires embeddings')
+        metadatas = metadata if metadata is not None else [{} for _ in ids]
+        if mode == 'legacy':
+            await self.ap.vector_db_mgr.upsert(
+                execution_context=execution_context,
+                knowledge_base_uuid=kb,
+                vectors=vectors,
+                ids=ids,
+                metadata=metadatas,
+                documents=documents,
+            )
+            return
+        if mode != 'full_text':
+            # Backends such as Qdrant require UUID keys. Keep the logical ID for
+            # hydration and the file handle for deletion, never the chunk body.
+            await self.ap.vector_db_mgr.upsert(
+                execution_context=execution_context,
+                knowledge_base_uuid=kb,
+                vectors=vectors,
+                ids=[str(uuid.uuid5(uuid.NAMESPACE_URL, chunk_id)) for chunk_id in ids],
+                metadata=[
+                    {'uuid': chunk_id, 'file_id': meta.get('file_id', '')} for chunk_id, meta in zip(ids, metadatas)
+                ],
+            )
+        await self.text_store.upsert(execution_context, kb, ids, documents, metadatas)
 
     async def vector_search(
         self,
@@ -121,18 +144,65 @@ class RAGRuntimeService:
         query_text: str = '',
         vector_weight: float | None = None,
     ) -> list[dict[str, Any]]:
-        """Handle VECTOR_SEARCH action."""
-        knowledge_base_uuid = await self._resolve_knowledge_base_uuid(execution_context, collection_id)
-        return await self.ap.vector_db_mgr.search(
+        """Use the Host index for new collections, including vector-only backends."""
+        kb, mode = await self._resolve_knowledge_base(execution_context, collection_id)
+        if mode == 'legacy':
+            return await self.ap.vector_db_mgr.search(
+                execution_context=execution_context,
+                knowledge_base_uuid=kb,
+                query_vector=query_vector,
+                limit=top_k,
+                filter=filters,
+                search_type=search_type,
+                query_text=query_text,
+                vector_weight=vector_weight,
+            )
+        if mode == 'full_text' or search_type == 'full_text':
+            return await self.text_store.search(execution_context, kb, query_text, top_k, filters)
+        if search_type not in ('vector', 'hybrid') or not query_vector:
+            raise ValueError('Vector and hybrid searches require a query vector')
+        weight = 0.5 if vector_weight is None else vector_weight
+        if not 0 <= weight <= 1:
+            raise ValueError('vector_weight must be between 0 and 1')
+        if search_type == 'hybrid' and weight == 0:
+            return await self.text_store.search(execution_context, kb, query_text, top_k, filters)
+
+        hybrid = search_type == 'hybrid' and weight < 1
+        limit = max(top_k * 3, 20) if hybrid or filters else top_k
+        hits = await self.ap.vector_db_mgr.search(
             execution_context=execution_context,
-            knowledge_base_uuid=knowledge_base_uuid,
+            knowledge_base_uuid=kb,
             query_vector=query_vector,
-            limit=top_k,
-            filter=filters,
-            search_type=search_type,
-            query_text=query_text,
-            vector_weight=vector_weight,
+            limit=limit,
+            filter={'file_id': filters['file_id']} if filters and 'file_id' in filters else None,
         )
+        # Recheck filters against authoritative metadata. A failed dual write
+        # can leave an orphan vector, which must never become a search result.
+        ids = [hit['metadata']['uuid'] for hit in hits]
+        chunks = await self.text_store.get_by_ids(execution_context, kb, ids, filters)
+        if not hybrid:
+            return [
+                {'id': key, 'distance': hit['distance'], 'metadata': chunks[key]['metadata']}
+                for key, hit in zip(ids, hits)
+                if key in chunks
+            ][:top_k]
+
+        text_hits = await self.text_store.search(execution_context, kb, query_text, limit, filters)
+        ranked = rrf_fuse(
+            [[key for key in ids if key in chunks], [hit['id'] for hit in text_hits]], top_k, [weight, 1 - weight]
+        )
+        if not ranked:
+            return []
+        chunks.update({hit['id']: hit for hit in text_hits})
+        best, worst = ranked[0][1], ranked[-1][1]
+        return [
+            {
+                'id': key,
+                'metadata': chunks[key]['metadata'],
+                'distance': (best - score) / (best - worst) if best > worst else 0.0,
+            }
+            for key, score in ranked
+        ]
 
     async def vector_delete(
         self,
@@ -141,33 +211,25 @@ class RAGRuntimeService:
         file_ids: list[str] | None = None,
         filters: dict[str, Any] | None = None,
     ) -> int:
-        """Handle VECTOR_DELETE action.
-
-        Deletes vectors associated with the given file IDs from the collection.
-        Each file_id corresponds to a document whose vectors will be removed.
-
-        Args:
-            collection_id: The collection to delete from.
-            file_ids: File IDs whose associated vectors should be deleted.
-                Each file_id maps to a set of vectors stored with that file_id
-                in their metadata.
-            filters: Filter-based deletion (not yet supported, will raise).
-        """
-        knowledge_base_uuid = await self._resolve_knowledge_base_uuid(execution_context, collection_id)
-        count = 0
+        """Delete through the same storage path used for ingestion."""
+        kb, mode = await self._resolve_knowledge_base(execution_context, collection_id)
+        if not file_ids and not filters:
+            return 0
+        if mode == 'full_text':
+            return await self.text_store.delete(execution_context, kb, file_ids, filters)
         if file_ids:
             await self.ap.vector_db_mgr.delete_by_file_id(
-                execution_context=execution_context,
-                knowledge_base_uuid=knowledge_base_uuid,
-                file_ids=file_ids,
+                execution_context=execution_context, knowledge_base_uuid=kb, file_ids=file_ids
             )
             count = len(file_ids)
-        elif filters:
+        else:
+            if mode != 'legacy' and set(filters) != {'file_id'}:
+                raise ValueError('Vector-enabled Host collections require a file_id deletion filter')
             count = await self.ap.vector_db_mgr.delete_by_filter(
-                execution_context=execution_context,
-                knowledge_base_uuid=knowledge_base_uuid,
-                filter=filters,
+                execution_context=execution_context, knowledge_base_uuid=kb, filter=filters
             )
+        if mode != 'legacy':
+            return await self.text_store.delete(execution_context, kb, file_ids, filters)
         return count
 
     async def vector_list(
@@ -189,7 +251,9 @@ class RAGRuntimeService:
         Returns:
             Tuple of (items, total).
         """
-        knowledge_base_uuid = await self._resolve_knowledge_base_uuid(execution_context, collection_id)
+        knowledge_base_uuid, mode = await self._resolve_knowledge_base(execution_context, collection_id)
+        if mode != 'legacy':
+            return await self.text_store.list_chunks(execution_context, knowledge_base_uuid, filters, limit, offset)
         return await self.ap.vector_db_mgr.list_by_filter(
             execution_context=execution_context,
             knowledge_base_uuid=knowledge_base_uuid,

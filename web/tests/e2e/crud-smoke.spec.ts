@@ -348,26 +348,37 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await expect(page).toHaveURL(/\/home\/knowledge\?id=knowledge-1$/);
     await page.reload();
+    const breadcrumb = page.getByRole('navigation', { name: 'breadcrumb' });
     await expect(
-      page.getByRole('heading', { name: /Support Knowledge/ }),
+      breadcrumb.getByText('Support Knowledge', { exact: true }),
     ).toBeVisible();
-    await expect(page.locator('input[name="name"]')).toHaveCount(0);
+    await expect(page.locator('input[name="name"]')).toHaveValue(
+      'Support Knowledge',
+    );
     const engineSettings = page.locator('[data-slot="card"]').filter({
       has: page.getByText('Engine Settings', { exact: true }),
     });
     await expect(engineSettings.getByRole('combobox')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Edit basic information' }).click();
-    const kbInfoDialog = page.getByRole('dialog');
-    await kbInfoDialog.getByLabel('Name').fill('Support Knowledge Updated');
-    await kbInfoDialog
-      .getByLabel('Description')
+    await page.locator('input[name="name"]').fill('Support Knowledge Updated');
+    await page
+      .locator('input[name="description"]')
       .fill('Updated source material for support answers.');
-    await kbInfoDialog.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('button', { name: 'Icon' }).click();
+    await page.getByRole('button', { name: '🚀', exact: true }).click();
+    await save(page);
     await expect(
-      page.getByRole('heading', { name: /Support Knowledge Updated/ }),
+      breadcrumb.getByText('Support Knowledge Updated', { exact: true }),
     ).toBeVisible();
 
+    await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+    const dialog = page.getByRole('dialog', {
+      name: 'Knowledge base settings',
+    });
+    await expect(dialog.locator('input[name="description"]')).toHaveValue(
+      'Updated source material for support answers.',
+    );
+    await expect(dialog.getByRole('button', { name: 'Icon' })).toHaveText('🚀');
     await page.getByRole('button', { name: /^Delete$/ }).click();
     await confirmDelete(page, '/api/v1/knowledge/bases/knowledge-1');
 

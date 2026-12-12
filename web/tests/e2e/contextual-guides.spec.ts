@@ -114,7 +114,13 @@ test('knowledge guide starts only after creation opens the detail page', async (
     .getByRole('textbox')
     .fill('https://example.invalid');
   await page.getByRole('button', { name: /^Save$/ }).click();
-  await expect(page.getByRole('tab', { name: 'Retrieve' })).toBeVisible();
+  await expect(page.getByPlaceholder('Enter query text...')).toBeVisible();
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  await expect(
+    guide.getByRole('heading', {
+      name: 'Save the knowledge base configuration',
+    }),
+  ).toBeVisible();
   await guide.getByRole('button', { name: 'Finish' }).click();
   await expect(guide).toHaveCount(0);
   await expect

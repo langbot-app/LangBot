@@ -244,20 +244,15 @@ class MilvusVectorDatabase(VectorDatabase):
         # Prepare data in Milvus format
         data = []
         for i, vector_id in enumerate(ids):
+            metadata = metadatas[i] if metadatas and i < len(metadatas) else {}
+            # Milvus requires all three columns even when Core owns the passage.
             entry = {
                 'id': vector_id,
                 'vector': embeddings_list[i],
+                'text': metadata.get('text', ''),
+                'file_id': metadata.get('file_id', ''),
+                'chunk_uuid': metadata.get('uuid', ''),
             }
-            # Add metadata fields
-            if metadatas and i < len(metadatas):
-                metadata = metadatas[i]
-                # Add common metadata fields
-                if 'text' in metadata:
-                    entry['text'] = metadata['text']
-                if 'file_id' in metadata:
-                    entry['file_id'] = metadata['file_id']
-                if 'uuid' in metadata:
-                    entry['chunk_uuid'] = metadata['uuid']
             data.append(entry)
 
         # Insert data into Milvus

@@ -159,6 +159,30 @@ class RecordingRetrievePlugin:
 
 
 class LangRAGTests(unittest.IsolatedAsyncioTestCase):
+    async def test_text_only_ingest_and_retrieve_ignore_vector_override(self):
+        class TextPlugin(ControllableStoragePlugin):
+            async def vector_search(self, **kwargs):
+                self.search = kwargs
+                return [{"id": "doc1_0", "metadata": self.upserts[0]["metadata"][0], "distance": 0.0}]
+
+        plugin = TextPlugin()
+        engine = await bound_engine(plugin)
+        context = ingest_context("# 星港列车")
+        del context.creation_settings["embedding_model_uuid"]
+        result = await engine.ingest(context)
+        self.assertEqual(result.status, DocumentStatus.COMPLETED)
+        self.assertEqual(result.chunks_created, 1)
+        self.assertIsNone(plugin.upserts[0]["vectors"])
+        self.assertEqual(plugin.upserts[0]["documents"], ["# 星港列车"])
+        response = await engine.retrieve(RetrievalContext(
+            query="星港", knowledge_base_id="kb1", creation_settings=context.creation_settings,
+            retrieval_settings={"search_type": "hybrid", "retrieval_preset": "balanced"},
+        ))
+        self.assertEqual(plugin.embeddings, 0)
+        self.assertEqual(plugin.search["search_type"], SearchType.FULL_TEXT)
+        self.assertEqual(plugin.search["query_text"], "星港")
+        self.assertEqual(response.results[0].content[0]["text"], "# 星港列车")
+
     async def test_ingest_uses_external_parse_result_without_reading_file(self):
         engine = LangRAG()
         plugin = RecordingIngestPlugin()

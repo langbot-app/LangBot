@@ -38,9 +38,10 @@ def _build_config(connection: Connection) -> Config:
     return cfg
 
 
-def _do_upgrade(connection: Connection, revision: str = 'head') -> None:
+def _do_upgrade(connection: Connection, revision: str = 'head', skip_pgvector: bool = False) -> None:
     """Synchronous upgrade — runs inside run_sync."""
     cfg = _build_config(connection)
+    cfg.attributes['skip_pgvector'] = skip_pgvector
     command.upgrade(cfg, revision)
 
 
@@ -85,10 +86,12 @@ def _do_autogenerate(connection: Connection, message: str = 'auto migration') ->
     command.revision(cfg, message=message, autogenerate=True)
 
 
-async def run_alembic_upgrade(async_engine: AsyncEngine, revision: str = 'head') -> None:
+async def run_alembic_upgrade(
+    async_engine: AsyncEngine, revision: str = 'head', *, skip_pgvector: bool = False
+) -> None:
     """Run Alembic upgrade to the given revision."""
     async with async_engine.connect() as conn:
-        await conn.run_sync(_do_upgrade, revision)
+        await conn.run_sync(_do_upgrade, revision, skip_pgvector)
         await conn.commit()
 
 

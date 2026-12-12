@@ -163,7 +163,7 @@ database:
         operator_dsn_env: 'LANGBOT_CLOUD_MIGRATION_DSN'
 # ベクトルデータベースです。use で選択したバックエンドだけを設定します。
 vdb:
-    use: chroma
+    use: none
     # プロセス内のコレクションまたはインデックスハンドル数を制限します。
     runtime_cache_limit: 1024
     # Qdrant の接続設定です。
@@ -364,7 +364,7 @@ space:
 
 - `database.use` で SQLite または PostgreSQL を選択します。`database.postgresql.url` が空でなければ分割された接続項目より優先され、TLS/クエリオプションも保持できます。
 - PostgreSQL のプールとタイムアウトは共有ランタイム資源を制限します。`database.cloud_migration.operator_dsn_env` は運用者専用のマイグレーション DSN を格納する環境変数名で、ランタイムロールとは分離してください。
-- `vdb.use` で利用するベクトルバックエンドを選びます。実際に選択したバックエンドだけを設定します。
+- 新規インストールの既定値は `vdb.use: none` です。LangRAG の全文検索は SQLite FTS5 または PostgreSQL の全文インデックスを使います。ベクトル検索には `vdb.use: chroma` などのバックエンドを設定します。既存のベクトル型ナレッジベースでは元の設定を維持してください。
 - SeekDB、Milvus、Valkey Search はオプション依存関係で、デフォルトのインストールにもデフォルトイメージにも含まれません。`vdb.use: seekdb` / `milvus` / `valkey_search` を使う場合、ワンラインインストール（lbctl ネイティブ）では `lbctl install --extra seekdb`（または `milvus`、`valkey`）、ソースデプロイでは `uv sync --extra seekdb`（または `milvus`、`valkey`）、パッケージデプロイでは `uvx --from 'langbot[seekdb]@latest' langbot`（または `[milvus]`、`[valkey]`）を使用し、Docker/Kubernetes では `langbot` サービスのイメージを対応するタグ（例：`rockchin/langbot:latest-seekdb`、`latest-milvus`、`latest-valkey`）に変更してください。Chroma、Qdrant、pgvector は追加の依存関係が不要です。
 - `vdb.pgvector.use_business_database` は `database.postgresql` を再利用します。`allowed_dimensions` はリリースマイグレーションが作成する ANN インデックスの次元を制御します。
 - Valkey Search には Search モジュール入りの Valkey（例: `valkey/valkey-bundle:9.1.0`）が必要です。

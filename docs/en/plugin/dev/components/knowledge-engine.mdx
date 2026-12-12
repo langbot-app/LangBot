@@ -358,13 +358,16 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 
 ### Vector Upsert
 
+For a new full-text LangRAG knowledge base, pass `vectors=None` with aligned `ids` and `documents`. Search with `search_type="full_text"` and `query_text`, omitting `query_vector`. New vector-enabled bases require both embeddings and chunk text. Existing collections and other engines keep their original contracts.
+
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict] | None = None,
+    documents: list[str] | None = None,
 ) -> None:
     """Upsert vectors to host's vector database
 
@@ -378,9 +381,10 @@ async def vector_upsert(
 # Usage example
 await self.plugin.vector_upsert(
     collection_id="kb_uuid",
-    vectors=[[0.1, 0.2, ...], [0.3, 0.4, ...]],
-    ids=["chunk_0", "chunk_1"],
-    metadata=[{"document_id": "doc1"}, {"document_id": "doc1"}],
+    vectors=None,
+    ids=["chunk_0"],
+    metadata=[{"file_id": "doc1", "chunk_index": 0}],
+    documents=["# Timetable\nLast train at 22:35."],
 )
 ```
 
@@ -390,9 +394,12 @@ await self.plugin.vector_upsert(
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict | None = None,
+    search_type: str = "vector",
+    query_text: str = "",
+    vector_weight: float | None = None,
 ) -> list[dict]:
     """Search similar vectors in host's vector database
 
@@ -403,20 +410,21 @@ async def vector_search(
         filters: Optional metadata filters
 
     Returns:
-        List of search results (dict with id, score, metadata, etc.)
+        List of search results (dict with id, distance, metadata, etc.)
     """
 
 # Usage example
 results = await self.plugin.vector_search(
     collection_id="kb_uuid",
-    query_vector=[0.1, 0.2, ...],
+    search_type="full_text",
+    query_text="last train",
     top_k=5,
 )
-# Return format: [{"id": "chunk_0", "score": 0.123, "metadata": {"document_id": "doc1", ...}}, ...]
+# Return format: [{"id": "chunk_0", "distance": 0.0, "metadata": {"file_id": "doc1", ...}}, ...]
 ```
 
 <Info>
-Each result returned by `vector_search` is a dict containing `id` (vector ID), `score` (distance score), and `metadata` (metadata provided during upsert). If you need text content in retrieval results, store the text in metadata during ingestion.
+Each hit contains `id`, `metadata` and `distance` (lower is better). Read the passage for Host-indexed chunks from `metadata["text"]`.
 </Info>
 
 ### Vector Delete
