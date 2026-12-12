@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
+import re
 import time
 from collections import defaultdict
 from typing import Any
@@ -16,6 +18,10 @@ from langbot_plugin.api.proxies.invocation import (
     current_binding,
     current_config,
 )
+
+# Plain decimals only, matching Core plugin config coercion. Python's int()
+# would also accept "1_000" and "0x10", which must not change a message limit.
+_INTEGER_TEXT = re.compile(r"[+-]?(?:\d+|\d+\.0+)\Z")
 
 BUFFERS_KEY = "message_buffers"
 WATERMARK_KEY = "auto_summary_watermark"
@@ -55,17 +61,14 @@ def _as_int(value: Any, default: int) -> int:
     if isinstance(value, int):
         return value
     if isinstance(value, float):
-        if not value.is_integer():
+        if not math.isfinite(value) or not value.is_integer():
             return default
         return int(value)
     if isinstance(value, str):
         text = value.strip()
-        if not text:
+        if not text or len(text) > 10000 or _INTEGER_TEXT.fullmatch(text) is None:
             return default
-        try:
-            return int(text)
-        except ValueError:
-            return default
+        return int(text.split(".", 1)[0])
     return default
 
 
@@ -85,8 +88,6 @@ def _as_bool(value: Any, default: bool) -> bool:
         if lowered == "false":
             return False
         return default
-    if isinstance(value, (int, float)):
-        return value != 0
     return default
 
 

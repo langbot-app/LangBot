@@ -4,32 +4,39 @@ The WebUI dynamic form historically treated manifest types ``int`` and ``bool``
 as unknown and saved them as strings. Plugins then crashed on comparisons such
 as ``len(messages) > max_messages`` or treated the string ``"false"`` as true.
 
-Scalar conversion reuses pipeline config coercion so ``integer`` / ``number`` /
-``float`` / ``boolean`` follow one set of rules. Plugin manifests also use the
-aliases ``int``, ``bool``, and ``number``. Values that cannot be converted are
-left unchanged and a warning is logged, matching pipeline config coercion.
+Only plain scalars are converted. ``int`` / ``integer`` accept integers and
+integral values such as ``3.0``. ``float`` / ``number`` accept finite numbers.
+``bool`` / ``boolean`` accept booleans and the strings ``true`` and ``false``.
+Anything else, including containers, ``None``, non-finite floats, and
+fractional integers, is left unchanged and a warning is logged with the field
+name and target type only.
 """
 
 from __future__ import annotations
 
 import logging
+import math
+import re
 from typing import Any
-
-from langbot.pkg.pipeline.config_coercion import _coerce_value
 
 logger = logging.getLogger(__name__)
 
-# Manifest type (after strip/lower) -> pipeline coercion type.
+# Manifest type (after strip/lower) -> canonical scalar type.
 _TYPE_ALIASES = {
     'int': 'integer',
     'integer': 'integer',
     'bool': 'boolean',
     'boolean': 'boolean',
     'float': 'float',
-    'number': 'number',
+    'number': 'float',
 }
 
-_NUMERIC_TYPES = frozenset({'integer', 'number', 'float'})
+# Plain decimals only. ``int("1_000")`` and ``int("0x10")`` are intentionally
+# not accepted: a config string must not change meaning through Python's
+# integer literal syntax.
+_INTEGER_TEXT = re.compile(r'[+-]?(?:\d+|\d+\.0+)\Z')
+_FLOAT_TEXT = re.compile(r'[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\Z')
+_MAX_NUMERIC_TEXT = 10_000
 
 
 def _unwrap_manifest(source: Any, depth: int = 0) -> dict[str, Any] | None:
@@ -73,15 +80,79 @@ def iter_plugin_config_fields(manifest: Any) -> list[tuple[str, str]]:
     return declared
 
 
+def _numeric_text(value: str) -> str:
+    if len(value) > _MAX_NUMERIC_TEXT:
+        raise ValueError
+    return value
+
+
+def _coerce_integer(value: Any) -> int:
+    """Convert one integer field. ``bool`` is not an integer here."""
+
+    if isinstance(value, bool):
+        raise TypeError
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError
+        return int(value)
+    if isinstance(value, str):
+        text = _numeric_text(value)
+        if _INTEGER_TEXT.fullmatch(text) is None:
+            raise ValueError
+        return int(text.split('.', 1)[0])
+    raise TypeError
+
+
+def _coerce_float(value: Any) -> float:
+    """Convert one float field. Non-finite results are rejected."""
+
+    if isinstance(value, bool):
+        raise TypeError
+    if isinstance(value, (int, float)):
+        converted = float(value)
+        if not math.isfinite(converted):
+            raise ValueError
+        return converted
+    if isinstance(value, str):
+        text = _numeric_text(value)
+        if _FLOAT_TEXT.fullmatch(text) is None:
+            raise ValueError
+        converted = float(text)
+        if not math.isfinite(converted):
+            raise ValueError
+        return converted
+    raise TypeError
+
+
+def _coerce_bool(value: Any) -> bool:
+    """Convert one boolean field. Only bool and ``true`` / ``false`` strings."""
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.lower()
+        if lowered == 'true':
+            return True
+        if lowered == 'false':
+            return False
+    raise TypeError
+
+
 def _coerce_field(value: Any, field_type: str) -> Any:
     canonical = _TYPE_ALIASES.get(field_type.strip().lower())
-    if canonical is None or value is None:
+    if canonical is None:
         return value
-    candidate = value.strip() if isinstance(value, str) else value
-    # bool is an int subclass; do not turn True into 1 for a numeric field.
-    if isinstance(candidate, bool) and canonical in _NUMERIC_TYPES:
-        raise TypeError(f'cannot convert bool to {canonical}')
-    return _coerce_value(candidate, canonical)
+    if isinstance(value, str):
+        value = value.strip()
+    if canonical == 'integer':
+        return _coerce_integer(value)
+    if canonical == 'float':
+        return _coerce_float(value)
+    if canonical == 'boolean':
+        return _coerce_bool(value)
+    return value
 
 
 def coerce_plugin_config(config: Any, manifest: Any) -> Any:
@@ -105,14 +176,8 @@ def coerce_plugin_config(config: Any, manifest: Any) -> Any:
         old_value = config[name]
         try:
             new_value = _coerce_field(old_value, field_type)
-        except (TypeError, ValueError) as exc:
-            logger.warning(
-                'Failed to coerce plugin config %s (%r) to %s: %s',
-                name,
-                old_value,
-                field_type,
-                exc,
-            )
+        except (TypeError, ValueError, OverflowError):
+            logger.warning('Failed to coerce plugin config field %s to %s', name, field_type)
             continue
         if new_value == old_value and type(new_value) is type(old_value):
             continue

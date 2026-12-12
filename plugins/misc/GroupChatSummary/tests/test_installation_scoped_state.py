@@ -399,6 +399,26 @@ def test_string_config_from_the_webui_does_not_crash_on_compare_or_slice():
     asyncio.run(scenario())
 
 
+def test_config_parsers_reject_fractional_non_finite_and_containers():
+    """Defensive reads follow the same scalar rules as Core coercion."""
+
+    assert plugin_main._as_int(0.5, 500) == 500
+    assert plugin_main._as_int("0.5", 500) == 500
+    assert plugin_main._as_int("1.5", 500) == 500
+    assert plugin_main._as_int(3.0, 500) == 3
+    assert plugin_main._as_int("3.0", 500) == 3
+    assert plugin_main._as_int("+1", 500) == 1
+    assert plugin_main._as_int("1_000", 500) == 500
+    assert plugin_main._as_int("0x10", 500) == 500
+    assert plugin_main._as_int(float("nan"), 500) == 500
+    assert plugin_main._as_int(True, 500) == 500
+    assert plugin_main._as_bool(["false"], False) is False
+    assert plugin_main._as_bool("false", True) is False
+    assert plugin_main._as_bool("yes", False) is False
+    assert plugin_main._as_bool(1, False) is False
+    assert plugin_main._as_bool(True, False) is True
+
+
 def test_shared_profile_without_binding_refuses(monkeypatch):
     """A shared worker with no trusted binding must not fall back to a shared key."""
 

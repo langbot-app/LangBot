@@ -33,26 +33,51 @@ const INTEGER_FIELD_TYPES = new Set(['integer', 'int']);
 const FLOAT_FIELD_TYPES = new Set(['float', 'number']);
 const BOOLEAN_FIELD_TYPES = new Set(['boolean', 'bool']);
 
+// Same shapes as the backend plugin config coercion. Fractional integers and
+// non-finite numbers stay unchanged instead of being truncated or becoming
+// NaN/Infinity. Underscores and hex prefixes are not numeric literals here.
+const INTEGER_TEXT = /^[+-]?(?:\d+|\d+\.0+)$/;
+const FLOAT_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const MAX_NUMERIC_TEXT = 10000;
+
 function coerceInteger(value: unknown): number | undefined {
-  if (typeof value === 'boolean') return undefined;
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return Math.trunc(value);
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || !Number.isInteger(value)) return undefined;
+    return value;
   }
-  if (typeof value === 'string' && /^[+-]?\d+$/.test(value.trim())) {
-    return Number(value.trim());
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (
+      trimmed.length === 0 ||
+      trimmed.length > MAX_NUMERIC_TEXT ||
+      !INTEGER_TEXT.test(trimmed)
+    ) {
+      return undefined;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed)) return undefined;
+    return parsed;
   }
   return undefined;
 }
 
 function coerceFloat(value: unknown): number | undefined {
-  if (typeof value === 'boolean') return undefined;
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return undefined;
+    return value;
+  }
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    if (trimmed !== '') {
-      const parsed = Number(trimmed);
-      if (Number.isFinite(parsed)) return parsed;
+    if (
+      trimmed.length === 0 ||
+      trimmed.length > MAX_NUMERIC_TEXT ||
+      !FLOAT_TEXT.test(trimmed)
+    ) {
+      return undefined;
     }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return undefined;
+    return parsed;
   }
   return undefined;
 }
@@ -63,9 +88,7 @@ function coerceBoolean(value: unknown): boolean | undefined {
     const lowered = value.trim().toLowerCase();
     if (lowered === 'true') return true;
     if (lowered === 'false') return false;
-    return undefined;
   }
-  if (typeof value === 'number' && Number.isFinite(value)) return value !== 0;
   return undefined;
 }
 
@@ -82,7 +105,10 @@ export function normalizeDynamicFormFieldValue(
     return Array.isArray(value) ? value : [];
   }
   if (BOOLEAN_FIELD_TYPES.has(spec.type)) {
-    return coerceBoolean(value) ?? false;
+    // A missing value becomes a controlled switch. An invalid value, such as
+    // a list, is kept so it is not saved as a different boolean.
+    if (value == null) return false;
+    return coerceBoolean(value) ?? value;
   }
   if (INTEGER_FIELD_TYPES.has(spec.type)) {
     return coerceInteger(value) ?? value;
