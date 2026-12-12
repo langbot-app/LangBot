@@ -3914,6 +3914,7 @@ const zhHant = {
       conflict:
         '文件已有新版本。草稿仍在，請先複製變更，再取消編輯並開啟最新版本。',
       unavailable: '缺少完整正文，暫時無法編輯。',
+      pdfHint: 'Agent 使用解析後的內文與已擷取的圖片，原始 PDF 不會直接傳送。',
       parsedText: '解析文字',
       original: '原始檔',
     },
@@ -3928,6 +3929,11 @@ const zhHant = {
       enlargeImage: '放大檢視{{name}}',
       fullImage: '檢視原始尺寸',
       fitImage: '符合螢幕大小',
+      interrupted: '已中斷',
+      cleanupHint: '文件處理已中斷。請先清除此筆記錄，再重新上傳原始檔。',
+      cleanup: '清除中斷記錄',
+      contactAdmin: '文件處理已中斷。請聯絡管理員確認處理狀態。',
+      confirmCleanup: '清除會刪除此文件和相關索引，之後需要重新上傳原始檔。',
       parseFailed: '文件處理失敗。請確認原始檔能正常開啟，再重新上傳。',
       invalidPdf: '無法辨識 PDF 檔頭，請選擇有效的 PDF 檔案。',
       fileActions: '{{name}} 的操作',
@@ -4006,7 +4012,9 @@ const zhHant = {
       building: '正在建立向量索引 · {{done}} / {{total}} 個片段',
       removing: '正在移除向量索引…',
       failed: '向量索引更新失敗。',
-      legacy: '此舊版知識庫沿用原有向量索引。',
+      legacy:
+        '此舊版知識庫沿用原有向量索引。支援檢索，暫不支援編輯內文、逐段續讀或切換向量索引。',
+      partialSave: '其他設定已儲存，向量索引更新尚未啟動。',
     },
     enableVectors: '啟用向量檢索',
     vectorRequirements:
@@ -4026,8 +4034,8 @@ const zhHant = {
     deleteKbHint: '刪除後，此知識庫中的所有文件和資料將被永久移除。',
     noEnginesAvailable: '沒有可用的知識庫引擎',
     installEngineHint: '請先安裝「知識引擎」插件',
-    createKnowledgeBaseSuccess:
-      '草稿已儲存。確認設定後，再次儲存即可使用知識庫。',
+    createKnowledgeBaseSuccess: '知識庫已建立。',
+    knowledgeBaseDraftSaved: '草稿已儲存。確認設定後，再次儲存即可使用知識庫。',
     createKnowledgeBaseFailed: '知識庫建立失敗：',
     loadKnowledgeBaseFailed: '知識庫載入失敗：',
     deleteKnowledgeBaseFailed: '知識庫刪除失敗：',

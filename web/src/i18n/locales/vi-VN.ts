@@ -4133,6 +4133,8 @@ const viVN = {
       conflict:
         'Đã có phiên bản mới. Hãy sao chép các thay đổi trước khi hủy và mở phiên bản mới nhất.',
       unavailable: 'Không có toàn văn để chỉnh sửa.',
+      pdfHint:
+        'Tác nhân sử dụng văn bản và hình ảnh đã trích xuất. Tệp PDF gốc không được gửi đến mô hình.',
       parsedText: 'Văn bản đã trích xuất',
       original: 'Tệp gốc',
     },
@@ -4148,6 +4150,14 @@ const viVN = {
       enlargeImage: 'Phóng to {{name}}',
       fullImage: 'Xem kích thước gốc',
       fitImage: 'Vừa màn hình',
+      interrupted: 'Bị gián đoạn',
+      cleanupHint:
+        'Quá trình xử lý bị gián đoạn. Hãy xóa mục này trước khi tải lại tệp gốc.',
+      cleanup: 'Xóa mục bị gián đoạn',
+      contactAdmin:
+        'Quá trình xử lý bị gián đoạn. Hãy nhờ quản trị viên kiểm tra trạng thái tài liệu.',
+      confirmCleanup:
+        'Tài liệu và các mục chỉ mục liên quan sẽ bị xóa. Bạn cần tải lại tệp gốc.',
       parseFailed:
         'Không thể xử lý tài liệu. Hãy kiểm tra xem tệp có mở được không rồi tải lên lại.',
       invalidPdf: 'Không tìm thấy tiêu đề PDF. Hãy chọn một tệp PDF hợp lệ.',
@@ -4235,7 +4245,10 @@ const viVN = {
       building: 'Đang tạo chỉ mục véc-tơ · {{done}} / {{total}} đoạn',
       removing: 'Đang xóa chỉ mục véc-tơ…',
       failed: 'Không thể cập nhật chỉ mục véc-tơ.',
-      legacy: 'Kho kiến thức cũ này sử dụng chỉ mục véc-tơ ban đầu.',
+      legacy:
+        'Kho kiến thức cũ này sử dụng chỉ mục véc-tơ ban đầu. Bạn có thể tìm kiếm nhưng không thể sửa nội dung, đọc các đoạn liền kề hay bật tắt lập chỉ mục véc-tơ.',
+      partialSave:
+        'Đã lưu các cài đặt khác nhưng chưa bắt đầu cập nhật chỉ mục véc-tơ.',
     },
     enableVectors: 'Bật tìm kiếm vectơ',
     vectorRequirements:
@@ -4259,7 +4272,8 @@ const viVN = {
       'Sau khi xóa, tất cả tài liệu và dữ liệu trong cơ sở tri thức này sẽ bị xóa vĩnh viễn.',
     noEnginesAvailable: 'Không có công cụ cơ sở tri thức nào khả dụng',
     installEngineHint: 'Vui lòng cài đặt plugin "Công cụ tri thức" trước',
-    createKnowledgeBaseSuccess:
+    createKnowledgeBaseSuccess: 'Đã tạo kho kiến thức.',
+    knowledgeBaseDraftSaved:
       'Đã lưu bản nháp. Kiểm tra cài đặt rồi lưu lại để sử dụng cơ sở tri thức.',
     createKnowledgeBaseFailed: 'Tạo cơ sở tri thức thất bại: ',
     loadKnowledgeBaseFailed: 'Tải cơ sở tri thức thất bại: ',

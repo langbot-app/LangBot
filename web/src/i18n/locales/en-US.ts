@@ -4154,6 +4154,8 @@ const enUS = {
       conflict:
         'A newer version was saved. Your draft is still here. Copy your changes before canceling and reopening the latest version.',
       unavailable: 'The full document text is unavailable for editing.',
+      pdfHint:
+        'The agent uses extracted text and images. The original PDF is not sent to the model.',
       parsedText: 'Parsed text',
       original: 'Original file',
     },
@@ -4169,6 +4171,14 @@ const enUS = {
       enlargeImage: 'Enlarge {{name}}',
       fullImage: 'Show actual size',
       fitImage: 'Fit to screen',
+      interrupted: 'Interrupted',
+      cleanupHint:
+        'Processing was interrupted. Remove this entry before uploading the original file again.',
+      cleanup: 'Remove interrupted entry',
+      contactAdmin:
+        'Processing was interrupted. Ask an administrator to check the document status.',
+      confirmCleanup:
+        'This removes the document and its index entries. You will need to upload the original file again.',
       parseFailed:
         'The document could not be processed. Check that it opens correctly and upload it again.',
       invalidPdf: 'Missing PDF header. Choose a valid PDF file.',
@@ -4258,7 +4268,10 @@ const enUS = {
       building: 'Building vector index · {{done}} / {{total}} passages',
       removing: 'Removing vector index…',
       failed: 'The vector index update failed.',
-      legacy: 'This legacy knowledge base uses its original vector index.',
+      legacy:
+        'This legacy knowledge base uses its original vector index. Search is available. Editing, reading adjacent passages and switching vector indexing are unavailable.',
+      partialSave:
+        'Other settings were saved, but the vector index update did not start.',
     },
     enableVectors: 'Enable vector search',
     vectorRequirements:
@@ -4283,7 +4296,8 @@ const enUS = {
       'Once deleted, all documents and data in this knowledge base will be permanently removed.',
     noEnginesAvailable: 'No knowledge base engines available',
     installEngineHint: 'Please install a "Knowledge Engine" plugin first',
-    createKnowledgeBaseSuccess:
+    createKnowledgeBaseSuccess: 'Knowledge base created.',
+    knowledgeBaseDraftSaved:
       'Draft saved. Review the settings and save again to finish setup.',
     createKnowledgeBaseFailed: 'Failed to create knowledge base: ',
     loadKnowledgeBaseFailed: 'Failed to load knowledge base: ',

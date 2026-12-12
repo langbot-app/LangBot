@@ -65,7 +65,7 @@ async function save(page: Page, method: 'POST' | 'PUT') {
   return (await request).postDataJSON();
 }
 
-test('LangRAG defaults to full text through draft initialization without loading embedding models', async ({
+test('LangRAG creates a full-text library in one save without loading embedding models', async ({
   page,
 }) => {
   const modelRequests: string[] = [];
@@ -86,18 +86,7 @@ test('LangRAG defaults to full text through draft initialization without loading
     0,
   );
   await expect(page.getByText('Knowledge engine is required')).toHaveCount(0);
-  const expected = {
-    creation_settings: { embedding_model_uuid: '', chunk_size: 512 },
-    retrieval_settings: { search_type: 'full_text' },
-  };
-  expect(await save(page, 'POST')).toMatchObject({
-    ...expected,
-    defer_initialization: true,
-  });
   const tuning = page.getByText('Retrieval tuning', { exact: true });
-  await expect(
-    page.getByText(/Draft saved. Review the settings/),
-  ).toBeVisible();
   await expect(tuning).toBeVisible();
   await expect(page.getByText('Chunk Size')).toBeHidden();
   await expect(page.getByText('Top K')).toBeHidden();
@@ -107,16 +96,26 @@ test('LangRAG defaults to full text through draft initialization without loading
   await page.getByRole('spinbutton').first().fill('7');
   await page.getByRole('spinbutton').last().fill('768');
   await tuning.click();
-  expect(await save(page, 'PUT')).toMatchObject({
+  expect(await save(page, 'POST')).toMatchObject({
     creation_settings: { embedding_model_uuid: '', chunk_size: 768 },
     retrieval_settings: { search_type: 'full_text', top_k: 7 },
-    initialize_engine: true,
+    defer_initialization: false,
   });
+  await expect(
+    page.getByText('Knowledge base created.', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/Draft saved/)).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Knowledge base settings' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toHaveCount(0);
   await expect(toggle).toHaveCount(0);
   expect(modelRequests).toEqual([]);
 });
 
-test('vector opt-in requires a model, defaults to hybrid and can be cleared before initialization', async ({
+test('vector opt-in requires a model and initializes hybrid search in one save', async ({
   page,
 }) => {
   await page.goto('/home/knowledge?id=new');
@@ -127,23 +126,18 @@ test('vector opt-in requires a model, defaults to hybrid and can be cleared befo
     0,
   );
   await expect(
-    page
-      .locator('[data-guide="knowledge-engine-parameters"]')
-      .getByRole('combobox'),
+    page.locator('[data-guide="knowledge-vector-model"]').getByRole('combobox'),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(
     page.getByText('Embedding model is required for this engine'),
   ).toBeVisible();
   await page
-    .locator('[data-guide="knowledge-engine-parameters"]')
+    .locator('[data-guide="knowledge-vector-model"]')
     .getByRole('combobox')
     .click();
   await page.getByRole('option', { name: /Tiny/ }).click();
-  expect(await save(page, 'POST')).toMatchObject({
-    creation_settings: { embedding_model_uuid: 'model-1' },
-    retrieval_settings: { search_type: 'hybrid' },
-  });
+
   await expect(page.getByText('Retrieval tuning')).toBeVisible();
   await expect(page.getByText('Chunk Size')).toBeHidden();
   await expect(toggle).toBeChecked();
@@ -154,14 +148,73 @@ test('vector opt-in requires a model, defaults to hybrid and can be cleared befo
   await expect(
     page.getByRole('combobox').filter({ hasText: 'hybrid' }),
   ).toBeVisible();
+  expect(await save(page, 'POST')).toMatchObject({
+    creation_settings: { embedding_model_uuid: 'model-1' },
+    retrieval_settings: { search_type: 'hybrid' },
+    defer_initialization: false,
+  });
+  await expect(
+    page.getByRole('button', { name: 'Knowledge base settings' }),
+  ).toBeVisible();
+});
+
+test('turning off vector opt-in before creation clears the model and keeps tuning', async ({
+  page,
+}) => {
+  await page.goto('/home/knowledge?id=new');
+  await page.locator('input[name="name"]').fill('Handbook');
+  const toggle = page.getByRole('switch', { name: 'Enable vector search' });
+  await toggle.click();
+  await page
+    .locator('[data-guide="knowledge-vector-model"]')
+    .getByRole('combobox')
+    .click();
+  await page.getByRole('option', { name: /Tiny/ }).click();
+  await page.getByText('Retrieval tuning').click();
+  await page.locator('input[name=chunk_size]').fill('360');
   await toggle.click();
   await expect(page.getByText('Search Type')).toHaveCount(0);
   await expect(page.getByText('Embedding Model', { exact: true })).toHaveCount(
     0,
   );
-  expect(await save(page, 'PUT')).toMatchObject({
-    creation_settings: { embedding_model_uuid: '' },
+  expect(await save(page, 'POST')).toMatchObject({
+    creation_settings: { embedding_model_uuid: '', chunk_size: 360 },
+    defer_initialization: false,
     retrieval_settings: { search_type: 'full_text' },
+  });
+});
+
+test('older LangRAG plugins still collect required settings before initialization', async ({
+  page,
+}) => {
+  const oldEngine = {
+    ...engine,
+    creation_schema: {
+      schema: [{ ...engine.creation_schema.schema[0], required: true }],
+    },
+  };
+  await page.route('**/api/v1/knowledge/engines', (route) =>
+    route.fulfill({ json: { code: 0, data: { engines: [oldEngine] } } }),
+  );
+  await page.goto('/home/knowledge?id=new');
+  await page.locator('input[name="name"]').fill('Existing engine');
+  await expect(
+    page.getByRole('switch', { name: 'Enable vector search' }),
+  ).toHaveCount(0);
+  expect(await save(page, 'POST')).toMatchObject({
+    defer_initialization: true,
+  });
+  await expect(
+    page.getByText(/Draft saved. Review the settings/),
+  ).toBeVisible();
+  await page
+    .locator('[data-guide="knowledge-vector-model"]')
+    .getByRole('combobox')
+    .click();
+  await page.getByRole('option', { name: /Tiny/ }).click();
+  expect(await save(page, 'PUT')).toMatchObject({
+    creation_settings: { embedding_model_uuid: 'model-1' },
+    initialize_engine: true,
   });
 });
 
@@ -189,6 +242,9 @@ test('an initialized legacy base keeps its existing vector configuration', async
     page.getByText(
       'This legacy knowledge base uses its original vector index.',
     ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/reading adjacent passages and switching vector indexing/),
   ).toBeVisible();
   const selects = page.getByRole('combobox');
   await expect(selects.filter({ hasText: 'Tiny' })).toBeVisible();
@@ -279,6 +335,70 @@ test('a document list refresh during auto-upload does not submit the same file t
   await expect.poll(() => linked).toBe(1);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(uploads).toBe(1);
+});
+
+test('a rejected vector change keeps the successful rename and retries only the index', async ({
+  page,
+}) => {
+  const path = '**/api/v1/knowledge/bases/partial';
+  const nameUpdates: string[] = [];
+  let attempts = 0;
+  await page.route(path, async (route) => {
+    if (route.request().method() === 'PUT') {
+      nameUpdates.push(route.request().postDataJSON().name);
+      return route.fulfill({ json: { code: 0, data: { uuid: 'partial' } } });
+    }
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          base: {
+            uuid: 'partial',
+            name: nameUpdates.at(-1) ?? 'Initial',
+            initialized: true,
+            knowledge_engine_plugin_id: engine.plugin_id,
+            knowledge_engine: engine,
+            retrieval_mode: 'full_text',
+            retrieval_settings: { search_type: 'full_text' },
+          },
+        },
+      },
+    });
+  });
+  await page.route(path + '/vector-index', async (route) => {
+    if (route.request().method() === 'PUT') {
+      attempts++;
+      return route.fulfill({
+        status: 409,
+        json: {
+          code: 'knowledge_vector_index_conflict',
+          msg: 'Document processing is pending',
+        },
+      });
+    }
+    return route.fulfill({
+      json: { code: 0, data: { status: 'idle', enabled: false } },
+    });
+  });
+  await page.goto('/home/knowledge?id=partial');
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  await page.locator('input[name=name]').fill('Renamed');
+  await page.getByRole('switch', { name: 'Enable vector search' }).click();
+  await page
+    .locator('[data-guide="knowledge-vector-model"]')
+    .getByRole('combobox')
+    .click();
+  await page.getByRole('option', { name: 'Tiny', exact: true }).click();
+  const button = page.getByRole('button', { name: 'Save', exact: true });
+  await button.click();
+  await expect(page.getByText(/Other settings were saved/)).toBeVisible();
+  await expect(
+    page.locator('[data-knowledge-reader] aside h2').first(),
+  ).toHaveText('Renamed');
+  await expect(button).toBeEnabled();
+  await button.click();
+  await expect.poll(() => attempts).toBe(2);
+  expect(nameUpdates).toEqual(['Renamed']);
 });
 
 test('an initialized LangRAG library builds, retries and removes its index from settings', async ({

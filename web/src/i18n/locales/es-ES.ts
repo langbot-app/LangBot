@@ -4217,6 +4217,8 @@ const esES = {
       conflict:
         'Hay una versión más reciente. Copia los cambios de tu borrador antes de cancelar y abrir la última versión.',
       unavailable: 'No está disponible el texto completo para editar.',
+      pdfHint:
+        'El agente utiliza el texto y las imágenes extraídos. El PDF original no se envía al modelo.',
       parsedText: 'Texto extraído',
       original: 'Archivo original',
     },
@@ -4232,6 +4234,14 @@ const esES = {
       enlargeImage: 'Ampliar {{name}}',
       fullImage: 'Mostrar tamaño real',
       fitImage: 'Ajustar a la pantalla',
+      interrupted: 'Interrumpido',
+      cleanupHint:
+        'Se interrumpió el procesamiento. Elimina esta entrada antes de volver a subir el archivo original.',
+      cleanup: 'Eliminar entrada interrumpida',
+      contactAdmin:
+        'Se interrumpió el procesamiento. Pide al administrador que compruebe el estado del documento.',
+      confirmCleanup:
+        'Se eliminarán el documento y sus entradas del índice. Tendrás que volver a subir el archivo original.',
       parseFailed:
         'No se pudo procesar el documento. Comprueba que puedes abrir el archivo y vuelve a subirlo.',
       invalidPdf: 'Falta la cabecera del PDF. Elige un archivo PDF válido.',
@@ -4325,7 +4335,9 @@ const esES = {
       removing: 'Eliminando el índice vectorial…',
       failed: 'No se pudo actualizar el índice vectorial.',
       legacy:
-        'Esta base de conocimiento heredada utiliza su índice vectorial original.',
+        'Esta base de conocimiento heredada utiliza su índice vectorial original. Permite buscar, pero no editar, leer pasajes adyacentes ni cambiar la indexación vectorial.',
+      partialSave:
+        'Los demás ajustes se guardaron, pero no se inició la actualización del índice vectorial.',
     },
     enableVectors: 'Activar la búsqueda vectorial',
     vectorRequirements:
@@ -4351,7 +4363,8 @@ const esES = {
     noEnginesAvailable: 'No hay motores de base de conocimiento disponibles',
     installEngineHint:
       'Por favor, instala primero un plugin de "Motor de conocimiento"',
-    createKnowledgeBaseSuccess:
+    createKnowledgeBaseSuccess: 'Base de conocimiento creada.',
+    knowledgeBaseDraftSaved:
       'Borrador guardado. Revisa la configuración y vuelve a guardar para finalizar.',
     createKnowledgeBaseFailed: 'Error al crear la base de conocimiento: ',
     loadKnowledgeBaseFailed: 'Error al cargar la base de conocimiento: ',

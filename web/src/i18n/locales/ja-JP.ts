@@ -4168,6 +4168,8 @@ const jaJP = {
       conflict:
         '新しいバージョンが保存されました。下書きをコピーしてから編集をキャンセルし、最新版を開いてください。',
       unavailable: '編集可能な全文がありません。',
+      pdfHint:
+        'エージェントは抽出したテキストと画像を使用します。元の PDF はモデルに送信されません。',
       parsedText: '抽出テキスト',
       original: '元のファイル',
     },
@@ -4183,6 +4185,14 @@ const jaJP = {
       enlargeImage: '{{name}}を拡大',
       fullImage: '元のサイズで表示',
       fitImage: '画面に合わせる',
+      interrupted: '中断',
+      cleanupHint:
+        '処理が中断されました。この項目を削除してから、元のファイルを再度アップロードしてください。',
+      cleanup: '中断した項目を削除',
+      contactAdmin:
+        '処理が中断されました。管理者に文書の状態の確認を依頼してください。',
+      confirmCleanup:
+        '文書と関連するインデックス項目を削除します。元のファイルを再度アップロードする必要があります。',
       parseFailed:
         '文書を処理できませんでした。元のファイルが開けることを確認し、再度アップロードしてください。',
       invalidPdf:
@@ -4278,7 +4288,9 @@ const jaJP = {
       removing: 'ベクトルインデックスを削除中…',
       failed: 'ベクトルインデックスの更新に失敗しました。',
       legacy:
-        'この旧形式のナレッジベースでは従来のベクトルインデックスを使用します。',
+        'この旧形式のナレッジベースでは従来のベクトルインデックスを使用します。検索は可能ですが、本文の編集、前後の段落の追加取得、ベクトルインデックスの切り替えはできません。',
+      partialSave:
+        '他の設定は保存されましたが、ベクトルインデックスの更新は開始されませんでした。',
     },
     enableVectors: 'ベクトル検索を有効にする',
     vectorRequirements:
@@ -4302,7 +4314,8 @@ const jaJP = {
     noEnginesAvailable: '利用可能なナレッジエンジンがありません',
     installEngineHint:
       '先に「ナレッジエンジン」プラグインをインストールしてください',
-    createKnowledgeBaseSuccess:
+    createKnowledgeBaseSuccess: 'ナレッジベースを作成しました。',
+    knowledgeBaseDraftSaved:
       '下書きを保存しました。設定を確認し、もう一度保存するとナレッジベースを利用できます。',
     createKnowledgeBaseFailed: 'ナレッジベースの作成に失敗しました：',
     loadKnowledgeBaseFailed: 'ナレッジベースの読み込みに失敗しました：',

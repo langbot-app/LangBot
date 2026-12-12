@@ -384,6 +384,9 @@ test('keeps the PDF original and detects stale edits to parsed text', async ({
   await expect(
     page.frameLocator('iframe[title="board.pdf"]').owner(),
   ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Parsed text' }),
+  ).toHaveAttribute('title', /The agent uses extracted text and images/);
   await page.getByRole('button', { name: 'Parsed text' }).click();
   await expect(page.locator('article .markdown-body')).toHaveText('Train at 8');
   await chooseAction(page, 'Edit');
@@ -456,6 +459,57 @@ test('new documents remain separate in the directory and leaving warns about uns
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('button', { name: /Draft$/ })).toHaveCount(0);
   expect(mutations).toEqual(['create']);
+});
+
+test('switching away and back during a slow create cannot issue a second POST', async ({
+  page,
+}) => {
+  const { mutations } = await library(page);
+  let release!: () => void;
+  const resume = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let requests = 0;
+  await page.route(base + '/documents', async (route) => {
+    requests++;
+    await resume;
+    await route.fallback();
+  });
+  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page
+    .getByRole('textbox', { name: 'Document title' })
+    .fill('Departures');
+  await page
+    .getByRole('textbox', { name: 'Document content' })
+    .fill('Train at 3');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => requests).toBe(1);
+  await page.getByRole('button', { name: 'board.pdf', exact: true }).click();
+  await page.getByRole('button', { name: /Departures Saving/ }).click();
+  await expect(
+    page.getByRole('textbox', { name: 'Document title' }),
+  ).toBeDisabled();
+  await expect(
+    page
+      .getByRole('button', { name: /Saving/ })
+      .and(page.locator('header button')),
+  ).toBeDisabled();
+  release();
+  const saved = page.getByRole('button', {
+    name: 'Departures.md',
+    exact: true,
+  });
+  await expect(saved).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('article .markdown-body')).toHaveText('Train at 3');
+  await chooseAction(page, 'Markdown source');
+  await page
+    .getByRole('textbox', { name: 'Document content' })
+    .fill('Train at 4');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('article .markdown-body')).toHaveText('Train at 4');
+  expect(requests).toBe(1);
+  expect(mutations).toEqual(['create', 'save']);
 });
 
 test('an untitled draft with content can be saved without a filename', async ({

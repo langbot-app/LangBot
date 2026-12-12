@@ -3919,6 +3919,7 @@ const zhHans = {
       conflict:
         '文档已有新版本。草稿仍在，请先复制改动，再取消编辑并打开最新版本。',
       unavailable: '缺少完整正文，暂时无法编辑。',
+      pdfHint: 'Agent 使用解析正文和已提取的配图，原 PDF 不会直接发送。',
       parsedText: '解析文本',
       original: '原件',
     },
@@ -3933,6 +3934,11 @@ const zhHans = {
       enlargeImage: '放大查看{{name}}',
       fullImage: '查看原始尺寸',
       fitImage: '适应屏幕',
+      interrupted: '已中断',
+      cleanupHint: '文档处理已中断。请先清理这条记录，再重新上传原件。',
+      cleanup: '清理中断记录',
+      contactAdmin: '文档处理已中断。请联系管理员核对处理状态。',
+      confirmCleanup: '清理会删除此文档和关联的索引，之后需要重新上传原件。',
       parseFailed: '文档处理失败。请确认原文件能正常打开，再重新上传。',
       invalidPdf: '无法识别 PDF 文件头，请选择有效的 PDF 文件。',
       fileActions: '{{name}} 的操作',
@@ -4011,7 +4017,9 @@ const zhHans = {
       building: '正在建立向量索引 · {{done}} / {{total}} 个片段',
       removing: '正在移除向量索引…',
       failed: '向量索引更新失败。',
-      legacy: '此旧版知识库沿用原有向量索引。',
+      legacy:
+        '此旧版知识库沿用原有向量索引。支持检索，暂不支持编辑正文、按段追读或切换向量索引。',
+      partialSave: '其他设置已保存，向量索引更新未启动。',
     },
     enableVectors: '启用向量检索',
     vectorRequirements:
@@ -4031,8 +4039,8 @@ const zhHans = {
     deleteKbHint: '删除后，此知识库中的所有文档和数据将被永久移除。',
     noEnginesAvailable: '没有可用的知识库引擎',
     installEngineHint: '请先安装「知识引擎」插件',
-    createKnowledgeBaseSuccess:
-      '草稿已保存。确认设置后，再次保存即可使用知识库。',
+    createKnowledgeBaseSuccess: '知识库已创建。',
+    knowledgeBaseDraftSaved: '草稿已保存。确认设置后，再次保存即可使用知识库。',
     createKnowledgeBaseFailed: '知识库创建失败：',
     loadKnowledgeBaseFailed: '知识库加载失败：',
     deleteKnowledgeBaseFailed: '知识库删除失败：',

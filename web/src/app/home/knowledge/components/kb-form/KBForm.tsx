@@ -184,6 +184,9 @@ export default function KBForm({
     configFormItems.some(
       (item) => item.name === 'embedding_model_uuid' && item.required === false,
     );
+  // Current LangRAG can initialize on creation. Other engines may still
+  // need a draft before they can collect their required configuration.
+  const showParameters = isEditing || canChooseVectors;
   const indexFields = useMemo(
     () =>
       isLangRAG
@@ -475,6 +478,7 @@ export default function KBForm({
     onSavingChange?.(true);
     // Keep submit feedback clear of the settings dialog's footer.
     const feedback = { position: 'top-center' } as const;
+    let settingsSaved = false;
     try {
       if (
         (showModel && !locked && !configSettings.embedding_model_uuid) ||
@@ -484,7 +488,8 @@ export default function KBForm({
         return;
       }
       if (
-        initKbId &&
+        showParameters &&
+        indexFields.length > 0 &&
         configValidateRef.current &&
         !(await configValidateRef.current())
       ) {
@@ -493,7 +498,8 @@ export default function KBForm({
         return;
       }
       if (
-        initKbId &&
+        showParameters &&
+        retrievalFormItems.length > 0 &&
         retrievalValidateRef.current &&
         !(await retrievalValidateRef.current())
       ) {
@@ -518,10 +524,16 @@ export default function KBForm({
           ...basicInfo,
           ...settings,
           knowledge_engine_plugin_id: selectedEngineId,
-          defer_initialization: true,
+          defer_initialization: !canChooseVectors,
         });
         onNewKbCreated(res.uuid);
-        toast.success(t('knowledge.createKnowledgeBaseSuccess'));
+        toast.success(
+          t(
+            canChooseVectors
+              ? 'knowledge.createKnowledgeBaseSuccess'
+              : 'knowledge.knowledgeBaseDraftSaved',
+          ),
+        );
         return;
       }
 
@@ -543,9 +555,10 @@ export default function KBForm({
         config: configSettings,
         retrieval: retrievalSettings,
       });
-      if (Object.keys(patch).length)
+      if (Object.keys(patch).length) {
         await httpClient.updateKnowledgeBase(initKbId, patch);
-      if (canTransition && choice) await applyVectorChoice(choice);
+        settingsSaved = true;
+      }
       if (canChooseVectors) setStoredFullTextOnly(!vectorEnabled);
       setEngineInitialized(true);
       savedSnapshotRef.current = snapshot;
@@ -554,6 +567,9 @@ export default function KBForm({
           form.setValue(key, basicInfo[key]);
         }
       }
+      // If the second request fails, keep the pending choice dirty but
+      // never replay already saved settings on the next attempt.
+      if (canTransition && choice) await applyVectorChoice(choice);
       const dirty =
         JSON.stringify({ form: form.getValues(), ...draftRef.current }) !==
         snapshot;
@@ -562,6 +578,14 @@ export default function KBForm({
       onKbUpdated(initKbId);
       toast.success(t('knowledge.updateKnowledgeBaseSuccess'), feedback);
     } catch (err) {
+      if (settingsSaved && initKbId) {
+        onKbUpdated(initKbId);
+        toast.error(t('knowledge.vectorIndex.partialSave'), {
+          ...feedback,
+          description: (err as CustomApiError).msg,
+        });
+        return;
+      }
       toast.error(
         t(
           initKbId
@@ -633,7 +657,7 @@ export default function KBForm({
     );
   if (!initialDataLoaded) return renderFrame(<EntityLoadState />);
 
-  const indexParameters = isEditing && indexFields.length > 0 && (
+  const indexParameters = showParameters && indexFields.length > 0 && (
     <fieldset
       disabled={locked}
       className="min-w-0"
@@ -651,25 +675,29 @@ export default function KBForm({
       />
     </fieldset>
   );
-  const retrievalParameters = isEditing && retrievalFormItems.length > 0 && (
-    <DynamicFormComponent
-      itemConfigList={retrievalFormItems}
-      hiddenItemNames={
-        hideVectorFields ? ['search_type', 'vector_weight'] : undefined
-      }
-      initialValues={retrievalSettings}
-      onSubmit={(val) =>
-        updateSettings('retrieval', val as Record<string, unknown>)
-      }
-      externalDependentValues={configSettings}
-      onValidate={(validateFn) => (retrievalValidateRef.current = validateFn)}
-    />
-  );
+  const retrievalParameters = showParameters &&
+    retrievalFormItems.length > 0 && (
+      <DynamicFormComponent
+        itemConfigList={retrievalFormItems}
+        hiddenItemNames={
+          hideVectorFields ? ['search_type', 'vector_weight'] : undefined
+        }
+        initialValues={retrievalSettings}
+        onSubmit={(val) =>
+          updateSettings('retrieval', val as Record<string, unknown>)
+        }
+        externalDependentValues={configSettings}
+        onValidate={(validateFn) => (retrievalValidateRef.current = validateFn)}
+      />
+    );
 
   return renderFrame(
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} id="kb-form">
-        <fieldset className="min-w-0 space-y-5" disabled={indexPending}>
+        <fieldset
+          className="min-w-0 space-y-5"
+          disabled={indexPending || form.formState.isSubmitting}
+        >
           <Card
             data-guide="knowledge-basic"
             className={
@@ -851,11 +879,7 @@ export default function KBForm({
                 <fieldset
                   className="min-w-0 space-y-2"
                   disabled={locked}
-                  data-guide={
-                    isEditing
-                      ? 'knowledge-vector-model'
-                      : 'knowledge-engine-parameters'
-                  }
+                  data-guide="knowledge-vector-model"
                 >
                   <DynamicFormComponent
                     itemConfigList={modelFields}
@@ -907,11 +931,9 @@ export default function KBForm({
                           <h3 className="text-sm font-semibold">
                             {t('knowledge.indexSettings')}
                           </h3>
-                          {locked && (
-                            <span className="text-xs text-muted-foreground">
-                              {t('knowledge.engineSettingsReadonly')}
-                            </span>
-                          )}
+                          <span className="text-xs text-muted-foreground">
+                            {t('knowledge.engineSettingsReadonly')}
+                          </span>
                         </div>
                         {indexParameters}
                       </>
@@ -936,7 +958,7 @@ export default function KBForm({
         </fieldset>
       </form>
       <GuidedTour
-        enabled={isEditing && guideEnabled}
+        enabled={isEditing && guideEnabled && !(isLangRAG && locked)}
         storageKey="langbot_knowledge_detail_guide_v1"
         steps={guideSteps}
         testId="knowledge-detail-guide"

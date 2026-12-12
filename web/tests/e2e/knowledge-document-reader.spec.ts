@@ -107,6 +107,57 @@ async function expectReadingActionsHidden(page: Page) {
   ).toHaveCount(0);
 }
 
+for (const mode of ['full_text', 'legacy']) {
+  test(`an interrupted upload explains recovery in ${mode} libraries`, async ({
+    page,
+  }) => {
+    await library(page, false, mode);
+    const files = [
+      { uuid: 'interrupted-file', file_name: 'Late.md', status: 'interrupted' },
+      { uuid: 'failed-file', file_name: 'Broken.md', status: 'failed' },
+    ];
+    await page.route(basePath + '/files', (route) =>
+      route.fulfill({ json: { code: 0, data: { files } } }),
+    );
+    let deleted = 0;
+    await page.route(basePath + '/files/interrupted-file', (route) => {
+      expect(route.request().method()).toBe('DELETE');
+      deleted++;
+      files.shift();
+      return route.fulfill({ json: { code: 0, data: {} } });
+    });
+    await page.goto('/home/knowledge?id=library');
+    const action = page.getByRole('button', {
+      name: 'Remove interrupted entry',
+    });
+    if (mode === 'legacy') {
+      await expect(page.getByText(/Ask an administrator/)).toBeVisible();
+      await expect(action).toHaveCount(0);
+      await page.getByRole('button', { name: 'Actions for Late.md' }).click();
+      await expect(
+        page.getByRole('menuitem', { name: 'Delete' }),
+      ).toHaveAttribute('aria-disabled', 'true');
+      expect(deleted).toBe(0);
+      return;
+    }
+    await expect(
+      page.getByText(/Remove this entry before uploading/),
+    ).toBeVisible();
+    await action.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Late.md');
+    await expect(dialog).toContainText(
+      /removes the document and its index entries/,
+    );
+    expect(deleted).toBe(0);
+    await dialog.getByRole('button', { name: /Confirm/ }).click();
+    await expect(
+      page.getByText(/The document could not be processed/),
+    ).toBeVisible();
+    expect(deleted).toBe(1);
+  });
+}
+
 test('the reader shows document previews without download or index actions', async ({
   page,
 }) => {
