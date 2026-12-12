@@ -164,6 +164,33 @@ class RecordingRetrievePlugin:
 
 
 class LangRAGTests(unittest.IsolatedAsyncioTestCase):
+    async def test_illustration_only_document_is_searchable_by_filename(self):
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        context = ingest_context("![](kb-image:art_" + "b" * 32 + ")")
+        context.file_object.metadata.filename = "Night ferry map.md"
+        result = await engine.ingest(context)
+        self.assertEqual(result.chunks_created, 1)
+        self.assertEqual(plugin.upserts[0]["documents"], ["Night ferry map.md"])
+
+    async def test_image_payloads_never_reach_chunks_or_vectors(self):
+        for vector in (True, False):
+            plugin = ControllableStoragePlugin()
+            engine = await bound_engine(plugin)
+            source = ("Gate ![路线图](data:image/png;base64," + "ABCD" * 2000
+                      + ") ![地图](kb-image:art_" + "a" * 32 + ") [manual](guide.md)")
+            context = ingest_context(source)
+            if not vector:
+                del context.creation_settings["embedding_model_uuid"]
+            context.file_object.metadata.extra = {"return_markdown": True}
+            result = await engine.ingest(context)
+            self.assertEqual(result.status, DocumentStatus.COMPLETED)
+            self.assertEqual(result.metadata["markdown"], source)
+            self.assertEqual(result.chunks_created, 1)
+            self.assertEqual(plugin.upserts[0]["documents"], ["Gate 路线图 地图 [manual](guide.md)"])
+            self.assertNotIn("ABCD", str(plugin.upserts[0]["metadata"]))
+            self.assertNotIn("kb-image:", str(plugin.upserts[0]["metadata"]))
+
     async def test_ingest_distinguishes_truncated_documents_from_valid_empty_text(self):
         writer = PdfWriter()
         writer.add_blank_page(width=240, height=240)

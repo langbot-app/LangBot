@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import re
+from copy import copy
 from collections.abc import Awaitable, Iterable
 from components.shared_state import SerialState, serialized
 
@@ -30,6 +32,27 @@ logger = logging.getLogger(__name__)
 # timeouts.
 EMBEDDING_BATCH_SIZE = 32
 PARSED_TEXT_LIMIT_BYTES = 4 * 1024 * 1024
+
+# Keep complete Markdown for the caller. Search and embedding inputs should
+# contain only captions, never image destinations or inline binary payloads.
+_IMAGE_LINK = re.compile(r'!\[((?:\\.|[^\]\\\n]){0,1024})\]\([ \t]*(?:<[^>\n]*>|[^\s)]*)(?:[ \t]+"[^"\n]*")?[ \t]*\)')
+_IMAGE_SOURCE = re.compile(r'data:image/[\w.+-]+;base64,[a-z0-9+/=]+|kb-image:art_[0-9a-f]{32}', re.I)
+
+
+def _index_text(text: str) -> str:
+    if not text:
+        return text
+    if '![' in text:
+        text = _IMAGE_LINK.sub(r'\1', text)
+    return _IMAGE_SOURCE.sub('', text)
+
+
+def _index_section(section):
+    cleaned = copy(section)
+    cleaned.content = _index_text(section.content)
+    if getattr(section, 'heading', None):
+        cleaned.heading = _index_text(section.heading)
+    return cleaned
 
 
 def _validate_parsed_text_budget(parts: Iterable[str]) -> None:
@@ -542,6 +565,14 @@ class LangRAG(KnowledgeEngine):
                 if metadata_extra.get("return_markdown") and text_content is not None
                 else {}
             )
+            # A document containing only illustrations needs a searchable title.
+            images_only = bool(text_content and '![' in text_content and not _IMAGE_LINK.sub('', text_content).strip())
+            text_content = _index_text(text_content)
+            if images_only:
+                text_content = (filename + '\n' + text_content).strip()
+                sections = None
+            if sections:
+                sections = [_index_section(section) for section in sections]
             if metadata_extra.get("parse_only") or not text_content:
                 telemetry_status = DocumentStatus.COMPLETED
                 return IngestionResult(
