@@ -27,6 +27,7 @@ export default function DocumentRow({
   selected,
   hasDraft,
   canManage,
+  canDelete,
   onSelect,
   onRename,
   onDelete,
@@ -35,6 +36,7 @@ export default function DocumentRow({
   selected: boolean;
   hasDraft: boolean;
   canManage: boolean;
+  canDelete: boolean;
   onSelect: (id: string) => void;
   onRename: (id: string, name: string) => Promise<void>;
   onDelete: (file: KnowledgeBaseFile) => void;
@@ -163,6 +165,7 @@ export default function DocumentRow({
             </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
+              disabled={!canDelete}
               onSelect={() => onDelete(file)}
             >
               <Trash2 />

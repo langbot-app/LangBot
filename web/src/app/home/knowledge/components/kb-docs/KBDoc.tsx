@@ -129,10 +129,15 @@ export default function KBDoc({
   );
   const [deleting, setDeleting] = useState(false);
   const drafts = useRef(new Map<string, DocumentDraft>());
+  // DocumentPanel remounts when navigating the directory. A pending save
+  // belongs to its draft until the server confirms the new document ID.
+  const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
   const creating =
     supportsDocuments && canManage && selection?.id.startsWith('draft:')
       ? selection.id
       : null;
+  const activeDraft = useRef(creating);
+  activeDraft.current = creating;
   const pending = Object.keys(draftNames);
   const draftIds = pending.filter((id) => id.startsWith('draft:')).reverse();
   if (creating && !draftIds.includes(creating)) draftIds.unshift(creating);
@@ -255,6 +260,15 @@ export default function KBDoc({
     setUploadOpen(true);
   }
 
+  function setSaving(id: string, saving: boolean) {
+    setSavingIds((current) => {
+      const next = new Set(current);
+      if (saving) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   function saved(document: KnowledgeDocument, name: string, created: boolean) {
     setFiles((previous) => {
       if (created)
@@ -281,7 +295,7 @@ export default function KBDoc({
         if (position) positions.current.set(document.file_id, position);
         positions.current.delete(creating);
       }
-      onSelect(document.file_id);
+      if (creating === activeDraft.current) onSelect(document.file_id);
     }
     setRefresh((n) => n + 1);
   }
@@ -397,7 +411,11 @@ export default function KBDoc({
                   {draftNames[id]?.trim() || t('knowledge.editor.untitled')}
                 </span>
                 <span className="shrink-0 text-xs text-muted-foreground">
-                  {t('knowledge.editor.draft')}
+                  {t(
+                    savingIds.has(id)
+                      ? 'common.saving'
+                      : 'knowledge.editor.draft',
+                  )}
                 </span>
               </button>
             ))}
@@ -407,7 +425,8 @@ export default function KBDoc({
               file={file}
               hasDraft={file.uuid in draftNames}
               selected={!creating && selected?.uuid === file.uuid}
-              canManage={canManage}
+              canManage={canManage && !savingIds.has(file.uuid)}
+              canDelete={file.status !== 'interrupted' || supportsDocuments}
               onSelect={selectDocument}
               onRename={rename}
               onDelete={setDeleteTarget}
@@ -528,8 +547,18 @@ export default function KBDoc({
             <EntityLoadState />
           ) : creating || selected ? (
             <DocumentPanel
-              key={creating ?? selected!.uuid + ':' + (selection?.jump ?? '')}
+              key={
+                creating ??
+                [
+                  selected!.uuid,
+                  selected!.document_version,
+                  selection?.jump,
+                ].join(':')
+              }
               id={creating ?? selected!.uuid}
+              saving={savingIds.has(creating ?? selected!.uuid)}
+              setSaving={setSaving}
+              onDelete={setDeleteTarget}
               positions={positions.current}
               updateDraft={updateDraft}
               actionsContainer={actionsContainer}
@@ -659,6 +688,11 @@ export default function KBDoc({
             <DialogTitle>{t('common.confirmDelete')}</DialogTitle>
             <DialogDescription className="break-all">
               {deleteTarget?.display_name ?? deleteTarget?.file_name}
+              {deleteTarget?.status === 'interrupted' && (
+                <span className="mt-2 block break-normal">
+                  {t('knowledge.documentsTab.confirmCleanup')}
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

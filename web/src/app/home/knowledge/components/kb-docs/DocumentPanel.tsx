@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import {
   Code2,
   Ellipsis,
@@ -108,6 +109,9 @@ function readingSelection(article: HTMLElement) {
 
 export default function DocumentPanel({
   id,
+  saving,
+  setSaving,
+  onDelete,
   positions,
   passage,
   updateDraft,
@@ -126,6 +130,9 @@ export default function DocumentPanel({
   actionsContainer,
 }: {
   id: string;
+  saving: boolean;
+  setSaving: (id: string, saving: boolean) => void;
+  onDelete: (file: KnowledgeBaseFile) => void;
   positions: Map<string, ReadingPosition>;
   passage?: string;
   updateDraft: (id: string, draft?: DocumentDraft) => void;
@@ -182,7 +189,6 @@ export default function DocumentPanel({
   const [source, setSource] = useState(draft?.source ?? false);
   const [sourceRequired, setSourceRequired] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
@@ -417,7 +423,7 @@ export default function DocumentPanel({
     const title = draft.name.trim() || t('knowledge.editor.untitled');
     const fileName =
       file || /\.(md|markdown)$/i.test(title) ? title : title + '.md';
-    setSaving(true);
+    setSaving(id, true);
     setError('');
     try {
       const doc = draft.initial
@@ -437,12 +443,14 @@ export default function DocumentPanel({
       if (mounted.current) accept(doc, fileName, !file);
       else {
         if (drafts.get(id) === draft) updateDraft(id);
-        onSaved(doc, fileName, false);
+        onSaved(doc, fileName, !file);
       }
     } catch (err) {
-      setError(documentError(err as CustomApiError, t('common.error')));
+      const message = documentError(err as CustomApiError, t('common.error'));
+      if (mounted.current) setError(message);
+      else toast.error(message);
     } finally {
-      setSaving(false);
+      setSaving(id, false);
     }
   }
 
@@ -527,6 +535,11 @@ export default function DocumentPanel({
                 key={option}
                 type="button"
                 aria-pressed={active}
+                title={
+                  isPdf && option === 'text'
+                    ? t('knowledge.editor.pdfHint')
+                    : undefined
+                }
                 onClick={active ? undefined : toggleOriginal}
                 className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
               >
@@ -677,12 +690,33 @@ export default function DocumentPanel({
           </p>
         )}
         {file && ['failed', 'interrupted'].includes(file.status) ? (
-          <p
+          <div
             role="alert"
             className="m-auto max-w-sm px-6 pb-12 text-center text-sm leading-relaxed text-muted-foreground"
           >
-            {t('knowledge.documentsTab.parseFailed')}
-          </p>
+            <p>
+              {file.status === 'interrupted'
+                ? t(
+                    canManage && supportsDocuments
+                      ? 'knowledge.documentsTab.cleanupHint'
+                      : 'knowledge.documentsTab.contactAdmin',
+                  )
+                : t('knowledge.documentsTab.parseFailed')}
+            </p>
+            {file.status === 'interrupted' &&
+              canManage &&
+              supportsDocuments && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => onDelete(file)}
+                >
+                  {t('knowledge.documentsTab.cleanup')}
+                </Button>
+              )}
+          </div>
         ) : file &&
           ['pending', 'processing'].includes(file.status) &&
           !isMarkdown &&

@@ -38,7 +38,9 @@ for (const width of [1440, 390]) {
     await page.goto('/home/knowledge?id=new');
     const form = page.locator('#kb-form');
     await expect(form).toBeVisible();
-    const children = await form.locator(':scope > *').all();
+    const children = await form
+      .locator(':scope > fieldset > [data-slot="card"]')
+      .all();
     expect(children.length).toBeGreaterThan(1);
     for (let i = 1; i < children.length; i++) {
       const previous = await children[i - 1].boundingBox();

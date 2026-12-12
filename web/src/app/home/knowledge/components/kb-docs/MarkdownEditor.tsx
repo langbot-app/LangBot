@@ -152,6 +152,16 @@ const blocks = [
   },
 ];
 
+function slashCommand(editor: Editor) {
+  const { empty, $from } = editor.state.selection;
+  if (!empty || $from.depth !== 1 || $from.parent.type.name !== 'paragraph')
+    return '';
+  const text = $from.parent.textContent;
+  return $from.parentOffset === text.length && /^\/[^\s/]*$/.test(text)
+    ? text
+    : '';
+}
+
 function RichEditor({
   editor,
   onExit,
@@ -169,19 +179,10 @@ function RichEditor({
     editor.view.dom.closest<HTMLElement>('[data-kb-scroll]') ?? undefined;
   const { empty, slash } = useEditorState({
     editor,
-    selector: ({ editor }) => {
-      const { empty, $from } = editor.state.selection;
-      const text = $from.parent.textContent;
-      const slash =
-        empty &&
-        $from.depth === 1 &&
-        $from.parent.type.name === 'paragraph' &&
-        $from.parentOffset === text.length &&
-        /^\/[^\s/]*$/.test(text)
-          ? text
-          : '';
-      return { empty: editor.isEmpty, slash };
-    },
+    selector: ({ editor }) => ({
+      empty: editor.isEmpty,
+      slash: slashCommand(editor),
+    }),
   });
   const query = slash.slice(1).toLowerCase();
   const matches = blocks.filter(
@@ -198,6 +199,9 @@ function RichEditor({
   useLayoutEffect(() => {
     if (open) currentOption.current?.scrollIntoView({ block: 'nearest' });
   }, [active, open]);
+  useLayoutEffect(() => {
+    if (open) editor.commands.setMeta('kb-slash', 'updatePosition');
+  }, [editor, open, matches.length]);
 
   function execute(command: (typeof blocks)[number]) {
     const to = editor.state.selection.from;
@@ -251,20 +255,22 @@ function RichEditor({
       )}
       <EditorContent className="flex flex-1 flex-col" editor={editor} />
       <SelectionToolbar editor={editor} scrollTarget={scrollTarget} />
-      {open && (
-        <BubbleMenu
-          editor={editor}
-          pluginKey="kb-slash"
-          updateDelay={0}
-          shouldShow={({ view }) => view.hasFocus()}
-          options={{
-            placement: 'bottom-start',
-            scrollTarget,
-            shift: { padding: 8 },
-            offset: 6,
-          }}
-          className="z-40 max-h-[min(320px,42dvh)] min-w-52 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg"
-        >
+      {/* Keep the plugin registered. Re-registering for every slash races
+          TipTap's deferred removal of the previous menu element. */}
+      <BubbleMenu
+        editor={editor}
+        pluginKey="kb-slash"
+        updateDelay={0}
+        shouldShow={({ view }) => view.hasFocus() && !!slashCommand(editor)}
+        options={{
+          placement: 'bottom-start',
+          scrollTarget,
+          shift: { padding: 8 },
+          offset: 6,
+        }}
+        className="empty:hidden z-40 max-h-[min(320px,42dvh)] min-w-52 overflow-y-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg"
+      >
+        {open && (
           <div role="listbox" aria-label={t('knowledge.editor.commands')}>
             {matches.map((command, i) => (
               <button
@@ -284,8 +290,8 @@ function RichEditor({
               </button>
             ))}
           </div>
-        </BubbleMenu>
-      )}
+        )}
+      </BubbleMenu>
     </div>
   );
 }
