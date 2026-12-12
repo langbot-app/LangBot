@@ -1,0 +1,25 @@
+tests/unit_tests/api/test_application_audit.py
+  s_8a9e489fd30dca::t_bba9559ec37fa6 208-217
+tests/unit_tests/api/test_application_auxiliary.py
+  s_8a9e489fd30dca::t_bba9559ec37fa6 173-189
+  s_8a9e489fd30dca::t_6479fda6c3ff8d 172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "375ac5a3f2d3cfd920e36d258f8a1a37cd645fea",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_bba9559ec37fa6": 11
+  }
+}
