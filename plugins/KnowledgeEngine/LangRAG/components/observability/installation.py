@@ -20,21 +20,27 @@ def _restore_search_stages(event):
     # Older records used the SDK method name even for lexical and hybrid
     # searches. Relabel the snapshot only, without rewriting stored history.
     mode = event.get('search_type')
+    settings = event.get('retrieval_settings') or {}
     if mode in ('vector', 'mixed'):
-        return
-    stage = mode + '_search' if mode in ('full_text', 'hybrid') else 'search'
+        if settings.get('search_type') != 'auto':
+            return
+        # Before per-attempt timing, the vector duration included the failed hybrid call.
+        stage = 'vector_fallback_total'
+    else:
+        stage = mode + '_search' if mode in ('full_text', 'hybrid') else 'search'
+    if mode == 'full_text':
+        settings.pop('vector_weight', None)
     timings = event.get('stage_durations_ms') or {}
     for prefix in ('', 'rewrite_'):
         old = prefix + 'vector_search'
-        if old in timings:
-            timings[prefix + stage] = timings.pop(old)
-            for span in event.get('trace_spans') or []:
-                if span.get('name') == old:
-                    span['name'] = prefix + stage
-                    if span.get('span_id') == f"{event.get('trace_id')}:{old}":
-                        span['span_id'] = f"{event['trace_id']}:{prefix}{stage}"
-    if mode == 'full_text':
-        (event.get('retrieval_settings') or {}).pop('vector_weight', None)
+        if old not in timings or prefix + 'hybrid_failed' in timings:
+            continue
+        timings[prefix + stage] = timings.pop(old)
+        for span in event.get('trace_spans') or []:
+            if span.get('name') == old:
+                span['name'] = prefix + stage
+                if span.get('span_id') == f"{event.get('trace_id')}:{old}":
+                    span['span_id'] = f"{event['trace_id']}:{prefix}{stage}"
 
 
 class InstallationTelemetry:
@@ -127,41 +133,44 @@ class InstallationTelemetry:
     async def record_delete(self, **kwargs):
         await self._record('record_delete', kwargs)
 
+    async def _filter_events(self, events, scope):
+        # Older embedding batches only carry a collection id, which can differ
+        # from the knowledge base id for legacy collections.
+        owners = {
+            e['collection_id']: e['knowledge_base_id_hash'] for e in events
+            if e.get('collection_id') and e.get('knowledge_base_id_hash')
+        }
+        for event in events:
+            if not event.get('knowledge_base_id_hash'):
+                cid = event.get('collection_id')
+                event['knowledge_base_id_hash'] = owners.get(cid) or hash_text(cid)
+        keys = {e['knowledge_base_id_hash'] for e in events}
+        directory = {}
+        names_unavailable = False
+        try:
+            bases = await self.plugin.list_knowledge_bases()
+        except Exception:
+            logger.warning('Cannot resolve knowledge base names for diagnostics')
+            names_unavailable = True
+            # Never widen "current" to include deleted bases on directory failure.
+            if scope != 'current':
+                directory = {key: key for key in keys if key}
+        else:
+            for base in bases:
+                key = hash_text(base['uuid'])
+                if key in keys:
+                    directory[key] = base['name']
+        if scope == 'current':
+            events = [e for e in events if e['knowledge_base_id_hash'] in directory]
+        elif scope != 'all':
+            events = [e for e in events if e['knowledge_base_id_hash'] == scope]
+        return events, directory, names_unavailable
+
     async def snapshot(self, scope=None):
         events = await self._transaction(self._events)
         # Resolve names only for the Page, never on the ingest or query path.
-        directory = {}
-        names_unavailable = False
         if scope is not None:
-            # Older embedding batches only carry a collection id, which can
-            # differ from the knowledge base id for legacy collections.
-            owners = {
-                e['collection_id']: e['knowledge_base_id_hash'] for e in events
-                if e.get('collection_id') and e.get('knowledge_base_id_hash')
-            }
-            for event in events:
-                if not event.get('knowledge_base_id_hash'):
-                    cid = event.get('collection_id')
-                    event['knowledge_base_id_hash'] = owners.get(cid) or hash_text(cid)
-            keys = {e['knowledge_base_id_hash'] for e in events}
-            try:
-                bases = await self.plugin.list_knowledge_bases()
-            except Exception:
-                # Scoped diagnostics must still work if knowledge.read is unavailable.
-                logger.warning('Cannot resolve knowledge base names for diagnostics')
-                names_unavailable = True
-                directory = {key: key for key in keys if key}
-                if scope == 'current':
-                    scope = 'all'
-            else:
-                for base in bases:
-                    key = hash_text(base['uuid'])
-                    if key in keys:
-                        directory[key] = base['name']
-            if scope == 'current':
-                events = [e for e in events if e['knowledge_base_id_hash'] in directory]
-            elif scope != 'all':
-                events = [e for e in events if e['knowledge_base_id_hash'] == scope]
+            events, directory, names_unavailable = await self._filter_events(events, scope)
         for event in events:
             if event['operation'] == 'retrieval':
                 _restore_search_stages(event)
@@ -181,11 +190,14 @@ class InstallationTelemetry:
             'history_events': len(store._events), 'error': None,
         }
         result['alerts'] = [a for a in result['alerts'] if a['code'] != 'persistence_disabled']
-        result['health'] = store._health(result['alerts'])
+        result['health'] = 'unknown' if scope == 'current' and names_unavailable else store._health(result['alerts'])
         return result
 
     async def prometheus(self, scope=None):
-        return LangRAGTelemetry().prometheus(await self.snapshot(scope))
+        snapshot = await self.snapshot(scope)
+        if scope == 'current' and snapshot['names_unavailable']:
+            raise RuntimeError('Cannot determine the current knowledge bases. Retry after refreshing the directory.')
+        return LangRAGTelemetry().prometheus(snapshot)
 
     async def clear(self):
         async def clear():

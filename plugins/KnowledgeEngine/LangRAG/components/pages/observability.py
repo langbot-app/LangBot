@@ -41,8 +41,8 @@ class LangRAGObservabilityPage(Page):
                 )
 
             if endpoint == "/clear" and method in ("POST", "DELETE"):
-                if scope not in (None, "all"):
-                    return PageResponse.fail("Only the full installation history can be cleared.")
+                if scope != "all":
+                    return PageResponse.fail("Clearing all history requires explicit all scope.")
                 await telemetry.clear()
                 return PageResponse.ok(await telemetry.snapshot(scope))
         except Exception as exc:

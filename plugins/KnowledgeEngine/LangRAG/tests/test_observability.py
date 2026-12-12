@@ -2,12 +2,16 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from benchmarks.sdk_stubs import install_stubs
 
 install_stubs()
 
-from components.observability.telemetry import LangRAGTelemetry
+from benchmarks.state_fixture import attach_installation_state
+from components.observability.installation import KEY
+from components.observability.telemetry import LangRAGTelemetry, hash_text
 from components.pages.observability import LangRAGObservabilityPage
 from langbot_plugin.api.definition.components.page import PageRequest
 
@@ -105,6 +109,25 @@ class TelemetryTests(unittest.TestCase):
         self.assertIn("langrag_window_error_rate", prometheus)
         self.assertIn("langrag_persistence_enabled", prometheus)
 
+    def test_failed_searches_do_not_dilute_misses_or_trigger_low_sample_alerts(self):
+        store = LangRAGTelemetry()
+        for status in ("completed", "failed", "error", "failed", "failed"):
+            store.record_retrieval(
+                query="q", collection_id="kb", status=status, duration_ms=5, result_count=0
+            )
+        store.record_ingest(
+            document_id="document", filename="manual.md", collection_id="kb",
+            status="completed", duration_ms=3,
+        )
+        snapshot = store.snapshot()
+        self.assertEqual(snapshot["quality"]["retrieval"]["zero_result_rate"], 1)
+        for window in snapshot["windows"].values():
+            self.assertEqual(window["retrieval"]["error_rate"], 0.8)
+            for operation in ("retrieval", "all"):
+                self.assertEqual(window[operation]["evaluated_retrievals"], 1)
+                self.assertEqual(window[operation]["zero_result_rate"], 1)
+        self.assertFalse(any(a["code"].startswith("retrieval_zero_results") for a in snapshot["alerts"]))
+
     def test_persistence_round_trip_uses_jsonl_without_query_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "events.jsonl"
@@ -134,12 +157,6 @@ class TelemetryTests(unittest.TestCase):
 
 class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
     async def test_scope_replays_only_matching_events_and_preserves_legacy_history(self):
-        from types import SimpleNamespace
-        from unittest.mock import AsyncMock
-        from benchmarks.state_fixture import attach_installation_state
-        from components.observability.installation import KEY
-        from components.observability.telemetry import hash_text
-
         plugin = await attach_installation_state(SimpleNamespace())
         plugin.list_knowledge_bases = AsyncMock(return_value=[
             {"uuid": "text", "name": "Handbook"}, {"uuid": "legacy", "name": "Archive"}
@@ -193,27 +210,50 @@ class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("search", history["recent"]["retrieval"][0]["stage_durations_ms"])
         self.assertEqual(await plugin.get_plugin_storage(KEY), original)
 
-    async def test_scope_without_directory_still_supports_identifiers(self):
-        from types import SimpleNamespace
-        from benchmarks.state_fixture import attach_installation_state
-        from components.observability.telemetry import hash_text
-
+    async def test_historical_auto_fallback_timing_cannot_be_split(self):
         plugin = await attach_installation_state(SimpleNamespace())
+        await plugin.telemetry.record_retrieval(
+            query="q", collection_id="kb", status="completed", duration_ms=41,
+            search_type="vector", retrieval_settings={"search_type": "auto"},
+            stage_durations_ms={"vector_search": 40},
+            trace_spans=[{"name": "vector_search", "duration_ms": 40}],
+        )
+        raw = await plugin.get_plugin_storage(KEY)
+        snapshot = await plugin.telemetry.snapshot()
+        row, = snapshot["recent"]["retrieval"]
+        self.assertEqual(row["search_type"], "vector")
+        self.assertEqual(row["stage_durations_ms"], {"vector_fallback_total": 40})
+        self.assertEqual(row["trace_spans"][0]["name"], "vector_fallback_total")
+        self.assertEqual(await plugin.get_plugin_storage(KEY), raw)
+
+    async def test_directory_outage_never_widens_current_scope(self):
+        plugin = await attach_installation_state(SimpleNamespace())
+        plugin.list_knowledge_bases = AsyncMock(side_effect=RuntimeError("directory offline"))
         await plugin.telemetry.record_retrieval(
             query="query", collection_id="legacy", status="completed", duration_ms=1,
             search_type="vector", stage_durations_ms={"vector_search": 1},
         )
         snapshot = await plugin.telemetry.snapshot("current")
         self.assertTrue(snapshot["names_unavailable"])
-        self.assertEqual(snapshot["scope"], "all")
-        self.assertIn(hash_text("legacy"), snapshot["knowledge_bases"])
+        self.assertEqual(snapshot["scope"], "current")
+        self.assertEqual(snapshot["health"], "unknown")
+        self.assertEqual(snapshot["knowledge_bases"], {})
+        self.assertEqual(snapshot["counters"], {})
+        self.assertEqual(snapshot["recent"]["retrieval"], [])
+        with self.assertRaisesRegex(RuntimeError, "current knowledge bases"):
+            await plugin.telemetry.prometheus("current")
+        all_records = await plugin.telemetry.snapshot("all")
+        self.assertIn(hash_text("legacy"), all_records["knowledge_bases"])
+        self.assertEqual(all_records["counters"]["retrieval.total"], 1)
         scoped = await plugin.telemetry.snapshot(hash_text("legacy"))
         self.assertIn("vector_search", scoped["latency"]["retrieval"]["stages_ms"])
         self.assertEqual((await plugin.telemetry.snapshot(hash_text("expired")))["counters"], {})
+        plugin.list_knowledge_bases = AsyncMock(return_value=[{"uuid": "legacy", "name": "Archive"}])
+        refreshed = await plugin.telemetry.snapshot("current")
+        self.assertFalse(refreshed["names_unavailable"])
+        self.assertEqual(refreshed["counters"]["retrieval.total"], 1)
 
     async def test_snapshot_and_clear_endpoints(self):
-        from benchmarks.state_fixture import attach_installation_state
-        from types import SimpleNamespace
         plugin = await attach_installation_state(SimpleNamespace())
         telemetry = plugin.telemetry
         await telemetry.record_delete(
@@ -240,7 +280,12 @@ class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.data["content_type"], "text/plain; version=0.0.4")
         self.assertIn("langrag_operations_total", response.data["body"])
 
-        response = await page.handle_api(PageRequest(endpoint="/clear", method="POST"))
+        for method in ("POST", "DELETE"):
+            for body in (None, {}, {"scope": "current"}, {"scope": ""}, {"scope": 1}):
+                denied = await page.handle_api(PageRequest(endpoint="/clear", method=method, body=body))
+                self.assertIsNotNone(denied.error)
+        self.assertEqual((await telemetry.snapshot())["counters"]["delete.total"], 1)
+        response = await page.handle_api(PageRequest(endpoint="/clear", method="POST", body={"scope": "all"}))
 
         self.assertIsNone(response.error)
         self.assertEqual(response.data["counters"], {})
@@ -251,8 +296,6 @@ class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refreshed.data["recent"]["delete"], [])
 
     async def test_unreadable_storage_fails_the_snapshot_instead_of_stale_data(self):
-        from benchmarks.state_fixture import attach_installation_state
-        from types import SimpleNamespace
         plugin = await attach_installation_state(SimpleNamespace())
         await plugin.telemetry.record_delete(
             collection_id="kb1",
@@ -279,8 +322,6 @@ class ObservabilityPageTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Telemetry unavailable", response.error)
 
     async def test_unknown_endpoint_fails(self):
-        from benchmarks.state_fixture import attach_installation_state
-        from types import SimpleNamespace
         page = LangRAGObservabilityPage()
         page.plugin = await attach_installation_state(SimpleNamespace())
         response = await page.handle_api(

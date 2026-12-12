@@ -79,29 +79,31 @@ async def search_with_fallback(
     rewrite: bool = False,
     **kwargs,
 ) -> list[dict]:
-    """Time a logical search and record the Host mode that returned its results."""
-    started_at = telemetry.start_timer()
-    mode = getattr(search_type, "value", search_type)
-    try:
-        if mode == "auto":
-            mode = "hybrid"
-            try:
-                results = await plugin.vector_search(search_type=mode, **kwargs)
-            except Exception:
-                logger.info("LangRAG auto hybrid search unavailable; falling back to vector search")
-                mode = "vector"
-                results = await plugin.vector_search(search_type=mode, **kwargs)
-        else:
-            results = await plugin.vector_search(search_type=search_type, **kwargs)
+    """Time each Host attempt separately. Only successful calls determine the result mode."""
+    async def attempt(requested):
+        mode = getattr(requested, "value", requested)
+        prefix = "rewrite_" if rewrite else ""
+        if mode in ("full_text", "hybrid", "vector"):
+            prefix += mode + "_"
+        started_at = telemetry.start_timer()
+        outcome = "failed"
+        try:
+            results = await plugin.vector_search(search_type=requested, **kwargs)
+            outcome = "search"
+        finally:
+            if stage_durations is not None:
+                add_stage_duration(stage_durations, prefix + outcome, telemetry.elapsed_ms(started_at))
         if search_modes is not None and isinstance(mode, str):
             search_modes.add(mode)
         return results
-    finally:
-        if stage_durations is not None:
-            stage = f"{mode}_search" if mode in ("full_text", "hybrid", "vector") else "search"
-            add_stage_duration(
-                stage_durations, "rewrite_" + stage if rewrite else stage, telemetry.elapsed_ms(started_at)
-            )
+
+    if getattr(search_type, "value", search_type) != "auto":
+        return await attempt(search_type)
+    try:
+        return await attempt("hybrid")
+    except Exception:
+        logger.info("LangRAG auto hybrid search unavailable; falling back to vector search")
+        return await attempt("vector")
 
 
 def _text_log_ref(text: str | None) -> str:
