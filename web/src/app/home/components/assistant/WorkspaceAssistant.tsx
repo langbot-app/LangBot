@@ -1797,7 +1797,7 @@ function AssistantPanel({
                   }}
                   className="max-h-40 min-h-12 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
                 />
-                <div className="@container flex w-full items-center justify-between gap-3">
+                <div className="@container flex w-full items-center gap-1.5">
                   <input
                     ref={fileInput}
                     type="file"
@@ -1809,37 +1809,40 @@ function AssistantPanel({
                       event.target.value = '';
                     }}
                   />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-7 rounded-lg"
-                    aria-label={t('assistant.addAttachment')}
-                    title={t('assistant.addAttachment')}
-                    onClick={() => fileInput.current?.click()}
-                  >
-                    <Paperclip className="size-4" />
-                  </Button>
-                  <span
-                    className="shrink-0"
-                    title={
-                      modeSupported
-                        ? undefined
-                        : t('assistant.approvalMode.unsupported')
-                    }
-                  >
-                    <AssistantApprovalMode
-                      value={approvalMode}
-                      disabled={
-                        !modeSupported || working || loading || savingMode
+                  {/* Conversation tools sit on the left; model and send on the right. */}
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 rounded-lg"
+                      aria-label={t('assistant.addAttachment')}
+                      title={t('assistant.addAttachment')}
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      <Paperclip className="size-4" />
+                    </Button>
+                    <span
+                      className="shrink-0"
+                      title={
+                        modeSupported
+                          ? undefined
+                          : t('assistant.approvalMode.unsupported')
                       }
-                      saving={savingMode}
-                      onChange={(mode) => void changeApprovalMode(mode)}
-                    />
-                  </span>
+                    >
+                      <AssistantApprovalMode
+                        value={approvalMode}
+                        disabled={
+                          !modeSupported || working || loading || savingMode
+                        }
+                        saving={savingMode}
+                        onChange={(mode) => void changeApprovalMode(mode)}
+                      />
+                    </span>
+                  </div>
                   {open && (
                     <div
-                      className="max-w-72 min-w-0 flex-1"
+                      className="ml-auto max-w-72 min-w-0 flex-1"
                       title={t('assistant.modelHint')}
                     >
                       <DynamicFormItemComponent
@@ -1875,7 +1878,7 @@ function AssistantPanel({
                       />
                     </div>
                   )}
-                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     {conversation?.status === 'running' && (
                       <Button
                         type="button"
