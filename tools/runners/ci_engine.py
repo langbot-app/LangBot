@@ -574,6 +574,7 @@ def _selection_metadata(args):
             'restart_services': args.restart_services,
             'plugin_wheelhouse': str(args.plugin_wheelhouse) if args.plugin_wheelhouse else None,
             'postgres': bool(args.database_url),
+            'collect_coverage': args.collect_coverage,
         }
     if getattr(args, 'case', None) is not None:
         metadata.update(scope='single_case', selected_case=args.case)

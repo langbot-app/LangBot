@@ -321,6 +321,10 @@ class FixtureDockerBackend(DockerBackend):
 
 
 class _DockerClient(InProcessBoxRuntimeClient):
+    async def shutdown(self):
+        # BoxService suppresses client shutdown errors. The fixture owns and awaits this Runtime directly.
+        pass
+
     async def get_status(self, *, action_context=None):
         return {**await self._runtime.get_status(), 'capacity': await self._runtime.get_capacity(action_context)}
 
@@ -343,4 +347,7 @@ async def docker_box(app, data_dir):
             await box.initialize()
             yield box
         finally:
-            await box.shutdown()
+            try:
+                await box.shutdown()
+            finally:
+                await runtime.shutdown()

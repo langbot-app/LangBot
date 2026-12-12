@@ -3,7 +3,6 @@
 import argparse
 import json
 from pathlib import Path
-import sys
 from tools.capabilities.report import diagnose, summarize
 
 
@@ -25,7 +24,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.mode == 'diagnose':
-            report = diagnose(args.run_dir)
+            report = diagnose(args.run_dir, args.step_outcome)
             print(json.dumps(report, indent=2, ensure_ascii=False))
             passed = report['verdict'] == 'passed'
         else:
@@ -33,10 +32,10 @@ def main():
     except (OSError, ValueError, KeyError, TypeError) as exc:
         if args.mode == 'diagnose':
             print(json.dumps({'verdict': 'incomplete', 'errors': [str(exc)]}))
-            sys.exit(1)
-        print(f'Regression report: FAIL / incomplete\n\n- Could not read run evidence: {exc}')
+        else:
+            print(f'Regression report: FAIL / incomplete\n\n- Could not read run evidence: {exc}')
         passed = False
-    sys.exit(0 if passed else 1)
+    raise SystemExit(0 if passed else 1)
 
 
 if __name__ == '__main__':

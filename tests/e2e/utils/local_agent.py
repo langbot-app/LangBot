@@ -10,8 +10,6 @@ from pathlib import Path
 import shutil
 import sqlite3
 import stat
-import subprocess
-import sys
 import tempfile
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +17,7 @@ from typing import Any
 import pytest
 
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
+from tests.e2e.utils.runner_runtime import start_plugin_runtime
 
 LOCAL_RUNNER_ID = 'plugin:langbot-team/LocalAgent/default'
 FAKE_PROVIDER_UUID = 'e2e-fake-provider'
@@ -533,36 +532,11 @@ def local_agent(unused_tcp_port_factory):
         config['system']['jwt']['secret'] = 'e2e-local-agent-secret-key'
         config_path.write_text(yaml.safe_dump(config, default_flow_style=False), encoding='utf-8')
         package_local_agent_plugin(root)
-        with (
-            (root / 'plugin-runtime.stdout.log').open('wb') as stdout,
-            (root / 'plugin-runtime.stderr.log').open('wb') as stderr,
-        ):
-            proc = subprocess.Popen(
-                [
-                    sys.executable,
-                    '-m',
-                    'langbot_plugin.cli.__init__',
-                    'rt',
-                    '--ws-control-port',
-                    str(control_port),
-                    '--ws-debug-port',
-                    str(debug_port),
-                ],
-                cwd=root,
-                stdout=stdout,
-                stderr=stderr,
-                start_new_session=True,
-            )
-            try:
+        try:
+            with start_plugin_runtime(root, (control_port, debug_port)):
                 yield LocalAgent(root, port, config_path)
-            finally:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-                # The Runtime seals its artifact and dependency directories read-only.
-                for path in root.rglob('*'):
-                    if path.is_dir() and not path.is_symlink():
-                        path.chmod(path.stat().st_mode | stat.S_IWUSR)
+        finally:
+            # The Runtime seals its artifact and dependency directories read-only.
+            for path in root.rglob('*'):
+                if path.is_dir() and not path.is_symlink():
+                    path.chmod(path.stat().st_mode | stat.S_IWUSR)

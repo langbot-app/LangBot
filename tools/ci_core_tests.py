@@ -264,7 +264,8 @@ def suggest(paths):
                 notes.append(f'Missing test target {target}. Review its replacement before accepting the change.')
                 return
         command = shlex.join(['uv', 'run', '--no-sync', 'pytest', '-q', '-rs', *args])
-        commands.append({'command': command, 'reason': reason})
+        if not any(item['command'] == command for item in commands):
+            commands.append({'command': command, 'reason': reason})
 
     def touches(*prefixes):
         return any(path.startswith(prefixes) for path in paths)
@@ -292,6 +293,7 @@ def suggest(paths):
     if touches(
         'tests/e2e/utils/runner_runtime.py',
         'tests/e2e/utils/http_bot.py',
+        'tools/base/http_bot.py',
         'tests/e2e/utils/qa_runner_plugin.py',
         'src/langbot/pkg/platform/adapters/http_bot/',
     ):
@@ -299,9 +301,16 @@ def suggest(paths):
             'Check signed ingress, installed Runner and observable replies.',
             'tests/e2e/test_runner_plugin_runtime.py::test_http_bot_plugin_lifecycle',
         )
-    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/', 'tests/e2e/utils/local_agent.py'):
+    if touches('plugins/KnowledgeEngine/LangRAG/'):
+        commands.append(
+            {
+                'command': 'cd plugins/KnowledgeEngine/LangRAG && python -m unittest discover -s tests -v',
+                'reason': 'Run LangRAG itself in the isolated plugin environment described in .github/workflows/plugins-knowledgeengine-shared-tests.yml.',
+            }
+        )
+    if touches('src/langbot/pkg/rag/', 'tests/e2e/utils/local_agent.py'):
         pytest(
-            'Verify the retrieval query and the context sent to the model.',
+            'Verify the Host query and context delivery with a scripted knowledge base.',
             'tests/e2e/test_local_runner_fake_provider.py::test_local_runner_retrieves_authorized_rag_context_through_host_action',
         )
     if touches('src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tests/utils/box.py'):

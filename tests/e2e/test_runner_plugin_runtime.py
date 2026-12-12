@@ -53,13 +53,8 @@ def test_plugin_runtime_discovers_runner(
     )
 
 
-def test_host_orchestrator_runs_runner_and_records_ledger(
-    qa_runner,
-    runner_langbot_process,
-    runner_e2e_tmpdir,
-):
+def test_host_orchestrator_runs_runner_and_records_ledger(qa_runner, runner_e2e_tmpdir):
     """Create/configure/debug an Agent through HTTP and persist Runner side effects."""
-    del runner_langbot_process
     runner_client, token = qa_runner
     headers = {'Authorization': f'Bearer {token}'}
     create_response = runner_client.post(
@@ -510,7 +505,7 @@ def test_upgrade_assistant_actions(qa_runner, runner_e2e_tmpdir):
     assert stored['message_policy']['output']['misc']['at-sender'] is True
 
 
-def test_http_bot_builtin_commands(runner_client, runner_e2e_tmpdir):
+def test_http_bot_builtin_commands(runner_client):
     client = runner_client
     token = init_and_auth(client)
     headers = {'Authorization': f'Bearer {token}'}

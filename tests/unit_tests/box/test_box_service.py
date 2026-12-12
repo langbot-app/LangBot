@@ -43,9 +43,28 @@ from tests.utils.box import (
     BOX_ACTION_CONTEXT as _ACTION_CONTEXT,
     FakeBackend,
     InProcessBoxRuntimeClient,
+    docker_box,
     make_app,
     make_query,
 )
+
+
+@pytest.mark.asyncio
+async def test_docker_fixture_surfaces_cleanup_errors_and_restores_app(tmp_path, monkeypatch):
+    app = make_app(Mock(), enabled=False)
+    config = app.instance_config.data['box']
+    original = dict(config)
+    shutdown = AsyncMock(side_effect=RuntimeError('could not stop session'))
+    monkeypatch.setattr('tests.utils.box.FixtureDockerBackend.is_available', AsyncMock(return_value=True))
+    monkeypatch.setattr(BoxRuntime, 'initialize', AsyncMock())
+    monkeypatch.setattr(BoxRuntime, 'shutdown', shutdown)
+    with pytest.raises(RuntimeError, match='could not stop session'):
+        async with docker_box(app, tmp_path) as box:
+            assert app.box_service is box
+            assert config['enabled'] and config['backend'] == 'docker'
+    shutdown.assert_awaited_once()
+    assert not hasattr(app, 'box_service')
+    assert config == original
 
 
 @pytest.mark.asyncio

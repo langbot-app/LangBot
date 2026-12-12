@@ -115,39 +115,43 @@ def runner_runtime_process(runner_e2e_tmpdir, runner_runtime_ports):
 def start_plugin_runtime(runner_e2e_tmpdir, runner_runtime_ports):
     """Start the real SDK plugin runtime over WebSocket."""
     control_port, debug_port = runner_runtime_ports
-    stdout_path = runner_e2e_tmpdir / 'plugin-runtime.stdout.log'
-    stderr_path = runner_e2e_tmpdir / 'plugin-runtime.stderr.log'
-    stdout_file = open(stdout_path, 'wb')
-    stderr_file = open(stderr_path, 'wb')
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            '-m',
-            'langbot_plugin.cli.__init__',
-            'rt',
-            '--ws-control-port',
-            str(control_port),
-            '--ws-debug-port',
-            str(debug_port),
-        ],
-        cwd=runner_e2e_tmpdir,
-        stdout=stdout_file,
-        stderr=stderr_file,
-        start_new_session=True,
-    )
-    try:
-        yield proc
-    finally:
+    with (
+        (runner_e2e_tmpdir / 'plugin-runtime.stdout.log').open('wb') as stdout,
+        (runner_e2e_tmpdir / 'plugin-runtime.stderr.log').open('wb') as stderr,
+    ):
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                '-m',
+                'langbot_plugin.cli.__init__',
+                'rt',
+                '--ws-control-port',
+                str(control_port),
+                '--ws-debug-port',
+                str(debug_port),
+            ],
+            cwd=runner_e2e_tmpdir,
+            stdout=stdout,
+            stderr=stderr,
+            start_new_session=True,
+        )
         try:
-            os.killpg(proc.pid, signal.SIGTERM)
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-        except ProcessLookupError:
-            pass
-        stdout_file.close()
-        stderr_file.close()
+            yield proc
+        finally:
+            try:
+                if os.name == 'posix':
+                    os.killpg(proc.pid, signal.SIGTERM)
+                else:
+                    proc.terminate()
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                if os.name == 'posix':
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+                proc.wait()
+            except ProcessLookupError:
+                proc.wait()
 
 
 @pytest.fixture(scope='module')

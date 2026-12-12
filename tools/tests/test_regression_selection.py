@@ -1,14 +1,17 @@
 """Single-case diagnosis must preserve the original fixtures and verdict boundaries."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 from io import StringIO
 import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.runners import ci_engine
+from tools.capabilities.report import diagnose, summarize
+from tools.runners import ci_engine, regression_report
 from tools.runners.ci_scenarios import select_case, suite_profile
 from tools.runners.regression_ci import main
 
@@ -88,36 +91,43 @@ class RegressionSelectionTests(unittest.TestCase):
             self.assertEqual(verdict['selected_case'], 'fallback429')
 
     def test_selected_case_cannot_pass_for_a_complete_suite(self):
-        from tools.capabilities.report import diagnose, summarize
-
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             suite = root / 'gate/suite'
             suite.mkdir(parents=True)
-            gate = {'passed': True, 'suite': 'smoke', 'scope': 'single_case', 'selected_case': 'chat'}
-            (suite.parent / 'gate.json').write_text(json.dumps(gate))
-            (suite.parent / 'run-manifest.json').write_text('{"completeness":"complete"}')
-            (suite / 'summary.json').write_text('{"passed":true}')
+            rows = [
+                {'case': 'group_chat_history', 'status': 'passed', 'turn': turn, 'group_index': group}
+                for turn in (1, 2)
+                for group in (0, 1)
+            ]
+            gate = dict(passed=True, suite='smoke', scope='single_case', selected_case='group_chat_history', requests=4)
+            payload = json.dumps(gate).encode()
+            (suite.parent / 'gate.json').write_bytes(payload)
+            manifest = suite.parent / 'run-manifest.json'
+            digest = {'path': 'gate.json', 'sha256': hashlib.sha256(payload).hexdigest()}
+            manifest.write_text(json.dumps(dict(completeness='complete', run_id='r', artifacts=[digest])))
+            (suite / 'summary.json').write_text(json.dumps(dict(passed=True, first_pass_complete=True, cases=rows)))
+            (suite / 'cases.json').write_text(json.dumps(rows[:-1]))
             self.assertEqual(diagnose(root)['verdict'], 'incomplete')
-            (suite / 'cases.json').write_text('[{"case":"chat","status":"passed"}]')
+            (suite / 'cases.json').write_text(json.dumps(rows))
             self.assertEqual(diagnose(root)['verdict'], 'passed')
+            argv = ['regression_report', 'diagnose', directory, '--step-outcome', 'cancelled']
+            with (
+                patch('sys.argv', argv),
+                redirect_stdout(StringIO()) as output,
+                self.assertRaises(SystemExit) as status,
+            ):
+                regression_report.main()
+            self.assertEqual(status.exception.code, 1)
+            self.assertEqual(json.loads(output.getvalue())['verdict'], 'incomplete')
             with redirect_stdout(StringIO()) as out:
                 self.assertFalse(summarize('core-smoke', root))
             self.assertIn('Single-case diagnosis', out.getvalue())
-            (suite.parent / 'run-manifest.json').write_text(
-                json.dumps(
-                    {
-                        'completeness': 'complete',
-                        'artifacts': [{'path': 'gate.json', 'sha256': 'outdated'}],
-                    }
-                )
-            )
-            self.assertEqual(diagnose(root)['verdict'], 'incomplete')
+            for artifacts in ([], [{'path': 'gate.json', 'sha256': 'outdated'}]):
+                manifest.write_text(json.dumps(dict(completeness='complete', run_id='r', artifacts=artifacts)))
+                self.assertEqual(diagnose(root)['verdict'], 'incomplete')
 
     def test_diagnose_reports_terminal_difference_and_only_the_relevant_case(self):
-        import shlex
-        from tools.capabilities.report import diagnose
-
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             suite = root / 'gate/suite'
@@ -146,6 +156,10 @@ class RegressionSelectionTests(unittest.TestCase):
             argv = shlex.split(report['reproduce'])
             self.assertEqual(argv[argv.index('--case') + 1], case['case'])
             self.assertEqual(argv[argv.index('--lbctl') + 1], 'bin with space/lbctl')
+            self.assertEqual(argv[:3], ['env', '-u', 'LANGBOT_REGRESSION_DATABASE_URL'])
+            del case['scenario_runs'][0]['status']
+            (suite / 'cases.json').write_text(json.dumps([case]))
+            self.assertNotIn('actual', diagnose(root)['first_failure'])
 
     def test_same_docker_account_fails_fast_and_releases_slot(self):
         import os

@@ -77,3 +77,15 @@ class SuggestTests(unittest.TestCase):
                 self.assertTrue(data['notes'])
         with self.assertRaises(ValueError):
             suggest(['../other/test_external.py'])
+
+    def test_langrag_targets_the_plugin_and_docker_commands_are_unique(self):
+        result = suggest(['plugins/KnowledgeEngine/LangRAG/main.py'])
+        commands = [row['command'] for row in result['commands']]
+        self.assertTrue(any('cd plugins/KnowledgeEngine/LangRAG' in cmd for cmd in commands))
+        self.assertFalse(any('test_local_runner_fake_provider' in cmd for cmd in commands))
+
+        target = 'tests/integration/box/test_outbox_export.py'
+        result = suggest(['tests/utils/box.py', target, 'tools/base/http_bot.py'])
+        commands = [row['command'] for row in result['commands']]
+        self.assertEqual(sum(cmd.endswith(target) for cmd in commands), 1)
+        self.assertTrue(any('test_http_bot_plugin_lifecycle' in cmd for cmd in commands))

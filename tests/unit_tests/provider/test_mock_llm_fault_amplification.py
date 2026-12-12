@@ -15,13 +15,14 @@ from langbot.pkg.provider.modelmgr.errors import RequesterError
 from langbot.pkg.provider.modelmgr.requesters.litellmchat import LiteLLMRequester
 from langbot_plugin.api.entities.builtin.provider.message import Message
 from tests.unit_tests.provider.conftest import TEST_EXECUTION_CONTEXT
+from tools.base.fake_llm import DEFAULT_SCENARIOS, MockServer
 
 
 @pytest.fixture(scope='module')
 def backend(tmp_path_factory):
     root = Path(__file__).resolve().parents[3]
     directory = tmp_path_factory.mktemp('fault-backend')
-    scenarios = json.loads((root / 'tools/fixtures/mock_llm_scenarios.json').read_text())
+    scenarios = json.loads(DEFAULT_SCENARIOS.read_text(encoding='utf-8'))
     scenarios.update(
         {
             'p3-stall': {
@@ -249,35 +250,40 @@ def test_mock_disconnect_wire_framing_without_sockets(position):
 
 
 def test_mock_llm_recovery_is_isolated_per_server(mock_llm):
-    """Two clients using the same model and scope must see independent faults and logs."""
+    """Two servers using the same model and scope must see independent faults and logs."""
     import httpx
 
-    scenarios = {'chat': {'status': 503, 'recover_after': 1, 'steps': [{'content': 'recovered'}]}}
-    first, second = mock_llm(scenarios), mock_llm(scenarios)
-    body = {'model': 'chat', 'mock_scope': 'retry', 'messages': [{'role': 'user', 'content': 'hello'}]}
+    first, second = mock_llm(), mock_llm()
+    body = {'model': 'mock-recover-503', 'mock_scope': 'retry', 'messages': [{'role': 'user', 'content': 'hello'}]}
     with httpx.Client(trust_env=False) as client:
         for backend in (first, second):
             url = f'{backend.base_url}/chat/completions'
             assert client.post(url, json=body).status_code == 503
             reply = client.post(url, json=body)
-            assert reply.json()['choices'][0]['message']['content'] == 'recovered'
+            assert reply.json()['choices'][0]['message']['content'] == 'LANGBOT_RECOVERY_OK'
 
     for backend in (first, second):
-        assert [(r['attempt'], r['status']) for r in backend.records(expected=2)] == [(1, 503), (2, 200)]
+        assert sorted((r['attempt'], r['status']) for r in backend.records(expected=2)) == [(1, 503), (2, 200)]
+
+
+def test_mock_records_wait_is_bounded(mock_llm):
+    server = mock_llm()
+    assert server.records() == []
+    with pytest.raises(TimeoutError, match='found 0'):
+        server.records(expected=1, timeout=0)
+    for options in ({'expected': -1}, {'timeout': float('nan')}, {'timeout': -1}):
+        with pytest.raises(ValueError):
+            server.records(**options)
 
 
 def test_mock_recovery_counters_are_isolated_and_record_attempts(tmp_path):
-    import threading
-
-    from tools.base.fake_llm import MockServer
+    from http.server import ThreadingHTTPServer
+    from unittest.mock import patch
 
     # Only the counter and JSONL methods are exercised; no listener is created.
-    server = object.__new__(MockServer)
-    server.fault_lock = threading.Lock()
-    server.record_lock = threading.Lock()
-    server.fault_scopes = {}
-    server.record_path = tmp_path / 'attempts.jsonl'
-    scenario = {'status': 503, 'recover_after': 1}
+    scenario = {'status': 503, 'recover_after': 1, 'steps': [{'content': 'recovered'}]}
+    with patch.object(ThreadingHTTPServer, '__init__', return_value=None):
+        server = MockServer(('localhost', 0), {'recovery': scenario}, tmp_path / 'attempts.jsonl')
     for scope in ('first', 'second'):
         for attempt in (1, 2):
             entry = {'path': '/v1/chat/completions'}
