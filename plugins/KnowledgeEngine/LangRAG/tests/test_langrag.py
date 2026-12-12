@@ -1,5 +1,10 @@
 import asyncio
+import io
 import unittest
+from unittest.mock import AsyncMock
+
+from docx import Document
+from PyPDF2 import PdfWriter
 
 from benchmarks.sdk_stubs import install_stubs
 
@@ -159,6 +164,42 @@ class RecordingRetrievePlugin:
 
 
 class LangRAGTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ingest_distinguishes_truncated_documents_from_valid_empty_text(self):
+        writer = PdfWriter()
+        writer.add_blank_page(width=240, height=240)
+        pdf = io.BytesIO()
+        writer.write(pdf)
+        docx = io.BytesIO()
+        Document().save(docx)
+
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        context = ingest_context()
+        context.parsed_content = None
+        for name, content, valid in [
+            ("truncated.pdf", pdf.getvalue()[:12], False),
+            ("truncated.docx", docx.getvalue()[:12], False),
+            ("blank.pdf", pdf.getvalue(), True),
+            ("blank.docx", docx.getvalue(), True),
+            ("empty.md", b"", True),
+        ]:
+            for parse_only in (False, True):
+                with self.subTest(filename=name, parse_only=parse_only):
+                    context.file_object.metadata.filename = name
+                    context.file_object.metadata.extra = {"return_markdown": True, "parse_only": parse_only}
+                    plugin.get_knowledge_file_stream = AsyncMock(return_value=content)
+                    result = await engine.ingest(context)
+                    self.assertEqual(result.document_id, "doc1")
+                    self.assertEqual(result.chunks_created, 0)
+                    if valid:
+                        self.assertEqual(result.status, DocumentStatus.COMPLETED)
+                        self.assertEqual(result.metadata["markdown"], "")
+                    else:
+                        self.assertEqual(result.status, DocumentStatus.FAILED)
+                        self.assertIn("parse", result.error_message)
+        self.assertEqual(plugin.embeddings, 0)
+        self.assertFalse(plugin.upserts)
+
     async def test_text_only_ingest_and_retrieve_ignore_vector_override(self):
         class TextPlugin(ControllableStoragePlugin):
             async def vector_search(self, **kwargs):
