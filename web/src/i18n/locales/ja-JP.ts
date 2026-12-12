@@ -5200,6 +5200,7 @@ const jaJP = {
       ok: '成功',
       denied: '拒否',
       error: '失敗',
+      unknown: '結果不明',
     },
     actions: {
       content_publish: 'コンテンツを Space に共有',

@@ -391,6 +391,10 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             'missing_artifacts': 0,
         }
 
+    def installation_count(self, workspace_uuid: str) -> int:
+        """Count projected installations, including disabled plugins, without a Runtime call."""
+        return len(self._workspace_installations.get(workspace_uuid, ()))
+
     def _invalidate_workspace_caches(self, workspace_uuid: str | None = None) -> None:
         """Invalidate request-local synchronization observations."""
 

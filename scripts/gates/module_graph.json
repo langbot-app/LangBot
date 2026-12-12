@@ -348,6 +348,7 @@
         "i18n",
         "persistence",
         "provider",
+        "schedule",
         "storage",
         "telemetry",
         "utils"
@@ -826,6 +827,7 @@
         "persistence",
         "pipeline",
         "provider",
+        "schedule",
         "storage",
         "telemetry",
         "utils",

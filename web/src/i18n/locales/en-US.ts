@@ -5177,6 +5177,7 @@ const enUS = {
       ok: 'Succeeded',
       denied: 'Denied',
       error: 'Failed',
+      unknown: 'Outcome unknown',
     },
     actions: {
       content_publish: 'Share content to Space',

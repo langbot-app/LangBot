@@ -4901,6 +4901,7 @@ const zhHans = {
       ok: '成功',
       denied: '被拒绝',
       error: '失败',
+      unknown: '结果未知',
     },
     actions: {
       content_publish: '分享内容到 Space',
