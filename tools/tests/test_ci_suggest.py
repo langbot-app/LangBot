@@ -93,6 +93,7 @@ class SuggestTests(unittest.TestCase):
         commands = [row['command'] for row in result['commands']]
         self.assertTrue(any('cd plugins/KnowledgeEngine/LangRAG' in cmd for cmd in commands))
         self.assertFalse(any('test_local_runner_fake_provider' in cmd for cmd in commands))
+        self.assertTrue(any('test_knowledge_customer_journey' in cmd for cmd in commands))
 
         target = 'tests/integration/box/test_outbox_export.py'
         result = suggest(['tests/utils/box.py', target, 'tools/base/http_bot.py'])
