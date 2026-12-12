@@ -141,6 +141,38 @@ def test_listener_resolves_model_capability_per_invocation_and_only_mutates_cont
     assert set(vars(listener)) == {"registered_handlers", "plugin"}
 
 
+def test_read_uses_invocation_scoped_proxy_and_a_single_source(monkeypatch):
+    _, handler, tool = _wire(query_mod.QueryKnowledge())
+    calls = []
+
+    class Proxy:
+        def __init__(self, query_id, plugin_runtime_handler):
+            assert query_id == 9 and plugin_runtime_handler is handler
+
+        async def read_knowledge(self, kb_id, **selection):
+            calls.append((kb_id, selection))
+            return {"document_id": "doc", "items": [{"text": "下一段"}], "next_offset": None}
+
+    monkeypatch.setattr(query_mod, "QueryBasedAPIProxy", Proxy)
+
+    def run(**params):
+        with bind_invocation(handler, config={}, binding=_binding("plugin-a")):
+            return asyncio.run(tool.call({"action": "read", **params}, None, 9))
+
+    assert json.loads(run(kb_id="kb", chunk_id="c", window=0))["items"][0]["text"] == "下一段"
+    assert json.loads(run(kb_id="kb", document_id="doc", offset=3))["next_offset"] is None
+    assert "exactly one kb_id" in run(kb_ids=["kb"], chunk_id="c")
+    assert "chunk_id or document_id" in run(kb_id="kb")
+    assert "chunk_id or document_id" in run(kb_id="kb", document_id="doc", chunk_id="c")
+    assert calls == [("kb", {"chunk_id": "c", "window": 0}), ("kb", {"document_id": "doc", "offset": 3})]
+
+
+def test_query_result_labels_a_hit_with_the_queried_knowledge_base():
+    hit = {"id": "chunk", "metadata": {"file_id": "doc", "knowledge_base_id": "from-other-source"}}
+    tagged = query_mod.QueryKnowledge._attach_kb_metadata(hit, "configured-kb")
+    assert tagged == {"id": "chunk", "metadata": {"file_id": "doc", "knowledge_base_id": "configured-kb"}}
+
+
 if __name__ == "__main__":
     import pytest
 

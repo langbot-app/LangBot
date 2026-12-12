@@ -53,6 +53,7 @@ from ..entity.persistence import bstorage as persistence_bstorage
 from ..provider.modelmgr import requester as model_requester
 from ..entity.persistence import bot as persistence_bot
 
+from ..workspace.errors import WorkspaceNotFoundError
 from ..core import app
 from ..utils import constants
 from ..agent.runner.session_registry import get_session_registry
@@ -1062,6 +1063,16 @@ class RuntimeConnectionHandler(handler.Handler):
         ):
             return None
         return query
+
+    async def _query_for_pipeline_kb(self, data, action_context):
+        query = await self._resolve_query(data, action_context)
+        if query is None:
+            return None, handler.ActionResponse.error(message=f'Query with query_id {data.get("query_id")} not found')
+        if data['kb_id'] not in await _get_pipeline_knowledge_base_uuids(self.ap, query):
+            return None, handler.ActionResponse.error(
+                message=f'Knowledge base {data["kb_id"]} is not configured for this pipeline'
+            )
+        return query, None
 
     async def _resource_exists(
         self,
@@ -2584,7 +2595,6 @@ class RuntimeConnectionHandler(handler.Handler):
             """
             action_context, _ = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
-            query_id = data.get('query_id')
             kb_id = data['kb_id']
             query_text = data['query_text']
             top_k = data.get('top_k', 5)
@@ -2608,20 +2618,9 @@ class RuntimeConnectionHandler(handler.Handler):
                     self._require_runtime_action_context(),
                 )
             else:
-                query = await self._resolve_query(data, action_context)
-                if query is None:
-                    return handler.ActionResponse.error(
-                        message=f'Query with query_id {query_id} not found',
-                    )
-
-                # Regular plugin call: validate against the runner binding's
-                # schema-defined KB selectors or the preprocessed query scope.
-                allowed_kb_uuids = await _get_pipeline_knowledge_base_uuids(self.ap, query)
-
-                if kb_id not in allowed_kb_uuids:
-                    return handler.ActionResponse.error(
-                        message=f'Knowledge base {kb_id} is not configured for this pipeline',
-                    )
+                query, error = await self._query_for_pipeline_kb(data, action_context)
+                if error:
+                    return error
 
             kb = await self.ap.rag_mgr.get_knowledge_base_by_uuid(
                 execution_context,
@@ -2675,6 +2674,35 @@ class RuntimeConnectionHandler(handler.Handler):
                     f'engine={kb.get_knowledge_engine_plugin_id()} {type(e).__name__}: {e}'
                 )
                 return _make_rag_error_response(e, 'RetrievalError', kb_id=kb_id)
+
+        @self.action(_plugin_runtime_action('READ_KNOWLEDGE_BASE', 'read_knowledge_base'))
+        async def read_knowledge_base(data: dict[str, Any]) -> handler.ActionResponse:
+            action_context, _ = await self._require_plugin_action_context()
+            _, error = await self._query_for_pipeline_kb(data, action_context)
+            if error:
+                return error
+            execution = self._execution_context(action_context)
+            kb = await self.ap.rag_mgr.get_knowledge_base_by_uuid(execution, data['kb_id'])
+            if kb is None:
+                return handler.ActionResponse.error(message='Knowledge base not found')
+            try:
+                selection = {
+                    key: data[key]
+                    for key in ('chunk_id', 'document_id', 'window', 'offset', 'limit', 'text_offset')
+                    if key in data
+                }
+                result = await kb.read_passages(execution, **selection)
+            except (ValueError, WorkspaceNotFoundError) as exc:
+                return handler.ActionResponse.error(message=str(exc))
+            # Revalidate the installation and the live query before returning its passages.
+            from ..api.application.plugin_permissions import authorize_action
+
+            await self._require_active_action_context(action_context)
+            await authorize_action(self.ap, action_context, 'read_knowledge_base', data)
+            _, error = await self._query_for_pipeline_kb(data, action_context)
+            if error:
+                return error
+            return handler.ActionResponse.success(data=result)
 
         # ================= Agent History/Event APIs =================
 

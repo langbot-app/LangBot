@@ -2189,14 +2189,22 @@
           "type": "array"
         },
         "vectors": {
-          "items": {
-            "items": {
-              "type": "number"
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
             },
-            "type": "array"
-          },
-          "title": "Vectors",
-          "type": "array"
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vectors"
         },
         "documents": {
           "anyOf": [
@@ -2234,8 +2242,7 @@
       },
       "required": [
         "collection_id",
-        "ids",
-        "vectors"
+        "ids"
       ],
       "title": "ExecutionVectorUpsertInput",
       "type": "object"
@@ -2271,6 +2278,7 @@
           "type": "string"
         },
         "query_vector": {
+          "default": [],
           "items": {
             "type": "number"
           },
@@ -2322,7 +2330,6 @@
       },
       "required": [
         "collection_id",
-        "query_vector",
         "top_k"
       ],
       "title": "ExecutionVectorSearchInput",
@@ -2936,6 +2943,150 @@
         "results"
       ],
       "title": "ExecutionResultsOutput",
+      "type": "object"
+    }
+  },
+  {
+    "id": "execution.read_knowledge_base",
+    "version": "1",
+    "scope": "plugin",
+    "authorization": "installation_binding_and_existing_host_capabilities",
+    "side_effect": false,
+    "streaming": false,
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "query_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Query Id"
+        },
+        "query_uuid": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query Uuid"
+        },
+        "kb_id": {
+          "minLength": 1,
+          "title": "Kb Id",
+          "type": "string"
+        },
+        "chunk_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk Id"
+        },
+        "document_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Id"
+        },
+        "window": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Window",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 5,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "text_offset": {
+          "default": 0,
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Text Offset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "query_id",
+        "kb_id"
+      ],
+      "title": "ReadKnowledgePassages",
+      "type": "object"
+    },
+    "output_schema": {
+      "$defs": {
+        "JsonValue": {}
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "properties": {
+        "document_id": {
+          "title": "Document Id",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "type": "object"
+          },
+          "title": "Items",
+          "type": "array"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Offset"
+        }
+      },
+      "required": [
+        "document_id",
+        "items",
+        "next_offset"
+      ],
+      "title": "ExecutionKnowledgePassages",
       "type": "object"
     }
   },

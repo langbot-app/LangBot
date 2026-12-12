@@ -5,10 +5,13 @@ AgenticRAG exposes the knowledge bases configured for the current pipeline as an
 ## What It Does
 
 - Provides a single tool, `query_knowledge`
-- Supports two actions:
+- Supports three actions:
   - `list`: list knowledge bases available to the current pipeline
   - `query`: retrieve relevant documents from one or more selected knowledge bases
+  - `read` reads neighboring source passages or a page from a document in the selected knowledge base.
 - Returns retrieval results as JSON so the agent can continue reasoning over them
+
+For a hit returned by `query`, call `read` with its `metadata.knowledge_base_id` as `kb_id` and its `id` as `chunk_id`. The optional `window` selects up to three neighboring source passages on each side. Alternatively, pass `metadata.document_id` (or `metadata.file_id`) as `document_id` and follow `next_offset` until it is null. A passage longer than 4,096 characters includes `next_text_offset` for continuation with its `chunk_id` and `window: 0`. Ordered reads use the Core passage store. Legacy collections and external engines still support their existing query path.
 
 ## Overall Design
 
@@ -59,7 +62,7 @@ This matters because tool descriptions alone are often not strong enough to reli
 
 ### 3. Let the model inspect and query KBs
 
-The agent can then use `query_knowledge` in two steps:
+The agent can then use `query_knowledge` in several steps:
 
 - `action="list"` to see which KBs are available
 - `action="query"` to search one KB or several KBs in parallel

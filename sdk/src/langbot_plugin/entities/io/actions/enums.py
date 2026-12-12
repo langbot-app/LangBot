@@ -99,6 +99,7 @@ class PluginToRuntimeAction(ActionType):
     """Knowledge Base Query APIs (query-based, pipeline-scoped)"""
     LIST_PIPELINE_KNOWLEDGE_BASES = "list_pipeline_knowledge_bases"
     RETRIEVE_KNOWLEDGE_BASE = "retrieve_knowledge_base"
+    READ_KNOWLEDGE_BASE = "read_knowledge_base"
 
     """Agent History/Event APIs (run-scoped, requires run_id authorization)"""
     GET_PROMPT = "get_prompt"

@@ -5,10 +5,13 @@ AgenticRAG 将当前 pipeline 已配置的知识库暴露为一个可供 Agent �
 ## 作用
 
 - 提供一个工具：`query_knowledge`
-- 支持两个动作：
+- 支持三个动作。
   - `list`：列出当前 pipeline 可见的知识库
   - `query`：从一个或多个指定知识库中检索相关文档片段
+  - `read` 在选中的知识库中读取命中前后的原文，或按页阅读文档。
 - 以 JSON 形式返回结果，便于 Agent 继续分析、总结和回答
+
+需要上下文时，将命中的 `metadata.knowledge_base_id` 作为 `kb_id`、`id` 作为 `chunk_id` 调用 `read`，通过 `window` 读取前后各 0 到 3 个原文片段。要从头阅读文档，则传入命中的 `metadata.document_id` 或 `metadata.file_id` 作为 `document_id`，按返回的 `next_offset` 翻页。单个片段超过 4,096 个字符时，再用该 `chunk_id`、`window: 0` 和返回的 `next_text_offset` 继续读。顺序读取适用于使用宿主切块表的知识库。旧向量集合及外部引擎沿用原有查询入口。
 
 ## 整体设计
 

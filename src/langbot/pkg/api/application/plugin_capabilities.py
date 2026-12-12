@@ -1,5 +1,7 @@
 """Member permission ceilings for plugin installation capabilities."""
 
+from types import SimpleNamespace
+
 from ..authz import Permission
 from langbot_plugin.entities.io.actions.enums import (
     PluginToRuntimeAction as PluginAction,
@@ -87,6 +89,8 @@ CAPABILITY_ACTIONS = {
         PluginAction.LIST_PIPELINE_KNOWLEDGE_BASES,
         PluginAction.RETRIEVE_KNOWLEDGE,
         PluginAction.RETRIEVE_KNOWLEDGE_BASE,
+        # Standalone Core installations may still use an SDK predating the read action.
+        getattr(PluginAction, 'READ_KNOWLEDGE_BASE', SimpleNamespace(value='read_knowledge_base')),
         PluginAction.GET_KNOWLEDEGE_FILE_STREAM,
     ),
     'knowledge.vector': (

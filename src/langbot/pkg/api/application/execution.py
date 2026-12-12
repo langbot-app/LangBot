@@ -16,7 +16,17 @@ from typing import Annotated, Any, Literal
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.entities.io.context import InstallationBinding
 from langbot_plugin.entities.io.resp import ActionResponse
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, TypeAdapter, ValidationError, create_model
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    RootModel,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+    model_validator,
+)
 
 from .contracts import ApplicationAPIError, ApplicationAPIException, Input
 from .streaming import isolated_stream
@@ -122,6 +132,32 @@ Retrieval = _input(
     top_k=(Positive, 5),
     filters=(Object | None, None),
 )
+
+
+class ReadKnowledgePassages(Input):
+    query_id: QueryID
+    query_uuid: Text | None = None
+    kb_id: Text
+    chunk_id: Text | None = None
+    document_id: Text | None = None
+    window: Annotated[int, Field(ge=0, le=3)] = 1
+    offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0
+    limit: Annotated[int, Field(ge=1, le=10)] = 5
+    text_offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0
+
+    @model_validator(mode='after')
+    def check_selection(self):
+        if (self.chunk_id is None) == (self.document_id is None):
+            raise ValueError('Provide one chunk_id or document_id')
+        if self.chunk_id and {'offset', 'limit'} & self.model_fields_set:
+            raise ValueError('offset and limit are for document reads')
+        if self.document_id and {'window', 'text_offset'} & self.model_fields_set:
+            raise ValueError('window and text_offset are for chunk reads')
+        if self.text_offset and self.window:
+            raise ValueError('Continue a single passage with window=0')
+        return self
+
+
 Storage = _input(
     'ExecutionStorageInput',
     owner_type=(Literal['plugin', 'workspace'], ...),
@@ -455,6 +491,16 @@ EXECUTION_OPERATIONS = (
         ),
         ResultsOutput,
         'plugin_or_run',
+    ),
+    ExecutionOperation(
+        'read_knowledge_base',
+        ReadKnowledgePassages,
+        _output(
+            'ExecutionKnowledgePassages',
+            document_id=(str, ...),
+            items=(list[Object], ...),
+            next_offset=(int | None, ...),
+        ),
     ),
     ExecutionOperation('get_prompt', Empty, _output('ExecutionPromptOutput', prompt=(list[Object], ...)), 'run'),
     ExecutionOperation('history_page', Page, PageOutput, 'run'),
