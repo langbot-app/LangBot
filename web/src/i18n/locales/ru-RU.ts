@@ -5213,6 +5213,7 @@ const ruRU = {
       ok: 'Успех',
       denied: 'Отказано',
       error: 'Ошибка',
+      unknown: 'Результат неизвестен',
     },
     actions: {
       content_publish: 'Публикация в Space',

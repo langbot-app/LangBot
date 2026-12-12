@@ -149,6 +149,13 @@ converted into success, and writes are never automatically retried. Pipeline
 run timeouts retain the existing `unknown` outcome: a timeout does not establish
 that execution failed or was rolled back.
 
+Revision `0071_operation_log_unknown` accepts this outcome in the audit table.
+Run the Cloud release migration before starting the updated runtime. SQLite
+upgrades rebuild the log table, so allow space for the copy. Downgrade to
+`0070` requires that no `unknown` rows remain. Changing a stored outcome
+would invalidate its audit hash. A migration cannot recover earlier dropped
+events.
+
 Streaming scopes live in isolated producer tasks with bounded queues. Closing
 an Agent debug stream cancels its execution. Management-assistant streaming
 retains its existing detached-run behavior; use the explicit stop operation to

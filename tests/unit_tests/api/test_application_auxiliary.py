@@ -185,6 +185,8 @@ async def test_invitation_created_before_delivery_is_cancelled(foundation, monke
     await ap.workspace_settings_service.flush_pending()
     records = (await api.execute('settings.operation_logs.list', context, {}))['records']
     assert [(row['action'], row['outcome']) for row in records] == [('create', 'unknown'), ('member_invite', 'ok')]
+    assert records[0]['status_code'] == 499
+    assert all(row['integrity_ok'] and row['chain_ok'] for row in records)
 
 
 @pytest.mark.asyncio

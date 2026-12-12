@@ -4896,6 +4896,7 @@ const zhHant = {
       ok: '成功',
       denied: '被拒絕',
       error: '失敗',
+      unknown: '結果未知',
     },
     actions: {
       content_publish: '分享內容到 Space',
