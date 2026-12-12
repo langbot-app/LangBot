@@ -4202,6 +4202,16 @@ const enUS = {
       'No passages are available to browse. You can search this knowledge base.',
     passageNumber: 'Passage {{number}}',
     previewUnavailable: 'Preview is unavailable for this file.',
+    vectorIndex: {
+      loadFailed: 'Could not load vector index status.',
+      enableHint: 'Saving builds a vector index for the existing documents.',
+      disableHint:
+        'Saving removes the vector index. Documents remain available for full-text search.',
+      building: 'Building vector index · {{done}} / {{total}} passages',
+      removing: 'Removing vector index…',
+      failed: 'The vector index update failed.',
+      legacy: 'This legacy knowledge base uses its original vector index.',
+    },
     enableVectors: 'Enable vector search',
     vectorRequirements:
       'Requires an embedding model and a vector database. Uses more compute and storage. Hybrid search is the default when enabled.',

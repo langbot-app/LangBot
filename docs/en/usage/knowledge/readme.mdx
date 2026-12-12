@@ -20,6 +20,14 @@ New LangRAG knowledge bases use full-text search with **Enable vector search** o
 
 For semantic search, configure a vector database on the instance, then turn on **Enable vector search** and select an [embedding model](/en/usage/models/readme). The new knowledge base builds both indexes and defaults to hybrid search. Existing vector knowledge bases keep their original backend and index.
 
+### Enabling or disabling vectors for an existing knowledge base
+
+Open **Knowledge base settings**, enable vector search, select an embedding model and save. The instance needs a vector database. LangRAG builds vectors from existing passages in the background. The settings panel shows progress. Full-text search remains available during the build. When the build succeeds, hybrid search becomes the default. If it fails, check the status and retry.
+
+To switch back to full-text search, turn vector search off and save. The background task removes this knowledge base’s vectors. Original files, document text and version history remain available. To switch embedding models, disable vectors and then enable them with the new model. Legacy LangRAG vector knowledge bases continue to use their existing index and retrieval settings.
+
+On single-workspace upgrades, if both the original and workspace-specific collections contain data for a legacy knowledge base, LangRAG continues using the workspace collection and preserves the original collection.
+
 ## Reading documents
 
 Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. PDFs open in the browser’s PDF viewer. The top-right icons open knowledge base settings or the retrieval test in a dialog while you read. Click outside the dialog, use its close button or press Esc to return to the same reading position.

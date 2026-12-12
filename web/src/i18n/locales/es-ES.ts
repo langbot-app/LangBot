@@ -4268,6 +4268,17 @@ const esES = {
       'No hay fragmentos disponibles. Puedes buscar en esta base de conocimiento.',
     passageNumber: 'Fragmento {{number}}',
     previewUnavailable: 'La vista previa no está disponible para este archivo.',
+    vectorIndex: {
+      loadFailed: 'No se pudo cargar el estado del índice vectorial.',
+      enableHint: 'Al guardar se indexarán los documentos existentes.',
+      disableHint:
+        'Al guardar se eliminará el índice vectorial. Los documentos seguirán disponibles en la búsqueda de texto completo.',
+      building: 'Creando el índice vectorial · {{done}} / {{total}} fragmentos',
+      removing: 'Eliminando el índice vectorial…',
+      failed: 'No se pudo actualizar el índice vectorial.',
+      legacy:
+        'Esta base de conocimiento heredada utiliza su índice vectorial original.',
+    },
     enableVectors: 'Activar la búsqueda vectorial',
     vectorRequirements:
       'Requiere un modelo de embeddings y una base de datos vectorial. Consume más recursos de cómputo y almacenamiento. Al activarla, se usa la búsqueda híbrida de forma predeterminada.',

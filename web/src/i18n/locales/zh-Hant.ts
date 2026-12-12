@@ -3956,6 +3956,15 @@ const zhHant = {
     passagesUnavailable: '沒有可瀏覽的片段，可透過檢索測試查找相關內容。',
     passageNumber: '片段 {{number}}',
     previewUnavailable: '此檔案暫不支援預覽。',
+    vectorIndex: {
+      loadFailed: '無法讀取向量索引狀態。',
+      enableHint: '儲存後，將為現有文件建立向量索引。',
+      disableHint: '儲存後，將移除向量索引。文件與全文檢索仍可使用。',
+      building: '正在建立向量索引 · {{done}} / {{total}} 個片段',
+      removing: '正在移除向量索引…',
+      failed: '向量索引更新失敗。',
+      legacy: '此舊版知識庫沿用原有向量索引。',
+    },
     enableVectors: '啟用向量檢索',
     vectorRequirements:
       '需要嵌入模型和向量資料庫，會增加運算與儲存成本。啟用後預設使用混合檢索。',

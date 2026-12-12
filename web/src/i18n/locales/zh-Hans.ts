@@ -3961,6 +3961,15 @@ const zhHans = {
     passagesUnavailable: '没有可浏览的片段，可通过检索测试查找相关内容。',
     passageNumber: '片段 {{number}}',
     previewUnavailable: '此文件暂不支持预览。',
+    vectorIndex: {
+      loadFailed: '无法读取向量索引状态。',
+      enableHint: '保存后，将为现有文档建立向量索引。',
+      disableHint: '保存后，将移除向量索引。文档和全文检索仍可使用。',
+      building: '正在建立向量索引 · {{done}} / {{total}} 个片段',
+      removing: '正在移除向量索引…',
+      failed: '向量索引更新失败。',
+      legacy: '此旧版知识库沿用原有向量索引。',
+    },
     enableVectors: '启用向量检索',
     vectorRequirements:
       '需要嵌入模型和向量库，会增加计算和存储开销。启用后默认使用混合检索。',

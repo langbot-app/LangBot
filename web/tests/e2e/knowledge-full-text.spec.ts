@@ -155,6 +155,14 @@ test('an initialized legacy base keeps its existing vector configuration', async
   );
   await page.goto('/home/knowledge?id=old');
   await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  await expect(
+    page.getByRole('switch', { name: 'Enable vector search' }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText(
+      'This legacy knowledge base uses its original vector index.',
+    ),
+  ).toBeVisible();
   const selects = page.getByRole('combobox');
   await expect(selects.filter({ hasText: 'Tiny' })).toBeVisible();
   await expect(selects.filter({ hasText: 'vector' })).toBeVisible();
@@ -224,4 +232,102 @@ test('a document list refresh during auto-upload does not submit the same file t
   await expect.poll(() => linked).toBe(1);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(uploads).toBe(1);
+});
+
+test('an initialized LangRAG library builds, retries and removes its index from settings', async ({
+  page,
+}) => {
+  let enabled = false;
+  let target: boolean | null = null;
+  let phase = 'idle';
+  const changes: unknown[] = [];
+  const status = () => ({
+    enabled,
+    status: phase,
+    target_enabled: target,
+    processed: 2,
+    total: 5,
+    embedding_model_uuid: enabled || target ? 'model-1' : null,
+    error: phase === 'failed' ? 'failed' : null,
+  });
+  await page.route('**/api/v1/knowledge/bases/toggle', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          base: {
+            uuid: 'toggle',
+            name: 'KB',
+            initialized: true,
+            knowledge_engine_plugin_id: engine.plugin_id,
+            knowledge_engine: engine,
+            retrieval_mode: enabled ? 'hybrid' : 'full_text',
+            creation_settings: enabled
+              ? { embedding_model_uuid: 'model-1' }
+              : {},
+            retrieval_settings: {
+              search_type: enabled ? 'hybrid' : 'full_text',
+            },
+          },
+        },
+      },
+    }),
+  );
+  await page.route(
+    '**/api/v1/knowledge/bases/toggle/vector-index',
+    async (route) => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON();
+        changes.push(body);
+        target = body.enabled;
+        phase = target ? 'enabling' : 'disabling';
+      }
+      await route.fulfill({ json: { code: 0, data: status() } });
+    },
+  );
+  await page.goto('/home/knowledge?id=toggle');
+  const settings = page.getByRole('button', {
+    name: 'Knowledge base settings',
+  });
+  await settings.click();
+  const toggle = page.getByRole('switch', { name: 'Enable vector search' });
+  const saveButton = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await saveButton.click();
+  await expect(
+    page.getByText('Embedding model is required for this engine'),
+  ).toBeVisible();
+  await page
+    .locator('[data-guide="knowledge-vector-model"]')
+    .getByRole('combobox')
+    .click();
+  await page.getByRole('option', { name: 'Tiny', exact: true }).click();
+  await saveButton.click();
+  await expect(page.getByRole('progressbar')).toHaveAttribute('value', '2');
+  await expect(toggle).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await settings.click();
+  await expect(page.getByRole('progressbar')).toBeVisible();
+  phase = 'failed';
+  await expect(page.getByText('The vector index update failed.')).toBeVisible();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByRole('progressbar')).toBeVisible();
+  enabled = true;
+  phase = 'idle';
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(page.getByText(/Saving removes the vector index/)).toBeVisible();
+  await saveButton.click();
+  await expect(page.getByText('Removing vector index…')).toBeVisible();
+  enabled = false;
+  phase = 'idle';
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  expect(changes).toEqual([
+    { enabled: true, embedding_model_uuid: 'model-1' },
+    { enabled: true, embedding_model_uuid: 'model-1' },
+    { enabled: false },
+  ]);
 });

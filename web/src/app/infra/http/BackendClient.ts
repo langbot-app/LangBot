@@ -50,6 +50,7 @@ import type {
   CodexDevicePoll,
 } from '@/app/infra/entities/codex';
 import {
+  type VectorIndexStatus,
   ApiRespProviderRequesters,
   ApiRespProviderRequester,
   ApiRespProviderLLMModels,
@@ -1309,6 +1310,33 @@ export class BackendClient extends BaseHttpClient {
 
   public getKnowledgeBase(uuid: string): Promise<ApiRespKnowledgeBase> {
     return this.get(`/api/v1/knowledge/bases/${uuid}`);
+  }
+
+  public getKnowledgeVectorIndex(
+    uuid: string,
+    config?: RequestConfig,
+  ): Promise<VectorIndexStatus> {
+    return this.get(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/vector-index`,
+      undefined,
+      config,
+    );
+  }
+
+  public setKnowledgeVectorIndex(
+    uuid: string,
+    enabled: boolean,
+    model?: string,
+    config?: RequestConfig,
+  ): Promise<VectorIndexStatus> {
+    return this.put(
+      `/api/v1/knowledge/bases/${encodeURIComponent(uuid)}/vector-index`,
+      {
+        enabled,
+        ...(enabled && model ? { embedding_model_uuid: model } : {}),
+      },
+      config,
+    );
   }
 
   public createKnowledgeBase(base: KnowledgeBase): Promise<{ uuid: string }> {
