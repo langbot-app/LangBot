@@ -82,6 +82,12 @@ LangRAG 内置文本解析器会优先识别 UTF-8 和 Unicode 字节顺序标�
 
 <img width="400px" src="/images/zh/deploy/knowledge/use_kb_in_chat.png" alt="use_kb_in_chat" />
 
+### 查看检索记录
+
+LangRAG 的「观测面板」默认汇总现有知识库的记录。选择单个知识库，可以查看 LangRAG 每次调用的检索方式（全文、向量或混合）、命中数量和耗时。检索失败时可查看原因。只有执行嵌入步骤时，面板才会显示这一步的耗时。选择「全部记录」还可以查看已删除知识库的留存记录。
+
+旧版向量知识库也支持查看记录。切换面板中的知识库不会改变检索配置。
+
 ## 开发自定义 RAG 引擎
 
 如果现有的知识引擎插件不能满足您的需求，您可以开发自己的知识引擎插件。请参阅[组件：知识引擎](/zh/plugin/dev/components/knowledge-engine)了解开发方式。

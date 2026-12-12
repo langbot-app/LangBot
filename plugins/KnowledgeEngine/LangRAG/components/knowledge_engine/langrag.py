@@ -20,7 +20,7 @@ from langbot_plugin.api.entities.builtin.rag import (
 )
 
 from .parser import FileParser
-from .query_rewrite import expand_query_keywords, retrieve_with_rewrite
+from .query_rewrite import expand_query_keywords, retrieve_with_rewrite, search_with_fallback
 from .rerank import llm_rerank, model_rerank
 from .strategies import get_strategy
 from components.observability.telemetry import add_stage_duration, hash_text, telemetry
@@ -95,21 +95,6 @@ def _resolve_retrieval_settings(retrieval_settings: dict) -> dict:
             elif resolved.get("rerank_llm_model_uuid"):
                 resolved["rerank"] = "llm"
     return resolved
-
-
-async def _search_with_auto_fallback(plugin, search_type, **kwargs) -> tuple[list[dict], object]:
-    """Run vector_search and support ``auto`` (hybrid with vector fallback)."""
-    raw_mode = getattr(search_type, "value", search_type)
-    if raw_mode != "auto":
-        results = await plugin.vector_search(search_type=search_type, **kwargs)
-        return results, search_type
-    try:
-        results = await plugin.vector_search(search_type=SearchType.HYBRID, **kwargs)
-        return results, SearchType.HYBRID
-    except Exception:
-        logger.info("LangRAG auto hybrid search unavailable; falling back to vector search")
-        results = await plugin.vector_search(search_type=SearchType.VECTOR, **kwargs)
-        return results, SearchType.VECTOR
 
 
 def _trace_spans(trace_id: str, stage_durations: dict[str, float]) -> list[dict]:
@@ -193,12 +178,16 @@ class LangRAG(KnowledgeEngine):
                 'Host vector_upsert outcome unknown',
             )
 
-        if not embedding_model_uuid:
-            await upsert(None)
-            return len(texts)
-
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
+        if not embedding_model_uuid:
+            try:
+                await upsert(None)
+                return len(texts)
+            finally:
+                if parent_stage_durations is not None:
+                    add_stage_duration(parent_stage_durations, "text_upsert", telemetry.elapsed_ms(started_at))
+
         status = "failed"
         error = None
         vectors_stored = 0
@@ -700,6 +689,7 @@ class LangRAG(KnowledgeEngine):
         started_at = telemetry.start_timer()
         trace_id = telemetry.new_trace_id("retrieval")
         stage_durations: dict[str, float] = {}
+        search_modes: set[str] = set()
         query = context.query
         effective_settings = _resolve_retrieval_settings(context.retrieval_settings)
         top_k = effective_settings.get("top_k", 5)
@@ -783,6 +773,7 @@ class LangRAG(KnowledgeEngine):
                     search_type=search_type,
                     vector_weight=vector_weight,
                     stage_durations=stage_durations,
+                    search_modes=search_modes,
                 )
                 add_stage_duration(
                     stage_durations,
@@ -807,21 +798,17 @@ class LangRAG(KnowledgeEngine):
                         telemetry.elapsed_ms(stage_started),
                     )
 
-                stage_started = telemetry.start_timer()
-                results, search_type = await _search_with_auto_fallback(
+                results = await search_with_fallback(
                     self.plugin,
                     search_type,
+                    stage_durations=stage_durations,
+                    search_modes=search_modes,
                     collection_id=collection_id,
                     query_vector=query_vector,
                     top_k=fetch_k,
                     filters=context.filters or None,
                     query_text=query_text,
                     vector_weight=vector_weight,
-                )
-                add_stage_duration(
-                    stage_durations,
-                    "vector_search",
-                    telemetry.elapsed_ms(stage_started),
                 )
 
             # Post-process (strategy may deduplicate). If reranking is enabled,
@@ -1032,6 +1019,8 @@ class LangRAG(KnowledgeEngine):
             telemetry_status = "failed"
             raise
         finally:
+            if search_modes:
+                search_type = next(iter(search_modes)) if len(search_modes) == 1 else "mixed"
             await self._record_diagnostic(
                 "record_retrieval",
                 telemetry.record_retrieval(

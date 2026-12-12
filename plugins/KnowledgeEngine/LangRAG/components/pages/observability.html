@@ -109,6 +109,11 @@
       box-shadow: var(--shadow);
     }
 
+    #scope { min-width: 0; max-width: min(100%, 240px); text-overflow: ellipsis; }
+    .kb-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+    .mode { text-transform: none; }
+    .mode.hybrid { color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+
     .btn:hover, .select:hover { border-color: var(--accent); }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
     .btn.danger { color: var(--red); }
@@ -122,62 +127,33 @@
     }
 
     .statusline.error { color: var(--red); }
+    .statusline:empty { display: none; }
 
     .health-row {
       display: grid;
-      grid-template-columns: minmax(220px, 0.7fr) minmax(0, 1.3fr);
-      gap: 12px;
+      gap: 10px;
       margin-bottom: 14px;
     }
 
-    .health-card, .alerts-card, .metric, .panel {
+    .metric, .panel {
       border: 1px solid var(--border);
       border-radius: 8px;
       background: var(--surface);
       box-shadow: var(--shadow);
     }
 
-    .health-card {
-      padding: 14px;
-      min-height: 118px;
-    }
-
-    .health-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 12px;
-    }
-
-    .health-title {
-      margin: 0;
-      font-size: 12px;
-      color: var(--muted);
-      text-transform: uppercase;
-      font-weight: 740;
-      letter-spacing: 0.05em;
-    }
-
-    .health-value {
-      font-size: 30px;
-      line-height: 1;
-      font-weight: 780;
-      text-transform: uppercase;
-    }
-
     .health-meta {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 16px;
       color: var(--muted);
       font-variant-numeric: tabular-nums;
     }
 
-    .alerts-card {
-      padding: 14px;
-      min-height: 118px;
-    }
+    .health-meta > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+    .alerts-card .panel-head { margin-bottom: 6px; }
+    .alerts-card h2 { margin: 0; font-size: 13px; }
 
     .alert-list {
       display: grid;
@@ -387,6 +363,7 @@
     }
 
     .table-wrap {
+      container-type: inline-size;
       overflow-x: auto;
       border: 1px solid var(--border);
       border-radius: 8px;
@@ -395,7 +372,7 @@
 
     table {
       width: 100%;
-      min-width: 800px;
+      min-width: 100%;
       border-collapse: collapse;
     }
 
@@ -470,9 +447,16 @@
       color: var(--blue);
     }
 
-    details.trace {
-      min-width: 240px;
+    .event-error {
+      position: sticky;
+      left: 10px;
+      max-width: calc(100cqi - 20px);
+      color: var(--red);
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
+
+    details.trace[open] { min-width: 220px; }
 
     details.trace summary {
       cursor: pointer;
@@ -509,7 +493,7 @@
 
     .bar-row {
       display: grid;
-      grid-template-columns: 118px minmax(0, 1fr) 92px;
+      grid-template-columns: minmax(120px, 36%) minmax(0, 1fr) 88px;
       align-items: center;
       gap: 10px;
     }
@@ -554,15 +538,16 @@
     }
 
     @media (max-width: 1100px) {
-      .summary { grid-template-columns: repeat(2, minmax(136px, 1fr)); }
-      .split, .health-row { grid-template-columns: 1fr; }
+      .summary { grid-template-columns: repeat(auto-fit, minmax(134px, 1fr)); }
+      .split { grid-template-columns: 1fr; }
     }
 
     @media (max-width: 620px) {
       .shell { padding: 12px; }
       .topbar { grid-template-columns: 1fr; }
       .toolbar { justify-content: flex-start; }
-      .summary { grid-template-columns: 1fr; }
+      .metric .value { font-size: 20px; }
+      .summary .metric:last-child { grid-column: 1 / -1; }
       .bar-row { grid-template-columns: 92px minmax(0, 1fr) 74px; }
       .panel-tools { align-items: stretch; }
       .panel-actions { justify-content: flex-start; }
@@ -578,6 +563,9 @@
         <span id="generated-at" class="timestamp" data-i18n="snapshot.none">No snapshot</span>
       </div>
       <div class="toolbar">
+        <select id="scope" class="select" aria-label="Knowledge base">
+          <option value="current" data-i18n="scope.active">Current knowledge bases</option>
+        </select>
         <select id="window-select" class="select" aria-label="Window">
           <option value="1m">1m</option>
           <option value="5m" selected>5m</option>
@@ -586,27 +574,20 @@
         <button id="refresh" class="btn primary" type="button" data-i18n="actions.refresh">Refresh</button>
         <button id="metrics" class="btn" type="button" data-i18n="actions.metrics">Metrics</button>
         <button id="export" class="btn" type="button" data-i18n="actions.export">Export JSON</button>
-        <button id="clear" class="btn danger" type="button" data-i18n="actions.clear">Clear</button>
+        <button id="clear" hidden class="btn danger" type="button" data-i18n="actions.clear">Clear all history</button>
       </div>
     </header>
 
-    <p id="status" class="statusline"></p>
+    <p id="status" class="statusline" role="status"></p>
 
     <section class="health-row">
-      <article class="health-card">
-        <div class="health-head">
-          <p class="health-title" data-i18n="health.title">Health</p>
-          <span id="health-badge" class="badge ok">OK</span>
-        </div>
-        <div id="health-value" class="health-value">OK</div>
-        <div class="health-meta">
-          <span><span data-i18n="health.instance">Instance</span>: <span id="instance-id" class="mono">-</span></span>
-          <span><span data-i18n="health.uptime">Uptime</span>: <span id="uptime">-</span></span>
-          <span><span data-i18n="health.persistence">Persistence</span>: <span id="persistence">-</span></span>
-          <span><span data-i18n="health.history">History</span>: <span id="history">-</span></span>
-        </div>
-      </article>
-      <article class="alerts-card">
+      <div class="health-meta">
+        <span><span data-i18n="health.title">Health</span> <span id="health-badge" class="badge ok">OK</span></span>
+        <span><span data-i18n="health.history">History</span>: <span id="history">-</span></span>
+        <span><span data-i18n="health.persistence">Persistence</span>: <span id="persistence">-</span></span>
+        <span><span data-i18n="health.instance">Instance</span>: <span id="instance-id" class="mono">-</span></span>
+      </div>
+      <article id="alerts-card" class="alerts-card" hidden>
         <div class="panel-head">
           <h2 data-i18n="alerts.title">Alerts</h2>
           <span id="alert-count" class="panel-count">0</span>
@@ -753,6 +734,7 @@
         pageSize: 25,
         retrievalFilter: "",
         exportMode: null,
+        translations: {},
         status: null
       };
 
@@ -764,14 +746,14 @@
         metrics: document.getElementById("metrics"),
         export: document.getElementById("export"),
         clear: document.getElementById("clear"),
+        scope: document.getElementById("scope"),
         windowSelect: document.getElementById("window-select"),
         windowLabel: document.getElementById("window-label"),
         healthBadge: document.getElementById("health-badge"),
-        healthValue: document.getElementById("health-value"),
         instanceId: document.getElementById("instance-id"),
-        uptime: document.getElementById("uptime"),
         persistence: document.getElementById("persistence"),
         history: document.getElementById("history"),
+        alertsCard: document.getElementById("alerts-card"),
         alerts: document.getElementById("alerts"),
         alertCount: document.getElementById("alert-count"),
         windowTable: document.getElementById("window-table"),
@@ -802,7 +784,28 @@
       };
 
       function t(key, fallback) {
-        return window.langbot && langbot.t ? langbot.t(key, fallback || key) : (fallback || key);
+        return state.translations[key] || langbot.t(key, fallback || key);
+      }
+
+      async function translatePage() {
+        // The SDK cannot load relative translations inside an authenticated blob.
+        if (location.protocol === "blob:") {
+          var language = langbot.language;
+          var translations = await langbot.api("/translations", {language: language}, "GET").catch(function () {
+            return {};
+          });
+          if (language !== langbot.language) return;
+          state.translations = translations;
+          document.querySelectorAll("[data-i18n]").forEach(function (el) {
+            el.textContent = t(el.dataset.i18n, el.textContent);
+          });
+        }
+        document.documentElement.lang = langbot.language;
+        els.scope.setAttribute("aria-label", t("table.kb", "Knowledge base"));
+        Array.from(els.pageSize.options).forEach(function (option) {
+          option.textContent = option.value + " / " + t("labels.page", "page");
+        });
+        els.retrievalFilter.placeholder = t("filters.retrieval", "Filter by knowledge base, mode, trace or hash");
       }
 
       function text(value, fallback) {
@@ -825,13 +828,6 @@
       function ms(value) {
         if (value === null || value === undefined) return "-";
         return Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 }) + " ms";
-      }
-
-      function seconds(value) {
-        value = Number(value || 0);
-        if (value >= 3600) return Math.floor(value / 3600) + " h " + Math.floor((value % 3600) / 60) + " m";
-        if (value >= 60) return Math.floor(value / 60) + " m " + Math.floor(value % 60) + " s";
-        return Math.floor(value) + " s";
       }
 
       function shortTime(value) {
@@ -862,13 +858,13 @@
 
       function setBusy(busy) {
         state.loading = busy;
-        [els.refresh, els.clear, els.metrics, els.export].forEach(function (el) { el.disabled = busy; });
+        [els.refresh, els.clear, els.metrics, els.export, els.scope].forEach(function (el) { el.disabled = busy; });
       }
 
       function applyStatus() {
         var status = state.status || {};
         var message = status.key ? t(status.key, status.fallback) : status.message;
-        els.status.textContent = message || "";
+        els.status.textContent = status.key === "statusText.ready" ? "" : message || "";
         els.status.className = status.isError ? "statusline error" : "statusline";
       }
 
@@ -934,7 +930,9 @@
             var value = column.render(row);
             return "<td" + (column.className ? " class=\"" + column.className + "\"" : "") + ">" + value + "</td>";
           }).join("");
-          return "<tr>" + cells + "</tr>";
+          var message = row.error ? '<tr><td colspan="' + columns.length + '"><div class="event-error">' +
+            escapeHtml(row.error) + '</div></td></tr>' : "";
+          return "<tr>" + cells + "</tr>" + message;
         }).join("");
         target.innerHTML = "<div class=\"table-wrap\"><table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table></div>";
       }
@@ -969,7 +967,7 @@
         }
         var max = rows.reduce(function (acc, row) { return Math.max(acc, Number(row.value || 0)); }, 0) || 1;
         target.innerHTML = rows.map(function (row) {
-          var width = Math.max(2, Math.min(100, Number(row.value || 0) / max * 100));
+          var width = Math.max(0, Math.min(100, Number(row.value || 0) / max * 100));
           return [
             "<div class=\"bar-row\">",
             "<div class=\"bar-label\" title=\"", escapeHtml(row.label), "\">", escapeHtml(row.label), "</div>",
@@ -982,6 +980,43 @@
 
       function operationLabel(operation) {
         return t("operation." + operation, operation);
+      }
+
+      function renderScope(snapshot) {
+        var choices = snapshot.knowledge_bases || {};
+        els.scope.replaceChildren();
+        if (!snapshot.names_unavailable) {
+          els.scope.add(new Option(t("scope.active", "Current knowledge bases"), "current"));
+        }
+        Object.keys(choices).forEach(function (key) {
+          els.scope.add(new Option(choices[key], key));
+        });
+        els.scope.add(new Option(t("scope.all", "All records, including deleted bases"), "all"));
+        // An expired selection must stay scoped until the user chooses another base.
+        if (snapshot.scope !== "current" && snapshot.scope !== "all" && !choices[snapshot.scope]) {
+          els.scope.add(new Option(t("scope.expired", "No recent records") + " · " + snapshot.scope, snapshot.scope));
+        }
+        els.scope.value = snapshot.scope;
+        els.clear.hidden = snapshot.scope !== "all";
+      }
+
+      function kbName(row) {
+        return (state.snapshot.knowledge_bases || {})[row.knowledge_base_id_hash] ||
+          row.collection_id || row.knowledge_base_id_hash;
+      }
+
+      function kbCell(row) {
+        return '<div class="kb-name" title="' + escapeHtml(row.collection_id || row.knowledge_base_id_hash) +
+          '">' + escapeHtml(kbName(row)) + '</div>';
+      }
+
+      function modeLabel(row) {
+        return t("mode." + (row.search_type || "unknown"), row.search_type || "Unknown");
+      }
+
+      function modeBadge(row) {
+        var color = {full_text: "ok", vector: "info", hybrid: "hybrid"}[row.search_type] || "";
+        return '<span class="badge mode ' + color + '">' + escapeHtml(modeLabel(row)) + '</span>';
       }
 
       function traceDetails(row) {
@@ -1004,25 +1039,20 @@
         var health = snapshot.health || "ok";
         els.healthBadge.className = "badge " + (health === "ok" ? "ok" : health === "critical" ? "critical" : "warning");
         els.healthBadge.textContent = t("status." + health, health);
-        els.healthValue.textContent = t("status." + health, health);
         els.instanceId.textContent = text(snapshot.instance_id);
-        els.uptime.textContent = seconds(snapshot.uptime_seconds);
         var persistence = snapshot.persistence || {};
         els.persistence.textContent = persistence.enabled ? t("labels.enabled", "enabled") : t("labels.disabled", "disabled");
         els.history.textContent = num(persistence.history_events || 0);
 
         var alerts = snapshot.alerts || [];
         els.alertCount.textContent = num(alerts.length);
-        if (!alerts.length) {
-          els.alerts.innerHTML = "<div class=\"empty\">" + escapeHtml(t("alerts.none", "No active alerts")) + "</div>";
-          return;
-        }
+        els.alertsCard.hidden = alerts.length === 0;
         els.alerts.innerHTML = alerts.map(function (alert) {
           return [
             "<div class=\"alert-item\">",
             severityBadge(alert.severity),
             "<div><div class=\"mono\">", escapeHtml(alert.code), "</div>",
-            "<div class=\"muted wrap\">", escapeHtml(alert.message), "</div></div>",
+            "<div class=\"muted wrap\">", escapeHtml(t("alerts." + alert.code, alert.message)), "</div></div>",
             "</div>"
           ].join("");
         }).join("");
@@ -1049,6 +1079,7 @@
         els.windowLabel.textContent = state.windowKey;
         ["ingest", "retrieval", "embedding_batch", "delete", "all"].forEach(function (operation) {
           var stats = selected[operation] || {};
+          if (operation === "embedding_batch" && !stats.events) return;
           rows.push({
             operation: operation,
             events: stats.events || 0,
@@ -1132,14 +1163,22 @@
             row.knowledge_base_id_hash,
             row.query_hash,
             row.search_type,
+            modeLabel(row),
+            kbName(row),
             row.status,
-            row.error,
-            JSON.stringify(row.retrieval_settings || {})
+            row.error
           ].join(" ").toLowerCase().indexOf(filter) !== -1;
         });
 
         els.ingestCount.textContent = eventCountLabel(ingest);
-        els.retrievalCount.textContent = eventCountLabel(filteredRetrieval) + (filter ? " / " + retrieval.length : "");
+        var counts = new Map();
+        filteredRetrieval.forEach(function (row) {
+          var mode = modeLabel(row);
+          counts.set(mode, (counts.get(mode) || 0) + 1);
+        });
+        els.retrievalCount.textContent = eventCountLabel(filteredRetrieval) +
+          (filter ? " / " + retrieval.length : "") +
+          Array.from(counts, function (pair) { return " · " + pair[0] + " " + num(pair[1]); }).join("");
         els.deleteCount.textContent = eventCountLabel(deletes);
         els.errorCount.textContent = eventCountLabel(errors);
         els.tabIngestCount.textContent = num(ingest.length + deletes.length);
@@ -1150,29 +1189,27 @@
           { label: t("table.time", "Time"), render: function (row) { return escapeHtml(shortTime(row.recorded_at)); } },
           { label: t("table.status", "Status"), render: function (row) { return statusBadge(row.status); } },
           { label: t("table.trace", "Trace"), className: "mono", render: function (row) { return escapeHtml(row.trace_id); } },
-          { label: t("table.kb", "KB"), className: "mono", render: function (row) { return escapeHtml(row.collection_id || row.knowledge_base_id_hash); } },
+          { label: t("table.kb", "KB"), render: kbCell },
           { label: t("table.document", "Document"), className: "mono", render: function (row) { return escapeHtml(row.document_id || row.document_id_hash); } },
           { label: t("table.parser", "Parser"), render: function (row) { return escapeHtml(row.parser_source); } },
           { label: t("table.index", "Index"), render: function (row) { return escapeHtml(row.index_type); } },
           { label: t("table.chunks", "Chunks"), render: function (row) { return escapeHtml(row.chunks_created); } },
           { label: t("table.sections", "Sections"), render: function (row) { return escapeHtml(row.sections_count); } },
-          { label: t("table.duration", "Duration"), render: function (row) { return escapeHtml(ms(row.duration_ms)); } },
-          { label: t("table.error", "Error"), className: "wrap", render: function (row) { return escapeHtml(row.error); } }
+          { label: t("table.duration", "Duration"), render: function (row) { return escapeHtml(ms(row.duration_ms)); } }
         ], ingest);
 
         state.retrievalPage = renderPagedTable(els.retrieval, [els.retrievalPagerTop, els.retrievalPagerBottom], [
           { label: t("table.time", "Time"), render: function (row) { return escapeHtml(shortTime(row.recorded_at)); } },
           { label: t("table.status", "Status"), render: function (row) { return statusBadge(row.status); } },
-          { label: t("table.kb", "KB"), className: "mono", render: function (row) { return escapeHtml(row.collection_id || row.knowledge_base_id_hash); } },
-          { label: t("table.trace", "Trace"), render: traceDetails },
-          { label: t("table.queryHash", "Query Hash"), className: "mono", render: function (row) { return escapeHtml(row.query_hash); } },
-          { label: t("table.search", "Search"), render: function (row) { return escapeHtml(row.search_type); } },
-          { label: t("table.raw", "Raw"), render: function (row) { return escapeHtml(row.raw_count); } },
-          { label: t("table.returned", "Returned"), render: function (row) { return escapeHtml(row.result_count); } },
+          { label: t("table.kb", "KB"), render: kbCell },
+          { label: t("table.search", "Search mode"), render: modeBadge },
+          { label: t("table.returned", "Results"), render: function (row) { return escapeHtml(row.result_count); } },
+          { label: t("table.duration", "Duration"), render: function (row) { return escapeHtml(ms(row.duration_ms)); } },
+          { label: t("table.raw", "Candidates"), render: function (row) { return escapeHtml(row.raw_count); } },
           { label: t("table.references", "Refs"), render: function (row) { return escapeHtml(row.reference_count); } },
           { label: t("table.rerank", "Rerank"), render: function (row) { return escapeHtml(row.reranked === true ? t("labels.yes", "yes") : row.reranked === false ? t("labels.no", "no") : "-"); } },
-          { label: t("table.duration", "Duration"), render: function (row) { return escapeHtml(ms(row.duration_ms)); } },
-          { label: t("table.error", "Error"), className: "wrap", render: function (row) { return escapeHtml(row.error); } }
+          { label: t("table.trace", "Trace"), render: traceDetails },
+          { label: t("table.queryHash", "Query Hash"), className: "mono", render: function (row) { return escapeHtml(row.query_hash); } }
         ], filteredRetrieval, state.retrievalPage, state.pageSize, function (page) {
           state.retrievalPage = page;
           renderRecent(state.snapshot);
@@ -1182,30 +1219,30 @@
           { label: t("table.time", "Time"), render: function (row) { return escapeHtml(shortTime(row.recorded_at)); } },
           { label: t("table.status", "Status"), render: function (row) { return statusBadge(row.status); } },
           { label: t("table.trace", "Trace"), className: "mono", render: function (row) { return escapeHtml(row.trace_id); } },
-          { label: t("table.kb", "KB"), className: "mono", render: function (row) { return escapeHtml(row.collection_id || row.knowledge_base_id_hash); } },
+          { label: t("table.kb", "KB"), render: kbCell },
           { label: t("table.document", "Document"), className: "mono", render: function (row) { return escapeHtml(row.document_id || row.document_id_hash); } },
-          { label: t("table.collection", "Collection"), className: "mono", render: function (row) { return escapeHtml(row.collection_id || row.collection_id_hash); } },
           { label: t("table.deleted", "Deleted"), render: function (row) { return escapeHtml(row.deleted === true ? t("labels.yes", "yes") : row.deleted === false ? t("labels.no", "no") : "-"); } },
-          { label: t("table.vectors", "Vectors"), render: function (row) { return escapeHtml(row.vectors_deleted); } },
-          { label: t("table.duration", "Duration"), render: function (row) { return escapeHtml(ms(row.duration_ms)); } },
-          { label: t("table.error", "Error"), className: "wrap", render: function (row) { return escapeHtml(row.error); } }
+          { label: t("table.removed", "Removed"), render: function (row) { return escapeHtml(row.vectors_deleted); } },
+          { label: t("table.duration", "Duration"), render: function (row) { return escapeHtml(ms(row.duration_ms)); } }
         ], deletes);
 
         renderTable(els.errors, [
           { label: t("table.time", "Time"), render: function (row) { return escapeHtml(shortTime(row.recorded_at)); } },
           { label: t("table.operation", "Operation"), render: function (row) { return escapeHtml(operationLabel(row.operation)); } },
           { label: t("table.status", "Status"), render: function (row) { return statusBadge(row.status); } },
+          { label: t("table.kb", "KB"), render: kbCell },
+          { label: t("table.search", "Search mode"), render: function (row) { return row.search_type ? modeBadge(row) : "-"; } },
           { label: t("table.trace", "Trace"), className: "mono", render: function (row) { return escapeHtml(row.trace_id); } },
-          { label: t("table.kb", "KB"), className: "mono", render: function (row) { return escapeHtml(row.collection_id || row.knowledge_base_id_hash); } },
           { label: t("table.document", "Document"), className: "mono", render: function (row) { return escapeHtml(row.document_id || row.document_id_hash); } },
           { label: t("table.query", "Query"), className: "mono", render: function (row) { return escapeHtml(row.query_hash); } },
-          { label: t("table.duration", "Duration"), render: function (row) { return escapeHtml(ms(row.duration_ms)); } },
-          { label: t("table.message", "Message"), className: "wrap", render: function (row) { return escapeHtml(row.error); } }
+          { label: t("table.duration", "Duration"), render: function (row) { return escapeHtml(ms(row.duration_ms)); } }
         ], errors);
       }
 
       function renderSnapshot(snapshot) {
+        var changed = state.snapshot !== snapshot;
         state.snapshot = snapshot;
+        renderScope(snapshot);
         els.generatedAt.textContent = t("snapshot.label", "Snapshot") + " " + shortTime(snapshot.generated_at);
         renderHealth(snapshot);
         renderSummary(snapshot);
@@ -1214,6 +1251,10 @@
         renderLatency(snapshot);
         renderStages(snapshot);
         renderRecent(snapshot);
+        if (!changed) return;
+        if (state.tab !== "export") state.exportMode = null;
+        else if (state.exportMode === "metrics") els.exportBody.value = "";
+        else showExport();
       }
 
       function renderExportHeader() {
@@ -1224,19 +1265,22 @@
         els.exportSize.textContent = num((els.exportBody.value || "").length) + " " + t("labels.bytes", "bytes");
       }
 
-      function refreshPlaceholders() {
-        els.retrievalFilter.placeholder = t("filters.retrieval", "Filter by trace, hash, search type");
-      }
-
       async function loadSnapshot() {
         if (state.loading) return;
         setBusy(true);
         setStatusKey("statusText.refreshing", "Refreshing...", false);
         try {
-          var snapshot = await langbot.api("/snapshot", null, "GET");
+          var snapshot = await langbot.api("/snapshot", {scope: els.scope.value}, "GET");
+          if (state.snapshot && state.snapshot.scope !== snapshot.scope) {
+            state.retrievalPage = 1;
+            state.retrievalFilter = els.retrievalFilter.value = "";
+          }
           renderSnapshot(snapshot);
-          setStatusKey("statusText.ready", "Ready", false);
+          if (state.exportMode === "metrics") await loadMetrics();
+          if (snapshot.names_unavailable) setStatusKey("scope.unavailable", "Showing identifiers", true);
+          else setStatusKey("statusText.ready", "Ready", false);
         } catch (err) {
+          if (state.snapshot) els.scope.value = state.snapshot.scope;
           if (err && err.message) {
             setStatus(err.message, true);
           } else {
@@ -1252,8 +1296,9 @@
         setBusy(true);
         setStatusKey("statusText.clearing", "Clearing...", false);
         try {
-          var snapshot = await langbot.api("/clear", {}, "POST");
+          var snapshot = await langbot.api("/clear", {scope: els.scope.value}, "POST");
           renderSnapshot(snapshot);
+          if (state.exportMode === "metrics") await loadMetrics();
           setStatusKey("statusText.cleared", "Cleared", false);
         } catch (err) {
           if (err && err.message) {
@@ -1266,15 +1311,19 @@
         }
       }
 
+      async function loadMetrics() {
+        var payload = await langbot.api("/metrics", {scope: els.scope.value}, "GET");
+        state.exportMode = "metrics";
+        els.exportBody.value = payload.body || "";
+        renderExportHeader();
+      }
+
       async function showMetrics() {
         if (state.loading) return;
         setBusy(true);
         try {
-          var payload = await langbot.api("/metrics", null, "GET");
+          await loadMetrics();
           setActiveTab("export");
-          state.exportMode = "metrics";
-          els.exportBody.value = payload.body || "";
-          renderExportHeader();
           setStatusKey("statusText.metricsReady", "Metrics ready", false);
         } catch (err) {
           if (err && err.message) {
@@ -1297,6 +1346,7 @@
         setStatusKey("statusText.exportReady", "JSON export ready", false);
       }
 
+      els.scope.addEventListener("change", loadSnapshot);
       els.refresh.addEventListener("click", loadSnapshot);
       els.clear.addEventListener("click", clearSnapshot);
       els.metrics.addEventListener("click", showMetrics);
@@ -1334,14 +1384,14 @@
         });
       });
 
-      langbot.onLanguageChange(function () {
-        refreshPlaceholders();
+      langbot.onLanguageChange(async function () {
+        await translatePage();
         if (state.snapshot) renderSnapshot(state.snapshot);
         renderExportHeader();
         applyStatus();
       });
-      langbot.onReady(function () {
-        refreshPlaceholders();
+      langbot.onReady(async function () {
+        await translatePage();
         loadSnapshot();
       });
     })();

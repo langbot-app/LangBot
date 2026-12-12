@@ -767,6 +767,8 @@ class LangRAGTelemetry:
                 "collection_id": event.get("collection_id"),
                 "collection_id_hash": event.get("collection_id_hash"),
                 "query_hash": event.get("query_hash"),
+                "knowledge_base_id_hash": event.get("knowledge_base_id_hash"),
+                "search_type": event.get("search_type"),
                 "error": event.get("error") or "operation failed",
             }
         )

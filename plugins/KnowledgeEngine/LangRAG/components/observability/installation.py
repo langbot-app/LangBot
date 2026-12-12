@@ -7,13 +7,34 @@ import json
 import logging
 
 from components.shared_state import SerialState
-from .telemetry import LangRAGTelemetry
+from .telemetry import LangRAGTelemetry, hash_text
 
 logger = logging.getLogger(__name__)
 
 KEY = 'langrag.telemetry.v1'
 MAX_BYTES = 192 * 1024
 MAX_EVENTS = 100
+
+
+def _restore_search_stages(event):
+    # Older records used the SDK method name even for lexical and hybrid
+    # searches. Relabel the snapshot only, without rewriting stored history.
+    mode = event.get('search_type')
+    if mode in ('vector', 'mixed'):
+        return
+    stage = mode + '_search' if mode in ('full_text', 'hybrid') else 'search'
+    timings = event.get('stage_durations_ms') or {}
+    for prefix in ('', 'rewrite_'):
+        old = prefix + 'vector_search'
+        if old in timings:
+            timings[prefix + stage] = timings.pop(old)
+            for span in event.get('trace_spans') or []:
+                if span.get('name') == old:
+                    span['name'] = prefix + stage
+                    if span.get('span_id') == f"{event.get('trace_id')}:{old}":
+                        span['span_id'] = f"{event['trace_id']}:{prefix}{stage}"
+    if mode == 'full_text':
+        (event.get('retrieval_settings') or {}).pop('vector_weight', None)
 
 
 class InstallationTelemetry:
@@ -40,7 +61,7 @@ class InstallationTelemetry:
         if plugin is not None:
             plugin.telemetry_serial_state = self._state
 
-    async def _load(self):
+    async def _events(self):
         events = []
         if KEY in await self.plugin.get_plugin_storage_keys():
             raw = await self.plugin.get_plugin_storage(KEY)
@@ -49,10 +70,15 @@ class InstallationTelemetry:
             events = json.loads(raw)
             if not isinstance(events, list) or len(events) > MAX_EVENTS:
                 raise ValueError('Invalid telemetry snapshot')
-        store = LangRAGTelemetry(max_history_events=MAX_EVENTS)
         for event in events:
             if not isinstance(event, dict) or not event.get('operation'):
                 raise ValueError('Invalid telemetry event')
+        return events
+
+    @staticmethod
+    def _replay(events):
+        store = LangRAGTelemetry(max_history_events=MAX_EVENTS)
+        for event in events:
             store._record_event(event, persist=False)
         store._loaded_event_count = len(events)
         return store
@@ -80,7 +106,7 @@ class InstallationTelemetry:
     async def _record(self, method, kwargs):
         async def record():
             try:
-                store = await self._load()
+                store = self._replay(await self._events())
                 getattr(store, method)(**kwargs)
                 await self._persist(store)
             except Exception:
@@ -101,12 +127,54 @@ class InstallationTelemetry:
     async def record_delete(self, **kwargs):
         await self._record('record_delete', kwargs)
 
-    async def snapshot(self):
-        return await self._transaction(self._snapshot)
-
-    async def _snapshot(self):
-        store = await self._load()
+    async def snapshot(self, scope=None):
+        events = await self._transaction(self._events)
+        # Resolve names only for the Page, never on the ingest or query path.
+        directory = {}
+        names_unavailable = False
+        if scope is not None:
+            # Older embedding batches only carry a collection id, which can
+            # differ from the knowledge base id for legacy collections.
+            owners = {
+                e['collection_id']: e['knowledge_base_id_hash'] for e in events
+                if e.get('collection_id') and e.get('knowledge_base_id_hash')
+            }
+            for event in events:
+                if not event.get('knowledge_base_id_hash'):
+                    cid = event.get('collection_id')
+                    event['knowledge_base_id_hash'] = owners.get(cid) or hash_text(cid)
+            keys = {e['knowledge_base_id_hash'] for e in events}
+            try:
+                bases = await self.plugin.list_knowledge_bases()
+            except Exception:
+                # Scoped diagnostics must still work if knowledge.read is unavailable.
+                logger.warning('Cannot resolve knowledge base names for diagnostics')
+                names_unavailable = True
+                directory = {key: key for key in keys if key}
+                if scope == 'current':
+                    scope = 'all'
+            else:
+                for base in bases:
+                    key = hash_text(base['uuid'])
+                    if key in keys:
+                        directory[key] = base['name']
+            if scope == 'current':
+                events = [e for e in events if e['knowledge_base_id_hash'] in directory]
+            elif scope != 'all':
+                events = [e for e in events if e['knowledge_base_id_hash'] == scope]
+        for event in events:
+            if event['operation'] == 'retrieval':
+                _restore_search_stages(event)
+        store = self._replay(events)
         result = store.snapshot()
+        if scope is not None:
+            result.update(scope=scope, knowledge_bases=directory, names_unavailable=names_unavailable)
+            # Keep the unfiltered API schema for existing collectors. Scoped
+            # exports should not imply there was an embedding stage.
+            if 'embedding_batch.total' not in result['counters']:
+                result['averages'].pop('embedding_batch.duration_ms', None)
+                for window in result['windows'].values():
+                    window.pop('embedding_batch', None)
         result['persistence'] = {
             'enabled': True, 'path': 'sdk:plugin-storage',
             'loaded_events': store._loaded_event_count,
@@ -116,12 +184,8 @@ class InstallationTelemetry:
         result['health'] = store._health(result['alerts'])
         return result
 
-    async def prometheus(self):
-        return await self._transaction(self._prometheus)
-
-    async def _prometheus(self):
-        store = await self._load()
-        return store.prometheus(await self._snapshot())
+    async def prometheus(self, scope=None):
+        return LangRAGTelemetry().prometheus(await self.snapshot(scope))
 
     async def clear(self):
         async def clear():

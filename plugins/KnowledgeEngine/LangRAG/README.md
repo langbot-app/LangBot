@@ -121,13 +121,20 @@ LangRAG consumes those parser outputs directly during ingestion, which generally
 
 ## Observability Page
 
-LangRAG includes a WebUI Page named **Observability**. It shows recent ingest,
-retrieval, delete, and embedding events, plus production-oriented diagnostics:
+On the **Observability** page, select a knowledge base with recorded activity,
+including a legacy vector knowledge base. This filters the view without
+changing retrieval settings. The default view covers current knowledge bases.
+Select **All records** to include retained events from deleted bases.
+Each retrieval shows the search mode requested by LangRAG
+(full-text, vector, or hybrid), result count, duration, and any failure reason.
+Embedding time appears only when the embedding step ran.
+
+### Ingestion, deletion, and retrieval diagnostics
 
 - 1m / 5m / 1h operation windows, rates, error rates, and zero-result rates
 - latency averages plus p50 / p95 / p99 / max values
-- ingest and retrieval stage timings, including parser, chunking, embedding,
-  vector search, rerank, context expansion, and vector upsert stages
+- stage timings for document parsing, chunking, indexing, search, reranking,
+  and context expansion
 - retrieval quality signals such as zero-result rate, Top-K fill rate, reference
   coverage, rerank usage, and filtered-query rate
 - active alerts for high error rate, retrieval zero results, high p95 latency,

@@ -250,6 +250,14 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plugin.search["search_type"], SearchType.FULL_TEXT)
         self.assertEqual(plugin.search["query_text"], "星港")
         self.assertEqual(response.results[0].content[0]["text"], "# 星港列车")
+        recent = (await plugin.telemetry.snapshot())["recent"]
+        self.assertEqual(recent["embedding"], [])
+        self.assertIn("text_upsert", recent["ingest"][0]["stage_durations_ms"])
+        self.assertEqual(recent["retrieval"][0]["search_type"], "full_text")
+        stages = response.metadata["stage_durations_ms"]
+        self.assertIn("full_text_search", stages)
+        self.assertNotIn("vector_search", stages)
+        self.assertNotIn("query_embedding", stages)
 
     async def test_full_markdown_is_captured_before_chunking_and_can_be_read_without_indexing(self):
         plugin = ControllableStoragePlugin()
@@ -547,6 +555,9 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertEqual(hybrid_plugin.search_modes, [SearchType.HYBRID])
+        hybrid = (await hybrid_plugin.telemetry.snapshot())["recent"]["retrieval"][0]
+        self.assertEqual(hybrid["search_type"], "hybrid")
+        self.assertIn("hybrid_search", hybrid["stage_durations_ms"])
 
         fallback_plugin = AutoFallbackPlugin(fail_hybrid=True)
         await attach_installation_state(fallback_plugin)
@@ -560,6 +571,9 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertEqual(fallback_plugin.search_modes, [SearchType.HYBRID, SearchType.VECTOR])
+        fallback = (await fallback_plugin.telemetry.snapshot())["recent"]["retrieval"][0]
+        self.assertEqual(fallback["search_type"], "vector")
+        self.assertIn("vector_search", fallback["stage_durations_ms"])
 
     async def test_retrieve_preset_balanced_and_high_precision(self):
         engine = LangRAG()
