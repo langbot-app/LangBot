@@ -4,9 +4,13 @@ import argparse
 import json
 import os
 from pathlib import Path, PurePosixPath
+import runpy
+import shlex
+import subprocess
 import sys
 
 
+ROOT = Path(__file__).resolve().parents[1]
 UNIT_AREAS = {
     'agent': ('agent', 'pipeline', 'provider'),
     'alerts': ('api', 'cloud', 'core', 'telemetry', 'workspace'),
@@ -226,11 +230,152 @@ def verify_gate(needs):
         print(f'{job}: {actual}')
 
 
+def changed_paths(base, root=ROOT):
+    """Include branch changes and local edits, even when unstaged edits undo a staged change."""
+    if not base or base.startswith('-'):
+        raise ValueError('Expected a Git base revision')
+    diff = ('diff', '--name-only', '--no-renames', '-z')
+    paths = set()
+    for args in (
+        (*diff, f'{base}...HEAD', '--'),
+        (*diff, '--cached', '--'),
+        (*diff, '--'),
+        ('ls-files', '--others', '--exclude-standard', '-z'),
+    ):
+        data = subprocess.check_output(['git', *args], cwd=root)
+        paths.update(os.fsdecode(name) for name in data.split(b'\0') if name)
+    return sorted(paths)
+
+
+def suggest(paths):
+    """Suggest local checks without running them or changing the CI plan."""
+    files = {PurePosixPath(path) for path in paths}
+    if any(not path.parts or path.is_absolute() or '..' in path.parts for path in files):
+        raise ValueError('Expected repository-relative paths without ..')
+    paths = sorted(path.as_posix() for path in files)
+    classify = runpy.run_path(str(ROOT / '.github/actions/classify-test-changes/classify.py'))['classify']
+    lanes = classify(paths)
+    commands = []
+    notes = []
+
+    def pytest(reason, *args):
+        for target in args:
+            if target.startswith(('tests/', 'tools/')) and not (ROOT / target.split('::')[0]).exists():
+                notes.append(f'Missing test target {target}. Review its replacement before accepting the change.')
+                return
+        command = shlex.join(['uv', 'run', '--no-sync', 'pytest', '-q', '-rs', *args])
+        commands.append({'command': command, 'reason': reason})
+
+    def touches(*prefixes):
+        return any(path.startswith(prefixes) for path in paths)
+
+    test_dirs = tuple(prefix + '/' for prefix in (*TEST_ROOTS, 'tools/tests'))
+    focused = set()
+    for path in files:
+        if path.as_posix().startswith(test_dirs) and path.match('test_*.py'):
+            target = path.as_posix()
+        elif path.parts[:3] == ('src', 'langbot', 'pkg') and len(path.parts) >= 5 and path.suffix == '.py':
+            target = f'tests/unit_tests/{path.parts[3]}/test_{path.stem}.py'
+        else:
+            continue
+        if (ROOT / target).is_file():
+            focused.add(target)
+    services = {path for path in focused if path.startswith(('tests/e2e/', 'tests/integration/'))}
+    if focused - services:
+        pytest('Changed tests and same-name unit tests.', *sorted(focused - services))
+    retry_tests = 'tests/unit_tests/provider/test_mock_llm_fault_amplification.py'
+    if touches(
+        'tests/utils/mock_llm.py', 'tools/base/fake_llm', 'tools/runners/mock_llm.py', 'tools/fixtures/mock_llm'
+    ):
+        if retry_tests not in focused:
+            pytest('Check real HTTP attempts and retry budgets.', retry_tests)
+    if touches(
+        'tests/e2e/utils/runner_runtime.py',
+        'tests/e2e/utils/http_bot.py',
+        'tests/e2e/utils/qa_runner_plugin.py',
+        'src/langbot/pkg/platform/adapters/http_bot/',
+    ):
+        pytest(
+            'Check signed ingress, installed Runner and observable replies.',
+            'tests/e2e/test_runner_plugin_runtime.py::test_http_bot_plugin_lifecycle',
+        )
+    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/', 'tests/e2e/utils/local_agent.py'):
+        pytest(
+            'Verify the retrieval query and the context sent to the model.',
+            'tests/e2e/test_local_runner_fake_provider.py::test_local_runner_retrieves_authorized_rag_context_through_host_action',
+        )
+    if touches('src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tests/utils/box.py'):
+        pytest(
+            'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
+            'tests/integration/box/test_outbox_export.py',
+        )
+    if touches('src/langbot/pkg/platform/botmgr.py', 'src/langbot/pkg/workflow/'):
+        pytest(
+            'BotMgr routes OneBot commands into workflows. The general E2E job excludes this file.',
+            'tests/e2e/test_workflow_e2e.py::test_workflow_command_and_webhook_triggers',
+        )
+    if touches('src/langbot/pkg/provider/', 'tests/e2e/utils/local_agent.py', 'plugins/Runner/LocalAgent/'):
+        pytest(
+            'Verify concurrent LocalAgent turns through the installed plugin and shared provider.',
+            'tests/e2e/test_local_runner_fake_provider.py',
+            '--required-suite',
+            'shared_provider_concurrency',
+        )
+    for path in sorted(services):
+        pytest('Changed service test. Check its prerequisites and opt-in settings first.', path)
+    if touches('tools/', '.github/actions/', '.github/workflows/') and 'core' in lanes:
+        pytest('Check regression tools and CI wiring.', 'tools/tests')
+    if 'core' in lanes:
+        unit, integration = select_core_tests(paths, bool({'core_full', 'compatibility'} & lanes), ROOT)
+        if unit == FULL[0]:
+            notes.append('Shared inputs, removed tests or unmapped code select full Core unit and fast integration.')
+        pytest('Broader Core unit and smoke targets from CI.', *unit)
+        if integration:
+            pytest(
+                'Run fast integration checks, excluding dedicated Runtime and Box jobs.',
+                *integration,
+                '-m',
+                'not slow and not sdk_core',
+                '--ignore=tests/integration/box',
+                '--ignore=tests/integration/skill/test_runtime_artifact_cache.py',
+            )
+    if 'sdk' in lanes:
+        pytest('Core and in-tree SDK protocol contracts.', 'tests/integration/plugin', '--required-suite', 'sdk_core')
+    if touches('src/langbot/pkg/agent/', 'tests/e2e/utils/local_agent.py', 'plugins/Runner/LocalAgent/'):
+        pytest('LocalAgent tool, ledger, RAG and Box contracts require Docker.', '--required-suite', 'local_agent')
+    if 'persistence' in lanes:
+        notes.append('Check migrations on SQLite and a disposable PostgreSQL database. See test-migrations.yml.')
+    if 'frontend' in lanes:
+        notes.append('Check affected browser flows separately with web/tests/e2e or skills/bin/lbs.')
+    if commands:
+        notes.append('Suggestions only. Skips are unverified. See dev-docs/CROSS_COMPONENT_TESTING.md for setup.')
+    elif paths:
+        notes.append('No Core pytest command mapped. Check the affected component separately.')
+    else:
+        notes.append('No changes found.')
+    return {'paths': paths, 'lanes': sorted(lanes), 'commands': commands, 'notes': notes}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('plan', 'gate'))
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('plan', help='Select Core jobs in CI')
+    commands.add_parser('gate', help='Verify selected Core jobs in CI')
+    local = commands.add_parser(
+        'suggest',
+        help='Suggest local tests for a change as JSON',
+        description='Print suggested checks for the repository root. Does not run tests or fetch Git refs.',
+    )
+    source = local.add_mutually_exclusive_group(required=True)
+    source.add_argument('--base', help='Compare from the merge base with HEAD, including local and untracked files')
+    source.add_argument('--paths', nargs='+', help='Explicit repository-relative files, including both sides of moves')
     args = parser.parse_args()
-    if args.command == 'plan':
+    if args.command == 'suggest':
+        try:
+            print(json.dumps(suggest(args.paths or changed_paths(args.base)), indent=2))
+        except (ValueError, subprocess.CalledProcessError) as exc:
+            local.error(str(exc))
+    elif args.command == 'plan':
         data = build_plan()
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
             for key, value in data.items():
@@ -243,6 +388,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (KeyError, OSError, ValueError) as exc:
+    except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)

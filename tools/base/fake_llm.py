@@ -4,6 +4,7 @@ import base64
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from pathlib import Path
 import math
 import re
 import socket
@@ -17,6 +18,7 @@ from .fake_llm_control import MockControl, mark_timing, time_fields
 from .fake_llm_fixture import select_fixture_message
 
 
+DEFAULT_SCENARIOS = Path(__file__).resolve().parents[1] / 'fixtures/mock_llm_scenarios.json'
 MAX_BODY_BYTES = 1024 * 1024
 USAGE = {'prompt_tokens': 10, 'completion_tokens': 5, 'total_tokens': 15}
 GROUP_TURN = re.compile(r'LB_GROUP=(\S+) LB_TURN=(\d+) LB_TOKEN=([a-f0-9]+) LB_PREVIOUS=(none|[a-f0-9]+)')
@@ -99,7 +101,7 @@ def group_ack(messages, start):
     return f' GROUP_ACK={token}'
 
 
-def mock_embeddings(body):
+def mock_embeddings(body, fixed_vector=None):
     """Return deterministic normalized token hashes, not semantic model inference."""
     inputs = body.get('input')
     inputs = [inputs] if isinstance(inputs, str) else inputs
@@ -109,7 +111,7 @@ def mock_embeddings(body):
         or any(not isinstance(text, str) or not text for text in inputs)
     ):
         raise ValueError('embedding input must contain 1..128 non-empty strings')
-    dimensions = body.get('dimensions', 384)
+    dimensions = body.get('dimensions', len(fixed_vector) if fixed_vector else 384)
     if isinstance(dimensions, bool) or not isinstance(dimensions, int) or not 1 <= dimensions <= 4096:
         raise ValueError('embedding dimensions must be an integer in 1..4096')
     encoding = body.get('encoding_format', 'float')
@@ -117,14 +119,19 @@ def mock_embeddings(body):
         raise ValueError('embedding encoding_format must be float or base64')
     data = []
     for index, text in enumerate(inputs):
-        vector = [0.0] * dimensions
-        for token in re.findall(r'\w+', text.casefold()) or [text]:
-            digest = hashlib.sha256(token.encode()).digest()
-            vector[int.from_bytes(digest[:4], 'little') % dimensions] += 1 if digest[4] % 2 else -1
-        norm = math.sqrt(sum(value * value for value in vector))
-        if not norm:
-            vector[0], norm = 1.0, 1.0
-        vector = [value / norm for value in vector]
+        if fixed_vector is not None:
+            if len(fixed_vector) != dimensions:
+                raise ValueError('requested dimensions differ from the configured vector')
+            vector = fixed_vector
+        else:
+            vector = [0.0] * dimensions
+            for token in re.findall(r'\w+', text.casefold()) or [text]:
+                digest = hashlib.sha256(token.encode()).digest()
+                vector[int.from_bytes(digest[:4], 'little') % dimensions] += 1 if digest[4] % 2 else -1
+            norm = math.sqrt(sum(value * value for value in vector))
+            if not norm:
+                vector[0], norm = 1.0, 1.0
+            vector = [value / norm for value in vector]
         embedding = (
             base64.b64encode(struct.pack(f'<{dimensions}f', *vector)).decode() if encoding == 'base64' else vector
         )
@@ -509,7 +516,7 @@ class Handler(BaseHTTPRequestHandler):
                 if embedding != (scenario.get('kind') == 'embedding'):
                     raise ValueError('model does not support this endpoint')
             if embedding:
-                payload = mock_embeddings(body)
+                payload = mock_embeddings(body, scenario.get('vector'))
             elif fixture_chat:
                 config, record = control.begin(body, entry, path)
                 message = select_fixture_message(body, self.server.fixture, config, record['id'])
@@ -854,6 +861,16 @@ def validate_scenarios(scenarios):
             raise ValueError(f'{name}: stall_after_chunks and stall_seconds must be set together')
         if scenario.get('embedding_fault') not in (None, 'count', 'dimension'):
             raise ValueError(f'{name}: embedding_fault must be count or dimension')
+        if 'vector' in scenario:
+            vector = scenario['vector']
+            if (
+                scenario.get('kind') != 'embedding'
+                or not isinstance(vector, list)
+                or not 1 <= len(vector) <= 4096
+                or 'embedding_fault' in scenario
+                or any(type(value) not in (int, float) or not math.isfinite(value) for value in vector)
+            ):
+                raise ValueError(f'{name}: vector requires 1..4096 finite embedding values and no embedding_fault')
         if scenario.get('kind') == 'embedding':
             if any(
                 key in scenario

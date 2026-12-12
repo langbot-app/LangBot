@@ -18,7 +18,7 @@ import httpx
 import pytest
 import yaml
 
-from tests.e2e.test_runner_plugin_runtime import _free_port, _init_and_auth
+from tests.e2e.utils.runner_runtime import free_port, init_and_auth
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
 from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
 from tests.integration.skill.test_persistent_skill_replicas import (
@@ -99,7 +99,7 @@ def core_pair(tmp_path, monkeypatch, core_pair_configure):
     def create(name):
         root = tmp_path / name
         root.mkdir()
-        port = _free_port()
+        port = free_port()
         assert all(replica.process.port != port for replica in created)
         path = create_minimal_config(root, port=port)
         create_test_directories(root)
@@ -141,7 +141,7 @@ def core_pair(tmp_path, monkeypatch, core_pair_configure):
     try:
         a = create('core-a')
         _start(a)
-        token = _init_and_auth(a.client)
+        token = init_and_auth(a.client)
         b = create('core-b')
         _start(b)
         assert a.process.process.pid != b.process.process.pid

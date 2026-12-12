@@ -1,5 +1,7 @@
 # Deterministic model faults
 
+In pytest, `backend = mock_llm()` serves the bundled model scenarios below. For deterministic vectors, use `mock_llm({'embed': {'kind': 'embedding', 'vector': [0.1, 0.2, 0.3]}})`. The response repeats the specified vector for each input. A requested dimension must match its length. Use separate servers to isolate recovery counters and request logs.
+
 Run the test backend with Python 3.11 or newer:
 
 ```sh

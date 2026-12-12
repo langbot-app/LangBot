@@ -1,16 +1,20 @@
 """Summarize a completed Core regression run from its saved evidence."""
 
 import argparse
+import json
 from pathlib import Path
 import sys
-from tools.capabilities.report import summarize
+from tools.capabilities.report import diagnose, summarize
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description=__doc__, epilog='Prints Markdown to stdout. Failed or incomplete runs exit with status 1.'
+        description=__doc__,
+        epilog='diagnose prints JSON for a smoke or scenarios directory. Other modes print Markdown. Non-passes exit 1.',
     )
-    parser.add_argument('mode', choices=('api-fixed', 'api-daily', 'daily', 'core-smoke'), help='Expected kind of run')
+    parser.add_argument(
+        'mode', choices=('diagnose', 'api-fixed', 'api-daily', 'daily', 'core-smoke'), help='Expected kind of run'
+    )
     parser.add_argument('run_dir', type=Path, help='Run directory containing gate/ and plugins/')
     parser.add_argument('--sha', help='Core revision to show in the heading')
     parser.add_argument(
@@ -20,8 +24,16 @@ def main():
     )
     args = parser.parse_args()
     try:
-        passed = summarize(args.mode, args.run_dir, args.sha, args.step_outcome)
+        if args.mode == 'diagnose':
+            report = diagnose(args.run_dir)
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+            passed = report['verdict'] == 'passed'
+        else:
+            passed = summarize(args.mode, args.run_dir, args.sha, args.step_outcome)
     except (OSError, ValueError, KeyError, TypeError) as exc:
+        if args.mode == 'diagnose':
+            print(json.dumps({'verdict': 'incomplete', 'errors': [str(exc)]}))
+            sys.exit(1)
         print(f'Regression report: FAIL / incomplete\n\n- Could not read run evidence: {exc}')
         passed = False
     sys.exit(0 if passed else 1)

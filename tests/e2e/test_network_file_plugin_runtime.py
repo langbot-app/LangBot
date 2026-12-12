@@ -30,21 +30,15 @@ import pytest
 import yaml
 
 from langbot.pkg.platform.sources import http_bot_signing as signing
-from tests.e2e import test_runner_plugin_runtime as runtime_tests
-from tests.e2e.test_runner_plugin_runtime import (
+from tests.e2e.utils.qa_runner_plugin import write_qa_runner_plugin
+from tests.e2e.utils.runner_runtime import (
     QA_RUNNER_ID,
-    _ensure_qa_plugin,
-    _init_and_auth,
-    _wait_for_qa_runner,
-    _write_qa_runner_plugin,
+    ensure_qa_plugin,
+    init_and_auth,
+    wait_for_runner,
 )
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
 from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
-
-runner_client = runtime_tests.runner_client
-runner_e2e_port = runtime_tests.runner_e2e_port
-runner_runtime_ports = runtime_tests.runner_runtime_ports
-runner_runtime_process = runtime_tests.runner_runtime_process
 
 pytestmark = [
     pytest.mark.e2e,
@@ -57,7 +51,7 @@ _SECRET = 'network-plugin-e2e-only-secret'
 _PERMISSIONS = '/api/v1/plugins/e2e/agent-runner-qa/permissions'
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def network_process_env():
     with pytest.MonkeyPatch.context() as patch:
         for name in ('LANGBOT_BOX_CONFIG', 'LANGBOT_BOX_INSTANCE_ID'):
@@ -65,7 +59,7 @@ def network_process_env():
         yield patch
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def runner_e2e_tmpdir(network_process_env):
     # A root-mapped jail cannot traverse another UID's private checkout ancestors.
     root = (
@@ -85,7 +79,7 @@ def runner_e2e_tmpdir(network_process_env):
 
 
 def _write_file_runner(plugin_root):
-    _write_qa_runner_plugin(plugin_root)
+    write_qa_runner_plugin(plugin_root)
     manifest_path = plugin_root / 'manifest.yaml'
     manifest = yaml.safe_load(manifest_path.read_text())
     manifest['spec']['components'] = {'Runner': {'fromDirs': [{'path': 'components/runner/'}]}}
@@ -204,7 +198,7 @@ def _write_file_runner(plugin_root):
     )
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports, network_process_env):
     directory = runner_e2e_tmpdir
     backend = os.environ.get('LANGBOT_CORE_NETWORK_BACKEND', 'host')
@@ -278,7 +272,7 @@ def _provider_presence(info, expected, config):
         asyncio.run(check())
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def runner_langbot_process(runner_e2e_config_path, runner_e2e_port, runner_e2e_tmpdir, runner_runtime_process):
     box_config = yaml.safe_load(runner_e2e_config_path.read_text())['box']
 
@@ -440,10 +434,10 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     file_source,
 ):
     client = runner_client
-    token = _init_and_auth(client)
+    token = init_and_auth(client)
     runner_langbot_process.token = token
     headers = {'Authorization': f'Bearer {token}'}
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+    ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
     db_path = runner_e2e_tmpdir / 'data/langbot.db'
     before = _read_installation(db_path)
     source_url, content, source_requests = file_source
@@ -553,7 +547,7 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     for name in ('langbot.stdout.log', 'langbot.stderr.log'):
         shutil.copyfile(runner_e2e_tmpdir / name, runner_e2e_tmpdir / ('before-restart-' + name))
     assert runner_langbot_process.start(), runner_langbot_process.get_logs()
-    assert QA_RUNNER_ID in _wait_for_qa_runner(client, token)
+    assert QA_RUNNER_ID in wait_for_runner(client, token)
     assert _read_installation(db_path) == before
     persisted, files = _turn(
         client, bot_id, {'operation': 'persisted', 'run_id': first['run_id'], 'file_id': first['file_id']}

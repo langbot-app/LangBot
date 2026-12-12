@@ -14,7 +14,7 @@ import httpx
 import pytest
 import yaml
 
-from tests.e2e.test_runner_plugin_runtime import _free_port, _init_and_auth
+from tests.e2e.utils.runner_runtime import free_port, init_and_auth
 from tests.e2e.test_skill_persistence_replicas import _data
 from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
 from tests.integration.api.test_plugin_permission_lifecycle import package
@@ -75,7 +75,7 @@ def image_instance(tmp_path):
     def start(image, phase):
         name = 'langbot-p0-' + uuid.uuid4().hex
         runtime = name + '-runtime'
-        port = _free_port()
+        port = free_port()
         runtime_mounts = []
         for directory in ('plugins', 'plugin-runtime'):
             source = root / 'data' / directory
@@ -176,7 +176,7 @@ def _plugin_call(client, headers, *, wait_ready=False):
 
 
 def _seed_content(client):
-    token = _init_and_auth(client)
+    token = init_and_auth(client)
     headers = {'Authorization': 'Bearer ' + token}
     first = _data(
         client.post(

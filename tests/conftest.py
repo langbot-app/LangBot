@@ -8,6 +8,7 @@ pytest_plugins = [
     'tests.utils.required_suites',
     'tests.utils.plugin_installations',
     'tests.utils.hypothesis_profiles',
+    'tests.utils.mock_llm',
 ]
 
 

@@ -4,21 +4,14 @@ import time
 import pytest
 from websockets.sync.client import connect
 
-from tests.e2e import test_runner_plugin_runtime as runtime
+from tests.e2e.utils import runner_runtime as runtime
+from tests.e2e.utils.http_bot import send_bot_text
 from tests.unit_tests.platform.onebot_mock import OneBotMock
-from tools.base.http_bot import signed_headers
-
-runner_client = runtime.runner_client
-runner_e2e_tmpdir = runtime.runner_e2e_tmpdir
-runner_e2e_port = runtime.runner_e2e_port
-runner_runtime_ports = runtime.runner_runtime_ports
-runner_runtime_process = runtime.runner_runtime_process
-runner_langbot_process = runtime.runner_langbot_process
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='module')
 def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports):
-    config = runtime.runner_e2e_config_path.__wrapped__(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports)
+    config = runtime.write_runner_config(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports)
     words = runner_e2e_tmpdir / 'data/metadata/sensitive-words.json'
     words.parent.mkdir(parents=True, exist_ok=True)
     words.write_text(json.dumps({'words': ['e2e echo'], 'mask_word': 'MASKED', 'mask': '*'}))
@@ -26,11 +19,9 @@ def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_po
 
 
 @pytest.mark.e2e
-def test_chat_output_filter_on_wire(runner_client, runner_e2e_tmpdir):
-    client = runner_client
-    token = runtime._init_and_auth(client)
-    runtime._ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
-    chat = runtime._create_boundary_pipeline(client, token)
+def test_chat_output_filter_on_wire(qa_runner):
+    client, token = qa_runner
+    chat = runtime.create_boundary_pipeline(client, token)
     peer = OneBotMock()
     for enabled in (False, True):
         for adapter in ('onebot-v11', 'http_bot'):
@@ -91,11 +82,5 @@ def test_chat_output_filter_on_wire(runner_client, runner_e2e_tmpdir):
                         ]
             else:
                 for kind in ('person', 'group'):
-                    body = json.dumps(
-                        {'session_type': kind, 'session_id': 'qa', 'message': [{'type': 'Plain', 'text': 'hello'}]}
-                    ).encode()
-                    reply = client.post(
-                        f'/bots/{bot}/sync', content=body, headers=signed_headers(body, 'qa-sign')
-                    ).json()
-                    assert reply['code'] == 0, reply
-                    assert reply['data']['message'] == [{'type': 'Plain', 'text': 'e2e echo: hello'}]
+                    reply = send_bot_text(client, bot, 'hello', session_id='qa', session_type=kind)
+                    assert reply['message'] == [{'type': 'Plain', 'text': 'e2e echo: hello'}]

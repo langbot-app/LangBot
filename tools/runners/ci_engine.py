@@ -2,8 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -197,7 +198,7 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
         # Image uploads return their shared Artifact handle with persistent storage.
         config['storage']['use'] = 'persistent'
     config_path.write_text(yaml.safe_dump(config))
-    profile, profile_path = suite_profile(
+    profile, profile_path = getattr(args, 'case_profile', None) or suite_profile(
         args.suite,
         secrets.token_hex(8),
         groups,
@@ -287,6 +288,8 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
         profile['vars']['mock_scenarios_file'] = str(scenario_path)
         mock_args = ['--scenarios', str(scenario_path)]
     for name, port in mocks.items():
+        # A single fault case can read the log before the first HTTP response is recorded.
+        (root / (name + '-requests.jsonl')).touch()
         pids[name] = owned.start(
             name,
             [
@@ -555,11 +558,56 @@ def _report_suite(args, root, database_url, prepared, result, restart_result, re
         result['api_seed'] = None if args.api_fixed_only else args.api_seed
         result['case_order'] = [case['name'] for case in profile['cases']]
     result['passed'] = result['passed'] and not result['coverage_errors']
-    (root / 'gate/gate.json').write_text(json.dumps(result, indent=2) + '\n')
     return result
 
 
+def _selection_metadata(args):
+    metadata = {'suite': args.suite}
+    if args.suite in ('smoke', 'scenarios'):
+        # Only record non-secret inputs. A PostgreSQL replay still needs the operator's own DSN.
+        metadata['replay'] = {
+            'lbctl': str(args.lbctl),
+            'plugins': str(args.plugins) if args.plugins else None,
+            'plugin_manifest': str(args.plugin_manifest) if args.plugin_manifest else None,
+            'extra_plugins': args.extra_plugins,
+            'scenario_groups': args.scenario_groups,
+            'restart_services': args.restart_services,
+            'plugin_wheelhouse': str(args.plugin_wheelhouse) if args.plugin_wheelhouse else None,
+            'postgres': bool(args.database_url),
+        }
+    if getattr(args, 'case', None) is not None:
+        metadata.update(scope='single_case', selected_case=args.case)
+    return metadata
+
+
+@contextmanager
+def _docker_slot():
+    """Reserve this Linux account's shared Docker runner before checking for live Box sessions."""
+    import fcntl
+
+    directory = Path.home() / '.cache' / 'langbot'
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / 'regression-docker.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError(
+                'Docker regression busy. Wait for this account’s current run or use an isolated runner.'
+            ) from exc
+        yield
+
+
 def run(args):
+    args.output.mkdir(parents=True, exist_ok=False, mode=0o700)
+    with ExitStack() as stack:
+        if args.box_backend == 'docker':
+            stack.enter_context(_docker_slot())
+        result = _run_stack(args)
+    _save_verdict(args, result)
+    return result
+
+
+def _run_stack(args):
     host = args.box_backend == 'host'
     collect_coverage = getattr(args, 'collect_coverage', False)
     database_url = getattr(args, 'database_url', None)
@@ -574,7 +622,6 @@ def run(args):
     ):
         raise RuntimeError('CI needs a dedicated Docker daemon with no existing Box sandboxes')
     root = args.output.resolve()
-    root.mkdir(parents=True, exist_ok=False, mode=0o700)
     private = root / '.private'
     private.mkdir(mode=0o700)
     coverage_config = _write_e2e_coverage_config(root) if collect_coverage else None
@@ -624,6 +671,8 @@ def run(args):
                         if error:
                             cleanup_errors.append(f'{container}: {error}')
                 if cleanup_errors:
+                    if result is not None:
+                        result.update(passed=False, cleanup_errors=cleanup_errors)
                     (root / 'cleanup-errors.json').write_text(json.dumps(cleanup_errors, indent=2) + '\n')
             if collect_coverage:
                 errors = _finish_e2e_coverage(root, coverage_config)
@@ -636,17 +685,36 @@ def run(args):
                 finish_evidence(root, args.fuzz_seed, result)
 
 
+def _save_verdict(args, result):
+    """Publish the final outcome after coverage and teardown, including the final artifact digest."""
+    gate = args.output / 'gate'
+    gate.mkdir(parents=True, exist_ok=True)
+    result.update(_selection_metadata(args))
+    path = gate / 'gate.json'
+    payload = (json.dumps(result, indent=2) + '\n').encode()
+    path.write_bytes(payload)
+    manifest_path = gate / 'run-manifest.json'
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text())
+        for artifact in manifest['artifacts']:
+            if Path(artifact['path']).resolve() == path.resolve():
+                artifact.update(bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+                manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
+                break
+
+
 def run_with_failure_report(args):
     try:
-        result = run(args)
+        return run(args)
     except Exception as exc:
+        # The directory can be claimed by another invocation after CLI validation.
+        if isinstance(exc, FileExistsError) and exc.filename == str(args.output):
+            raise
         verdict = args.output / 'gate' / 'gate.json'
         result = json.loads(verdict.read_text()) if verdict.exists() else {}
         result.update(passed=False, infrastructure_error=f'{type(exc).__name__}: {exc}', box_backend=args.box_backend)
         restart_summary = args.output / 'restart-checks/summary.json'
         if restart_summary.exists():
             result['restart_checks'] = json.loads(restart_summary.read_text())
-        verdict.parent.mkdir(parents=True, exist_ok=True)
-        verdict.write_text(json.dumps(result, indent=2) + '\n')
+        _save_verdict(args, result)
         raise
-    return result

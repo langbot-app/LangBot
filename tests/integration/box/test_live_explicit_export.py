@@ -14,8 +14,13 @@ import pytest
 from langbot.pkg.box.runner import RunnerBoxService, binding_for, exported_message
 from langbot.pkg.box.service import BoxService
 from langbot_plugin.box.runtime import BoxRuntime
-from tests.integration.box.test_outbox_export import _TestDockerBackend, _Client
-from tests.unit_tests.box.test_box_service import make_app, make_query, _CONTEXT
+from tests.utils.box import (
+    FixtureDockerBackend,
+    InProcessBoxRuntimeClient,
+    make_app,
+    make_query,
+    BOX_CONTEXT as _CONTEXT,
+)
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
 
 
@@ -25,14 +30,14 @@ async def test_live_model_explicit_export(tmp_path, artifact_store):
     if not key:
         pytest.skip('BOX_LIVE_API_KEY is required')
     logger = logging.getLogger('test.box.live')
-    backend = _TestDockerBackend(logger)
+    backend = FixtureDockerBackend(logger)
     assert await backend.is_available(), 'Docker required'
     app = make_app(logger)
     await artifact_store(app, _CONTEXT)
     app.instance_config.data['box']['backend'] = 'docker'
     app.instance_config.data['box']['local']['image'] = 'python:3.12-alpine'
     runtime = BoxRuntime(logger=logger, backends=[backend], max_sessions=1, data_dir=tmp_path / 'runtime-data')
-    box = BoxService(app, client=_Client(logger, runtime))
+    box = BoxService(app, client=InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True))
     api = RunnerBoxService(box)
     await box.initialize()
     tools = [

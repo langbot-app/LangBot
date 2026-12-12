@@ -9,16 +9,11 @@ import pytest
 from aiohttp import web
 from websockets.asyncio.client import connect
 
-from tests.e2e.test_local_runner_fake_provider import (  # noqa: F401
+from tests.e2e.utils.local_agent import (
     FAKE_MODEL_UUID,
     LOCAL_RUNNER_ID,
-    _inject_llm_model,
-    _run_local_agent_probe,
-    local_agent_e2e_config_path,
-    local_agent_e2e_port,
-    local_agent_e2e_tmpdir,
-    local_agent_runtime_ports,
-    local_agent_runtime_process,
+    inject_llm_model,
+    local_agent,  # noqa: F401 -- pytest fixture
 )
 from tests.unit_tests.platform.onebot_mock import OneBotMock
 
@@ -30,13 +25,13 @@ def test_workflow_classification_wire(request):
     public_ip = os.getenv('LANGBOT_TEST_PUBLIC_IP')
     if not public_ip:
         pytest.skip('requires a local globally routable address for the HTTP workflow node')
-    request.getfixturevalue('local_agent_runtime_process')
-    port = request.getfixturevalue('local_agent_e2e_port')
+    agent = request.getfixturevalue('local_agent')
+    port = agent.port
 
     async def probe(ap):
         from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
 
-        fake = await _inject_llm_model(ap)
+        fake = await inject_llm_model(ap)
 
         async def stream(*args, **kwargs):
             answer = await fake.invoke_llm(*args, **kwargs)
@@ -269,4 +264,4 @@ def test_workflow_classification_wire(request):
                     peer_task.cancel()
                     await asyncio.gather(peer_task, return_exceptions=True)
 
-    _run_local_agent_probe(request.getfixturevalue('local_agent_e2e_tmpdir'), probe)
+    agent.run(probe)

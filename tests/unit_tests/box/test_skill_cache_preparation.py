@@ -10,7 +10,7 @@ from langbot_plugin.box import models
 from langbot_plugin.box import errors as sdk_errors
 from langbot_plugin.box.errors import BoxAdmissionError, BoxError, BoxValidationError
 from langbot.pkg.box.service import BoxService
-from tests.unit_tests.box.test_box_service import _CONTEXT, make_app, make_query
+from tests.utils.box import BOX_CONTEXT as _CONTEXT, make_app, make_query
 
 
 def service(tmp_path):

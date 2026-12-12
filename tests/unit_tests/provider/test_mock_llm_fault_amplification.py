@@ -248,6 +248,24 @@ def test_mock_disconnect_wire_framing_without_sockets(position):
     handler.connection.shutdown.assert_called_once()
 
 
+def test_mock_llm_recovery_is_isolated_per_server(mock_llm):
+    """Two clients using the same model and scope must see independent faults and logs."""
+    import httpx
+
+    scenarios = {'chat': {'status': 503, 'recover_after': 1, 'steps': [{'content': 'recovered'}]}}
+    first, second = mock_llm(scenarios), mock_llm(scenarios)
+    body = {'model': 'chat', 'mock_scope': 'retry', 'messages': [{'role': 'user', 'content': 'hello'}]}
+    with httpx.Client(trust_env=False) as client:
+        for backend in (first, second):
+            url = f'{backend.base_url}/chat/completions'
+            assert client.post(url, json=body).status_code == 503
+            reply = client.post(url, json=body)
+            assert reply.json()['choices'][0]['message']['content'] == 'recovered'
+
+    for backend in (first, second):
+        assert [(r['attempt'], r['status']) for r in backend.records(expected=2)] == [(1, 503), (2, 200)]
+
+
 def test_mock_recovery_counters_are_isolated_and_record_attempts(tmp_path):
     import threading
 

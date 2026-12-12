@@ -10,11 +10,11 @@ import time
 
 if __package__:
     from tools.base.fake_llm_control import DEFAULT_CONFIG, time_fields, update_config
-    from tools.base.fake_llm import MockServer, validate_scenarios
+    from tools.base.fake_llm import DEFAULT_SCENARIOS, MockServer, validate_scenarios
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from base.fake_llm_control import DEFAULT_CONFIG, time_fields, update_config
-    from base.fake_llm import MockServer, validate_scenarios
+    from base.fake_llm import DEFAULT_SCENARIOS, MockServer, validate_scenarios
 
 
 def main():
@@ -27,7 +27,7 @@ def main():
     parser.add_argument(
         '--scenarios',
         type=Path,
-        default=Path(__file__).resolve().parents[1] / 'fixtures' / 'mock_llm_scenarios.json',
+        default=DEFAULT_SCENARIOS,
     )
     parser.add_argument(
         '--record',
