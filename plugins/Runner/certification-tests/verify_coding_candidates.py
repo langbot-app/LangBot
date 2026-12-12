@@ -1,4 +1,4 @@
-"""Freeze unsigned official-SDK builds; genuine b5 dependency + RPC gates.
+"""Freeze unsigned official-SDK builds; installed wheel dependency + RPC gates.
 
 Run with an absolute evidence directory OUTSIDE the repository after committing.
 Direct launcher/loopback fixtures are not nsjail or vendor/live certification.
@@ -30,7 +30,6 @@ FOLDERS = ("acp-agent-runner", "claude-code-agent", "codex-agent")
 
 async def verify(out):
     assert not out.exists(), "Use a fresh evidence directory; never overwrite frozen candidates"
-    assert importlib.metadata.version("langbot-plugin") == "0.7.4"
     assert not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip(), "Commit before freezing"
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     out.mkdir(parents=True)
@@ -41,6 +40,7 @@ async def verify(out):
             digest = hashlib.sha256(Path(dist.locate_file(name)).read_bytes()).digest()
             assert encoded == "sha256=" + base64.urlsafe_b64encode(digest).decode().rstrip("=")
             verified.append(name)
+    assert verified, "Install the candidate SDK wheel before verifying archives"
     (out / "sdk-record.json").write_text(
         json.dumps(
             dict(sdk=dist.version, verified_python_files=len(verified), python=sys.version, source_commit=commit),
@@ -65,7 +65,10 @@ async def verify(out):
     for folder in FOLDERS:
         stage = out / "build-source"
         stage.mkdir(exist_ok=True)
-        archive = subprocess.check_output(["git", "archive", commit, "Runner/" + folder], cwd=ROOT)
+        # Core excludes /plugins from release archives. Export only this plugin tree.
+        archive = subprocess.check_output(
+            ["git", "archive", f"--prefix=Runner/{folder}/", f"{commit}:plugins/Runner/{folder}"], cwd=ROOT.parent
+        )
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             tar.extractall(stage, filter="data")
         destination = out / "packages" / folder
@@ -131,9 +134,9 @@ async def verify(out):
             PYTHONDONTWRITEBYTECODE="1",
             PYTHONPATH=os.pathsep.join([str(dist.locate_file("")), str(env.site_packages_path)]),
         )
-        probe = Path(__file__).with_name("coding_artifact_rpc_probe.py")
+        probe = ROOT / "Runner/tests/fixtures/real_sdk_runtime_probe.py"
         result = subprocess.run(
-            [sys.executable, str(probe), folder, str(out / (folder + "-rpc.json"))],
+            [sys.executable, str(probe), str(out / (folder + "-rpc.json")), folder],
             cwd=artifact.code_path,
             env=child_env,
             text=True,

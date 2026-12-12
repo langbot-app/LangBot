@@ -9,7 +9,7 @@ import os
 import re
 import typing
 
-from pkg.runtime_support import terminate_process_group
+from langbot_plugin.api.agent_tools.runtime_support import terminate_process_group
 
 _AUTH_ASSIGNMENT_RE = re.compile(r"(?i)(\bAuthorization\b[\"']?\s*[:=]\s*[\"']?)(?:Bearer\s+)?[^\"'\s,}\]]+")
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")

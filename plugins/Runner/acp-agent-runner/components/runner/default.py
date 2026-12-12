@@ -29,17 +29,17 @@ try:
 except ImportError:  # Older SDKs keep the ACP prompt-only attachment path.
     local_attachment_entries = LocalOutputs = LocalOutputTools = None
 
-from pkg.acp_client import AcpError, AcpStdioClient
-from pkg.daemon_relay import (
+from langbot_plugin.api.agent_tools.coding_relay import (
     AgentRuntimeDaemonError,
     agent_runtime_daemon_config_from_plugin_config,
     get_agent_runtime_daemon_hub,
 )
+from langbot_plugin.api.agent_tools.runtime_support import local_workspace
+from langbot_plugin.api.agent_tools.steering import run_with_steering
+from pkg.acp_client import AcpError, AcpStdioClient
 from pkg.prompt import acp_prompt_blocks, has_acp_prompt_input, prompt_capabilities, with_mcp_instruction_fallback
-from pkg.runtime_support import local_workspace
 from pkg.session import CLAUDE_ENV_VARS_TO_UNSET, apply_session_selection, build_session_params, mcp_server_to_acp
 from pkg.session_management import read_json, runner_session_identity, storage_key, write_json
-from pkg.steering import run_with_steering
 
 logger = logging.getLogger(__name__)
 

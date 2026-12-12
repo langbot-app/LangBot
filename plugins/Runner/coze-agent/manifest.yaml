@@ -3,7 +3,10 @@ kind: Plugin
 metadata:
   author: langbot-team
   name: CozeAgent
-  version: 0.2.7
+  version: 0.2.8
+  compatibility:
+    langbot:
+      min: "4.12.3"
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/coze-agent
   label:
     en_US: Coze Agent
@@ -25,6 +28,16 @@ metadata:
     ru_RU: Запускает бота Coze как LangBot Runner.
   icon: assets/icon.svg
 spec:
+  permissions:
+    workspace_operations: ['*']
+    capabilities:
+      - bot.message.send
+      - bot.platform_api
+      - knowledge.read
+      - mcp
+      - plugin_tools
+      - sandbox
+      - storage.plugin
   config: []
   components:
     Runner:

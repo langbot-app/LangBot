@@ -243,7 +243,7 @@ def install_plugin(client: httpx.Client, token: str, package_path: Path, runner_
 
 
 def _confirm_qa_plugin_permissions(client: httpx.Client, token: str, runner_id=QA_RUNNER_ID) -> None:
-    """Grant every declared permission, as the WebUI grant dialog does."""
+    """Explicitly select all declared permissions, including opt-in catalog operations, for the QA installation."""
     author, name = runner_id.removeprefix('plugin:').split('/')[:2]
     path = f'/api/v1/plugins/{author}/{name}/permissions'
     headers = {'Authorization': f'Bearer {token}'}
