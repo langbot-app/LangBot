@@ -50,6 +50,7 @@ Cache-backed APIs are only available after the relevant inbound event has been o
 
 ### Replies and threads
 
+- For both DMs and channel messages, `MessageReceivedEvent.thread_id` carries Slack's `thread_ts` as a string when present. Without `thread_ts`, the field defaults to `None` even when the message has a `ts`.
 - `send_message` returns the first response's Slack message `ts` as `MessageResult.message_id`; a response without a message timestamp (such as a file-only upload) leaves it empty.
 - An outbound chain containing `Quote(id=ts, origin=MessageChain([]))` sends into that thread using the standard message API. No Slack-specific action is needed.
 - Inbound channel thread replies end with `Quote(id=thread_ts, origin=MessageChain([]))`, referencing the thread root rather than the individual reply.

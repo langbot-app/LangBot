@@ -340,6 +340,21 @@ async def test_telegram_interaction_callback_answers_and_dispatches_once():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('group', [False, True])
+@pytest.mark.parametrize('is_topic', [True, False, None])
+async def test_telegram_converter_distinguishes_topics_from_ordinary_replies(group, is_topic):
+    chat = {'id': -100123, 'type': 'supergroup', 'title': 'Group'} if group else {'id': 123, 'type': 'private'}
+    reply = base_message_payload(chat=chat, message_id=7)
+    message = base_message_payload(chat=chat, message_thread_id=7, reply_to_message=reply)
+    if is_topic is not None:
+        message['is_topic_message'] = is_topic
+    update = make_update({'message': message})
+    event = await TelegramEventConverter.target2yiri(update, make_adapter().bot, 'test_bot')
+    assert event.thread_id == ('7' if is_topic else None)
+    assert event.chat_id == chat['id']
+
+
+@pytest.mark.asyncio
 async def test_telegram_converter_maps_message_and_edited_message_events():
     update = make_update(
         {
@@ -354,6 +369,7 @@ async def test_telegram_converter_maps_message_and_edited_message_events():
     assert event.type == 'message.received'
     assert event.chat_type == platform_entities.ChatType.PRIVATE
     assert event.chat_id == 123
+    assert event.thread_id is None
     assert event.sender.id == 456
     assert platform_message.At in event.message_chain
     assert isinstance(event.message_chain[0], platform_message.At)

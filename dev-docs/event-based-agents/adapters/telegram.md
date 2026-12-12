@@ -41,6 +41,8 @@ Telegram declares these EBA events:
 - `bot.unmuted`
 - `platform.specific`
 
+For `message.received`, the adapter converts `message_thread_id` to a string in `MessageReceivedEvent.thread_id` only when `is_topic_message` is true. Ordinary replies keep `thread_id=None` even if Telegram supplies `message_thread_id`.
+
 `platform.specific` is currently used for Telegram-only callback and chat-member update payloads that do not yet have a more specific common event type.
 
 ## Common APIs
