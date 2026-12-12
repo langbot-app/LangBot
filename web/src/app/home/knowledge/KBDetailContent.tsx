@@ -64,6 +64,7 @@ function HeaderAction({
           type="button"
           variant="ghost"
           size="icon"
+          className="size-8 text-muted-foreground hover:text-foreground"
           aria-label={label}
           onClick={onClick}
         >
@@ -374,31 +375,20 @@ export default function KBDetailContent({ id }: { id: string }) {
     />
   );
 
+  const settingsButton = (
+    <HeaderAction
+      label={t('knowledge.librarySettings')}
+      icon={Settings2}
+      onClick={() => openOverlay('settings')}
+    />
+  );
+
   return (
     <>
       <div className="flex h-full flex-col">
         {header &&
-          createPortal(
-            isDraft ? (
-              saveSettings
-            ) : (
-              <>
-                {hasDocuments && (
-                  <HeaderAction
-                    label={t('knowledge.retrieve')}
-                    icon={Search}
-                    onClick={() => openOverlay('retrieve')}
-                  />
-                )}
-                <HeaderAction
-                  label={t('knowledge.librarySettings')}
-                  icon={Settings2}
-                  onClick={() => openOverlay('settings')}
-                />
-              </>
-            ),
-            header,
-          )}
+          (isDraft || !hasDocuments) &&
+          createPortal(isDraft ? saveSettings : settingsButton, header)}
 
         {(isDraft || overlay === 'settings' || formDirty || formSaving) && (
           <KBForm
@@ -413,9 +403,20 @@ export default function KBDetailContent({ id }: { id: string }) {
         )}
 
         {!isDraft && hasDocuments && currentWorkspace && (
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-hidden">
             <KBDoc
               key={currentWorkspace.workspace.uuid + ':' + id}
+              kbName={kbInfo.name}
+              libraryActions={
+                <>
+                  <HeaderAction
+                    label={t('knowledge.retrieve')}
+                    icon={Search}
+                    onClick={() => openOverlay('retrieve')}
+                  />
+                  {settingsButton}
+                </>
+              }
               supportsDocuments={
                 kbInfo.knowledge_engine_plugin_id === 'langbot-team/LangRAG' &&
                 ['full_text', 'hybrid', 'vector'].includes(

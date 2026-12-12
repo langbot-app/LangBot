@@ -6,6 +6,13 @@ import {
 
 test.use({ timezoneId: 'Asia/Shanghai' });
 
+async function chooseAction(page: Page, name: string) {
+  await page
+    .getByRole('button', { name: 'Document options', exact: true })
+    .click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+}
+
 const base = '**/api/v1/knowledge/bases/editing';
 const keep =
   '---\ntopic: travel\n---\n\nSee [timetable][pdf].\n\n[pdf]: board.pdf "Timetable"';
@@ -149,26 +156,50 @@ test('creates rich text, edits Markdown and restores a previous version', async 
   await add.click();
   await expect(page.getByRole('menuitem')).toHaveCount(2);
   await page.getByRole('menuitem', { name: 'New document' }).click();
-  await page.getByRole('textbox', { name: 'File Name' }).fill('Trips');
+  const title = page.getByRole('textbox', { name: 'Document title' });
+  await expect(title).toBeFocused();
+  await title.fill('Trips');
+  await title.press('Enter');
   const body = page.getByRole('textbox', { name: 'Document content' });
   await expect(body).toHaveAttribute('contenteditable', 'true');
-  await page.getByRole('button', { name: 'Bold', exact: true }).click();
+  await expect(body).toBeFocused();
+  await expect(
+    page.getByRole('toolbar', { name: 'Text formatting' }),
+  ).not.toBeVisible();
   await page.keyboard.type('Departures');
+  await body.press('Control+a');
+  await page
+    .getByRole('toolbar', { name: 'Text formatting' })
+    .getByRole('button', { name: 'Bold', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.locator('article strong')).toHaveText('Departures');
   expect(texts.new).toEqual(['**Departures**']);
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+  const position = await page.locator('article strong').boundingBox();
+  await page.locator('article strong').click();
+  await expect(body).toBeFocused();
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toHaveCount(0);
+  expect(
+    Math.abs(
+      (await page.locator('article strong').boundingBox())!.y - position!.y,
+    ),
+  ).toBeLessThan(2);
+  await chooseAction(page, 'Markdown source');
   await body.fill('# Return trip');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Return trip' }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'Version history' }).click();
+  await chooseAction(page, 'Version history');
   await page
-    .getByRole('combobox', { name: 'Version history' })
-    .selectOption('1');
-  await expect(page.locator('.markdown-body strong')).toHaveText('Departures');
+    .getByRole('dialog')
+    .getByRole('button', { name: /Version 1/ })
+    .click();
+  await expect(
+    page.getByRole('dialog').locator('.markdown-body strong'),
+  ).toHaveText('Departures');
   await page.getByRole('button', { name: 'Restore this version' }).click();
   await expect(page.locator('article strong')).toHaveText('Departures');
   expect(texts.new).toEqual([
@@ -184,7 +215,7 @@ test('preserves source syntax, drafts, and original Markdown across edits', asyn
 }) => {
   const { texts, failSave } = await library(page, 'hybrid');
   await page.getByRole('button', { name: 'links.md', exact: true }).click();
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await chooseAction(page, 'Edit');
   const body = page.getByRole('textbox', { name: 'Document content' });
   await expect(body).toHaveValue(keep);
   await body.fill(keep + '\n\nChanged');
@@ -200,9 +231,9 @@ test('preserves source syntax, drafts, and original Markdown across edits', asyn
   ).toBeVisible();
   await save.click();
   await expect(page.locator('article')).toContainText('Changed');
-  await page.getByRole('button', { name: 'Original file' }).click();
+  await chooseAction(page, 'Original file');
   await expect(page.locator('article')).not.toContainText('Changed');
-  await page.getByRole('button', { name: 'Document content' }).click();
+  await chooseAction(page, 'Document content');
   await expect(page.locator('article')).toContainText('Changed');
   expect(texts.references[1]).toBe(keep + '\n\nChanged');
 });
@@ -215,9 +246,9 @@ test('keeps the PDF original and detects stale edits to parsed text', async ({
     page.frameLocator('iframe[title="board.pdf"]').owner(),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Parsed text' }).click();
-  await expect(page.locator('article')).toHaveText('Train at 8');
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+  await expect(page.locator('article .markdown-body')).toHaveText('Train at 8');
+  await chooseAction(page, 'Edit');
+  await chooseAction(page, 'Markdown source');
   const body = page.getByRole('textbox', { name: 'Document content' });
   await body.fill('Train at 9');
   texts.pdf.push('Train at 10');
@@ -227,12 +258,16 @@ test('keeps the PDF original and detects stale edits to parsed text', async ({
   expect(texts.pdf).toEqual(['Train at 8', 'Train at 10']);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Parsed text' }).click();
-  await expect(page.locator('article')).toHaveText('Train at 10');
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  await page.getByRole('button', { name: 'Markdown', exact: true }).click();
+  await expect(page.locator('article .markdown-body')).toHaveText(
+    'Train at 10',
+  );
+  await chooseAction(page, 'Edit');
+  await chooseAction(page, 'Markdown source');
   await body.fill('Train at 11');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.locator('article')).toHaveText('Train at 11');
+  await expect(page.locator('article .markdown-body')).toHaveText(
+    'Train at 11',
+  );
   await page.getByRole('button', { name: 'Original file' }).click();
   await expect(page.locator('iframe[title="board.pdf"]')).toBeVisible();
 });
@@ -249,9 +284,9 @@ test('viewers can read latest revisions and inspect history without mutations', 
   await expect(page.getByRole('button', { name: 'Add document' })).toHaveCount(
     0,
   );
-  await page.getByRole('button', { name: 'Version history' }).click();
+  await chooseAction(page, 'Version history');
   await expect(
-    page.getByRole('combobox', { name: 'Version history' }),
+    page.getByRole('dialog', { name: 'Version history' }),
   ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Restore this version' }),
@@ -292,7 +327,7 @@ test('legacy libraries retain upload and original preview without an editor', as
     page.getByRole('button', { name: 'Edit', exact: true }),
   ).toHaveCount(0);
   await expect(
-    page.getByRole('button', { name: 'Version history' }),
+    page.getByRole('button', { name: 'Document options' }),
   ).toHaveCount(0);
   await page.getByRole('button', { name: 'Upload', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Upload' })).toBeVisible();
@@ -309,16 +344,97 @@ test('opens version one of existing Markdown and PDF originals before any edits'
     await page.getByRole('button', { name: filename, exact: true }).click();
     if (filename.endsWith('.pdf'))
       await page.getByRole('button', { name: 'Parsed text' }).click();
-    await page.getByRole('button', { name: 'Version history' }).click();
-    const versions = page.getByRole('combobox', { name: 'Version history' });
-    await expect(versions.locator('option')).toHaveCount(1);
-    await expect(versions).toHaveValue('1');
+    await chooseAction(page, 'Version history');
+    const versions = page.getByRole('dialog', { name: 'Version history' });
+    await expect(
+      versions.getByRole('button', { name: /Version 1/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
     const localTime = await page.evaluate(() =>
       new Date('2026-12-12T10:00:00Z').toLocaleString('en-US'),
     );
-    await expect(versions.locator('option')).toContainText(localTime);
-    await expect(page.locator('.markdown-body')).toContainText(content);
-    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(versions.locator('time')).toContainText(localTime);
+    await expect(versions.locator('.markdown-body')).toContainText(content);
+    await page.keyboard.press('Escape');
+    await expect(versions).not.toBeVisible();
   }
   expect(mutations).toEqual([]);
+});
+
+test('inserts a heading with slash and saves with the keyboard', async ({
+  page,
+}) => {
+  const { texts } = await library(page);
+  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('menuitem', { name: 'New document' }).click();
+  const title = page.getByRole('textbox', { name: 'Document title' });
+  await title.fill('Notes');
+  await title.press('Enter');
+  const content = page.getByRole('textbox', { name: 'Document content' });
+  await expect(content).toBeFocused();
+  await page.keyboard.type('/');
+  const menu = page.getByRole('listbox', { name: 'Insert block' });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeHidden();
+  await page.keyboard.type('Check in');
+  await expect(content.locator('h2')).toHaveText('Check in');
+  await page.keyboard.press('Control+s');
+  await expect(page.locator('article h2')).toHaveText('Check in');
+  await expect.poll(() => texts.new).toEqual(['## Check in']);
+});
+
+test('dragging in the reader preserves the selected text and the page position', async ({
+  page,
+}) => {
+  const { texts } = await library(page);
+  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('menuitem', { name: 'New document' }).click();
+  await page
+    .getByRole('textbox', { name: 'Document title' })
+    .fill('Instructions');
+  await chooseAction(page, 'Markdown source');
+  const content = page.getByRole('textbox', { name: 'Document content' });
+  await content.fill('# Travel\n\nStart here.\n\nDepartures are on time.');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const text = page.locator('article p').filter({ hasText: 'Departures' });
+  const bounds = await text.evaluate((el) => {
+    const range = document.createRange();
+    range.setStart(el.firstChild!, 0);
+    range.setEnd(el.firstChild!, 10);
+    const r = range.getBoundingClientRect();
+    return { x: r.left, y: r.top + r.height / 2, end: r.right };
+  });
+  await page.mouse.move(bounds.x + 1, bounds.y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.end - 1, bounds.y, { steps: 8 });
+  await page.mouse.up();
+  const toolbar = page.getByRole('toolbar', { name: 'Text formatting' });
+  await expect(toolbar).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+    .toBe('Departures');
+  const viewport = (await page
+    .locator('article[data-kb-scroll]')
+    .boundingBox())!;
+  const bar = (await toolbar.boundingBox())!;
+  const center = (bounds.x + bounds.end) / 2;
+  // The toolbar may shift near the left edge, but it must stay in the pane and over the selection.
+  expect(bar.x).toBeGreaterThanOrEqual(viewport.x);
+  expect(bar.x + bar.width).toBeLessThanOrEqual(viewport.x + viewport.width);
+  expect(center).toBeGreaterThan(bar.x);
+  expect(center).toBeLessThan(bar.x + bar.width);
+  const selection = await page.evaluate(() => {
+    const rect = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+    return { x: rect.left, y: rect.top + rect.height / 2 };
+  });
+  expect(Math.abs(selection.x - bounds.x)).toBeLessThan(2);
+  expect(Math.abs(selection.y - bounds.y)).toBeLessThan(2);
+  expect(Math.abs(bar.y + bar.height - bounds.y)).toBeLessThan(32);
+  await toolbar.getByRole('button', { name: 'Bold', exact: true }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() => texts.new[1])
+    .toBe('# Travel\n\nStart here.\n\n**Departures** are on time.');
 });

@@ -813,6 +813,7 @@ export interface KnowledgeDocument {
   file_id: string;
   version: number;
   markdown: string;
+  created_at?: string;
 }
 
 export interface KnowledgeDocumentVersion {

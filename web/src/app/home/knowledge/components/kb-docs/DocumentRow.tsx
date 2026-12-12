@@ -1,5 +1,13 @@
 import { useState, type FormEvent } from 'react';
-import { Check, Ellipsis, FileText, Pencil, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  Ellipsis,
+  FileText,
+  FileType,
+  Pencil,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { KnowledgeBaseFile } from '@/app/infra/entities/api';
@@ -31,6 +39,7 @@ export default function DocumentRow({
 }) {
   const { t } = useTranslation();
   const name = file.display_name ?? file.file_name;
+  const FileIcon = /\.pdf$/i.test(file.file_name) ? FileType : FileText;
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -104,17 +113,25 @@ export default function DocumentRow({
   return (
     <div
       className={cn(
-        'group flex min-w-0 items-center rounded-md hover:bg-accent focus-within:bg-accent',
-        selected && 'bg-accent',
+        'group flex min-w-0 shrink-0 items-center rounded-md transition-colors',
+        selected
+          ? 'bg-foreground/[0.065] text-foreground dark:bg-foreground/10'
+          : 'text-foreground/80 hover:bg-foreground/[0.04] focus-within:bg-foreground/[0.04]',
       )}
     >
       <button
         type="button"
         aria-current={selected ? 'true' : undefined}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-start text-sm aria-[current=true]:font-medium"
+        className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-md ps-2.5 pe-1 text-start text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none pointer-coarse:h-10"
         onClick={() => onSelect(file.uuid)}
       >
-        <FileText className="size-4 shrink-0 text-muted-foreground" />
+        <FileIcon
+          className={cn(
+            'size-4 shrink-0',
+            !selected && 'text-muted-foreground',
+          )}
+          aria-hidden="true"
+        />
         <span className="min-w-0 truncate" title={name}>
           {name}
         </span>
@@ -126,11 +143,7 @@ export default function DocumentRow({
               type="button"
               size="icon"
               variant="ghost"
-              className={cn(
-                'me-1 size-7 text-muted-foreground hover:text-foreground pointer-coarse:size-8',
-                !selected &&
-                  'pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100',
-              )}
+              className="me-1 size-7 text-muted-foreground transition-opacity hover:text-foreground pointer-coarse:size-8 pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
               aria-label={t('knowledge.documentsTab.fileActions', { name })}
             >
               <Ellipsis aria-hidden="true" />

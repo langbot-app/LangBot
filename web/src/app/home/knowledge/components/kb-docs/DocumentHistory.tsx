@@ -9,6 +9,14 @@ import { parseUTCTimestamp } from '@/app/home/monitoring/utils/dateUtils';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
+import { History, RotateCcw } from 'lucide-react';
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { cn } from '@/lib/utils';
 import { DocumentMarkdown } from './DocumentReader';
 
 export default function DocumentHistory({
@@ -18,12 +26,14 @@ export default function DocumentHistory({
   canManage,
   onRestore,
   onUnavailable,
+  onClose,
 }: {
   kbId: string;
   fileId: string;
   workspaceUuid: string;
   canManage: boolean;
   onUnavailable: () => void;
+  onClose: () => void;
   onRestore: (document: KnowledgeDocument) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -114,52 +124,99 @@ export default function DocumentHistory({
     }
   }
 
-  if (loadFailed)
-    return <EntityLoadState error onRetry={() => setRefresh((n) => n + 1)} />;
-  if (!versions) return <EntityLoadState />;
+  const canRestore =
+    canManage && selected !== null && selected !== versions?.[0]?.version;
+  const retry = () => setRefresh((n) => n + 1);
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-4 overflow-y-auto px-5 py-4 md:px-10">
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label={t('knowledge.editor.history')}
-          className="rounded-md border bg-background px-2 py-1 text-sm"
-          value={selected ?? ''}
-          disabled={restoring}
-          onChange={(event) => {
-            setMarkdown(null);
-            setSelected(Number(event.target.value));
-          }}
-        >
-          {versions.map((v) => (
-            <option key={v.version} value={v.version}>
-              {t('knowledge.editor.version', { version: v.version })} ·{' '}
-              {parseUTCTimestamp(v.created_at).toLocaleString(i18n.language)}
-            </option>
-          ))}
-        </select>
-        {canManage && selected !== versions[0]?.version && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={restoring || markdown === null}
-            onClick={restore}
-          >
-            {t('knowledge.editor.restore')}
-          </Button>
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open && !restoring) onClose();
+      }}
+    >
+      <SheetContent
+        className="w-full gap-0 sm:max-w-[min(940px,90vw)]"
+        aria-describedby={undefined}
+      >
+        <SheetHeader className="border-b px-6">
+          <SheetTitle className="flex items-center gap-2 text-base">
+            <History className="size-4 text-muted-foreground" />
+            {t('knowledge.editor.history')}
+          </SheetTitle>
+        </SheetHeader>
+        {error && (
+          <p role="alert" className="px-6 py-3 text-sm text-destructive">
+            {error}
+          </p>
         )}
-      </div>
-      {versionFailed ? (
-        <EntityLoadState error onRetry={() => setRefresh((n) => n + 1)} />
-      ) : markdown === null ? (
-        <EntityLoadState />
-      ) : (
-        <DocumentMarkdown text={markdown} />
-      )}
-    </div>
+        {loadFailed || !versions ? (
+          <EntityLoadState error={loadFailed} onRetry={retry} />
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col sm:flex-row-reverse">
+            <nav
+              aria-label={t('knowledge.editor.history')}
+              className="flex shrink-0 gap-1 overflow-x-auto border-b bg-muted/25 p-3 sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-s sm:border-b-0"
+            >
+              {versions.map((v, index) => (
+                <button
+                  key={v.version}
+                  type="button"
+                  disabled={restoring}
+                  aria-pressed={selected === v.version}
+                  onClick={() => {
+                    if (selected === v.version) return;
+                    setMarkdown(null);
+                    setSelected(v.version);
+                  }}
+                  className={cn(
+                    'shrink-0 rounded-lg px-3 py-2.5 text-start text-sm transition-colors hover:bg-muted',
+                    selected === v.version &&
+                      'bg-accent text-accent-foreground',
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-3 font-medium">
+                    {t('knowledge.editor.version', { version: v.version })}
+                    {index === 0 && (
+                      <span className="text-xs font-normal text-muted-foreground">
+                        {t('knowledge.editor.currentVersion')}
+                      </span>
+                    )}
+                  </span>
+                  <time className="mt-1 block whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                    {parseUTCTimestamp(v.created_at).toLocaleString(
+                      i18n.language,
+                    )}
+                  </time>
+                </button>
+              ))}
+            </nav>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div
+                key={selected}
+                className="kb-document min-h-0 flex-1 overflow-y-auto px-6 py-8 sm:px-10"
+              >
+                {versionFailed || markdown === null ? (
+                  <EntityLoadState error={versionFailed} onRetry={retry} />
+                ) : (
+                  <DocumentMarkdown text={markdown} />
+                )}
+              </div>
+              {canRestore && (
+                <div className="flex justify-end border-t p-4">
+                  <Button
+                    size="sm"
+                    disabled={restoring || markdown === null || versionFailed}
+                    onClick={restore}
+                  >
+                    <RotateCcw />
+                    {t('knowledge.editor.restore')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </SheetContent>
+    </Sheet>
   );
 }

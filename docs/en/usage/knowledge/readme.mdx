@@ -40,11 +40,15 @@ LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks bef
 
 ### Creating, editing and restoring documents
 
-Use **+** in the document list to create a document. Enter a name and some text, then save. Documents are stored as Markdown. You can format headings, bold text and lists or switch to Markdown source. The editor opens in source mode when rich-text editing would change the document’s syntax.
+Next to the knowledge base name, choose **+ → New document**. Enter a title and press Enter to start writing. To edit an existing document, click its text or choose **… → Edit** in the top right.
+
+Select text to open the floating toolbar, where you can apply bold formatting or add a link. Type `/` on a blank line to insert a heading, list or code block. To edit the Markdown directly, choose **… → Markdown source** in the top right. The editor opens in source mode when rich-text editing would change the document’s syntax.
+
+Click **Save** or press Ctrl+S (⌘S on macOS). The editor saves the text as Markdown and LangRAG updates the index for that document only.
 
 You can also correct the text extracted from an upload. For example, compare an incorrectly parsed train time with the original PDF, then fix the time in the editor. After saving, full-text search and any enabled vector index use the revised text. You can still preview the original upload.
 
-Open the version history to read an earlier version and restore it. Restoring creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
+Choose **… → Version history** in the top right, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
 
 ### Keyword expansion and follow-up reads
 

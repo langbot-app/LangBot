@@ -313,7 +313,12 @@ test('library dialogs preserve the reading position on close, outside click and 
   await expect(heading).toBeVisible();
   const breadcrumb = page.getByRole('navigation', { name: 'breadcrumb' });
   const header = page.locator('header').filter({ has: breadcrumb });
-  await expect(breadcrumb.getByText('Transit', { exact: true })).toBeVisible();
+  await expect(
+    breadcrumb.getByText('Handbook.md', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Transit', level: 2 }),
+  ).toBeVisible();
   await expect(
     page.getByRole('heading', { name: /Transit/, level: 1 }),
   ).toHaveCount(0);
@@ -488,7 +493,7 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
     exact: true,
   });
   const documentSidebar = page.locator('aside').filter({
-    has: page.getByRole('heading', { name: 'Documents', exact: true }),
+    has: page.getByRole('heading', { name: 'Transit', exact: true }),
   });
   await expect(upload).toHaveCount(1);
   await expect(
