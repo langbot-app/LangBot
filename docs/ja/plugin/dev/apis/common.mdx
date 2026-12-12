@@ -263,7 +263,7 @@ class DigestPlugin(BasePlugin):
 | フィールド | 説明 |
 | --- | --- |
 | `schedule_type` | 必須：`cron`、`interval`、`once` |
-| `cron_expression` | `cron` で必須。5 フィールドの標準 cron 式 |
+| `cron_expression` | `cron` で必須。5 フィールドの cron 式で指定します。例えば `0 9 * * SUN-TUE` は毎週日曜・月曜・火曜の 09:00 に実行されます。 |
 | `interval_seconds` | `interval` で必須。60 以上 |
 | `run_at` | `once` で必須。未来の ISO 8601 時刻 |
 | `timezone` | `Asia/Tokyo` などの IANA タイムゾーン。作成時に省略するとワークスペースのタイムゾーン |

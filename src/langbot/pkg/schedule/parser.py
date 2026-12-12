@@ -52,8 +52,8 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
             start, end = low, high
         elif '-' in item:
             start_raw, end_raw = item.split('-', 1)
-            start = _field_value(start_raw, index)
             end = _field_value(end_raw, index)
+            start = _field_value(start_raw, index, range_end=end)
             if end < start:
                 raise ValueError('cron ranges must be ascending')
         else:
@@ -68,11 +68,15 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
     return frozenset(values)
 
 
-def _field_value(raw: str, index: int) -> int:
+def _field_value(raw: str, index: int, *, range_end: int | None = None) -> int:
     token = raw.strip()
-    names = _NAME_FIELDS[index]
-    if token.upper() in names:
-        return names[token.upper()]
+    value = _NAME_FIELDS[index].get(token.upper())
+    if value is not None:
+        # A named Sunday can also mean 0 at the start of an ascending range.
+        # Keep 7 when the range already ends on 7 (SUN-SUN or SUN-7).
+        if index == 4 and value == 7 and range_end is not None and range_end < value:
+            return 0
+        return value
     try:
         return int(token)
     except ValueError as exc:
