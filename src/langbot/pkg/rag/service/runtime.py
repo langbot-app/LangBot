@@ -10,6 +10,7 @@ import sqlalchemy
 
 from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.api.http.service.tenant import require_workspace_uuid
 from langbot.pkg.entity.persistence import rag as persistence_rag
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
 from langbot.pkg.rag.service.text_store import TextStore, draft_owner, upload_owner
@@ -206,7 +207,16 @@ class RAGRuntimeService:
         vector_weight: float | None = None,
     ) -> list[dict[str, Any]]:
         """Use the Host index for new collections, including vector-only backends."""
-        kb, mode = await self._resolve_knowledge_base(execution_context, collection_id)
+        # Placement, collection ownership and the text index share a short read transaction.
+        # Release it before any external vector backend call.
+        workspace_uuid = require_workspace_uuid(execution_context)
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid):
+            kb, mode = await self._resolve_knowledge_base(execution_context, collection_id)
+            if mode != 'legacy':
+                if top_k <= 0:
+                    return []
+                if mode == 'full_text' or search_type == 'full_text':
+                    return await self.text_store.search(execution_context, kb, query_text, top_k, filters)
         if mode == 'legacy':
             return await self.ap.vector_db_mgr.search(
                 execution_context=execution_context,
@@ -218,10 +228,6 @@ class RAGRuntimeService:
                 query_text=query_text,
                 vector_weight=vector_weight,
             )
-        if top_k <= 0:
-            return []
-        if mode == 'full_text' or search_type == 'full_text':
-            return await self.text_store.search(execution_context, kb, query_text, top_k, filters)
         if search_type not in ('vector', 'hybrid') or not query_vector:
             raise ValueError('Vector and hybrid searches require a query vector')
         weight = 0.5 if vector_weight is None else vector_weight

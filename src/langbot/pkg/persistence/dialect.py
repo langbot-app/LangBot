@@ -431,9 +431,7 @@ def knowledge_search_query(target, chunks, terms: str):
     # The generated tsvector column is PostgreSQL-only and maintained by the database.
     vector = sqlalchemy.column('search_vector', postgresql.TSVECTOR)
     query = sqlalchemy.func.websearch_to_tsquery('simple', terms)
-    rank = sqlalchemy.func.ts_rank(vector, query)
-    return (
-        sqlalchemy.select(*fields, rank.label('relevance'))
-        .where(vector.bool_op('@@')(query))
-        .order_by(rank.desc(), chunks.c.id)
-    )
+    # Parse the bound search text once for ranking even with a generic prepared plan.
+    # Keep the indexed @@ predicate intact so PostgreSQL can use GIN.
+    rank = sqlalchemy.func.ts_rank(vector, sqlalchemy.select(query).scalar_subquery()).label('relevance')
+    return sqlalchemy.select(*fields, rank).where(vector.bool_op('@@')(query)).order_by(rank.desc(), chunks.c.id)
