@@ -158,3 +158,60 @@ def test_invalid_intervals_are_rejected(value):
         GarbageCollectionMaintainer(freeze_after_seconds=value)
     with pytest.raises(ValueError):
         GarbageCollectionMaintainer(collect_interval_seconds=value)
+
+
+def test_collect_once_invokes_trim_memory_and_tolerates_trim_errors():
+    calls = []
+    maintainer = GarbageCollectionMaintainer(
+        collect=lambda generation: calls.append(('collect', generation)) or 4,
+        trim_memory=lambda: calls.append(('trim', None)) or True,
+    )
+
+    assert maintainer.collect_once() == 4
+    assert calls == [('collect', 2), ('trim', None)]
+    assert maintainer.snapshot()['trims_total'] == 1
+
+    failing_maintainer = GarbageCollectionMaintainer(
+        collect=lambda generation: 2,
+        trim_memory=Mock(side_effect=RuntimeError('trim unsupported')),
+    )
+    assert failing_maintainer.collect_once() == 2
+    assert failing_maintainer.snapshot()['trims_total'] == 0
+
+
+def test_default_trim_memory_platform_and_libc_paths(monkeypatch):
+    from langbot.pkg.utils import gc_maintenance
+
+    # Non-Linux platforms are a safe no-op.
+    monkeypatch.setattr(gc_maintenance.sys, 'platform', 'win32')
+    monkeypatch.setattr(gc_maintenance, '_libc_malloc_trim', gc_maintenance._LIBC_MALLOC_TRIM_UNRESOLVED)
+    assert gc_maintenance.default_trim_memory() is False
+
+    # Linux with working libc.malloc_trim(0)
+    calls: list[int] = []
+
+    class FakeTrimFn:
+        argtypes = None
+        restype = None
+
+        def __call__(self, pad: int) -> int:
+            calls.append(pad)
+            return 1
+
+    fake_libc = Mock(malloc_trim=FakeTrimFn())
+    monkeypatch.setattr(gc_maintenance.sys, 'platform', 'linux')
+    monkeypatch.setattr(gc_maintenance, '_libc_malloc_trim', gc_maintenance._LIBC_MALLOC_TRIM_UNRESOLVED)
+    monkeypatch.setattr(gc_maintenance.ctypes, 'CDLL', Mock(return_value=fake_libc))
+    assert gc_maintenance.default_trim_memory() is True
+    assert calls == [0]
+
+    # Linux where malloc_trim raises at call time degrades cleanly.
+    monkeypatch.setattr(gc_maintenance, '_libc_malloc_trim', Mock(side_effect=OSError('boom')))
+    assert gc_maintenance.default_trim_memory() is False
+
+    # Linux without glibc / missing malloc_trim symbol caches None and returns False.
+    monkeypatch.setattr(gc_maintenance, '_libc_malloc_trim', gc_maintenance._LIBC_MALLOC_TRIM_UNRESOLVED)
+    monkeypatch.setattr(gc_maintenance.ctypes, 'CDLL', Mock(side_effect=OSError('no glibc')))
+    assert gc_maintenance.default_trim_memory() is False
+    assert gc_maintenance._libc_malloc_trim is None
+    assert gc_maintenance.default_trim_memory() is False
