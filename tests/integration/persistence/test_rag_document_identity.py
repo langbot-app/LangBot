@@ -510,17 +510,21 @@ async def test_text_chunks_follow_document_identity_and_knowledge_base(database)
     other = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-b', placement_generation=5)
     docs = ['# 设备手册\n备用钥匙在蓝色柜子中。', '南站发车时间是七点。']
     attrs = [{'file_id': 'doc', 'chunk_index': index, 'text': text} for index, text in enumerate(docs)]
+    attrs[0]['_langbot_knowledge_base_uuid'] = 'kb-other'
     await store.upsert(CONTEXT, 'kb-a', ['c1', 'c2'], docs, attrs)
     await store.upsert(CONTEXT, 'kb-other', ['c1'], ['蓝色柜子另一个知识库'])
     await store.upsert(other, 'kb-b', ['c1'], ['蓝色柜子另一个工作空间'])
     hits = await store.search(CONTEXT, 'kb-a', '蓝色柜子在哪？', 5)
     assert [(hit['id'], hit['metadata']['text']) for hit in hits] == [('c1', docs[0])]
+    assert hits[0]['metadata']['_langbot_knowledge_base_uuid'] == 'kb-a'
     assert await store.search(other, 'kb-a', '蓝色柜子', 5) == []
     assert await store.search(CONTEXT, 'kb-a', '""" * + ()', 5) == []
     assert await store.get_by_ids(CONTEXT, 'kb-a', ['c1'], {'file_id': 'unknown'}) == {}
     filters = {'$and': [{'file_id': 'doc'}, {'chunk_index': {'$in': [1]}}]}
     items, count = await store.list_chunks(CONTEXT, 'kb-a', filters)
-    assert count == 1 and items == [{'id': 'c2', 'document': docs[1], 'metadata': attrs[1]}]
+    assert count == 1 and items == [
+        {'id': 'c2', 'document': docs[1], 'metadata': {**attrs[1], '_langbot_knowledge_base_uuid': 'kb-a'}}
+    ]
     await store.upsert(CONTEXT, 'kb-a', ['c1'], ['新口令 apricot'], [{'file_id': 'doc', 'text': 'Parent'}])
     assert await store.search(CONTEXT, 'kb-a', '蓝色柜子', 5) == []
     assert (await store.search(CONTEXT, 'kb-a', 'apricot', 1))[0]['metadata']['text'] == 'Parent'
@@ -560,9 +564,11 @@ async def test_host_hybrid_hydrates_chroma_hits_and_preserves_legacy_storage(run
         await service.vector_upsert(CONTEXT, 'kb-a', [[1.0, 0.0], [0.0, 1.0]], ['d_0', 'e_0'], meta, docs)
         stored, total = await manager.list_by_filter(CONTEXT, 'kb-a')
         assert total == 2 and all(not item['document'] and 'text' not in item['metadata'] for item in stored)
-        assert (await service.vector_search(CONTEXT, 'kb-a', [0.0, 1.0], 1))[0]['id'] == 'e_0'
+        hit = (await service.vector_search(CONTEXT, 'kb-a', [0.0, 1.0], 1))[0]
+        assert hit['id'] == 'e_0' and hit['metadata']['_langbot_knowledge_base_uuid'] == 'kb-a'
         hits = await service.vector_search(CONTEXT, 'kb-a', [0.0, 1.0], 1, search_type='hybrid', query_text='星港')
         assert hits[0]['id'] == 'd_0' and hits[0]['metadata']['text'] == docs[0]
+        assert hits[0]['metadata']['_langbot_knowledge_base_uuid'] == 'kb-a'
         assert await service.vector_delete(CONTEXT, 'kb-a', file_ids=['train']) == 1
         assert (await service.vector_list(CONTEXT, 'kb-a'))[1] == 1
         assert (await manager.list_by_filter(CONTEXT, 'kb-a'))[1] == 1

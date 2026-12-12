@@ -115,9 +115,9 @@ def _filters(filters: dict | None) -> list:
     return predicates
 
 
-def _item(row) -> dict[str, Any]:
+def _item(row, knowledge_base_uuid: str) -> dict[str, Any]:
     # Parent-child and QA strategies return a different passage from the text indexed.
-    metadata = {'text': row.text, **row.attributes}
+    metadata = {'text': row.text, **row.attributes, '_langbot_knowledge_base_uuid': knowledge_base_uuid}
     return {'id': row.chunk_id, 'document': row.text, 'metadata': metadata}
 
 
@@ -215,7 +215,8 @@ class TextStore:
         results = []
         for row in rows:
             distance = (best - row.relevance) / (best - worst) if best > worst else 0.0
-            results.append({'id': row.chunk_id, 'distance': distance, 'metadata': _item(row)['metadata']})
+            metadata = _item(row, knowledge_base_uuid)['metadata']
+            results.append({'id': row.chunk_id, 'distance': distance, 'metadata': metadata})
         return results
 
     async def list_chunks(self, execution_context, knowledge_base_uuid, filters=None, limit=20, offset=0):
@@ -232,7 +233,7 @@ class TextStore:
                 .limit(limit)
                 .offset(offset)
             )
-            return [_item(row) for row in await self.db.execute_async(query)], total
+            return [_item(row, knowledge_base_uuid) for row in await self.db.execute_async(query)], total
 
     async def read_passages(
         self,
@@ -340,7 +341,7 @@ class TextStore:
             *_filters(filters),
         )
         async with self.db.tenant_uow(workspace_uuid):
-            return {row.chunk_id: _item(row) for row in await self.db.execute_async(query)}
+            return {row.chunk_id: _item(row, knowledge_base_uuid) for row in await self.db.execute_async(query)}
 
     async def publish_draft(self, execution_context, kb_id, file_id, generation, name):
         """Swap the chunks in the caller's revision CAS transaction, retaining the public document ID."""
