@@ -4123,6 +4123,8 @@ const jaJP = {
     updateKnowledgeBaseSuccess: '知識ベースの更新に成功しました',
     updateKnowledgeBaseFailed: '知識ベースの更新に失敗しました：',
     editor: {
+      insertImage: '画像を挿入',
+      imageTotalLimit: '各バージョンにつき画像は 32 枚、合計 40 MiB までです。',
       justEdited: 'たった今編集',
       discard: '変更を破棄',
       leaveWarning:
@@ -4170,6 +4172,17 @@ const jaJP = {
       original: '元のファイル',
     },
     documentsTab: {
+      image: '画像',
+      imageLimit:
+        '画像は 1 枚あたり 10 MiB、2,500 万画素までです。長辺は 32,768 ピクセル以下にしてください。',
+      invalidImage:
+        '有効な静止画（PNG、JPEG、WebP、GIF）を選択してください。アニメーションには対応していません。',
+      imageUnavailable: '画像を表示できません',
+      loadImage: '外部画像を読み込む',
+      openExternalImage: '外部画像を開く',
+      enlargeImage: '{{name}}を拡大',
+      fullImage: '元のサイズで表示',
+      fitImage: '画面に合わせる',
       parseFailed:
         '文書を処理できませんでした。元のファイルが開けることを確認し、再度アップロードしてください。',
       invalidPdf:

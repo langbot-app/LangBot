@@ -4021,6 +4021,9 @@ const thTH = {
     updateKnowledgeBaseSuccess: 'อัปเดตฐานความรู้สำเร็จ',
     updateKnowledgeBaseFailed: 'อัปเดตฐานความรู้ล้มเหลว: ',
     editor: {
+      insertImage: 'แทรกรูปภาพ',
+      imageTotalLimit:
+        'แต่ละเวอร์ชันรองรับรูปภาพสูงสุด 32 รูป รวมไม่เกิน 40 MiB',
       justEdited: 'เพิ่งแก้ไข',
       discard: 'ละทิ้งการเปลี่ยนแปลง',
       leaveWarning:
@@ -4067,6 +4070,17 @@ const thTH = {
       original: 'ไฟล์ต้นฉบับ',
     },
     documentsTab: {
+      image: 'รูปภาพ',
+      imageLimit:
+        'ภาพต้องมีขนาดไม่เกิน 10 MiB และ 25 ล้านพิกเซลต่อภาพ ด้านยาวไม่เกิน 32,768 พิกเซล',
+      invalidImage:
+        'โปรดเลือกภาพนิ่ง PNG, JPEG, WebP หรือ GIF ที่ถูกต้อง ไม่รองรับภาพเคลื่อนไหว',
+      imageUnavailable: 'ไม่สามารถแสดงรูปภาพ',
+      loadImage: 'โหลดรูปภาพภายนอก',
+      openExternalImage: 'เปิดรูปภาพภายนอก',
+      enlargeImage: 'ขยาย {{name}}',
+      fullImage: 'แสดงขนาดจริง',
+      fitImage: 'พอดีหน้าจอ',
       parseFailed:
         'ประมวลผลเอกสารไม่ได้ โปรดตรวจสอบว่าเปิดไฟล์ต้นฉบับได้แล้วอัปโหลดอีกครั้ง',
       invalidPdf: 'ไม่พบส่วนหัว PDF โปรดเลือกไฟล์ PDF ที่ถูกต้อง',

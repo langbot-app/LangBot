@@ -210,6 +210,145 @@ test('creates rich text, edits Markdown and restores a previous version', async 
   expect(mutations).toEqual(['create', 'save', 'restore']);
 });
 
+test('pasting an image and selecting a file in source mode keep compact references across edits', async ({
+  page,
+}) => {
+  const { texts } = await library(page);
+  const png = await page.evaluate(
+    () => document.createElement('canvas').toDataURL().split(',')[1],
+  );
+  const uploaded: string[] = [];
+  await page.route(base + '/images**', async (route) => {
+    const req = route.request();
+    expect(req.headers()['x-workspace-id']).toBe('editor-workspace');
+    if (req.method() === 'GET')
+      return route.fulfill({
+        contentType: 'image/png',
+        body: Buffer.from(png, 'base64'),
+      });
+    expect(req.postDataBuffer()).toEqual(Buffer.from(png, 'base64'));
+    uploaded.push(new URL(req.url()).searchParams.get('filename')!);
+    const id = 'art_' + String(uploaded.length).repeat(32);
+    return route.fulfill({ json: { code: 0, data: { id } } });
+  });
+  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('menuitem', { name: 'New document' }).click();
+  const title = page.getByRole('textbox', { name: 'Document title' });
+  await title.fill('Maps');
+  await title.press('Enter');
+  const body = page.getByRole('textbox', { name: 'Document content' });
+  await expect(body).toBeFocused();
+  await page.keyboard.type('Entrance');
+  await body.evaluate((el, data) => {
+    const clipboardData = new DataTransfer();
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    clipboardData.items.add(
+      new File([bytes], 'north.png', { type: 'image/png' }),
+    );
+    el.dispatchEvent(
+      new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData,
+      }),
+    );
+  }, png);
+  // ProseMirror also inserts empty separator images beside inline atoms.
+  const images = body.locator('.kb-image img');
+  await expect(images).toHaveCount(1);
+  await expect(images.first()).toHaveAttribute('alt', 'north');
+  await chooseAction(page, 'Markdown source');
+  const first = 'Entrance![north](kb-image:art_' + '1'.repeat(32) + ')';
+  await expect(body).toHaveValue(first);
+  await body.press('Control+End');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Insert image' }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: 'south.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  });
+  const both = first + '![south](kb-image:art_' + '2'.repeat(32) + ')';
+  await expect(body).toHaveValue(both);
+  expect(uploaded).toEqual(['north.png', 'south.png']);
+  await chooseAction(page, 'Rich text');
+  await expect(images).toHaveCount(2);
+  await expect(images.last()).toHaveAttribute('alt', 'south');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('article .kb-image img')).toHaveCount(2);
+  expect(texts.new).toEqual([both]);
+});
+
+test('rejects an oversized dropped image and keeps the draft if the upload fails', async ({
+  page,
+}) => {
+  await library(page);
+  let requests = 0;
+  await page.route(base + '/images**', (route) => {
+    requests++;
+    return route.fulfill({
+      status: requests === 1 ? 413 : 400,
+      json: {
+        code:
+          requests === 1
+            ? 'knowledge_image_too_large'
+            : 'knowledge_invalid_image',
+        msg: 'backend detail',
+      },
+    });
+  });
+  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('menuitem', { name: 'New document' }).click();
+  const body = page.getByRole('textbox', { name: 'Document content' });
+  await body.fill('Keep this text');
+  const drop = (size: number) =>
+    body.evaluate((el, n) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(
+        new File([new Uint8Array(n)], 'map.png', { type: 'image/png' }),
+      );
+      el.dispatchEvent(
+        new DragEvent('drop', {
+          dataTransfer,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, size);
+  await drop(10 * 1024 * 1024 + 1);
+  await expect(
+    page.getByRole('alert').filter({ hasText: '10 MiB' }),
+  ).toBeVisible();
+  expect(requests).toBe(0);
+  await drop(128);
+  await expect(
+    page.getByRole('alert').filter({ hasText: '32,768 pixels' }),
+  ).toBeVisible();
+  expect(requests).toBe(1);
+  await drop(128);
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'single-frame PNG' }),
+  ).toBeVisible();
+  expect(requests).toBe(2);
+  await expect(body).toHaveText('Keep this text');
+  await expect(
+    page.getByRole('button', { name: 'Save', exact: true }),
+  ).toBeEnabled();
+  await page.route(base + '/documents', (route) =>
+    route.fulfill({
+      status: 413,
+      json: { code: 'knowledge_image_budget', msg: 'backend detail' },
+    }),
+  );
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: /32 images.*40 MiB/ }),
+  ).toBeVisible();
+  await expect(body).toHaveText('Keep this text');
+});
+
 test('preserves source syntax, drafts, and original Markdown across edits', async ({
   page,
 }) => {

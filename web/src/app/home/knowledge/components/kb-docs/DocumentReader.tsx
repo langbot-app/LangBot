@@ -6,7 +6,10 @@ import {
   useEffect,
   useState,
 } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import ReactMarkdown, {
+  defaultUrlTransform,
+  type Components,
+} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useTranslation } from 'react-i18next';
 import { httpClient } from '@/app/infra/http/HttpClient';
@@ -17,6 +20,7 @@ import type {
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
 import '@/styles/github-markdown.css';
+import KnowledgeImage, { isDocumentImage } from './KnowledgeImage';
 import DocumentCanvas, {
   HeadingDetails,
   type ReadingPosition,
@@ -38,7 +42,9 @@ const blocks: Components = {
   p: ({ node, children }) => (
     <p data-source-offset={node?.position?.start.offset}>{children}</p>
   ),
-  img: ({ alt }) => alt || null,
+  img: ({ src, alt }) => (
+    <KnowledgeImage src={typeof src === 'string' ? src : ''} alt={alt ?? ''} />
+  ),
 };
 
 // Opening history or changing a toolbar must not re-parse a long document.
@@ -56,6 +62,11 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
       <FirstOffset.Provider value={text.search(/\S/)}>
         <ReactMarkdown
           skipHtml
+          urlTransform={(url, key) =>
+            key === 'src' && isDocumentImage(url)
+              ? url
+              : defaultUrlTransform(url)
+          }
           remarkPlugins={[remarkGfm]}
           components={{
             ...blocks,

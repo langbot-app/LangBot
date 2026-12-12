@@ -164,6 +164,150 @@ test('the reader shows document previews without download or index actions', asy
   await expect(settings.getByRole('button', { name: 'Save' })).toHaveCount(0);
 });
 
+test('document images share a scoped request, fit both viewports and open at actual size', async ({
+  page,
+}) => {
+  await library(page, true);
+  const [wide, tall] = await page.evaluate(() =>
+    [
+      [4096, 128],
+      [128, 4096],
+    ].map(([width, height]) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext('2d')!.fillRect(0, 0, width, height);
+      return canvas.toDataURL().split(',')[1];
+    }),
+  );
+  const first = 'art_' + '1'.repeat(32);
+  const second = 'art_' + '2'.repeat(32);
+  const tooWide = Buffer.from(wide, 'base64');
+  tooWide.writeUInt32BE(32769, 16);
+  const fetched: string[] = [];
+  const external = 'https://pictures.example.invalid';
+  const remote: string[] = [];
+  await page.route(external + '/**', (route) => {
+    const request = route.request();
+    remote.push(new URL(request.url()).pathname);
+    for (const key of ['authorization', 'referer', 'x-workspace-id'])
+      expect(request.headers()[key]).toBeUndefined();
+    return route.fulfill({
+      contentType: 'image/png',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      body: Buffer.from(wide, 'base64'),
+    });
+  });
+  await page.route(basePath + '/images/**', (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const id = url.pathname.split('/').at(-1)!;
+    expect(request.headers()['x-workspace-id']).toBe('library-workspace');
+    expect(request.headers().authorization).toBeTruthy();
+    expect(url.searchParams.get('file_id')).toBe('guide');
+    fetched.push(id);
+    return route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(id === first ? wide : tall, 'base64'),
+    });
+  });
+  await page.route(basePath + '/files/guide/original', (route) =>
+    route.fulfill({
+      contentType: 'text/markdown',
+      body: [
+        '![Panorama](kb-image:' + first + ')',
+        '![Map](kb-image:' + second + ')',
+        '![Map copy](kb-image:' + second + ')',
+        '![Legacy embedded](data:image/png;base64,' + wide + ')',
+        '![Legacy untrusted](data:image/png;base64,' +
+          tooWide.toString('base64') +
+          ')',
+        '![Missing](missing.png)',
+        '![Outside](' + external + '/outside.png)',
+        '<img src="' + external + '/hidden.png">',
+      ].join('\n\n'),
+    }),
+  );
+  await page.goto('/home/knowledge?id=library');
+  const article = page.locator('article[data-kb-scroll]');
+  const image = article.getByRole('img', { name: 'Panorama', exact: true });
+  await expect(image).toBeVisible();
+  const url = (await image.getAttribute('src'))!;
+  expect(url).toMatch(/^blob:/);
+  await article.getByRole('img', { name: 'Map copy' }).scrollIntoViewIfNeeded();
+  await article
+    .getByRole('img', { name: 'Legacy embedded' })
+    .scrollIntoViewIfNeeded();
+  await expect(article).not.toContainText('data:image/png;base64');
+  await expect(
+    article.getByText(/Image unavailable.*Legacy untrusted/),
+  ).toBeVisible();
+  expect(fetched.sort()).toEqual([first, second]);
+  await expect(article.getByText(/Image unavailable.*Missing/)).toBeVisible();
+  expect(remote).toEqual([]);
+  for (const width of [1430, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(
+      await article.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    expect((await image.boundingBox())!.width).toBeLessThanOrEqual(
+      Math.min(width, 720),
+    );
+    expect(
+      (await article
+        .getByRole('img', { name: 'Map', exact: true })
+        .boundingBox())!.height,
+    ).toBeLessThanOrEqual(480);
+  }
+  const zoom = article.getByRole('button', { name: 'Enlarge Panorama' });
+  const map = article.getByRole('button', { name: 'Enlarge Map', exact: true });
+  expect((await zoom.boundingBox())!.height).toBeGreaterThanOrEqual(40);
+  expect((await map.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+  await map.click();
+  const mapDialog = page.getByRole('dialog', { name: 'Map', exact: true });
+  await expect(mapDialog).toBeVisible();
+  const mapPreview = mapDialog.getByRole('img');
+  await expect
+    .poll(() => mapPreview.evaluate((el) => el.clientHeight))
+    .toBe(4096);
+  expect(
+    await mapPreview.evaluate((el) => {
+      const viewport = el.closest('button')!.parentElement!;
+      viewport.scrollTop = viewport.scrollHeight;
+      return viewport.scrollTop;
+    }),
+  ).toBeGreaterThan(3000);
+  await page.keyboard.press('Escape');
+  await expect(map).toBeFocused();
+  await zoom.click();
+  const dialog = page.getByRole('dialog', { name: 'Panorama' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Show actual size' }).click();
+  expect((await dialog.getByRole('img').boundingBox())!.width).toBe(4096);
+  await page.keyboard.press('Escape');
+  await expect(zoom).toBeFocused();
+  await page.setViewportSize({ width: 1430, height: 890 });
+  await article.getByRole('button', { name: /Load external image/ }).click();
+  await expect(article.getByRole('img', { name: 'Outside' })).toBeVisible();
+  expect(remote).toEqual(['/outside.png']);
+  await page
+    .getByRole('button', { name: 'Timetable.pdf', exact: true })
+    .click();
+  await expect(image).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (src) =>
+          fetch(src).then(
+            () => true,
+            () => false,
+          ),
+        url,
+      ),
+    )
+    .toBe(false);
+});
+
 test('document menus rename and delete the chosen row without switching the reader', async ({
   page,
 }) => {

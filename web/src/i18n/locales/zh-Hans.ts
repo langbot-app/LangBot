@@ -3876,6 +3876,8 @@ const zhHans = {
     updateKnowledgeBaseSuccess: '知识库更新成功',
     updateKnowledgeBaseFailed: '知识库更新失败：',
     editor: {
+      insertImage: '插入图片',
+      imageTotalLimit: '每个版本最多 32 张图片，合计不超过 40 MiB。',
       justEdited: '刚刚编辑',
       discard: '放弃更改',
       leaveWarning: '离开知识库后，未保存的新文档和修改都会丢失。',
@@ -3921,6 +3923,16 @@ const zhHans = {
       original: '原件',
     },
     documentsTab: {
+      image: '图片',
+      imageLimit: '每张图片最多 10 MiB、2500 万像素，长边不得超过 32768 像素。',
+      invalidImage:
+        '请选择有效的单帧 PNG、JPEG、WebP 或 GIF 图片，不支持动图。',
+      imageUnavailable: '图片无法显示',
+      loadImage: '加载外部图片',
+      openExternalImage: '打开外部图片',
+      enlargeImage: '放大查看{{name}}',
+      fullImage: '查看原始尺寸',
+      fitImage: '适应屏幕',
       parseFailed: '文档处理失败。请确认原文件能正常打开，再重新上传。',
       invalidPdf: '无法识别 PDF 文件头，请选择有效的 PDF 文件。',
       fileActions: '{{name}} 的操作',

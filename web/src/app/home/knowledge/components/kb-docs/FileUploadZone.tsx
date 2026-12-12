@@ -54,8 +54,11 @@ export default function FileUploadZone({
   }, []);
 
   function fail(cause: unknown) {
-    const detail = (cause as CustomApiError | null)?.msg;
-    const message = detail || t('knowledge.documentsTab.uploadError');
+    const error = cause as CustomApiError | null;
+    const message =
+      error?.code === 'knowledge_image_too_large'
+        ? t('knowledge.documentsTab.imageLimit')
+        : error?.msg || t('knowledge.documentsTab.uploadError');
     setBusy(null);
     setError(message);
     if (!active.current) toast.error(message);

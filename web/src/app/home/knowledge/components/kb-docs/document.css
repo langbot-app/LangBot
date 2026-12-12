@@ -95,14 +95,19 @@
 .kb-document .markdown-body li::marker {
   color: var(--muted-foreground);
 }
-.kb-document .markdown-body :is(a, button:not(.kb-details button)) {
+.kb-document
+  .markdown-body
+  :is(a, button:not(.kb-details button, .kb-image button)) {
   color: #2167b8;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
   text-underline-offset: 0.18em;
   cursor: pointer;
 }
-.dark .kb-document .markdown-body :is(a, button:not(.kb-details button)) {
+.dark
+  .kb-document
+  .markdown-body
+  :is(a, button:not(.kb-details button, .kb-image button)) {
   color: #8bbfff;
 }
 .kb-document .markdown-body blockquote {
@@ -135,6 +140,33 @@
 }
 .kb-document .markdown-body .tableWrapper {
   overflow-x: auto;
+}
+
+.markdown-body .kb-image,
+.markdown-body .kb-image > button {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+}
+.markdown-body .kb-image > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+}
+.markdown-body .kb-image > button:hover {
+  background-color: var(--muted);
+}
+.markdown-body .kb-image img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(60vh, 30rem);
+  object-fit: contain;
+  background-color: transparent;
+  border-radius: 0.5rem;
 }
 
 @media (max-width: 640px) {

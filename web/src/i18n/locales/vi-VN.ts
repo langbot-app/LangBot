@@ -4088,6 +4088,9 @@ const viVN = {
     updateKnowledgeBaseSuccess: 'Cập nhật cơ sở tri thức thành công',
     updateKnowledgeBaseFailed: 'Cập nhật cơ sở tri thức thất bại: ',
     editor: {
+      insertImage: 'Chèn hình ảnh',
+      imageTotalLimit:
+        'Mỗi phiên bản hỗ trợ tối đa 32 ảnh với tổng dung lượng không quá 40 MiB.',
       justEdited: 'Vừa chỉnh sửa',
       discard: 'Bỏ thay đổi',
       leaveWarning:
@@ -4134,6 +4137,17 @@ const viVN = {
       original: 'Tệp gốc',
     },
     documentsTab: {
+      image: 'Hình ảnh',
+      imageLimit:
+        'Mỗi ảnh không quá 10 MiB và 25 megapixel, cạnh dài nhất không quá 32.768 pixel.',
+      invalidImage:
+        'Hãy chọn ảnh tĩnh PNG, JPEG, WebP hoặc GIF hợp lệ. Không hỗ trợ ảnh động.',
+      imageUnavailable: 'Không thể hiển thị ảnh',
+      loadImage: 'Tải ảnh bên ngoài',
+      openExternalImage: 'Mở ảnh bên ngoài',
+      enlargeImage: 'Phóng to {{name}}',
+      fullImage: 'Xem kích thước gốc',
+      fitImage: 'Vừa màn hình',
       parseFailed:
         'Không thể xử lý tài liệu. Hãy kiểm tra xem tệp có mở được không rồi tải lên lại.',
       invalidPdf: 'Không tìm thấy tiêu đề PDF. Hãy chọn một tệp PDF hợp lệ.',

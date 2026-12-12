@@ -3871,6 +3871,8 @@ const zhHant = {
     updateKnowledgeBaseSuccess: '知識庫更新成功',
     updateKnowledgeBaseFailed: '知識庫更新失敗：',
     editor: {
+      insertImage: '插入圖片',
+      imageTotalLimit: '每個版本最多 32 張圖片，合計不超過 40 MiB。',
       justEdited: '剛剛編輯',
       discard: '放棄變更',
       leaveWarning: '離開知識庫後，未儲存的新文件和修改都會遺失。',
@@ -3916,6 +3918,16 @@ const zhHant = {
       original: '原始檔',
     },
     documentsTab: {
+      image: '圖片',
+      imageLimit: '每張圖片最多 10 MiB、2500 萬像素，長邊不得超過 32768 像素。',
+      invalidImage:
+        '請選擇有效的單影格 PNG、JPEG、WebP 或 GIF 圖片，不支援動圖。',
+      imageUnavailable: '圖片無法顯示',
+      loadImage: '載入外部圖片',
+      openExternalImage: '開啟外部圖片',
+      enlargeImage: '放大檢視{{name}}',
+      fullImage: '檢視原始尺寸',
+      fitImage: '符合螢幕大小',
       parseFailed: '文件處理失敗。請確認原始檔能正常開啟，再重新上傳。',
       invalidPdf: '無法辨識 PDF 檔頭，請選擇有效的 PDF 檔案。',
       fileActions: '{{name}} 的操作',

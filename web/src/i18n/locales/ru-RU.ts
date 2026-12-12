@@ -4140,6 +4140,9 @@ const ruRU = {
     updateKnowledgeBaseSuccess: 'База знаний успешно обновлена',
     updateKnowledgeBaseFailed: 'Ошибка обновления базы знаний: ',
     editor: {
+      insertImage: 'Вставить изображение',
+      imageTotalLimit:
+        'В каждой версии допускается до 32 изображений общим размером до 40 МиБ.',
       justEdited: 'Изменено только что',
       discard: 'Отменить изменения',
       leaveWarning:
@@ -4186,6 +4189,17 @@ const ruRU = {
       original: 'Исходный файл',
     },
     documentsTab: {
+      image: 'Изображение',
+      imageLimit:
+        'До 10 МиБ и 25 мегапикселей на изображение. Длина каждой стороны не более 32 768 пикселей.',
+      invalidImage:
+        'Выберите корректное изображение PNG, JPEG, WebP или GIF без анимации.',
+      imageUnavailable: 'Изображение недоступно',
+      loadImage: 'Загрузить внешнее изображение',
+      openExternalImage: 'Открыть внешнее изображение',
+      enlargeImage: 'Увеличить {{name}}',
+      fullImage: 'Исходный размер',
+      fitImage: 'По размеру экрана',
       parseFailed:
         'Не удалось обработать документ. Проверьте, открывается ли файл, и загрузите его ещё раз.',
       invalidPdf: 'Отсутствует заголовок PDF. Выберите корректный PDF-файл.',

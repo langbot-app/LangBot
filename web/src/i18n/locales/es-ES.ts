@@ -4171,6 +4171,9 @@ const esES = {
       'Base de conocimiento actualizada correctamente',
     updateKnowledgeBaseFailed: 'Error al actualizar la base de conocimiento: ',
     editor: {
+      insertImage: 'Insertar imagen',
+      imageTotalLimit:
+        'Cada versión admite hasta 32 imágenes y un máximo de 40 MiB en total.',
       justEdited: 'Editado hace un momento',
       discard: 'Descartar cambios',
       leaveWarning:
@@ -4218,6 +4221,17 @@ const esES = {
       original: 'Archivo original',
     },
     documentsTab: {
+      image: 'Imagen',
+      imageLimit:
+        'Cada imagen admite hasta 10 MiB y 25 megapíxeles, con un máximo de 32 768 píxeles por lado.',
+      invalidImage:
+        'Elige una imagen PNG, JPEG, WebP o GIF válida y sin animación.',
+      imageUnavailable: 'Imagen no disponible',
+      loadImage: 'Cargar imagen externa',
+      openExternalImage: 'Abrir imagen externa',
+      enlargeImage: 'Ampliar {{name}}',
+      fullImage: 'Mostrar tamaño real',
+      fitImage: 'Ajustar a la pantalla',
       parseFailed:
         'No se pudo procesar el documento. Comprueba que puedes abrir el archivo y vuelve a subirlo.',
       invalidPdf: 'Falta la cabecera del PDF. Elige un archivo PDF válido.',

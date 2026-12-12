@@ -1350,6 +1350,35 @@ export class BackendClient extends BaseHttpClient {
     return this.put(`/api/v1/knowledge/bases/${uuid}`, base);
   }
 
+  public uploadKnowledgeImage(
+    kbId: string,
+    file: File,
+    workspaceUuid: string,
+  ): Promise<{ id: string }> {
+    return this.post(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/images`,
+      file,
+      {
+        workspaceUuid,
+        headers: { 'Content-Type': 'application/octet-stream' },
+        params: { filename: file.name },
+      },
+    );
+  }
+
+  public async getKnowledgeImage(
+    kbId: string,
+    artifactId: string,
+    fileId: string | undefined,
+    config: RequestConfig,
+  ): Promise<Blob> {
+    const response = await this.downloadFile(
+      `/api/v1/knowledge/bases/${encodeURIComponent(kbId)}/images/${encodeURIComponent(artifactId)}`,
+      { ...config, params: { file_id: fileId } },
+    );
+    return response.data;
+  }
+
   public async uploadKnowledgeDocument(
     uuid: string,
     file: File,

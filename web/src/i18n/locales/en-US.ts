@@ -4108,6 +4108,9 @@ const enUS = {
     updateKnowledgeBaseSuccess: 'Knowledge base updated successfully',
     updateKnowledgeBaseFailed: 'Knowledge base update failed: ',
     editor: {
+      insertImage: 'Insert image',
+      imageTotalLimit:
+        'Each version can contain up to 32 images totalling at most 40 MiB.',
       justEdited: 'Just edited',
       discard: 'Discard changes',
       leaveWarning:
@@ -4155,6 +4158,17 @@ const enUS = {
       original: 'Original file',
     },
     documentsTab: {
+      image: 'Image',
+      imageLimit:
+        'Each image must be at most 10 MiB and 25 megapixels, with neither side over 32,768 pixels.',
+      invalidImage:
+        'Choose a valid, single-frame PNG, JPEG, WebP or GIF image.',
+      imageUnavailable: 'Image unavailable',
+      loadImage: 'Load external image',
+      openExternalImage: 'Open external image',
+      enlargeImage: 'Enlarge {{name}}',
+      fullImage: 'Show actual size',
+      fitImage: 'Fit to screen',
       parseFailed:
         'The document could not be processed. Check that it opens correctly and upload it again.',
       invalidPdf: 'Missing PDF header. Choose a valid PDF file.',
