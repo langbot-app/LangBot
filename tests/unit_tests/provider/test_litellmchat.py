@@ -1343,7 +1343,7 @@ class TestScanModels:
     """Test scan_models method"""
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("base_url", ["https://api.anthropic.com", "https://api.anthropic.com/v1/"])
+    @pytest.mark.parametrize('base_url', ['https://api.anthropic.com', 'https://api.anthropic.com/v1/'])
     async def test_scan_models_anthropic_uses_native_url_and_headers(self, base_url):
         requester = litellmchat.LiteLLMRequester(
             ap=Mock(),
@@ -1363,7 +1363,7 @@ class TestScanModels:
             result = await requester.scan_models(api_key='test-key')
 
         mock_client.get.assert_awaited_once_with(
-            'https://api.anthropic.com/v1/models',
+            'https://api.anthropic.com/v1/models?limit=1000',
             headers={'x-api-key': 'test-key', 'anthropic-version': '2023-06-01'},
         )
         assert [model['id'] for model in result['models']] == ['claude-sonnet-4-6']

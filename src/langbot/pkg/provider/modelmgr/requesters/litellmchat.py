@@ -2387,6 +2387,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         if native_anthropic:
             if not base_url.endswith('/v1'):
                 models_url = f'{base_url}/v1/models'
+            # Anthropic pages the list and returns 20 models by default.
+            models_url = f'{models_url}?limit=1000'
             headers['anthropic-version'] = '2023-06-01'
             if api_key:
                 headers['x-api-key'] = api_key
