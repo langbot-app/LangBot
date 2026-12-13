@@ -2949,6 +2949,11 @@ const viVN = {
     basicInfoDescription: 'Đặt tên, biểu tượng và mô tả',
     runnerSettings: 'Runner',
     advanced: 'Nâng cao',
+    instructionsTitle: 'Chỉ dẫn đặt trước',
+    instructionsPreview: 'Xem trước',
+    instructionsPlaceholder:
+      'Mô tả vai trò, mục tiêu và định dạng phản hồi của tác nhân. Hỗ trợ Markdown.',
+    instructionsEmpty: 'Chưa có nội dung để xem trước.',
     eventsAndTools: 'Sự kiện và công cụ',
     eventsAndToolsDescription: 'Đặt sự kiện kích hoạt và công cụ có thể dùng.',
     bindableEvents: 'Phạm vi sự kiện có thể gắn',

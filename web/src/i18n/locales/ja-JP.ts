@@ -2978,6 +2978,11 @@ const jaJP = {
     basicInfoDescription: '名前、アイコン、説明を設定します',
     runnerSettings: 'ランナー',
     advanced: '詳細',
+    instructionsTitle: '事前指示',
+    instructionsPreview: 'プレビュー',
+    instructionsPlaceholder:
+      'エージェントの役割、目標、出力形式を Markdown で記述できます。',
+    instructionsEmpty: 'プレビューする内容がありません。',
     eventsAndTools: 'イベントとツール',
     eventsAndToolsDescription: '起動イベントと利用できるツールを設定します。',
     bindableEvents: '紐付け可能なイベント範囲',

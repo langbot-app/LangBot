@@ -110,6 +110,10 @@ const OTHER_TOOL_SCOPES = [
 
 // Prompt fields in Agent configuration search the Agent prompt library (LANG-439).
 const AGENT_FORM_SYSTEM_CONTEXT = { prompt_library_kind: 'agent' };
+const INSTRUCTION_CONTEXT = {
+  ...AGENT_FORM_SYSTEM_CONTEXT,
+  edit_instructions: true,
+};
 
 export interface RunnerStatus {
   label: string;
@@ -669,10 +673,19 @@ function AgentFormComponent(
 
   // --- One-page layout: runner, then what the answer is built from and
   // what the Agent handles, then folded rows with summaries. ---
-  const runnerGroups = useMemo(
-    () => groupRunnerFields(activeRunnerStage?.config ?? []),
-    [activeRunnerStage],
-  );
+  const runnerGroups = useMemo(() => {
+    const fields = activeRunnerStage?.config ?? [];
+    // A session prompt is a plain string in its own Runner schema. Keep its
+    // original storage key and validation instead of converting it to messages.
+    const sessionPrompt = fields.find(
+      (field) => field.name === 'session-prompt' && field.type === 'text',
+    );
+    const groups = groupRunnerFields(
+      fields.filter((item) => item !== sessionPrompt),
+    );
+    if (sessionPrompt) groups.prompt.push(sessionPrompt);
+    return groups;
+  }, [activeRunnerStage]);
   const runnerIdItems = useMemo(
     () => (runnerSelectorStage?.config ?? []).filter((i) => i.name === 'id'),
     [runnerSelectorStage],
@@ -717,7 +730,11 @@ function AgentFormComponent(
       items={items}
       read={readRunnerConfig}
       write={writeRunnerConfig}
-      systemContext={AGENT_FORM_SYSTEM_CONTEXT}
+      systemContext={
+        items === runnerGroups.prompt
+          ? INSTRUCTION_CONTEXT
+          : AGENT_FORM_SYSTEM_CONTEXT
+      }
     />
   );
   const ck = (key: string) => `pipelines.chatConfig.${key}`;
@@ -1011,6 +1028,7 @@ function AgentFormComponent(
                   {runnerGroups.prompt.length > 0 && (
                     <PrimaryBlock
                       icon={ScrollText}
+                      title={t('agents.instructionsTitle')}
                       guide={parametersGuide('prompt')}
                     >
                       {runnerForm(runnerGroups.prompt)}

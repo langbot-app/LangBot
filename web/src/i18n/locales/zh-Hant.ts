@@ -2788,6 +2788,11 @@ const zhHant = {
     basicInfoDescription: '設定名稱、圖示和描述',
     runnerSettings: '執行器',
     advanced: '進階',
+    instructionsTitle: '預設指令',
+    instructionsPreview: '預覽',
+    instructionsPlaceholder:
+      '寫下這個 Agent 的職責、目標和輸出要求，支援 Markdown。',
+    instructionsEmpty: '還沒有可預覽的內容。',
     eventsAndTools: '事件與工具',
     eventsAndToolsDescription: '設置觸發範圍和可用工具。',
     bindableEvents: '可綁定事件範圍',
