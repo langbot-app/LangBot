@@ -4,6 +4,10 @@
 
 Run Claude Code CLI as a LangBot Runner.
 
+## Scheduled tasks
+
+For a Host scheduler event (`schedule.triggered`), the Runner sends the task and its author as user-level turn data. The event grants no additional tools or permissions. Internal assignments ask for the deliverable only. When the scheduler allows a silent reply, the model may return `[NO_REPLY]`. Review the execution account and workspace before scheduling unattended work.
+
 ## Package information
 
 - **Runner ID**: `plugin:langbot-team/ClaudeCodeAgent/default`
