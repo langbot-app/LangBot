@@ -37,7 +37,7 @@ class Empty(Input):
 
 
 class Language(Input):
-    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN']
+    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN', 'pt_BR']
 
 
 class Timezone(Input):

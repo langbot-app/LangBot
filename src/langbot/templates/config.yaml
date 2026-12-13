@@ -115,6 +115,7 @@ cloud:
             vi_VN: ''
             es_ES: ''
             ru_RU: ''
+            pt_BR: ''
 proxy:
     http: ''
     https: ''
