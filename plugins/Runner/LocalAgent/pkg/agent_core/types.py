@@ -146,6 +146,9 @@ class ModelTurnEvent:
 class AgentLoopHooks:
     """Async extension points for Pi-style loop lifecycle customization."""
 
+    def on_fallback(self, model_id: str) -> None:
+        """Switch request preparation before the first attempt on another model."""
+
     async def prepare_model_turn(self, messages: list[Message]) -> list[Message]:
         return [message.model_copy(deep=True) for message in messages]
 

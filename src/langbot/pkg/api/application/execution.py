@@ -197,6 +197,10 @@ ModelCall = _input(
     # Monitoring attribution only; see EventContext.origin_attribution.
     origin_query_uuid=(Text | None, None),
 )
+TokenSuffix = _input('ExecutionTokenSuffix', start=(Nonnegative, ...), max_tokens=(Nonnegative, ...))
+CountTokens = create_model(
+    'ExecutionCountTokensInput', __base__=ModelCall, suffix=(TokenSuffix, None), history_budget=(Nonnegative, None)
+)
 Retrieval = _input(
     'ExecutionRetrievalInput',
     kb_id=(Text, ...),
@@ -258,6 +262,11 @@ RuntimeOutput = _output('ExecutionRuntimeOutput', runtime_id=(str, ...))
 EventOutput = _output('ExecutionEventOutput', event_id=(str, ...))
 SuccessOutput = _output('ExecutionSuccessOutput', success=(bool, ...))
 ToolOutput = _output('ExecutionToolResultOutput', tool_response=(JsonValue, ...)) | ResultOutput
+TokensOutput = (
+    _output('ExecutionHistoryTokensOutput', history_start=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensWithSuffixOutput', suffix_tokens=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensOutput', tokens=(int, ...))
+)
 StreamOutput = _output('ExecutionModelChunkOutput', chunk=(Object, ...)) | _output(
     'ExecutionModelUsageOutput', usage=(Object, ...)
 )
@@ -338,7 +347,7 @@ EXECUTION_OPERATIONS = (
         True,
     ),
     ExecutionOperation('get_llm_models', Empty, _output('ExecutionModelsOutput', llm_models=(list[str], ...))),
-    ExecutionOperation('count_tokens', ModelCall, _output('ExecutionTokensOutput', tokens=(int, ...)), 'plugin_or_run'),
+    ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run'),
     ExecutionOperation(
         'invoke_llm', ModelCall, _output('ExecutionModelOutput', message=(Object, ...)), 'plugin_or_run', True
     ),

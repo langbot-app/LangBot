@@ -186,6 +186,10 @@ class PluginConnectionHandler(handler.Handler):
                 action == PluginToRuntimeAction.CALL_APPLICATION_OPERATION
                 and str(payload.get("operation_id", "")).startswith("artifact.")
             )
+            if action == PluginToRuntimeAction.COUNT_TOKENS and (
+                "history_budget" in payload or "suffix" in payload
+            ):
+                cancel_peer_on_cancel = payload.get("run_id") is not None
             if binding is None:
                 # Compatibility for non-Workspace APIs used with an older
                 # single-tenant host. Workspace storage never takes this path.
