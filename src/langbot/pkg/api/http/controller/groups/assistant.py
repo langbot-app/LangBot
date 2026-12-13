@@ -192,10 +192,11 @@ class AssistantRouterGroup(group.RouterGroup):
         async def update_approval_mode(conversation_id: str, request_context: RequestContext):
             try:
                 payload = await quart.request.get_json() or {}
-                if (
-                    not isinstance(payload.get('revision'), int)
-                    or payload.get('approval_mode') not in {'auto', 'pre_approval', 'checkpoint'}
-                ):
+                if not isinstance(payload.get('revision'), int) or payload.get('approval_mode') not in {
+                    'auto',
+                    'pre_approval',
+                    'checkpoint',
+                }:
                     return self.http_status(400, 'invalid_input', 'Invalid approval mode request')
                 return self.success(
                     data=await service.update_approval_mode(
