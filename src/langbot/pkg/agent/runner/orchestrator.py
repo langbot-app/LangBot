@@ -504,6 +504,7 @@ class AgentRunOrchestrator:
                 state_context=state_context,
                 execution_query=execution_query,
                 platform_context=freeze_platform_context(event),
+                editable_knowledge_base_uuids=binding.resource_policy.editable_knowledge_base_uuids,
                 reply_streams=reply_streams,
                 binding_id=binding.binding_id,
                 processor_type=binding.processor_type,

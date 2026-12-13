@@ -47,6 +47,8 @@ from ....command import runs as command_runs
 from ....entity.persistence import agent as persistence_agent
 from ....storage.artifacts import ArtifactError
 from ....workspace.errors import WorkspaceNotFoundError
+from ...authz import Permission, PermissionDeniedError, require_permission
+from ...context import PrincipalType
 from ...application.contracts import ApplicationAPIException
 from ...application.errors import error_from_exception
 from ...application.tool_grants import get_workspace_operations_catalog, validate_operation_preferences
@@ -522,6 +524,8 @@ class AgentService:
         if isinstance(config, dict) and 'allowed_workspace_operations' in config:
             new_ops = config['allowed_workspace_operations']
             config['allowed_workspace_operations'] = validate_operation_preferences(self.ap, context, [], new_ops)
+        if kind == AGENT_KIND_AGENT:
+            await self._validate_knowledge_editors(context, config)
         new_uuid = str(uuid.uuid4())
         values = {
             'workspace_uuid': workspace_uuid,
@@ -581,6 +585,8 @@ class AgentService:
 
         if 'config' in update_data and isinstance(update_data['config'], dict):
             new_config = update_data['config']
+            if existing_agent.kind == AGENT_KIND_AGENT:
+                await self._validate_knowledge_editors(context, new_config, old_config)
             if 'allowed_skills' not in new_config and 'allowed_skills' in old_config:
                 new_config['allowed_skills'] = old_config['allowed_skills']
             if 'allowed_workspace_operations' in new_config:
@@ -592,6 +598,37 @@ class AgentService:
                 new_config['allowed_workspace_operations'] = old_ops
 
         await self._write_agent_update(context, agent_uuid, update_data)
+
+    async def _validate_knowledge_editors(self, context, config, old_config=None):
+        key = 'editable_knowledge_base_uuids'
+        old = old_config or {}
+        if key not in config and not old.get(key):
+            return
+        runner = RunnerConfigResolver.resolve_agent_id(config)
+        selected = config['runner_config'].get(runner, {}).get('knowledge-bases', [])
+        if not isinstance(selected, list):
+            selected = []
+        if key not in config:
+            # Older clients do not send this field. Never transfer a grant to a new Runner.
+            if runner == RunnerConfigResolver.resolve_agent_id(old):
+                config[key] = [kb for kb in old.get(key, []) if kb in selected]
+            else:
+                config[key] = []
+        grants = config[key]
+        if not isinstance(grants, list) or any(
+            not isinstance(kb, str) or not kb.strip() or kb not in selected for kb in grants
+        ):
+            raise ValueError('Editable knowledge bases must be selected on this Agent')
+        if not grants:
+            return
+        if not isinstance(context, RequestContext) or context.principal.principal_type not in {
+            PrincipalType.ACCOUNT,
+            PrincipalType.API_KEY,
+        }:
+            raise PermissionDeniedError('knowledge.document.edit')
+        require_permission(context, Permission.RESOURCE_MANAGE)
+        config[key] = list(dict.fromkeys(grants))
+        await self.ap.knowledge_service.validate_editable_bases(context, config[key])
 
     async def _write_agent_update(self, context: TenantContext, agent_uuid: str, update_data: dict) -> None:
         result = await self.ap.persistence_mgr.execute_async(

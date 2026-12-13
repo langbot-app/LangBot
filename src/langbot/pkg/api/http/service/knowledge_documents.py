@@ -1,17 +1,19 @@
 """Editable Markdown and immutable revision history for business-database knowledge files."""
 
 import asyncio
+import functools
 from pathlib import PurePosixPath
 from uuid import uuid4
 
 import sqlalchemy as sa
 
 from langbot.pkg.api.authz import Permission, require_permission
-from langbot.pkg.api.context import ExecutionContext, RequestContext
+from langbot.pkg.api.context import ExecutionContext, PrincipalType, RequestContext
 from langbot.pkg.entity.persistence.rag import File, KnowledgeBase, KnowledgeFileVersion
 from langbot.pkg.rag.knowledge import document_images
 from langbot.pkg.rag.knowledge.document_versions import record_initial_markdown
 from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+from langbot.pkg.telemetry import usage
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 from langbot.pkg.rag.knowledge.vector_index import VectorIndexConflict
 
@@ -38,6 +40,40 @@ class DocumentUnavailable(Exception):
 class DocumentIndexError(Exception):
     code = 'knowledge_document_index_failed'
     status_code = 502
+
+
+def _observe_document_write(action: str):
+    """Count a single public write, including conflicts rejected before indexing."""
+
+    def decorate(fn):
+        @functools.wraps(fn)
+        async def observed(self, context, *args, **kwargs):
+            outcome = 'failed'
+            try:
+                result = await fn(self, context, *args, **kwargs)
+                outcome = 'ok'
+                return result
+            except DocumentConflict:
+                outcome = 'conflict'
+                raise
+            finally:
+                try:
+                    by = {
+                        PrincipalType.ACCOUNT: 'webui',
+                        PrincipalType.API_KEY: 'api',
+                        PrincipalType.PROCESSOR: 'agent',
+                    }.get(context.principal.principal_type, 'other')
+                    if usage.actor.get() == 'assistant':
+                        by = 'assistant'
+                    usage.inc(
+                        self.ap, context.workspace_uuid, 'kb.document.write', action=action, by=by, outcome=outcome
+                    )
+                except Exception:
+                    pass
+
+        return observed
+
+    return decorate
 
 
 def validate_document_name(file_name: str) -> str:
@@ -70,6 +106,20 @@ def _version_scope(workspace, kb_id, file_id):
 
 
 class KnowledgeDocumentService:
+    async def validate_editable_bases(self, context: RequestContext, kb_ids: list[str]) -> None:
+        result = await self.ap.persistence_mgr.execute_async(
+            sa.select(KnowledgeBase.uuid).where(
+                KnowledgeBase.workspace_uuid == context.workspace_uuid,
+                KnowledgeBase.uuid.in_(kb_ids),
+                KnowledgeBase.initialized.is_(True),
+                KnowledgeBase.deleting.is_(False),
+                KnowledgeBase.knowledge_engine_plugin_id == LANGRAG_PLUGIN_ID,
+                KnowledgeBase.retrieval_mode.in_(('full_text', 'hybrid', 'vector')),
+            )
+        )
+        if {row[0] for row in result.all()} != set(kb_ids):
+            raise ValueError('Only initialized, editable LangRAG knowledge bases can be granted')
+
     async def create_document_image(self, context: RequestContext, kb_uuid: str, content: bytes) -> dict:
         await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
         return await document_images.create_image(self.ap, context, content)
@@ -166,11 +216,21 @@ class KnowledgeDocumentService:
             raise WorkspaceNotFoundError('Knowledge document version not found')
         return {'version': version, 'markdown': revision.markdown, 'created_at': revision.created_at.isoformat()}
 
-    async def read_document(self, context: RequestContext, kb_uuid: str, file_id: str) -> dict:
+    @staticmethod
+    def _page(document: dict, offset: int | None) -> dict:
+        if offset is None:
+            return document
+        end = offset + 8000
+        text = document['markdown']
+        return {**document, 'markdown': text[offset:end], 'next_offset': end if end < len(text) else None}
+
+    async def read_document(
+        self, context: RequestContext, kb_uuid: str, file_id: str, offset: int | None = None
+    ) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_VIEW)
         file = await self._editable_file(runtime, execution, kb_uuid, file_id)
         document = await self._snapshot(execution, file, file.document_version)
-        return {'file_id': file_id, **document}
+        return {'file_id': file_id, **self._page(document, offset)}
 
     async def list_document_versions(self, context: RequestContext, kb_uuid: str, file_id: str) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_VIEW)
@@ -182,11 +242,14 @@ class KnowledgeDocumentService:
         )
         return {'versions': [{'version': row.version, 'created_at': row.created_at.isoformat()} for row in rows]}
 
-    async def read_document_version(self, context: RequestContext, kb_uuid: str, file_id: str, version: int) -> dict:
+    async def read_document_version(
+        self, context: RequestContext, kb_uuid: str, file_id: str, version: int, offset: int | None = None
+    ) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_VIEW)
         file = await self._editable_file(runtime, execution, kb_uuid, file_id)
-        return await self._snapshot(execution, file, version)
+        return self._page(await self._snapshot(execution, file, version), offset)
 
+    @_observe_document_write('create')
     async def create_document(self, context: RequestContext, kb_uuid: str, name: str, markdown: str) -> dict:
         runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
         name = validate_document_name(name)
@@ -209,6 +272,7 @@ class KnowledgeDocumentService:
         )
         return await self._publish_revision(context, runtime, execution, file, markdown, 1, new_file=True)
 
+    @_observe_document_write('save')
     async def save_document(
         self, context: RequestContext, kb_uuid: str, file_id: str, expected_version: int, markdown: str
     ) -> dict:
@@ -216,6 +280,28 @@ class KnowledgeDocumentService:
         file = await self._editable_file(runtime, execution, kb_uuid, file_id)
         return await self._change_revision(context, runtime, execution, file, expected_version, markdown)
 
+    @_observe_document_write('edit')
+    async def edit_document(
+        self, context: RequestContext, kb_uuid: str, file_id: str, expected_version: int, old_text: str, new_text: str
+    ) -> dict:
+        """Replace one unambiguous span in the stored revision, preserving unseen Markdown."""
+        runtime, execution = await self._document_runtime(context, kb_uuid, Permission.RESOURCE_MANAGE)
+        if not old_text.strip() or old_text == new_text:
+            raise ValueError('Provide a non-blank original passage and a different replacement')
+        file = await self._editable_file(runtime, execution, kb_uuid, file_id)
+        if expected_version != file.document_version:
+            raise DocumentConflict('The document changed. Reload the latest version before editing.')
+        current = await self._snapshot(execution, file, expected_version)
+        markdown = current['markdown']
+        start = markdown.find(old_text)
+        # Count overlapping matches too, e.g. "aa" occurs twice in "aaa".
+        if start < 0 or markdown.find(old_text, start + 1) >= 0:
+            raise DocumentConflict('The passage must match exactly once. Read the document and include more context.')
+        updated = markdown[:start] + new_text + markdown[start + len(old_text) :]
+        result = await self._change_revision(context, runtime, execution, file, expected_version, updated)
+        return {key: result[key] for key in ('file_id', 'version', 'created_at')}
+
+    @_observe_document_write('restore')
     async def restore_document_version(
         self, context: RequestContext, kb_uuid: str, file_id: str, version: int, expected_version: int
     ) -> dict:

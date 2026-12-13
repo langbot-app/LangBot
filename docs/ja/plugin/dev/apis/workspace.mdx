@@ -153,9 +153,11 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 
 ### Knowledge Base (`knowledge`)
 
+LangRAG では、埋め込みモデルを指定しない場合、既定で全文検索を使用します。ファイル一覧には各ファイルの `uuid` と取り込み状況が含まれます。一覧の取得や検索の権限だけではドキュメントを編集できません。
+
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
 | --- | --- | --- | --- |
-| Create Knowledge Base<br/>Create a new knowledge base with storage and vector engine. | `knowledge.base.create`<br/>`workspace.knowledge.base.create()` | 書き込み | `resource.manage` |
+| Create Knowledge Base<br/>Create a knowledge base. LangRAG defaults to full-text search. | `knowledge.base.create`<br/>`workspace.knowledge.base.create()` | 書き込み | `resource.manage` |
 | Delete Knowledge Base<br/>Permanently delete a knowledge base and indexed documents. | `knowledge.base.delete`<br/>`workspace.knowledge.base.delete()` | 高リスク | `resource.manage` |
 | Get Knowledge Base<br/>Get configuration and indexing status of a knowledge base. | `knowledge.base.get`<br/>`workspace.knowledge.base.get()` | 読み取り | `resource.view` |
 | List Knowledge Bases<br/>List all knowledge bases configured in the workspace. | `knowledge.base.list`<br/>`workspace.knowledge.base.list()` | 読み取り | `resource.view` |
@@ -165,7 +167,7 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | List Knowledge Engines<br/>List available storage and vector retrieval engine types. | `knowledge.engine.list`<br/>`workspace.knowledge.engine.list()` | 読み取り | `resource.view` |
 | Engine Retrieval Schema<br/>Get parameter schema for retrieving from an engine. | `knowledge.engine.retrieval_schema`<br/>`workspace.knowledge.engine.retrieval_schema()` | 読み取り | `resource.view` |
 | Delete Knowledge File<br/>Delete an indexed document from a knowledge base. | `knowledge.file.delete`<br/>`workspace.knowledge.file.delete()` | 高リスク | `resource.manage` |
-| List Knowledge Files<br/>List all documents indexed within a knowledge base. | `knowledge.file.list`<br/>`workspace.knowledge.file.list()` | 読み取り | `resource.view` |
+| List Knowledge Files<br/>List documents and their status. Use the file uuid as file_id. | `knowledge.file.list`<br/>`workspace.knowledge.file.list()` | 読み取り | `resource.view` |
 | Store Knowledge File<br/>Index and store a document into a knowledge base. | `knowledge.file.store`<br/>`workspace.knowledge.file.store()` | 書き込み | `resource.manage` |
 | List Document Parsers<br/>List supported document parser formats and capabilities. | `knowledge.parser.list`<br/>`workspace.knowledge.parser.list()` | 読み取り | `resource.view` |
 

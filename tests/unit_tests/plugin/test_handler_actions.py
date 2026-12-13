@@ -1487,6 +1487,47 @@ class TestAgentRunProxyActions:
         assert model_requester.LLM_USAGE_QUERY_VARIABLE not in query.variables
 
     @pytest.mark.asyncio
+    async def test_document_tool_checks_the_run_and_live_installation_grants(self, app):
+        from langbot.pkg.agent.runner.session_registry import get_session_registry
+        from langbot.pkg.agent.runner.knowledge_tools import TOOL_NAME
+
+        registry = get_session_registry()
+        runtime_handler = make_handler(app)
+        run_id = 'run_knowledge_writer'
+        tool = {'tool_name': TOOL_NAME, 'source': 'knowledge', 'source_id': TOOL_NAME, 'operations': ['call']}
+        await registry.register(
+            workspace_id='workspace-a',
+            run_id=run_id,
+            runner_id='plugin:test/runner/default',
+            query_id=None,
+            plugin_identity='test/runner',
+            execution_query=self.query(),
+            resources=make_agent_resources(tools=[tool], knowledge_bases=[{'kb_id': 'guide'}]),
+            editable_knowledge_base_uuids=['guide'],
+            processor_type='agent',
+            processor_id='writer',
+        )
+        call = runtime_handler.actions[PluginToRuntimeAction.CALL_TOOL.value]
+        args = {
+            'run_id': run_id,
+            'caller_plugin_identity': 'test/runner',
+            'tool_name': TOOL_NAME,
+            'parameters': {'action': 'list', 'kb_uuid': 'guide'},
+        }
+        try:
+            response = await call(dict(args))
+            assert response.code == 0, response
+            assert app.tool_mgr.execute_func_call.await_args.kwargs['source_ref'] == {
+                'source': 'knowledge',
+                'source_id': TOOL_NAME,
+            }
+            app.test_plugin_installation.permission_grants = {'capabilities': []}
+            assert (await call(dict(args))).code != 0
+            app.tool_mgr.execute_func_call.assert_awaited_once()
+        finally:
+            await registry.unregister(run_id)
+
+    @pytest.mark.asyncio
     async def test_call_tool_passes_current_query(self, app):
         """CALL_TOOL passes the current Query back into tool execution."""
         from langbot.pkg.agent.runner.session_registry import get_session_registry

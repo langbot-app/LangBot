@@ -367,3 +367,122 @@ async def test_active_vector_task_fences_knowledge_settings_and_deletion(documen
         )
     ).one()
     assert row.name == 'Documents' and row.deleting is False
+
+
+async def test_exact_edit_preserves_unseen_text_and_rejects_ambiguous_matches(documents):
+    d = documents
+    execute = d.ap.application_api.execute
+    text = 'aaa\n# Original\n' + '正文' * 10000 + '\nEnd'
+    created = await execute(
+        'knowledge.document.create', d.context, {'kb_uuid': d.kb_id, 'name': 'Guide', 'markdown': text}
+    )
+    ids = {'kb_uuid': d.kb_id, 'file_id': created['file_id']}
+    edit = {**ids, 'expected_version': 1, 'old_text': 'Original', 'new_text': 'Revised'}
+    for old, status in [('aa', 409), ('missing', 409), ('  ', 400)]:
+        with pytest.raises(ApplicationAPIException) as rejected:
+            await execute('knowledge.document.edit', d.context, {**edit, 'old_text': old})
+        assert rejected.value.error.status_code == status
+    d.runtime.stage_markdown_index.assert_awaited_once()
+    edited = await execute('knowledge.document.edit', d.context, edit)
+    assert edited['version'] == 2 and 'markdown' not in edited
+    previous = await execute('knowledge.document.version', d.context, {**ids, 'version': 1, 'offset': 16000})
+    assert previous['markdown'] == text[16000:] and previous['next_offset'] is None
+    with pytest.raises(ApplicationAPIException) as stale:
+        await execute('knowledge.document.edit', d.context, edit)
+    assert stale.value.error.status_code == 409
+    assert (await execute('knowledge.document.get', d.context, ids))['markdown'] == text.replace('Original', 'Revised')
+    assert (await execute('knowledge.document.version', d.context, {**ids, 'version': 1}))['markdown'] == text
+
+
+async def test_chat_agent_can_edit_only_the_frozen_and_still_granted_base(documents):
+    from langbot.pkg.agent.runner.knowledge_tools import TOOL_NAME, document_tool
+    from langbot.pkg.agent.runner.session_registry import get_session_registry
+    from langbot.pkg.agent.runner.resource_policy import ResourcePolicyProjector
+    from langbot.pkg.api.http.service.agent import AgentService
+    from langbot.pkg.provider.tools.toolmgr import ToolManager
+
+    d = documents
+    execution = ExecutionContext.from_request(d.context)
+    runner_id = 'plugin:test/runner/default'
+    selected = {'knowledge-bases': [d.kb_id, 'read-only']}
+    config = {
+        'runner': {'id': runner_id},
+        'runner_config': {runner_id: selected},
+        'editable_knowledge_base_uuids': [d.kb_id],
+    }
+    await d.ap.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase).where(KnowledgeBase.uuid == d.kb_id).values(initialized=True)
+    )
+    d.ap.agent_service = AgentService(d.ap)
+    d.ap.runner_registry = SimpleNamespace(
+        get=AsyncMock(return_value=SimpleNamespace(usages=['agent'], config_schema=[]))
+    )
+    d.ap.llm_model_service = SimpleNamespace(apply_default_model=AsyncMock(return_value=selected))
+    d.ap.rag_mgr.get_knowledge_base_details = AsyncMock(return_value={'uuid': d.kb_id})
+    d.runtime.reconcile_interrupted_ingestions = AsyncMock()
+    for invalid in ['unbound', 'read-only']:
+        with pytest.raises(ValueError):
+            await d.ap.agent_service.create_agent(
+                d.context, {'config': {**config, 'editable_knowledge_base_uuids': [invalid]}}
+            )
+    agent = await d.ap.agent_service.create_agent(d.context, {'config': config})
+    policy = ResourcePolicyProjector.from_agent_config(config, selected, allowed_platform_tool_names=[])
+    binding = SimpleNamespace(processor_type='agent', resource_policy=policy)
+    event = SimpleNamespace(event_type='message.received', source='platform')
+    bases = [{'kb_id': kb} for kb in selected['knowledge-bases']]
+    tool = document_tool(binding, event, bases, ['call', 'detail'])
+    registry, run = get_session_registry(), str(uuid4())
+    await registry.register(
+        run,
+        runner_id,
+        None,
+        'test/runner',
+        {'tools': [tool], 'knowledge_bases': bases},
+        workspace_id=execution.workspace_uuid,
+        processor_type='agent',
+        processor_id=agent['uuid'],
+        editable_knowledge_base_uuids=policy.editable_knowledge_base_uuids,
+    )
+    session = await registry.get(run)
+    query = SimpleNamespace(_execution_context=execution, _agent_run_session=session, variables={})
+    manager = ToolManager(d.ap)
+    d.ap.monitoring_service = SimpleNamespace(record_tool_call=AsyncMock())
+
+    async def call(action, kb_uuid=d.kb_id, **args):
+        return await manager.execute_func_call(
+            TOOL_NAME,
+            {'action': action, 'kb_uuid': kb_uuid, **args},
+            query,
+            {'source': 'knowledge', 'source_id': TOOL_NAME},
+        )
+
+    try:
+        created = await call('create', name='Guide', markdown='# Hello\n' + 'a' * 8100)
+        file_id = created['file_id']
+        files = await call('list')
+        assert files['files'][0]['file_id'] == file_id and files['next_offset'] is None
+        page = await call('read', file_id=file_id)
+        assert page['version'] == 1 and page['next_offset'] == 8000
+        assert (await call('read', file_id=file_id, offset=8000))['markdown'] == 'a' * 108
+        result = await call('edit', file_id=file_id, expected_version=1, old_text='Hello', new_text='Welcome')
+        assert result['version'] == 2 and (await call('read', file_id=file_id))['markdown'].startswith('# Welcome')
+        with pytest.raises(ValueError):
+            await call('delete', file_id=file_id)
+        # A second bound base was never included in this run's edit grant.
+        with pytest.raises(PermissionError):
+            await call('create', kb_uuid='read-only', name='Other', markdown='No')
+        await d.ap.agent_service.update_agent(
+            d.context, agent['uuid'], {'config': {**config, 'editable_knowledge_base_uuids': []}}
+        )
+        with pytest.raises(PermissionError):
+            await call('edit', file_id=file_id, expected_version=2, old_text='Welcome', new_text='Changed')
+        assert d.runtime.stage_markdown_index.await_count == 2
+        recorded = d.ap.monitoring_service.record_tool_call.await_args_list
+        assert recorded
+        for entry in recorded:
+            assert not {'markdown', 'old_text', 'new_text', 'name'}.intersection(entry.kwargs['arguments'])
+            assert not {'markdown', 'files'}.intersection(entry.kwargs['result'] or {})
+    finally:
+        await registry.unregister(run)
+    with pytest.raises(PermissionError):
+        await call('read', file_id=file_id)

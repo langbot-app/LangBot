@@ -1287,7 +1287,7 @@ class KnowledgeBaseDomain:
         self._workspace = workspace
 
     async def create(self, *, kb_data: dict[str, JSONValue]) -> OperationResult[str]:
-        'knowledge.base.create: Create and configure a new knowledge base. Specify vector engine, embedding model, and chunking strategy. Side effect: Allocates knowledge base storage.\nParameters (Python -> wire): kb_data -> kb_data.'
+        'knowledge.base.create: Provide kb_data.name and select kb_data.knowledge_engine_plugin_id from knowledge.engine.list. Check the engine creation and retrieval schemas. For LangRAG, omit the embedding model to use full-text search.\nParameters (Python -> wire): kb_data -> kb_data.'
         arguments: KnowledgeBaseCreateArguments = {'kb_data': kb_data}
         return cast(OperationResult[str], await self._workspace.call('knowledge.base.create', **arguments))
 
@@ -1344,7 +1344,7 @@ class KnowledgeFileDomain:
         return cast(OperationResult[None], await self._workspace.call('knowledge.file.delete', **arguments))
 
     async def list(self, *, kb_uuid: str) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
-        'knowledge.file.list: List files and documents stored in a knowledge base with ingestion status, chunk counts, and error details. Prerequisites: Call knowledge.base.list to obtain kb_uuid.\nParameters (Python -> wire): kb_uuid -> kb_uuid.'
+        'knowledge.file.list: List files in the selected knowledge base. Use the uuid of a completed file as file_id when reading or editing a document. Match the base and file by ID if names repeat.\nParameters (Python -> wire): kb_uuid -> kb_uuid.'
         arguments: KnowledgeFileListArguments = {'kb_uuid': kb_uuid}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('knowledge.file.list', **arguments))
 
