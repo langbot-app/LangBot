@@ -50,6 +50,7 @@ from langbot_plugin.api.agent_tools.runtime_support import local_workspace, sess
 from langbot_plugin.api.agent_tools.steering import resume_checkpoint, run_with_steering
 
 from pkg import desktop
+from pkg.scheduled_input import turn_input
 
 SESSION_STATE_KEY = "external.codex_session_id"
 SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
@@ -530,7 +531,7 @@ def _remote_shell_command(
 
 
 def _input_text(ctx: RunnerContext) -> str:
-    return ctx.input.to_text().strip()
+    return turn_input(ctx, ctx.input.to_text().strip())
 
 
 def _interaction_from_questions(
