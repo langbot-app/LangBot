@@ -112,6 +112,8 @@ def _mixed_phase_metrics(suite_dir, phase):
     unsent = planned - sent if _valid_metric(planned) and _valid_metric(sent) else None
     window = _core_cpu_window(suite_dir, phase)
     span, cpu, legacy = window or (None, None, False)
+    concurrency = phase.get('http_concurrency')
+    peak = concurrency.get('peak_in_flight') if isinstance(concurrency, dict) else None
     metrics = {
         'Planned': show(planned),
         'Sent': show(sent),
@@ -122,6 +124,8 @@ def _mixed_phase_metrics(suite_dir, phase):
         'Unknown': show(status.get('unknown', 0)) if counted else 'n/a',
         'Target RPS': show(phase.get('target_rps'), '.2f'),
         'Successful RPS': show(phase.get('achieved_rps'), '.2f'),
+        'Peak HTTP requests in flight': show(peak),
+        'Schedule lag P95 (s)': show(phase.get('schedule_lag_p95_seconds'), '.2f'),
         'Drain (s)': show(phase.get('drain_seconds'), '.2f'),
         'Core sample span (s)': show(span, '.2f') + (' (legacy)' if legacy else ''),
         'Avg Core CPU (cores)': show(cpu / span, '.2f') if window else 'n/a',

@@ -33,7 +33,15 @@ def require(condition, message):
 
 
 def records(path):
-    return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+    return list(_iter_records(path))
+
+
+def _iter_records(path):
+    # Long pressure phases can produce much larger Provider logs than the request ledger.
+    with Path(path).open(encoding='utf-8') as stream:
+        for line in stream:
+            if line.strip():
+                yield json.loads(line)
 
 
 def interval(start, end):
@@ -61,7 +69,36 @@ def service_interval(record):
     return start, start + duration
 
 
-def verify_mixed(output_suite_dir, ledger_db, provider_records):
+def _verify_phase_groups(phases, rows):
+    """Match the requested phases to receipts and check continuity when load scales back down."""
+    groups = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        groups[row['phase']][row['group_id']].append(row['turn'])
+    if set(groups) != {phase['name'] for phase in phases}:
+        raise MissingEvidence('Mixed request phases do not match the configured workload')
+    previous = {}
+    next_turn = defaultdict(lambda: 1)
+    counts = {}
+    for phase in phases:
+        name = phase['name']
+        current = groups[name]
+        if len(current) != phase['groups']:
+            raise MissingEvidence(f'{name}: expected {phase["groups"]} groups, observed {len(current)}')
+        # Each phase uses the first N groups from the same shared group-state file.
+        for size, ids in previous.items():
+            if len(ids.intersection(current)) != min(size, len(current)):
+                raise ValueError(f'{name}: load changed group identity instead of reusing sessions')
+        previous[len(current)] = set(current)
+        for group, turns in current.items():
+            start = next_turn[group]
+            if sorted(turns) != list(range(start, start + len(turns))):
+                raise ValueError(f'{name}: group turns were lost, reset or duplicated')
+            next_turn[group] += len(turns)
+        counts[name] = len(current)
+    return counts
+
+
+def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phases=None):
     """Fail closed on wrong identities; report the concurrency evidence actually observed."""
     root = Path(output_suite_dir)
     result = {'passed': False, 'outcome': 'INCOMPLETE', 'errors': [], 'counts': {}, 'box_tool_event_overlap': None}
@@ -76,6 +113,8 @@ def verify_mixed(output_suite_dir, ledger_db, provider_records):
             phases[path.parent.name] = json.loads(path.with_name('summary.json').read_text())
         if not rows:
             raise MissingEvidence('No measured group request records')
+        if expected_phases is not None:
+            result['phase_groups'] = _verify_phase_groups(expected_phases, rows)
         recovery = {}
         for name, summary in phases.items():
             queues = summary.get('resource_observations', {}).get('queues', {})
@@ -165,7 +204,7 @@ def verify_mixed(output_suite_dir, ledger_db, provider_records):
         wire_counts, provider_intervals = {}, defaultdict(list)
         for case, path in provider_records.items():
             count = 0
-            for record in records(path):
+            for record in _iter_records(path):
                 if record.get('path') != '/v1/chat/completions':
                     continue
                 messages = record.get('request', {}).get('messages', [])

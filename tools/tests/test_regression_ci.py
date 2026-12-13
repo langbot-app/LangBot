@@ -452,6 +452,8 @@ class DailySummaryTest(unittest.TestCase):
                 'target_rps': 4,
                 'achieved_rps': 1,
                 'drain_seconds': 2,
+                'http_concurrency': {'peak_in_flight': 9},
+                'schedule_lag_p95_seconds': 0.25,
                 'delivery_ratio': 0.5,
                 'cases': {'chat': {'p95_seconds': 1.25}},
                 'health_samples': 3,
@@ -470,6 +472,8 @@ class DailySummaryTest(unittest.TestCase):
             for label, value in {
                 'Planned': 20,
                 'Unsent': 10,
+                'Peak HTTP requests in flight': 9,
+                'Schedule lag P95 (s)': '0.25',
                 'Successful': 7,
                 'Failed': 2,
                 'Unknown': 1,
@@ -742,6 +746,49 @@ class DailySummaryTest(unittest.TestCase):
 
 
 class MixedScheduleTest(unittest.TestCase):
+    def test_nightly_pressure_keeps_baselines_then_revisits_the_same_groups(self):
+        original, _ = suite_profile('endurance', 'original')
+        settings = json.loads((ROOT / 'tools/profiles/nightly-pressure.json').read_text())
+        profile, _ = suite_profile('endurance', 'nightly', load_settings=settings)
+        self.assertEqual(profile['performance_mode'], 'observe')
+        self.assertEqual(profile['resource_limits'], original['resource_limits'])
+        self.assertEqual(profile['phases'][:2], original['phases'])
+        baseline, expanded, pressure, recovery = profile['phases']
+        for key in ('rps', 'duration_seconds', 'workers', 'groups'):
+            self.assertGreater(pressure[key], expanded[key])
+            self.assertEqual(recovery[key], baseline[key])
+        self.assertEqual(sum(p['duration_seconds'] + p['cooldown_seconds'] for p in profile['phases']), 1800)
+        self.assertEqual(sum(p['rps'] * p['duration_seconds'] for p in profile['phases']), 7320)
+
+    def test_scheduled_mixed_runs_use_the_same_extended_profile_on_both_databases(self):
+        workflow = self.workflow()
+        self.assertIs(workflow[True]['workflow_dispatch']['inputs']['extended_load']['default'], False)
+        for name in ('endurance', 'postgres-endurance'):
+            job = workflow['jobs'][name]
+            step = next(s for s in job['steps'] if s.get('id') == 'execute')
+            self.assertEqual(
+                step['env']['EXTENDED_LOAD'], "${{ github.event_name == 'schedule' || inputs.extended_load }}"
+            )
+            self.assertGreater(job['timeout-minutes'] * 60, 2400 + SUITE_BUDGETS['scenarios'] * 2)
+            for extended in ('true', 'false'):
+                with self.subTest(job=name, extended=extended), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    script = 'uv() { echo "$@" >> calls; }\n' + step['run']
+                    env = dict(os.environ, WORKLOAD='all', EXTENDED_LOAD=extended)
+                    subprocess.run(['bash', '-ec', script], cwd=root, env=env, check=True)
+                    calls = [line.split() for line in (root / 'calls').read_text().splitlines()]
+                    self.assertIn('endurance', calls[0])
+                    self.assertEqual(len(calls), 3 if name == 'endurance' else 2)
+                    for call in calls:
+                        selected = 'endurance' in call and extended == 'true'
+                        self.assertEqual('--load-profile' in call, selected)
+                        self.assertEqual('--budget-seconds' in call, selected)
+                        if selected:
+                            self.assertEqual(
+                                call[call.index('--load-profile') + 1], 'tools/profiles/nightly-pressure.json'
+                            )
+                            self.assertEqual(call[call.index('--budget-seconds') + 1], '2400')
+
     def workflow(self):
         path = Path(__file__).resolve().parents[2] / '.github/workflows/daily-endurance.yml'
         return yaml.safe_load(path.read_text())
@@ -1092,6 +1139,8 @@ class MixedScheduleTest(unittest.TestCase):
             (False, False, {**workload_only, 'fuzz-contracts': 'failure'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'skipped'}, 1),
             (False, False, {**workload_only, 'postgres-endurance': 'failure'}, 1),
+            (True, True, {**daily, 'remote-runner-files': 'skipped'}, 1),
+            (True, True, {**daily, 'workflow-stack': 'failure'}, 1),
             (True, True, {name: state for name, state in daily.items() if name != 'migrations'}, 1),
             *[(True, True, {**daily, 'migrations': state}, 1) for state in ('failure', 'skipped', 'cancelled')],
         ]

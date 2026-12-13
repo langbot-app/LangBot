@@ -21,6 +21,11 @@ on:
       - 'scripts/classify_test_changes.py'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      nightly_matrix:
+        description: Run the minimum and latest SDK test versions on non-Sunday nights
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,6 +75,7 @@ jobs:
         shell: bash
         env:
           CHANGED_PATHS: ${{ steps.changes.outputs.changed_paths || '[]' }}
+          NIGHTLY_MATRIX: ${{ inputs.nightly_matrix }}
           FULL: ${{ github.event_name != 'pull_request' || steps.changes.outputs.compatibility == 'true' || steps.changes.outputs.packaging == 'true' }}
         run: |
           if jq -e 'length > 0 and all(.[]; startswith("plugins/Runner/"))' <<< "$CHANGED_PATHS" >/dev/null; then
@@ -78,7 +84,9 @@ jobs:
             echo 'sdk_suite=true' >> "$GITHUB_OUTPUT"
           fi
           versions='["3.12"]'
-          if [[ "$FULL" == true ]]; then
+          if [[ "$NIGHTLY_MATRIX" == true && "$(TZ=Asia/Shanghai date +%u)" != 7 ]]; then
+            versions='["3.10","3.14"]'
+          elif [[ "$FULL" == true ]]; then
             versions='["3.10","3.11","3.12","3.13","3.14"]'
           fi
           printf 'versions=%s\n' "$versions" >> "$GITHUB_OUTPUT"

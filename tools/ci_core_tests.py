@@ -1,6 +1,7 @@
 """Select changed Core suites and verify their CI evidence."""
 
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -8,6 +9,7 @@ import runpy
 import shlex
 import subprocess
 import sys
+from zoneinfo import ZoneInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,7 +80,7 @@ INTEGRATION_AREAS = {
     'notification': ('api',),
     'operation_trace': ('api',),
     'pipeline': ('pipeline', 'api', 'plugin'),
-    'platform': ('pipeline',),
+    'platform': ('pipeline', 'platform'),
     'plugin': ('api', 'persistence', 'pipeline', 'plugin', 'storage'),
     'provider': ('pipeline', 'plugin'),
     'rag': ('plugin', 'vector', 'persistence'),
@@ -105,7 +107,9 @@ def select_core_tests(paths, full, root):
         if path.is_absolute() or '..' in path.parts:
             return FULL
         name = path.as_posix()
-        if name.startswith('src/langbot/'):
+        if name in {'tools/base/observations.py', 'scripts/probes/cloud_runtime_soak.py'}:
+            unit.add('tests/unit_tests/utils/test_cloud_runtime_soak.py')
+        elif name.startswith('src/langbot/'):
             if path.suffix not in ('.pyc', '.md'):
                 if len(path.parts) < 5 or path.parts[2] != 'pkg' or path.parts[3] not in UNIT_AREAS:
                     return FULL
@@ -149,7 +153,7 @@ def _enabled(key):
     return value == 'true'
 
 
-def build_plan():
+def build_plan(*, now=None):
     paths = json.loads(os.environ['CHANGED_PATHS'])
     if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
         raise ValueError('Expected an array of changed paths')
@@ -213,7 +217,14 @@ def build_plan():
         'local-agent-contracts': full_e2e,
         'box-integration': box,
     }
+    # The first interpreter owns coverage and the single-version Core/SDK checks.
     versions = ['3.12', '3.11', '3.13', '3.14'] if flags['compatibility'] else ['3.12']
+    if os.environ.get('GITHUB_EVENT_NAME') == 'schedule' and os.environ.get('NIGHTLY_MATRIX') == 'true':
+        shanghai = ZoneInfo('Asia/Shanghai')
+        local_time = now.astimezone(shanghai) if now is not None else datetime.now(shanghai)
+        versions = ['3.14', '3.11']
+        if local_time.isoweekday() == 7:
+            versions.extend(['3.12', '3.13'])
     return {
         'selection': plan,
         'python_versions': versions,

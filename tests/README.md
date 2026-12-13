@@ -103,8 +103,9 @@ This is a conservative baseline to prevent coverage regression. It does NOT repr
 
 ### Source quality reports
 
-The Python 3.12 CI unit + smoke run also records line and branch coverage and
-enforces the 18% **line** threshold. Coverage Gate only checks the prerequisite
+The primary full unit + smoke run records line and branch coverage and
+enforces the 18% **line** threshold on Python 3.14 for scheduled runs and
+3.12 for PRs and manual runs. Coverage Gate only checks the prerequisite
 job results; it does not rerun tests. The `source-quality-reports` artifact contains
 coverage JSON/XML and Ruff C901 complexity JSON/Markdown, including changes
 against the PR base. Complexity is reported without a pass/fail threshold.
@@ -447,7 +448,10 @@ Tests are automatically run on:
 - Push to PR branch
 - Push to master/develop branches
 
-The workflow runs tests on Python 3.11, 3.12, and 3.13 to ensure compatibility.
+Core requires Python 3.11.5 or later within Python 3. Daily runs test 3.11
+and 3.14. The standalone SDK tests 3.10 and 3.14. Shanghai Sundays, manual
+full runs and compatibility PRs include the intermediate versions as well.
+See the [acceptance matrix](../dev-docs/CROSS_COMPONENT_TESTING.md).
 Startup E2E and Box integration tests run as separate Python 3.12 jobs because
 they exercise process/container behavior instead of pure Python compatibility.
 Frontend Playwright smoke tests run in `.github/workflows/frontend-tests.yml`.
