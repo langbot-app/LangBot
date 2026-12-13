@@ -2897,6 +2897,11 @@ const thTH = {
     basicInfoDescription: 'ตั้งชื่อ ไอคอน และคำอธิบาย',
     runnerSettings: 'Runner',
     advanced: 'ขั้นสูง',
+    instructionsTitle: 'คำสั่งเริ่มต้น',
+    instructionsPreview: 'ดูตัวอย่าง',
+    instructionsPlaceholder:
+      'ระบุบทบาท เป้าหมาย และรูปแบบคำตอบของเอเจนต์ รองรับ Markdown',
+    instructionsEmpty: 'ยังไม่มีเนื้อหาให้ดูตัวอย่าง',
     eventsAndTools: 'เหตุการณ์และเครื่องมือ',
     eventsAndToolsDescription: 'ตั้งเหตุการณ์กระตุ้นและเครื่องมือที่ใช้ได้',
     bindableEvents: 'ช่วงเหตุการณ์ที่ผูกได้',

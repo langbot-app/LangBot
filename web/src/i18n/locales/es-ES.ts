@@ -3011,6 +3011,11 @@ const esES = {
     basicInfoDescription: 'Establece el nombre, icono y descripción',
     runnerSettings: 'Runner',
     advanced: 'Avanzado',
+    instructionsTitle: 'Instrucciones del agente',
+    instructionsPreview: 'Vista previa',
+    instructionsPlaceholder:
+      'Describe la función, los objetivos y el formato de respuesta del agente. Puedes usar Markdown.',
+    instructionsEmpty: 'Aún no hay contenido para mostrar.',
     eventsAndTools: 'Eventos y herramientas',
     eventsAndToolsDescription:
       'Define los eventos de activación y las herramientas disponibles.',
