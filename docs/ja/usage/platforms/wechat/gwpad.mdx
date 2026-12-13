@@ -1,7 +1,114 @@
 ---
 title: "個人 WeChat · GWPad（旧 WeChatPadPro）"
-description: "GWPad のローカル版または Cloud 版からアカウント用トークンと WebSocket で LangBot に接続します。"
+description: "GitHub から GWPad ローカル版を導入し、アカウントトークンで LangBot に接続します。GWPad Cloud にも対応します。"
 ---
+
+LangBot で **個人 WeChat · GWPad（旧 WeChatPadPro）** を選択します。ローカル版は [GitHub の配布ディレクトリ](https://github.com/WeChatPadPro/WeChatPadPro/tree/main/deploy/docker-deploy) から導入します。稼働中の場合は手順 3 から始めてください。**Cloud** の場合はサーバーを用意せずに [WeChat ノード](https://gwpad.com/user/cloud/nodes) でログインし、Cloud Access Token を取得します。
+
+## Linux に GWPad ローカル版を導入する
+
+ここでは GWPad ゲートウェイをインストールします。LangBot は別途起動してください。
+
+### 1. サーバーとクライアントキーを準備する
+
+Linux x86-64、Docker Engine 24 以上、Compose v2.20 以上、curl、Git 2.25 以上、ss または netstat が必要です。この配布パッケージはホストネットワークを使用します。Mac や Windows から利用する場合もゲートウェイは対応する Linux サーバーに配置してください。
+
+```bash
+uname -sm
+git --version
+docker version
+docker compose version
+```
+
+`Linux x86_64` を確認します。API と Swagger は 18062、WebSocket は 18089、必要な場合は認証用スマートフォン向けに 18080 を使用します。Redis の 16379 はループバック専用です。API と WebSocket は信頼できる接続元または TLS リバースプロキシに限定してください。[アクセス管理](https://gwpad.com/user/access-tokens) でサーバーごとにクライアントキー（TokenKey）を発行します。
+
+### 2. GitHub からインストールする
+
+[GWPad 配布ディレクトリ](https://github.com/WeChatPadPro/WeChatPadPro/tree/main/deploy/docker-deploy) にスクリプト、Compose ファイル、設定テンプレートが含まれます。イメージは Docker Hub から取得します。公式サイトの ZIP は不要です。既存環境では元のインストール先で手順 5 を実行してください。
+
+初回は `WeChatPadPro` サブディレクトリが存在しない場所で次を実行します。
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse --branch main https://github.com/WeChatPadPro/WeChatPadPro.git &&
+cd WeChatPadPro &&
+git sparse-checkout set deploy/docker-deploy &&
+cd deploy/docker-deploy &&
+chmod +x install.sh upgrade.sh version.sh check-proxy.sh &&
+./install.sh
+```
+
+すでにリポジトリ内に `deploy/docker-deploy` がある場合は、リポジトリのルートで次のコマンドだけを実行してください。
+
+```bash
+cd deploy/docker-deploy &&
+chmod +x install.sh upgrade.sh version.sh check-proxy.sh &&
+./install.sh
+```
+
+クライアントキーを入力して `y` で確定します。入力内容は表示されません。`config/app.conf` の生成、Redis の初期化、`wechatpadpro/wechatpadprobusiness:latest` の取得が終わり、API が起動するまで待ちます。
+
+```bash
+docker compose -f docker-compose.release.yml ps
+./version.sh
+curl -fsS -o /dev/null -w 'GWPad HTTP %{http_code}\n' http://127.0.0.1:18062/
+```
+
+`wechatpad` と `redis` の稼働および HTTP 200 を確認します。`prepare` は初期化後に終了します。ホストネットワークではポート欄が空になる場合があります。
+
+### 3. Swagger を開いてトークンを用意する
+
+サーバー上で [API コンソール](http://127.0.0.1:18062/) を開きます。定義は `/swagger.json` にあります。リモートの場合は手元の端末で `user@server` を置き換えて実行し、接続を維持して [転送先](http://127.0.0.1:28062/) を開きます。これはブラウザー用の転送です。
+
+```bash
+ssh -N -L 127.0.0.1:28062:127.0.0.1:18062 user@server
+```
+
+対象アカウントのローカル Access Token があれば再利用します。新規作成時は管理者欄に TokenKey を入力し、次の内容で `POST /Admin/GenAuthKey` を実行します。`Data.token` を保存して管理者欄を消去し、Access Token 欄に設定してください。新規発行には利用枠を消費します。LangBot でも同じアカウントトークンを使用します。
+
+```json
+{
+  "count": 1,
+  "remark": "LangBot"
+}
+```
+
+### 4. LangBot から接続する
+
+GWPad のローカル版を選び、バックエンドから到達できるアドレスを設定します。
+
+| 実行環境 | API | WebSocket |
+| --- | --- | --- |
+| 同一ホストネットワーク | `http://127.0.0.1:18062/api` | `ws://127.0.0.1:18089/ws/sync` |
+| ホスト設定済み Linux Docker ブリッジ | `http://host.docker.internal:18062/api` | `ws://host.docker.internal:18089/ws/sync` |
+| 信頼できる LAN の例 | `http://192.168.1.20:18062/api` | `ws://192.168.1.20:18089/ws/sync` |
+| TLS リバースプロキシ | `https://pad.example.com/api` | `wss://pad.example.com/ws/sync` |
+
+Linux ブリッジでは LangBot の Compose ファイルの実際のサービスに以下の設定を追加し、同じディレクトリで `docker compose up -d` を実行します。
+
+```yaml
+services:
+  langbot:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+```
+
+GWPad コンソールの  `POST /Login/GetQR`（iPad）または `POST /Login/GetQRMac`（Mac）でログインし、オンライン状態を確認してボットを有効にします。
+
+### 5. 確認と更新
+
+画面が開かない場合は `serve_swagger` と `httpport`、受信できない場合は `websocket`、`push_websocket`、プロキシの接続更新とグループの応答条件を確認します。ログを共有する前に認証情報と個人情報を削除してください。
+
+```bash
+docker compose -f docker-compose.release.yml logs --tail=100 wechatpad
+```
+
+`config/app.conf` と `data/` をバックアップします。更新時は接続が一時中断します。元のインストール先（通常は `WeChatPadPro/deploy/docker-deploy`）で次を実行し、ログインと送受信を確認してください。
+
+```bash
+./version.sh
+./upgrade.sh latest
+./version.sh
+```
 
 ## iPad の QR ログインと顔認証
 
@@ -45,7 +152,7 @@ description: "GWPad のローカル版または Cloud 版からアカウント�
 | API URL | `http://127.0.0.1:18062/api` | 空欄で `https://api.gwpad.com/v1` |
 | WebSocket URL | `ws://127.0.0.1:18089/ws/sync` | 空欄で `wss://api.gwpad.com/ws/sync` |
 
-ローカルの例は両プロセスがホストのネットワークを共有する場合の設定です。別々の Docker コンテナでは LangBot から到達できるサービス名とポートを指定してください。HTTP と WS は信頼できるネットワーク内でのみ使用します。Cloud のカスタム URL には HTTPS と WSS が必要です。WebSocket URL を省略すると API のホストとポートを使います。URL にトークンやチケットを含めないでください。
+ローカルの例は両プロセスがホストのネットワークを共有する場合の設定です。ブリッジ接続では手順 4 のホスト設定を使います。HTTP と WS は信頼できるネットワーク内でのみ使用します。Cloud のカスタム URL には HTTPS と WSS が必要です。WebSocket URL を省略すると API のホストとポートを使います。URL にトークンやチケットを含めないでください。
 
 ## 動作確認
 

@@ -1,7 +1,135 @@
 ---
 title: "个人微信 · GWPad（原 WeChatPadPro）"
-description: "通过本地版或 Cloud 的账号访问令牌和 WebSocket 将个人微信接入 LangBot。"
+description: "从 GitHub 部署 GWPad 本地版，获取账号令牌并连接 LangBot，或使用 GWPad Cloud 接入个人微信。"
 ---
+
+在 LangBot 中选择 **个人微信 · GWPad（原 WeChatPadPro）**。首次使用本地版，从 [GitHub 部署目录](https://github.com/WeChatPadPro/WeChatPadPro/tree/main/deploy/docker-deploy) 安装网关。已有本地服务可从第 3 步开始。使用 **Cloud** 时无需部署容器，直接在 [微信节点](https://gwpad.com/user/cloud/nodes) 登录并取得 Cloud Access Token。
+
+## 在 Linux 上部署 GWPad 本地版
+
+本节安装 GWPad 网关。请单独运行 LangBot。
+
+### 1. 准备服务器与客户端密钥
+
+使用 Linux x86-64 服务器，安装 Docker Engine 24+、Docker Compose v2.20+、`curl`、Git 2.25+ 和 `ss` 或 `netstat`。发布包使用宿主机网络。Mac 和 Windows 用户可将 GWPad 部署在符合要求的 Linux 服务器上，再从自己的电脑访问。
+
+```bash
+uname -sm
+git --version
+docker version
+docker compose version
+```
+
+第一条应输出 `Linux x86_64`。确认 Docker 服务正在运行，并预留以下端口。
+
+| 默认端口 | 用途 | 访问范围 |
+| --- | --- | --- |
+| 18062 | Swagger 和 HTTP API | 部署电脑、LangBot 或受信任的反向代理 |
+| 18089 | WebSocket 消息同步 | LangBot 或受信任的反向代理 |
+| 18080 | iPad 人脸验证助手 | 需要验证时仅允许验证手机访问 |
+| 16379 | 内置 Redis | 仅限服务器本机 |
+
+登录 [GWPad 凭证管理](https://gwpad.com/user/access-tokens)，为这台服务器创建并保存**客户端密钥（TokenKey）**。每套部署单独使用一枚。机器人日常收发使用后面创建的**账号访问令牌（Access Token）**。
+
+### 2. 从 GitHub 安装
+
+[GWPad 部署目录](https://github.com/WeChatPadPro/WeChatPadPro/tree/main/deploy/docker-deploy) 已包含安装脚本、Compose 文件和配置模板，无需另外下载官网 ZIP。安装脚本会从 Docker Hub 拉取镜像。已有运行实例请直接看第 5 步，继续在原安装目录升级，避免启动第二套服务。
+
+**首次安装**，在服务器上选一个没有同名 `WeChatPadPro` 子目录的位置，执行下方命令。稀疏检出只展开部署所需的目录及上级文件。
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse --branch main https://github.com/WeChatPadPro/WeChatPadPro.git &&
+cd WeChatPadPro &&
+git sparse-checkout set deploy/docker-deploy &&
+cd deploy/docker-deploy &&
+chmod +x install.sh upgrade.sh version.sh check-proxy.sh &&
+./install.sh
+```
+
+**已检出仓库**，如果已有 `deploy/docker-deploy`，在仓库根目录执行以下命令即可。两套命令任选一套。
+
+```bash
+cd deploy/docker-deploy &&
+chmod +x install.sh upgrade.sh version.sh check-proxy.sh &&
+./install.sh
+```
+
+按提示粘贴客户端密钥，回车后输入 `y` 确认。输入时终端不回显。脚本生成 `config/app.conf`、初始化 Redis，并拉取 `wechatpadpro/wechatpadprobusiness:latest`。等待 API 就绪，再在同一目录检查。
+
+```bash
+docker compose -f docker-compose.release.yml ps
+./version.sh
+curl -fsS -o /dev/null -w 'GWPad HTTP %{http_code}\n' http://127.0.0.1:18062/
+```
+
+预期 `wechatpad` 和 `redis` 正在运行，HTTP 返回 `200`。`prepare` 是一次性初始化服务。宿主机网络模式下 `PORTS` 列可能为空。网页能打开只说明网关已启动，微信仍需登录。
+
+### 3. 打开 Swagger 并准备账号令牌
+
+- **浏览器在部署电脑上**，打开 [GWPad API 控制台](http://127.0.0.1:18062/)。入口是根路径 `/`，接口定义在 `/swagger.json`。
+- **浏览器在自己的电脑上**，在这台电脑的终端执行下方命令，把 `user@server` 换成实际 SSH 用户名和服务器地址。保持终端连接，再打开 [转发后的控制台](http://127.0.0.1:28062/)。如果 SSH 使用自定义端口，在 `ssh` 后添加 `-p 端口号`。
+
+```bash
+ssh -N -L 127.0.0.1:28062:127.0.0.1:18062 user@server
+```
+
+这个隧道只供浏览器访问。不要把 Redis、管理接口或明文 WebSocket 直接开放到公网。
+
+1. 有目标微信号的本地 Access Token 时直接复用。已绑定的令牌应配合原微信号使用。
+2. 没有令牌时，在 Swagger 的「管理员凭证」栏临时填写本部署的客户端密钥，执行 `POST /Admin/GenAuthKey`，请求体见下方。成功后保存 `Data.token`，清空管理员凭证。新建令牌会占用授权名额。
+3. 将 `Data.token` 填入「Access Token」栏。在 LangBot 的「账号访问令牌」栏也使用同一枚令牌。
+
+```json
+{
+  "count": 1,
+  "remark": "LangBot"
+}
+```
+
+### 4. 将 LangBot 接到本地网关
+
+打开「机器人 → 创建机器人 → 个人微信 · GWPad」，选择「本地版」。填写上一步的账号 Access Token。地址由 **LangBot 后端运行位置**决定。
+
+| LangBot 运行位置 | API 地址 | WebSocket 地址 |
+| --- | --- | --- |
+| GWPad 同机，原生进程或 Linux host 网络 | `http://127.0.0.1:18062/api` | `ws://127.0.0.1:18089/ws/sync` |
+| 同机 Linux Docker 桥接网络，已设置宿主机映射 | `http://host.docker.internal:18062/api` | `ws://host.docker.internal:18089/ws/sync` |
+| 另一台可信内网机器，示例网关 IP 为 192.168.1.20 | `http://192.168.1.20:18062/api` | `ws://192.168.1.20:18089/ws/sync` |
+| 已配置 HTTPS 和 WebSocket 反向代理 | `https://pad.example.com/api` | `wss://pad.example.com/ws/sync` |
+
+Linux 桥接容器中的 `127.0.0.1` 指向容器自身。可在 **LangBot** 的 Compose 文件中，把以下配置合并到实际的 LangBot 服务下，保留原配置，然后在 LangBot 的 Compose 目录执行 `docker compose up -d`。确保宿主机防火墙允许该容器访问 18062 和 18089。
+
+```yaml
+services:
+  langbot:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+```
+
+在 GWPad 控制台取码，iPad 使用 `POST /Login/GetQR`，Mac 使用 `POST /Login/GetQRMac`。手机确认且账号在线后，再在 LangBot 保存并启用。适配器会自动获取 WebSocket 票据。不要把令牌拼进地址。
+
+### 5. 排查与升级
+
+| 现象 | 检查方法 |
+| --- | --- |
+| Swagger 打不开 | 使用根路径，核对 `config/app.conf` 的 `serve_swagger`、`httpport` 和 SSH 转发端口 |
+| 能打开控制台，LangBot 连接失败 | 从 LangBot 所在网络核对地址。确认访问的是本地 API，令牌属于同一部署 |
+| 能发送却收不到消息 | 检查 `websocket = true`、`push_websocket = true`、18089 端口、反向代理 WebSocket 升级和 LangBot 群聊触发规则 |
+| 登录状态提示 `MANUAL_LOGOUT` | 账号已手动退出，使用对应令牌重新扫码。排查时不用删除持久化目录 |
+
+进入原安装目录查看日志。按本文从 GitHub 安装时，目录为 `WeChatPadPro/deploy/docker-deploy`。对外提供日志前先移除账号、令牌、二维码和验证链接。
+
+```bash
+docker compose -f docker-compose.release.yml logs --tail=100 wechatpad
+```
+
+升级会短暂中断连接。先记录当前版本，备份 `config/app.conf` 和 `data/`，再执行以下命令。升级后复查账号状态和消息收发。
+
+```bash
+./version.sh
+./upgrade.sh latest
+./version.sh
+```
 
 ## iPad 扫码登录与人脸验证
 
@@ -45,7 +173,7 @@ description: "通过本地版或 Cloud 的账号访问令牌和 WebSocket 将个
 | API 地址 | `http://127.0.0.1:18062/api` | 留空使用 `https://api.gwpad.com/v1` |
 | WebSocket 地址 | `ws://127.0.0.1:18089/ws/sync` | 留空使用 `wss://api.gwpad.com/ws/sync` |
 
-本地示例适用于两个进程在同一主机网络运行的情况。若分别部署在 Docker 容器内，请将两个地址换成 **LangBot 容器可访问** 的服务名和对应容器端口。只在可信网络使用 HTTP 和 WS。Cloud 自定义地址必须使用 HTTPS 和 WSS，省略 WebSocket 地址时沿用 API 主机和端口。地址里不要拼接令牌或票据。
+本地示例适用于两个进程在同一主机网络运行的情况。桥接网络请按本地部署第 4 步设置宿主机地址。只在可信网络使用 HTTP 和 WS。Cloud 自定义地址必须使用 HTTPS 和 WSS，省略 WebSocket 地址时沿用 API 主机和端口。地址里不要拼接令牌或票据。
 
 ## 验证与排查
 

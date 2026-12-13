@@ -1,7 +1,114 @@
 ---
 title: "Personal WeChat · GWPad (formerly WeChatPadPro)"
-description: "Connect a signed-in WeChat account through GWPad Local or Cloud with an account token and WebSocket."
+description: "Deploy GWPad Local from GitHub, obtain an account token and connect LangBot, or use GWPad Cloud for personal WeChat."
 ---
+
+Select **Personal WeChat · GWPad (formerly WeChatPadPro)** in LangBot. Install the Local gateway from the [GitHub deployment directory](https://github.com/WeChatPadPro/WeChatPadPro/tree/main/deploy/docker-deploy) or start at step 3 if it is already running. For **Cloud**, skip local deployment and sign in under [WeChat nodes](https://gwpad.com/user/cloud/nodes) to obtain a Cloud Access Token.
+
+## Deploy GWPad Local on Linux
+
+These steps install the GWPad gateway. Run LangBot separately.
+
+### 1. Prepare the server
+
+The release bundle requires Linux x86-64, Docker Engine 24+, Compose v2.20+, curl, Git 2.25+ and either ss or netstat. It uses host networking. On Mac or Windows, use a compatible Linux server for the gateway.
+
+```bash
+uname -sm
+git --version
+docker version
+docker compose version
+```
+
+Expect `Linux x86_64`. Reserve 18062 for the API and Swagger, 18089 for WebSocket and 18080 for the verification phone when needed. Keep Redis on loopback port 16379. Limit API and WebSocket access to trusted clients or a TLS reverse proxy. Create one client key (TokenKey) per deployment in [Access Control](https://gwpad.com/user/access-tokens).
+
+### 2. Install from GitHub
+
+The [GWPad deployment directory](https://github.com/WeChatPadPro/WeChatPadPro/tree/main/deploy/docker-deploy) contains the scripts, Compose file and configuration template. The installer pulls the images from Docker Hub. No website ZIP is needed. For a running instance, use step 5 in the original installation directory.
+
+For a fresh installation, run these commands from a directory without an existing `WeChatPadPro` subdirectory.
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse --branch main https://github.com/WeChatPadPro/WeChatPadPro.git &&
+cd WeChatPadPro &&
+git sparse-checkout set deploy/docker-deploy &&
+cd deploy/docker-deploy &&
+chmod +x install.sh upgrade.sh version.sh check-proxy.sh &&
+./install.sh
+```
+
+If you already have the repository with `deploy/docker-deploy`, run only the following commands at its root.
+
+```bash
+cd deploy/docker-deploy &&
+chmod +x install.sh upgrade.sh version.sh check-proxy.sh &&
+./install.sh
+```
+
+Paste the client key at the hidden prompt and confirm with `y`. The installer creates `config/app.conf`, initializes Redis and pulls `wechatpadpro/wechatpadprobusiness:latest`. Wait for API readiness.
+
+```bash
+docker compose -f docker-compose.release.yml ps
+./version.sh
+curl -fsS -o /dev/null -w 'GWPad HTTP %{http_code}\n' http://127.0.0.1:18062/
+```
+
+Check that `wechatpad` and `redis` are running and HTTP returns 200. The one-off `prepare` service can exit successfully. Host networking may leave the ports column empty.
+
+### 3. Open Swagger and obtain an account token
+
+Open [the API console](http://127.0.0.1:18062/) on the server. The schema is at `/swagger.json`. For a remote server, replace `user@server` and run this command on your own computer. Keep it open and visit [the forwarded console](http://127.0.0.1:28062/). This tunnel only serves the browser.
+
+```bash
+ssh -N -L 127.0.0.1:28062:127.0.0.1:18062 user@server
+```
+
+Reuse the local Access Token for the intended WeChat account. To issue one, enter the deployment TokenKey in the administrator credential field and run `POST /Admin/GenAuthKey` with the following body. Save `Data.token`, clear the administrator field and enter the result under Access Token. Creating a token consumes a seat. Use this same account token in LangBot.
+
+```json
+{
+  "count": 1,
+  "remark": "LangBot"
+}
+```
+
+### 4. Connect LangBot
+
+Select GWPad Local. Use addresses reachable from the backend.
+
+| Backend | API | WebSocket |
+| --- | --- | --- |
+| Same host network | `http://127.0.0.1:18062/api` | `ws://127.0.0.1:18089/ws/sync` |
+| Linux Docker bridge with host mapping | `http://host.docker.internal:18062/api` | `ws://host.docker.internal:18089/ws/sync` |
+| Trusted LAN example | `http://192.168.1.20:18062/api` | `ws://192.168.1.20:18089/ws/sync` |
+| TLS reverse proxy | `https://pad.example.com/api` | `wss://pad.example.com/ws/sync` |
+
+For a Linux bridge, merge this mapping into the actual LangBot service in its Compose file, then run `docker compose up -d` in the LangBot Compose directory.
+
+```yaml
+services:
+  langbot:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+```
+
+Sign in through the GWPad console using `POST /Login/GetQR` (iPad) or `POST /Login/GetQRMac` (Mac). After phone confirmation, verify the account is online and enable the bot.
+
+### 5. Diagnose and upgrade
+
+Check `serve_swagger` and `httpport` if the console does not open. Check `websocket`, `push_websocket`, the proxy upgrade and LangBot group trigger rules if replies work in one direction only. Redact credentials and account information before sharing logs.
+
+```bash
+docker compose -f docker-compose.release.yml logs --tail=100 wechatpad
+```
+
+Back up `config/app.conf` and `data/`. Upgrading temporarily interrupts connections. Run these commands in the original installation directory (normally `WeChatPadPro/deploy/docker-deploy`), then recheck login and message delivery.
+
+```bash
+./version.sh
+./upgrade.sh latest
+./version.sh
+```
 
 ## iPad QR sign-in and face verification
 
@@ -45,7 +152,7 @@ Use an authorized account. Keep QR codes, verification links, tokens, identity d
 | API URL | `http://127.0.0.1:18062/api` | Leave blank for `https://api.gwpad.com/v1` |
 | WebSocket URL | `ws://127.0.0.1:18089/ws/sync` | Leave blank for `wss://api.gwpad.com/ws/sync` |
 
-The local examples assume both processes share a host network. For separate Docker containers, use a service name and ports reachable from the LangBot container. Use HTTP and WS only on a trusted network. Custom Cloud URLs require HTTPS and WSS. A blank Cloud WebSocket URL uses the API host and port. Omit tokens and tickets from URLs.
+The local examples assume both processes share a host network. For bridge networking, use the host mapping in step 4. Use HTTP and WS only on a trusted network. Custom Cloud URLs require HTTPS and WSS. A blank Cloud WebSocket URL uses the API host and port. Omit tokens and tickets from URLs.
 
 ## Verify the connection
 
