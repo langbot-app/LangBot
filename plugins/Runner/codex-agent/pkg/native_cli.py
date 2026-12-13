@@ -49,6 +49,8 @@ except ModuleNotFoundError as exc:
 from langbot_plugin.api.agent_tools.runtime_support import local_workspace, session_guard, terminate_process_group
 from langbot_plugin.api.agent_tools.steering import resume_checkpoint, run_with_steering
 
+from pkg import desktop
+
 SESSION_STATE_KEY = "external.codex_session_id"
 SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
 DEFAULT_TIMEOUT_SECONDS = 1800.0
@@ -805,6 +807,8 @@ class NativeCodexRunner(Runner):
             "streaming": _to_bool(data.get("streaming"), True),
             "session_prompt": str(data.get("session-prompt") or "").strip(),
             "reuse_session": _to_bool(data.get("reuse-session"), True),
+            "desktop_owners": _parse_json_object(data.get("desktop-owners-json"), label="desktop-owners-json"),
+            "desktop_queue": _to_bool(data.get("desktop-queue"), False),
             "approval_policy": None if approval_policy == "inherit" else approval_policy,
             "sandbox_mode": None if sandbox_mode == "inherit" else sandbox_mode,
             "langbot_assets_enabled": _to_bool(data.get("langbot-assets-enabled"), True),
@@ -833,7 +837,7 @@ class NativeCodexRunner(Runner):
             env = {**os.environ, **config["env"]}
             pending_calls = _pending_session_tool_calls(_shared_codex_home(env), stored)
             if pending_calls:
-                if recovering:
+                if recovering or config.get("desktop_owners"):
                     raise NativeCliError(
                         "Source session has tool calls without output; inspect their effects",
                         code="codex.resume_unsafe",
@@ -879,6 +883,46 @@ class NativeCodexRunner(Runner):
         try:
             config = self._validate_config(ctx)
             prompt = _input_text(ctx)
+            if config["desktop_owners"]:
+                desktop.authorize(
+                    ctx, config["desktop_owners"], config, os.getenv("LANGBOT_PLUGIN_RUNTIME_PROFILE") == "shared"
+                )
+                command = desktop.parse(prompt)
+                if command and (ctx.input.attachments or ctx.runtime.metadata.get("recovery")):
+                    raise desktop.DesktopError("Send commands as a separate text message.")
+                if not command:
+                    attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
+                    prompt = "\n\n".join(part for part in (prompt, attachments) if part)
+                    if not prompt:
+                        raise NativeCliError("input text is required", code="codex.empty_input")
+                env = {**os.environ, **config["env"]}
+                home = _shared_codex_home(env).resolve()
+                if not home.is_dir():
+                    raise desktop.DesktopError("Local Codex home unavailable.")
+                env["CODEX_HOME"] = str(home)
+                argv = _resolve_local_codex_argv(self._argv(config), env)
+                sid = self._stored_session_id(ctx) if command else self._resume_session_id(ctx, config)
+                async with contextlib.aclosing(
+                    _run_cli_process(
+                        ctx,
+                        argv[0],
+                        argv[1:],
+                        cwd=config["workspace"],
+                        env=env,
+                        timeout=config["timeout"],
+                        streaming=config["streaming"],
+                        resume_session_id=sid,
+                        prompt=prompt,
+                        agent_cwd=config["workspace"],
+                        session_prompt=config["session_prompt"],
+                        desktop_home=home,
+                        desktop_command=command,
+                        desktop_queue=config["desktop_queue"],
+                    )
+                ) as events:
+                    async for result in events:
+                        yield result
+                return
             attachments = await deliver_attachments(ctx, lambda: self.get_run_api(ctx), config)
             prompt = "\n\n".join(part for part in (prompt, attachments) if part)
             if not prompt:
@@ -928,6 +972,8 @@ class NativeCodexRunner(Runner):
                 async with contextlib.aclosing(outgoing):
                     async for result in outgoing:
                         yield result
+        except desktop.DesktopError as exc:
+            yield RunnerResult.run_failed(ctx.run_id, error=str(exc), code="codex.desktop")
         except NativeCliError as exc:
             yield RunnerResult.run_failed(ctx.run_id, error=exc.message, code=exc.code, retryable=exc.retryable)
         except AgentRuntimeDaemonError as exc:
@@ -1169,6 +1215,9 @@ async def _run_cli_process(
     session_prompt: str = "",
     model: str = "",
     reasoning_effort: str = "",
+    desktop_home: Path | None = None,
+    desktop_command: tuple[str, str] | None = None,
+    desktop_queue: bool = False,
 ) -> typing.AsyncGenerator[RunnerResult, None]:
     try:
         async with contextlib.aclosing(
@@ -1191,6 +1240,9 @@ async def _run_cli_process(
                 session_prompt=session_prompt,
                 model=model,
                 reasoning_effort=reasoning_effort,
+                desktop_home=desktop_home,
+                desktop_command=desktop_command,
+                desktop_queue=desktop_queue,
             )
         ) as event_stream:
             async for event in event_stream:
@@ -1681,6 +1733,9 @@ async def _run_cli_process_events(
     session_prompt: str = "",
     model: str = "",
     reasoning_effort: str = "",
+    desktop_home: Path | None = None,
+    desktop_command: tuple[str, str] | None = None,
+    desktop_queue: bool = False,
 ) -> typing.AsyncGenerator[dict[str, typing.Any], None]:
     try:
         process = await asyncio.create_subprocess_exec(
@@ -1721,16 +1776,58 @@ async def _run_cli_process_events(
         async with asyncio.timeout(timeout) as timeout_scope:
             client.timeout_scope = timeout_scope
             await client.initialize()
-            thread_id = await client.start_or_resume_thread(
-                resume_session_id,
-                agent_cwd,
-                approval_policy=approval_policy,
-                sandbox_mode=sandbox_mode,
-                require_resume=require_resume
-                or bool(ctx and ctx.runtime.metadata.get("recovery", {}).get("mode") == "resume"),
-                session_prompt=session_prompt,
-                model=model,
-            )
+            desktop_reply = None
+            if desktop_home is not None and desktop_command:
+                try:
+                    reply, changes = await desktop.control(
+                        client, desktop_home, ctx.state.conversation, SESSION_STATE_KEY, desktop_command
+                    )
+                except desktop.DesktopError as exc:
+                    reply, changes = str(exc), {}
+                except NativeCliError as exc:
+                    held = exc.message == f"thread {resume_session_id} already has an active writer"
+                    reply, changes = (desktop.HELD if held else "Command unconfirmed. Check /current and /model."), {}
+                await _shutdown_app_server(process, reader_task)
+                for key, value in changes.items():
+                    result_sequence += 1
+                    yield {
+                        "type": "state.updated",
+                        "sequence": result_sequence,
+                        "data": {"key": key, "value": value, "scope": "conversation"},
+                    }
+                yield {
+                    "type": "message.completed",
+                    "sequence": result_sequence + 1,
+                    "data": {"message": {"role": "assistant", "content": _redact_secrets(reply)}},
+                }
+                yield {"type": "run.completed", "sequence": result_sequence + 2, "data": {"finish_reason": "stop"}}
+                return
+            if desktop_home is not None and resume_session_id:
+                row = await desktop.lookup(client, resume_session_id)
+                await desktop.ready(client, row)
+                try:
+                    await desktop.resume(client, row)
+                except NativeCliError as exc:
+                    if (
+                        exc.code != "codex.rpc_error"
+                        or exc.message != f"thread {resume_session_id} already has an active writer"
+                    ):
+                        raise desktop.DesktopError("Could not resume the selected thread. Check /current.") from exc
+                    if not desktop_queue or ctx.runtime.metadata.get("recovery"):
+                        raise desktop.DesktopError(desktop.HELD) from exc
+                    desktop_reply = await desktop.enqueue(client, row, prompt)
+                thread_id = client.thread_id = resume_session_id
+            else:
+                thread_id = await client.start_or_resume_thread(
+                    resume_session_id,
+                    agent_cwd,
+                    approval_policy=approval_policy,
+                    sandbox_mode=sandbox_mode,
+                    require_resume=require_resume
+                    or bool(ctx and ctx.runtime.metadata.get("recovery", {}).get("mode") == "resume"),
+                    session_prompt=session_prompt,
+                    model=model,
+                )
             if thread_id:
                 result_sequence += 1
                 yield {
@@ -1738,11 +1835,12 @@ async def _run_cli_process_events(
                     "sequence": result_sequence,
                     "data": {"key": SESSION_STATE_KEY, "value": thread_id, "scope": "conversation"},
                 }
-            await client.start_turn(thread_id, prompt, model=model, reasoning_effort=reasoning_effort)
-            async for event in client.drain_events_until_done():
-                result_sequence += 1
-                event["sequence"] = result_sequence
-                yield event
+            if desktop_reply is None:
+                await client.start_turn(thread_id, prompt, model=model, reasoning_effort=reasoning_effort)
+                async for event in client.drain_events_until_done():
+                    result_sequence += 1
+                    event["sequence"] = result_sequence
+                    yield event
         await _shutdown_app_server(process, reader_task)
         stderr = _redact_secrets((await stderr_task).decode("utf-8", errors="replace").strip())
         if process.returncode not in (0, None):
@@ -1751,7 +1849,7 @@ async def _run_cli_process_events(
             )
         if client.final_error:
             raise NativeCliError(client.final_error, code="codex.turn_failed")
-        final_text = "".join(client.final_parts).strip()
+        final_text = (desktop_reply or "".join(client.final_parts)).strip()
         if not final_text and not (has_registered_outputs and has_registered_outputs()):
             raise NativeCliError("Codex returned no assistant text", code="codex.empty_response")
         if final_text and streaming:
@@ -1793,6 +1891,8 @@ async def _run_cli_process_events(
             ) from exc
         raise
     except TimeoutError as exc:
+        if desktop_home is not None:
+            raise desktop.DesktopError("Timed out. Check the selected thread before retrying.") from exc
         process.kill()
         raise NativeCliError("Codex app-server run timed out", code="codex.timeout", retryable=True) from exc
     finally:
