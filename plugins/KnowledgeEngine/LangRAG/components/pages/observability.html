@@ -4,746 +4,367 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>LangRAG Observability</title>
+  <style>@layer fallback, langbot;</style>
+  <link rel="stylesheet" href="/api/v1/plugins/_sdk/page-ui.css">
   <style>
     :root {
-      --bg: var(--langbot-bg, #f7f7f4);
-      --surface: var(--langbot-bg-card, #ffffff);
-      --surface-2: #f0f2ed;
-      --surface-3: #e5e8e0;
-      --text: var(--langbot-text, #171813);
-      --muted: var(--langbot-text-muted, #687064);
-      --border: var(--langbot-border, #d8ddd3);
-      --accent: #237568;
-      --accent-strong: #145b49;
-      --amber: #9a6a13;
-      --red: #b13a32;
-      --green: #24794e;
-      --blue: #3466a6;
-      --shadow: 0 8px 24px rgba(22, 28, 20, 0.08);
-      color-scheme: light;
+      --surface: var(--lb-card, var(--langbot-bg-card, white));
+      --subtle: var(--lb-muted, var(--langbot-bg-card, #f4f4f5));
+      --text: var(--lb-foreground, var(--langbot-text, #18181b));
+      --muted: var(--lb-muted-foreground, var(--langbot-text-muted, #71717a));
+      --border: var(--lb-border, var(--langbot-border, #e4e4e7));
+      --accent: var(--lb-action, var(--langbot-accent, #2563eb));
+      --link: color-mix(in srgb, var(--accent) 72%, var(--text));
+      --amber: var(--lb-warning, #92400e);
+      --red: var(--lb-danger, #b91c1c);
+      --green: var(--lb-success, #047857);
     }
-
     html.dark {
-      --bg: var(--langbot-bg, #0a0a0a);
-      --surface: var(--langbot-bg-card, #171717);
-      --surface-2: #20231f;
-      --surface-3: #252923;
-      --text: var(--langbot-text, #fafafa);
-      --muted: var(--langbot-text-muted, #a1a1aa);
-      --border: var(--langbot-border, #30332f);
-      --accent: #55b59b;
-      --accent-strong: #8bd8bf;
-      --amber: #d39b34;
-      --red: #e0645c;
-      --green: #6cc48e;
-      --blue: #7aa7e8;
-      --shadow: none;
+      --amber: var(--lb-warning, #fcd34d);
+      --red: var(--lb-danger, #fca5a5);
+      --green: var(--lb-success, #6ee7b7);
       color-scheme: dark;
     }
-
     * { box-sizing: border-box; }
 
-    body {
-      margin: 0;
-      min-width: 320px;
-      background: var(--bg);
-      color: var(--text);
-      font-family: "Aptos", "Segoe UI", system-ui, sans-serif;
-      font-size: 13px;
-      letter-spacing: 0;
+    /* Keep the page usable when an older host only serves page-sdk.js. */
+    @layer fallback {
+      body { margin: 0; color: var(--text); background: var(--langbot-bg, white); font: 14px/1.45 system-ui, sans-serif; }
+      .lb-card, .lb-dialog, button, input, select, textarea {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        color: inherit;
+        font: inherit;
+        padding: 6px 10px;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .lb-dialog { padding: 18px; }
+      .lb-button, .lb-tab { cursor: pointer; }
+      .lb-primary, .lb-tab[aria-selected="true"] { background: #196fc2; color: white; }
+      .lb-danger { background: #b91c1c; color: white; }
+      :disabled { opacity: .5; cursor: not-allowed; }
+      .lb-tabs { display: flex; gap: 4px; }
+      .lb-badge { border-radius: 6px; padding: 2px 7px; background: var(--subtle); }
+      .lb-empty { text-align: center; color: var(--muted); }
     }
 
-    button, select { font: inherit; }
-
-    .shell {
-      min-height: 100vh;
-      padding: 18px;
-    }
-
-    .topbar {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 14px;
-      align-items: start;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 14px;
-      margin-bottom: 14px;
-    }
-
-    .titleline {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      gap: 10px;
-      min-width: 0;
-    }
-
-    h1 {
-      margin: 0;
-      font-size: 20px;
-      line-height: 1.15;
-      font-weight: 720;
-    }
-
-    .timestamp {
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
-
-    .toolbar {
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    .btn, .select {
-      height: 32px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      color: var(--text);
-      background: var(--surface);
-      padding: 0 11px;
-      cursor: pointer;
-      box-shadow: var(--shadow);
-    }
-
-    #scope { min-width: 0; max-width: min(100%, 240px); text-overflow: ellipsis; }
-    .kb-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-    .mode { text-transform: none; }
-    .mode.hybrid { color: var(--accent-strong); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-
-    .btn:hover, .select:hover { border-color: var(--accent); }
-    .btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
-    .btn.danger { color: var(--red); }
-    .btn:disabled { cursor: progress; opacity: 0.62; }
-
-    #clear-dialog {
-      width: min(390px, calc(100% - 32px));
-      padding: 20px;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      color: var(--text);
-      background: var(--surface);
-    }
-    #clear-dialog::backdrop { background: rgb(0 0 0 / 40%); }
-    #clear-dialog h2 { margin: 0; font-size: 16px; }
-    #clear-dialog p { margin: 10px 0 20px; line-height: 1.6; }
-    #clear-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
-    #clear-confirm { background: #b13a32; border-color: transparent; color: white; }
-    .fallback { margin-inline-start: 4px; color: var(--amber); }
-    .statusline {
-      min-height: 18px;
-      margin: 0 0 12px;
-      color: var(--muted);
-      font-size: 12px;
-    }
-
-    .statusline.error { color: var(--red); }
-    .statusline:empty { display: none; }
-
-    .health-row {
-      display: grid;
-      gap: 10px;
-      margin-bottom: 14px;
-    }
-
-    .metric, .panel {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--surface);
-      box-shadow: var(--shadow);
-    }
-
-    .health-meta {
+    body { padding: clamp(10px, 2vw, 22px); font-variant-numeric: tabular-nums; }
+    .shell { max-width: 1600px; margin: auto; }
+    h1, h2 { margin: 0; }
+    h1 { font-size: 1.2rem; line-height: 1.5; }
+    h2 { font-size: .9rem; font-weight: 600; }
+    .topbar, .titleline, .toolbar, .health-meta, .panel-head, .panel-tools,
+    .panel-actions, .pager, #clear-dialog footer {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 6px 16px;
+      gap: 8px;
+    }
+    .topbar, .panel-head, .panel-tools { justify-content: space-between; }
+    .topbar, .summary, .tabs { margin-bottom: 14px; }
+    .toolbar, .panel-actions { min-width: 0; max-width: 100%; }
+    .toolbar { justify-content: flex-end; }
+    .toolbar .lb-button { padding-inline: 12px; }
+    .lb-select { inline-size: auto; }
+    #scope { inline-size: min(100%, 17rem); text-overflow: ellipsis; }
+    #clear { color: var(--red); }
+    #clear-dialog { width: min(420px, 100% - 32px); }
+    #clear-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+    #clear-dialog h2 { font-size: 1rem; }
+    #clear-dialog p { margin: 10px 0 20px; line-height: 1.6; }
+    #clear-dialog footer, .pager { justify-content: flex-end; }
+    .timestamp, .statusline, .health-meta, .panel-count, .pager, .metric .sub, .bar-label {
+      font-size: .8rem;
       color: var(--muted);
-      font-variant-numeric: tabular-nums;
     }
-
+    .statusline { margin: 0 0 10px; overflow-wrap: anywhere; }
+    .statusline.error { color: var(--red); }
+    .statusline:empty, .pager:empty { display: none; }
+    .health-meta { gap: 4px 16px; margin-bottom: 12px; overflow-wrap: anywhere; }
     .health-meta > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
-    .alerts-card .panel-head { margin-bottom: 6px; }
-    .alerts-card h2 { margin: 0; font-size: 13px; }
-
-    .alert-list {
-      display: grid;
-      gap: 8px;
-    }
-
-    .alert-item {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      gap: 8px;
-      align-items: start;
-      padding: 8px 10px;
-      border-radius: 6px;
-      background: color-mix(in srgb, var(--surface-2) 70%, transparent);
-    }
+    .badge { font-size: .75rem; white-space: nowrap; }
+    .badge.ok { color: var(--green); }
+    .badge.fail, .badge.critical { color: var(--red); }
+    .badge.warn, .badge.warning, .fallback { color: var(--amber); }
+    .badge.info { color: var(--link); }
+    .badge.hybrid { color: color-mix(in srgb, #8b5cf6 75%, var(--text)); }
+    .badge:not(.unknown) { background: color-mix(in srgb, currentColor 9%, transparent); border-color: transparent; }
+    .fallback { margin-inline-start: 5px; }
 
     .summary {
       display: grid;
-      grid-template-columns: repeat(5, minmax(136px, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 10px;
-      margin-bottom: 16px;
     }
-
-    .tabs {
-      display: flex;
-      gap: 8px;
-      overflow-x: auto;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--surface);
-      margin: 0 0 14px;
-      padding: 6px;
-      box-shadow: var(--shadow);
-    }
-
-    .tab {
-      height: 34px;
-      border: 1px solid transparent;
-      border-radius: 6px;
-      background: transparent;
-      color: var(--muted);
-      padding: 0 10px;
+    .metric { padding: 12px 14px; overflow-wrap: anywhere; }
+    .metric .label { font-size: .8125rem; font-weight: 500; }
+    .metric .value { margin: 6px 0 3px; font-size: 1.45rem; line-height: 1.18; font-weight: 650; }
+    .metric-link {
+      padding: 0;
+      border: none;
+      background: none;
+      color: var(--link);
+      font: inherit;
       cursor: pointer;
-      white-space: nowrap;
-      font-weight: 700;
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
     }
-
-    .tab:hover { color: var(--text); background: var(--surface-2); }
-    .tab.active {
-      color: var(--accent-strong);
-      border-color: var(--accent);
-      background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    .metric-link:hover { text-decoration: underline; }
+    .tabs { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; padding: 4px; }
+    .tab { flex: none; white-space: nowrap; }
+    .tab-count { font-size: .75rem; color: inherit; opacity: .85; }
+    .metric-link:focus-visible, summary:focus-visible, .table-wrap:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
-
-    .tab-count {
-      min-width: 18px;
-      height: 18px;
-      border-radius: 999px;
-      padding: 0 6px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      background: color-mix(in srgb, var(--muted) 13%, transparent);
-      color: var(--muted);
-      font-size: 11px;
-      font-variant-numeric: tabular-nums;
-      font-weight: 720;
-    }
-
-    .tab.active .tab-count {
-      background: color-mix(in srgb, var(--accent) 16%, transparent);
-      color: var(--accent-strong);
-    }
-
-    .metric {
-      padding: 11px 12px;
-      min-height: 84px;
-    }
-
-    .metric .label {
-      color: var(--muted);
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      margin-bottom: 8px;
-    }
-
-    .metric .value {
-      font-size: 24px;
-      line-height: 1;
-      font-weight: 760;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .metric .sub {
-      margin-top: 7px;
-      color: var(--muted);
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .grid {
+    .grid, .tab-panel:not([hidden]), .split {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
-      gap: 16px;
+      gap: 14px;
     }
-
-    .tab-panel { display: none; }
-    .tab-panel.active {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 16px;
+    @media (min-width: 1120px) {
+      .split { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
     }
-
-    .tab-panel[hidden] { display: none; }
-
-    .split {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 16px;
-    }
-
-    .panel {
-      min-width: 0;
-      padding: 12px;
-    }
-
-    .panel.no-pad { padding: 0; }
-
-    .panel-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 9px;
-    }
-
-    .panel-tools {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin: 0 0 10px;
-      flex-wrap: wrap;
-    }
-
-    .panel-actions {
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    .search {
-      width: min(420px, 100%);
-      height: 32px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: var(--surface);
-      color: var(--text);
-      padding: 0 10px;
-    }
-
-    .pager {
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 8px;
-      margin-top: 10px;
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-    }
-
+    .panel { min-width: 0; padding: 15px; }
+    .panel-head, .panel-tools { margin-bottom: 12px; }
+    .panel-count { overflow-wrap: anywhere; }
+    .panel-actions { margin-inline-start: auto; }
+    .search { flex: 1 1 240px; max-width: 460px; }
+    .pager { margin-top: 10px; }
     .pager.compact { margin-top: 0; }
-
-    .pager .btn {
-      height: 28px;
-      box-shadow: none;
-      padding: 0 9px;
-    }
-
-    .pager .btn:disabled { cursor: default; }
-
-    .pager-meta {
-      padding: 0 3px;
-      min-width: 160px;
-      text-align: center;
-    }
-
-    .panel h2 {
-      margin: 0;
-      font-size: 13px;
-      line-height: 1.2;
-      font-weight: 740;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-
-    .panel-count {
-      color: var(--muted);
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-    }
-
+    .pager .lb-button { min-width: 32px; min-height: 32px; padding: 0 8px; font-size: 1rem; }
+    .pager-meta { text-align: center; flex: 1 1 auto; }
     .table-wrap {
       container-type: inline-size;
       overflow-x: auto;
       border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--surface);
+      border-radius: var(--lb-radius-md, 8px);
     }
-
-    table {
-      width: 100%;
-      min-width: 100%;
-      border-collapse: collapse;
-    }
-
-    th, td {
-      padding: 8px 10px;
-      border-bottom: 1px solid var(--border);
-      text-align: left;
-      vertical-align: top;
-      white-space: nowrap;
-    }
-
-    th {
-      background: var(--surface-2);
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      position: sticky;
-      top: 0;
-      z-index: 1;
-    }
-
+    table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: start; vertical-align: top; white-space: nowrap; }
+    th { background: var(--subtle); color: var(--muted); font-size: .75rem; font-weight: 500; }
     tr:last-child td { border-bottom: 0; }
-    td { font-variant-numeric: tabular-nums; }
-
-    .mono {
-      font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-      font-size: 12px;
-    }
-
+    tbody tr:hover { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+    .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .75rem; }
     .muted { color: var(--muted); }
-
-    .wrap {
-      white-space: normal;
-      min-width: 220px;
-      max-width: 520px;
-      overflow-wrap: anywhere;
+    .kb-name, .bar-label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .event-error { position: sticky; left: 10px; max-width: calc(100cqi - 20px); color: var(--red); white-space: normal; overflow-wrap: anywhere; }
+    .trace[open] { min-width: 220px; }
+    .trace summary { cursor: pointer; color: var(--link); }
+    .span-list { display: grid; gap: 4px; margin-top: 6px; }
+    .span-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; color: var(--muted); }
+    .lb-empty { padding: 18px 10px; }
+    .alerts-card { padding: 12px 15px; }
+    .alerts-card .panel-head { margin-bottom: 8px; justify-content: flex-start; }
+    .alert-info { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+    .alert-info .mono { color: var(--muted); }
+    .alert-list, .bars { display: grid; gap: 10px; }
+    .alert-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; overflow-wrap: anywhere; }
+    .bar-row { display: grid; grid-template-columns: minmax(0, 36%) 1fr auto; align-items: center; gap: 10px; }
+    .bar-track { height: 7px; border-radius: 999px; overflow: hidden; background: var(--subtle); }
+    .bar-fill { height: 100%; border-radius: inherit; background: var(--accent); }
+    .bar-value { min-width: 5.5rem; text-align: end; font-size: .8125rem; }
+    #export-body { width: 100%; min-height: 38vh; display: block; resize: vertical; padding: 12px; line-height: 1.55; }
+    @media (max-width: 820px) {
+      .summary { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+      .metric { grid-column: span 2; padding: 10px; }
+      .metric:nth-child(n+4) { grid-column: span 3; }
+      .metric .value { font-size: 1.15rem; }
+      .panel { padding: 12px; }
     }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      min-height: 20px;
-      border-radius: 999px;
-      padding: 1px 8px;
-      font-size: 11px;
-      font-weight: 700;
-      line-height: 18px;
-      text-transform: uppercase;
-      background: color-mix(in srgb, var(--muted) 14%, transparent);
-      color: var(--muted);
-    }
-
-    .badge.ok {
-      background: color-mix(in srgb, var(--green) 16%, transparent);
-      color: var(--green);
-    }
-
-    .badge.fail, .badge.critical {
-      background: color-mix(in srgb, var(--red) 16%, transparent);
-      color: var(--red);
-    }
-
-    .badge.warn, .badge.warning {
-      background: color-mix(in srgb, var(--amber) 18%, transparent);
-      color: var(--amber);
-    }
-
-    .badge.info {
-      background: color-mix(in srgb, var(--blue) 16%, transparent);
-      color: var(--blue);
-    }
-
-    .event-error {
-      position: sticky;
-      left: 10px;
-      max-width: calc(100cqi - 20px);
-      color: var(--red);
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-
-    details.trace[open] { min-width: 220px; }
-
-    details.trace summary {
-      cursor: pointer;
-      color: var(--accent-strong);
-      font-weight: 700;
-    }
-
-    .span-list {
-      display: grid;
-      gap: 4px;
-      margin-top: 6px;
-    }
-
-    .span-row {
-      display: grid;
-      grid-template-columns: minmax(120px, 1fr) 76px;
-      gap: 8px;
-      color: var(--muted);
-    }
-
-    .empty {
-      padding: 18px 12px;
-      color: var(--muted);
-      text-align: center;
-      border: 1px dashed var(--border);
-      border-radius: 8px;
-      background: color-mix(in srgb, var(--surface) 70%, transparent);
-    }
-
-    .bars {
-      display: grid;
-      gap: 9px;
-    }
-
-    .bar-row {
-      display: grid;
-      grid-template-columns: minmax(120px, 36%) minmax(0, 1fr) 88px;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .bar-label {
-      color: var(--muted);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .bar-track {
-      height: 8px;
-      border-radius: 999px;
-      overflow: hidden;
-      background: var(--surface-3);
-    }
-
-    .bar-fill {
-      height: 100%;
-      width: 0%;
-      border-radius: inherit;
-      background: var(--accent);
-    }
-
-    .bar-value {
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .export-box { margin-top: 0; }
-
-    .export-box textarea {
-      width: 100%;
-      min-height: 180px;
-      resize: vertical;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px;
-      background: var(--surface-2);
-      color: var(--text);
-    }
-
-    @media (max-width: 1100px) {
-      .summary { grid-template-columns: repeat(auto-fit, minmax(134px, 1fr)); }
-      .split { grid-template-columns: 1fr; }
-    }
-
-    @media (max-width: 620px) {
-      .shell { padding: 12px; }
-      .topbar { grid-template-columns: 1fr; }
+    @media (max-width: 520px) {
+      .toolbar, .panel-actions { width: 100%; }
       .toolbar { justify-content: flex-start; }
-      .metric .value { font-size: 20px; }
-      .summary .metric:last-child { grid-column: 1 / -1; }
-      .bar-row { grid-template-columns: 92px minmax(0, 1fr) 74px; }
+      .toolbar .lb-button { padding-inline: 9px; }
+      #scope { flex: 1 1 64%; }
+      .tab { padding-inline: 6px; gap: 4px; font-size: .8rem; }
+      .metric { grid-column: span 3; }
+      .metric:last-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .metric:last-child .value { margin: 0; }
+      .health-meta { gap: 4px 10px; }
       .panel-tools { align-items: stretch; }
-      .panel-actions { justify-content: flex-start; }
-      .pager { justify-content: flex-start; }
+      .panel-actions { justify-content: space-between; }
+      .pager { flex-wrap: nowrap; max-width: 100%; }
+      .bar-value { min-width: 4rem; }
     }
   </style>
+
 </head>
-<body>
+<body class="lb-page">
   <main class="shell">
     <header class="topbar">
       <div class="titleline">
         <h1 data-i18n="title">LangRAG Observability</h1>
-        <span id="generated-at" class="timestamp" data-i18n="snapshot.none">No snapshot</span>
+        <span id="generated-at" class="timestamp">No snapshot</span>
       </div>
       <div class="toolbar">
-        <select id="scope" class="select" aria-label="Knowledge base">
+        <select id="scope" class="lb-select" disabled aria-label="Knowledge base">
           <option value="current" data-i18n="scope.active">Current knowledge bases</option>
         </select>
-        <button id="refresh" class="btn primary" type="button" data-i18n="actions.refresh">Refresh</button>
-        <button id="metrics" class="btn" type="button" data-i18n="actions.metrics">Metrics</button>
-        <button id="export" class="btn" type="button" data-i18n="actions.export">Export JSON</button>
-        <button id="clear" hidden class="btn danger" type="button" data-i18n="actions.clear">Clear all history</button>
+        <button id="refresh" class="lb-button lb-primary" disabled type="button" data-i18n="actions.refresh">Refresh</button>
+        <button id="metrics" class="lb-button" disabled type="button" data-i18n="actions.metrics">Export metrics</button>
+        <button id="export" class="lb-button" disabled type="button" data-i18n="actions.export">Export JSON</button>
+        <button id="clear" hidden class="lb-button" disabled type="button" data-i18n="actions.clear">Clear all history</button>
       </div>
     </header>
 
     <p id="status" class="statusline" role="status"></p>
 
     <div id="snapshot-details" hidden>
-    <section class="health-row">
-      <div class="health-meta">
-        <span><span data-i18n="health.title">Health</span> <span id="health-badge" class="badge ok">OK</span></span>
-        <span><span data-i18n="health.history">History</span>: <span id="history">-</span></span>
-        <span><span data-i18n="health.persistence">Persistence</span>: <span id="persistence">-</span></span>
-        <span><span data-i18n="health.instance">Instance</span>: <span id="instance-id" class="mono">-</span></span>
-      </div>
-      <article id="alerts-card" class="alerts-card" hidden>
-        <div class="panel-head">
-          <h2 data-i18n="alerts.title">Alerts</h2>
-          <span id="alert-count" class="panel-count">0</span>
-        </div>
-        <div id="alerts" class="alert-list"></div>
-      </article>
-    </section>
-
-    <section id="summary" class="summary" aria-label="Summary"></section>
-
-    <nav class="tabs" role="tablist" aria-label="Observability sections">
-      <button id="tab-overview" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
-        <span data-i18n="tabs.overview">Overview</span>
-      </button>
-      <button id="tab-retrieval" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-retrieval" data-tab="retrieval">
-        <span data-i18n="tabs.retrieval">Retrieval</span>
-        <span id="tab-count-retrieval" class="tab-count">0</span>
-      </button>
-      <button id="tab-ingest" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-ingest" data-tab="ingest">
-        <span data-i18n="tabs.ingest">Ingest</span>
-        <span id="tab-count-ingest" class="tab-count">0</span>
-      </button>
-      <button id="tab-errors" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-errors" data-tab="errors">
-        <span data-i18n="tabs.errors">Errors</span>
-        <span id="tab-count-errors" class="tab-count">0</span>
-      </button>
-      <button id="tab-export" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-export" data-tab="export">
-        <span data-i18n="tabs.export">Export</span>
-      </button>
-    </nav>
-
-    <section class="grid">
-      <section id="panel-overview" class="tab-panel active" role="tabpanel" aria-labelledby="tab-overview" data-panel="overview">
-        <div class="split">
-          <article class="panel">
-            <div class="panel-head">
-              <h2 id="window-label" data-i18n="sections.window">Window Metrics</h2>
-              <select id="window-select" class="select" aria-labelledby="window-label">
-                <option value="1m" data-i18n="window.1m">Last minute</option>
-                <option value="5m" data-i18n="window.5m" selected>Last 5 minutes</option>
-                <option value="1h" data-i18n="window.1h">Last hour</option>
-              </select>
-            </div>
-            <div id="window-table"></div>
-          </article>
-
-          <article class="panel">
-            <div class="panel-head">
-              <h2 data-i18n="sections.quality">Retrieval Quality</h2>
-              <span id="quality-count" class="panel-count">0</span>
-            </div>
-            <div id="quality-bars" class="bars"></div>
-          </article>
-        </div>
-
-        <div class="split">
-          <article class="panel">
-            <div class="panel-head">
-              <h2 data-i18n="sections.latency">Latency Percentiles</h2>
-              <span class="panel-count">p50 / p95 / p99</span>
-            </div>
-            <div id="latency-table"></div>
-          </article>
-
-          <article class="panel">
-            <div class="panel-head">
-              <h2 data-i18n="sections.stages">Stage Breakdown</h2>
-              <span id="stage-count" class="panel-count">0</span>
-            </div>
-            <div id="stage-bars" class="bars"></div>
-          </article>
+      <section class="health-row">
+        <div class="health-meta">
+          <span><span data-i18n="health.title">Health</span> <span id="health-badge" class="lb-badge badge">—</span></span>
+          <span><span data-i18n="health.history">History</span>: <span id="history">-</span></span>
+          <span><span data-i18n="health.persistence">Persistence</span>: <span id="persistence">-</span></span>
+          <span><span data-i18n="health.instance">Instance</span>: <span id="instance-id" class="mono">-</span></span>
         </div>
       </section>
 
-      <section id="panel-ingest" class="tab-panel" role="tabpanel" aria-labelledby="tab-ingest" data-panel="ingest" hidden>
-        <article class="panel">
-          <div class="panel-head">
-            <h2 data-i18n="sections.recentIngest">Recent Ingest</h2>
-            <span id="ingest-count" class="panel-count">0 events</span>
-          </div>
-          <div id="ingest-table"></div>
-        </article>
+      <section id="summary" class="summary"></section>
 
-        <article class="panel">
-          <div class="panel-head">
-            <h2 data-i18n="sections.recentDeletes">Recent Deletes</h2>
-            <span id="delete-count" class="panel-count">0 events</span>
-          </div>
-          <div id="delete-table"></div>
-        </article>
-      </section>
+      <nav class="lb-tabs tabs" role="tablist" aria-label="Observability sections">
+        <button id="tab-overview" class="lb-tab tab" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
+          <span data-i18n="tabs.overview">Overview</span>
+        </button>
+        <button id="tab-retrieval" class="lb-tab tab" tabindex="-1" type="button" role="tab" aria-selected="false" aria-controls="panel-retrieval" data-tab="retrieval">
+          <span data-i18n="tabs.retrieval">Retrieval</span>
+          <span id="tab-count-retrieval" class="tab-count">0</span>
+        </button>
+        <button id="tab-ingest" class="lb-tab tab" tabindex="-1" type="button" role="tab" aria-selected="false" aria-controls="panel-ingest" data-tab="ingest">
+          <span data-i18n="tabs.ingest">Ingest</span>
+          <span id="tab-count-ingest" class="tab-count">0</span>
+        </button>
+        <button id="tab-errors" class="lb-tab tab" tabindex="-1" type="button" role="tab" aria-selected="false" aria-controls="panel-errors" data-tab="errors">
+          <span data-i18n="tabs.errors">Errors</span>
+          <span id="tab-count-errors" class="tab-count">0</span>
+        </button>
+        <button id="tab-export" class="lb-tab tab" tabindex="-1" type="button" role="tab" aria-selected="false" aria-controls="panel-export" data-tab="export">
+          <span data-i18n="tabs.export">Export</span>
+        </button>
+      </nav>
 
-      <section id="panel-retrieval" class="tab-panel" role="tabpanel" aria-labelledby="tab-retrieval" data-panel="retrieval" hidden>
-        <article class="panel">
-          <div class="panel-head">
-            <h2 data-i18n="sections.recentRetrieval">Recent Retrieval</h2>
-            <span id="retrieval-count" class="panel-count">0 events</span>
-          </div>
-          <div class="panel-tools">
-            <input id="retrieval-filter" class="search" type="search" data-i18n-placeholder="filters.retrieval" placeholder="Filter by trace, hash, search type">
-            <div class="panel-actions">
-              <select id="page-size" class="select" aria-label="Rows per page">
-                <option value="10">10 / page</option>
-                <option value="25" selected>25 / page</option>
-                <option value="50">50 / page</option>
-              </select>
-              <div id="retrieval-pager-top" class="pager compact"></div>
+      <section class="grid">
+        <section id="panel-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview" data-panel="overview">
+          <article id="alerts-card" class="lb-card alerts-card" hidden>
+            <div class="panel-head">
+              <h2 data-i18n="alerts.title">Alerts</h2>
+              <span id="alert-count" class="panel-count">0</span>
             </div>
-          </div>
-          <div id="retrieval-table"></div>
-          <div id="retrieval-pager-bottom" class="pager"></div>
-        </article>
-      </section>
+            <div id="alerts" class="alert-list"></div>
+          </article>
+          <div class="split">
+            <article class="lb-card panel">
+              <div class="panel-head">
+                <h2 id="window-label" data-i18n="sections.window">Window Metrics</h2>
+                <select id="window-select" class="lb-select" aria-labelledby="window-label">
+                  <option value="1m" data-i18n="window.1m">Last minute</option>
+                  <option value="5m" data-i18n="window.5m" selected>Last 5 minutes</option>
+                  <option value="1h" data-i18n="window.1h">Last hour</option>
+                </select>
+              </div>
+              <div id="window-table"></div>
+            </article>
 
-      <section id="panel-errors" class="tab-panel" role="tabpanel" aria-labelledby="tab-errors" data-panel="errors" hidden>
-        <article class="panel">
-          <div class="panel-head">
-            <h2 data-i18n="sections.recentErrors">Recent Errors</h2>
-            <span id="error-count" class="panel-count">0 events</span>
+            <article class="lb-card panel">
+              <div class="panel-head">
+                <h2 data-i18n="sections.quality">Retrieval Quality</h2>
+                <span id="quality-count" class="panel-count">0</span>
+              </div>
+              <div id="quality-bars" class="bars"></div>
+            </article>
           </div>
-          <div id="error-table"></div>
-        </article>
-      </section>
 
-      <section id="panel-export" class="tab-panel" role="tabpanel" aria-labelledby="tab-export" data-panel="export" hidden>
-        <article class="panel export-box" id="export-box">
-          <div class="panel-head">
-            <h2 id="export-title" data-i18n="export.json">JSON Snapshot</h2>
-            <span id="export-size" class="panel-count"></span>
+          <div class="split">
+            <article class="lb-card panel">
+              <div class="panel-head">
+                <h2 data-i18n="sections.latency">Latency Percentiles</h2>
+                <span class="panel-count">p50 / p95 / p99</span>
+              </div>
+              <div id="latency-table"></div>
+            </article>
+
+            <article class="lb-card panel">
+              <div class="panel-head">
+                <h2 data-i18n="sections.stages">Stage Breakdown</h2>
+                <span id="stage-count" class="panel-count">0</span>
+              </div>
+              <div id="stage-bars" class="bars"></div>
+            </article>
           </div>
-          <textarea id="export-body" class="mono" readonly></textarea>
-        </article>
+        </section>
+
+        <section id="panel-ingest" class="tab-panel" role="tabpanel" aria-labelledby="tab-ingest" data-panel="ingest" hidden>
+          <article class="lb-card panel">
+            <div class="panel-head">
+              <h2 data-i18n="sections.recentIngest">Recent Ingest</h2>
+              <span id="ingest-count" class="panel-count">0 events</span>
+            </div>
+            <div id="ingest-table"></div>
+          </article>
+
+          <article class="lb-card panel">
+            <div class="panel-head">
+              <h2 data-i18n="sections.recentDeletes">Recent Deletes</h2>
+              <span id="delete-count" class="panel-count">0 events</span>
+            </div>
+            <div id="delete-table"></div>
+          </article>
+        </section>
+
+        <section id="panel-retrieval" class="tab-panel" role="tabpanel" aria-labelledby="tab-retrieval" data-panel="retrieval" hidden>
+          <article class="lb-card panel">
+            <div class="panel-head">
+              <h2 data-i18n="sections.recentRetrieval">Recent Retrieval</h2>
+              <span id="retrieval-count" class="panel-count">0 events</span>
+            </div>
+            <div class="panel-tools">
+              <input id="retrieval-filter" class="lb-input search" type="search" placeholder="Filter by trace, hash, search type">
+              <div class="panel-actions">
+                <select id="page-size" class="lb-select" aria-label="Rows per page">
+                  <option value="10">10 / page</option>
+                  <option value="25" selected>25 / page</option>
+                  <option value="50">50 / page</option>
+                </select>
+                <div id="retrieval-pager-top" class="pager compact"></div>
+              </div>
+            </div>
+            <div id="retrieval-table"></div>
+            <div id="retrieval-pager-bottom" class="pager"></div>
+          </article>
+        </section>
+
+        <section id="panel-errors" class="tab-panel" role="tabpanel" aria-labelledby="tab-errors" data-panel="errors" hidden>
+          <article class="lb-card panel">
+            <div class="panel-head">
+              <h2 data-i18n="sections.recentErrors">Recent Errors</h2>
+              <span id="error-count" class="panel-count">0 events</span>
+            </div>
+            <div id="error-table"></div>
+          </article>
+        </section>
+
+        <section id="panel-export" class="tab-panel" role="tabpanel" aria-labelledby="tab-export" data-panel="export" hidden>
+          <article class="lb-card panel export-box" id="export-box">
+            <div class="panel-head">
+              <h2 id="export-title">JSON Snapshot</h2>
+              <span id="export-size" class="panel-count"></span>
+            </div>
+            <textarea id="export-body" class="lb-input mono" aria-labelledby="export-title" readonly></textarea>
+          </article>
+        </section>
       </section>
-    </section>
     </div>
-    <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">
+    <dialog id="clear-dialog" class="lb-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">
       <h2 id="clear-title" data-i18n="clear.title">Clear all history?</h2>
       <p id="clear-description" data-i18n="clear.description">This permanently removes diagnostics for all knowledge bases, including deleted ones. Documents and indexes will stay intact.</p>
       <footer>
-        <button id="clear-cancel" class="btn" type="button" autofocus data-i18n="clear.cancel">Cancel</button>
-        <button id="clear-confirm" class="btn" type="button" data-i18n="actions.clear">Clear all history</button>
+        <button id="clear-cancel" class="lb-button" type="button" autofocus data-i18n="clear.cancel">Cancel</button>
+        <button id="clear-confirm" class="lb-button lb-danger" type="button" data-i18n="actions.clear">Clear all history</button>
       </footer>
     </dialog>
   </main>
 
-  <script src="/api/v1/plugins/_sdk/page-sdk.js" crossorigin="anonymous"></script>
+  <script src="/api/v1/plugins/_sdk/page-sdk.js"></script>
   <script>
     (function () {
       "use strict";
@@ -809,26 +430,39 @@
         return state.translations[key] || langbot.t(key, fallback || key);
       }
 
+      var labels = Array.from(document.querySelectorAll("[data-i18n]"), function (el) {
+        return {el: el, fallback: el.textContent};
+      });
+      var languageRequest = 0;
+
       async function translatePage() {
-        // The SDK cannot load relative translations inside an authenticated blob.
+        var request = ++languageRequest;
+        var language = langbot.language;
+        // Blob URLs have no directory for the SDK's relative i18n files.
         if (location.protocol === "blob:") {
-          var language = langbot.language;
           var translations = await langbot.api("/translations", {language: language}, "GET").catch(function () {
             return {};
           });
-          if (language !== langbot.language) return;
-          state.translations = translations;
-          document.querySelectorAll("[data-i18n]").forEach(function (el) {
-            el.textContent = t(el.dataset.i18n, el.textContent);
+          if (request !== languageRequest || language !== langbot.language) return;
+          state.translations = translations || {};
+          labels.forEach(function (item) {
+            item.el.textContent = t(item.el.dataset.i18n, item.fallback);
           });
         }
-        document.documentElement.lang = langbot.language;
+        document.documentElement.lang = language;
+        document.title = t("title", "LangRAG Observability");
+        document.querySelector(".tabs").setAttribute("aria-label", document.title);
         els.scope.setAttribute("aria-label", t("table.kb", "Knowledge base"));
         els.pageSize.setAttribute("aria-label", t("labels.pageSize", "Rows per page"));
         Array.from(els.pageSize.options).forEach(function (option) {
           option.textContent = option.value + " / " + t("labels.page", "page");
         });
         els.retrievalFilter.placeholder = t("filters.retrieval", "Filter by knowledge base, mode, trace or hash");
+        els.retrievalFilter.setAttribute("aria-label", els.retrievalFilter.placeholder);
+        if (!state.snapshot) els.generatedAt.textContent = t("snapshot.none", "No snapshot");
+        else if (state.snapshot.scope === els.scope.value) renderSnapshot(state.snapshot);
+        renderExportHeader();
+        applyStatus();
       }
 
       function text(value, fallback) {
@@ -871,16 +505,17 @@
         var cls = raw === "completed" || raw === "success" || raw === "ok" ? "ok" :
           raw === "failed" || raw === "error" || raw === "critical" ? "fail" :
           raw === "warning" ? "warn" : "info";
-        return "<span class=\"badge " + cls + "\">" + escapeHtml(t("status." + raw, raw)) + "</span>";
+        return "<span class=\"lb-badge badge " + cls + "\">" + escapeHtml(t("status." + raw, raw)) + "</span>";
       }
 
       function severityBadge(severity) {
-        var raw = text(severity, "info").toLowerCase();
-        return "<span class=\"badge " + raw + "\">" + escapeHtml(t("severity." + raw, raw)) + "</span>";
+        var raw = severity === "critical" || severity === "warning" ? severity : "info";
+        return "<span class=\"lb-badge badge " + raw + "\">" + escapeHtml(t("severity." + raw, raw)) + "</span>";
       }
 
       function setBusy(busy) {
         state.loading = busy;
+        els.details.setAttribute("aria-busy", String(busy));
         els.refresh.disabled = els.scope.disabled = busy;
         els.clear.disabled = els.metrics.disabled = els.export.disabled = busy || els.details.hidden;
       }
@@ -915,26 +550,27 @@
         state.tab = tab;
         document.querySelectorAll(".tab").forEach(function (el) {
           var active = el.getAttribute("data-tab") === tab;
-          el.classList.toggle("active", active);
+          el.tabIndex = active ? 0 : -1;
           el.setAttribute("aria-selected", active ? "true" : "false");
         });
         document.querySelectorAll(".tab-panel").forEach(function (el) {
           var active = el.getAttribute("data-panel") === tab;
-          el.classList.toggle("active", active);
           el.hidden = !active;
         });
-        if (tab === "export" && !state.exportMode) {
-          state.exportMode = "json";
-          els.exportTitle.textContent = t("export.json", "JSON Snapshot");
-          els.exportBody.value = state.snapshot ? JSON.stringify(state.snapshot, null, 2) : "";
-          renderExportHeader();
-        }
+        if (tab === "export" && !state.exportMode && state.snapshot) renderJson();
+        var activeTab = document.getElementById("tab-" + tab);
+        activeTab.scrollIntoView({block: "nearest", inline: "nearest"});
       }
 
-      function metric(label, value, sub) {
+      function metric(label, value, sub, target) {
+        var title = escapeHtml(label);
+        if (target) {
+          title = '<button type="button" class="metric-link" data-target="' + target + '">' +
+            title + ' <span aria-hidden="true">→</span></button>';
+        }
         return [
-          "<div class=\"metric\">",
-          "<div class=\"label\">", escapeHtml(label), "</div>",
+          "<div class=\"lb-card metric\">",
+          "<div class=\"label\">", title, "</div>",
           "<div class=\"value\">", escapeHtml(value), "</div>",
           "<div class=\"sub\">", escapeHtml(sub || ""), "</div>",
           "</div>"
@@ -943,7 +579,7 @@
 
       function renderTable(target, columns, rows) {
         if (!rows || rows.length === 0) {
-          target.innerHTML = "<div class=\"empty\">" + escapeHtml(t("empty.noEvents", "No events")) + "</div>";
+          target.innerHTML = "<div class=\"lb-empty\">" + escapeHtml(t("empty.noEvents", "No events")) + "</div>";
           return;
         }
         var head = columns.map(function (column) {
@@ -958,7 +594,7 @@
             escapeHtml(row.error) + '</div></td></tr>' : "";
           return "<tr>" + cells + "</tr>" + message;
         }).join("");
-        target.innerHTML = "<div class=\"table-wrap\"><table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table></div>";
+        target.innerHTML = "<div class=\"table-wrap\" tabindex=\"0\"><table><thead><tr>" + head + "</tr></thead><tbody>" + body + "</tbody></table></div>";
       }
 
       function renderPagedTable(target, pagers, columns, rows, page, pageSize, onPage) {
@@ -966,19 +602,24 @@
         var pages = Math.max(1, Math.ceil(total / pageSize));
         page = Math.min(Math.max(1, page), pages);
         renderTable(target, columns, (rows || []).slice((page - 1) * pageSize, page * pageSize));
-        if (!total) {
+        if (pages <= 1) {
           pagers.forEach(function (pager) { pager.innerHTML = ""; });
           return page;
         }
         var pagerHtml = [
-          "<button class=\"btn\" type=\"button\" data-page=\"", page - 1, "\" aria-label=\"", escapeHtml(t("pagination.previous", "Previous page")), "\"", page <= 1 ? " disabled" : "", ">‹</button>",
+          "<button class=\"lb-button\" type=\"button\" data-page=\"", page - 1, "\" aria-label=\"", escapeHtml(t("pagination.previous", "Previous page")), "\"", page <= 1 ? " disabled" : "", ">‹</button>",
           "<span class=\"pager-meta\">", escapeHtml(((page - 1) * pageSize + 1) + "-" + Math.min(total, page * pageSize) + " / " + total + " · " + t("pagination.page", "Page") + " " + page + "/" + pages), "</span>",
-          "<button class=\"btn\" type=\"button\" data-page=\"", page + 1, "\" aria-label=\"", escapeHtml(t("pagination.next", "Next page")), "\"", page >= pages ? " disabled" : "", ">›</button>"
+          "<button class=\"lb-button\" type=\"button\" data-page=\"", page + 1, "\" aria-label=\"", escapeHtml(t("pagination.next", "Next page")), "\"", page >= pages ? " disabled" : "", ">›</button>"
         ].join("");
         pagers.forEach(function (pager) {
           pager.innerHTML = pagerHtml;
           pager.querySelectorAll("button[data-page]").forEach(function (button) {
-            button.addEventListener("click", function () { onPage(Number(button.getAttribute("data-page"))); });
+            button.addEventListener("click", function () {
+              var next = button.matches(":last-child");
+              onPage(Number(button.getAttribute("data-page")));
+              var enabled = pager.querySelectorAll("button:enabled");
+              if (enabled.length) enabled[next ? enabled.length - 1 : 0].focus();
+            });
           });
         });
         return page;
@@ -986,7 +627,7 @@
 
       function renderBars(target, rows, maxValue) {
         if (!rows || rows.length === 0) {
-          target.innerHTML = "<div class=\"empty\">" + escapeHtml(t("empty.noData", "No data")) + "</div>";
+          target.innerHTML = "<div class=\"lb-empty\">" + escapeHtml(t("empty.noData", "No data")) + "</div>";
           return;
         }
         var max = maxValue || rows.reduce(function (acc, row) { return Math.max(acc, Number(row.value || 0)); }, 0) || 1;
@@ -1048,7 +689,7 @@
         } else if (row.search_type === "hybrid" && (settings.vector_weight === 0 || settings.vector_weight === 1)) {
           hint = t("mode.vectorWeight", "Vector weight") + " " + pct(settings.vector_weight);
         }
-        return '<span class="badge mode ' + color + '">' + escapeHtml(modeLabel(row)) + '</span>' +
+        return '<span class="lb-badge badge mode ' + color + '">' + escapeHtml(modeLabel(row)) + '</span>' +
           (hint ? '<span class="fallback">' + escapeHtml(hint) + '</span>' : "");
       }
 
@@ -1069,8 +710,8 @@
       }
 
       function renderHealth(snapshot) {
-        var health = snapshot.health || "ok";
-        els.healthBadge.className = "badge " + (health === "ok" ? "ok" : health === "critical" ? "critical" : "warning");
+        var health = snapshot.health || "unknown";
+        els.healthBadge.className = "lb-badge badge " + (["ok", "critical", "warning"].includes(health) ? health : "unknown");
         els.healthBadge.textContent = t("status." + health, health);
         els.instanceId.textContent = text(snapshot.instance_id);
         var persistence = snapshot.persistence || {};
@@ -1084,8 +725,8 @@
           return [
             "<div class=\"alert-item\">",
             severityBadge(alert.severity),
-            "<div><div class=\"mono\">", escapeHtml(alert.code), "</div>",
-            "<div class=\"muted wrap\">", escapeHtml(t("alerts." + alert.code, alert.message)), "</div></div>",
+            "<div class=\"alert-info\"><span>", escapeHtml(t("alerts." + alert.code, alert.message)), "</span>",
+            "<span class=\"mono\">", escapeHtml(alert.code), "</span></div>",
             "</div>"
           ].join("");
         }).join("");
@@ -1097,11 +738,11 @@
         var quality = (snapshot.quality || {}).retrieval || {};
         function count(key) { return Number(counters[key] || 0); }
         els.summary.innerHTML = [
-          metric(t("metrics.ingests", "Ingests"), num(count("ingest.total")), num(count("ingest.chunks_created")) + " " + t("labels.chunks", "chunks")),
-          metric(t("metrics.retrievals", "Retrievals"), num(count("retrieval.total")), (quality.evaluated ? pct(quality.zero_result_rate) : "—") + " " + t("metrics.zeroResults", "zero results")),
-          metric(t("metrics.errors", "Errors"), num((snapshot.recent || {}).errors ? snapshot.recent.errors.length : 0), num(count("ingest.failed") + count("retrieval.failed") + count("delete.failed") + count("embedding_batch.failed")) + " " + t("metrics.failedOps", "failed ops")),
+          metric(t("metrics.retrievals", "Retrievals"), num(count("retrieval.total")), (quality.evaluated ? pct(quality.zero_result_rate) : "—") + " " + t("metrics.zeroResults", "zero results"), "retrieval"),
           metric(t("metrics.retrievalP95", "Retrieval p95"), ms((latency.retrieval || {}).p95), "p99 " + ms((latency.retrieval || {}).p99)),
-          metric(t("metrics.topKFill", "Top-K Fill"), quality.evaluated ? pct(quality.top_k_fill_rate) : "—", (quality.evaluated ? pct(quality.reference_coverage_rate) : "—") + " " + t("metrics.references", "references"))
+          metric(t("metrics.topKFill", "Top-K Fill"), quality.evaluated ? pct(quality.top_k_fill_rate) : "—", (quality.evaluated ? pct(quality.reference_coverage_rate) : "—") + " " + t("metrics.references", "references")),
+          metric(t("metrics.ingests", "Ingests"), num(count("ingest.total")), num(count("ingest.chunks_created")) + " " + t("labels.chunks", "chunks"), "ingest"),
+          metric(t("metrics.errors", "Errors"), num((snapshot.recent || {}).errors ? snapshot.recent.errors.length : 0), num(count("ingest.failed") + count("retrieval.failed") + count("delete.failed") + count("embedding_batch.failed")) + " " + t("metrics.failedOps", "failed ops"), "errors")
         ].join("");
       }
 
@@ -1273,15 +914,8 @@
       }
 
       function renderSnapshot(snapshot) {
-        var changed = state.snapshot !== snapshot;
-        state.snapshot = snapshot;
         renderScope(snapshot);
         els.generatedAt.textContent = t("snapshot.label", "Snapshot") + " " + shortTime(snapshot.generated_at);
-        els.details.hidden = snapshot.scope === "current" && snapshot.names_unavailable;
-        if (els.details.hidden) {
-          els.exportBody.value = "";
-          return;
-        }
         renderHealth(snapshot);
         renderSummary(snapshot);
         renderWindow(snapshot);
@@ -1289,113 +923,142 @@
         renderLatency(snapshot);
         renderStages(snapshot);
         renderRecent(snapshot);
-        if (!changed) return;
-        if (state.tab !== "export") state.exportMode = null;
-        else if (state.exportMode === "metrics") els.exportBody.value = "";
-        else showExport();
       }
 
       function renderExportHeader() {
-        if (!state.exportMode) return;
-        var titleKey = state.exportMode === "metrics" ? "export.metrics" : "export.json";
-        var fallback = state.exportMode === "metrics" ? "Prometheus Metrics" : "JSON Snapshot";
-        els.exportTitle.textContent = t(titleKey, fallback);
-        els.exportSize.textContent = num(new Blob([els.exportBody.value]).size) + " " + t("labels.bytes", "bytes");
+        var metrics = state.exportMode === "metrics";
+        els.exportTitle.textContent = metrics ? t("export.metrics", "Prometheus Metrics") : t("export.json", "JSON Snapshot");
+        els.exportSize.textContent = els.exportBody.value ?
+          num(new Blob([els.exportBody.value]).size) + " " + t("labels.bytes", "bytes") : "";
       }
 
-      async function loadSnapshot() {
-        if (state.loading) return;
-        setBusy(true);
-        setStatusKey("statusText.refreshing", "Refreshing...", false);
+      function renderJson() {
+        state.exportMode = "json";
+        els.exportBody.value = JSON.stringify(state.snapshot, null, 2);
+        renderExportHeader();
+      }
+
+      function invalidateSnapshot() {
+        state.snapshot = null;
+        els.details.hidden = true;
+        els.clear.hidden = true;
+        els.generatedAt.textContent = t("snapshot.none", "No snapshot");
+        els.exportBody.value = "";
+        renderExportHeader();
+      }
+
+      function reportError(err, key, fallback) {
+        var message = err && err.message;
+        if (message && message !== "[object Object]") setStatus(message, true);
+        else setStatusKey(key, fallback, true);
+      }
+
+      async function loadMetrics(cleared) {
+        state.exportMode = "metrics";
+        els.exportBody.value = "";
+        renderExportHeader();
         try {
-          var snapshot = await langbot.api("/snapshot", {scope: els.scope.value}, "GET");
-          if (state.snapshot && state.snapshot.scope !== snapshot.scope) {
+          var payload = await langbot.api("/metrics", {scope: state.snapshot.scope}, "GET");
+          els.exportBody.value = payload.body || "";
+          renderExportHeader();
+          return true;
+        } catch (err) {
+          if (cleared) setStatusKey("statusText.clearedMetricsFailed", "History cleared. Metrics could not be refreshed.", true);
+          else reportError(err, "statusText.metricsFailed", "Metrics export failed");
+          return false;
+        }
+      }
+
+      async function requestSnapshot(clear) {
+        if (state.loading) return;
+        var scope = els.scope.value;
+        if (clear && (scope !== "all" || !state.snapshot || state.snapshot.scope !== "all")) return;
+        setBusy(true);
+        if (clear || (state.snapshot && state.snapshot.scope !== scope)) invalidateSnapshot();
+        if (clear) setStatusKey("statusText.clearing", "Clearing...", false);
+        else setStatusKey("statusText.refreshing", "Refreshing...", false);
+        try {
+          var snapshot = await langbot.api(clear ? "/clear" : "/snapshot", {scope: scope}, clear ? "POST" : "GET");
+          if (!snapshot || snapshot.scope !== scope) {
+            invalidateSnapshot();
+            setStatusKey("statusText.refreshFailed", "Refresh failed", true);
+            return;
+          }
+          if (!state.snapshot || state.snapshot.scope !== scope) {
             state.retrievalPage = 1;
             state.retrievalFilter = els.retrievalFilter.value = "";
           }
-          renderSnapshot(snapshot);
-          if (els.details.hidden) {
+          if (scope === "current" && snapshot.names_unavailable) {
+            renderScope(snapshot);
+            invalidateSnapshot();
             setStatusKey("scope.currentUnavailable", "Cannot identify current knowledge bases. Retry or select all records.", true);
             return;
           }
-          if (state.exportMode === "metrics") await loadMetrics();
-          if (snapshot.names_unavailable) setStatusKey("scope.unavailable", "Showing identifiers", true);
+          state.snapshot = snapshot;
+          renderSnapshot(snapshot);
+          els.details.hidden = false;
+          // Refresh the selected preview even after clearing. Inactive previews are rebuilt on demand.
+          if (state.tab !== "export") {
+            state.exportMode = null;
+            els.exportBody.value = "";
+            renderExportHeader();
+          } else if (state.exportMode === "metrics") {
+            if (!(await loadMetrics(clear))) return;
+          } else {
+            renderJson();
+          }
+          if (clear) setStatusKey("statusText.cleared", "Cleared", false);
+          else if (snapshot.names_unavailable) setStatusKey("scope.unavailable", "Showing identifiers", true);
           else setStatusKey("statusText.ready", "Ready", false);
         } catch (err) {
-          if (state.snapshot) els.scope.value = state.snapshot.scope;
-          if (err && err.message) {
-            setStatus(err.message, true);
-          } else {
-            setStatusKey("statusText.refreshFailed", "Refresh failed", true);
-          }
+          // A failed response after POST does not tell us whether the data was cleared.
+          invalidateSnapshot();
+          if (clear) reportError(err, "statusText.clearFailed", "Could not confirm the result. Refresh to check.");
+          else reportError(err, "statusText.refreshFailed", "Refresh failed");
         } finally {
           setBusy(false);
         }
       }
 
-      async function clearSnapshot() {
+      function loadSnapshot() {
+        return requestSnapshot(false);
+      }
+
+      function clearSnapshot() {
         els.clearDialog.close();
-        if (state.loading || els.scope.value !== "all" || state.snapshot.scope !== "all") return;
-        setBusy(true);
-        setStatusKey("statusText.clearing", "Clearing...", false);
-        try {
-          var snapshot = await langbot.api("/clear", {scope: els.scope.value}, "POST");
-          renderSnapshot(snapshot);
-          if (state.exportMode === "metrics") await loadMetrics();
-          setStatusKey("statusText.cleared", "Cleared", false);
-        } catch (err) {
-          if (err && err.message) {
-            setStatus(err.message, true);
-          } else {
-            setStatusKey("statusText.clearFailed", "Clear failed", true);
-          }
-        } finally {
-          setBusy(false);
-        }
-      }
-
-      async function loadMetrics() {
-        var payload = await langbot.api("/metrics", {scope: els.scope.value}, "GET");
-        state.exportMode = "metrics";
-        els.exportBody.value = payload.body || "";
-        renderExportHeader();
+        return requestSnapshot(true);
       }
 
       async function showMetrics() {
-        if (state.loading) return;
+        if (state.loading || !state.snapshot) return;
         setBusy(true);
+        setActiveTab("export");
         try {
-          await loadMetrics();
-          setActiveTab("export");
-          setStatusKey("statusText.metricsReady", "Metrics ready", false);
-        } catch (err) {
-          if (err && err.message) {
-            setStatus(err.message, true);
-          } else {
-            setStatusKey("statusText.metricsFailed", "Metrics export failed", true);
-          }
+          if (await loadMetrics(false)) setStatusKey("statusText.metricsReady", "Metrics ready", false);
         } finally {
           setBusy(false);
         }
-      }
-
-      function showExport() {
-        if (!state.snapshot) return;
-        var body = JSON.stringify(state.snapshot, null, 2);
-        setActiveTab("export");
-        state.exportMode = "json";
-        els.exportBody.value = body;
-        renderExportHeader();
-        setStatusKey("statusText.exportReady", "JSON export ready", false);
       }
 
       els.scope.addEventListener("change", loadSnapshot);
       els.refresh.addEventListener("click", loadSnapshot);
+
       els.clear.addEventListener("click", function () { els.clearDialog.showModal(); });
       document.getElementById("clear-cancel").addEventListener("click", function () { els.clearDialog.close(); });
       document.getElementById("clear-confirm").addEventListener("click", clearSnapshot);
       els.metrics.addEventListener("click", showMetrics);
-      els.export.addEventListener("click", showExport);
+      els.export.addEventListener("click", function () {
+        if (state.loading || !state.snapshot) return;
+        renderJson();
+        setActiveTab("export");
+        setStatusKey("statusText.exportReady", "JSON export ready", false);
+      });
+      els.summary.addEventListener("click", function (event) {
+        var button = event.target.closest("[data-target]");
+        if (!button) return;
+        setActiveTab(button.dataset.target);
+        document.getElementById("tab-" + button.dataset.target).focus();
+      });
       els.windowSelect.addEventListener("change", function () {
         if (state.snapshot) renderWindow(state.snapshot);
       });
@@ -1428,12 +1091,7 @@
         });
       });
 
-      langbot.onLanguageChange(async function () {
-        await translatePage();
-        if (state.snapshot) renderSnapshot(state.snapshot);
-        renderExportHeader();
-        applyStatus();
-      });
+      langbot.onLanguageChange(translatePage);
       langbot.onReady(async function () {
         await translatePage();
         loadSnapshot();
