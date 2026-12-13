@@ -1408,6 +1408,9 @@ class Handler(abc.ABC):
                         self._cancel_peer_action(seq_id, self._stream_contexts[seq_id])
                     )
 
+    def _record_action_failure(self, action_name: str, exc: BaseException) -> None:
+        """Hook for subclasses that keep aggregate failure counters."""
+
     async def _handle_action(
         self,
         req_data: dict[str, Any],
@@ -1510,6 +1513,7 @@ class Handler(abc.ABC):
                 action_name or "<unknown>",
                 exc.__class__.__name__,
             )
+            self._record_action_failure(action_name or "<unknown>", exc)
             if control_scope == TRANSPORT_CONTROL_SCOPE:
                 message = str(exc)
                 if len(message) > MAX_PROTOCOL_ERROR_CHARS:

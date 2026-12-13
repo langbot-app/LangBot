@@ -2131,3 +2131,26 @@ async def test_ephemeral_cleanup_propagates_caller_cancel_after_execute_error_an
     res_ok = await service.execute_in_context(_CONTEXT, {'cmd': 'true'}, ephemeral=True)
     assert res_ok.ok is True
     logger.warning.assert_called_once()
+
+
+def test_runtime_ops_summary_aggregates_errors_without_tenant_data(monkeypatch: pytest.MonkeyPatch):
+    connector = Mock()
+    connector.client = Mock()
+    connector.uses_websocket = Mock(return_value=True)
+    connector.ws_relay_base_url = 'http://box:5410/'
+    monkeypatch.setattr('langbot.pkg.box.service.BoxRuntimeConnector', Mock(return_value=connector))
+    service = BoxService(make_app(Mock()))
+    service._recent_errors.append(
+        {'type': 'BoxError', 'message': 'secret detail', 'workspace_uuid': 'ws-1', 'query_id': 'q'}
+    )
+    service._recent_errors.append({'type': 'BoxError', 'workspace_uuid': 'ws-2'})
+
+    summary = service.runtime_ops_summary()
+
+    assert summary['recent_errors'] == {'buffered': 2, 'by_type': {'BoxError': 2}}
+    assert summary['usage_reporting']['acked_total'] == 0
+    assert 'ws-1' not in repr(summary) and 'secret detail' not in repr(summary)
+    assert service.runtime_readiness_url() == ('http://box:5410/readyz' if service.enabled else None)
+
+    connector.uses_websocket.return_value = False
+    assert service.runtime_readiness_url() is None
