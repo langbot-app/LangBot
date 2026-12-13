@@ -1,0 +1,16 @@
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  h_646b9ba2de3fc4 1111-1138,1143-1144,1149-1150,1296
+plugins/Runner/LocalAgent/tests/test_runner.py
+  h_646b9ba2de3fc4 77,104-129,691-692,708,743-744,748-752,757-761,764-765,791,856-857,873,883-884,897,902-903,911,919,922-923,930-931,963,973-974,983,994-995,1005-1006,1021-1022,1024-1025,1045,1106-1107,1122,1129-1130,1153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b2edf8ee27f80bb258fa95dbe0b8d53c655452c6",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
