@@ -58,6 +58,28 @@ async def _task(repository, **values):
     )
 
 
+@pytest.mark.parametrize('status, run_id', [('completed', 'agent-1'), ('failed', 'agent-2'), ('completed', None)])
+async def test_engine_persists_agent_run_link_once(status, run_id):
+    engine, repository = await _repository()
+    registry = ExecutorRegistry()
+    registry.register('test', lambda _: ScheduledExecutionResult(status=status, agent_run_id=run_id))
+    try:
+        task = await _task(repository)
+        clock = FakeClock(dt.datetime(2026, 1, 1, 9))
+        scheduler = SchedulerEngine(repository, clock=clock, registry=registry)
+        await scheduler.on_task_changed(task)
+        clock.advance(1)
+        await asyncio.gather(*await scheduler.tick_once())
+        [run] = await repository.list_runs(WORKSPACE, task.uuid)
+        assert run.status == status
+        assert run.agent_run_id == run_id
+        await repository.complete_run(WORKSPACE, run.uuid, 'completed', agent_run_id='late')
+        [stored] = await repository.list_runs(WORKSPACE, task.uuid)
+        assert stored.agent_run_id == run_id
+    finally:
+        await engine.dispose()
+
+
 async def test_engine_uses_parser_for_cron_cursor_and_skips_misfires():
     engine, repository = await _repository()
     calls = []

@@ -504,6 +504,7 @@ class SchedulerEngine:
             error_bucket=result.error_bucket.value if result.error_bucket else None,
             status_reason=result.status_reason,
             result_summary=result.result_summary,
+            agent_run_id=result.agent_run_id,
             error_code=result.error_code,
             error_message=result.error_message,
             finished_at=self.clock.utc_now(),
