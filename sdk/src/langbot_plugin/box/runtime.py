@@ -13,7 +13,7 @@ import math
 import os
 from pathlib import Path
 import posixpath
-import stat
+import re
 import tempfile
 import time
 import uuid
@@ -34,7 +34,13 @@ from .backend import BaseSandboxBackend, CLISandboxBackend, DockerBackend
 from .artifact_cache import ArtifactCache
 from .host_backend import HostProcessBackend
 from .identity import BoxIdentity
-from .juicefs_workspace import JuiceFSWorkspace, durable_owner, storage_provider
+from .workspace_storage import (
+    DurableWorkspace,
+    LocalWorkspace,
+    MountedWorkspace,
+    durable_owner,
+    workspace_provider,
+)
 from .e2b_recovery import ManagedE2BRecovery
 from .nsjail_backend import NsjailBackend
 from .errors import (
@@ -174,6 +180,9 @@ class _RuntimeSession:
     closing: bool = False
     idle_ttl_sec: int | None = None
     owned_workspace: tuple[str, int, int] | None = None
+    volume: DurableWorkspace | None = None
+    # Status reads must not wait for a guest command, but must finish before detach.
+    volume_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
     active_started_at: float = dataclasses.field(default_factory=time.time)
     billed_up_to: float = 0.0
     billing_window_index: int = 0
@@ -181,7 +190,6 @@ class _RuntimeSession:
     confirmed_at: float = 0.0
     usage_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
     template: str = ""
-    juicefs: JuiceFSWorkspace | None = None
     durable_turns: set[str] | None = None
     recovery_owner: str | None = None
     managed_turns: set[str] | None = None
@@ -290,7 +298,8 @@ class BoxRuntime:
                 )
 
         self._box_config: dict = self._sanitize_box_config(raw_box_config)
-        self.workspace_storage = storage_provider(self._box_config)
+        self._storage = workspace_provider(self._box_config)
+        self._storage.validate_runtime(self._box_config)
         self._storage_initialized = False
 
         # Build backend list
@@ -586,10 +595,11 @@ class BoxRuntime:
             raise ValueError(
                 "Artifact cache limits require a Box Runtime restart after first use"
             )
-        provider = storage_provider(candidate_config)
-        if provider != self.workspace_storage and (
+        provider = workspace_provider(candidate_config)
+        provider.validate_runtime(candidate_config)
+        if provider is not self._storage and (
             self._storage_initialized
-            or self.workspace_storage == "juicefs"
+            or self._storage is not LocalWorkspace
             or self._sessions
             or self._creating_session_tasks
             or self._closing_sessions
@@ -597,7 +607,7 @@ class BoxRuntime:
             raise ValueError(
                 "Changing workspace storage requires restarting Box Runtime"
             )
-        self.workspace_storage = provider
+        self._storage = provider
         self._storage_initialized = True
         self._box_config = candidate_config
         self.max_sessions = max_sessions
@@ -788,55 +798,43 @@ class BoxRuntime:
         # Placements and sessions come and go; the Workspace and the name stay.
         return durable_owner(context, name)
 
-    def _juicefs_workspace(self, context: ActionContext, name: str) -> JuiceFSWorkspace:
-        if not self._can_cleanup_orphans or self.admission_required:
-            raise BoxValidationError("JuiceFS requires a locked self-hosted Runtime")
-        root = Path(os.environ.get("LANGBOT_BOX_JUICEFS_ROOT", ""))
-        if not root.is_absolute() or any(c in str(root) for c in ":,"):
-            raise BoxValidationError(
-                "Set LANGBOT_BOX_JUICEFS_ROOT to an absolute Runtime path without commas or colons"
-            )
-        owner = self._durable_owner(context, name)
-        local = (
-            Path(self._runtime_workspace_root()) / ".langbot-durable-workspaces" / owner
-        )
-        if os.path.lexists(local):
-            raise BoxSessionConflictError(
-                "Migrate the existing local workspace before selecting JuiceFS"
-            )
-        return JuiceFSWorkspace(root, owner, context.placement_generation)
+    @property
+    def workspace_storage(self) -> str:
+        return self._storage.provider
 
-    async def _juicefs_usage(self, session: _RuntimeSession) -> tuple[int, int]:
+    @property
+    def workspace_storage_feature(self) -> str | None:
+        return self._storage.feature
+
+    def _local_candidate(self, context: ActionContext, name: str) -> Path:
+        return (
+            Path(self._runtime_workspace_root())
+            / ".langbot-durable-workspaces"
+            / self._durable_owner(context, name)
+        )
+
+    def _durable_volume(self, context: ActionContext, name: str) -> DurableWorkspace:
+        return self._storage.for_owner(
+            self._local_candidate(context, name),
+            context.placement_generation,
+            locked=self._can_cleanup_orphans and not self.admission_required,
+            checkpoints=self._box_config.get("assistant_workspace_checkpoints") is True,
+        )
+
+    async def _mount_usage(self, session: _RuntimeSession) -> tuple[int, int] | None:
+        """Recheck mounted volumes on every guest access. Local quotas use the directory scan."""
+        volume = session.volume
+        if not isinstance(volume, MountedWorkspace):
+            return None
         return await self._artifact_work(
-            session.juicefs.usage,
-            session.info.workspace_quota_mb,
-            self.max_workspace_entries,
+            volume.usage, session.info.workspace_quota_mb, self.max_workspace_entries
         )
 
     def _durable_path(self, context: ActionContext, name: str) -> Path:
-        root = self._runtime_workspace_root()
-        parent = Path(root) / ".langbot-durable-workspaces"
-        parent.mkdir(parents=True, exist_ok=True)
-        resolved = parent.resolve()
-        if not self._path_is_under(str(resolved), os.path.realpath(root)):
-            raise BoxValidationError(
-                "Runtime workspace directory escapes its configured root"
-            )
-        return resolved / self._durable_owner(context, name)
-
-    def _allocate_durable_workspace(
-        self, context: ActionContext, name: str
-    ) -> tuple[str, int, int]:
-        path = self._durable_path(context, name)
-        self._checkpoint_plans.pop(path.name, None)
-        path.mkdir(mode=0o700, exist_ok=True)
-        info = os.stat(path, follow_symlinks=False)
-        if not stat.S_ISDIR(info.st_mode):
-            raise BoxValidationError("Durable workspace is not a directory")
-        if self._box_config.get("assistant_workspace_checkpoints") is True:
-            # Changes between two sleeps share a single marker. It is never mounted in the sandbox.
-            path.with_suffix(".checkpoint-activity").write_text(uuid.uuid4().hex)
-        return str(path), info.st_dev, info.st_ino
+        # Local checkpoint staging needs the parent even before first acquisition.
+        return LocalWorkspace.checked_path(
+            self._local_candidate(context, name), create_parent=True
+        )
 
     @property
     def admission_policy(self) -> SandboxAdmissionPolicy:
@@ -905,8 +903,8 @@ class BoxRuntime:
                 for owner, key in self._failed_start_workspaces.values()
                 if key == (context.instance_uuid, context.workspace_uuid)
             ]
-        remote = [s for s in sessions if s.juicefs is not None]
-        local = [s for s in sessions if s.juicefs is None]
+        remote = [s for s in sessions if isinstance(s.volume, MountedWorkspace)]
+        local = [s for s in sessions if not isinstance(s.volume, MountedWorkspace)]
         owners = [s.owned_workspace for s in local if s.owned_workspace is not None]
         for index, owner in enumerate([*owners, *failed_workspaces]):
             host_roots.append((f"workspace-{index}", Path(owner[0]), "root", None))
@@ -919,10 +917,12 @@ class BoxRuntime:
             async with session.lock:
                 if session.closing:
                     continue
-                used, entries = await self._juicefs_usage(session)
+                measured = await self._mount_usage(session)
+                assert measured is not None
+                used, entries = measured
                 directories.append(
                     {
-                        "key": f"juicefs-{index}",
+                        "key": f"{self.workspace_storage}-{index}",
                         "path": DEFAULT_BOX_MOUNT_PATH,
                         "kind": "root",
                         "exists": True,
@@ -1790,8 +1790,7 @@ done
     async def _enforce_network_workspace_quota(
         self, session: _RuntimeSession, spec: BoxSpec, phase: str
     ) -> None:
-        if session.juicefs is not None:
-            await self._juicefs_usage(session)
+        if await self._mount_usage(session) is not None:
             return
         if spec.workspace_quota_mb <= 0:
             return
@@ -1935,8 +1934,7 @@ done
                     raise BoxSessionNotFoundError(
                         f"session {session_id} is being deleted"
                     )
-                if session.juicefs is not None:
-                    await self._juicefs_usage(session)
+                await self._mount_usage(session)
                 if self.admission_required:
                     await self.require_sandbox_admission(action_context)
                 if session.info.host_path_mode == BoxHostMountMode.READ_ONLY:
@@ -2038,8 +2036,7 @@ done
                     raise BoxSessionNotFoundError(
                         f"session {session_id} is being deleted"
                     )
-                if session.juicefs is not None:
-                    await self._juicefs_usage(session)
+                await self._mount_usage(session)
                 if self.admission_required:
                     await self.require_sandbox_admission(action_context)
                 if not (directory_archive and path == session.info.mount_path):
@@ -2392,6 +2389,15 @@ done
             session.needs_resume = False
             session.liveness_checked_at = time.monotonic()
 
+    def _durable_session_busy(self, session: _RuntimeSession) -> bool:
+        sid = session.info.session_id
+        return bool(
+            session.lock.locked()
+            or self._active_exec_counts.get(sid)
+            or self._session_leases.get(sid)
+            or any(p.is_running for p in session.managed_processes.values())
+        )
+
     async def finish_durable_turn(
         self, session_id: str, generation: str, turn_id: str
     ) -> bool:
@@ -2409,12 +2415,7 @@ done
             if (
                 session.durable_turns
                 or session.closing
-                or session.lock.locked()
-                or self._active_exec_counts.get(session_id)
-                or self._session_leases.get(session_id)
-                or any(
-                    process.is_running for process in session.managed_processes.values()
-                )
+                or self._durable_session_busy(session)
             ):
                 return False
             cleanup = self._drop_session_locked(session_id)
@@ -2477,9 +2478,9 @@ done
         verify=False,
     ):
         """Capture or hydrate a sleeping local durable workspace under its acquisition lock."""
-        if self.workspace_storage == "juicefs":
+        if not self._storage.supports_checkpoints:
             raise BoxValidationError(
-                "Workspace checkpoints cannot access JuiceFS volumes"
+                f"Workspace checkpoints cannot access {self._storage.label} volumes"
             )
         from . import workspace_checkpoint as snapshots
 
@@ -2632,7 +2633,7 @@ done
                 return False
             self._checkpoint_plans.pop(owner_key[-1], None)
             await self._delete_durable_workspace(spec, context, backend, owner_key)
-            if self.workspace_storage == "local" and backend.name in {
+            if self._storage.supports_checkpoints and backend.name in {
                 "docker",
                 "nsjail",
             }:
@@ -2650,11 +2651,11 @@ done
         backend: BaseSandboxBackend,
         owner_key: tuple,
     ) -> None:
-        if self.workspace_storage == "juicefs" and backend.name not in {
-            "docker",
-            "nsjail",
-        }:
-            raise BoxValidationError("JuiceFS workspaces require Docker or nsjail")
+        self._storage.require_backend(backend.name)
+        if issubclass(self._storage, MountedWorkspace):
+            volume = self._durable_volume(context, spec.durable_workspace)
+            if not await self._artifact_work(volume.needs_reset):
+                return
         delete_workspace = getattr(backend, "delete_durable_workspace", None)
         async with self._lock:
             matching = {
@@ -2672,11 +2673,13 @@ done
                 == owner_key
             }
             if any(
-                s.juicefs is not None
-                and s.juicefs.generation > context.placement_generation
+                isinstance(s.volume, MountedWorkspace)
+                and s.volume.generation > context.placement_generation
                 for s in matching.values()
             ):
-                raise BoxSessionConflictError("Cannot reset a newer JuiceFS placement")
+                raise BoxSessionConflictError(
+                    f"Cannot reset a newer {self._storage.label} placement"
+                )
             if delete_workspace is not None:
                 for session in matching.values():
                     session.info._durable_purge = True
@@ -2690,8 +2693,7 @@ done
         session = await self._acquire_session(spec, backend, action_context=context)
         async with session.lock:
             if not session.closing and session.owned_workspace is not None:
-                if session.juicefs is not None:
-                    await self._juicefs_usage(session)
+                await self._mount_usage(session)
                 # Files of another user go most surely the way they came.
                 await self._run_inside(
                     session, "find /workspace -xdev -mindepth 1 -delete", 120
@@ -2722,38 +2724,48 @@ done
         result = {"awake": awake, "running": running, "exists": awake}
         if not self.network_workspace or self.admission_required:
             return result
-        if self.workspace_storage == "juicefs":
-            volume = self._juicefs_workspace(context, name)
-            result.update(await self._artifact_work(volume.describe))
-            return result
-        path = self._durable_path(context, name)
-        if await asyncio.to_thread(path.is_dir):
-            from .file_io import workspace_usage
-
-            try:
-                used, entries, exceeded = await self._artifact_work(
-                    workspace_usage, str(path), 1 << 50, self.max_workspace_entries
+        # Reuse the live handle for current native usage. Sleeping volumes
+        # expose only the metadata that is available without mounting.
+        if (
+            session is not None
+            and isinstance(session.volume, MountedWorkspace)
+            and awake
+        ):
+            if session.volume.generation > context.placement_generation:
+                raise BoxSessionConflictError(
+                    f"Cannot inspect a newer {self._storage.label} placement"
                 )
-            except OSError:
-                result["exists"] = True
-                if session is None or not awake or running:
-                    return result
-                async with session.lock:
-                    measured = (
-                        None
-                        if session.closing
-                        else await self._usage_from_inside(session)
+            async with session.volume_lock:
+                if not session.closing:
+                    result.update(
+                        await self._artifact_work(
+                            session.volume.describe, self.max_workspace_entries
+                        )
                     )
-                if measured is None:
                     return result
-                used, entries = measured
-                exceeded = entries > self.max_workspace_entries
+        volume = self._durable_volume(context, name)
+        try:
             result.update(
-                exists=True,
-                size_bytes=used,
-                entries=entries,
-                partial=bool(exceeded),
+                await self._artifact_work(volume.describe, self.max_workspace_entries)
             )
+        except OSError:
+            if not isinstance(volume, LocalWorkspace):
+                raise
+            # A local directory may only be readable by the sandbox user.
+            result["exists"] = True
+            if session is None or not awake or running:
+                return result
+            async with session.lock:
+                measured = (
+                    None if session.closing else await self._usage_from_inside(session)
+                )
+            if measured is not None:
+                used, entries = measured
+                result.update(
+                    size_bytes=used,
+                    entries=entries,
+                    partial=entries > self.max_workspace_entries,
+                )
         return result
 
     async def start_managed_process(
@@ -2786,8 +2798,7 @@ done
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
 
         async with runtime_session.lock:
-            if runtime_session.juicefs is not None:
-                await self._juicefs_usage(runtime_session)
+            await self._mount_usage(runtime_session)
             if self.admission_required:
                 active_processes = sum(
                     1
@@ -3249,8 +3260,12 @@ done
                 if mp.is_running
             ),
             "session_ttl_sec": self.session_ttl_sec,
-            "features": ["durable_workspace", "durable_turn_release"]
-            + (["juicefs_workspace"] if self.workspace_storage == "juicefs" else [])
+            "features": [
+                "durable_workspace",
+                "durable_turn_release",
+                "agent_workspace_turn",
+            ]
+            + self._storage.features()
             if self.network_workspace and not self.admission_required
             else (["managed_turn_release"] if self.managed_turn_release else []),
             "limits": {
@@ -3261,6 +3276,49 @@ done
                 "max_rpc_file_bytes": self.max_rpc_file_bytes,
             },
         }
+
+    async def _prepare_agent_workspace_turn(
+        self, spec: BoxSpec, context: ActionContext, register_turn: bool
+    ) -> None:
+        if register_turn and not spec.durable_turn_id:
+            raise BoxValidationError("Agent workspaces require a tracked turn")
+        if not register_turn and not spec.expected_session_generation:
+            raise BoxValidationError("Agent workspaces require a bound session")
+        # The owner lock spans this check, any retirement and the next acquisition.
+        # A limits change can give the same owner a different session ID.
+        key = context.instance_uuid, context.workspace_uuid
+        async with self._lock:
+            session = next(
+                (
+                    s
+                    for sessions in (self._sessions, self._closing_sessions)
+                    for s in sessions.values()
+                    if s.info.durable_workspace == spec.durable_workspace
+                    and s.workspace_key == key
+                ),
+                None,
+            )
+            if session is None:
+                return
+            sid = session.info.session_id
+            if sid == spec.session_id and (
+                not register_turn or session.durable_turns == {spec.durable_turn_id}
+            ):
+                return
+            # finish_durable_turn may have released the last turn during a
+            # transfer, storage probe or command. Retire that generation before
+            # admitting its successor, without waiting for the idle reaper.
+            if not register_turn or (
+                not session.closing
+                and (
+                    session.durable_turns != set()
+                    or self._durable_session_busy(session)
+                )
+            ):
+                raise BoxSessionConflictError("Agent workspace is busy")
+            cleanup = self._drop_session_locked(sid)
+        if cleanup is not None:
+            await self._wait_for_session_cleanup(sid, cleanup)
 
     async def _get_or_create_session(
         self,
@@ -3289,15 +3347,15 @@ done
                 owner_backend = existing_session.backend
             else:
                 owner_backend = await self._get_backend(spec.backend, spec.e2b_config)
-            if self.workspace_storage == "juicefs" and owner_backend.name not in {
-                "docker",
-                "nsjail",
-            }:
-                raise BoxValidationError("JuiceFS workspaces require Docker or nsjail")
+            self._storage.require_backend(owner_backend.name)
             owner_key = self._durable_owner_key(
                 owner_backend, context, spec.durable_workspace
             )
             async with self._durable_owner_lock(owner_key):
+                if re.fullmatch(r"agent-[a-f0-9]{26}", spec.durable_workspace):
+                    await self._prepare_agent_workspace_turn(
+                        spec, context, register_turn
+                    )
                 return await self._acquire_session(
                     spec,
                     track_active_exec=track_active_exec,
@@ -3574,7 +3632,7 @@ done
 
                 info: BoxSessionInfo | None = None
                 owned_workspace = None
-                juicefs = None
+                volume = None
                 backend_spec = None
                 cancelled = False
                 try:
@@ -3599,21 +3657,18 @@ done
                             raise BoxValidationError(
                                 "Network workspace mount cannot be disabled"
                             )
-                        if (
-                            spec.durable_workspace
-                            and self.workspace_storage == "juicefs"
-                        ):
-                            juicefs = self._juicefs_workspace(
+                        if spec.durable_workspace:
+                            volume = self._durable_volume(
                                 context, spec.durable_workspace
+                            )
+                            self._checkpoint_plans.pop(
+                                self._durable_owner(context, spec.durable_workspace),
+                                None,
                             )
                             owned_workspace = await self._artifact_work(
-                                juicefs.acquire,
+                                volume.acquire,
                                 spec.workspace_quota_mb,
                                 self.max_workspace_entries,
-                            )
-                        elif spec.durable_workspace:
-                            owned_workspace = self._allocate_durable_workspace(
-                                context, spec.durable_workspace
                             )
                         else:
                             owned_workspace = self._allocate_network_workspace(
@@ -3622,8 +3677,10 @@ done
                         backend_spec = spec.model_copy(
                             update={"host_path": owned_workspace[0]}
                         )
-                        if juicefs is not None:
+                        if isinstance(volume, MountedWorkspace):
                             backend_spec._workspace_bind_identity = owned_workspace[1:]
+                        elif isinstance(volume, LocalWorkspace):
+                            backend_spec._local_workspace = volume
 
                     admission_error = None
 
@@ -3684,6 +3741,7 @@ done
                             liveness_checked_at=time.monotonic(),
                             idle_ttl_sec=spec.idle_ttl_sec,
                             owned_workspace=owned_workspace,
+                            volume=volume,
                             active_started_at=started_ts,
                             billed_up_to=started_ts,
                             billing_window_index=0,
@@ -3695,7 +3753,6 @@ done
                                 and spec.e2b_config.template
                                 else info.image
                             ),
-                            juicefs=juicefs,
                             durable_turns=(
                                 {spec.durable_turn_id}
                                 if register_turn
@@ -3769,16 +3826,19 @@ done
                             raise admission_error
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
                 except BaseException:
-                    if juicefs is not None and info is None:
-                        await self._artifact_work(
-                            juicefs.close,
-                            backend_spec is None
-                            or not backend_spec._workspace_start_pending,
-                        )
+                    pending = (
+                        backend_spec is not None
+                        and backend_spec._workspace_start_pending
+                    )
+                    if volume is not None and info is None:
+                        await self._artifact_work(volume.close, not pending)
                     if (
                         info is None
                         and owned_workspace is not None
-                        and not spec.durable_workspace
+                        and (
+                            not spec.durable_workspace
+                            or (isinstance(volume, LocalWorkspace) and pending)
+                        )
                     ):
                         # A failed start does not prove that every backend consumer exited.
                         self._failed_start_workspaces[spec.session_id] = (
@@ -4214,7 +4274,7 @@ done
     ) -> None:
         cleaned_up = False
         try:
-            async with runtime_session.lock:
+            async with runtime_session.lock, runtime_session.volume_lock:
                 process_error: Exception | None = None
                 for mp in list(runtime_session.managed_processes.values()):
                     try:
@@ -4261,13 +4321,14 @@ done
                     runtime_session.info.durable_workspace is None
                     or runtime_session.info._durable_purge
                 ):
-                    if runtime_session.juicefs is not None:
-                        await self._juicefs_usage(runtime_session)
+                    await self._mount_usage(runtime_session)
                     await backend.remove_owned_workspace(
                         runtime_session.info, runtime_session.owned_workspace
                     )
-                if runtime_session.juicefs is not None:
-                    await self._artifact_work(runtime_session.juicefs.close)
+                    # Purge succeeded. An unmount retry must not re-read a deleted tree.
+                    runtime_session.owned_workspace = None
+                if runtime_session.volume is not None:
+                    await self._artifact_work(runtime_session.volume.close)
                 if runtime_session.recovery_owner is not None:
                     await self._e2b_recovery.confirm_stopped(
                         runtime_session.recovery_owner, runtime_session.workspace_key

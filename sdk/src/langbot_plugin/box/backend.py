@@ -360,14 +360,31 @@ class CLISandboxBackend(BaseSandboxBackend):
         )
 
         start_task = None
+        rejected = False
+        local = spec._local_workspace
         try:
             await self._prepare_artifacts(container_name, spec)
-            if spec._workspace_bind_identity is not None:
+            if local is not None:
+                await bounded_executor.run_blocking_atomic(
+                    local.begin_docker_start, container_name
+                )
+            if local is not None or spec._workspace_bind_identity is not None:
                 spec._workspace_start_pending = True
             start_task = asyncio.create_task(
-                self._run_command(args, timeout_sec=30, check=True)
+                self._run_command(args, timeout_sec=30, check=local is None)
             )
-            await asyncio.shield(start_task)
+            started = await asyncio.shield(start_task)
+            if spec._workspace_start_pending and started.timed_out:
+                raise BoxError("Docker workspace startup timed out")
+            if local is not None:
+                if started.return_code != 0:
+                    rejected = started.return_code > 0
+                    raise BoxError(
+                        self._format_cli_error(
+                            started.stderr or started.stdout or "unknown backend error"
+                        )
+                    )
+                await bounded_executor.run_blocking_cleanup(local.confirm_docker_start)
             if spec._workspace_bind_identity is not None:
                 # A Docker socket may resolve the same path on a different host.
                 device, inode = spec._workspace_bind_identity
@@ -386,25 +403,36 @@ class CLISandboxBackend(BaseSandboxBackend):
                 )
                 if mounted.stdout.strip() != f"{device}:{inode}":
                     raise BoxError(
-                        "Docker did not mount the expected JuiceFS workspace"
+                        "Docker did not mount the expected durable workspace"
                     )
         except BaseException:
             if start_task is not None:
                 try:
                     await start_task
+                except (FileNotFoundError, PermissionError):
+                    # The CLI could not be spawned. No daemon request was issued.
+                    spec._workspace_start_pending = False
                 except BaseException:
                     pass
-                removed = await self._run_command(
-                    [self.command, "rm", "-f", container_name],
-                    timeout_sec=20,
-                    check=False,
-                )
-                if (
-                    spec._workspace_start_pending
-                    and not removed.timed_out
-                    and removed.return_code == 0
-                ):
-                    spec._workspace_start_pending = False
+                try:
+                    removed = await self._run_command(
+                        [self.command, "rm", "-f", container_name],
+                        timeout_sec=20,
+                        check=False,
+                    )
+                    # A rejected run (e.g. missing image) may never have created
+                    # a container. A lost reply cannot be resolved by a snapshot.
+                    if not removed.timed_out and (
+                        removed.return_code == 0
+                        or (rejected and await self._container_absent(container_name))
+                    ):
+                        spec._workspace_start_pending = False
+                except Exception:
+                    self.logger.warning(
+                        "Could not confirm removal after failed start of %s",
+                        container_name,
+                        exc_info=True,
+                    )
             self._artifact_roots.pop(container_name, None)
             shutil.rmtree(artifact_root)
             raise
@@ -511,6 +539,26 @@ class CLISandboxBackend(BaseSandboxBackend):
             duration_ms=duration_ms,
         )
 
+    async def _container_absent(self, container_name: str) -> bool:
+        remaining = await self._run_command(
+            [
+                self.command,
+                "ps",
+                "-a",
+                "--filter",
+                f"name={container_name}",
+                "--format",
+                "{{.Names}}",
+            ],
+            timeout_sec=5,
+            check=True,
+        )
+        return (
+            not remaining.timed_out
+            and remaining.return_code == 0
+            and container_name not in remaining.stdout.splitlines()
+        )
+
     async def stop_session(self, session: BoxSessionInfo):
         self.logger.info(
             f"LangBot Box backend stop_session: backend={self.name} "
@@ -550,24 +598,7 @@ class CLISandboxBackend(BaseSandboxBackend):
         )
         if result.return_code != 0 or result.timed_out:
             # A missing container is already stopped; daemon failures are not.
-            remaining = await self._run_command(
-                [
-                    self.command,
-                    "ps",
-                    "-a",
-                    "--filter",
-                    f"name={session.backend_session_id}",
-                    "--format",
-                    "{{.Names}}",
-                ],
-                timeout_sec=5,
-                check=True,
-            )
-            if (
-                remaining.timed_out
-                or remaining.return_code != 0
-                or session.backend_session_id in remaining.stdout.splitlines()
-            ):
+            if not await self._container_absent(session.backend_session_id):
                 raise BoxError(
                     self._format_cli_error(
                         result.stderr

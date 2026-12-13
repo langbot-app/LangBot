@@ -19,6 +19,7 @@ from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.entities.io.errors import ActionCallError
 
 from .actions import LangBotToBoxAction
+from .workspace_storage import workspace_provider
 from .errors import BoxError, BoxRuntimeCompatibilityError, BoxRuntimeUnavailableError
 from .models import (
     BoxArtifactDescriptor,
@@ -786,6 +787,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
 
     async def init(self, config: dict) -> None:
         self._managed_turn_release = False
+        provider = workspace_provider(config)
         handler = self.handler
         prepare_chunks = getattr(handler, "_prepare_box_file_chunks", None)
         configure_chunks = getattr(self.handler, "_configure_box_file_chunks", None)
@@ -865,11 +867,9 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             raise BoxRuntimeCompatibilityError(
                 "Network workspaces require an updated Box Runtime"
             )
-        if (config.get("workspace_storage") or {}).get(
-            "provider"
-        ) == "juicefs" and result.get("juicefs_workspace") is not True:
+        if provider.feature and result.get(provider.feature) is not True:
             raise BoxRuntimeCompatibilityError(
-                "JuiceFS workspaces require an updated Box Runtime"
+                f"{provider.label} workspaces require an updated Box Runtime"
             )
         if self._handler is handler:
             self._managed_turn_release = result.get("managed_turn_release") is True

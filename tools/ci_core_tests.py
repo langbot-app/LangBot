@@ -352,6 +352,11 @@ def suggest(paths):
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
             'tests/integration/box/test_outbox_export.py',
         )
+    if touches('src/langbot/pkg/box/agent_', 'sdk/src/langbot_plugin/box/juicefs_'):
+        notes.append(
+            'For private Agent restart and isolation, run network_plugin on Docker with '
+            'LANGBOT_NETWORK_AGENT_WORKSPACES=1. Check real mounts in Box cold workspace recovery.'
+        )
     if touches('src/langbot/pkg/platform/botmgr.py', 'src/langbot/pkg/workflow/'):
         pytest(
             'BotMgr routes OneBot commands into workflows. The general E2E job excludes this file.',
