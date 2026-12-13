@@ -49,6 +49,11 @@ async def provider(monkeypatch):
         if request.method == "GET" and request.path == "/v2/sandboxes":
             return web.json_response([])
         if request.method == "POST":
+            # CubeSandbox omits endAt unless the client supplies a timeout.
+            if calls[-1][1].get("timeout") and not state.pop("omit_end_at", False):
+                state["endAt"] = "2026-01-01T01:00:00Z"
+            else:
+                state.pop("endAt", None)
             return web.json_response(sandbox, status=201)
         if request.method == "DELETE":
             state.update(state.pop("next_size", {}))
@@ -60,7 +65,6 @@ async def provider(monkeypatch):
                 **sandbox,
                 **state,
                 startedAt="2026-01-01T00:00:00Z",
-                endAt="2026-01-01T01:00:00Z",
                 diskSizeMB=1024,
                 pausedRetentionSeconds=None,
                 expiresAt=None,
@@ -135,7 +139,8 @@ async def test_usage_survives_restart_and_rpc_finalization(
 
 
 @pytest.mark.parametrize(
-    "field,value", [("cpuCount", 1), ("memoryMB", 2048), ("state", "gone")]
+    "field,value",
+    [("cpuCount", 1), ("memoryMB", 2048), ("state", "gone"), ("omit_end_at", True)],
 )
 async def test_unverified_size_is_retired_before_use(provider, tmp_path, field, value):
     state, calls, spec = provider
@@ -218,6 +223,34 @@ async def managed_runtime(tmp_path):
         )
     )
     return runtime
+
+
+@pytest.mark.parametrize(
+    "source,runtime_ttl,explicit,expected",
+    [
+        ("platform", 300, None, 300),
+        ("platform", 120, None, 120),
+        ("platform", 300, 87, 87),
+        ("workspace", 300, None, None),
+    ],
+)
+async def test_managed_create_timeout(
+    provider, tmp_path, source, runtime_ttl, explicit, expected
+):
+    _, calls, spec = provider
+    runtime = await managed_runtime(tmp_path)
+    runtime.session_ttl_sec = runtime_ttl
+    spec = spec.model_copy(
+        update={"idle_ttl_sec": explicit, "credential_source": source}
+    )
+    try:
+        created = await runtime.create_session(spec, _CONTEXT)
+        assert calls[0][1].get("timeout") == expected
+        session = runtime._sessions[created["session_id"]]
+        assert session.info._e2b_timeout_sec == expected
+        assert spec.idle_ttl_sec == explicit
+    finally:
+        await runtime.shutdown()
 
 
 async def test_managed_pause_excludes_sleep_from_usage(provider, tmp_path, monkeypatch):

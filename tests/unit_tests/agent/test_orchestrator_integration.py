@@ -2250,11 +2250,16 @@ async def test_synthetic_event_query_exposes_trusted_workspace_to_tools(clean_ag
     query = make_query()
     plan = orchestrator.query_bridge.build_plan(query)
     context = get_query_execution_context(query)
+    created = []
     outputs = [
         item
-        async for item in orchestrator.run(plan.event, plan.binding, adapter_context={'_execution_context': context})
+        async for item in orchestrator.run(
+            plan.event, plan.binding, adapter_context={'_execution_context': context, '_on_run_created': created.append}
+        )
     ]
     assert outputs == []
+    assert created == [plugin.contexts[0]['run_id']]
+    assert '_on_run_created' not in plugin.contexts[0]['adapter']
     synthetic = plugin.sessions_during_run[0]['execution_query']
     assert synthetic.workspace_uuid == context.workspace_uuid
     assert synthetic.instance_uuid == context.instance_uuid

@@ -296,6 +296,20 @@ def suggest(paths):
     services = {path for path in focused if path.startswith(('tests/e2e/', 'tests/integration/'))}
     if focused - services:
         pytest('Changed tests and same-name unit tests.', *sorted(focused - services))
+    if touches(
+        'sdk/src/langbot_plugin/assets/langbot-page-',
+        'examples/plugin-page-ui/',
+        'src/langbot/pkg/api/http/controller/groups/plugins.py',
+        'web/src/app/home/plugin-pages/',
+        'web/src/app/infra/http/BackendClient.ts',
+        'web/tests/e2e/plugin-page-auth.spec.ts',
+    ):
+        commands.append(
+            {
+                'command': 'cd web && pnpm exec playwright test tests/e2e/plugin-page-auth.spec.ts',
+                'reason': 'Check authenticated Page loading, the sandbox, theme changes and legacy SDK usage.',
+            }
+        )
     retry_tests = 'tests/unit_tests/provider/test_mock_llm_fault_amplification.py'
     if (
         touches(

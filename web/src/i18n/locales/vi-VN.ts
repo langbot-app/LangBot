@@ -127,6 +127,13 @@ const viVN = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box đang tắt',
+    enableHint:
+      'Để dùng Box, hãy nhờ quản trị viên đặt box.enabled thành true trong data/config.yaml rồi khởi động lại LangBot.',
+    noneDetected: 'Không phát hiện môi trường thực thi nào',
+    runtimeHint:
+      'Box đã bật. Hãy kiểm tra xem Box Runtime có đang chạy và kết nối với LangBot không rồi thử lại.',
+    cloudHint: 'Hãy thử lại sau hoặc liên hệ với quản trị viên nền tảng.',
     available: 'Khả dụng',
     activeBadge: 'Đang dùng',
     selectTitle: 'Chọn môi trường thực thi',

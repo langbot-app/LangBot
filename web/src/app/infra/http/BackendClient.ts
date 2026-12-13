@@ -29,6 +29,7 @@ import type {
   SessionPushWebhook,
 } from '@/app/infra/entities/session';
 import { BaseHttpClient, type RequestConfig } from './BaseHttpClient';
+import { resolveBackendBaseUrl } from './backendUrl';
 import { notifyAfterModelConfigurationChange } from './modelConfigEvents';
 import type { ComponentManifest } from '@/app/infra/entities/common';
 import type {
@@ -1592,21 +1593,23 @@ export class BackendClient extends BaseHttpClient {
     } as RequestConfig);
     let blob = response.data;
     if (rewritePluginPageSdk && blob.type.startsWith('text/html')) {
-      const apiBase =
-        this.instance.defaults.baseURL === '/'
-          ? window.location.origin
-          : this.instance.defaults.baseURL?.replace(/\/$/, '');
-      const pageSdkUrl = `${apiBase}/api/v1/plugins/_sdk/page-sdk.js`;
-      const html = await blob.text();
-      blob = new Blob(
-        [
-          html.replace(
-            /(<script\b[^>]*\bsrc\s*=\s*)(["'])\/api\/v1\/plugins\/_sdk\/page-sdk\.js\2/gi,
-            `$1$2${pageSdkUrl}$2`,
-          ),
-        ],
-        { type: blob.type },
+      // A sandboxed blob: document has no HTTP base for root-relative URLs.
+      // Only resolve the two built-in resources explicitly requested by the Page.
+      const apiBase = resolveBackendBaseUrl(
+        this.instance.defaults.baseURL,
+        window.location.origin,
       );
+      const html = await blob.text();
+      const resolved = html
+        .replace(
+          /(<script\b[^>]*\ssrc\s*=\s*)(["'])\/api\/v1\/plugins\/_sdk\/page-sdk\.js\2/gi,
+          `$1$2${apiBase}/api/v1/plugins/_sdk/page-sdk.js$2`,
+        )
+        .replace(
+          /(<link\b[^>]*\shref\s*=\s*)(["'])\/api\/v1\/plugins\/_sdk\/page-ui\.css\2/gi,
+          `$1$2${apiBase}/api/v1/plugins/_sdk/page-ui.css$2`,
+        );
+      blob = new Blob([resolved], { type: blob.type });
     }
     return URL.createObjectURL(blob);
   }

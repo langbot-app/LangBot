@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
+from hypothesis import example, given, strategies as st
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.agent.runner import platform_tools
@@ -142,6 +143,21 @@ async def test_tool_sets_a_reminder_in_the_chat_of_its_run(env):
     assert [item['id'] for item in listed['reminders']] == [result['reminder']['id']]
     assert await _tool(ap, 'reminder_cancel', {'reminder_id': result['reminder']['id']}) == {'cancelled': 1}
     assert (await _tool(ap, 'reminder_list', {}))['reminders'] == []
+
+
+async def test_invalid_reminder_times_leave_no_tasks(env):
+    ap, repository = env
+    for fields in [
+        {'after': 'P1DT'},
+        {'after': 'PT0S'},
+        {'after': 'P366DT1S'},
+        {'cron': '0 9 * * FRI-MON'},
+        {'cron': '0 9 * * SUN-TUE/0'},
+    ]:
+        with pytest.raises(ApplicationAPIException) as exc:
+            await _tool(ap, 'reminder_create', {'instruction': 'Drink water', **fields})
+        assert exc.value.error.code == 'invalid_input', fields
+        assert await repository.list_tasks(WORKSPACE, include_archived=True) == []
 
 
 async def test_a_run_cannot_name_or_see_another_chat(env):
@@ -286,6 +302,49 @@ def _when(**values):
     )
 
 
+@given(st.integers(0, 366), st.integers(0, 23), st.integers(0, 59), st.integers(0, 59))
+@example(1, 0, 0, 0)
+@example(0, 0, 0, 0)
+@example(366, 0, 0, 0)
+@example(366, 0, 0, 1)
+@example(365, 23, 59, 59)
+def test_duration_components_and_reminder_window(days, hours, minutes, seconds):
+    date = f'{days}D' if days else ''
+    time = ''.join(f'{n}{unit}' for n, unit in [(hours, 'H'), (minutes, 'M'), (seconds, 'S')] if n)
+    value = f'P{date}T{time}' if time else f'P{days}D'
+    delta = dt.timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
+    for form in (value, f' {value.lower()} '):
+        assert reminders.parse_duration(form) == delta
+        if dt.timedelta() < delta <= dt.timedelta(days=366):
+            assert _when(after=form)['run_at'] == NOW + delta
+        else:
+            with pytest.raises(ValueError):
+                _when(after=form)
+
+
+@given(st.none() | st.integers(0, 366), st.integers(1, 999), st.sampled_from('HMS'))
+@example(1, 2, 'H')
+@example(None, 5, 'M')
+def test_duration_rejects_damaged_time_components(days, amount, unit):
+    prefix = 'P' if days is None else f'P{days}D'
+    valid = f'{prefix}T{amount}{unit}'
+    for damaged in (
+        prefix + 'T',
+        prefix + 't ',
+        valid[:-1],
+        valid.replace('T', ''),
+        valid.replace('T', 'TT'),
+        valid + unit,
+        valid + f'{amount}{unit}',
+        prefix + 'T' + unit,
+        prefix + f'T{amount}S1M',
+        prefix + f'T-{amount}{unit}',
+        prefix + f'T{amount}.5{unit}',
+    ):
+        with pytest.raises(ValueError, match='ISO 8601'):
+            reminders.parse_duration(damaged)
+
+
 def test_saying_when():
     # 07:00 in Shanghai is 23:00 UTC the day before.
     assert _when(at='2026-12-02T07:00')['run_at'] == dt.datetime(2026, 12, 1, 23, 0, tzinfo=dt.timezone.utc)
@@ -306,6 +365,7 @@ def test_saying_when():
         {},
         {'after': 'PT5M', 'cron': '0 7 * * *'},
         {'after': 'P'},
+        {'after': 'P1DT'},
         {'after': '5 minutes'},
         {'after': 'PT0S'},
         {'at': '2026-12-01T19:00'},  # 11:00 UTC, already past

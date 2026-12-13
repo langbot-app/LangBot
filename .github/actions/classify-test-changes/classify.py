@@ -141,6 +141,9 @@ def classify(paths):
             'scripts/build/stamp_build_revision.py',
         }:
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
+            if under(path, 'examples/plugin-page-ui/'):
+                # The browser suite loads this example as a sandboxed plugin asset.
+                lanes.add('frontend')
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
             if under(

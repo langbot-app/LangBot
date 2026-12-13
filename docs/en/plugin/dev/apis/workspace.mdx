@@ -71,6 +71,8 @@ Check `ok` before reading `result`. Common error codes:
 
 A denied operation is an expected outcome, because members may grant only part of what a plugin declares. Handle it by explaining what is missing rather than failing the whole command or run.
 
+For scheduled Agent tasks, `schedule.runs` can return an `agent_run_id` after an attempt finishes. With the separate `agent.runs.events` grant, use the Agent ID as `processor_id` and this value as `run_id`. Older attempts and attempts that never started an Agent may have no link.
+
 ## Choosing operations to declare
 
 Operations carry a risk level that the member sees when confirming:

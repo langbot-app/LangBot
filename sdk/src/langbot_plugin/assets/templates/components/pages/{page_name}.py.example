@@ -1,0 +1,5 @@
+from langbot_plugin.api.definition.components.page import Page
+
+
+class {{ page_label }}Page(Page):
+    """Override handle_api to accept calls from langbot.api() in this Page."""

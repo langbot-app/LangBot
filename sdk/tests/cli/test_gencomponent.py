@@ -76,7 +76,10 @@ def test_generate_command_component_creates_files_and_updates_manifest(
     }
 
 
-def test_generate_page_component_skips_python_package_init_files(tmp_path, monkeypatch):
+def test_generate_page_component_with_page_ui(tmp_path, monkeypatch):
+    from langbot_plugin.api.definition.components.page import Page
+    from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
+
     _write_plugin_manifest(tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(gencomponent, "cli_print", lambda *args: None)
@@ -90,8 +93,35 @@ def test_generate_page_component_skips_python_package_init_files(tmp_path, monke
 
     assert not (tmp_path / "components" / "__init__.py").exists()
     assert not (tmp_path / "components" / "pages" / "__init__.py").exists()
-    assert (tmp_path / "components" / "pages" / "settings.yaml").is_file()
-    assert (tmp_path / "components" / "pages" / "settings.html").is_file()
+    manifest = yaml.safe_load((tmp_path / "manifest.yaml").read_text())
+    [component] = ComponentDiscoveryEngine().load_blueprint_comp_group(
+        manifest["spec"]["components"]["Page"]
+    )
+    assert issubclass(component.get_python_component_class(), Page)
+    html = (tmp_path / "components" / "pages" / component.spec["path"]).read_text(
+        encoding="utf-8"
+    )
+    assert 'href="/api/v1/plugins/_sdk/page-ui.css"' in html
+    assert 'src="/api/v1/plugins/_sdk/page-sdk.js"' in html
+    assert 'class="lb-page"' in html
+
+
+def test_page_scaffold_preserves_existing_handler(tmp_path, monkeypatch):
+    _write_plugin_manifest(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        gencomponent, "input_form_values", lambda fields: {"page_name": "settings"}
+    )
+    pages = tmp_path / "components" / "pages"
+    pages.mkdir(parents=True)
+    handler = pages / "settings.py"
+    handler.write_text("# existing handler")
+
+    with pytest.raises(SystemExit, match="settings.py"):
+        gencomponent.generate_component_process("Page")
+
+    assert handler.read_text() == "# existing handler"
+    assert list(pages.iterdir()) == [handler]
 
 
 def test_generate_webhook_component_is_discoverable(tmp_path, monkeypatch):

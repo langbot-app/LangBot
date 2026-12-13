@@ -447,6 +447,10 @@ class AgentRunOrchestrator:
                     context=context,
                     authorization=run_authorization,
                 )
+            # Host adapters can link the ledger even if the Runner produces no messages.
+            on_run_created = (adapter_context or {}).get('_on_run_created')
+            if on_run_created is not None:
+                on_run_created(run_id)
             if recovery:
                 with journal_deadline():
                     await self.journal._get_run_ledger_store().authorize_recovery_run(
