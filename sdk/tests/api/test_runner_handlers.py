@@ -8,6 +8,7 @@ import pytest
 
 from langbot_plugin.api.definition.components.runner import Runner, RunnerContext
 from langbot_plugin.api.entities.builtin.platform import events, entities, message
+from langbot_plugin.api.entities.builtin.runner.event import ConversationContext
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
 
 
@@ -149,6 +150,20 @@ def test_all_builtin_eba_types_deserialize(event_class):
         }
     )
     assert type(event) is event_class
+
+
+def test_message_thread_is_metadata_not_a_runner_scope():
+    ctx = run_context(
+        run_id="threaded",
+        event=SimpleNamespace(
+            data={"type": "message.received", "chat_id": "chat", "thread_id": "t1"}
+        ),
+    )
+    ctx.conversation = ConversationContext(conversation_id="chat", thread_id="scope")
+    restored = RunnerContext.model_validate_json(ctx.model_dump_json())
+    assert restored.platform_event.thread_id == "t1"
+    assert restored.platform_event.chat_id == "chat"
+    assert restored.conversation.thread_id == "scope"
 
 
 def test_remote_event_cannot_supply_host_only_original():

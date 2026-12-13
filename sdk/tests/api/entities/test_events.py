@@ -41,6 +41,7 @@ from langbot_plugin.api.entities.builtin.platform.events import (
     MessageReactionEvent,
     MessageReceivedEvent,
     PlatformSpecificEvent,
+    parse_eba_event,
 )
 from langbot_plugin.api.entities.builtin.platform.entities import (
     ChatType,
@@ -374,6 +375,22 @@ def test_feedback_received_event_serialization_and_legacy_mapping():
     assert legacy_event.session_id == event.session_id
     assert legacy_event.message_id == event.message_id
     assert legacy_event.stream_id == event.stream_id
+
+
+@pytest.mark.parametrize("thread", [None, "100.00001"])
+def test_received_thread_survives_platform_and_plugin_roundtrips(thread):
+    payload = {"type": "message.received", "chat_id": "chat-1", "message_id": "msg-1"}
+    if thread is not None:
+        payload["thread_id"] = thread
+    event = parse_eba_event(payload)
+    assert isinstance(event, MessageReceivedEvent)
+    restored = parse_eba_event(event.model_dump(mode="json"))
+    assert restored.thread_id == thread
+    plugin_event = MessageReceived.from_platform_event(restored)
+    wire = plugin_event.model_dump(mode="json")
+    assert "platform_event" not in wire
+    assert MessageReceived.model_validate(wire).thread_id == thread
+    assert plugin_event.chat_id == "chat-1" and plugin_event.message_id == "msg-1"
 
 
 def test_eba_plugin_event_models_convert_from_platform_events():
