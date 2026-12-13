@@ -407,6 +407,11 @@ class SchedulerEngine:
             trigger_depth=int(self._value(run, 'trigger_depth', 0) or 0),
             action_type=action_type,
             action_spec=action_spec,
+            agent_creator=(
+                self._value(task, 'created_by')
+                if action_type == 'agent' and self._value(task, 'owner_type') == 'user'
+                else None
+            ),
             task_name=str(self._value(task, 'name', '') or ''),
             timezone=str(self._value(task, 'timezone', 'UTC') or 'UTC'),
         )

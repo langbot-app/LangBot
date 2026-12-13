@@ -117,3 +117,16 @@ class EventContext(pydantic.BaseModel):
 - 在[消息生命周期事件](/zh/plugin/dev/apis/pipeline-events)中查看可监听的事件、字段及各事件在哪些处理器上生效
 - 查看完整的 [`EventContext` 上下文 API](/zh/plugin/dev/apis/agent-run#eventlistener)
 - 查看 [LangBot API](/zh/plugin/dev/apis/common)
+
+## 为智能体补充本轮上下文
+
+监听 `AgentContextRequested` 可以提供角色、偏好等简短信息。插件在 `spec.permissions.capabilities` 声明 `agent.context`，再由具有资源管理和运行权限的成员明确授权。旧版兼容权限不包含它。
+
+Bot 直连的消息、Agent 调试会话，以及登录成员创建的独立 Agent 定时任务中，Core 传入实际绑定的 `agent_id`、触发类型以及这个插件在本轮获准调用的工具名称。插件收不到原提示词、聊天记录、消息正文或投递地址。仅填写 `context_text`，最多 1,200 个字符。使用安装级存储查询数据，将用户可编辑的值与指令分开。提供方超时或出错时会被跳过。LocalAgent 等通过 `ctx.api.get_prompt()` 读取提示词的 Runner 可以获取本轮附加内容。该事件不会授予额外工具权限，也不会改写 Agent 设置。
+
+```python
+@self.handler(events.AgentContextRequested)
+async def provide_context(ctx):
+    if ctx.event.agent_id in self.maintainers:
+        ctx.event.context_text = "Your project role is maintainer."
+```

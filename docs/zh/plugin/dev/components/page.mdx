@@ -159,6 +159,8 @@ Page SDK 负责与插件后端通信，并同步 WebUI 的明暗主题。按需�
 | 对话框 | 给 `<dialog class="lb-dialog">` 设置可访问名称，用 `showModal()` 打开，用 `<form method="dialog">` 内的按钮关闭。 |
 | 选项卡 | 在 `tablist` 上添加 `lb-tabs`，在各个 `tab` 上添加 `lb-tab`。插件脚本负责键盘导航、焦点管理、更新 `aria-selected` 和隐藏未选中的面板。 |
 
+样式表使用 `langbot` 层。要兼容旧版宿主，可在引入样式表之前声明 `@layer page-defaults, langbot;`，将备用控件样式放进 `@layer page-defaults { … }`。这样宿主提供的样式会优先应用。看板、时间轴等页面专用布局可以写在层外。
+
 对话框和选项卡的交互实现见[完整 HTML 示例](https://github.com/langbot-app/LangBot/blob/master/examples/plugin-page-ui/index.html)。
 
 ### Page SDK API
@@ -261,6 +263,10 @@ await langbot.api('/entries', { id: '...' }, 'DELETE');
 ```
 
 完整示例代码请参考 [FAQManager 插件](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/FAQManager)。
+
+**打开宿主资源。** 在真实点击事件中调用 `langbot.openResource('agent', uuid, returnState)`、`langbot.openResource('workflow', uuid, returnState)` 或 `langbot.openResource('schedules')`。定时任务也可传入任务 UUID。仅支持这些固定目标。WebUI 保留当前工作区，负责页面路由和资源访问检查。返回值为 `true` 只表示已发送导航请求。返回 `false` 时保留页面并提示用户从宿主菜单打开。浏览器后退时可从 `langbot:context` 的 `pageReturnState` 恢复筛选和滚动位置。可选状态为不超过 2048 字符的非敏感字符串，保存在宿主页面内存中，刷新后可能丢失。
+
+页面可以向父窗口发送类型为 `langbot:page-view`、带有 `view` 字段的消息，为任务或步骤生成书签。WebUI 会在 `langbot:context` 消息的 `pageView` 字段中返回当前值，浏览器前进或后退时也会更新。只允许最多 90 个英文字母、数字、下划线或连字符，传空字符串即可清除。请仅使用非敏感标识，校验消息来自父窗口和当前视图是否有效，禁止仅凭链接触发执行。旧版宿主忽略该消息。
 
 ## 一个安装，多份用法
 

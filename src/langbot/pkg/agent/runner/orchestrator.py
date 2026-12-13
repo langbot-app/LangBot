@@ -19,6 +19,7 @@ from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from .reply_stream import ReplyStreamRequest, ReplyStreamSession
+from .context_extensions import prepare_run_context
 from ...core import app
 from ...i18n import t
 from ...i18n.workspace import get_workspace_language
@@ -27,6 +28,7 @@ from ...api.context import PrincipalContext, PrincipalType
 from ...persistence.dialect import PersistenceWriteTimeoutError, persistence_write_deadline
 from ...pipeline.pool import get_query_execution_context
 from .binding_resolver import AgentBindingResolver
+from .concurrency import AgentConcurrency
 from .context_builder import RunnerContextBuilder, RunnerContextPayload
 from .descriptor import RunnerDescriptor
 from . import input_spool
@@ -134,6 +136,7 @@ class AgentRunOrchestrator:
         self.invoker = RunnerInvoker(ap)
         self.interaction_manager = InteractionManager(ap)
         self.journal = AgentRunJournal(ap)
+        self.concurrency = AgentConcurrency()
         self._session_registry = get_session_registry()
         self.session_admission = session_controls.SessionAdmission()
 
@@ -336,6 +339,9 @@ class AgentRunOrchestrator:
         ]
         # Every invocation owns a new run; conversation state is not a recovery snapshot.
         prepare_execution_query(execution_query, event, authorized_skill_names)
+        prompt_extensions = await prepare_run_context(
+            self.ap, execution_context, binding, event, execution_query, resources, adapter_context or {}
+        )
         execution_query.variables.pop(skill_loader.ACTIVATED_SKILLS_KEY, None)
 
         session_query_id = None
@@ -536,6 +542,7 @@ class AgentRunOrchestrator:
                 interactions_enabled=binding.delivery_policy.enable_interactions,
                 interactions_authorized=descriptor.supports_interactions(),
                 runtime_context=context.get('runtime'),
+                prompt_extensions=prompt_extensions,
             )
             if artifact_input_ids:
                 await self.ap.artifact_service.bind_run_inputs(
@@ -570,16 +577,36 @@ class AgentRunOrchestrator:
                     )
 
             async def timed_runner_results():
-                started = time.monotonic()
-                try:
-                    async with contextlib.aclosing(self.invoker.invoke(descriptor, context)) as results:
-                        async for result_dict in results:
-                            yield result_dict
-                finally:
-                    self.ap.logger.info(
-                        f'agent_runner_timing run_id={run_id} runner={descriptor.id} '
-                        f'duration_ms={(time.monotonic() - started) * 1000:.3f}'
-                    )
+                agent_id = (binding.agent_id or binding.processor_id) if binding.processor_type == 'agent' else None
+                with self.concurrency.reserve(
+                    execution_context.workspace_uuid, agent_id, run_id, binding.max_concurrent_runs
+                ) as admission:
+                    if not admission.done():
+                        observer = (adapter_context or {}).get('_result_observer')
+                        if not await self._wait_for_agent(admission, run_id, descriptor, context, observer):
+                            yield {
+                                'type': 'run.failed',
+                                'run_id': run_id,
+                                'data': {
+                                    'code': 'cancelled',
+                                    'error': t(
+                                        'Task was cancelled',
+                                        locale=await get_workspace_language(self.ap, execution_context.workspace_uuid),
+                                    ),
+                                    'retryable': False,
+                                },
+                            }
+                            return
+                    started = time.monotonic()
+                    try:
+                        async with contextlib.aclosing(self.invoker.invoke(descriptor, context)) as results:
+                            async for result_dict in results:
+                                yield result_dict
+                    finally:
+                        self.ap.logger.info(
+                            f'agent_runner_timing run_id={run_id} runner={descriptor.id} '
+                            f'duration_ms={(time.monotonic() - started) * 1000:.3f}'
+                        )
 
             with trace_mod.stage_scope() as node:
                 async with contextlib.aclosing(timed_runner_results()) as results:
@@ -1076,6 +1103,32 @@ class AgentRunOrchestrator:
 
             if cleanup_cancellation is not None and cleanup_original_error is None:
                 raise cleanup_cancellation
+
+    async def _wait_for_agent(self, admission, run_id, descriptor, context, observer):
+        """Wait inside the existing deadline and surface queue changes to live debug clients."""
+
+        async def report(stage):
+            if observer is not None:
+                # These are Host notifications, outside the Runner sequence space.
+                await observer({'type': 'run.progress', 'run_id': run_id, 'data': {'stage': stage}})
+
+        await report('agent_queued')
+        while True:
+            remaining = self._remaining_deadline_seconds(context)
+            if remaining is not None and remaining <= 0:
+                raise RunnerExecutionError(
+                    descriptor.id, 'Agent queue deadline exceeded', retryable=True, error_code='runner.timeout'
+                )
+            # Stop commands cancel the owning task directly. Plugin requests
+            # can also cancel through the ledger, even with no Runner active.
+            timeout = 1.0 if remaining is None else min(1.0, remaining)
+            await asyncio.wait({admission}, timeout=timeout)
+            snapshot = await self.journal.get_run(run_id)
+            if snapshot and snapshot.get('cancel_requested_at') is not None:
+                return False
+            if admission.done() and not self._is_deadline_exhausted(context):
+                await report('agent_admitted')
+                return True
 
     async def run_from_query(
         self,

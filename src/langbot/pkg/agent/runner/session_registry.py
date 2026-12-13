@@ -95,6 +95,7 @@ class AgentRunSession(typing.TypedDict):
     workspace_id: typing.NotRequired[str | None]
     workspace_operations: typing.NotRequired[list[dict[str, typing.Any]]]
     runtime_context: dict[str, typing.Any] | None
+    prompt_extensions: typing.NotRequired[list[dict[str, str]]]
     task: asyncio.Task[typing.Any] | None
 
 
@@ -141,6 +142,7 @@ class AgentRunSessionRegistry:
         interactions_enabled: bool = False,
         interactions_authorized: bool = False,
         runtime_context: dict[str, typing.Any] | None = None,
+        prompt_extensions: list[dict[str, str]] | None = None,
         trigger_actor: str | None = None,
     ) -> None:
         """Register a new agent run session.
@@ -217,6 +219,7 @@ class AgentRunSessionRegistry:
             'workspace_id': workspace_id,
             'workspace_operations': copy.deepcopy(resources_snapshot.get('workspace_operations', [])),
             'runtime_context': runtime_context,
+            'prompt_extensions': prompt_extensions or [],
             'task': asyncio.current_task(),
         }
 

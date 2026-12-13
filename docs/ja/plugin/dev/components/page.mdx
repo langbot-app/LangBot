@@ -159,6 +159,8 @@ Page SDK はプラグインのバックエンドと通信し、WebUI のライ�
 | ダイアログ | `<dialog class="lb-dialog">` にアクセシブルな名前を付け、`showModal()` で開き、`<form method="dialog">` 内のボタンで閉じます。 |
 | タブ | `tablist` に `lb-tabs`、各 `tab` に `lb-tab` を付けます。キーボード操作、フォーカスの移動、`aria-selected` の更新、非アクティブなパネルの非表示はプラグインのスクリプトで処理します。 |
 
+共通スタイルは `langbot` カスケードレイヤーにあります。古いホスト用の既定値を用意する場合は、スタイルシートのリンクの前に `@layer page-defaults, langbot;` を宣言し、既定のルールを `@layer page-defaults { … }` に入れます。ページ固有のレイアウトはその外に記述します。
+
 ダイアログとタブの操作については [HTML の実装例](https://github.com/langbot-app/LangBot/blob/master/examples/plugin-page-ui/index.html)を参照してください。
 
 ### Page SDK API
@@ -261,6 +263,10 @@ await langbot.api('/entries', { id: '...' }, 'DELETE');
 ```
 
 完全なサンプルコードは[FAQManagerプラグイン](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/FAQManager)を参照してください。
+
+**ホストのリソースを開く。** クリック時に `langbot.openResource('agent', uuid, returnState)`、`langbot.openResource('workflow', uuid, returnState)` または `langbot.openResource('schedules')` を呼びます。スケジュールではタスク UUID も指定できます。WebUI は現在のワークスペースでこれらの固定の遷移先とアクセス権を管理します。`true` はリクエストの送信を意味します。`false` の場合はページを維持し、ホストのメニューを案内してください。ブラウザーで戻る際に、`langbot:context` の `pageReturnState` からフィルターやスクロール位置を復元できます。省略可能な状態は機密情報を含まない 2,048 文字以内の文字列です。メモリに保持され、再読み込みで失われる場合があります。
+
+ページから親ウィンドウに `langbot:page-view` メッセージの `view` フィールドを送ると、WebUI はブラウザーの履歴移動時も `langbot:context` の `pageView` で値を通知します。英数字、アンダースコア、ハイフンで最大 90 文字です。空文字で解除します。機密情報を含めず、送信元と値を確認し、リンクだけで処理を実行しないでください。旧版はこのメッセージを無視します。
 
 ## 1 つの installation、複数の用途
 

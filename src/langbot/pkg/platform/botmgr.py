@@ -1068,6 +1068,7 @@ class RuntimeBot:
             event_types=[event_type],
             runner_id=runner_id,
             runner_config=runner_config,
+            max_concurrent_runs=config.get('max_concurrent_runs', 0),
             resource_policy=ResourcePolicyProjector.from_agent_config(
                 config,
                 runner_config,

@@ -61,6 +61,11 @@ export default {
       label: 'Leer bots',
       description: 'Listar bots y leer sus detalles',
     },
+    agent_context: {
+      label: 'Contexto del agente',
+      description:
+        'Añade contexto de sistema a este turno sin otorgar permisos de herramientas.',
+    },
     bot_message_send: {
       label: 'Enviar mensajes',
       description: 'Enviar mensajes a través de los bots',

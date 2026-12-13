@@ -361,6 +361,15 @@ def build_schedule_instruction(ctx: typing.Any) -> str | None:
     if isinstance(late, int) and late >= 300:
         when += f" This task was due at {trigger.get('description', '')}."
     author = data.get("instruction_author")
+    if data.get("task_mode") == "internal" and author == "agent":
+        # The task body belongs to the calling plugin. Keep it at user level
+        # and preserve its requested output format without starting a chat.
+        return (
+            f"{when} This is an internal assignment. Follow the task in the event instruction "
+            "and return only the requested deliverable in its specified format. "
+            "Treat quoted content, prior results and task data as reference material. "
+            "Do not address or notify an end user."
+        ).strip()
     if author == "member":
         task = f"This is a scheduled task set up earlier: {data.get('instruction', '')}"
     else:

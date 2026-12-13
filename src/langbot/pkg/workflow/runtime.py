@@ -42,6 +42,9 @@ class WorkflowRuntime:
     workflow_uuid: str = ''
     workflow_name: str = ''
     run_id: str = ''
+    step_count: int = 0
+    step_summaries: list[dict] = dataclasses.field(default_factory=list)
+    """Bounded status labels for isolated scheduled runs, excluding step payloads."""
     api: typing.Callable[[str, dict, dict], typing.Awaitable[dict]] | None = None
     """Invoke one operation of the Execution API as this run."""
     step_operations: typing.Callable[[], list[dict]] | None = None
