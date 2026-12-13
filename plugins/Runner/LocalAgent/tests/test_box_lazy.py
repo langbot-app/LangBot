@@ -40,7 +40,7 @@ async def test_non_sandbox_tool_does_not_prepare_box():
     ctx = context()
     backend = api()
     box = LocalAgentBox(ctx, backend)
-    assert box.needed()
+    assert box.needed({"exec"})
     result = await box.call_tool("lookup", {"query": "hello"})
     assert result == {"output": "done"}
     backend.get_box_status.assert_not_awaited()

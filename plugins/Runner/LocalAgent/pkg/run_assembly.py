@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 from langbot_plugin.api.entities.builtin.runner import RunnerContext
 
-from pkg.agent_core import AgentLoopHooks, LangBotContextHooks, LangBotToolExecutor
+from pkg.agent_core import AgentLoop, LangBotContextHooks, LangBotModelAdapter, LangBotToolExecutor
 from pkg.agent_core.langbot import LangBotSteeringPuller
 from pkg.box import SANDBOX_TOOLS, LocalAgentBox
 from pkg.config import (
@@ -40,33 +39,25 @@ class NoAuthorizedModelError(Exception):
     """Raised when no configured model is available for this run."""
 
 
-@dataclass(frozen=True)
-class AgentRunAssembly:
-    """Everything the LangBot adapter needs to construct an AgentLoop."""
-
-    model_ids: list[str]
-    tools: list[LLMTool]
-    tool_executor: LangBotToolExecutor
-    hooks: AgentLoopHooks
-    streaming: bool
-    max_tool_iterations: int
-    tool_execution_mode: str
-    remove_think: bool
-
-
 class AgentRunAssembler:
-    """Assemble LangBot-authorized run capabilities into AgentLoop inputs."""
+    """Build one executable loop from the resources granted to this run."""
 
     def __init__(self, api: Any, ctx: RunnerContext):
         self.api = api
         self.ctx = ctx
+        self.box = LocalAgentBox(ctx, api)
 
-    async def assemble(self, box: LocalAgentBox | None = None) -> AgentRunAssembly:
+    async def assemble(self) -> AgentLoop:
         model_ids = self._resolve_model_ids()
         if not model_ids:
             raise NoAuthorizedModelError(NO_AUTHORIZED_MODEL_MESSAGE)
 
-        allowed_tools = self._allowed_tool_names()
+        allowed_tools = {tool.tool_name for tool in self.api.get_allowed_tools()}
+        box = self.box if self.box.needed(allowed_tools) else None
+        if box is None:
+            allowed_tools -= SANDBOX_TOOLS
+        elif self.ctx.input.attachments:
+            await box.prepare()
         input_tools = AgentRunExternalTools(self.api, self.ctx)
         readers = [
             tool
@@ -141,14 +132,15 @@ class AgentRunAssembler:
         )
         initial_frame = await source.load_frame()
 
-        return AgentRunAssembly(
+        return AgentLoop(
             model_ids=model_ids,
+            model_adapter=LangBotModelAdapter(self.api, remove_think=remove_think, reasoning_levels=levels),
+            # The model hook budgets the original frame on the first attempt and on fallback.
+            messages=[],
             tools=tools,
             tool_executor=tool_executor,
             hooks=LangBotContextHooks(
-                primary.budget,
-                summarizer=primary.summarizer,
-                token_counter=primary.token_counter,
+                primary,
                 steering_puller=LangBotSteeringPuller(self.api),
                 fallback_context=model_context,
                 initial_frame=initial_frame,
@@ -157,18 +149,11 @@ class AgentRunAssembler:
             streaming=self._streaming_supported(),
             max_tool_iterations=max_tool_iterations,
             tool_execution_mode=tool_execution_mode,
-            remove_think=remove_think,
         )
 
     def _resolve_model_ids(self) -> list[str]:
         allowed_model_ids = {model.model_id for model in self.api.get_allowed_models()}
         return parse_model_config(self.ctx.config.get("model"), allowed_model_ids)
-
-    def _allowed_tool_names(self) -> set[str]:
-        names = {tool.tool_name for tool in self.api.get_allowed_tools()}
-        if not self.ctx.config.get("box-enabled", True) or not self.ctx.context.available_apis.box:
-            names -= SANDBOX_TOOLS
-        return names
 
     def _streaming_supported(self) -> bool:
         metadata = getattr(self.ctx.runtime, "metadata", {}) or {}
@@ -186,4 +171,4 @@ class AgentRunAssembler:
         return await build_llm_tools(self.api, allowed_tools, tool_resources)
 
 
-__all__ = ["AgentRunAssembler", "AgentRunAssembly", "NoAuthorizedModelError"]
+__all__ = ["AgentRunAssembler", "NoAuthorizedModelError"]

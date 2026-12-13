@@ -134,11 +134,10 @@ class LocalAgentBox:
                 self._delivered.update(ids)
             return {"status": "accepted", "items": [item.model_dump() for item in files]}
 
-    def needed(self):
-        tools = {t.tool_name for t in self.api.get_allowed_tools()}
+    def needed(self, allowed_tools: set[str]) -> bool:
         return (
             self.ctx.config.get("box-enabled", True)
-            and bool(tools.intersection(SANDBOX_TOOLS))
+            and not SANDBOX_TOOLS.isdisjoint(allowed_tools)
             and self.ctx.context.available_apis.box
         )
 

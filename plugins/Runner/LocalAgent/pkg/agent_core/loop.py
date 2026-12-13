@@ -124,7 +124,8 @@ class AgentLoop:
             return
         self._usage = _merge_usage(self._usage, usage)
 
-    def _current_usage(self) -> dict[str, typing.Any] | None:
+    def current_usage(self) -> dict[str, typing.Any] | None:
+        """Return the usage observed so far, including on interrupted turns."""
         return dict(self._usage) if self._usage else None
 
     async def _execute_prepared_tool_calls_parallel(
@@ -180,12 +181,12 @@ class AgentLoop:
             yield AgentLoopEvent.message_start(outcome.message)
             yield AgentLoopEvent.message_end(outcome.message)
 
-        yield AgentLoopEvent.turn_end(turn.message, tool_results, usage=self._current_usage())
+        yield AgentLoopEvent.turn_end(turn.message, tool_results, usage=self.current_usage())
         self._accept_hook_messages(await self.hooks.prepare_next_turn(self.messages, turn, tool_results))
         # A terminating batch suppresses the automatic tool follow-up only.
         # New user input still needs a model turn.
         if not self._follow_up and all(outcome and outcome.terminate for outcome in outcomes_by_source_order):
-            yield AgentLoopEvent.agent_end(self.messages, usage=self._current_usage())
+            yield AgentLoopEvent.agent_end(self.messages, usage=self.current_usage())
 
     async def _complete_tool_loop_limit(self, turn: ModelTurnResult) -> typing.AsyncGenerator[AgentLoopEvent, None]:
         tool_results: list[Message] = []
@@ -200,7 +201,7 @@ class AgentLoop:
             yield AgentLoopEvent.message_start(tool_result)
             yield AgentLoopEvent.message_end(tool_result)
 
-        yield AgentLoopEvent.turn_end(turn.message, tool_results, usage=self._current_usage())
+        yield AgentLoopEvent.turn_end(turn.message, tool_results, usage=self.current_usage())
 
         final_message = Message(role="assistant", content=TOOL_LOOP_LIMIT_MESSAGE)
         self.messages.append(final_message)
@@ -211,8 +212,8 @@ class AgentLoop:
                 MessageChunk(role="assistant", content=TOOL_LOOP_LIMIT_MESSAGE, is_final=True)
             )
         yield AgentLoopEvent.message_end(final_message)
-        yield AgentLoopEvent.turn_end(final_message, [], usage=self._current_usage())
-        yield AgentLoopEvent.agent_end(self.messages, usage=self._current_usage())
+        yield AgentLoopEvent.turn_end(final_message, [], usage=self.current_usage())
+        yield AgentLoopEvent.agent_end(self.messages, usage=self.current_usage())
 
     async def _model_events(
         self, model_ids: list[str], committed_model_id: str | None, visible_prefix: str
@@ -267,7 +268,7 @@ class AgentLoop:
                     if turn is None:
                         raise ModelCallError("Model stream ended without a final message")
                     self._record_usage(turn.usage)
-                    if not tool_iterations and is_empty_model_turn(turn):
+                    if (not tool_iterations or self._follow_up) and is_empty_model_turn(turn):
                         if len(model_ids) > 1 and not stream_started:
                             raise ModelSetupError("Model returned an empty response")
                         yield self._empty_response_failed_event(turn)
@@ -291,34 +292,29 @@ class AgentLoop:
                     if not stream_started and not context_retry_used and await self._recover_context_overflow(e):
                         context_retry_used = True
                         continue
-                    yield AgentLoopEvent.run_failed(
-                        str(e),
-                        code="runner.timeout" if e.is_deadline_exceeded else "runner.llm_error",
-                        retryable=e.is_deadline_exceeded or e.retryable,
-                        usage=self._current_usage(),
-                    )
+                    yield self._failure_event(e, "runner.llm_error", retryable=e.retryable)
                     return
                 except Exception as e:
-                    yield AgentLoopEvent.run_failed(str(e), code="runner.error", usage=self._current_usage())
+                    yield self._failure_event(e)
                     return
 
             if turn.committed_model_id is not None:
                 committed_model_id = turn.committed_model_id
                 model_ids = [committed_model_id]
             self.messages.append(turn.message)
-            yield AgentLoopEvent(type=AgentLoopEventType.MESSAGE_END, message=turn.message, usage=self._current_usage())
+            yield AgentLoopEvent(type=AgentLoopEventType.MESSAGE_END, message=turn.message, usage=self.current_usage())
 
             try:
                 if await self.hooks.should_stop_after_turn(turn, self.messages):
-                    yield AgentLoopEvent.turn_end(turn.message, [], usage=self._current_usage())
+                    yield AgentLoopEvent.turn_end(turn.message, [], usage=self.current_usage())
                     break
                 self._accept_hook_messages(await self.hooks.after_model_turn(turn, self.messages))
             except Exception as e:
-                yield AgentLoopEvent.run_failed(str(e), code="runner.error", usage=self._current_usage())
+                yield self._failure_event(e)
                 return
 
             if not turn.tool_calls:
-                yield AgentLoopEvent.turn_end(turn.message, [], usage=self._current_usage())
+                yield AgentLoopEvent.turn_end(turn.message, [], usage=self.current_usage())
                 if self._follow_up:
                     continue
                 break
@@ -337,10 +333,10 @@ class AgentLoop:
                         if event.type == AgentLoopEventType.AGENT_END:
                             return
             except Exception as e:
-                yield self._tool_batch_failed_event(e)
+                yield self._failure_event(e, "runner.tool_error")
                 return
 
-        yield AgentLoopEvent.agent_end(self.messages, usage=self._current_usage())
+        yield AgentLoopEvent.agent_end(self.messages, usage=self.current_usage())
 
     def _empty_response_failed_event(self, model_turn: ModelTurnResult) -> AgentLoopEvent:
         model_label = model_turn.committed_model_id or "unknown"
@@ -349,24 +345,26 @@ class AgentLoop:
             f"{EMPTY_RESPONSE_ERROR}: model {model_label}",
             code=EMPTY_RESPONSE_CODE,
             retryable=True,
-            usage=self._current_usage(),
+            usage=self.current_usage(),
         )
 
-    def _tool_batch_failed_event(self, error: BaseException) -> AgentLoopEvent:
-        code = "runner.timeout" if is_deadline_exceeded_error(error) else "runner.tool_error"
+    def _failure_event(
+        self, error: Exception, code: str = "runner.error", *, retryable: bool = False
+    ) -> AgentLoopEvent:
+        timed_out = is_deadline_exceeded_error(error)
         return AgentLoopEvent.run_failed(
             str(error),
-            code=code,
-            retryable=code == "runner.timeout",
-            usage=self._current_usage(),
+            code="runner.timeout" if timed_out else code,
+            retryable=timed_out or retryable,
+            usage=self.current_usage(),
         )
 
 
 def is_empty_model_turn(model_turn: ModelTurnResult) -> bool:
     """Return True when a model turn carries nothing a user could receive.
 
-    Only applied to the first answer of a run: an empty normal stop after tools
-    ran stays a valid way to finish (the tools may have replied already).
+    A tool may already have answered the original request. Its reply cannot
+    cover new steering input received after the tool batch.
     """
     if model_turn.tool_calls or model_turn.message.tool_calls:
         return False
@@ -391,11 +389,8 @@ def _merge_usage(
     calls = int(merged.get("model_calls") or 0) + 1
     merged["model_calls"] = calls
 
-    turns = merged.get("turns")
-    if not isinstance(turns, list):
-        turns = []
-    turns.append(dict(usage))
-    merged["turns"] = turns
+    # Earlier turn events own their usage snapshot.
+    merged["turns"] = [*merged.get("turns", []), dict(usage)]
 
     for key, value in usage.items():
         if key in {"model_calls", "turns"}:

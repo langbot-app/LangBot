@@ -19,8 +19,6 @@ from pkg.context_pipeline import (
     ContextBudget,
     ContextCompactor,
     ContextFrame,
-    ContextSummarizer,
-    ContextTokenCounter,
     ContextTokenCounterRequiredError,
     ContextUsageAnchor,
     usage_total_tokens,
@@ -443,15 +441,13 @@ class LangBotContextHooks(AgentLoopHooks):
 
     def __init__(
         self,
-        budget: ContextBudget,
-        summarizer: ContextSummarizer | None = None,
-        token_counter: ContextTokenCounter | None = None,
+        compactor: ContextCompactor,
         steering_puller: "LangBotSteeringPuller | None" = None,
         fallback_context: typing.Callable[[str], ContextCompactor] | None = None,
         initial_frame: ContextFrame | None = None,
         store_checkpoint: typing.Callable[[ContextAssembly], typing.Awaitable[None]] | None = None,
     ):
-        self.compactor = ContextCompactor(budget, summarizer, token_counter=token_counter)
+        self.compactor = compactor
         self.initial_frame = initial_frame
         self.store_checkpoint = store_checkpoint
         self._initial: ContextAssembly | None = None

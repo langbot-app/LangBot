@@ -157,7 +157,7 @@ async def test_assembler_builds_authorized_loop_inputs() -> None:
     assert assembly.streaming is False
     assert assembly.max_tool_iterations == 7
     assert assembly.tool_execution_mode == "serial"
-    assert assembly.remove_think is True
+    assert assembly.model_adapter.remove_think is True
     messages = await assembly.hooks.prepare_model_turn([])
     assert [message.role for message in messages] == ["system", "user"]
     assert messages[-1].content == "hello"
@@ -316,6 +316,24 @@ async def test_build_llm_tools_uses_prefilled_schema_without_fetch() -> None:
     assert [t.name for t in tools] == ["echo"]
     assert tools[0].parameters == {"type": "object", "properties": {}}
     api.get_tool_detail.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mixed_tool_schemas_keep_grants_order_and_empty_parameters():
+    from pkg.model_calling import build_llm_tools
+
+    api = FakeRunnerAPIProxy()
+    tools = await build_llm_tools(
+        api,
+        {"alpha", "zulu"},
+        [
+            ToolResource(tool_name="zulu", description="Inline", parameters={}),
+            ToolResource(tool_name="hidden", parameters={"type": "object"}),
+        ],
+    )
+    api.get_tool_detail.assert_awaited_once_with("alpha")
+    assert [tool.name for tool in tools] == ["alpha", "zulu"]
+    assert tools[1].description == "Inline" and tools[1].parameters == {}
 
 
 @pytest.mark.parametrize("mock", [True, False])

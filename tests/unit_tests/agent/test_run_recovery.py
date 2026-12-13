@@ -372,7 +372,7 @@ async def test_actual_localagent_and_sdk_do_not_replay_processed_followup(
     monkeypatch.syspath_prepend(str(localagent))
     from pkg.agent_core import AgentLoop, LangBotContextHooks, LangBotModelAdapter, LangBotToolExecutor
     from pkg.agent_core.langbot import LangBotSteeringPuller
-    from pkg.context_pipeline import ContextBudget
+    from pkg.context_pipeline import ContextBudget, ContextCompactor
 
     registry, store, h = await setup_steering(clean_agent_state)
     h, binding = secured_host(h.ap, workspace_id='ws', plugin_identity='test/runner')
@@ -414,8 +414,7 @@ async def test_actual_localagent_and_sdk_do_not_replay_processed_followup(
         streaming=False,
         max_tool_iterations=1,
         hooks=LangBotContextHooks(
-            ContextBudget(),
-            token_counter=SimpleNamespace(count=AsyncMock(return_value=10)),
+            ContextCompactor(ContextBudget(), token_counter=SimpleNamespace(count=AsyncMock(return_value=10))),
             steering_puller=LangBotSteeringPuller(proxy),
         ),
     )

@@ -1,10 +1,11 @@
 """Runner-visible turn boundaries shared by streaming and non-streaming models."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
+from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError, AgentAPIException
 
 from pkg.agent_core import LangBotContextHooks
 from tests.test_explicit_export_loop import ScriptedAPI
@@ -38,6 +39,46 @@ def _queue_follow_up(api, *, terminate):
 
 
 @pytest.mark.parametrize("streaming", [False, True])
+async def test_one_run_api_serves_ledger_and_tool_turns_through_final_cancellation(monkeypatch, streaming):
+    runner, ctx, api, _ = _tool_run(monkeypatch, streaming)
+    get_run_api = Mock(return_value=api)
+    monkeypatch.setattr(runner, "get_run_api", get_run_api)
+    grants = Mock(wraps=api.get_allowed_tools)
+    monkeypatch.setattr(api, "get_allowed_tools", grants)
+    ctx.context.available_apis.run_get = True
+    api.call_tool.return_value = "ok"
+    # The second pull follows the final model response, after both usage events.
+    api.run_get.side_effect = lambda _: {"status": "cancelled" if api.steering_pull.await_count == 2 else "running"}
+
+    results = await collect(runner.run(ctx))
+
+    get_run_api.assert_called_once_with(ctx)
+    grants.assert_called_once_with()
+    api.call_tool.assert_awaited_once()
+    assert results[-1].type == "run.failed" and results[-1].data["code"] == "cancelled"
+    assert results[-1].usage.total_tokens == 10
+    assert not any(r.type in {"message.completed", "run.completed"} for r in results)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_deadline_in_context_count_prevents_model_dispatch(monkeypatch, streaming, wrapped):
+    runner, ctx, api, model = _tool_run(monkeypatch, streaming)
+    api.count_tokens.side_effect = AgentAPIException(
+        AgentAPIError(
+            code="host.action_error" if wrapped else "deadline_exceeded",
+            message="Host deadline expired",
+            details={"response_data": {"code": "deadline_exceeded"}} if wrapped else {},
+        )
+    )
+    results = await collect(runner.run(ctx))
+    assert not model.histories
+    assert [r.type for r in results] == ["run.failed"]
+    assert results[0].data["code"] == "runner.timeout"
+    assert results[0].data["retryable"] is True
+
+
+@pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("terminate", [False, True])
 async def test_claimed_steering_continues_even_after_terminating_tools(monkeypatch, streaming, terminate):
     runner, ctx, api, model = _tool_run(monkeypatch, streaming)
@@ -55,6 +96,40 @@ async def test_claimed_steering_continues_even_after_terminating_tools(monkeypat
     terminals = [r.type for r in results if r.type in {"run.completed", "run.failed", "run.cancelled"}]
     assert terminals == ["run.completed"]
     assert [r.data["message"]["content"] for r in results if r.type == "message.completed"] == ["done"]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("steering", [False, True])
+async def test_empty_stop_after_tools_cannot_consume_new_input(monkeypatch, streaming, steering):
+    runner, ctx, api, model = _tool_run(monkeypatch, streaming)
+    if steering:
+        _queue_follow_up(api, terminate=False)
+    else:
+        api.call_tool.return_value = {"value": "ok"}
+    model.turns = iter(
+        [
+            Message(role="assistant", content="", tool_calls=call_chunk("call").tool_calls),
+            Message(role="assistant", content="", provider_specific_fields={"finish_reason": "stop"}),
+        ]
+    )
+
+    async def stream(messages, **kwargs):
+        # Preserve the normal stop marker so this is not an empty transport sentinel.
+        yield MessageChunk(**model.next_turn(messages).model_dump(), is_final=True)
+
+    api.invoke_llm_stream_events = stream
+    results = await collect(runner.run(ctx))
+
+    api.call_tool.assert_awaited_once()
+    assert len(model.histories) == 2
+    if steering:
+        assert model.histories[1][-1].content == "first\n\nsecond"
+        api.steering_ack.assert_not_awaited()
+        assert results[-1].type == "run.failed"
+        assert results[-1].data["code"] == "runner.empty_response"
+        assert not any(r.type in {"message.completed", "run.completed"} for r in results)
+    else:
+        assert results[-1].type == "run.completed"
 
 
 @pytest.mark.parametrize("streaming", [False, True])

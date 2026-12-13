@@ -83,10 +83,6 @@ class ModelCallError(Exception):
             return True
         return is_context_overflow_error(self)
 
-    @property
-    def is_deadline_exceeded(self) -> bool:
-        return self.code == "deadline_exceeded"
-
 
 class ModelSetupError(ModelCallError):
     """No provider output was committed. Another configured model may be attempted."""
@@ -103,10 +99,9 @@ def is_context_overflow_error(error: Exception) -> bool:
 def is_deadline_exceeded_error(error: BaseException) -> bool:
     """Return True for SDK/Host deadline_exceeded errors."""
     sdk_error = getattr(error, "error", None)
-    code = _model_or_mapping_get(sdk_error, "code")
-    if code == "deadline_exceeded":
-        return True
-    return _model_or_mapping_get(error, "code") == "deadline_exceeded"
+    details = _model_or_mapping_get(sdk_error, "details")
+    response = _model_or_mapping_get(details, "response_data")
+    return any(_model_or_mapping_get(item, "code") == "deadline_exceeded" for item in (error, sdk_error, response))
 
 
 def model_call_error_from_exception(error: BaseException, *, prefix: str | None = None) -> ModelCallError:
@@ -123,65 +118,34 @@ async def build_llm_tools(
     allowed_tools: set[str],
     tool_resources: list | None = None,
 ) -> list[LLMTool]:
-    """Build LLMTool list from allowed tool names.
+    """Use granted inline schemas directly and fetch only the missing ones."""
+    tools: dict[str, LLMTool] = {}
 
-    Prefers the full tool schema the host inlined into ``ctx.resources.tools``
-    (``ToolResource.parameters``); only falls back to a per-tool
-    ``get_tool_detail`` round-trip when the host did not provide it.
-
-    Args:
-        api: RunnerAPIProxy for authorized access
-        allowed_tools: Set of tool names authorized for this run
-        tool_resources: ctx.resources.tools entries carrying prefilled schemas
-
-    Returns:
-        List of LLMTool objects ready for LLM invocation
-    """
-    prefilled: dict[str, tuple[str, dict]] = {}
-    for res in tool_resources or []:
-        name = getattr(res, "tool_name", None)
-        params = getattr(res, "parameters", None)
-        if name and params is not None:
-            prefilled[name] = (getattr(res, "description", None) or "", params)
-
-    tools = await asyncio.gather(
-        *(_build_llm_tool(api, tool_name, prefilled.get(tool_name)) for tool_name in sorted(allowed_tools)),
-    )
-    return [tool for tool in tools if tool is not None]
-
-
-async def _build_llm_tool(
-    api: RunnerAPIProxy,
-    tool_name: str,
-    prefilled: tuple[str, dict] | None = None,
-) -> LLMTool | None:
-    async def _placeholder_func(**kwargs):
+    async def placeholder(**kwargs):
         return kwargs
 
-    if prefilled is not None:
-        description, parameters = prefilled
+    def build(name: str, description: str, parameters: dict) -> LLMTool:
         return LLMTool(
-            name=tool_name,
-            human_desc=description,
-            description=description,
-            parameters=parameters,
-            func=_placeholder_func,
+            name=name, human_desc=description, description=description, parameters=parameters, func=placeholder
         )
 
-    try:
-        detail = await api.get_tool_detail(tool_name)
-        description = detail.get("description", "")
+    for resource in tool_resources or []:
+        name = getattr(resource, "tool_name", None)
+        parameters = getattr(resource, "parameters", None)
+        if name in allowed_tools and parameters is not None:
+            tools[name] = build(name, getattr(resource, "description", None) or "", parameters)
 
-        return LLMTool(
-            name=detail.get("name", tool_name),
-            human_desc=description,
-            description=description,
-            parameters=detail.get("parameters", {}),
-            func=_placeholder_func,
-        )
-    except Exception:
-        logger.warning("Tool detail fetch failed; skipping tool: %s", tool_name, exc_info=True)
-        return None
+    async def fetch(name: str) -> None:
+        try:
+            detail = await api.get_tool_detail(name)
+            tools[name] = build(detail.get("name", name), detail.get("description", ""), detail.get("parameters", {}))
+        except Exception:
+            logger.warning("Tool detail fetch failed; skipping tool: %s", name, exc_info=True)
+
+    missing = allowed_tools.difference(tools)
+    if missing:
+        await asyncio.gather(*(fetch(name) for name in sorted(missing)))
+    return [tools[name] for name in sorted(tools)]
 
 
 _Response = typing.TypeVar("_Response")

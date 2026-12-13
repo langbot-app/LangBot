@@ -31,7 +31,7 @@ from pkg.agent_core import (
     ToolExecutionMode,
 )
 from pkg.agent_core.langbot import LangBotSteeringPuller
-from pkg.context_pipeline import ContextBudget
+from pkg.context_pipeline import ContextBudget, ContextCompactor
 from pkg.model_calling import ModelCallError, StreamingModelCaller
 
 
@@ -144,8 +144,10 @@ async def test_attachment_tokens_participate_in_budget_and_cannot_be_silently_dr
         streaming=streaming,
         max_tool_iterations=2,
         hooks=LangBotContextHooks(
-            ContextBudget(window_tokens=40, reserve_tokens=0, keep_recent_tokens=0, summary_tokens=0),
-            token_counter=counter,
+            ContextCompactor(
+                ContextBudget(window_tokens=40, reserve_tokens=0, keep_recent_tokens=0, summary_tokens=0),
+                token_counter=counter,
+            )
         ),
     )
     loop._model_only_messages = [Message(role="user", content=[ContentElement.from_image_base64(payload)])]
@@ -416,6 +418,9 @@ async def test_loop_aggregates_usage_across_tool_turns():
 
     events = [event async for event in loop.run()]
     assert events[-1].type == AgentLoopEventType.AGENT_END
+    first_turn = next(event for event in events if event.type == AgentLoopEventType.TURN_END)
+    assert first_turn.usage["model_calls"] == 1
+    assert first_turn.usage["turns"] == [{"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}]
     assert events[-1].usage == {
         "model_calls": 2,
         "turns": [
@@ -583,8 +588,7 @@ async def test_streaming_loop_pulls_steering_after_tool_batch():
         streaming=True,
         max_tool_iterations=10,
         hooks=LangBotContextHooks(
-            ContextBudget(window_tokens=0, reserve_tokens=0),
-            token_counter=NoopTokenCounter(),
+            ContextCompactor(ContextBudget(window_tokens=0, reserve_tokens=0), token_counter=NoopTokenCounter()),
             steering_puller=steering_puller,
         ),
     )
