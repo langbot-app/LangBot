@@ -540,7 +540,13 @@ class MessagePolicyRuntime:
                 await query.adapter.reply_message(
                     message_source=query.message_event, message=notice, quote_origin=self.quote_origin
                 )
-        elif stream_output_supported and query.resp_messages:
+        elif (
+            stream_output_supported
+            and query.resp_messages
+            # A plugin reply is stored as a bare MessageChain: it has no stream
+            # state (tool_calls, resp_message_id) for the adapter to continue.
+            and not isinstance(query.resp_messages[-1], platform_message.MessageChain)
+        ):
             await query.adapter.reply_message_chunk(
                 message_source=query.message_event,
                 bot_message=query.resp_messages[-1],
