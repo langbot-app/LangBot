@@ -50,7 +50,7 @@ Repository = "https://github.com/langbot-app/LangBot/tree/master/sdk"
 Issues = "https://github.com/langbot-app/LangBot/issues"
 
 [tool.setuptools]
-package-data = { "langbot_plugin" = ["assets/templates/*", "assets/*.js"] }
+package-data = { "langbot_plugin" = ["assets/templates/*", "assets/*.js", "assets/*.css"] }
 
 [tool.pytest.ini_options]
 addopts = "-ra"
