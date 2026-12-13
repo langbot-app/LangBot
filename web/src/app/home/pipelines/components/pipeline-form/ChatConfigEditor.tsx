@@ -52,6 +52,7 @@ import {
   groupRunnerFields,
   modifiedCount,
 } from '@/app/home/components/runner-layout/RunnerConfigLayout';
+import { KnowledgeRetrievalMode } from '@/app/home/components/runner-layout/KnowledgeRetrievalMode';
 
 type Values = Record<string, unknown>;
 type FormName = 'ai' | 'speech' | 'output';
@@ -377,6 +378,15 @@ export default function ChatConfigEditor({
       {groups.knowledge.length > 0 && (
         <PrimaryBlock icon={BookOpen}>
           {runnerForm(groups.knowledge)}
+          {runnerConfigStage?.supports_agentic_retrieval !== false && (
+            <KnowledgeRetrievalMode
+              control={control}
+              configPath={configPath}
+              runnerId={runnerId}
+              read={readRunnerConfig}
+              write={writeRunnerConfig}
+            />
+          )}
           {groups.retrieval.length > 0 && (
             <RetrievalSettings label={t(k('retrieval'))}>
               {runnerForm(groups.retrieval)}

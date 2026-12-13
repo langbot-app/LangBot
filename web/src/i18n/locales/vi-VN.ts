@@ -2952,9 +2952,11 @@ const viVN = {
     eventsAndTools: 'Sự kiện và công cụ',
     eventsAndToolsDescription: 'Đặt sự kiện kích hoạt và công cụ có thể dùng.',
     bindableEvents: 'Phạm vi sự kiện có thể gắn',
-    knowledgeEdits: 'Cho phép chỉnh sửa tài liệu',
+    knowledgeEdits: 'Quyền truy cập tài liệu',
+    knowledgeReadOnly: 'Chỉ đọc',
+    knowledgeEditable: 'Có thể sửa',
     knowledgeEditsHint:
-      'Khi được kích hoạt trong cuộc trò chuyện, Agent này có thể tạo tài liệu và sửa đoạn văn trong các kho đã chọn mà không cần phê duyệt từng lần. Chỉ bật cho cuộc trò chuyện đáng tin cậy.',
+      'Khi được phép chỉnh sửa, Agent có thể tạo tài liệu và sửa đoạn văn mà không cần phê duyệt. Thay đổi có hiệu lực ngay. Chỉ bật cho cuộc trò chuyện đáng tin cậy.',
     bindableEventsDescription:
       'Giới hạn những tuyến sự kiện bot có thể chọn Agent này. Mặc định phù hợp với hầu hết trường hợp.',
     configuredEvents: 'Sự kiện đã thêm',
@@ -3873,6 +3875,14 @@ const viVN = {
       all: 'Tất cả',
       countItems: '{{count}}',
       none: 'Không có',
+      retrievalMode: 'Cách tra cứu kho kiến thức',
+      retrievalMode_automatic: 'Tự động',
+      retrievalMode_agentic: 'Agent tự quyết định',
+      automaticHint: 'Tra cứu các kho đã chọn trước mỗi lần trả lời.',
+      agenticHint:
+        'Agent quyết định khi nào và cần tìm gì. Nếu Runner hoặc mô hình chính không thể gọi công cụ, hệ thống sẽ tự động tra cứu.',
+      retrievalCompatibility:
+        'Khi chưa chọn chế độ, plugin AgenticRAG có thể đảm nhận việc tra cứu nếu được bật.',
       retrieval: 'Cài đặt truy xuất',
       runnerSettings: 'Cài đặt {{runner}}',
       more: 'Cài đặt khác',

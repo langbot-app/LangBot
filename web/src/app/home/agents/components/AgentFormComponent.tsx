@@ -52,6 +52,13 @@ import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import {
   Sheet,
@@ -69,6 +76,7 @@ import {
   groupRunnerFields,
   modifiedCount,
 } from '@/app/home/components/runner-layout/RunnerConfigLayout';
+import { KnowledgeRetrievalMode } from '@/app/home/components/runner-layout/KnowledgeRetrievalMode';
 import {
   SettingGroup,
   SettingRow,
@@ -1174,6 +1182,17 @@ function AgentFormComponent(
                       guide={parametersGuide('knowledge')}
                     >
                       {runnerForm(runnerGroups.knowledge)}
+                      {isChatAgent &&
+                        activeRunnerStage.supports_agentic_retrieval !==
+                          false && (
+                          <KnowledgeRetrievalMode
+                            control={watchControl}
+                            configPath="runner_config"
+                            runnerId={currentRunner}
+                            read={readRunnerConfig}
+                            write={writeRunnerConfig}
+                          />
+                        )}
                       {editableBases.length > 0 && (
                         <FormField
                           control={form.control}
@@ -1187,24 +1206,45 @@ function AgentFormComponent(
                                 {t('agents.knowledgeEditsHint')}
                               </p>
                               {editableBases.map((base) => (
-                                <label
+                                <div
                                   key={base.id}
-                                  className="flex cursor-pointer items-center gap-2 py-1 text-sm"
+                                  className="flex flex-wrap items-center justify-between gap-2 py-1 text-sm"
                                 >
-                                  <Checkbox
-                                    checked={field.value.includes(base.id)}
-                                    onCheckedChange={(checked) =>
+                                  <span className="min-w-0 break-all">
+                                    {base.name}
+                                  </span>
+                                  <Select
+                                    value={
+                                      field.value.includes(base.id)
+                                        ? 'edit'
+                                        : 'read'
+                                    }
+                                    onValueChange={(access) =>
                                       field.onChange(
-                                        checked === true
+                                        access === 'edit'
                                           ? [...field.value, base.id]
                                           : field.value.filter(
                                               (id) => id !== base.id,
                                             ),
                                       )
                                     }
-                                  />
-                                  <span className="break-all">{base.name}</span>
-                                </label>
+                                  >
+                                    <SelectTrigger
+                                      size="sm"
+                                      aria-label={base.name}
+                                    >
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="read">
+                                        {t('agents.knowledgeReadOnly')}
+                                      </SelectItem>
+                                      <SelectItem value="edit">
+                                        {t('agents.knowledgeEditable')}
+                                      </SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </div>
                               ))}
                             </fieldset>
                           )}

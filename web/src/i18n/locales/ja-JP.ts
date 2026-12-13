@@ -2981,9 +2981,11 @@ const jaJP = {
     eventsAndTools: 'イベントとツール',
     eventsAndToolsDescription: '起動イベントと利用できるツールを設定します。',
     bindableEvents: '紐付け可能なイベント範囲',
-    knowledgeEdits: 'ドキュメントの編集を許可',
+    knowledgeEdits: '文書の権限',
+    knowledgeReadOnly: '読み取り専用',
+    knowledgeEditable: '編集可',
     knowledgeEditsHint:
-      'チャットでこの Agent が起動すると、選択したナレッジベースで承認なしに文書の作成や段落の編集ができます。信頼できるチャットでのみ有効にしてください。',
+      '編集を許可すると、チャットからこの Agent が文書を作成し、段落を編集できます。承認なしで即時公開されるため、信頼できるチャットでのみ有効にしてください。',
     bindableEventsDescription:
       'この Agent を選択できるボットイベントルートの範囲を制限します。通常は既定値のままで問題ありません。',
     configuredEvents: '追加済みのイベント',
@@ -3908,6 +3910,14 @@ const jaJP = {
       all: 'すべて',
       countItems: '{{count}} 件',
       none: 'なし',
+      retrievalMode: 'ナレッジベースの検索方法',
+      retrievalMode_automatic: '自動検索',
+      retrievalMode_agentic: 'Agent に任せる',
+      automaticHint: '応答する前に、選択したナレッジベースを毎回検索します。',
+      agenticHint:
+        '検索のタイミングと内容を Agent が判断します。Runner またはメインモデルがツールを呼び出せない場合は自動検索になります。',
+      retrievalCompatibility:
+        '明示的に選択するまでは、有効な AgenticRAG プラグインが検索を引き継ぐことがあります。',
       retrieval: '検索設定',
       runnerSettings: '{{runner}} の設定',
       more: 'その他の設定',

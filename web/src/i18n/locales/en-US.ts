@@ -2971,9 +2971,11 @@ const enUS = {
     eventsAndTools: 'Events & tools',
     eventsAndToolsDescription: 'Set trigger events and available tools.',
     bindableEvents: 'Event scope',
-    knowledgeEdits: 'Allow document edits',
+    knowledgeEdits: 'Document access',
+    knowledgeReadOnly: 'Read only',
+    knowledgeEditable: 'Can edit',
     knowledgeEditsHint:
-      'In chats that trigger this Agent, it can create documents and edit passages in checked bases without further approval. Enable only for trusted chats.',
+      'In trusted chats, allow this Agent to create documents and edit passages. Changes publish immediately without approval.',
     bindableEventsDescription:
       'Add an event to automatically provide its tools to the Agent.',
     configuredEvents: 'Added events',
@@ -3894,6 +3896,14 @@ const enUS = {
       all: 'All',
       countItems: '{{count}}',
       none: 'None',
+      retrievalMode: 'Knowledge retrieval',
+      retrievalMode_automatic: 'Automatic search',
+      retrievalMode_agentic: 'Agent-led search',
+      automaticHint: 'Search the selected bases before each reply.',
+      agenticHint:
+        'The Agent decides when and what to search. If the Runner or primary model cannot call tools, search runs automatically.',
+      retrievalCompatibility:
+        'Until you choose a mode, the AgenticRAG plugin can take over if enabled.',
       retrieval: 'Retrieval settings',
       runnerSettings: '{{runner}} settings',
       more: 'More settings',

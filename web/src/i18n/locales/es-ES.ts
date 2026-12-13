@@ -3015,9 +3015,11 @@ const esES = {
     eventsAndToolsDescription:
       'Define los eventos de activación y las herramientas disponibles.',
     bindableEvents: 'Rango de eventos vinculables',
-    knowledgeEdits: 'Permitir editar documentos',
+    knowledgeEdits: 'Acceso a documentos',
+    knowledgeReadOnly: 'Solo lectura',
+    knowledgeEditable: 'Puede editar',
     knowledgeEditsHint:
-      'Cuando un chat activa este agente, puede crear documentos y editar pasajes en las bases seleccionadas sin aprobación adicional. Actívalo solo en chats de confianza.',
+      'El agente puede crear documentos y editar pasajes en los chats que lo activan. Los cambios se publican sin aprobación. Úsalo solo en chats de confianza.',
     bindableEventsDescription:
       'Limita qué rutas de eventos del bot pueden seleccionar este Agent. El valor predeterminado sirve para la mayoría de los casos.',
     configuredEvents: 'Eventos añadidos',
@@ -3952,6 +3954,15 @@ const esES = {
       all: 'Todos',
       countItems: '{{count}}',
       none: 'Ninguno',
+      retrievalMode: 'Búsqueda de conocimiento',
+      retrievalMode_automatic: 'Automática',
+      retrievalMode_agentic: 'Gestionada por el agente',
+      automaticHint:
+        'Busca en las bases seleccionadas antes de cada respuesta.',
+      agenticHint:
+        'El agente decide cuándo y qué buscar. Si el ejecutor o el modelo principal no pueden invocar herramientas, la búsqueda es automática.',
+      retrievalCompatibility:
+        'Hasta que elijas un modo, el complemento AgenticRAG puede encargarse de la búsqueda si está habilitado.',
       retrieval: 'Ajustes de búsqueda',
       runnerSettings: 'Ajustes de {{runner}}',
       more: 'Más ajustes',

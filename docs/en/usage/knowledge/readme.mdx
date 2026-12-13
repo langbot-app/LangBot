@@ -55,7 +55,7 @@ You can also correct the text extracted from an upload. After saving, full-text 
 
 ### Let a specific Agent edit documents
 
-In the Agent's knowledge settings, select the bases to search, then check each base where the Agent may edit documents. Only initialized LangRAG bases with versioned editing are eligible. Selecting a base or enabling all tools leaves editing off by default. Clear the checkbox and save to revoke access for subsequent calls.
+Select the bases to search in the Agent's knowledge settings. Under **Document access**, change **Read only** to **Can edit** for each base the Agent may update. This requires an initialized LangRAG base with versioned editing. Selecting a base or enabling all tools leaves editing off by default. Switch back to **Read only** and save to revoke editing for subsequent calls.
 
 Enable this only in trusted chats. Anyone who can message that Agent may trigger a write, and changes publish without individual approval. For example, ask it to change “ships Friday” to “ships Thursday” in the shipping guide and report the new version. The Agent can list files, read a document in pages, create a document or replace one exact passage. A stale version or an ambiguous passage requires another read. You can review and restore revisions in the web editor.
 
@@ -77,7 +77,16 @@ Choose **… → Version history** in the top right, then select a version in th
 
 If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval tuning → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
 
-With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its neighboring passages or read the same document a page at a time. This works for knowledge bases indexed in the Core database and only within the knowledge bases bound to the current chat.
+### Choose automatic or agent-led search
+
+Select one or more knowledge bases in the Chat or Agent settings, then choose a retrieval mode.
+
+- **Automatic search** checks the selected bases before each reply. Use it when every answer should refer to the same manual.
+- **Agent-led search** lets the model choose when to search, which bases to use and which terms to try. The built-in `knowledge` tool can list bases and files, search across bases, follow a LangRAG hit to nearby passages and page through indexed documents. Selecting this mode leaves document permissions unchanged.
+
+Keep the LangRAG engine installed. Agent-led search works without the AgenticRAG plugin. It requires a Runner and primary model that support tools. If the tool is unavailable, retrieval falls back to automatic search. When the tool is available and the model chooses not to call it, the turn gets no automatic passages.
+
+Older configurations without an explicit mode can still use an installed AgenticRAG plugin. Selecting and saving either mode gives Core control for that configuration without uninstalling the plugin.
 
 ## Using the Knowledge Base
 

@@ -2791,9 +2791,11 @@ const zhHant = {
     eventsAndTools: '事件與工具',
     eventsAndToolsDescription: '設置觸發範圍和可用工具。',
     bindableEvents: '可綁定事件範圍',
-    knowledgeEdits: '允許編輯文件',
+    knowledgeEdits: '文件權限',
+    knowledgeReadOnly: '唯讀',
+    knowledgeEditable: '可編輯',
     knowledgeEditsHint:
-      '聊天觸發此 Agent 時，它可直接在勾選的知識庫中新增文件或修改段落，無須逐次核准。請僅在可信任的聊天中啟用。',
+      '設為可編輯後，聊天觸發此 Agent 時可新增文件、修改段落。變更無須核准，立即生效。請僅在可信任的聊天中啟用。',
     bindableEventsDescription:
       '限制此 Agent 可被機器人事件路由選擇的事件範圍。通常保持預設即可。',
     configuredEvents: '已添加事件',
@@ -3662,6 +3664,14 @@ const zhHant = {
       all: '全部',
       countItems: '{{count}} 個',
       none: '未啟用',
+      retrievalMode: '知識庫檢索方式',
+      retrievalMode_automatic: '自動檢索',
+      retrievalMode_agentic: 'Agent 自主檢索',
+      automaticHint: '每次回覆前，自動檢索所選的知識庫。',
+      agenticHint:
+        '由 Agent 決定何時檢索及檢索內容。若執行器或主要模型無法呼叫工具，則改為自動檢索。',
+      retrievalCompatibility:
+        '尚未明確選擇時，已啟用的 AgenticRAG 外掛仍可接管檢索。',
       retrieval: '檢索設定',
       runnerSettings: '{{runner}} 設定',
       more: '更多設定',
