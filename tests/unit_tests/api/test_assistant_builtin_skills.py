@@ -38,7 +38,7 @@ def test_knowledge_editing_skill_explains_versioned_changes():
     guide = read_builtin_skill('knowledge-editing', 1, 100)['content']
     assert 'knowledge.document.get' in guide and 'knowledge.document.edit' in guide
     assert 'expected_version' in guide and 'old_text' in guide
-    assert 'approval' in guide and 'truncated' in guide
+    assert 'approval' in guide and 'truncated' in guide and 'next_offset' in guide
     assert 'knowledge-editing' in read_builtin_skill('im-bot-setup', 1, 100)['content']
 
 

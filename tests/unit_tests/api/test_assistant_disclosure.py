@@ -202,6 +202,7 @@ async def test_knowledge_document_truncation_preserves_version_and_creation_rece
     )
     assert doc['ok'] and doc['truncated']
     assert doc['result'] == {'file_id': 'doc-a', 'version': 3}
+    assert 'offset 2000' in doc['hint']
     assert source['markdown'].startswith(doc['preview']) and len(doc['preview']) < len(source['markdown'])
     receipt = await workspace_call(
         mock_app,
