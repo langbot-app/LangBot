@@ -988,6 +988,7 @@ class BotService:
                 )
                 query._listener_plugins = message_policy_schema.enabled_plugins(policy)
                 object.__setattr__(sample, '_entry_query', query)
+                object.__setattr__(sample, '_selected_route', binding)
                 await self.ap.plugin_connector.require_workspace_context(context)
                 # Same order as runtime: system and plugin commands, then workflow commands.
                 match = await live_bot._match_plugin_command(sample)

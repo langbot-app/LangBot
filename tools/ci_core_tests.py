@@ -22,7 +22,9 @@ UNIT_AREAS = {
     'command': (
         'command',
         'pipeline',
-        # Command settings decide group admission at runtime and in route previews.
+        # Scoped commands share admission, help, route previews and platform menu generation.
+        'platform/test_bot_command_routing.py',
+        'platform/test_platform_command_registration.py',
         'platform/test_group_command_bypass.py',
         'api/service/test_bot_group_commands_and_route_filters.py',
     ),

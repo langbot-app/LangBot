@@ -65,6 +65,7 @@ class ChangeSelectionTests(unittest.TestCase):
         cases = [
             ('docs/en/dev.mdx', {'docs'}, {'core', 'frontend', 'sdk', 'packaging', 'persistence'}),
             ('web/src/components/widget.tsx', {'frontend'}, {'core', 'sdk', 'persistence', 'packaging'}),
+            ('src/langbot/pkg/command/processor.py', {'core', 'plugin_identity', 'plugins'}, {'core_full', 'frontend'}),
             ('src/langbot/pkg/i18n/messages.py', {'core'}, {'core_full', 'frontend', 'sdk', 'persistence'}),
             (
                 'sdk/src/langbot_plugin/runtime/file.py',
