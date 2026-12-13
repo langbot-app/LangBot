@@ -7,11 +7,16 @@ Local reusable workflow callees are checked recursively.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import sys
 
 import yaml
 
 SERVICE_MARKERS = ('regression_ci', 'LANGBOT_DATA_ROOT', 'SPACE__URL')
+COMPOSE_START = re.compile(
+    r'(?:^|[;&|])\s*(?:sudo\s+)?docker(?:[ \t]+|-)compose\b[^\n;&|#]*?[ \t](?:up|run|create|start|restart)\b',
+    re.MULTILINE,
+)
 KNOWN_SERVICE_WORKFLOWS = {
     'artifact-accelerated-soak.yml',
     'artifact-qa.yml',
@@ -47,6 +52,8 @@ def _env(value: object) -> dict[object, object]:
 
 
 def _has_marker(value: object) -> bool:
+    if isinstance(value, dict) and COMPOSE_START.search(str(value.get('run', '')).replace('\\\n', ' ')):
+        return True
     return any(marker in _text(value) for marker in SERVICE_MARKERS)
 
 
