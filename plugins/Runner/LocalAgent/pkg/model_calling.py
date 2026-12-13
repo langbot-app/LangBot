@@ -88,6 +88,10 @@ class ModelCallError(Exception):
         return self.code == "deadline_exceeded"
 
 
+class ModelSetupError(ModelCallError):
+    """No provider output was committed. Another configured model may be attempted."""
+
+
 def is_context_overflow_error(error: Exception) -> bool:
     """Best-effort provider-neutral context overflow detection."""
     text = str(error)
@@ -180,6 +184,26 @@ async def _build_llm_tool(
         return None
 
 
+_Response = typing.TypeVar("_Response")
+
+
+async def _first_response(
+    model_ids: list[str], attempt: typing.Callable[[str], typing.Awaitable[_Response]]
+) -> tuple[_Response, str]:
+    """Try only the supplied candidates, and only until the first provider output."""
+    if not model_ids:
+        raise ModelCallError("No model configured")
+    for index, model_id in enumerate(model_ids):
+        try:
+            return await attempt(model_id), model_id
+        except Exception as exc:
+            if is_deadline_exceeded_error(exc):
+                raise model_call_error_from_exception(exc) from exc
+            if index == len(model_ids) - 1:
+                raise ModelSetupError(f"All models failed. Last error: {exc}", retryable=True) from exc
+            logger.warning("LLM model failed; falling back to next configured model: %s", model_id, exc_info=True)
+
+
 async def invoke_with_fallback(
     api: RunnerAPIProxy,
     model_ids: list[str],
@@ -188,48 +212,8 @@ async def invoke_with_fallback(
     remove_think: bool = False,
     reasoning_levels: dict[str, str] | None = None,
 ) -> tuple[Message, str]:
-    """Invoke LLM with sequential fallback on failure.
-
-    Args:
-        api: RunnerAPIProxy for authorized access
-        model_ids: Ordered list of model IDs to try
-        messages: Conversation messages for LLM
-        tools: Optional tools for function calling
-
-    Returns:
-        Tuple of (message from first successful model, committed model ID)
-
-    Raises:
-        ModelCallError: All models failed
-    """
-    if not model_ids:
-        raise ModelCallError("No model configured", retryable=False)
-
-    last_error: Exception | None = None
-    for index, model_id in enumerate(model_ids):
-        try:
-            response = await api.invoke_llm(
-                llm_model_uuid=model_id,
-                messages=normalize_provider_message_roles(messages),
-                funcs=tools or [],
-                remove_think=remove_think,
-                reasoning_level=(reasoning_levels or {}).get(model_id, "provider_default"),
-            )
-            return response, model_id
-        except Exception as e:
-            last_error = e
-            if is_deadline_exceeded_error(e):
-                raise model_call_error_from_exception(e)
-            if index < len(model_ids) - 1:
-                logger.warning("LLM model failed; falling back to next configured model: %s", model_id, exc_info=True)
-            else:
-                logger.warning("LLM model failed and no fallback remains: %s", model_id, exc_info=True)
-            continue
-
-    raise ModelCallError(
-        f"All models failed. Last error: {last_error}",
-        retryable=True,
-    )
+    """Invoke via the message-only API, retaining the ID of the successful model."""
+    return await _invoke(api.invoke_llm, model_ids, messages, tools, remove_think, reasoning_levels)
 
 
 async def invoke_with_fallback_result(
@@ -240,37 +224,24 @@ async def invoke_with_fallback_result(
     remove_think: bool = False,
     reasoning_levels: dict[str, str] | None = None,
 ) -> tuple[LLMCallResult, str]:
-    if not model_ids:
-        raise ModelCallError("No model configured", retryable=False)
+    invoke = getattr(api, "invoke_llm_with_usage", None)
+    if not callable(invoke):
+        invoke = api.invoke_llm
+    return await _invoke(invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize_llm_call_result)
 
-    last_error: Exception | None = None
-    for index, model_id in enumerate(model_ids):
-        try:
-            invoke = getattr(api, "invoke_llm_with_usage", None)
-            if not callable(invoke):
-                invoke = api.invoke_llm
-            response = await invoke(
-                llm_model_uuid=model_id,
-                messages=normalize_provider_message_roles(messages),
-                funcs=tools or [],
-                remove_think=remove_think,
-                reasoning_level=(reasoning_levels or {}).get(model_id, "provider_default"),
-            )
-            return normalize_llm_call_result(response), model_id
-        except Exception as e:
-            last_error = e
-            if is_deadline_exceeded_error(e):
-                raise model_call_error_from_exception(e)
-            if index < len(model_ids) - 1:
-                logger.warning("LLM model failed; falling back to next configured model: %s", model_id, exc_info=True)
-            else:
-                logger.warning("LLM model failed and no fallback remains: %s", model_id, exc_info=True)
-            continue
 
-    raise ModelCallError(
-        f"All models failed. Last error: {last_error}",
-        retryable=True,
-    )
+async def _invoke(invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize=None):
+    async def attempt(model_id):
+        response = await invoke(
+            llm_model_uuid=model_id,
+            messages=normalize_provider_message_roles(messages),
+            funcs=tools or [],
+            remove_think=remove_think,
+            reasoning_level=(reasoning_levels or {}).get(model_id, "provider_default"),
+        )
+        return normalize(response) if normalize else response
+
+    return await _first_response(model_ids, attempt)
 
 
 class StreamingModelCaller:
@@ -332,108 +303,41 @@ class StreamingModelCaller:
                 async for item in output:
                     yield item
         finally:
-            if self._active_stream is not None:
-                close = getattr(self._active_stream, "aclose", None)
-                if close is not None:
-                    await close()
-                self._active_stream = None
+            await self._close_stream()
+
+    async def _close_stream(self) -> None:
+        stream, self._active_stream = self._active_stream, None
+        close = getattr(stream, "aclose", None)
+        if close is not None:
+            await close()
+
+    async def _open_stream(self, model_id: str) -> MessageChunk:
+        await self._close_stream()
+        self._provider_specific_fields = {}
+        self._usage = None
+        invoke = getattr(self.api, "invoke_llm_stream_events", None)
+        if not callable(invoke):
+            invoke = self.api.invoke_llm_stream
+        self._active_stream = invoke(
+            llm_model_uuid=model_id,
+            messages=normalize_provider_message_roles(self.messages),
+            funcs=self.tools,
+            remove_think=self.remove_think,
+            reasoning_level=self.reasoning_levels.get(model_id, "provider_default"),
+        )
+        try:
+            return await self._next_model_chunk(self._active_stream)
+        except StopAsyncIteration as exc:
+            raise ModelCallError(f"Model {model_id} stream ended before first chunk", retryable=True) from exc
 
     async def _stream(self) -> typing.AsyncGenerator[tuple[MessageChunk, bool], None]:
-        """Stream chunks with accumulation.
-
-        Fallback rules:
-        - Before first chunk: can fallback to next model on failure
-        - After first chunk (committed): no fallback, failure is terminal
-
-        Yields:
-            Tuple of (MessageChunk, is_delta) where is_delta=False for final accumulated chunk
-        """
-        if not self.model_ids:
-            raise ModelCallError("No model configured", retryable=False)
-
-        # Try each model until one succeeds (before first chunk)
-        stream = None
-        last_error: Exception | None = None
-        model_id = None
-        stream_finished = False
-
-        for model_id in self.model_ids:
-            self._provider_specific_fields = {}
-            try:
-                if self._active_stream is not None:
-                    close = getattr(self._active_stream, "aclose", None)
-                    if close is not None:
-                        await close()
-                # Try to get first chunk to verify stream works
-                stream_invoke = getattr(self.api, "invoke_llm_stream_events", None)
-                if not callable(stream_invoke):
-                    stream_invoke = self.api.invoke_llm_stream
-                stream = stream_invoke(
-                    llm_model_uuid=model_id,
-                    messages=normalize_provider_message_roles(self.messages),
-                    funcs=self.tools,
-                    remove_think=self.remove_think,
-                    reasoning_level=self.reasoning_levels.get(model_id, "provider_default"),
-                )
-                self._active_stream = stream
-                first_chunk = await self._next_model_chunk(stream)
-                # First chunk received - model is now committed
-                self._committed_model_id = model_id
-
-                # Yield first chunk
-                chunk, is_final = self._process_chunk(first_chunk)
-                stream_finished = is_final
-                yield chunk, not is_final
-
-                # BREAK THE FALLBACK LOOP - we are now committed
-                break
-
-            except StopAsyncIteration:
-                # Empty stream before any model-visible chunk is a model failure.
-                last_error = ModelCallError(
-                    f"Model {model_id} stream ended before first chunk",
-                    retryable=True,
-                )
-                if model_id != self.model_ids[-1]:
-                    logger.warning(
-                        "Streaming LLM model ended before first chunk; falling back to next configured model: %s",
-                        model_id,
-                    )
-                else:
-                    logger.warning(
-                        "Streaming LLM model ended before first chunk and no fallback remains: %s",
-                        model_id,
-                    )
-                continue
-            except Exception as e:
-                # Failure before first chunk - try next model
-                last_error = e
-                if is_deadline_exceeded_error(e):
-                    raise model_call_error_from_exception(e)
-                if model_id != self.model_ids[-1]:
-                    logger.warning(
-                        "Streaming LLM model failed before first chunk; falling back to next configured model: %s",
-                        model_id,
-                        exc_info=True,
-                    )
-                else:
-                    logger.warning(
-                        "Streaming LLM model failed before first chunk and no fallback remains: %s",
-                        model_id,
-                        exc_info=True,
-                    )
-                continue
-        else:
-            # All models failed before first chunk
-            raise ModelCallError(
-                f"All models failed during streaming setup. Last error: {last_error}",
-                retryable=True,
-            )
-
-        # Continue with rest of stream (no fallback allowed after this point)
-        # Any failure here is terminal for the run
+        first_chunk, model_id = await _first_response(self.model_ids, self._open_stream)
+        self._committed_model_id = model_id
+        # No retry or fallback once a provider produced a usable chunk.
         try:
-            async for raw_stream_item in stream:
+            chunk, stream_finished = self._process_chunk(first_chunk)
+            yield chunk, not stream_finished
+            async for raw_stream_item in self._active_stream:
                 raw_chunk, usage = _normalize_stream_chunk(raw_stream_item)
                 if usage is not None:
                     self._usage = usage

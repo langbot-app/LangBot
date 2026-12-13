@@ -24,7 +24,7 @@ async def test_count_failure_continues_assembly_and_model_turn(caplog):
     api.count_tokens = AsyncMock(side_effect=RuntimeError("tokenizer unavailable"))
     ctx = make_context(config={"model": {"primary": "model-1"}, "date-grounding": False}, input_text="你好 hello")
     assembly = await AgentRunAssembler(api, ctx).assemble()
-    prepared = await assembly.hooks.prepare_model_turn(assembly.messages)
+    prepared = await assembly.hooks.prepare_model_turn([])
     assert prepared[-1].content == "你好 hello"
     assert api.count_tokens.await_count == 1
     assert "conservative" in caplog.text
@@ -101,4 +101,38 @@ async def test_unshrinkable_tool_schemas_fail_closed():
             ContextBudget(window_tokens=1000, reserve_tokens=100), token_counter=counter
         ).compact_async(
             prompt_messages=[], history_messages=[], current_messages=[Message(role="user", content="hello")]
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["mixed-media", "parallel-tools"])
+async def test_schema_cost_cannot_silently_drop_part_of_the_current_turn(case):
+    from pkg.agent_core import ToolCallRequest
+
+    async def count(messages, funcs, **kwargs):
+        tokens = 80 if funcs else 0
+        for m in messages:
+            tokens += 8
+            if isinstance(m.content, list):
+                tokens += sum(40 if c.type == "image_url" else 1 for c in m.content)
+        return tokens
+
+    if case == "mixed-media":
+        parts = [ContentElement.from_text("inspect"), ContentElement.from_image_url("https://example.com/input")]
+        current = [Message(role="user", content=parts)]
+        error = "Attachment content"
+    else:
+        calls = [ToolCallRequest(i, "echo", "{}").to_tool_call() for i in ("a", "b")]
+        current = [
+            Message(role="assistant", content="", tool_calls=calls),
+            Message(role="tool", tool_call_id="a", content="ok"),
+            Message(role="tool", tool_call_id="b", content="ok"),
+        ]
+        error = "current tool results"
+    api = FakeRunnerAPIProxy()
+    api.count_tokens = AsyncMock(side_effect=count)
+    counter = HostContextTokenCounter(api, "model", [{"name": "echo"}])
+    with pytest.raises(ContextTokenCounterRequiredError, match=error):
+        await ContextCompactor(ContextBudget(window_tokens=100, reserve_tokens=0), token_counter=counter).compact_async(
+            prompt_messages=[], history_messages=[], current_messages=current
         )

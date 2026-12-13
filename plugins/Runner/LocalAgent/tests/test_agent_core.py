@@ -1496,6 +1496,7 @@ async def test_streaming_empty_first_answer_falls_back_to_next_model():
     final = [e.message for e in events if e.type == AgentLoopEventType.MESSAGE_END and e.message is not None]
     assert final[-1].content == "Hello from fallback"
     assert all(m.content.strip() for m in loop.messages if m.role == "assistant")
+    assert [e.chunk.content for e in events if e.type == AgentLoopEventType.MESSAGE_UPDATE] == ["Hello from fallback"]
 
 
 @pytest.mark.asyncio
@@ -1529,7 +1530,7 @@ async def test_non_streaming_empty_first_answer_falls_back_then_fails():
 
     events = await _collect_events(loop)
 
-    assert adapter.calls == [["model-1", "model-2"], ["model-2"]]
+    assert adapter.calls == [["model-1"], ["model-2"]]
     assert events[-1].type == AgentLoopEventType.RUN_FAILED
     assert events[-1].code == "runner.empty_response"
     assert events[-1].usage["model_calls"] == 2

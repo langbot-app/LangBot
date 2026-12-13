@@ -10,7 +10,8 @@ from contextlib import aclosing
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 
-from pkg.model_calling import ModelCallError, is_deadline_exceeded_error
+from pkg.messages import copy_message
+from pkg.model_calling import ModelCallError, ModelSetupError, is_deadline_exceeded_error
 
 from .langbot import LangBotModelAdapter, LangBotToolExecutor
 from .types import (
@@ -57,7 +58,7 @@ class AgentLoop:
         self.model_adapter = model_adapter
         self.tool_executor = tool_executor
         self.model_ids = list(model_ids)
-        self.messages = [message.model_copy(deep=True) for message in messages]
+        self.messages = [copy_message(message) for message in messages]
         self._model_only_messages: list[Message] = []
         self._follow_up: list[Message] = []
         self._prepared_model_messages = list(self.messages)
@@ -106,7 +107,7 @@ class AgentLoop:
         if self._follow_up and messages[end - len(self._follow_up) : end] != self._follow_up:
             raise ModelCallError("Context budget cannot fit pending steering input")
         self._prepared_model_messages = messages
-        self.messages = [message.model_copy(deep=True) for message in messages[:end]]
+        self.messages = [copy_message(message) for message in messages[:end]]
 
     async def _recover_context_overflow(self, error: ModelCallError) -> bool:
         messages = await self.hooks.recover_context_overflow(self._prepared_model_messages, error)
@@ -117,9 +118,6 @@ class AgentLoop:
         except ModelCallError:
             return False
         return True
-
-    def _should_execute_serially(self) -> bool:
-        return self.tool_execution_mode == ToolExecutionMode.SERIAL
 
     def _record_usage(self, usage: dict[str, typing.Any] | None) -> None:
         if not usage:
@@ -158,7 +156,7 @@ class AgentLoop:
             prepared_calls.append(prepared)
 
         outcomes_by_source_order: list[ToolExecutionOutcome | None] = [None] * len(prepared_calls)
-        if self._should_execute_serially():
+        if self.tool_execution_mode == ToolExecutionMode.SERIAL:
             for index, prepared in enumerate(prepared_calls):
                 yield AgentLoopEvent.tool_execution_start(prepared.request, prepared.parameters)
                 _, outcome = await self._execute_prepared_tool_call(index, prepared)
@@ -256,7 +254,10 @@ class AgentLoop:
                 turn = None
                 try:
                     await self._prepare_model_turn()
-                    async with aclosing(self._model_events(model_ids, committed_model_id, visible_prefix)) as stream:
+                    # Each candidate needs its own tokenizer, tool set and input budget.
+                    async with aclosing(
+                        self._model_events(model_ids[:1], committed_model_id, visible_prefix)
+                    ) as stream:
                         async for event in stream:
                             if event.type == ModelTurnEventType.MESSAGE_DELTA and event.chunk is not None:
                                 stream_started = True
@@ -265,7 +266,28 @@ class AgentLoop:
                                 turn = event.result
                     if turn is None:
                         raise ModelCallError("Model stream ended without a final message")
+                    self._record_usage(turn.usage)
+                    if not tool_iterations and is_empty_model_turn(turn):
+                        if len(model_ids) > 1 and not stream_started:
+                            raise ModelSetupError("Model returned an empty response")
+                        yield self._empty_response_failed_event(turn)
+                        return
+                    if (
+                        turn.tool_calls
+                        and (turn.message.provider_specific_fields or {}).get("finish_reason") == "length"
+                    ):
+                        # Even a valid JSON prefix can belong to a truncated batch.
+                        raise ModelCallError("Model output limit reached before tool calls finished")
+                    break
                 except ModelCallError as e:
+                    if isinstance(e, ModelSetupError) and not stream_started and len(model_ids) > 1:
+                        logger.warning(
+                            "Model %s failed before output, trying %s", model_ids[0], model_ids[1], exc_info=True
+                        )
+                        model_ids = model_ids[1:]
+                        self.hooks.on_fallback(model_ids[0])
+                        context_retry_used = False
+                        continue
                     if not stream_started and not context_retry_used and await self._recover_context_overflow(e):
                         context_retry_used = True
                         continue
@@ -279,28 +301,6 @@ class AgentLoop:
                 except Exception as e:
                     yield AgentLoopEvent.run_failed(str(e), code="runner.error", usage=self._current_usage())
                     return
-
-                self._record_usage(turn.usage)
-                if turn.tool_calls and (turn.message.provider_specific_fields or {}).get("finish_reason") == "length":
-                    # Even a valid JSON prefix can belong to a truncated batch.
-                    yield AgentLoopEvent.run_failed(
-                        "Model output limit reached before tool calls finished",
-                        code="runner.llm_error",
-                        usage=self._current_usage(),
-                    )
-                    return
-                if tool_iterations or not is_empty_model_turn(turn):
-                    break
-                remaining = _models_after(model_ids, turn.committed_model_id)
-                if committed_model_id is not None or not remaining:
-                    yield self._empty_response_failed_event(turn)
-                    return
-                logger.warning(
-                    "Model %s returned an empty response; falling back to next configured model",
-                    turn.committed_model_id,
-                )
-                model_ids = remaining
-                context_retry_used = False
 
             if turn.committed_model_id is not None:
                 committed_model_id = turn.committed_model_id
@@ -381,12 +381,6 @@ def is_empty_model_turn(model_turn: ModelTurnResult) -> bool:
         if (getattr(element, "text", None) or "").strip():
             return False
     return True
-
-
-def _models_after(model_ids: list[str], model_id: str | None) -> list[str]:
-    if model_id is None or model_id not in model_ids:
-        return []
-    return list(model_ids[model_ids.index(model_id) + 1 :])
 
 
 def _merge_usage(

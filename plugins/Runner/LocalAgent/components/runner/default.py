@@ -249,12 +249,9 @@ class DefaultRunner(Runner):
             if needs_box and ctx.input.attachments:
                 await interrupt_checker.wait_for(box.prepare(), deadline=deadline)
             assembly = await interrupt_checker.wait_for(
-                AgentRunAssembler(api, ctx).assemble(),
+                AgentRunAssembler(api, ctx).assemble(box if needs_box else None),
                 deadline=deadline,
             )
-            if needs_box:
-                box.install_tool(assembly)
-                assembly.tool_executor.api = box
         except NoAuthorizedModelError as exc:
             yield RunnerResult.run_failed(
                 ctx.run_id,
@@ -333,7 +330,8 @@ class DefaultRunner(Runner):
             ),
             tool_executor=assembly.tool_executor,
             model_ids=assembly.model_ids,
-            messages=assembly.messages,
+            # The first request is built from the original frame by the model-specific hook.
+            messages=[],
             tools=assembly.tools,
             streaming=assembly.streaming,
             max_tool_iterations=assembly.max_tool_iterations,

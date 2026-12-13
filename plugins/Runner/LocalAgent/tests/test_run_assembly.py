@@ -158,8 +158,9 @@ async def test_assembler_builds_authorized_loop_inputs() -> None:
     assert assembly.max_tool_iterations == 7
     assert assembly.tool_execution_mode == "serial"
     assert assembly.remove_think is True
-    assert [message.role for message in assembly.messages] == ["system", "user"]
-    assert assembly.messages[-1].content == "hello"
+    messages = await assembly.hooks.prepare_model_turn([])
+    assert [message.role for message in messages] == ["system", "user"]
+    assert messages[-1].content == "hello"
     api.get_tool_detail.assert_awaited_once_with("qa_plugin_echo")
 
 
@@ -263,15 +264,16 @@ async def test_assembler_includes_delivery_guidance_in_model_system_prompt(autom
 
     assembly = await AgentRunAssembler(api, ctx).assemble()
 
-    assert assembly.messages[0].role == "system"
-    assert "Be helpful." in assembly.messages[0].content
-    assert ("you must call `event_reply`" in assembly.messages[0].content) is not automatic_reply
-    assert assembly.messages[-1].content == "hello"
+    messages = await assembly.hooks.prepare_model_turn([])
+    assert messages[0].role == "system"
+    assert "Be helpful." in messages[0].content
+    assert ("you must call `event_reply`" in messages[0].content) is not automatic_reply
+    assert messages[-1].content == "hello"
     tool_names = {tool.name for tool in assembly.tools}
     assert "event_reply" in tool_names
     assert ("ws_bot__list" in tool_names) is (workspace_mode == "direct")
     assert ("workspace_call" in tool_names) is (workspace_mode == "progressive")
-    assert ("follow progressive disclosure" in assembly.messages[0].content) is (workspace_mode == "progressive")
+    assert ("follow progressive disclosure" in messages[0].content) is (workspace_mode == "progressive")
 
 
 @pytest.mark.asyncio
@@ -350,9 +352,10 @@ async def test_event_data_reaches_model_context(event_type):
     ctx.event.event_type = event_type
     ctx.event.data = {"probe": "E2E-42", "nested": {"member_id": "member-1"}}
     assembly = await AgentRunAssembler(api, ctx).assemble()
-    facts = assembly.messages[-2]
+    messages = await assembly.hooks.prepare_model_turn([])
+    facts = messages[-2]
     assert facts.role == "user"
     assert event_type in facts.content
     assert '"probe": "E2E-42"' in facts.content
     assert '"member_id": "member-1"' in facts.content
-    assert assembly.messages[-1].content == "Read probe"
+    assert messages[-1].content == "Read probe"

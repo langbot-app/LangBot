@@ -508,6 +508,16 @@ def test_local_runner_compacts_history_and_persists_checkpoint(local_agent):
         assert checkpoint['tokens_before'] > 600
 
 
+def _assert_tool_schemas_counted(requester):
+    # The fixture records both sides of the SDK boundary. A messages-only
+    # count must not pass just because the final answer has the sentinel.
+    counted = [
+        [part['name'] for part in payload if 'parameters' in part] for payload in requester._count_tokens_payloads
+    ]
+    issued = [[tool.name for tool in call['funcs']] for call in requester._invoke_payloads if call['funcs']]
+    assert issued and all(names in counted for names in issued)
+
+
 def test_local_runner_compacts_without_persisting_artifact_bytes(
     local_agent,
     capfd,
@@ -572,7 +582,8 @@ def test_local_runner_compacts_without_persisting_artifact_bytes(
                     'runner_config': {
                         LOCAL_RUNNER_ID: {
                             'model': {'primary': FAKE_MODEL_UUID, 'fallbacks': []},
-                            'context-window-tokens': 5700,
+                            # Preserve the original message budget plus the fixture's eight tool schemas.
+                            'context-window-tokens': 5700 + 1236,
                             'context-reserve-tokens': 400,
                             'context-keep-recent-tokens': 160,
                             'context-summary-tokens': 240,
@@ -695,6 +706,7 @@ def test_local_runner_compacts_without_persisting_artifact_bytes(
             {'conversation_id': session, 'text': 'Read the previous document.', 'artifact_ids': [pdf_asset['id']]},
         )
         assert final['final_text'] == 'Text read after compaction.'
+        _assert_tool_schemas_counted(fake)
         payloads = model_input_texts(fake)
         assert 'HISTORY PRESSURE' in ' '.join(payloads[boundary])
         assert pdf.marker not in ' '.join(payloads[boundary])
@@ -814,8 +826,8 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(local_age
                 'retrieval-top-k': 1,
                 'max-tool-iterations': 4,
                 'tool-execution-mode': 'serial',
-                # Room for the local-time and reminder guidance in the system prompt.
-                'context-window-tokens': 1050,
+                # Preserve the original message budget plus the lookup and attachment schemas.
+                'context-window-tokens': 1050 + 310,
                 'context-reserve-tokens': 300,
                 'context-keep-recent-tokens': 140,
                 'context-summary-tokens': 260,
@@ -823,6 +835,7 @@ def test_local_runner_combines_rag_compaction_and_multi_turn_tool_loop(local_age
             },
         )
         messages = await run_turn(ap, event, binding)
+        _assert_tool_schemas_counted(fake_requester)
         return (
             messages,
             tool_mgr.calls,

@@ -77,7 +77,7 @@ async def test_initial_assembly_and_model_hook_share_counts():
         input_text="request sentinel",
     )
     assembly = await AgentRunAssembler(api, context).assemble()
-    prepared = await assembly.hooks.prepare_model_turn(assembly.messages)
+    prepared = await assembly.hooks.prepare_model_turn([])
 
     assert [(message.role, message.content) for message in prepared] == [
         ("system", "Keep the sentinel"),
@@ -158,3 +158,17 @@ async def test_section_counts_are_opt_in_and_keep_provider_semantics():
     assert details.current_tokens == 44
     assert await assembly.count_token_breakdown(counter) == details
     assert api.count_tokens.await_count == 6
+
+
+@pytest.mark.asyncio
+async def test_recent_history_counts_whole_suffixes_with_one_framing_charge():
+    history = [Message(role="user" if i % 2 == 0 else "assistant", content=str(i)) for i in range(128)]
+    api = FakeRunnerAPIProxy()
+    api.count_tokens = AsyncMock(side_effect=lambda messages, **kw: 10 + 2 * len(messages))
+    counter = HostContextTokenCounter(api, "model", [{"name": "search"}])
+    compactor = ContextCompactor(ContextBudget(), token_counter=counter)
+
+    cut = await compactor._select_first_kept_index_async(history, 138)
+    assert cut == 64
+    assert api.count_tokens.await_count <= 8
+    assert all(not call.kwargs["funcs"] for call in api.count_tokens.await_args_list)

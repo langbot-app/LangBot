@@ -1205,27 +1205,29 @@ class TestContextCompaction:
                 },
             }
         ]
-        budget = ContextBudget(
-            window_tokens=80,
-            reserve_tokens=20,
-            keep_recent_tokens=8,
-            summary_tokens=20,
-        )
-
-        assembly = await ContextCompactor(
-            budget,
-            token_counter=HostContextTokenCounter(fake_api, "model-1", large_tools),
-        ).compact_async(
+        overhead = await fake_api._count_tokens("model-1", [], large_tools)
+        budget = ContextBudget(window_tokens=overhead + 80, reserve_tokens=20, keep_recent_tokens=8, summary_tokens=20)
+        counter = HostContextTokenCounter(fake_api, "model-1", large_tools)
+        assembly = await ContextCompactor(budget, token_counter=counter).compact_async(
             prompt_messages=[Message(role="system", content="static policy " * 200)],
             history_messages=[],
             current_messages=[Message(role="user", content="current request must survive")],
         )
 
-        assert assembly.messages
-        assert assembly.messages[-1].role == "user"
         assert assembly.messages[-1].content == "current request must survive"
-        assert fake_api.count_tokens.await_args_list
-        assert all(call.kwargs.get("funcs") == [] for call in fake_api.count_tokens.await_args_list)
+        assert assembly.tokens_before > budget.input_tokens >= assembly.tokens_after
+        assert assembly.tokens_after == await fake_api._count_tokens("model-1", assembly.messages, large_tools)
+        assert fake_api.count_tokens.await_args_list[0].kwargs["funcs"] == large_tools
+        details = await assembly.count_token_breakdown(counter)
+        assert details.current_tokens == estimate_messages_tokens([assembly.messages[-1]])
+        assert await counter.count_slice(assembly.messages) == assembly.tokens_after - overhead
+
+        # Even an exact fit for the schemas alone must not evict the user input.
+        for room in (80, overhead):
+            with pytest.raises(ContextTokenCounterRequiredError, match="exceeds"):
+                await ContextCompactor(
+                    ContextBudget(window_tokens=room, reserve_tokens=0), token_counter=counter
+                ).compact_async(prompt_messages=[], history_messages=[], current_messages=assembly.messages[-1:])
 
     @pytest.mark.asyncio
     async def test_async_compaction_requires_host_token_counter(self):

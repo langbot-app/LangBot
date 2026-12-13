@@ -385,6 +385,10 @@ async def test_real_sdk_master_parity_request_contract(sdk_runtime, streaming):
     model_calls = [data for action, data in sdk_runtime.calls if action in {"stream", "invoke"}]
     assert [data["llm_model_uuid"] for data in model_calls] == ["primary", "fallback", "fallback"]
     assert context.config["model"]["reasoning"] == reasoning
+    counted = [data for action, data in sdk_runtime.calls if action == "count_tokens" and data["funcs"]]
+    assert [(c["llm_model_uuid"], c["funcs"]) for c in counted] == [
+        (call["llm_model_uuid"], call["funcs"]) for call in model_calls
+    ]
     for action, payload in sdk_runtime.calls:
         if action in {"invoke", "stream", "count_tokens"}:
             assert payload["reasoning_level"] == reasoning[payload["llm_model_uuid"]]

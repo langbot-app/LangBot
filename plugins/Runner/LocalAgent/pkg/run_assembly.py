@@ -6,12 +6,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from langbot_plugin.api.agent_tools.external_tools import AgentRunExternalTools
-from langbot_plugin.api.entities.builtin.provider.message import Message
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 from langbot_plugin.api.entities.builtin.runner import RunnerContext
 
 from pkg.agent_core import AgentLoopHooks, LangBotContextHooks, LangBotToolExecutor
 from pkg.agent_core.langbot import LangBotSteeringPuller
+from pkg.box import SANDBOX_TOOLS, LocalAgentBox
 from pkg.config import (
     get_max_tool_iterations,
     get_max_tool_result_chars,
@@ -20,7 +20,13 @@ from pkg.config import (
     model_reasoning_levels,
     parse_model_config,
 )
-from pkg.context_pipeline import ContextAssembler, ContextBudget, HostContextTokenCounter, LLMContextSummarizer
+from pkg.context_pipeline import (
+    ContextAssembler,
+    ContextBudget,
+    ContextCompactor,
+    HostContextTokenCounter,
+    LLMContextSummarizer,
+)
 from pkg.model_calling import build_llm_tools
 from pkg.workspace_tools import WorkspaceToolsManager
 
@@ -39,7 +45,6 @@ class AgentRunAssembly:
     """Everything the LangBot adapter needs to construct an AgentLoop."""
 
     model_ids: list[str]
-    messages: list[Message]
     tools: list[LLMTool]
     tool_executor: LangBotToolExecutor
     hooks: AgentLoopHooks
@@ -56,7 +61,7 @@ class AgentRunAssembler:
         self.api = api
         self.ctx = ctx
 
-    async def assemble(self) -> AgentRunAssembly:
+    async def assemble(self, box: LocalAgentBox | None = None) -> AgentRunAssembly:
         model_ids = self._resolve_model_ids()
         if not model_ids:
             raise NoAuthorizedModelError(NO_AUTHORIZED_MODEL_MESSAGE)
@@ -75,12 +80,6 @@ class AgentRunAssembler:
         max_tool_result_chars = get_max_tool_result_chars(self.ctx.config)
         tool_execution_mode = get_tool_execution_mode(self.ctx.config)
         remove_think = get_remove_think(self.ctx.config)
-        context_budget = ContextBudget.from_context(self.ctx)
-        reasoning_level = model_reasoning_levels(self.ctx.config).get(model_ids[0], "provider_default")
-        summarizer = LLMContextSummarizer(
-            self.api, model_ids[0], remove_think=remove_think, reasoning_level=reasoning_level
-        )
-
         workspace_manager = await WorkspaceToolsManager.discover(self.api, self.ctx)
         workspace_manager.resolve_conflicts(allowed_tools)
 
@@ -109,34 +108,51 @@ class AgentRunAssembler:
             all_allowed_tools.add(spec["name"])
             local_tools[spec["name"]] = read
 
-        token_counter = HostContextTokenCounter(self.api, model_ids[0], tools, reasoning_level=reasoning_level)
-
-        context_assembly = await ContextAssembler(
-            self.api,
-            self.ctx,
-            budget=context_budget,
-            summarizer=summarizer,
-            token_counter=token_counter,
-            workspace_manager=workspace_manager,
-        ).assemble()
-
         tool_executor = LangBotToolExecutor(
-            self.api,
+            box or self.api,
             all_allowed_tools,
             max_result_chars=max_tool_result_chars,
             workspace_manager=workspace_manager,
         )
         tool_executor.local_tools.update(local_tools)
+        if box:
+            box.install_tool(tools, tool_executor)
+
+        # Resolve only attempted models, after all request-level tool schemas are known.
+        levels = model_reasoning_levels(self.ctx.config)
+        contexts = self.ctx.runtime.metadata.get("model_contexts") or {}
+
+        def model_context(model_id: str) -> ContextCompactor:
+            hints = contexts.get(model_id, {})
+            level = levels.get(model_id, "provider_default")
+            funcs = [] if hints.get("supports_tools") is False else tools
+            return ContextCompactor(
+                ContextBudget.from_context(self.ctx, hints),
+                summarizer=LLMContextSummarizer(self.api, model_id, remove_think=remove_think, reasoning_level=level),
+                token_counter=HostContextTokenCounter(self.api, model_id, funcs, reasoning_level=level),
+            )
+
+        primary = model_context(model_ids[0])
+        source = ContextAssembler(
+            self.api,
+            self.ctx,
+            budget=primary.budget,
+            workspace_manager=workspace_manager,
+        )
+        initial_frame = await source.load_frame()
+
         return AgentRunAssembly(
             model_ids=model_ids,
-            messages=context_assembly.messages,
             tools=tools,
             tool_executor=tool_executor,
             hooks=LangBotContextHooks(
-                context_budget,
-                summarizer=summarizer,
-                token_counter=token_counter,
+                primary.budget,
+                summarizer=primary.summarizer,
+                token_counter=primary.token_counter,
                 steering_puller=LangBotSteeringPuller(self.api),
+                fallback_context=model_context,
+                initial_frame=initial_frame,
+                store_checkpoint=source.store_checkpoint,
             ),
             streaming=self._streaming_supported(),
             max_tool_iterations=max_tool_iterations,
@@ -149,8 +165,6 @@ class AgentRunAssembler:
         return parse_model_config(self.ctx.config.get("model"), allowed_model_ids)
 
     def _allowed_tool_names(self) -> set[str]:
-        from pkg.box import SANDBOX_TOOLS
-
         names = {tool.tool_name for tool in self.api.get_allowed_tools()}
         if not self.ctx.config.get("box-enabled", True) or not self.ctx.context.available_apis.box:
             names -= SANDBOX_TOOLS
