@@ -565,22 +565,15 @@ async def test_streaming_loop_pulls_steering_after_tool_batch():
         async def call_tool(self, *, tool_name, parameters):
             return {"value": "done"}
 
-    class SteeringPuller:
-        def __init__(self):
-            self.calls = 0
-
-        async def pull_messages(self, *, mode="all"):
-            self.calls += 1
-            if self.calls == 1:
-                return [Message(role="user", content="steering follow-up")]
-            return []
+    api = ToolAPI()
+    api.steering_pull = AsyncMock(side_effect=[{"items": [{"input": {"text": "steering follow-up"}}]}, {"items": []}])
 
     class NoopTokenCounter:
         async def count(self, messages: list[Message]) -> int:
             return 0
 
     model_adapter = RecordingModelAdapter()
-    steering_puller = SteeringPuller()
+    steering_puller = LangBotSteeringPuller(api)
     loop = AgentLoop(
         model_adapter=model_adapter,
         tool_executor=LangBotToolExecutor(ToolAPI(), {"sleep_tool"}),
@@ -598,7 +591,7 @@ async def test_streaming_loop_pulls_steering_after_tool_batch():
 
     events = await _collect_events(loop)
 
-    assert steering_puller.calls == 2
+    assert api.steering_pull.await_count == 2
     assert len(model_adapter.messages_by_turn) == 2
     assert any(
         message.role == "user" and message.content == "steering follow-up"
