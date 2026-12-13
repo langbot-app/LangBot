@@ -47,8 +47,17 @@ async def provider(monkeypatch):
             (request.method, await request.json() if request.method == "POST" else None)
         )
         if request.method == "GET" and request.path == "/v2/sandboxes":
+            if state.get("list_error"):
+                return web.Response(status=503)
             return web.json_response([])
+        if request.path.endswith("/connect") and state.get("missing_on_resume"):
+            return web.json_response({"code": 404, "message": "gone"}, status=404)
         if request.method == "POST":
+            if request.path.removeprefix("/v2") == "/sandboxes" and state.get(
+                "missing_on_resume"
+            ):
+                sandbox["sandboxID"] = "replacement"
+                state["state"] = "running"
             # CubeSandbox omits endAt unless the client supplies a timeout.
             if calls[-1][1].get("timeout") and not state.pop("omit_end_at", False):
                 state["endAt"] = "2026-01-01T01:00:00Z"
@@ -228,8 +237,9 @@ async def managed_runtime(tmp_path):
 @pytest.mark.parametrize(
     "source,runtime_ttl,explicit,expected",
     [
-        ("platform", 300, None, 300),
-        ("platform", 120, None, 120),
+        ("platform", 300, None, 450),
+        ("platform", 120, None, 270),
+        ("platform", 86400, None, 86400),
         ("platform", 300, 87, 87),
         ("workspace", 300, None, None),
     ],
@@ -248,8 +258,96 @@ async def test_managed_create_timeout(
         assert calls[0][1].get("timeout") == expected
         session = runtime._sessions[created["session_id"]]
         assert session.info._e2b_timeout_sec == expected
+        assert session.idle_ttl_sec == (
+            runtime_ttl if source == "platform" and explicit is None else explicit
+        )
         assert spec.idle_ttl_sec == explicit
     finally:
+        await runtime.shutdown()
+
+
+async def test_platform_reaper_owns_default_expiry(
+    provider, tmp_path, monkeypatch, caplog
+):
+    _, calls, spec = provider
+    runtime = await managed_runtime(tmp_path)
+    try:
+        created = await runtime.create_session(spec, _CONTEXT)
+        session = runtime._sessions[created["session_id"]]
+        session.managed_turns = set()
+        monkeypatch.setattr(session.backend, "pause_managed_session", AsyncMock())
+        await runtime._pause_managed_session(session)
+        before = runtime.peek_usage_records()
+        session.info.last_used_at -= dt.timedelta(seconds=280)
+        async with runtime._lock:
+            assert not await runtime._reap_expired_sessions_locked()
+        session.info.last_used_at -= dt.timedelta(seconds=21)
+        with caplog.at_level(logging.INFO):
+            async with runtime._lock:
+                jobs = await runtime._reap_expired_sessions_locked()
+        assert "box_e2b_idle_expiry sandbox_ref=" in caplog.text
+        assert "runtime_ttl_sec=300 provider_timeout_sec=450" in caplog.text
+        assert len(jobs) == 1
+        await runtime._wait_for_session_cleanups(jobs)
+        assert not runtime.get_sessions()
+        assert [method for method, _ in calls][-2:] == ["DELETE", "GET"]
+        assert runtime.peek_usage_records() == before
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.parametrize("case", ["unbound", "bound", "uncertain"])
+async def test_platform_resume_missing(provider, tmp_path, monkeypatch, caplog, case):
+    state, calls, spec = provider
+    runtime = await managed_runtime(tmp_path)
+    try:
+        first = await runtime.create_session(spec, _CONTEXT)
+        session = runtime._sessions[first["session_id"]]
+        session.managed_turns = set()
+        monkeypatch.setattr(session.backend, "pause_managed_session", AsyncMock())
+        await runtime._pause_managed_session(session)
+        before = runtime.peek_usage_records()
+        state.update(
+            state="gone", missing_on_resume=True, list_error=case == "uncertain"
+        )
+        with caplog.at_level(logging.INFO):
+            if case == "unbound":
+                second = await runtime.create_session(spec, _CONTEXT)
+                assert second["session_generation"] != first["session_generation"]
+                assert (
+                    runtime._sessions[first["session_id"]].info.backend_session_id
+                    == "replacement"
+                )
+                assert [method for method, _ in calls][-7:] == [
+                    "POST",
+                    "GET",
+                    "GET",
+                    "DELETE",
+                    "GET",
+                    "POST",
+                    "GET",
+                ]
+            else:
+                if case == "bound":
+                    spec = spec.model_copy(
+                        update={
+                            "expected_session_generation": first["session_generation"]
+                        }
+                    )
+                with pytest.raises(
+                    BoxSessionNotFoundError if case == "bound" else BoxError
+                ):
+                    await runtime.create_session(spec, _CONTEXT)
+                assert runtime._sessions[first["session_id"]] is session
+                assert sum(method == "POST" for method, _ in calls) == 2
+                assert not any(method == "DELETE" for method, _ in calls)
+        assert runtime.peek_usage_records() == before
+        events = [r.message for r in caplog.records if "box_e2b_resume " in r.message]
+        assert len(events) == 1 and "sandbox_ref=" in events[0]
+        assert "test-sbx" not in events[0] and "test-key" not in events[0]
+        assert ("outcome=confirmed_missing" in events[0]) == (case != "uncertain")
+    finally:
+        state.pop("list_error", None)
         await runtime.shutdown()
 
 
