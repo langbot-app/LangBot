@@ -13,6 +13,7 @@ from langbot.pkg.api.http.service.agent import (
     PIPELINE_EVENT_PATTERNS,
     AgentService,
 )
+from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
 from langbot.pkg.agent.runner.platform_tools import PLATFORM_TOOL_DEFINITIONS, default_agent_platform_tools
 from langbot.pkg.api.http.service.model import LLMModelsService
 from langbot.pkg.api.http.context import ExecutionContext
@@ -559,6 +560,63 @@ class TestAgentServiceListAndLookup:
 
 
 class TestAgentServiceCreateUpdateDelete:
+    @pytest.fixture
+    def knowledge_runner(self):
+        return RunnerDescriptor(
+            id='plugin:test/runner/default',
+            usages=['agent'],
+            source='plugin',
+            label={'en_US': 'Test Runner'},
+            plugin_author='test',
+            plugin_name='runner',
+            runner_name='default',
+            config_schema=[
+                {'name': 'model', 'type': 'model-fallback-selector'},
+                {'name': 'knowledge-bases', 'type': 'knowledge-base-multi-selector'},
+            ],
+            capabilities={'tool_calling': True, 'knowledge_retrieval': True},
+            permissions={'tools': ['call'], 'knowledge_bases': ['retrieve']},
+        )
+
+    @pytest.mark.parametrize(
+        ('parameters', 'expected_mode'),
+        [
+            (None, 'agentic'),
+            ({'knowledge-bases': []}, 'agentic'),
+            ({'knowledge-bases': ['guide']}, 'agentic'),
+            ({'knowledge-retrieval-mode': 'automatic'}, 'automatic'),
+        ],
+    )
+    async def test_new_agents_default_to_agentic_retrieval(self, knowledge_runner, parameters, expected_mode):
+        app = _make_app()
+        runner = knowledge_runner
+        app.runner_registry.list_runners.return_value = [runner]
+        app.runner_registry.get.return_value = runner
+        app.llm_model_service.get_default_model = AsyncMock(return_value='primary')
+        data = {'name': 'Support'}
+        if parameters is not None:
+            data['config'] = {
+                'runner': {'id': runner.id},
+                'runner_config': {runner.id: parameters, 'plugin:test/other/default': {}},
+            }
+        await AgentService(app).create_agent(WORKSPACE_UUID, data)
+        configs = _compiled_params(app.persistence_mgr.execute_async.await_args.args[0])['config']['runner_config']
+        assert configs[runner.id]['knowledge-retrieval-mode'] == expected_mode
+        assert configs[runner.id]['model']['primary'] == 'primary'
+        if parameters is not None:
+            assert configs['plugin:test/other/default'] == {}
+            assert 'model' not in parameters
+
+    async def test_update_preserves_legacy_retrieval(self, knowledge_runner):
+        app = _make_app()
+        app.runner_registry.get.return_value = knowledge_runner
+        app.persistence_mgr.execute_async.side_effect = [_result(first_item=_agent_row()), Mock()]
+        runner_id = knowledge_runner.id
+        legacy = {'runner': {'id': runner_id}, 'runner_config': {runner_id: {'knowledge-bases': ['guide']}}}
+        await AgentService(app).update_agent(WORKSPACE_UUID, 'agent-1', {'config': legacy})
+        updated = _compiled_update_values(app.persistence_mgr.execute_async.await_args.args[0])['config']
+        assert 'knowledge-retrieval-mode' not in updated['runner_config'][runner_id]
+
     async def test_create_agent_uses_default_runner_config_from_registry(self):
         app = _make_app()
         runner = SimpleNamespace(

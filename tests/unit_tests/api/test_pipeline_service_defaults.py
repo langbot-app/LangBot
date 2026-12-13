@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -133,19 +134,92 @@ async def test_new_chat_runner_defaults_hide_thinking_for_any_runner():
         {'name': 'api-key', 'type': 'string', 'default': ''},
         {'name': 'remove-think', 'type': 'boolean', 'default': False},
     ]
-    assert PipelineService.new_chat_runner_defaults(schema) == {'api-key': '', 'remove-think': True}
-    assert PipelineService.new_chat_runner_defaults(schema[:1]) == {'api-key': ''}
+    runner = make_runner('plugin:alice/custom-agent/default', schema)
+    assert PipelineService.new_chat_runner_defaults(runner) == {'api-key': '', 'remove-think': True}
+    runner.config_schema = schema[:1]
+    assert PipelineService.new_chat_runner_defaults(runner) == {'api-key': ''}
 
 
 async def _configure_local_agent(ap, ai):
-    from unittest.mock import AsyncMock
-
     service = PipelineService(ap)
     service.get_pipeline = AsyncMock(return_value={'config': {'ai': ai}, 'extensions_preferences': {}})
     service.update_pipeline = AsyncMock()
     ap.model_mgr = SimpleNamespace(get_model_by_uuid=AsyncMock())
     await service.configure_local_agent('workspace-test', 'p1', 'm1', 'Help.', [])
     return service.update_pipeline.await_args.args[2]['config']['ai']['runner_config']
+
+
+@pytest.fixture
+def knowledge_runner():
+    local = make_runner(
+        'plugin:langbot-team/LocalAgent/default',
+        [
+            {'name': 'model', 'type': 'model-fallback-selector'},
+            {'name': 'knowledge-bases', 'type': 'knowledge-base-multi-selector'},
+        ],
+    )
+    local.capabilities.tool_calling = local.capabilities.knowledge_retrieval = True
+    local.permissions.tools = ['call']
+    local.permissions.knowledge_bases = ['retrieve']
+    return local
+
+
+@pytest.mark.asyncio
+async def test_new_chat_defaults_to_automatic_retrieval_when_supported(knowledge_runner):
+    local = knowledge_runner
+    ap = SimpleNamespace(logger=FakeLogger(), runner_registry=FakeRegistry([local]))
+    ap.llm_model_service = LLMModelsService(ap)
+    ap.llm_model_service.get_default_model = AsyncMock(return_value='primary')
+
+    config = await PipelineService(ap).get_default_pipeline_config('workspace-test', local.id)
+    selected = config['ai']['runner_config'][local.id]
+    assert selected['knowledge-retrieval-mode'] == 'automatic'
+    assert selected['model']['primary'] == 'primary'
+
+    local.permissions.tools = []
+    config = await PipelineService(ap).get_default_pipeline_config('workspace-test')
+    assert 'knowledge-retrieval-mode' not in config['ai']['runner_config'][local.id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('saved', 'expected'),
+    [(None, 'automatic'), ({}, None), ({'knowledge-retrieval-mode': 'agentic'}, 'agentic')],
+)
+async def test_configure_local_agent_only_defaults_new_runner_configs(knowledge_runner, saved, expected):
+    ap = SimpleNamespace(logger=FakeLogger(), runner_registry=FakeRegistry([knowledge_runner]))
+    runner_id = knowledge_runner.id
+    ai = {'runner': {'id': ''}, 'runner_config': {}}
+    if saved is not None:
+        ai = {'runner': {'id': runner_id}, 'runner_config': {runner_id: saved}}
+    configs = await _configure_local_agent(ap, ai)
+    assert configs[runner_id].get('knowledge-retrieval-mode') == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', [None, 'agentic'])
+async def test_import_and_copy_preserve_retrieval_mode(knowledge_runner, mode):
+    runner_id = knowledge_runner.id
+    params = {'knowledge-retrieval-mode': mode} if mode else {}
+    config = {'ai': {'runner': {'id': runner_id}, 'runner_config': {runner_id: params}}}
+    original = SimpleNamespace(name='Guide', description='', config=config, stages=[], extensions_preferences={})
+    execute = AsyncMock(return_value=SimpleNamespace(first=lambda: original))
+    ap = SimpleNamespace(
+        runner_registry=FakeRegistry([knowledge_runner]),
+        instance_config=SimpleNamespace(data={}),
+        application_api=SimpleNamespace(_operations={}),
+        persistence_mgr=SimpleNamespace(execute_async=execute),
+        pipeline_mgr=SimpleNamespace(load_pipeline=AsyncMock()),
+        ver_mgr=SimpleNamespace(get_current_version=lambda: 'test'),
+    )
+    service = PipelineService(ap)
+    service.get_pipeline = AsyncMock(return_value={})
+    await service.create_pipeline('workspace-test', {'name': 'Guide', 'config': config})
+    await service.copy_pipeline('workspace-test', 'guide')
+    inserts = [args.args[0].compile().params for args in execute.await_args_list if args.args[0].is_insert]
+    assert len(inserts) == 2
+    for row in inserts:
+        assert row['config']['ai']['runner_config'][runner_id].get('knowledge-retrieval-mode') == mode
 
 
 @pytest.mark.asyncio
@@ -184,8 +258,6 @@ async def test_configure_local_agent_keeps_existing_remove_think_choice():
 
 @pytest.mark.asyncio
 async def test_configure_local_agent_keeps_group_context():
-    from unittest.mock import AsyncMock
-
     runner_id = 'plugin:langbot-team/LocalAgent/default'
     ap = SimpleNamespace(logger=FakeLogger(), runner_registry=FakeRegistry([]), model_mgr=None)
     service = PipelineService(ap)

@@ -7,6 +7,9 @@ import typing
 from .id import parse_runner_id
 
 
+KNOWLEDGE_MODE = 'knowledge-retrieval-mode'
+
+
 HOST_SECURITY_BOOLEAN_FIELDS = (
     'enable-all-tools',
     'mcp-resource-agent-read-enabled',
@@ -71,6 +74,8 @@ class RunnerConfigResolver:
         context: str = 'Runner config',
     ) -> dict[str, typing.Any]:
         """Reject malformed Host-owned security toggles instead of enabling them."""
+        if KNOWLEDGE_MODE in runner_config and runner_config[KNOWLEDGE_MODE] not in ('automatic', 'agentic'):
+            raise ValueError(f"{context} field '{KNOWLEDGE_MODE}' must be automatic or agentic")
         for field_name in HOST_SECURITY_BOOLEAN_FIELDS:
             if field_name in runner_config and not isinstance(runner_config[field_name], bool):
                 raise ValueError(f'{context} field {field_name!r} must be a boolean')

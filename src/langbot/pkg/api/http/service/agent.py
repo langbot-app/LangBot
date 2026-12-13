@@ -23,8 +23,8 @@ from langbot_plugin.api.entities.builtin.provider import message as provider_mes
 from langbot_plugin.api.entities.builtin.provider import prompt as provider_prompt
 
 from ....core import app
-from ....agent.runner.config_resolver import RunnerConfigResolver
-from ....agent.runner.config_schema import extract_prompt_config
+from ....agent.runner.config_resolver import KNOWLEDGE_MODE, RunnerConfigResolver
+from ....agent.runner.config_schema import extract_prompt_config, supports_agentic_retrieval
 from ....agent.runner.errors import RunnerNotFoundError
 from ....agent.runner.execution_context import build_execution_query, project_mcp_resource_config
 from ....agent.runner.host_models import (
@@ -508,16 +508,21 @@ class AgentService:
         elif kind == AGENT_KIND_COMMAND_PROCESSOR:
             config, runner_id, patterns = await self._prepare_command_processor(context, agent_data)
         else:
-            config = agent_data['config'] if 'config' in agent_data else await self._get_default_agent_config(context)
-            config, runner_id, _ = RunnerConfigResolver.resolve_agent_config(config)
-            await self._validate_runner_for_agent(context, runner_id)
-            if runner_id:
-                descriptor = await self.ap.runner_registry.get(context, runner_id)
-                config['runner_config'][runner_id] = await self.ap.llm_model_service.apply_default_model(
-                    context,
-                    descriptor.config_schema,
-                    config['runner_config'][runner_id],
+            config = (
+                copy.deepcopy(agent_data['config'])
+                if 'config' in agent_data
+                else await self._get_default_agent_config(context)
+            )
+            config, runner_id, parameters = RunnerConfigResolver.resolve_agent_config(config)
+            descriptor = await self._validate_runner_for_agent(context, runner_id)
+            if descriptor is not None:
+                parameters = await self.ap.llm_model_service.apply_default_model(
+                    context, descriptor.config_schema, parameters
                 )
+                # Default only at creation. A missing mode on an existing Agent preserves legacy plugin behavior.
+                if supports_agentic_retrieval(descriptor):
+                    parameters.setdefault(KNOWLEDGE_MODE, 'agentic')
+                config['runner_config'][runner_id] = parameters
             patterns = agent_data.get('supported_event_patterns', AGENT_DEFAULT_EVENT_PATTERNS)
             if isinstance(config, dict) and 'allowed_platform_tools' not in config:
                 config['allowed_platform_tools'] = default_agent_platform_tools()
@@ -674,6 +679,8 @@ class AgentService:
                 raise ValueError(t('Agent runner not found: {runner}', runner=runner_id)) from exc
             if 'agent' not in descriptor.usages:
                 raise ValueError('The selected Runner does not support agent usage')
+            return descriptor
+        return None
 
     async def _prepare_event_processor(self, context, data, existing=None):
         """Resolve an installed component and keep its capability declaration authoritative."""

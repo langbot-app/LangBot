@@ -8,7 +8,8 @@ import typing
 import copy
 
 from ....core import app
-from ....agent.runner.config_resolver import RunnerConfigResolver
+from ....agent.runner.config_resolver import KNOWLEDGE_MODE, RunnerConfigResolver
+from ....agent.runner.config_schema import supports_agentic_retrieval
 from ....agent.runner.errors import RunnerNotFoundError
 from ....entity.persistence import pipeline as persistence_pipeline
 from ....message_policy import schema as message_policy_schema
@@ -22,6 +23,9 @@ from ...application.plugin_permissions import workspace_operation_grants
 from ....agent.runner.platform_tools import default_pipeline_platform_tools, platform_tool_catalog
 from .secrets import redact_secrets, restore_secret_placeholders
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
+
+if typing.TYPE_CHECKING:
+    from ....agent.runner.descriptor import RunnerDescriptor
 
 
 default_stage_order = [
@@ -60,16 +64,18 @@ class PipelineService:
     @classmethod
     def new_chat_runner_defaults(
         cls,
-        config_schema: list[dict[str, typing.Any]],
+        descriptor: RunnerDescriptor,
     ) -> dict[str, typing.Any]:
-        """Runner values for a newly created Chat: schema defaults, thinking hidden.
+        """Runner values for a newly configured Chat.
 
         New Chats hide model thinking whatever the Runner schema declares; the
         Runner config is the only place this setting lives (LANG-877).
         """
-        values = cls._get_default_values_from_schema(config_schema)
-        if any(item.get('name') == 'remove-think' for item in config_schema):
+        values = cls._get_default_values_from_schema(descriptor.config_schema)
+        if any(item.get('name') == 'remove-think' for item in descriptor.config_schema):
             values['remove-think'] = True
+        if supports_agentic_retrieval(descriptor):
+            values.setdefault(KNOWLEDGE_MODE, 'automatic')
         return values
 
     async def get_default_pipeline_config(
@@ -108,7 +114,7 @@ class PipelineService:
         runner_config = ai_config.setdefault('runner', {})
         runner_config['id'] = selected.id
         runner_config.setdefault('expire-time', 0)
-        ai_config['runner_config'] = {selected.id: self.new_chat_runner_defaults(selected.config_schema)}
+        ai_config['runner_config'] = {selected.id: self.new_chat_runner_defaults(selected)}
         ai_config['runner_config'][selected.id] = await self.ap.llm_model_service.apply_default_model(
             context,
             selected.config_schema,
@@ -288,7 +294,7 @@ class PipelineService:
             except Exception as exc:
                 self.ap.logger.warning(f'Failed to load Runner {runner_id} defaults: {exc}')
             else:
-                return self.new_chat_runner_defaults(descriptor.config_schema)
+                return self.new_chat_runner_defaults(descriptor)
         return {'remove-think': True}
 
     async def configure_local_agent(
