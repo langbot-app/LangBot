@@ -157,6 +157,9 @@ class ChangeSelectionTests(unittest.TestCase):
     def test_tools_changes_select_by_actual_consumer(self):
         ci_tool_lanes = {'workflows', 'core_full', 'compatibility', 'packaging'}
         cases = [
+            ('tools/base/observations.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
+            ('scripts/probes/cloud_runtime_soak.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
+            ('scripts/probes/unmapped.py', {'core', 'core_full'}, set()),
             (
                 'tools/runners/regression_traffic.py',
                 {'core', 'packaging'},

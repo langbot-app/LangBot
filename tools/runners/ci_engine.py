@@ -536,7 +536,12 @@ def _report_suite(args, root, database_url, prepared, result, restart_result, re
         else:
             from tools.cases.mixed import verify_mixed
 
-            mixed = verify_mixed(root / 'gate/suite', ledger_reference(database_url, core_db_path), provider_records)
+            mixed = verify_mixed(
+                root / 'gate/suite',
+                ledger_reference(database_url, core_db_path),
+                provider_records,
+                expected_phases=profile['phases'],
+            )
         (root / 'gate/mixed.json').write_text(json.dumps(mixed, indent=2) + '\n')
         result['mixed'] = mixed
         result['passed'] = result['passed'] and mixed['passed']

@@ -46,16 +46,27 @@ green selector or coverage summary is not a substitute.
 
 | Previous check | PR lane after #3055 | Full daily / manual lane |
 | --- | --- | --- |
-| Core 3.11 / 3.12 / 3.13 unit and smoke | Affected 3.12 suites plus existing root-level unit regressions for source changes; full 3.12 with coverage for Core-wide or unmapped changes; all versions for affected SDK/compatibility inputs | All three versions, real 3.12 line-coverage gate |
+| Core unit and smoke | Affected 3.12 suites, full coverage on broad changes and 3.11–3.14 for compatibility inputs | Scheduled 3.11 and 3.14, adding 3.12 and 3.13 on Shanghai Sundays. Coverage on 3.14. Manual full runs keep all four with coverage on 3.12 |
 | Core with in-tree SDK | Retire the duplicate unit and smoke pass; assert the local SDK import in the main Core job; run SDK protocol and Runtime Artifact contracts on affected changes | Same explicit SDK provenance and both contracts |
 | Fast integration, SQLAlchemy, Core Browser and Box | Scoped integration in the main Python job; keep independent broad integration, DB, browser, security, Runner and Box lanes when selected | Full integration, SQLAlchemy variants, PostgreSQL, browser startup and LocalAgent/Box |
 | Dependency Contracts | Route compiled CLI/HTTP, released plugin identity and SeekDB independently by affected boundary | All three; separate environments and mandatory results |
 | SQLite and PostgreSQL migrations | Select storage/schema/Core-shared or CI/dependency changes; run the original migration paths with strict JUnit evidence | Both database engines, no skipped mandatory cases |
-| SDK matrix and independent checks | Select SDK and shared compatibility inputs; combine lint/format/type/protocol/package preparation without dropping diagnostics | SDK 3.10 / 3.11 / 3.12 / 3.13 / 3.14, package and Docker Box acceptance |
+| SDK matrix and independent checks | Preserve the SDK, packaging and shared compatibility selection | Scheduled 3.10 and 3.14, all five versions on Shanghai Sundays and manual full runs. Package, Windows and Docker Box acceptance stay independent |
 | Frontend lint, i18n and browser | One install for lint, key parity, type checks, units and dev-browser scenarios; actual Core/Chromium wiring is a separate Core boundary test | Adds the production bundle; raw dev-only test fixtures cannot use that bundle |
 | Official plugins | Route by consumer; Runner and KnowledgeEngine preserve separate released/candidate environments, including LocalAgent/LangRAG; keep standalone repro entries | Released/candidate checks for both groups plus misc and catalog |
 | Core packaging | Tar/wheel/source/Docker exclusions on packaging changes; production-image builds on image dependency, SDK, deployment and build-configuration changes. Plugin/tool changes keep lightweight exclusions | Full production-image build, SHA, image, checksum and installed SDK metadata |
-| Daily workload/recovery | Not a replacement for PR smoke | Preserve mixed load / weekly recovery, API cycles, real managed n8n and persistence/Runtime; full daily adds uploaded Artifact recovery across two Core processes; scheduled Dify is required; explicitly opt in on manual runs |
+| Daily workload and recovery | Preserve targeted PR smoke and file exchange checks | Scheduled [pressure and recovery](../tools/docs/regression.md#daily-mixed-workload-contracts-and-faults) on SQLite and PostgreSQL, API, faults, n8n and persistence. Full runs include Workflow E2E, remote Runner files and uploaded Artifact recovery. Dify is required on schedule and opt-in on manual runs |
+
+The primary interpreter runs the Core/SDK protocol and Runtime artifact contracts.
+After SDK provenance succeeds, independent selected steps still run after an earlier
+test failure. Each failed step keeps the job red. Scheduled fast integration
+delegates SQLite migrations to the required migration job. The full frontend run verifies
+the schedule spec in its own JUnit subset. The scheduler job keeps the separate
+backend E2E and runs the sustained cleanup exercise for 600 seconds.
+
+Full persistence acceptance runs eight GC, lease, reference and replica cases
+against each of PostgreSQL inline storage and PostgreSQL with MinIO. Check the
+16 mandatory cases in `artifact-gc.xml` separately from the two-Core upload run.
 
 Optional PR jobs may be deliberately unselected; selected jobs must succeed.
 The Git-based selector checks the full base-to-tested-merge diff and both ends
@@ -66,8 +77,8 @@ checks; for a very large change explicitly run the full matrix. Do not change
 branch protection to compensate for skipped optional jobs.
 
 Run [Daily Endurance](../.github/workflows/daily-endurance.yml) with
-`validation_scope=full` on the actual branch/tag to reproduce the daily
-compatibility and migration matrix before release. The PR key contexts, not
+`validation_scope=full` and `extended_load=true` on the actual branch/tag for
+the complete interpreter matrix, migrations and longer mixed load. The PR key contexts, not
 the daily run, govern ordinary merges. Confirm the tested SHA and final
 `Daily regression verdict` before treating the matrix as complete. The
 `workload_only` option intentionally omits the matrix; without

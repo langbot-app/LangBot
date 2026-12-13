@@ -99,6 +99,9 @@ def classify(paths):
             lanes.add('production_image')
         if under(path, '.github/workflows/', '.github/actions/') or _is_ci_tool(path):
             lanes |= ALL - {'production_image'}
+        elif path == 'scripts/probes/cloud_runtime_soak.py':
+            # This standalone probe has an explicit Core test target in tools/ci_core_tests.py.
+            lanes |= {'core', 'packaging'}
         elif under(path, 'tools/'):
             if path in E2E_TOOL_PATHS:
                 # Imported by tests/e2e/test_*.py; keep full E2E and LocalAgent lanes active.
