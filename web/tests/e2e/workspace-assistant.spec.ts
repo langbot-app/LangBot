@@ -1483,8 +1483,13 @@ test('the chosen model stays chosen until it is gone', async ({ page }) => {
   const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
   const model = assistant.getByRole('combobox', { name: 'Select Model' });
   await expect(model).toContainText('First model');
-  // Wide enough for a model's name.
-  expect((await model.boundingBox())!.width).toBeGreaterThan(200);
+  // Wide enough for a model's name: the label is not cut off.
+  expect(
+    await model.evaluate((el) => {
+      const label = el.querySelector('.truncate')!;
+      return label.scrollWidth <= label.clientWidth;
+    }),
+  ).toBe(true);
   await model.click();
   await page.getByRole('option', { name: /Second model/ }).click();
   await expect(model).toContainText('Second model');

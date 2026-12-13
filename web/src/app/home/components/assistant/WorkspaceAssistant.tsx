@@ -1809,8 +1809,8 @@ function AssistantPanel({
                       event.target.value = '';
                     }}
                   />
-                  {/* The paperclip is a message tool; the mode decides how the
-                      send runs, so it sits with the model and the send button. */}
+                  {/* Tools that shape the message sit on the left; what runs
+                      it, the model and the send button, sits on the right. */}
                   <Button
                     type="button"
                     variant="ghost"
@@ -1823,27 +1823,29 @@ function AssistantPanel({
                     <Paperclip className="size-4" />
                   </Button>
                   {open && (
-                    <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
-                      <span
-                        className="shrink-0"
-                        title={
-                          modeSupported
-                            ? undefined
-                            : t('assistant.approvalMode.unsupported')
+                    <span
+                      className="shrink-0"
+                      title={
+                        modeSupported
+                          ? undefined
+                          : t('assistant.approvalMode.unsupported')
+                      }
+                    >
+                      <AssistantApprovalMode
+                        value={approvalMode}
+                        disabled={
+                          !modeSupported || working || loading || savingMode
                         }
-                      >
-                        <AssistantApprovalMode
-                          value={approvalMode}
-                          disabled={
-                            !modeSupported || working || loading || savingMode
-                          }
-                          saving={savingMode}
-                          onChange={(mode) => void changeApprovalMode(mode)}
-                          iconOnly
-                        />
-                      </span>
+                        saving={savingMode}
+                        onChange={(mode) => void changeApprovalMode(mode)}
+                        iconOnly
+                      />
+                    </span>
+                  )}
+                  <div className="ml-auto flex min-w-0 items-center gap-1">
+                    {open && (
                       <div
-                        className="max-w-72 min-w-0 flex-1"
+                        className="max-w-56 min-w-0"
                         title={t('assistant.modelHint')}
                       >
                         <DynamicFormItemComponent
@@ -1878,9 +1880,7 @@ function AssistantPanel({
                           selectedModelLabel={modelName}
                         />
                       </div>
-                    </div>
-                  )}
-                  <div className="flex shrink-0 items-center gap-1.5">
+                    )}
                     {conversation?.status === 'running' && (
                       <Button
                         type="button"
