@@ -173,6 +173,7 @@ class WecomAdapter(WecomAPIMixin, abstract_platform_adapter.AbstractPlatformAdap
 
         self.bot.on_message('text')(on_message)
         self.bot.on_message('image')(on_message)
+        self.bot.on_message('file')(on_message)
 
     async def _handle_native_event(self, event: WecomEvent):
         self.bot_account_id = event.receiver_id or self.bot_account_id

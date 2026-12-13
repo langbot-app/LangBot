@@ -45,6 +45,11 @@ class WecomAPIMixin:
     async def get_file_url(self, file_id: str) -> str:
         raise NotSupportedError('get_file_url')
 
+    async def open_file_stream(self, file_id: str) -> typing.AsyncGenerator[bytes, None]:
+        """Stream an inbound WeCom media object by its MediaId."""
+        async for chunk in self.bot.stream_media(str(file_id)):
+            yield chunk
+
     async def get_group_info(self, group_id: typing.Union[int, str]) -> platform_entities.UserGroup:
         raise NotSupportedError('get_group_info')
 

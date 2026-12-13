@@ -6,13 +6,14 @@ import binascii
 import contextvars
 import functools
 import httpx
+import json
 import os
 import traceback
 from urllib.parse import quote
 from quart import Quart
 import xml.etree.ElementTree as ET
 from contextlib import asynccontextmanager
-from typing import Callable, Dict, Any
+from typing import AsyncGenerator, Callable, Dict, Any
 from .wecomevent import WecomEvent
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 import aiofiles
@@ -448,6 +449,11 @@ class WecomClient:
         if message_data['MsgType'] == 'image':
             message_data['MediaId'] = root.find('MediaId').text if root.find('MediaId') is not None else None
             message_data['PicUrl'] = root.find('PicUrl').text if root.find('PicUrl') is not None else None
+        elif message_data['MsgType'] == 'file':
+            message_data['MediaId'] = root.find('MediaId').text if root.find('MediaId') is not None else None
+            message_data['FileName'] = root.find('FileName').text if root.find('FileName') is not None else None
+            file_size = root.find('FileSize')
+            message_data['FileSize'] = int(file_size.text) if file_size is not None and file_size.text else None
 
         return message_data
 
@@ -657,6 +663,31 @@ class WecomClient:
             async with client.stream('GET', url) as response:
                 response.raise_for_status()
                 return await _read_httpx_media_limited(response)
+
+    async def stream_media(self, media_id: str, *, retry_on_token_error: bool = True) -> AsyncGenerator[bytes, None]:
+        """Stream one temporary media object by its MediaId."""
+        if not media_id:
+            raise ValueError('WeCom media id is required')
+        if not await self.check_access_token():
+            self.access_token = await self.get_access_token(self.secret)
+        url = f'{self.base_url}/media/get?access_token={self.access_token}&media_id={quote(media_id, safe="")}'
+        async with self._http_client_context(unbounded_timeout=True) as client:
+            async with client.stream('GET', url) as response:
+                if 'application/json' in (response.headers.get('Content-Type') or ''):
+                    payload = json.loads(await response.aread())
+                    if payload.get('errcode') in (40014, 42001) and retry_on_token_error:
+                        self.access_token = await self.get_access_token(self.secret)
+                        async for chunk in self.stream_media(media_id, retry_on_token_error=False):
+                            yield chunk
+                        return
+                    raise Exception(f'failed to download media: {payload}')
+                response.raise_for_status()
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > _MAX_MEDIA_BYTES:
+                        raise ValueError('WeCom media exceeds the size limit')
+                    yield chunk
 
     # 进行media_id的获取
     async def get_media_id(self, media: platform_message.Image | platform_message.Voice | platform_message.File):

@@ -80,3 +80,19 @@ class WecomMessageConverter(abstract_platform_adapter.AbstractMessageConverter):
                 platform_message.Image(url=picurl, base64=f'data:image/{image_format};base64,{image_base64}'),
             ]
         )
+
+    @staticmethod
+    async def target2yiri_file(
+        media_id: str | None,
+        file_name: str | None,
+        file_size: int | None,
+        message_id: int | str | None = -1,
+    ) -> platform_message.MessageChain:
+        components: list[platform_message.MessageComponent] = [
+            platform_message.Source(id=message_id, time=datetime.datetime.now())
+        ]
+        if media_id:
+            components.append(
+                platform_message.File(id=media_id, name=file_name or '', size=file_size or 0),
+            )
+        return platform_message.MessageChain(components)
