@@ -177,8 +177,9 @@
         margin: 0;
       }
       h1 {
-        font-size: clamp(20px, 2vw, 25px);
-        letter-spacing: -0.45px;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
         line-height: 1.35;
         overflow-wrap: anywhere;
       }
@@ -188,7 +189,7 @@
       }
       h3 {
         font-size: 14px;
-        font-weight: 620;
+        font-weight: 600;
       }
       small:not(.lb-badge),
       time,
@@ -253,16 +254,13 @@
         display: none !important;
       }
       #frame {
+        --gutter: 12px;
+        --inset: clamp(16px, 1.8vw, 28px);
+        --panel-radius: calc(var(--corner) + 4px);
+        --panel: var(--lb-card, var(--bg));
         height: 100%;
         display: flex;
         flex-direction: column;
-      }
-      #head {
-        height: 57px;
-        flex: none;
-        border-bottom: 1px solid var(--line);
-        padding: 0 17px;
-        gap: 16px;
       }
       #notice:not(:empty) {
         padding: 8px 16px;
@@ -274,25 +272,15 @@
         min-height: 0;
         flex: 1;
         display: flex;
+        gap: var(--gutter);
+        position: relative;
       }
       #rail {
-        width: 184px;
+        width: clamp(196px, 19%, 266px);
         flex: none;
-        background: var(--sub);
-        padding: 15px 10px;
         overflow: auto;
-        border-right: 1px solid var(--line);
-      }
-      #rail button {
-        width: 100%;
-        background: transparent;
-        justify-content: flex-start;
-        border: 0;
-        text-align: left;
-        padding: 7px 9px;
-        margin: 1px 0;
-        color: var(--mute);
-        gap: 10px;
+        scrollbar-width: thin;
+        padding: 10px;
       }
       #rail button:hover {
         background: var(--hover);
@@ -307,9 +295,9 @@
       #rail h4,
       #side h4 {
         font-size: 12px;
-        font-weight: 550;
+        font-weight: 500;
         color: var(--mute);
-        margin: 22px 9px 7px;
+        margin: 16px 8px 6px;
       }
       #rail h4:first-child,
       #side h4:first-child {
@@ -332,21 +320,7 @@
         display: flex;
         flex-direction: column;
       }
-      #path {
-        min-height: 49px;
-        padding: 7px 19px;
-        border-bottom: 1px solid var(--line);
-        gap: 10px;
-      }
-      #path h2 {
-        font-size: 15px;
-      }
 
-      #filter {
-        width: 158px;
-        padding: 6px 8px;
-        font-size: 13px;
-      }
       #split {
         display: flex;
         flex: 1;
@@ -363,16 +337,15 @@
         flex: 1;
         overflow: auto;
         scrollbar-width: thin;
-        scrollbar-gutter: stable;
         min-height: 0;
+        overscroll-behavior: contain;
       }
       #side {
-        width: 242px;
+        width: clamp(266px, 26%, 380px);
         flex: none;
-        border-left: 1px solid var(--line);
-        padding: 18px 16px;
         overflow: auto;
         scrollbar-width: thin;
+        padding: 16px 18px;
       }
       #side h4 {
         margin-left: 0;
@@ -462,7 +435,7 @@
       .dot.completed {
         border: 0;
         background: var(--success);
-        color: #fff;
+        color: var(--bg);
         font-size: 11px;
         text-align: center;
         line-height: 14px;
@@ -471,6 +444,7 @@
       .dot.completed:after {
         content: '✓';
       }
+      .dot.attention,
       .dot.failed,
       .dot.cancelled,
       .dot.interrupted {
@@ -479,6 +453,7 @@
         text-align: center;
         font: bold 11px/10px sans-serif;
       }
+      .dot.attention:after,
       .dot.failed:after,
       .dot.cancelled:after,
       .dot.interrupted:after {
@@ -531,19 +506,22 @@
       }
       .kanban {
         display: grid;
-        grid-template-columns: repeat(4, minmax(178px, 1fr));
-        gap: 12px;
-        padding: 16px;
+        grid-template-columns: repeat(4, minmax(155px, 1fr));
+        gap: var(--gutter);
+        padding: 14px;
         min-height: 100%;
         align-items: stretch;
       }
       .lane {
         background: var(--sub);
-        border-radius: 9px;
-        padding: 10px;
+        border-radius: var(--corner);
+        padding: 8px;
+        min-width: 0;
       }
       .lane h3 {
-        margin: 3px 3px 14px;
+        margin: 6px 4px 14px;
+        font-weight: 550;
+        gap: 7px;
       }
       .lane[data-state='todo'] {
         --lane-color: var(--mute);
@@ -558,8 +536,7 @@
         --lane-color: var(--success);
       }
       :root:not(.neutral) .lane {
-        background: color-mix(in srgb, var(--lane-color) 8%, var(--bg));
-        box-shadow: inset 0 3px color-mix(in srgb, var(--lane-color) 76%, var(--bg));
+        background: color-mix(in srgb, var(--lane-color) 6%, var(--bg));
       }
       :root:not(.neutral) .lane h3 small {
         padding: 0 6px;
@@ -570,12 +547,13 @@
       .card {
         display: block;
         white-space: normal;
-        text-align: left;
+        text-align: start;
         width: 100%;
-        margin-bottom: 9px;
+        margin-bottom: 8px;
         padding: 12px;
-        box-shadow: 0 1px 3px #00000008;
         overflow-wrap: anywhere;
+        box-shadow: var(--lb-shadow-xs, none);
+        border-radius: var(--corner);
       }
       .card strong {
         font-size: 14px;
@@ -586,16 +564,16 @@
         max-width: 135px;
       }
       .paper {
-        max-width: 870px;
-        padding: 28px clamp(18px, 3vw, 45px) 50px;
-        margin: auto;
+        max-width: 940px;
+        padding: var(--inset) var(--inset) 38px;
+        margin-inline: auto;
       }
       .paper > section {
-        margin-top: 27px;
+        margin-top: 22px;
       }
       .paper .brief {
-        margin: 13px 0;
-        color: color-mix(in srgb, var(--fg) 84%, var(--bg));
+        margin: 0;
+        color: var(--quiet);
       }
       .paper h3 {
         margin-bottom: 10px;
@@ -617,14 +595,12 @@
         overflow-wrap: anywhere;
       }
       .result {
+        margin: 20px 0;
+        padding: 16px 18px;
+        background: var(--mist);
         border: 1px solid var(--line);
-        border-radius: calc(var(--corner) + 2px);
-        padding: 15px 17px;
-        background: var(--lb-card, var(--bg));
-        box-shadow: var(--lb-shadow-xs, none);
-
+        border-radius: var(--corner);
         font-size: 14px;
-        margin: 18px 0;
       }
       .result .copy {
         margin-top: 5px;
@@ -664,16 +640,16 @@
         margin: 4px 0;
       }
       #compose {
+        padding: 8px var(--inset) 16px;
         flex: none;
-        padding: 9px 16px 14px;
       }
       #compose > div {
         border: 1px solid var(--line);
-        max-width: 790px;
+        max-width: calc(940px - var(--inset) * 2);
         margin: auto;
-        padding: 8px 12px;
-        border-radius: 11px;
-        box-shadow: 0 2px 7px #00000008;
+        padding: 10px 12px;
+        border-radius: var(--corner);
+        box-shadow: var(--lb-shadow-xs, none);
       }
       #compose:focus-within > div {
         border-color: var(--strong);
@@ -704,7 +680,7 @@
         margin-bottom: 11px;
       }
       .person {
-        padding: 14px 12px;
+        padding: 12px 14px;
         border-bottom: 1px solid var(--line);
         align-items: center;
       }
@@ -718,7 +694,7 @@
       }
       dialog.lb-dialog {
         --inset: clamp(14px, 3vw, 22px);
-        width: min(560px, 94vw);
+        width: min(580px, 94vw);
         padding: 0 var(--inset);
         max-height: 92vh;
         scroll-padding-block: 72px;
@@ -899,6 +875,498 @@
       #mobileNav {
         display: none;
       }
+      #head .refresh,
+      #mobileNav {
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        flex: none;
+      }
+      #head .refresh {
+        color: var(--fg);
+      }
+      #rail,
+      #side,
+      .inbox,
+      #preview,
+      #frame:is([data-view='list'], [data-view='board'], [data-view='team'], [data-view='runs']) #panelMain,
+      #frame[data-view='detail'] #read {
+        border: 1px solid var(--line);
+        border-radius: var(--panel-radius);
+        background: var(--panel);
+        min-width: 0;
+      }
+      #panelMain,
+      #read {
+        overflow: hidden;
+      }
+      #rail .railRow {
+        margin-block: 2px;
+      }
+      #rail .railRow :is(.avatar, svg) {
+        flex: none;
+      }
+      #rail .railRow button.shortcut {
+        width: 24px;
+      }
+      #rail .railRow button.shortcut svg {
+        width: 14px;
+        height: 14px;
+      }
+      #frame[data-view='detail'] #split {
+        gap: var(--gutter);
+      }
+      #frame[data-view='detail'] #path {
+        padding: 0 0 var(--gutter);
+        min-height: 0;
+        border: 0;
+        gap: 8px;
+      }
+      #frame[data-view='detail'] #mobileNav {
+        display: flex;
+      }
+      #frame[data-view='detail'] #rail:not(.visible) {
+        display: none;
+      }
+      #frame[data-view='detail'] #rail.visible {
+        display: block;
+        position: absolute;
+        z-index: 5;
+        inset: 0 auto 0 0;
+        width: min(256px, 85%);
+        box-shadow: var(--shadow);
+      }
+      #side h4 {
+        font-size: 14px;
+        color: var(--fg);
+        font-weight: 600;
+        margin: 20px 0 12px;
+      }
+      #side h4:not(:first-child) {
+        border-top: 1px solid var(--line);
+        padding-top: 16px;
+      }
+      #side .prop {
+        margin-block: 14px;
+        grid-template-columns: minmax(64px, 30%) minmax(0, 1fr);
+        align-items: center;
+      }
+      #side .log {
+        padding: 10px 0;
+      }
+      #side .log time,
+      .teamColumns .log time {
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .log .plain:hover,
+      .task[data-log]:hover {
+        background: var(--sub);
+      }
+      .taskTitle {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px 20px;
+        justify-content: space-between;
+      }
+      .taskTitle h1 {
+        min-width: min(100%, 224px);
+        flex: 1;
+      }
+      .taskTitle .taskStatus {
+        gap: 7px;
+      }
+      .taskStatus label {
+        color: var(--mute);
+        font-weight: 400;
+      }
+      #status-hint {
+        display: block;
+        flex-basis: 100%;
+        font-size: 12px;
+      }
+      .taskStatus:not(:has(:disabled)) #status-hint {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        clip-path: inset(50%);
+        overflow: hidden;
+      }
+      #task-status {
+        padding-inline: 12px 28px;
+        font-size: 14px;
+      }
+      .lb-select {
+        appearance: none;
+        background-image:
+          linear-gradient(45deg, transparent 50%, var(--mute) 50%),
+          linear-gradient(135deg, var(--mute) 50%, transparent 50%);
+        background-position:
+          calc(100% - 14px) center,
+          calc(100% - 10px) center;
+        background-size: 4px 4px;
+        background-repeat: no-repeat;
+      }
+      .lb-select::picker-icon {
+        display: none;
+      }
+      .lb-select:is(#form *, #compose *) {
+        padding-right: 28px;
+      }
+      .lb-dialog:has(#rosterFields) {
+        width: min(688px, 94vw);
+      }
+      .lb-dialog form > header {
+        padding-block: 16px;
+      }
+      #form #rosterFields {
+        padding-block: 16px;
+        border-block: 1px solid var(--line);
+      }
+      #form section > h3 {
+        margin-bottom: 8px;
+      }
+      #form .lb-field,
+      #form h3 {
+        font-size: 14px;
+      }
+      #people > div {
+        gap: 10px;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+      }
+      #people .ghost:hover {
+        background: var(--sub);
+        color: var(--bad);
+      }
+      #people .ghost {
+        align-self: center;
+      }
+      .deskView #path {
+        border: 0;
+        padding: 0 0 var(--gutter);
+        justify-content: space-between;
+        min-height: 0;
+      }
+      .deskView #filter {
+        background: var(--panel);
+      }
+      .deskView #panelMain {
+        min-height: 0;
+      }
+      .inboxItem + .inboxItem {
+        margin-top: 3px;
+      }
+      .inboxItem[aria-current='true'] strong {
+        color: var(--strong);
+      }
+      .inboxItem .flex {
+        min-width: 0;
+      }
+      .inboxItem time {
+        flex: none;
+      }
+      .deskMeta .flex {
+        gap: 6px;
+        min-width: 0;
+      }
+      .deskMeta svg {
+        width: 15px;
+        height: 15px;
+      }
+      .deskMeta .avatar {
+        width: 18px;
+        height: 18px;
+        font-size: 11px;
+      }
+      .paper .result {
+        margin-block: 20px;
+      }
+      .paper .result h3 {
+        margin-bottom: 8px;
+      }
+      .paper .result .copy {
+        margin: 0;
+        color: var(--quiet);
+      }
+      .paper > section:not(.result) > h3,
+      .teamColumns h3 {
+        font-size: 15px;
+      }
+      #preview .task[data-log] {
+        gap: 9px;
+        font-size: 14px;
+      }
+      #preview .task .code {
+        font-size: 12px;
+      }
+      #preview .task .title {
+        font-weight: 500;
+      }
+      .runState {
+        justify-self: start;
+        min-width: 0;
+        white-space: normal;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+      .runTable .task[data-log]:focus-visible {
+        outline-offset: -3px;
+      }
+      #preview .task .runState {
+        flex: none;
+      }
+      #head .lb-primary {
+        background: var(--accent);
+      }
+      #head .lb-primary:hover {
+        background: var(--brand);
+      }
+      #frame .counter {
+        font-size: 12px;
+        line-height: 19px;
+      }
+      .teamColumns .suite .link {
+        font-size: 12px;
+        gap: 4px;
+      }
+      .teamColumns .log .clip {
+        font-size: 14px;
+      }
+      .taskStatus .dot {
+        margin-right: -2px;
+      }
+      .inbox .inboxItem .muted {
+        font-size: 13px;
+      }
+      .card .flex.between > small {
+        font-variant-numeric: tabular-nums;
+      }
+      .card .entity {
+        min-width: 0;
+      }
+      #main .lane .card {
+        padding: 12px;
+      }
+      #main .lane .card .clip {
+        max-width: none;
+      }
+      #main .lane .card strong {
+        font-weight: 600;
+      }
+      #main .lane .card .code {
+        font-size: 12px;
+      }
+      .card .cardLink > small {
+        font-size: 12px;
+      }
+      .card .cardLink + .between {
+        gap: 6px;
+      }
+      #frame .lane .card .code + small {
+        font-size: 12px;
+      }
+      .taskTitle h1 {
+        font-weight: 600;
+      }
+      .itemRow .projectName {
+        font-size: 13px;
+      }
+      @media (min-width: 1350px) {
+        .wideLayout #preview {
+          padding: 24px 32px;
+        }
+        .wideLayout .deskGrid {
+          grid-template-columns: clamp(395px, 32%, 550px) minmax(0, 1fr);
+        }
+        .wideLayout .paper .copy {
+          max-width: 95ch;
+        }
+        .wideLayout .teamColumns .copy {
+          max-width: none;
+        }
+        .wideLayout #side {
+          width: clamp(330px, 24%, 420px);
+        }
+        .wideLayout #main .lane .card {
+          padding: 16px;
+        }
+        .wideLayout .kanban {
+          gap: 16px;
+          padding: 18px;
+        }
+        .wideLayout #main .lane {
+          padding: 10px;
+        }
+      }
+      .teamPage > header .muted {
+        margin: 6px 0 0 40px;
+        font-size: 13px;
+      }
+      .teamPage .person .entity > svg:first-child {
+        display: none;
+      }
+      .teamPage .person .muted {
+        margin-top: 2px;
+      }
+      .teamColumns .policies + small,
+      .suite > p {
+        display: block;
+        margin-top: 8px;
+        line-height: 1.55;
+      }
+      .teamColumns > div > section > .row {
+        margin-bottom: 10px;
+      }
+      .teamColumns .row h3 {
+        margin: 0;
+      }
+      .teamColumns .feature svg,
+      .teamColumns .link svg {
+        height: 15px;
+        width: 15px;
+      }
+      .teamColumns .feature .source {
+        text-align: end;
+      }
+      .teamColumns .feature .source b {
+        font-weight: 500;
+      }
+      .teamColumns .feature {
+        padding: 14px;
+      }
+      .teamColumns .feature:hover {
+        background: var(--mist);
+      }
+      .teamColumns .policy :is(small, b),
+      .teamColumns .feature small {
+        line-height: 1.6;
+      }
+      .teamColumns .policy b,
+      .teamColumns .feature b {
+        font-size: 14px;
+      }
+      .teamColumns .recentWork .log + .log {
+        border-top: 1px solid var(--edge);
+      }
+      .teamColumns .recentWork .log {
+        padding-bottom: 8px;
+      }
+      .teamColumns h3 .counter,
+      #path h2 .counter {
+        display: inline-block;
+        margin-left: 4px;
+      }
+      .teamTile {
+        align-content: start;
+      }
+      .teamTile .teamMark {
+        width: 30px;
+        height: 30px;
+      }
+      .teamPage .teamMark {
+        background: var(--tint);
+        color: var(--strong);
+        box-shadow: none;
+      }
+      .runTable .task:hover,
+      .runTable .task:focus-visible {
+        background: var(--mist);
+      }
+      .runHead {
+        display: none;
+      }
+      .runTable .title {
+        font-weight: 500;
+      }
+      @media (min-width: 726px) {
+        .runHead,
+        .runTable .task {
+          display: grid;
+          align-items: center;
+          grid-template-columns: 14px 54px minmax(0, 1fr) 11% 19% 14% 9%;
+          padding-inline: 16px;
+          gap: 8px;
+          text-align: left;
+        }
+        .runHead {
+          background: var(--mist);
+          font-size: 12px;
+          color: var(--mute);
+          border-bottom: 1px solid var(--line);
+          padding-block: 10px;
+          position: sticky;
+          top: 0;
+          z-index: 1;
+        }
+        .runHead span:first-child {
+          grid-column: 1/4;
+        }
+        .runTable .task {
+          padding-block: 14px;
+        }
+        .runTable .task .title {
+          font-size: 14px;
+        }
+        .runHead span:last-child,
+        .runTable .task > small:last-child {
+          text-align: right;
+        }
+        .runTable .task .assignee {
+          width: auto;
+          min-width: 0;
+          font-size: 13px;
+        }
+        .runTable .task time {
+          font-size: 12px;
+          color: var(--quiet);
+        }
+        .itemRow .taskLink {
+          display: grid;
+          grid-template-columns: 14px 53px minmax(0, 1fr) minmax(70px, 15%) 78px 92px;
+          gap: 10px;
+          align-items: center;
+        }
+        .itemRow .projectName {
+          max-width: 100%;
+          grid-column: 4;
+        }
+        .itemRow .runProgress {
+          grid-column: 5;
+        }
+        .itemRow .date {
+          grid-column: 6;
+          text-align: right;
+          white-space: nowrap;
+        }
+        .itemRow .rowTitle {
+          grid-column: 3;
+        }
+        .itemRow .rowTarget {
+          flex-basis: clamp(120px, 17%, 200px);
+        }
+        .itemRow .parentRef {
+          font-weight: 450;
+        }
+      }
+      @media (min-width: 920px) {
+        #form .policies {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+          border: 0;
+          border-radius: 0;
+          padding: 0;
+        }
+        #form .policies label.policy {
+          border: 1px solid var(--line);
+          border-radius: var(--corner);
+          padding: 12px;
+        }
+        #form .policies label.policy:has(input:checked) {
+          border-color: var(--accent);
+        }
+      }
       @media (max-width: 1100px) {
         #rail {
           width: 158px;
@@ -928,7 +1396,7 @@
           display: block;
           position: absolute;
           z-index: 5;
-          inset: 56px auto 0 0;
+          inset: 0 auto 0 0;
           background: var(--bg);
           width: 210px;
           box-shadow: 0 7px 30px #0002;
@@ -951,7 +1419,7 @@
         #side {
           position: absolute;
           right: 0;
-          top: 105px;
+          top: 52px;
           bottom: 0;
           width: min(90%, 280px);
           background: var(--bg);
@@ -1119,9 +1587,10 @@
       }
 
       #head {
-        height: 64px;
-        padding: 0 18px 0 11px;
-        gap: 14px;
+        flex: none;
+        height: 36px;
+        margin-bottom: var(--gutter);
+        gap: 8px;
       }
       .teamMark {
         flex: none;
@@ -1151,7 +1620,8 @@
         gap: 2px;
       }
       #head .lb-tab {
-        font-size: 13px;
+        font-size: 14px;
+        padding-inline: 10px;
         white-space: nowrap;
       }
       #head .lb-tab[aria-selected='true'] svg {
@@ -1161,22 +1631,19 @@
         white-space: nowrap;
       }
 
-      #rail {
-        width: 222px;
-        padding: 17px 12px;
-        background: var(--mist);
-      }
-      #rail h4 {
-        font-size: 11.5px;
-        letter-spacing: 0.04em;
-        margin: 24px 10px 8px;
-      }
       #rail button {
-        padding: 8px 10px;
-        border-radius: 8px;
-        gap: 10px;
+        width: 100%;
+        background: transparent;
+        justify-content: flex-start;
+        border: 0;
+        text-align: start;
+        padding: 7px 8px;
+        margin: 0;
+        border-radius: var(--lb-radius-md, 7px);
+        gap: 8px;
         color: var(--quiet);
-        font-weight: 450;
+        font-size: 14px;
+        font-weight: 400;
       }
       #rail button.sel {
         color: var(--strong);
@@ -1184,11 +1651,11 @@
       }
       #rail .num,
       .counter {
-        font-size: 11.5px;
-        line-height: 19px;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 18px;
         font-variant-numeric: tabular-nums;
         color: var(--mute);
-        font-weight: 500;
       }
       .counter,
       #rail .sel .num {
@@ -1203,13 +1670,17 @@
         background: var(--bg);
       }
       #path {
-        min-height: 61px;
-        padding: 10px 23px;
-        gap: 12px;
+        flex: none;
+        min-width: 0;
+        min-height: 54px;
+        padding: 9px 16px;
+        gap: 10px;
+        border-bottom: 1px solid var(--line);
       }
       #path h2 {
         font-size: 16px;
-        letter-spacing: -0.015em;
+        font-weight: 600;
+        letter-spacing: -0.01em;
       }
       .searchField {
         position: relative;
@@ -1225,11 +1696,10 @@
         width: 15px;
       }
       #filter {
-        padding: 6px 9px 6px 31px;
-        width: 190px;
+        width: clamp(178px, 19vw, 288px);
         max-width: 100%;
-        background: var(--mist);
-        font-size: 12.5px;
+        font-size: 14px;
+        padding-inline: 34px 12px;
       }
       #path .group {
         gap: 2px;
@@ -1242,11 +1712,10 @@
       }
 
       .taskGroup {
-        margin: 18px 23px 24px;
+        margin: 14px;
         overflow: hidden;
-        border-radius: 12px;
-        border: 1px solid var(--edge);
-        box-shadow: 0 1px 2px #15333804;
+        border-radius: var(--corner);
+        border: 1px solid var(--line);
       }
       .taskGroup .strip {
         background: var(--mist);
@@ -1263,9 +1732,9 @@
         padding: 0;
       }
       .itemRow {
-        padding: 15px 16px;
-        gap: 14px;
-        min-height: 62px;
+        padding: 12px 14px;
+        gap: 12px;
+        min-height: 56px;
         border-color: var(--edge);
       }
       .itemRow .code {
@@ -1331,9 +1800,6 @@
         display: block;
         height: 100%;
         background: var(--strong);
-      }
-      .card {
-        box-shadow: var(--lb-shadow-xs, none);
       }
 
       form h3 {
@@ -1421,10 +1887,6 @@
         #head nav button {
           padding: 0 9px;
         }
-        #rail.visible {
-          top: 64px;
-          width: 218px;
-        }
         .taskGroup {
           margin: 14px;
         }
@@ -1484,9 +1946,6 @@
         .itemRow .code {
           display: none;
         }
-        #rail.visible {
-          top: 56px;
-        }
       }
       @media (max-width: 435px) {
         #path .group button span,
@@ -1508,7 +1967,7 @@
         min-width: 69px;
         text-align: right;
       }
-      @media (max-width: 1250px) {
+      @media (max-width: 725px) {
         .itemRow .date {
           display: none;
         }
@@ -1871,77 +2330,81 @@
         max-width: none;
       }
       .deskView #main {
-        scrollbar-gutter: auto;
+        overflow: hidden;
+        display: flex;
       }
       .desk {
-        height: 100%;
+        min-width: 0;
+        flex: 1;
         display: flex;
         flex-direction: column;
-        min-width: 0;
       }
       .buckets {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        flex: none;
-        border-bottom: 1px solid var(--line);
-        gap: 6px;
-        padding: 8px 14px;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
       }
       .buckets button {
         min-width: 0;
-        border: 1px solid transparent;
-        border-radius: var(--corner);
+        padding: 7px 10px;
+        gap: 8px;
+        border: 0;
         background: transparent;
         color: var(--quiet);
-        font-weight: 500;
-        padding: 12px;
-        gap: 9px;
+        font-size: 14px;
+        border-radius: var(--lb-radius-md, 7px);
       }
       .buckets button:hover {
         background: var(--mist);
       }
       .buckets button[aria-pressed='true'] {
-        background: var(--sub);
-        border-color: var(--line);
-        color: var(--fg);
+        background: var(--tint);
+        color: var(--strong);
+        font-weight: 600;
       }
       .buckets b {
-        font-size: 19px;
-        font-weight: 620;
+        font-size: 12px;
+        line-height: 18px;
+        min-width: 20px;
+        padding-inline: 5px;
+        border-radius: 6px;
+        background: var(--sub);
         font-variant-numeric: tabular-nums;
-        margin-left: auto;
+        font-weight: 500;
       }
       .deskGrid {
         display: grid;
-        grid-template-columns: clamp(280px, 34%, 620px) minmax(0, 1fr);
+        grid-template-columns: clamp(300px, 34%, 520px) minmax(0, 1fr);
+        gap: var(--gutter);
         min-height: 0;
         flex: 1;
       }
       .inbox,
       #preview {
-        min-width: 0;
-        overflow: auto;
-        scrollbar-width: thin;
+        width: 100%;
+        margin: 0;
+        padding: var(--inset);
+        overflow-wrap: anywhere;
       }
       .inbox {
-        border-right: 1px solid var(--line);
+        padding: 6px;
       }
       button.inboxItem {
         display: grid;
         grid-template-columns: minmax(0, 1fr);
-        text-align: left;
+        text-align: start;
         width: 100%;
-        padding: 16px 20px;
+        padding: 14px;
         gap: 6px;
-        border: none;
-        border-bottom: 1px solid var(--edge);
-        border-radius: 0;
+        border: 0;
+        border-radius: var(--corner);
         color: var(--fg);
         background: transparent;
       }
       .inboxItem small,
       .inboxItem time {
-        font-size: 11.5px;
+        font-size: 12px;
         color: var(--mute);
       }
       .inboxItem strong {
@@ -1956,7 +2419,6 @@
       }
       .inboxItem[aria-current='true'] {
         background: var(--tint);
-        box-shadow: inset 3px 0 0 var(--accent);
       }
       .inboxItem:focus-visible {
         outline-offset: -3px;
@@ -1972,13 +2434,13 @@
       :root:not(.neutral) .statusTag.queued {
         color: light-dark(#935900, #f4ca77);
       }
-      :root:not(.neutral) .statusTag.done {
+      :root:not(.neutral) .statusTag:is(.done, .completed) {
         color: var(--success);
       }
       :root:not(.neutral) .statusTag:is(.running, .in_progress) {
         color: var(--strong);
       }
-      :root:not(.neutral) .statusTag:is(.failed, .submitting) {
+      :root:not(.neutral) .statusTag:is(.failed, .submitting, .interrupted) {
         color: var(--bad);
       }
       .neutral :is(.dot, .segment, .lb-badge, .pin, .run-repeat) {
@@ -1995,11 +2457,12 @@
         overflow-wrap: anywhere;
       }
       #preview h1 {
-        margin: 16px 0 8px;
+        margin: 18px 0 10px;
       }
       .deskMeta {
+        font-size: 13px;
         color: var(--mute);
-        font-size: 12px;
+        gap: 8px 16px;
       }
       .deskMeta + .bad {
         margin-top: 12px;
@@ -2007,21 +2470,11 @@
       .paper h1 + .result {
         margin-top: 16px;
       }
-      .previewResult {
-        background: var(--mist);
-        border: 1px solid var(--edge);
-        border-radius: var(--corner);
-        padding: 17px 20px;
-      }
-      .previewResult h3 svg {
-        color: var(--success);
-      }
       .taskStatus {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         gap: 8px;
-        margin: 14px 0 18px;
       }
       .taskStatus > label {
         font-weight: 550;
@@ -2030,8 +2483,7 @@
       .taskStatus .lb-select {
         width: auto;
         max-width: 100%;
-        min-width: 128px;
-        font-weight: 550;
+        min-width: 112px;
         cursor: pointer;
       }
       .taskStatus .lb-select:disabled {
@@ -2160,9 +2612,6 @@
         #head .new span {
           display: inline;
         }
-        #rail.visible {
-          top: 90px;
-        }
         #path {
           flex-wrap: wrap;
         }
@@ -2217,7 +2666,7 @@
       }
 
       #rail h4 {
-        margin: 18px 6px 5px 10px;
+        margin: 14px 8px 4px;
       }
       #rail h4 .icon,
       #rail button.shortcut {
@@ -2332,13 +2781,13 @@
         min-width: 0;
       }
       .teamColumns section {
-        margin-top: 24px;
+        margin-top: 20px;
       }
       .teamColumns .log button {
         border-radius: 0;
         width: 100%;
         text-align: left;
-        padding: 8px 0 2px;
+        padding: 10px 0 3px;
       }
       .teamColumns .log time {
         padding-left: 22px;
@@ -2409,9 +2858,9 @@
       }
       .groupGrid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
-        padding: 20px;
-        gap: 14px;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+        gap: var(--gutter);
+        padding: 16px;
       }
       .teamTile {
         display: grid;
@@ -2445,7 +2894,8 @@
         white-space: pre-wrap;
       }
       #head .nativeSchedule {
-        color: var(--quiet);
+        color: var(--fg);
+        padding-inline: 12px;
       }
       #head .nativeSchedule svg:last-child {
         width: 13px;
@@ -2456,10 +2906,10 @@
       .kanban .card {
         min-width: 0;
       }
-      @media (min-width: 1280px) {
-        .wideLayout .teamColumns {
+      @media (min-width: 1040px) {
+        .teamColumns {
           grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-          gap: clamp(24px, 3vw, 64px);
+          gap: clamp(20px, 2vw, 40px);
         }
       }
       @media (max-width: 1100px) {
@@ -2516,6 +2966,157 @@
         }
         .lane {
           width: clamp(225px, 76vw, 295px);
+        }
+      }
+      @media (min-width: 726px) and (max-width: 1099px) {
+        .itemRow .taskLink {
+          grid-template-columns: 14px 52px minmax(0, 1fr) minmax(70px, 18%) 84px;
+        }
+        .itemRow .runProgress {
+          display: none;
+        }
+        .itemRow .date {
+          grid-column: 5;
+        }
+        .runTable .task .date {
+          display: block;
+        }
+      }
+      @media (min-width: 726px) and (max-width: 975px) {
+        .buckets button {
+          font-size: 13px;
+          gap: 5px;
+          padding-inline: 7px;
+        }
+        .buckets .dot {
+          display: none;
+        }
+        .deskView #filter {
+          width: 160px;
+        }
+      }
+      @media (max-width: 725px) {
+        #frame {
+          --gutter: 10px;
+          --inset: 14px;
+        }
+        #head {
+          padding: 0;
+          gap: 6px;
+          min-height: 0;
+        }
+        #head nav .lb-tab {
+          font-size: 13px;
+        }
+        #head .nativeSchedule {
+          padding-inline: 8px;
+        }
+        #head .new,
+        #head .refresh,
+        #mobileNav {
+          height: 34px;
+          min-block-size: 34px;
+        }
+        #path {
+          gap: 6px;
+        }
+        #panelMain .searchField {
+          min-width: 60px;
+        }
+        .deskView #path {
+          gap: 8px;
+          padding: 0 0 8px;
+        }
+        .deskView .searchField,
+        .deskView #filter {
+          width: 100%;
+          max-width: none;
+        }
+        .deskView .searchField {
+          order: -1;
+        }
+        .deskView .buckets {
+          width: 100%;
+          padding: 0;
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        .deskView .buckets button {
+          flex-direction: row;
+          align-items: center;
+          gap: 4px;
+          font-size: 12px;
+        }
+        .deskView .buckets b {
+          font-size: 12px;
+          min-width: 16px;
+          padding-inline: 3px;
+        }
+        .inboxItem[aria-current='true'] strong {
+          color: var(--fg);
+        }
+        .inbox {
+          padding: 0 6px;
+        }
+        .inboxItem + .inboxItem {
+          margin-top: 0;
+          border-top: 1px solid var(--edge);
+          border-radius: 0;
+        }
+        .taskTitle h1 {
+          flex-basis: 100%;
+          font-size: 18px;
+        }
+        .paper .result {
+          padding: 12px 14px;
+        }
+        .teamPage > header .muted {
+          margin-left: 0;
+        }
+        #form #rosterFields {
+          padding-block: 12px;
+        }
+        #people > div {
+          gap: 6px;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 26px;
+        }
+        .runTable .task {
+          padding-block: 14px;
+          display: grid;
+          grid-template-columns: 14px minmax(0, 1fr) auto;
+          gap: 5px 8px;
+        }
+        .runTable .task .code {
+          grid-row: 2;
+          grid-column: 2;
+        }
+        .runTable .task .title {
+          grid-column: 2;
+          grid-row: 1;
+        }
+        .runTable .task .runState {
+          justify-self: end;
+          grid-column: 3;
+          grid-row: 1;
+          text-align: right;
+        }
+        .runTable .task .assignee {
+          grid-column: 2;
+          grid-row: 2;
+          margin-left: 58px;
+          min-width: 0;
+          font-size: 12px;
+          width: auto;
+        }
+        .runTable .task .avatar {
+          width: 17px;
+          height: 17px;
+          font-size: 10px;
+        }
+        .runTable .task small:last-child {
+          grid-row: 2;
+          grid-column: 3;
+          text-align: end;
         }
       }
       @media (max-width: 388px) {
@@ -2926,8 +3527,8 @@
           c.created;
         return `<div class="task itemRow"><button type="button" class="taskLink flex fill" data-go="${slug(c)}">
           ${dot(c.state)}<span class="code">${code(c)}</span>
-          <span class="title rowTitle"><span class="clip">${esc(c.title)}</span>${desc ? `<small class="clip">${esc(desc)}</small>` : ''}</span>
-          ${sub ? `<span class="lb-badge">↳ ${code(sub)}</span>` : ''}
+          <span class="title rowTitle"><span class="clip">${sub ? `<small class="parentRef">↳ ${code(sub)}</small> ` : ''}${esc(c.title)}</span>${desc ? `<small class="clip">${esc(desc)}</small>` : ''}</span>
+
           ${c.project ? `<small class="projectName clip">${esc(c.project)}</small>` : ''}
           ${progress ? `<small class="runProgress flex"><span><i style="width:${Math.min(100, (100 * done) / total)}%"></i></span>${esc(progress)}</small>` : ''}
           <time class="date">${stamp(at)}</time></button>
@@ -2947,7 +3548,8 @@
         $('head').innerHTML =
           `<button id="mobileNav" ${route === 'desk' ? 'hidden' : ''} class="icon" data-op="menu" aria-label="${t('Filters', '筛选', '絞り込み')}">${icon('nav')}</button>
         <nav class="fill"><div class="lb-tabs" role="tablist" aria-label="${t('Views', '视图', 'ビュー')}">${tabs.map(([id, l]) => `<button type="button" class="lb-tab" role="tab" id="view-${id}" data-op="tab:${id}" aria-controls="panelMain" aria-label="${esc(l)}" aria-selected="${id === active}" tabindex="${id === active ? 0 : -1}">${icon(id)}<span>${esc(l)}</span></button>`).join('')}</div></nav>
-        ${btn('sync', t('Refresh', '刷新', '更新'), 'icon', 'refresh')}<button class="ghost nativeSchedule" title="${schedules}" aria-label="${schedules}" data-op="open:schedules">${icon('schedules')}<span>${schedules}</span>${icon('external')}</button>${btn('new', t('New task', '新建任务', '新規タスク'), 'primary new', 'plus')}`;
+        <button type="button" class="lb-button nativeSchedule" title="${schedules}" aria-label="${schedules}" data-op="open:schedules">${icon('schedules')}<span>${schedules}</span>${icon('external')}</button>
+        <button type="button" data-op="sync" class="lb-button refresh" title="${t('Refresh', '刷新', '更新')}" aria-label="${t('Refresh', '刷新', '更新')}">${icon('refresh')}</button>${btn('new', t('New task', '新建任务', '新規タスク'), 'primary new', 'plus')}`;
       }
       function rail() {
         const nav = (key, label, glyph, entity = null) => {
@@ -3045,12 +3647,15 @@
             ${btnToTask(c)}
           </header>
           <h1>${esc(c.title)}</h1>
-          <div class="row deskMeta">${dot(c.state)}${esc(status(c.state))} ${c.project ? ' · ' + esc(c.project) : ''}
-          ${c.origin ? ' · ' + t('Chat', '会话派单', 'チャット') : ''}
-          ${latest ? ' · ' + esc(latest.member?.name) : ''}
-          · ${t('Calls', '调用', '呼び出し')} ${esc(c.call_count ?? runs.length)}</div>
+          <div class="row deskMeta">
+            <span class="statusTag ${esc(c.state)}">${esc(status(c.state))}</span>
+            ${c.project ? `<span class="flex">${icon('folder')}${esc(c.project)}</span>` : ''}
+            ${c.origin ? `<span class="flex">${icon('note')}${t('Chat', '会话派单', 'チャット')}</span>` : ''}
+            ${latest?.member && latest.member.id !== targetOf(c)?.id ? `<span class="flex">${who(latest.member)}</span>` : ''}
+            <span class="flex">${icon('runs')}${t('Calls', '调用', '呼び出し')} ${esc(c.call_count ?? runs.length)}</span>
+          </div>
           ${reason ? `<p class="bad copy">${esc(reason)}</p>` : ''}
-          ${output ? `<section class="previewResult"><h3 class="flex">${icon('review')} ${t('Delivery', '交付结果', '成果物')}</h3><div class="copy">${esc(output)}</div>${last(c)?.truncated ? `<small>${t('Truncated', '仅展示前 4000 字符', '先頭4000文字のみ')}</small>` : ''}</section>` : ''}
+          ${output ? `<section class="lb-card result"><h3 class="flex">${icon('review')} ${t('Delivery', '交付结果', '成果物')}</h3><div class="copy">${esc(output)}</div>${last(c)?.truncated ? `<small>${t('Truncated', '仅展示前 4000 字符', '先頭4000文字のみ')}</small>` : ''}</section>` : ''}
           <section><h3>${t('Task brief', '任务说明', 'タスクの説明')}</h3><div class="copy">${esc(c.brief)}</div></section>
           ${
             runs.length
@@ -3080,11 +3685,11 @@
         const group =
           groups.find((g) => g.key === deskScope) || groups.find((g) => g.items.length) || groups[0];
         const focus = group.items.find((c) => c.id === deskCard) || group.items[0];
-        $('path').innerHTML = `<h2>${t('My work', '我的工作', '自分の仕事')}</h2>
-          <small class="muted fill clip">${t('All tasks', '全部任务', '全タスク')} · ${board.cards.length}</small>
-          <div class="searchField">${icon('search')}<input class="lb-input" id="filter" type="search" placeholder="${innerWidth < 540 ? t('Find', '搜索', '検索') : t('Search tasks', '搜索全部任务', 'タスクを検索')}" aria-label="${t('Search tasks', '搜索全部任务', 'タスクを検索')}" value="${esc(deskSearch)}"></div>`;
+        $('path').innerHTML =
+          `<div class="buckets" role="group" aria-label="${t('Status', '状态', '状態')}">${groups.map((g) => `<button type="button" data-op="desk:${g.key}" aria-pressed="${group === g}">${dot(g.key)}<span>${g.title}</span><b>${g.items.length}</b></button>`).join('')}</div>
+        <div class="searchField">${icon('search')}<input class="lb-input" id="filter" type="search" placeholder="${innerWidth < 540 ? t('Find', '搜索', '検索') : t('Search tasks', '搜索全部任务', 'タスクを検索')}" aria-label="${t('Search tasks', '搜索全部任务', 'タスクを検索')}" value="${esc(deskSearch)}"></div>`;
         $('main').innerHTML = `<div class="desk">
-          <div class="buckets" role="group" aria-label="${t('Status', '状态', '状態')}">${groups.map((g) => `<button type="button" data-op="desk:${g.key}" aria-pressed="${group === g}">${dot(g.key === 'attention' ? 'failed' : g.key)}<span>${g.title}</span><b>${g.items.length}</b></button>`).join('')}</div>
+
           ${
             focus
               ? `<div class="deskGrid"><div class="inbox">
@@ -3093,9 +3698,9 @@
                 const team = teamFor(c),
                   a = logs(c)[0]?.a;
                 return `<button type="button" class="inboxItem" data-op="preview:${esc(c.id)}" aria-current="${c === focus}">
-                <span class="flex"><small class="clip fill">${esc(targetName(c))} · ${code(c)}</small><time>${stamp(c.status_changed_at || c.completed_at || a?.finished || a?.started || c.created)}</time></span>
+                <span class="flex"><small class="flex fill">${dot(c.state)}<span class="code">${code(c)}</span><span class="clip">${esc(targetName(c))}</span></small><time>${stamp(c.status_changed_at || c.completed_at || a?.finished || a?.started || c.created)}</time></span>
                 <strong class="clip">${esc(c.title)}</strong>
-                <span class="flex"><span class="statusTag ${esc(c.state)}">${esc(status(c.state))}</span><span class="clip muted fill">${esc((last(c)?.output || c.flow?.summary || c.brief || '').trim())}</span></span>
+                <span class="flex"><span class="clip muted fill">${esc((last(c)?.output || c.flow?.summary || c.brief || '').trim())}</span></span>
               </button>`;
               })
               .join('')}</div>
@@ -3204,7 +3809,7 @@
         const label = roundLabel(row.round) + (job ? jobTitle(job) : c.title);
         if (compact)
           return `<div class="log"><button class="plain flex" data-log="${a.ref}">${dot(a.status)}<span class="clip fill">${esc(label)}</span><small>${duration(a)}</small></button><time>${esc(a.member.name)} · ${stamp(a.started)}${index > 1 ? ' · ×' + index : ''}</time></div>`;
-        return `<button class="task" data-log="${a.ref}">${dot(a.status)}<span class="code">${code(c)}</span><span class="title clip">${esc(label)} <small>· ${index}</small></span><small>${esc(status(a.status))}</small><span class="flex assignee">${who(a.member)}</span><time class="date">${stamp(a.started)}</time><small>${duration(a)}</small></button>`;
+        return `<button class="task" data-log="${a.ref}">${dot(a.status)}<span class="code">${code(c)}</span><span class="title clip">${esc(label)} ${index > 1 ? `<small>× ${index}</small>` : ''}</span><small class="runState statusTag ${esc(a.status)}">${esc(status(a.status))}</small><span class="flex assignee">${who(a.member)}</span><time class="date">${stamp(a.started)}</time><small>${duration(a)}</small></button>`;
       }
       const elapsed = (ms) =>
         ms < 60000
@@ -3782,16 +4387,19 @@
             .flatMap((c) => logs(c))
             .sort((a, b) => b.a.started.localeCompare(a.a.started));
           $('path').innerHTML =
-            `<h2 class="fill">${t('Execution history', '执行记录', '実行履歴')} <small>${history.length}</small></h2>`;
+            `<h2 class="fill">${t('Execution history', '执行记录', '実行履歴')} <small class="counter">${history.length}</small></h2>`;
           $('main').innerHTML =
-            history.map((r) => runLine(r)).join('') ||
-            `<p class="lb-empty empty">${t('No runs', '暂无执行记录', '履歴なし')}</p>`;
+            (history.length
+              ? `<div class="runTable">
+             <div class="runHead"><span>${t('Task', '任务', 'タスク')}</span><span>${t('Status', '状态', '状態')}</span><span>${t('Assignee', '执行对象', '担当')}</span><span>${t('Started', '开始时间', '開始時刻')}</span><span>${t('Duration', '耗时', '所要時間')}</span></div>
+             ${history.map((r) => runLine(r)).join('')}</div>`
+              : '') || `<p class="lb-empty empty">${t('No runs', '暂无执行记录', '履歴なし')}</p>`;
           return;
         }
         const team = current();
         $('path').innerHTML =
           (team ? btn('backTeam', t('Back', '返回', '戻る'), 'icon', 'back') : '') +
-          `<h2 class="fill clip">${team ? esc(team.name) : t('Teams', '小队', 'チーム')}</h2>` +
+          `<h2 class="fill clip">${t('Teams', '小队', 'チーム')}</h2>` +
           (team
             ? btn('editTeam', t('Edit team', '编辑小队', 'チーム編集'), '', 'edit')
             : btn('addTeam', t('New team', '新建小队', '新規チーム'), '', 'plus'));
@@ -3810,7 +4418,7 @@
         ${catalogNote()}
         ${incomplete(team) ? `<p class="bad" role="status">${t('An Agent is unavailable. Edit the team to replace or remove them before assigning new team tasks.', '有成员不可用。请在「编辑小队」中更换或移除该成员后再向小队派单。', '利用できないメンバーがいます。次の依頼の前にチーム編集で変更または削除してください。')}</p>` : ''}
         <div class="teamColumns"><div>
-        <section><h3>${t('Members', '小队成员', 'メンバー')} <small>${team.members.length}</small></h3>
+        <section><h3>${t('Members', '小队成员', 'メンバー')} <small class="counter">${team.members.length}</small></h3>
         <div class="lb-card box">${[...team.members]
           .sort((a, b) => Number(b.id === team.leader) - Number(a.id === team.leader))
           .map((m) => {
@@ -3824,7 +4432,7 @@
         <section><h3>${t('Handoff mode', '协作方式', '連携方法')}</h3>${strategy(team, false)}<small>${t('Applies to new assignments.', '切换后对新派发的任务生效。', '次の依頼から適用されます。')}</small></section>
         <section><h3>${t('Instructions', '小队指令', '指示')}</h3><p class="brief copy">${esc(team.instructions || t('No instructions yet', '暂未设置', '未設定'))}</p></section>
         </div><div>${suite(team)}
-        <section><h3>${t('Recent work', '最近运行', '最近の実行')}</h3>${
+        <section class="recentWork"><h3>${t('Recent work', '最近运行', '最近の実行')}</h3>${
           history
             .slice(0, 6)
             .map((r) => runLine(r, true))
@@ -3972,7 +4580,7 @@
         }, 0);
         $('side').innerHTML =
           `<h4>${t('Properties', '属性', 'プロパティ')} ${j || isPending(c) ? '' : btn('props', t('Edit', '编辑', '編集'), 'icon', 'edit')}</h4>
- ${prop(t('Status', '状态', '状態'), '<span class="flex">' + dot(state) + esc(status(state)) + '</span>')}
+ ${j ? prop(t('Status', '状态', '状態'), '<span class="flex">' + dot(state) + esc(status(state)) + '</span>') : ''}
  ${prop(t('Assignee', '执行对象', '担当'), j ? resource('agent', j.member.id, j.member.name) : taskTarget(c))}
  ${c.team && (j || targetOf(c)?.kind !== 'team') ? prop(t('Team', '小队', 'チーム'), resource('team', c.team, teamFor(c)?.name)) : ''}
  ${!j ? prop(t('Calls', '调用次数', '呼び出し'), esc(c.call_count ?? logs(c).length) + ' / ' + esc(board.settings?.max_calls ?? 16)) : ''}
@@ -4006,7 +4614,7 @@
         return `<div class="taskStatus">
           <label for="task-status">${t('Task status', '任务状态', 'タスクの状態')}</label>
           ${dot(c.state)}
-          <select class="lb-select" id="task-status" aria-describedby="status-hint" ${locked ? 'disabled' : ''}>
+          <select class="lb-select" id="task-status" title="${esc(hint)}" aria-describedby="status-hint" ${locked ? 'disabled' : ''}>
             ${choices.map((state) => option(state, status(state), c.state)).join('')}
           </select><small class="muted" id="status-hint">${hint}</small>
         </div>`;
@@ -4041,7 +4649,7 @@
           id = code(c) + (j ? '.' + j.key.replace('plan', 'P').replace('check', 'R') : '');
         $('path').innerHTML =
           btn('return', t('Back', '返回', '戻る'), 'icon', 'back') +
-          `<span class="code">${id}</span><span class="clip fill muted wide">${esc(title)}</span>${taskActions(c, j)}${btn('side', t('Properties', '属性', 'プロパティ'), 'icon', 'side')}`;
+          `<span class="code">${id}</span><span class="clip fill muted wide">${esc(c.project || targetName(c))}</span>${taskActions(c, j)}${btn('side', t('Properties', '属性', 'プロパティ'), 'icon', 'side')}`;
         const rows = logs(c, j),
           attempt = last(j || c);
         const output = j ? rows.length && pretty(rows[0]) : attempt?.output || c.flow?.summary;
@@ -4068,12 +4676,11 @@
             : '';
         $('main').innerHTML =
           `<article class="paper">${parent ? btn('parent', '↖ ' + code(parent) + ' · ' + parent.title, 'link clip') : ''}
- <h1>${esc(title)}</h1>
- ${j ? '' : statusControl(c)}
+ <header class="taskTitle"><h1>${esc(title)}</h1>${j ? '' : statusControl(c)}</header>
  ${!j && c.state === 'queued' ? `<div class="info flex">${icon('clock')}${status('queued')} · ${t('Starts when a slot opens', '有空位后自动开始', '空き次第開始')}</div>` : ''}
  ${!j && c.feedback_reason ? '<p class="bad copy">' + esc(humanReason(c.feedback_reason)) + '</p>' : ''}
  ${summary}
- <p class="copy brief">${esc(j ? j.member.role + ' · ' + status(workState(j)) : c.brief)}</p>
+ <section>${j ? '' : `<h3>${t('Task brief', '任务说明', 'タスクの説明')}</h3>`}<p class="copy brief">${esc(j ? j.member.role + ' · ' + status(workState(j)) : c.brief)}</p></section>
  ${retry ? '<div class="info">' + esc(t('Change requested: ', '返工要求：', '修正依頼：') + retry) + '</div>' : ''}
  ${!j ? renderFlow(attempt) : ''}${timeline(rows)}${steps}${children}${activity(c, j)}</article>`;
         if (!j) $('task-status').onchange = (event) => changeStatus(c, event.currentTarget);
@@ -4410,6 +5017,7 @@
         const { c, j } = work();
         $('frame').classList.toggle('wideLayout', board.settings?.wide !== false);
         $('frame').classList.toggle('deskView', route === 'desk');
+        $('frame').dataset.view = c ? 'detail' : route;
         document.documentElement.classList.toggle('neutral', board.settings?.color_mode === 'neutral');
         head();
         $('side').hidden = true;
@@ -4719,7 +5327,7 @@
           deskCard = '';
           desk();
           $('main').scrollTop = 0;
-          $('main').querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
+          $('path').querySelector('.buckets [aria-pressed=true]')?.focus({ preventScroll: true });
           return;
         }
         if (op.startsWith('preview:')) {
