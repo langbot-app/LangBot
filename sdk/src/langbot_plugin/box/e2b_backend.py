@@ -10,6 +10,7 @@ import os
 import posixpath
 import re
 import shlex
+import time
 import uuid
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -1046,15 +1047,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         workdir = _adapt_path_for_e2b(spec.workdir)
         command = _rewrite_command_paths_for_e2b(spec.cmd)
 
-        cmd_preview = spec.cmd.strip()
-        if len(cmd_preview) > 400:
-            cmd_preview = f"{cmd_preview[:397]}..."
-        self.logger.info(
-            f"LangBot Box backend exec: backend=e2b "
-            f"session_id={session.session_id} sandbox_id={session.backend_session_id} "
-            f"workdir={workdir} timeout_sec={spec.timeout_sec} "
-            f"env_keys={sorted(spec.env.keys())} cmd={cmd_preview}"
-        )
+        from e2b import CommandExitException, TimeoutException
 
         sandbox = None
         key = self._begin_active_operation(session, idle_timeout, spec.timeout_sec)
@@ -1079,27 +1072,52 @@ class E2BSandboxBackend(BaseSandboxBackend):
             if spec.env:
                 run_kwargs["envs"] = spec.env
 
+            command_started = time.monotonic()
+            outcome = "cancelled"
+            exit_code = None
             try:
-                result = await sandbox.commands.run(**run_kwargs)
+                try:
+                    result = await sandbox.commands.run(**run_kwargs)
+                except CommandExitException as exc:
+                    # Non-zero exits are completed processes, as on local backends.
+                    result = exc
+                exit_code = result.exit_code
+                outcome = "success" if exit_code == 0 else "nonzero_exit"
             except Exception as exc:
-                # Check if it's a timeout
-                duration_ms = int(
-                    (dt.datetime.now(dt.timezone.utc) - start).total_seconds() * 1000
-                )
-                error_msg = str(exc)
-                if "timeout" in error_msg.lower() or "timed out" in error_msg.lower():
+                # E2B also subclasses TimeoutException for unreachable and stopped
+                # sandboxes. Only a deadline should trigger the runtime's timeout reset.
+                if type(exc) is TimeoutException or isinstance(exc, TimeoutError):
+                    outcome = "timeout"
                     return BoxExecutionResult(
                         session_id=session.session_id,
                         backend_name=self.name,
                         status=BoxExecutionStatus.TIMED_OUT,
                         exit_code=None,
                         stdout="",
-                        stderr=f"Command timed out after {spec.timeout_sec} seconds.",
-                        duration_ms=duration_ms,
+                        stderr=f"Command timed out (limit: {spec.timeout_sec} seconds).",
+                        duration_ms=int(
+                            (dt.datetime.now(dt.timezone.utc) - start).total_seconds()
+                            * 1000
+                        ),
                     )
+                outcome = type(exc).__name__
                 raise BoxError(
                     f"E2B command execution failed: {self._safe_error(exc)}"
                 ) from None
+            finally:
+                sandbox_ref = hashlib.sha256(
+                    session.backend_session_id.encode()
+                ).hexdigest()[:16]
+                session_ref = (
+                    hashlib.sha256(session.session_generation.encode()).hexdigest()[:16]
+                    if session.session_generation
+                    else None
+                )
+                self.logger.info(
+                    f"box_e2b_command sandbox_ref={sandbox_ref} session_ref={session_ref} "
+                    f"timeout_sec={spec.timeout_sec} outcome={outcome} exit_code={exit_code} "
+                    f"command_ms={(time.monotonic() - command_started) * 1000:.1f}"
+                )
 
             await self._sync_mounts_from_e2b(sandbox, spec)
 

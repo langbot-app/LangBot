@@ -883,6 +883,7 @@ class BoxService:
         backend = binding.spec.get('backend')
         e2b_config = binding.spec.get('e2b_config')
         spec_payload = {**binding.spec, **spec_payload, 'session_id': binding.session_id}
+        requested_timeout = spec_payload.get('timeout_sec')
         spec_payload.pop('expected_session_generation', None)
         if binding.session_generation is not None:
             spec_payload['expected_session_generation'] = binding.session_generation
@@ -928,9 +929,14 @@ class BoxService:
             self._record_error(exc, query)
             raise
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
+        generation = binding.session_generation
+        session_ref = hashlib.sha256(generation.encode()).hexdigest()[:16] if generation else None
         self.ap.logger.info(
             'LangBot Box request: '
-            f'query_id={query.query_id} '
+            f'query_id={query.query_id} session_ref={session_ref} '
+            f'requested_timeout_sec={requested_timeout if type(requested_timeout) is int else None} '
+            f'workspace_timeout_sec={workspace_timeout} '
+            f'policy_max_timeout_sec={self._admission_policy.max_timeout_sec if self._admission_policy else None} '
             f'spec={json.dumps(self._summarize_spec(spec), ensure_ascii=False)}'
         )
         telemetry_features.increment(self.ap, 'sandbox', 'execs', query=query)
@@ -1849,11 +1855,17 @@ class BoxService:
         from .settings import WorkspaceLimits
 
         try:
-            return WorkspaceLimits.model_validate(config.get('workspace_limit_caps') or {}).model_dump(
+            caps = WorkspaceLimits.model_validate(config.get('workspace_limit_caps') or {}).model_dump(
                 exclude_none=True
             )
         except pydantic.ValidationError:
             raise BoxValidationError('Invalid deployment workspace limit caps') from None
+        if self._cloud_managed and self._admission_policy is not None:
+            ceiling = min(self._admission_policy.max_timeout_sec, self.profile.max_timeout_sec)
+            if 'timeout_sec' in self.profile.locked:
+                ceiling = min(ceiling, self.profile.timeout_sec)
+            caps['timeout_sec'] = min(ceiling, caps.get('timeout_sec', ceiling))
+        return caps
 
     def workspace_limit_defaults(self, *, session_ttl_sec: int | None = None) -> dict:
         caps = self.workspace_limit_caps()
@@ -1904,7 +1916,14 @@ class BoxService:
     def _limit_capabilities(self, item: dict) -> dict:
         capabilities = dict(item.get('limit_capabilities') or {})
         if self._cloud_managed:
-            return dict.fromkeys(_WORKSPACE_LIMIT_KEYS, False)
+            managed = dict.fromkeys(_WORKSPACE_LIMIT_KEYS, False)
+            managed['timeout_sec'] = (
+                self._admission_policy is not None
+                and item.get('name') == self._admission_policy.required_backend
+                and capabilities.get('timeout_sec') is True
+                and 'timeout_sec' not in self.profile.locked
+            )
+            return managed
         for key in getattr(self.profile, 'locked', ()):
             capabilities[key] = False
         capabilities['workspace_quota_mb'] = (
@@ -2388,10 +2407,6 @@ class BoxService:
         return truncated[: self.output_limit_chars], True
 
     def _summarize_spec(self, spec: BoxSpec) -> dict:
-        cmd = spec.cmd.strip()
-        if len(cmd) > 400:
-            cmd = f'{cmd[:397]}...'
-
         return {
             'session_id': spec.session_id,
             'workdir': spec.workdir,
@@ -2406,26 +2421,18 @@ class BoxService:
             'pids_limit': spec.pids_limit,
             'read_only_rootfs': spec.read_only_rootfs,
             'workspace_quota_mb': spec.workspace_quota_mb,
-            'env_keys': sorted(spec.env.keys()),
-            'cmd': cmd,
+            'env_count': len(spec.env),
         }
 
     def _summarize_result(self, result: BoxExecutionResult) -> dict:
-        stdout_preview = result.stdout[:200]
-        stderr_preview = result.stderr[:200]
-        if len(result.stdout) > 200:
-            stdout_preview = f'{stdout_preview}...'
-        if len(result.stderr) > 200:
-            stderr_preview = f'{stderr_preview}...'
-
         return {
             'session_id': result.session_id,
             'backend': result.backend_name,
             'status': result.status.value,
             'exit_code': result.exit_code,
             'duration_ms': result.duration_ms,
-            'stdout_preview': stdout_preview,
-            'stderr_preview': stderr_preview,
+            'stdout_chars': len(result.stdout),
+            'stderr_chars': len(result.stderr),
         }
 
     def _local_config(self) -> dict:

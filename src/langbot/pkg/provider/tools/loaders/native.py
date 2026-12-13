@@ -128,11 +128,6 @@ class NativeToolLoader(loader.ToolLoader):
         if callable(require_sandbox):
             await require_sandbox(self._execution_context(query))
         if name == EXEC_TOOL_NAME:
-            self.ap.logger.info(
-                'exec tool invoked: '
-                f'query_id={query.query_id} '
-                f'parameters={json.dumps(self._summarize_parameters(parameters), ensure_ascii=False)}'
-            )
             return await self._invoke_exec(parameters, query)
         if name == READ_TOOL_NAME:
             return await self._invoke_read(parameters, query)
@@ -269,7 +264,12 @@ class NativeToolLoader(loader.ToolLoader):
             query,
         )
         if not result.get('ok'):
-            return {'ok': False, 'error': result.get('stderr') or result.get('stdout') or 'Box execution failed'}
+            return {
+                'ok': False,
+                'error': result.get('stderr') or result.get('stdout') or 'Box execution failed',
+                'status': result.get('status'),
+                'exit_code': result.get('exit_code'),
+            }
         stdout = str(result.get('stdout') or '').strip()
         try:
             return json.loads(stdout.splitlines()[-1])
@@ -785,8 +785,8 @@ else:
                     },
                     'timeout_sec': {
                         'type': 'integer',
-                        'description': 'Execution timeout in seconds. Defaults to 30.',
-                        'default': 30,
+                        'description': 'Command timeout in seconds. Omit to inherit the workspace default. '
+                        'The workspace and deployment ceilings always apply.',
                         'minimum': 1,
                     },
                     'env': {
@@ -1186,17 +1186,3 @@ else:
         while truncated and (truncated[-1] & 0xC0) == 0x80:
             truncated = truncated[:-1]
         return truncated.decode('utf-8', errors='ignore'), True
-
-    def _summarize_parameters(self, parameters: dict) -> dict:
-        summary = dict(parameters)
-        cmd = str(summary.get('command', '')).strip()
-        if len(cmd) > 400:
-            cmd = f'{cmd[:397]}...'
-        summary['command'] = cmd
-
-        env = summary.get('env')
-        if isinstance(env, dict):
-            summary['env_keys'] = sorted(str(key) for key in env.keys())
-            del summary['env']
-
-        return summary

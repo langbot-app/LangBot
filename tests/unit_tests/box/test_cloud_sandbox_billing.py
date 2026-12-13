@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pydantic
 import pytest
 
-from langbot_plugin.box.errors import BoxAdmissionError
+from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
 from langbot_plugin.box.models import (
     BoxExecutionResult,
     BoxExecutionStatus,
@@ -77,6 +78,27 @@ def _entitlement_snapshot(*, managed: bool = True, sessions: int = 1) -> Entitle
         features={'managed_sandbox': managed},
         limits={'managed_sandbox_sessions': sessions},
     )
+
+
+def test_cloud_timeout_requires_runtime_support_and_respects_profile():
+    app = make_app(Mock(), profile='offline_readonly')
+    app.deployment = SimpleNamespace(multi_workspace_enabled=True)
+    policy = SandboxAdmissionPolicy(required=True, required_backend='e2b', workspace_quota_mb=32)
+    app.instance_config.data['box'].update(
+        backend='e2b',
+        runtime={'endpoint': 'ws://box:5410'},
+        admission=policy.model_dump(),
+        workspace_limit_caps={'timeout_sec': 240},
+    )
+    service = BoxService(app, client=Mock())
+    assert service.workspace_limit_defaults()['timeout_sec'] == service.workspace_limit_caps()['timeout_sec'] == 60
+    assert not service._limit_capabilities({'name': 'e2b'})['timeout_sec']
+    supported = {'name': 'e2b', 'limit_capabilities': {'timeout_sec': True}}
+    assert not service._limit_capabilities({**supported, 'name': 'docker'})['timeout_sec']
+    assert service._limit_capabilities(supported)['timeout_sec']
+    service.profile = service.profile.model_copy(update={'locked': frozenset({'timeout_sec'})})
+    assert not service._limit_capabilities(supported)['timeout_sec']
+    assert service.workspace_limit_defaults()['timeout_sec'] == service.profile.timeout_sec
 
 
 def test_fixed_ratio_resource_normalization():
@@ -336,6 +358,14 @@ async def test_box_service_cloud_platform_config_balance_gate_and_usage_flush(mo
         assert 'sandbox_url' not in settings['platform_sandbox']
         assert 'platform_secret_e2b_key' not in str(settings)
         assert 'api.cubesandbox.example' not in str(settings)
+        e2b = next(item for item in settings['backends'] if item['name'] == 'e2b')
+        assert {key for key, allowed in e2b['limit_capabilities'].items() if allowed} == {'timeout_sec'}
+        assert settings['limit_caps']['timeout_sec'] == settings['limit_defaults']['timeout_sec'] == 120
+        for invalid in ({'timeout_sec': 121}, {'timeout_sec': 0}, {'idle_ttl_sec': 60}, {'cpus': 1}):
+            with pytest.raises(BoxValidationError):
+                await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform', limits=invalid)
+        saved = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform', limits={'timeout_sec': 45})
+        assert saved['limits'] == {'timeout_sec': 45}
 
         # 2. Low balance rejects platform sandbox launch.
         credits_state['balance'] = 4999
@@ -359,6 +389,27 @@ async def test_box_service_cloud_platform_config_balance_gate_and_usage_flush(mo
         await runner.bind(_CONTEXT, query, 'run-1', box['id'])
         credits_state['balance'] = 0
         await service.execute_tool({'command': 'echo hi'}, query)
+        execute = e2b_backend.E2BSandboxBackend.exec
+        assert execute.await_args.args[-1].timeout_sec == 45
+        await service.execute_tool({'command': 'true', 'timeout_sec': 180}, query)
+        assert execute.await_args.args[-1].timeout_sec == 45
+        generation = execute.await_args.args[0].session_generation
+        ref = hashlib.sha256(generation.encode()).hexdigest()[:16]
+        requests = [call.args[0] for call in logger.info.call_args_list if 'LangBot Box request:' in call.args[0]]
+        assert f'session_ref={ref}' in requests[-1]
+        assert 'requested_timeout_sec=180 workspace_timeout_sec=45 policy_max_timeout_sec=120' in requests[-1]
+        assert 'echo hi' not in str(requests)
+        await service.execute_tool({'command': 'true', 'timeout_sec': 8}, query)
+        assert execute.await_args.args[-1].timeout_sec == 8
+        config['workspace_limit_caps'] = {'timeout_sec': 20}
+        assert service.workspace_limit_caps()['timeout_sec'] == 20
+        await service.execute_tool({'command': 'true', 'timeout_sec': 180}, query)
+        assert execute.await_args.args[-1].timeout_sec == 20
+        config.pop('workspace_limit_caps')
+        cleared = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform', limits={})
+        assert cleared['limits'] == {}
+        await service.execute_tool({'command': 'true'}, query)
+        assert execute.await_args.args[-1].timeout_sec == 120
         with pytest.raises(BoxAdmissionError, match='Insufficient credits'):
             await service.create_session(_CONTEXT, {})
 
