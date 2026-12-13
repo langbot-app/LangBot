@@ -129,6 +129,14 @@ const jaJP = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box は無効です',
+    enableHint:
+      'Box を使用するには、インスタンス管理者に data/config.yaml の box.enabled を true に設定して LangBot を再起動するよう依頼してください。',
+    noneDetected: '実行環境が検出されませんでした',
+    runtimeHint:
+      'Box は有効です。Box Runtime が起動し、LangBot に接続されていることを確認してから、もう一度お試しください。',
+    cloudHint:
+      'しばらくしてから再確認するか、プラットフォーム管理者にお問い合わせください。',
     available: '利用可能',
     activeBadge: '使用中',
     selectTitle: '実行環境を選択',

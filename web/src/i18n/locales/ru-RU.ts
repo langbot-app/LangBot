@@ -129,6 +129,14 @@ const ruRU = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box отключён',
+    enableHint:
+      'Чтобы использовать Box, попросите администратора экземпляра задать для box.enabled значение true в data/config.yaml и перезапустить LangBot.',
+    noneDetected: 'Среды выполнения не обнаружены',
+    runtimeHint:
+      'Box включён. Убедитесь, что Box Runtime запущен и подключён к LangBot, затем повторите проверку.',
+    cloudHint:
+      'Повторите проверку позже или обратитесь к администратору платформы.',
     available: 'Доступно',
     activeBadge: 'Активно',
     selectTitle: 'Выбор среды выполнения',

@@ -125,6 +125,13 @@ const thTH = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'ปิดใช้งาน Box อยู่',
+    enableHint:
+      'หากต้องการใช้ Box โปรดขอให้ผู้ดูแลอินสแตนซ์ตั้งค่า box.enabled เป็น true ใน data/config.yaml แล้วเริ่ม LangBot ใหม่',
+    noneDetected: 'ไม่พบสภาพแวดล้อมการทำงาน',
+    runtimeHint:
+      'เปิดใช้งาน Box แล้ว โปรดตรวจสอบว่า Box Runtime กำลังทำงานและเชื่อมต่อกับ LangBot แล้วลองอีกครั้ง',
+    cloudHint: 'โปรดลองอีกครั้งในภายหลังหรือติดต่อผู้ดูแลแพลตฟอร์ม',
     available: 'พร้อมใช้งาน',
     activeBadge: 'กำลังใช้งาน',
     selectTitle: 'เลือกสภาพแวดล้อมการทำงาน',

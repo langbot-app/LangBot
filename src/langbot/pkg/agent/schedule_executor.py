@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 from typing import Any
 
 from .runner.host_models import AgentBinding, AgentEventEnvelope, BindingScope
@@ -83,7 +84,11 @@ class AgentScheduledExecutor:
         )
 
     async def _invoke(
-        self, event: AgentEventEnvelope, binding: AgentBinding, context: ScheduledExecutionContext
+        self,
+        event: AgentEventEnvelope,
+        binding: AgentBinding,
+        context: ScheduledExecutionContext,
+        on_run_created: Callable[[str], None],
     ) -> Any:
         callable_runner = self.runner
         if callable_runner is not None:
@@ -97,7 +102,7 @@ class AgentScheduledExecutor:
             result = self.orchestrator.run(
                 event,
                 binding,
-                adapter_context={'_execution_context': execution_context},
+                adapter_context={'_execution_context': execution_context, '_on_run_created': on_run_created},
             )
         if inspect.isawaitable(result):
             return await result
@@ -198,6 +203,12 @@ class AgentScheduledExecutor:
                 allow_skip=delivery.condition == 'on_non_empty',
             )
 
+        run_id: str | None = None
+
+        def remember_run(created_id: str) -> None:
+            nonlocal run_id
+            run_id = created_id
+
         result: Any = None
         try:
             agent = await self._agent(context.workspace_uuid, spec.agent_uuid)
@@ -205,9 +216,10 @@ class AgentScheduledExecutor:
                 await self._deliver_failure(context, spec, result)
                 return ScheduledExecutionResult.failure(ErrorBucket.PERMANENT_INVALID, reason='agent_not_found')
             binding = self._binding(agent, spec.agent_uuid)
-            result = await self._invoke(self._event(context, spec), binding, context)
+            result = await self._invoke(self._event(context, spec), binding, context, remember_run)
             text = self._text(result).strip()
-            run_id = _value(result, 'agent_run_id') or _value(result, 'run_id') or _value(result, 'id')
+            if run_id is None:
+                run_id = _value(result, 'agent_run_id') or _value(result, 'run_id') or _value(result, 'id')
             delivery = spec.response_delivery
             should_deliver = delivery.mode == 'bot_target' and delivery.target is not None
             if delivery.condition == 'on_non_empty':
@@ -244,7 +256,10 @@ class AgentScheduledExecutor:
         except Exception as exc:
             await self._deliver_failure(context, spec, result)
             return ScheduledExecutionResult.failure(
-                ErrorBucket.TEMPORARY_UNAVAILABLE, reason='agent_execution_failed', error_message=str(exc)
+                ErrorBucket.TEMPORARY_UNAVAILABLE,
+                reason='agent_execution_failed',
+                error_message=str(exc),
+                agent_run_id=run_id,
             )
 
 

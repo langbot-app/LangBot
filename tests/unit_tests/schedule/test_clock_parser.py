@@ -1,6 +1,7 @@
 import datetime as dt
 
 import pytest
+from hypothesis import example, given, strategies as st
 
 from langbot.pkg.schedule.clock import FakeClock
 from langbot.pkg.schedule.parser import parse_schedule, preview_next_runs
@@ -44,6 +45,26 @@ def test_cron_preview_across_two_sundays(weekdays, dates):
 def test_cron_rejects_invalid_weekday_ranges(weekdays):
     with pytest.raises(ValueError):
         parse_schedule('cron', cron_expression=f'0 9 * * {weekdays}')
+
+
+@given(st.integers(0, 6), st.integers(1, 7), st.integers(1, 7), st.integers(0, 6))
+@example(0, 2, 1, 5)
+@example(0, 6, 2, 0)
+@example(5, 7, 2, 3)
+def test_weekday_range_steps_and_lists_match_calendar(first, last, step, extra):
+    names = ('SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN')
+    start, end = sorted((first, last))
+    selected = {day % 7 for day in range(start, end + 1, step)} | {extra}
+    sunday = dt.datetime(2026, 12, 13, 9)
+    fortnight = [sunday + dt.timedelta(days=i) for i in range(14)]
+    expected = [day for day in fortnight if day.isoweekday() % 7 in selected]
+    # SUN-7 denotes Sunday alone, whereas 0-7 covers the full week.
+    starts = [str(start)] if (start, end) == (0, 7) else [str(start), names[start].lower()]
+    for left in starts:
+        for right in (str(end), names[end]):
+            expression = f'0 9 * * {left}-{right}/{step},{names[extra]}'
+            spec = parse_schedule('cron', cron_expression=expression)
+            assert spec.preview_next_runs(len(expected), now=sunday - dt.timedelta(minutes=1)) == expected
 
 
 def test_interval_once_preview_and_validation():

@@ -4,24 +4,34 @@ import {
   makeWorkspaceEntry,
 } from './fixtures/langbot-api';
 
-async function setup(
+const settingsUrl = '/home?action=showExecutionEnvironmentSettings';
+const sandboxUrl = '**/api/v1/workspaces/current/sandbox**';
+
+async function installWorkspace(
   page: Page,
-  mode: 'owner' | 'viewer' | 'unavailable' | 'platform' = 'owner',
+  source: 'local' | 'cloud_projection' = 'local',
+  viewer = false,
 ) {
   const workspace = makeWorkspaceEntry(
     'sandbox-workspace',
     'Sandbox Workspace',
-    'local',
+    source,
   );
-  workspace.permissions =
-    mode === 'viewer'
-      ? ['workspace.view']
-      : ['workspace.view', 'workspace.update'];
-  workspace.membership.role = mode === 'viewer' ? 'viewer' : 'owner';
+  workspace.permissions = viewer
+    ? ['workspace.view']
+    : ['workspace.view', 'workspace.update'];
+  workspace.membership.role = viewer ? 'viewer' : 'owner';
   await installLangBotApiMocks(page, {
     authenticated: true,
     workspaces: [workspace],
   });
+}
+
+async function setup(
+  page: Page,
+  mode: 'owner' | 'viewer' | 'unavailable' | 'platform' = 'owner',
+) {
+  await installWorkspace(page, 'local', mode === 'viewer');
   let backend =
     mode === 'viewer' || mode === 'platform'
       ? 'e2b'
@@ -48,7 +58,7 @@ async function setup(
     pids_limit: true,
     workspace_quota_mb: true,
   };
-  await page.route('**/api/v1/workspaces/current/sandbox**', async (route) => {
+  await page.route(sandboxUrl, async (route) => {
     const request = route.request();
     if (request.method() === 'POST') {
       const body = request.postDataJSON();
@@ -144,9 +154,161 @@ async function setup(
       },
     });
   });
-  await page.goto('/home?action=showExecutionEnvironmentSettings');
+  await page.goto(settingsUrl);
   return { writes, checks, runs, backend: () => backend };
 }
+
+const disabled = {
+  enabled: false,
+  backend: null,
+  effective_backend: null,
+  backends: [],
+};
+
+test('disabled Box and an empty detection result have distinct guidance and recover on refresh', async ({
+  page,
+}) => {
+  await installWorkspace(page);
+  await page.route(sandboxUrl, async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe('GET');
+    const enabled =
+      new URL(request.url()).searchParams.get('refresh') === 'true';
+    await route.fulfill({ json: { code: 0, data: { ...disabled, enabled } } });
+  });
+  await page.goto(settingsUrl);
+  const panel = page.getByRole('dialog');
+  const refresh = panel.getByRole('button', { name: 'Check again' });
+  await expect(panel.getByRole('status')).toContainText('Box is disabled');
+  await expect(panel.getByRole('status')).toContainText('box.enabled');
+  await expect(panel.getByRole('radio')).toHaveCount(0);
+  await refresh.click();
+  await expect(panel.getByRole('status')).toContainText(
+    'No execution environments detected',
+  );
+  await expect(panel.getByRole('status')).toContainText('Box Runtime');
+  await expect(panel.getByRole('status')).not.toContainText('box.enabled');
+  await expect(panel.getByRole('radio')).toHaveCount(0);
+  await page.unroute(sandboxUrl);
+  await refresh.click();
+  await expect(panel.getByRole('radio', { name: /Docker/ })).toBeChecked();
+  await expect(
+    panel.getByText('Workspace limits', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    panel.getByText('No execution environments detected'),
+  ).toHaveCount(0);
+});
+
+test('a failed initial load retries workspace permissions and sandbox settings', async ({
+  page,
+}) => {
+  await installWorkspace(page);
+  await page.route(sandboxUrl, (route) =>
+    route.fulfill({ status: 503, json: { code: 503, msg: 'Unavailable' } }),
+  );
+  await page.goto(settingsUrl);
+  const panel = page.getByRole('dialog');
+  await expect(panel.getByRole('alert')).toContainText(
+    'Failed to check environments',
+  );
+  await expect(panel.getByText('Box is disabled')).toHaveCount(0);
+  await page.unroute(sandboxUrl);
+  await panel.getByRole('button', { name: 'Check again' }).click();
+  await expect(panel.getByRole('radio', { name: /Docker/ })).toBeEnabled();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+});
+
+test('unavailable backends without a saved selection retain their reasons across a failed refresh', async ({
+  page,
+}) => {
+  await installWorkspace(page);
+  await page.route(sandboxUrl, (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          ...disabled,
+          enabled: true,
+          backends: [
+            { name: 'docker', available: false, reason: 'docker_unreachable' },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto(settingsUrl);
+  const panel = page.getByRole('dialog');
+  const docker = panel.getByRole('radio', { name: /Docker/ });
+  await expect(panel.getByRole('status')).toContainText(
+    'No available environment',
+  );
+  await expect(docker).toContainText(
+    'Docker daemon is stopped or access is denied',
+  );
+  await page.route(sandboxUrl, (route) => route.abort(), { times: 1 });
+  const refresh = panel.getByRole('button', { name: 'Check again' });
+  await refresh.click();
+  await expect(panel.getByRole('alert')).toContainText(
+    'Failed to check environments',
+  );
+  await expect(docker).toBeVisible();
+  await refresh.click();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await expect(docker).toContainText(
+    'Docker daemon is stopped or access is denied',
+  );
+});
+
+test('cloud workspaces keep policy and credential reasons without local setup instructions', async ({
+  page,
+}) => {
+  await installWorkspace(page, 'cloud_projection');
+  await page.route(sandboxUrl, (route) => {
+    const enabled =
+      new URL(route.request().url()).searchParams.get('refresh') === 'true';
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          enabled,
+          backend: 'e2b',
+          effective_backend: 'e2b',
+          backends: enabled
+            ? [
+                {
+                  name: 'docker',
+                  available: false,
+                  reason: 'policy_restricted',
+                },
+                {
+                  name: 'e2b',
+                  available: false,
+                  reason: 'missing_credentials',
+                },
+              ]
+            : [],
+        },
+      },
+    });
+  });
+  await page.goto(settingsUrl);
+  const panel = page.getByRole('dialog');
+  await expect(panel.getByRole('status')).toContainText('Box is disabled');
+  await expect(panel).not.toContainText('box.enabled');
+  await expect(
+    panel.getByRole('button', { name: 'Test connection' }),
+  ).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Check again' }).click();
+  await expect(panel.getByRole('radio', { name: /Docker/ })).toContainText(
+    'Restricted by platform policy',
+  );
+  await expect(panel.getByRole('radio', { name: /E2B/ })).toContainText(
+    'E2B API key is missing',
+  );
+  await expect(panel.getByLabel('API Key', { exact: true })).toBeEnabled();
+  await expect(panel).not.toContainText('No execution environments detected');
+});
 
 test('platform checks are read-only and switching sources keeps the saved BYO credentials private', async ({
   page,

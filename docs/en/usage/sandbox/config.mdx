@@ -31,6 +31,15 @@ box:
 Core owns Skill management, activation and read-only resources without Box; scripts and sandbox draft publication require Box. Core and Box transfer files over authenticated network RPC with no shared Skill or workspace directories. See [Skills](../skills/readme) for persistence and upgrades.
 </Note>
 
+## Check execution environments
+
+Open **Settings → Execution environment**. **Check again** refreshes the list without enabling Box or saving changes.
+
+- **Box is disabled**. On a self-hosted instance, an administrator can set `box.enabled` to `true` in `data/config.yaml` and restart LangBot.
+- **No execution environments detected**. Box is enabled. Check that Box Runtime is running and connected to LangBot, then check again.
+- **Environments are listed but unavailable**. Check the reason on each card, such as missing E2B credentials or a platform restriction.
+- **Failed to check environments**. Retry the request. A failed check does not tell you whether Box is enabled.
+
 ## Backend Selection
 
 Box can run in **local containers**, in a **cloud sandbox**, or as a **process on the Box Runtime host**. `box.backend` picks which:
@@ -160,6 +169,8 @@ In LangBot Cloud, open **Execution environment** in Workspace settings and selec
 ### Platform sandbox billing
 
 Before starting a platform sandbox, LangBot checks the Workspace owner's current Space credit balance. A launch is blocked if the balance is below the minimum or cannot be verified. You can still export results from an already bound session.
+
+For a standard platform sandbox, Box forwards its idle timeout (300 seconds by default) to the provider when the session has no explicit timeout. If the provider cannot confirm the requested CPU and memory at startup, the session generates no sandbox usage charges.
 
 Space charges the owner for CPU and memory per second of runtime. The execution environment panel shows the configured resources, estimated rate and minimum duration. The default allocation is 2 GiB per vCPU. The minimum duration applies only to the first billing window of each session. Later windows use elapsed seconds. BYO and self-hosted open-source deployments do not incur Space sandbox charges.
 

@@ -71,6 +71,8 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 权限不足是预料之中的情况，因为成员可能只授予插件所声明权限的一部分。遇到时应说明缺少什么，而不是让整个命令或运行失败。
 
+定时 Agent 任务的一次执行结束后，`schedule.runs` 可返回 `agent_run_id`。插件另获 `agent.runs.events` 授权后，可用 Agent ID 作为 `processor_id`、该字段作为 `run_id` 查询事件。旧记录或未启动 Agent 的执行可能没有关联 ID。
+
 ## 选择要声明的操作
 
 每个操作都有风险等级，成员确认时可以看到：
