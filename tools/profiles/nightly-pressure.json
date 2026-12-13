@@ -32,7 +32,7 @@
       "duration_seconds": 180,
       "rps": 2,
       "workers": 8,
-      "cooldown_seconds": 60,
+      "cooldown_seconds": 120,
       "groups": 8,
       "members_per_group": 3
     }

@@ -757,7 +757,10 @@ class MixedScheduleTest(unittest.TestCase):
         for key in ('rps', 'duration_seconds', 'workers', 'groups'):
             self.assertGreater(pressure[key], expanded[key])
             self.assertEqual(recovery[key], baseline[key])
-        self.assertEqual(sum(p['duration_seconds'] + p['cooldown_seconds'] for p in profile['phases']), 1800)
+        # Retired Box groups need the idle TTL, a reaper cycle and cleanup before the quiet window.
+        idle = pressure['cooldown_seconds'] + recovery['duration_seconds'] + recovery['cooldown_seconds']
+        self.assertGreaterEqual(idle, 300 + 30 + 30 + 30)
+        self.assertEqual(sum(p['duration_seconds'] + p['cooldown_seconds'] for p in profile['phases']), 1860)
         self.assertEqual(sum(p['rps'] * p['duration_seconds'] for p in profile['phases']), 7320)
 
     def test_scheduled_mixed_runs_use_the_same_extended_profile_on_both_databases(self):

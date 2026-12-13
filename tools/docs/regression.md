@@ -681,11 +681,15 @@ the same deployment and conversation state within each database lane.
 | mixed-normal | 180 s | 2 | 8 | 8 | 30 s |
 | mixed-expanded | 300 s | 4 | 12 | 16 | 60 s |
 | mixed-pressure | 900 s | 6 | 20 | 24 | 90 s |
-| mixed-recovery | 180 s | 2 | 8 | 8 | 60 s |
+| mixed-recovery | 180 s | 2 | 8 | 8 | 120 s |
 
-The four phases schedule 7,320 requests per database over 30 minutes including
+The four phases schedule 7,320 requests per database over 31 minutes including
 cooldown. Each mixed suite has a 2,400-second guard after preparation. The
 SQLite and PostgreSQL jobs run in parallel with independent 60-minute limits.
+The extra Box groups stop receiving traffic after pressure. Their 300-second
+idle timeout can expire during recovery. The 120-second final cooldown leaves
+time for the 30-second reaper cycle and cleanup before the final 30-second
+zero-queue check. The original eight groups continue to receive recovery turns.
 The verifier checks the set of groups at each expansion and contraction and
 requires continuous turn numbers in the original groups after pressure.
 It reconciles each phase with its requested load settings, elapsed time and
