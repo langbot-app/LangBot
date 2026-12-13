@@ -121,6 +121,31 @@ DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 180.0
 # Core waits slightly longer than the Runtime so that the Runtime's own timeout
 # (and its error message) surfaces first instead of a bare Core-side timeout.
 TOOL_CALL_TIMEOUT_MARGIN_SECONDS = 10.0
+# A single history request can issue at most eleven sequential tokenizer calls.
+MAX_TOKEN_HISTORY_MESSAGES = 1024
+
+
+async def _count_history_suffix(
+    messages: list[provider_message.Message], budget: int, count: typing.Callable
+) -> dict[str, int | None]:
+    """Match the Runner's whole-suffix search without splitting tool results from their call."""
+    if any(isinstance(m.content, list) and any(part.type != 'text' for part in m.content) for m in messages):
+        raise ValueError('History counting requires text-only messages')
+    starts = [i for i, message in enumerate(messages) if message.role != 'tool']
+    lo, hi = 0, len(starts)
+    selected = len(messages)
+    tokens = None
+    while budget > 0 and lo < hi:
+        mid = (lo + hi) // 2
+        start = starts[mid]
+        # A requester may mutate its inputs. Each probe must see the original history.
+        measured = await count(copy.deepcopy(messages[start:]), [])
+        if measured <= budget:
+            selected, tokens = start, measured
+            hi = mid
+        else:
+            lo = mid + 1
+    return {'history_start': selected, 'tokens': tokens}
 
 
 def _tool_call_timeout_seconds(ap: Any) -> float:
@@ -1452,7 +1477,7 @@ class RuntimeConnectionHandler(handler.Handler):
             return handler.ActionResponse.success(
                 data={
                     'version': constants.semantic_version,
-                    'api_features': ['llm.reasoning_level', 'llm.count_tokens_with_suffix'],
+                    'api_features': ['llm.reasoning_level', 'llm.count_tokens_with_suffix', 'llm.history_budget'],
                 },
             )
 
@@ -1697,6 +1722,16 @@ class RuntimeConnectionHandler(handler.Handler):
             run_id = data.get('run_id')
             caller_plugin_identity = data.get('caller_plugin_identity')
             suffix = data.get('suffix')
+            history_budget = data.get('history_budget')
+            if history_budget is not None:
+                if not run_id:
+                    return handler.ActionResponse.error(message='Counting history requires a run_id')
+                if suffix is not None or funcs or extra_args:
+                    return handler.ActionResponse.error(
+                        message='History counting does not accept suffix, funcs or extra_args'
+                    )
+                if len(messages) > MAX_TOKEN_HISTORY_MESSAGES:
+                    return handler.ActionResponse.error(message='History exceeds the message limit')
             if suffix is not None:
                 if not run_id:
                     return handler.ActionResponse.error(message='Counting a suffix requires a run_id')
@@ -1745,12 +1780,18 @@ class RuntimeConnectionHandler(handler.Handler):
                 return handler.ActionResponse.error(message='LLM provider does not support token counting')
 
             async def count(items, tools) -> int:
-                value = await count_tokens_method(model=llm_model, messages=items, funcs=tools, extra_args=extra_args)
+                value = await count_tokens_method(
+                    model=llm_model, messages=items, funcs=tools, extra_args=dict(extra_args)
+                )
                 if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                     raise ValueError('LLM provider returned an invalid token count')
                 return value
 
             try:
+                if history_budget is not None:
+                    result = await _count_history_suffix(messages_obj, history_budget, count)
+                    return handler.ActionResponse.success(data=result)
+
                 from ..platform.image_urls import refresh_model_images
 
                 query = _resolve_action_query(data, session, self.ap, action_context)

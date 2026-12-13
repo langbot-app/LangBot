@@ -1327,20 +1327,123 @@ class TestAgentRunProxyActions:
         app.model_mgr.get_model_by_uuid.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_count_tokens_suffix_requires_a_run(self, app):
+    @pytest.mark.parametrize(
+        'budget, start, tokens, probe_lengths',
+        [
+            (17, 0, 17, [3, 4]),
+            (13, 1, 13, [3, 4]),
+            (9, 3, 5, [3, 1]),  # Keeping the last two messages would orphan a tool result.
+            (4, 4, None, [3, 1]),
+            (0, 4, None, []),
+        ],
+    )
+    async def test_count_tokens_history_search(self, app, count_tokens_run, budget, start, tokens, probe_lengths):
+        probes = []
+
+        async def count(*, model, messages, funcs, extra_args):
+            assert model.reasoning_config_override == {'level': 'minimal'}
+            assert not funcs and not extra_args
+            assert messages[-1].content[0].text == 'latest'
+            probes.append(len(messages))
+            # A requester that normalizes inputs in place must not affect the next probe.
+            messages[-1].content[0].text = 'changed'
+            extra_args['changed'] = True
+            return 1 + 4 * len(messages)
+
+        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
+            model_entity=SimpleNamespace(), provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count))
+        )
+        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [
+                    {'role': 'user', 'content': 'old'},
+                    {
+                        'role': 'assistant',
+                        'tool_calls': [
+                            {'type': 'function', 'id': 'a', 'function': {'name': 'echo', 'arguments': '{}'}}
+                        ],
+                    },
+                    {'role': 'tool', 'tool_call_id': 'a', 'content': 'result'},
+                    {'role': 'user', 'content': [{'type': 'text', 'text': 'latest'}]},
+                ],
+                'reasoning_level': 'minimal',
+                'history_budget': budget,
+            }
+        )
+        assert response.code == 0
+        assert response.data == {'history_start': start, 'tokens': tokens}
+        assert probes == probe_lengths
+        app.model_mgr.get_model_by_uuid.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'fields',
+        [
+            {'history_budget': None},
+            {'history_budget': True},
+            {'history_budget': -1},
+            {'history_budget': '5'},
+            {'history_budget': 1.0},
+            {'suffix': {'start': 0, 'max_tokens': 5}},
+            {'funcs': [{'name': 'search'}]},
+            {'extra_args': {'messages': []}},
+            {'messages': [{'role': 'user', 'content': 'a'}] * 1025},
+        ],
+    )
+    async def test_count_tokens_invalid_history_mode(self, app, count_tokens_run, fields):
+        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [],
+                'history_budget': 5,
+                **fields,
+            }
+        )
+        assert response.code != 0
+        app.model_mgr.get_model_by_uuid.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_count_tokens_history_rejects_media_before_refresh(self, app, count_tokens_run, monkeypatch):
+        refresh, count = AsyncMock(), AsyncMock()
+        monkeypatch.setattr('langbot.pkg.platform.image_urls.refresh_model_images', refresh)
+        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
+            model_entity=SimpleNamespace(), provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count))
+        )
+        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [{'role': 'user', 'content': [{'type': 'image_base64', 'image_base64': 'aA=='}]}],
+                'history_budget': 5,
+            }
+        )
+        assert response.code != 0 and 'text-only' in response.message
+        refresh.assert_not_awaited()
+        count.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('options', [{'suffix': {'start': 0, 'max_tokens': 5}}, {'history_budget': 5}])
+    async def test_count_tokens_optional_modes_require_a_run(self, app, options):
         actions = make_handler(app).actions
         version = await actions[PluginToRuntimeAction.GET_LANGBOT_VERSION.value]({})
         assert 'llm.count_tokens_with_suffix' in version.data['api_features']
+        assert 'llm.history_budget' in version.data['api_features']
         response = await actions[PluginToRuntimeAction.COUNT_TOKENS.value](
-            {'llm_model_uuid': 'llm_count_001', 'messages': [], 'suffix': {'start': 0, 'max_tokens': 5}}
+            {'llm_model_uuid': 'llm_count_001', 'messages': [], **options}
         )
         assert response.code != 0
         assert 'run_id' in response.message
         app.model_mgr.get_model_by_uuid.assert_not_awaited()
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize('with_suffix', [False, True])
-    async def test_count_tokens_rejects_model_without_operation(self, app, with_suffix):
+    @pytest.mark.parametrize('options', [{}, {'suffix': {'start': 0, 'max_tokens': 5}}, {'history_budget': 5}])
+    async def test_count_tokens_rejects_model_without_operation(self, app, options):
         """COUNT_TOKENS requires the explicit model operation in the run snapshot."""
         from langbot.pkg.agent.runner.session_registry import get_session_registry
 
@@ -1366,7 +1469,7 @@ class TestAgentRunProxyActions:
                     'caller_plugin_identity': 'test/runner',
                     'llm_model_uuid': 'llm_count_002',
                     'messages': [{'role': 'user', 'content': 'hello'}],
-                    **({'suffix': {'start': 0, 'max_tokens': 5}} if with_suffix else {}),
+                    **options,
                 }
             )
         finally:

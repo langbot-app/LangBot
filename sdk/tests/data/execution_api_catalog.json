@@ -1170,6 +1170,12 @@
         "suffix": {
           "$ref": "#/$defs/ExecutionTokenSuffix",
           "default": null
+        },
+        "history_budget": {
+          "default": null,
+          "minimum": 0,
+          "title": "History Budget",
+          "type": "integer"
         }
       },
       "required": [
@@ -1181,6 +1187,36 @@
     },
     "output_schema": {
       "$defs": {
+        "ExecutionHistoryTokensOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "history_start": {
+              "minimum": 0,
+              "title": "History Start",
+              "type": "integer"
+            },
+            "tokens": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tokens"
+            }
+          },
+          "required": [
+            "history_start",
+            "tokens"
+          ],
+          "title": "ExecutionHistoryTokensOutput",
+          "type": "object"
+        },
         "ExecutionTokensOutput": {
           "additionalProperties": {
             "$ref": "#/$defs/JsonValue"
@@ -1230,6 +1266,9 @@
         "JsonValue": {}
       },
       "anyOf": [
+        {
+          "$ref": "#/$defs/ExecutionHistoryTokensOutput"
+        },
         {
           "$ref": "#/$defs/ExecutionTokensWithSuffixOutput"
         },

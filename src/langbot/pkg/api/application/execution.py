@@ -198,7 +198,9 @@ ModelCall = _input(
     origin_query_uuid=(Text | None, None),
 )
 TokenSuffix = _input('ExecutionTokenSuffix', start=(Nonnegative, ...), max_tokens=(Nonnegative, ...))
-CountTokens = create_model('ExecutionCountTokensInput', __base__=ModelCall, suffix=(TokenSuffix, None))
+CountTokens = create_model(
+    'ExecutionCountTokensInput', __base__=ModelCall, suffix=(TokenSuffix, None), history_budget=(Nonnegative, None)
+)
 Retrieval = _input(
     'ExecutionRetrievalInput',
     kb_id=(Text, ...),
@@ -260,9 +262,11 @@ RuntimeOutput = _output('ExecutionRuntimeOutput', runtime_id=(str, ...))
 EventOutput = _output('ExecutionEventOutput', event_id=(str, ...))
 SuccessOutput = _output('ExecutionSuccessOutput', success=(bool, ...))
 ToolOutput = _output('ExecutionToolResultOutput', tool_response=(JsonValue, ...)) | ResultOutput
-TokensOutput = _output(
-    'ExecutionTokensWithSuffixOutput', suffix_tokens=(Nonnegative, ...), tokens=(Nonnegative | None, ...)
-) | _output('ExecutionTokensOutput', tokens=(int, ...))
+TokensOutput = (
+    _output('ExecutionHistoryTokensOutput', history_start=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensWithSuffixOutput', suffix_tokens=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensOutput', tokens=(int, ...))
+)
 StreamOutput = _output('ExecutionModelChunkOutput', chunk=(Object, ...)) | _output(
     'ExecutionModelUsageOutput', usage=(Object, ...)
 )

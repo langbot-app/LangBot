@@ -128,6 +128,53 @@ class AgentRunResourceAPIMixin:
             return suffix, None
         return suffix, self._read_count(resp, "tokens")
 
+    async def find_history_suffix(
+        self,
+        llm_model_uuid: str,
+        messages: list[provider_message.Message],
+        *,
+        max_tokens: int,
+        reasoning_level: ReasoningLevel | None = None,
+        timeout: float | None = None,
+    ) -> tuple[int, int | None] | None:
+        """Find a fitting history suffix, or return None for client-side search."""
+        self._validate_model_access(llm_model_uuid, "count_tokens")
+        if type(max_tokens) is not int or max_tokens < 0:
+            raise ValueError("max_tokens must be a nonnegative integer")
+        lookup_timeout = self._bounded_timeout(default=15.0, requested=timeout)
+        if len(messages) > 1024 or any(
+            isinstance(m.content, list) and any(c.type != "text" for c in m.content)
+            for m in messages
+        ):
+            return None
+        features = await self._api._host_features(timeout=lookup_timeout)
+        if "llm.history_budget" not in features:
+            return None
+
+        resp = await self._request_token_count(
+            llm_model_uuid,
+            messages,
+            None,
+            None,
+            timeout,
+            reasoning_level,
+            history_budget=max_tokens,
+        )
+        start = self._read_count(resp, "history_start")
+        if start == len(messages):
+            tokens = self._expect_key(
+                resp, "tokens", PluginToRuntimeAction.COUNT_TOKENS
+            )
+            if tokens is not None:
+                raise ValueError("Empty history suffix must have no token count")
+            return start, None
+        if start > len(messages) or messages[start].role == "tool":
+            raise ValueError("Invalid history suffix boundary")
+        tokens = self._read_count(resp, "tokens")
+        if tokens > max_tokens:
+            raise ValueError("History suffix exceeds the requested budget")
+        return start, tokens
+
     async def _request_token_count(
         self,
         llm_model_uuid: str,
@@ -138,21 +185,27 @@ class AgentRunResourceAPIMixin:
         reasoning_level: ReasoningLevel | None,
         *,
         suffix: dict[str, int] | None = None,
+        history_budget: int | None = None,
     ) -> dict[str, Any]:
         effective_timeout = self._bounded_timeout(default=30.0, requested=timeout)
+        data = {
+            "run_id": self.run_id,
+            **(await self._api._reasoning_payload(reasoning_level)),
+            "llm_model_uuid": llm_model_uuid,
+            "messages": [m.model_dump() for m in messages],
+            "funcs": [f.model_dump() for f in funcs or []],
+            "extra_args": extra_args or {},
+            "timeout": effective_timeout,
+        }
+        if suffix is not None:
+            data["suffix"] = suffix
+        if history_budget is not None:
+            data["history_budget"] = history_budget
         return await self._api.plugin_runtime_handler.call_action(
             PluginToRuntimeAction.COUNT_TOKENS,
-            {
-                "run_id": self.run_id,
-                **(await self._api._reasoning_payload(reasoning_level)),
-                "llm_model_uuid": llm_model_uuid,
-                "messages": [m.model_dump() for m in messages],
-                "funcs": [f.model_dump() for f in funcs or []],
-                "extra_args": extra_args or {},
-                "timeout": effective_timeout,
-                **({"suffix": suffix} if suffix is not None else {}),
-            },
+            data,
             effective_timeout,
+            cancel_peer_on_cancel=history_budget is not None,
         )
 
     def _read_count(self, resp: dict[str, Any], key: str) -> int:

@@ -1,5 +1,6 @@
 """Run-local token counts retain provider semantics without duplicate Host RPCs."""
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
@@ -271,3 +272,54 @@ async def test_recent_history_counts_whole_suffixes_with_one_framing_charge():
     assert cut == 64
     assert api.count_tokens.await_count <= 8
     assert all(not call.kwargs["funcs"] for call in api.count_tokens.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("supported", [True, False])
+async def test_history_search_preserves_the_final_provider_check(supported):
+    history = [Message(role="user" if i % 2 == 0 else "assistant", content=str(i)) for i in range(100)]
+    current = Message(role="user", content="next")
+    api = FakeRunnerAPIProxy()
+    api.count_tokens = AsyncMock(side_effect=lambda messages, funcs, **kw: 10 * len(messages) + 7 * len(funcs))
+    api.find_history_suffix = AsyncMock(return_value=(50, 500) if supported else None)
+    tools = [{"name": "echo"}]
+    counter = HostContextTokenCounter(api, "model", tools, reasoning_level="low")
+    compactor = ContextCompactor(
+        ContextBudget(window_tokens=517, reserve_tokens=0, summary_tokens=0), token_counter=counter
+    )
+    result = await compactor.compact_async(prompt_messages=[], history_messages=history, current_messages=[current])
+
+    assert result.messages == history[50:] + [current]
+    assert result.tokens_after == 517
+    assert result.diagnostics.compacted_message_count == 50
+    api.find_history_suffix.assert_awaited_once_with(
+        llm_model_uuid="model", messages=history, max_tokens=500, reasoning_level="low", timeout=35
+    )
+    calls = [call.kwargs for call in api.count_tokens.await_args_list]
+    assert calls[-1]["messages"] == result.messages and calls[-1]["funcs"] == tools
+    assert [len(call["messages"]) for call in calls if call["funcs"]] == [101, 1, 51]
+    assert len(calls) == (3 if supported else 9)
+    assert await counter.count_slice(history[50:]) == 500
+    assert api.count_tokens.await_count == len(calls)
+
+
+@pytest.mark.asyncio
+async def test_history_search_never_retries_a_failed_host_search_as_individual_rpcs():
+    history = [Message(role="user", content="old"), Message(role="assistant", content="new")]
+    api = FakeRunnerAPIProxy()
+    api.find_history_suffix = AsyncMock(
+        side_effect=[PermissionDeniedError("denied"), asyncio.CancelledError(), TimeoutError()]
+    )
+    counter = HostContextTokenCounter(api, "model")
+    compactor = ContextCompactor(ContextBudget(), token_counter=counter)
+    search = compactor._select_first_kept_index_async
+    with pytest.raises(PermissionDeniedError):
+        await search(history, 1)
+    with pytest.raises(asyncio.CancelledError):
+        await search(history, 1)
+    assert not counter.using_estimate
+    assert await search(history, 1) == len(history)
+    assert counter.using_estimate
+    assert await search(history, 10000) == 0
+    assert api.find_history_suffix.await_count == 3
+    api.count_tokens.assert_not_awaited()

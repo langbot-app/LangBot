@@ -465,7 +465,7 @@ class HostContextTokenCounter:
         self._counts[key] = tokens
         return tokens
 
-    def _fallback(self, exc: Exception, messages: list[Message], funcs: list) -> int:
+    def _use_estimates(self, exc: Exception) -> None:
         if isinstance(exc, AgentAPIException):
             # Some Hosts send only a code, so the SDK preserves it under response_data.
             response = exc.error.details.get("response_data")
@@ -478,7 +478,35 @@ class HostContextTokenCounter:
         logger.warning(
             "Host token counting failed (%s); using conservative local estimates for this run", type(exc).__name__
         )
-        return self._estimate(messages, funcs)
+
+    async def find_history_suffix(self, history: list[Message], budget: int) -> int | None:
+        """Ask the Host to search once. Older SDKs and Hosts keep the local search."""
+        search = getattr(self.api, "find_history_suffix", None)
+        if self.using_estimate or not callable(search):
+            return None
+        timeout = HOST_TOKEN_COUNT_TIMEOUT * len(history).bit_length()
+        try:
+            result = await asyncio.wait_for(
+                search(
+                    llm_model_uuid=self.model_id,
+                    messages=history,
+                    max_tokens=budget,
+                    reasoning_level=self.reasoning_level,
+                    timeout=timeout,
+                ),
+                timeout=timeout,
+            )
+            if result is None:
+                return None
+            start, tokens = result
+            if tokens is not None:
+                self._remember(self._key(history[start:], []), tokens)
+            return start
+        except PermissionDeniedError:
+            raise
+        except Exception as exc:
+            self._use_estimates(exc)
+            return None
 
     async def count_suffix(self, messages: list[Message], start: int, remaining: int) -> int:
         """Prefetch the full check only when the usage suffix fits the remaining budget."""
@@ -511,7 +539,8 @@ class HostContextTokenCounter:
         except PermissionDeniedError:
             raise
         except Exception as exc:
-            return self._fallback(exc, suffix, [])
+            self._use_estimates(exc)
+            return self._estimate(suffix, [])
 
     async def _count(self, messages: list[Message], funcs: list) -> int:
         if self.using_estimate:
@@ -538,7 +567,8 @@ class HostContextTokenCounter:
         except PermissionDeniedError:
             raise
         except Exception as exc:
-            return self._fallback(exc, messages, funcs)
+            self._use_estimates(exc)
+            return self._estimate(messages, funcs)
 
 
 class ContextAssembler:
@@ -1308,6 +1338,11 @@ class ContextCompactor:
         # Count whole suffixes, so provider framing is paid once and a cut
         # never leaves an orphaned tool result. The final request is checked again.
         starts = [i for i, message in enumerate(history) if message.role != "tool"]
+        search = getattr(self.token_counter, "find_history_suffix", None)
+        if len(starts) > 1 and callable(search):
+            start = await search(history, recent_budget)
+            if start is not None:
+                return start
         lo, hi = 0, len(starts)
         while lo < hi:
             mid = (lo + hi) // 2

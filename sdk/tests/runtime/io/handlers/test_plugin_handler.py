@@ -170,6 +170,29 @@ def _handler(debug_plugin=False, action_context=None, *, runtime_profile=None):
     return handler, manager, control_handler
 
 
+@pytest.mark.parametrize("search", [True, False])
+async def test_history_search_cancels_the_host_without_changing_normal_counts(search):
+    binding = _action_context()
+    handler, manager, control = _handler(action_context=binding)
+    manager.plugins = [FakePluginContainer(runtime_handler=handler)]
+    response = {"history_start": 0, "tokens": None} if search else {"tokens": 4}
+    control.call_action = AsyncMock(return_value=response)
+    payload = {"run_id": "run-1", "llm_model_uuid": "model", "messages": []}
+    if search:
+        payload["history_budget"] = 0
+    action = PluginToRuntimeAction.COUNT_TOKENS
+    async with ProtocolSession(handler) as session:
+        result = await session.request(action.value, {**payload, "timeout": 6})
+    assert result["code"] == 0 and result["data"] == response
+    control.call_action.assert_awaited_once_with(
+        action,
+        {**payload, "caller_plugin_identity": "tester/demo"},
+        timeout=6,
+        action_context=binding,
+        cancel_peer_on_cancel=search,
+    )
+
+
 async def test_input_content_forwarding_uses_trusted_identity_scope_and_cancellation():
     binding = _action_context()
     handler, manager, control = _handler(action_context=binding)
