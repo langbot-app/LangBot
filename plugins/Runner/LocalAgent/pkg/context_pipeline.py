@@ -804,25 +804,11 @@ class ContextCompactor:
         messages plus the current turn tail, and compact older runtime messages
         between them.
         """
-        messages = sanitize_provider_messages(messages)
-        prompt_messages, existing_summaries, runtime_messages = _split_leading_prompt_messages(messages)
-        history_messages, current_messages = _split_runtime_history_and_current(runtime_messages)
-        return self.compact(
-            prompt_messages=prompt_messages,
-            history_messages=existing_summaries + history_messages,
-            current_messages=current_messages,
-        )
+        return self._compact_frame(_runtime_frame(messages))
 
     async def compact_messages_async(self, messages: list[Message]) -> ContextAssembly:
         self._require_token_counter()
-        messages = sanitize_provider_messages(messages)
-        prompt_messages, existing_summaries, runtime_messages = _split_leading_prompt_messages(messages)
-        history_messages, current_messages = _split_runtime_history_and_current(runtime_messages)
-        return await self.compact_async(
-            prompt_messages=prompt_messages,
-            history_messages=existing_summaries + history_messages,
-            current_messages=current_messages,
-        )
+        return await self._compact_frame_async(_runtime_frame(messages))
 
     def compact(
         self,
@@ -833,13 +819,12 @@ class ContextCompactor:
         rag_messages: list[Message] | None = None,
         rag_chunks: list[RagChunk] | None = None,
     ) -> ContextAssembly:
-        prompt = sanitize_provider_messages(prompt_messages)
-        prompt, prompt_summaries = _partition_summary_messages(prompt)
-        history = sanitize_provider_messages(prompt_summaries + history_messages)
-        rag = sanitize_provider_messages(rag_messages or [])
-        current = sanitize_provider_messages(current_messages)
-        original_messages = prompt + history + rag + current
-        tokens_before = estimate_messages_tokens_with_anchor(original_messages, self.usage_anchor)
+        frame = _initial_frame(prompt_messages, history_messages, current_messages, rag_messages, rag_chunks)
+        return self._compact_frame(frame)
+
+    def _compact_frame(self, frame: ContextFrame) -> ContextAssembly:
+        prompt, history, rag, current = frame.prompt, frame.history, frame.rag, frame.current
+        tokens_before = estimate_messages_tokens_with_anchor(frame.to_messages(), self.usage_anchor)
 
         if not self.budget.enabled or tokens_before <= self.budget.input_tokens:
             return self._build_assembly(
@@ -848,7 +833,7 @@ class ContextCompactor:
                 history=history,
                 rag=rag,
                 current=current,
-                rag_chunks=rag_chunks or [],
+                rag_chunks=frame.rag_chunks,
                 compacted=False,
                 tokens_before=tokens_before,
                 compacted_message_count=0,
@@ -863,7 +848,7 @@ class ContextCompactor:
                 history=[],
                 rag=rag,
                 current=current,
-                rag_chunks=rag_chunks or [],
+                rag_chunks=frame.rag_chunks,
                 compacted=False,
                 tokens_before=tokens_before,
                 compacted_message_count=0,
@@ -876,7 +861,7 @@ class ContextCompactor:
                 history=[],
                 rag=rag,
                 current=current,
-                rag_chunks=rag_chunks or [],
+                rag_chunks=frame.rag_chunks,
                 compacted=True,
                 tokens_before=tokens_before,
                 summary_message=summary_message,
@@ -896,7 +881,7 @@ class ContextCompactor:
             history=recent,
             rag=rag,
             current=current,
-            rag_chunks=rag_chunks or [],
+            rag_chunks=frame.rag_chunks,
             compacted=bool(omitted),
             tokens_before=tokens_before,
             summary_message=summary_message,
@@ -913,75 +898,51 @@ class ContextCompactor:
         rag_chunks: list[RagChunk] | None = None,
     ) -> ContextAssembly:
         self._require_token_counter()
-        prompt = sanitize_provider_messages(prompt_messages)
-        prompt, prompt_summaries = _partition_summary_messages(prompt)
-        history = sanitize_provider_messages(prompt_summaries + history_messages)
-        rag = sanitize_provider_messages(rag_messages or [])
-        current = sanitize_provider_messages(current_messages)
-        original_messages = prompt + history + rag + current
-        tokens_before = await self._count_messages_async(original_messages, allow_usage_anchor=True)
+        frame = _initial_frame(prompt_messages, history_messages, current_messages, rag_messages, rag_chunks)
+        return await self._compact_frame_async(frame)
 
+    async def _compact_frame_async(self, frame: ContextFrame) -> ContextAssembly:
+        messages = frame.to_messages()
+        tokens_before = await self._count_messages_async(messages, allow_usage_anchor=True)
+        omitted_count = 0
         if not self.budget.enabled or tokens_before <= self.budget.input_tokens:
-            return await self._build_assembly_async(
-                prompt=prompt,
-                summaries=[],
-                history=history,
-                rag=rag,
-                current=current,
-                rag_chunks=rag_chunks or [],
-                compacted=False,
-                tokens_before=tokens_before,
-                compacted_message_count=0,
+            # An anchored estimate still needs the full provider count before accepting the frame.
+            tokens_after = (
+                await self._count_messages_async(messages) if self.usage_anchor is not None else tokens_before
             )
+            if not self.budget.enabled or tokens_after <= self.budget.input_tokens:
+                return ContextAssembly(
+                    messages=_copy_messages(messages),
+                    compacted=False,
+                    tokens_before=tokens_before,
+                    tokens_after=tokens_after,
+                    frame=frame,
+                    diagnostics=ContextDiagnostics(tokens_before=tokens_before, tokens_after=tokens_after),
+                )
+        else:
+            frame, omitted_count = await self._summarize_frame_async(frame)
 
-        rag = await self._fit_rag_before_history_budget_async(prompt=prompt, history=history, rag=rag, current=current)
-        history_budget = max(self.budget.input_tokens - await self._count_messages_async(prompt + rag + current), 0)
-        if not history:
-            return await self._build_assembly_async(
-                prompt=prompt,
-                summaries=[],
-                history=[],
-                rag=rag,
-                current=current,
-                rag_chunks=rag_chunks or [],
-                compacted=False,
-                tokens_before=tokens_before,
-                compacted_message_count=0,
-            )
-        if history_budget <= 0:
-            summary_message = await self._build_summary_message_async(history, self.budget.summary_tokens)
-            return await self._build_assembly_async(
-                prompt=prompt,
-                summaries=[summary_message] if summary_message is not None else [],
-                history=[],
-                rag=rag,
-                current=current,
-                rag_chunks=rag_chunks or [],
-                compacted=True,
-                tokens_before=tokens_before,
-                summary_message=summary_message,
-                compacted_message_count=len(history),
-            )
+        return await self._build_assembly_async(frame, tokens_before, omitted_count)
 
-        summary_budget = self._summary_budget(history_budget)
-        recent_budget = max(history_budget - summary_budget, 0)
-        first_kept_index = await self._select_first_kept_index_async(history, recent_budget)
-
-        omitted = history[:first_kept_index]
-        recent = history[first_kept_index:]
-        summary_message = await self._build_summary_message_async(omitted, summary_budget)
-        return await self._build_assembly_async(
-            prompt=prompt,
-            summaries=[summary_message] if summary_message is not None else [],
-            history=recent,
-            rag=rag,
-            current=current,
-            rag_chunks=rag_chunks or [],
-            compacted=bool(omitted),
-            tokens_before=tokens_before,
-            summary_message=summary_message,
-            compacted_message_count=len(omitted),
+    async def _summarize_frame_async(self, frame: ContextFrame) -> tuple[ContextFrame, int]:
+        prompt, history, current = frame.prompt, frame.history, frame.current
+        rag = await self._fit_rag_before_history_budget_async(
+            prompt=prompt, history=history, rag=frame.rag, current=current
         )
+        history_budget = self.budget.input_tokens - await self._count_messages_async(prompt + rag + current)
+        if not history:
+            return replace(frame, rag=rag), 0
+
+        if history_budget <= 0:
+            summary_budget = self.budget.summary_tokens
+            first_kept_index = len(history)
+        else:
+            summary_budget = self._summary_budget(history_budget)
+            first_kept_index = await self._select_first_kept_index_async(history, history_budget - summary_budget)
+
+        summary = await self._build_summary_message_async(history[:first_kept_index], summary_budget)
+        trimmed = replace(frame, rag=rag, history=history[first_kept_index:], summaries=[summary] if summary else [])
+        return trimmed, first_kept_index
 
     def _build_assembly(
         self,
@@ -1037,32 +998,26 @@ class ContextCompactor:
 
     async def _build_assembly_async(
         self,
-        *,
-        prompt: list[Message],
-        summaries: list[Message],
-        history: list[Message],
-        rag: list[Message],
-        current: list[Message],
-        rag_chunks: list[RagChunk],
-        compacted: bool,
+        frame: ContextFrame,
         tokens_before: int,
-        summary_message: Message | None = None,
         compacted_message_count: int,
     ) -> ContextAssembly:
+        # The checkpoint stores the complete summary even when rendering requires truncation.
+        summary_message = frame.summaries[0] if frame.summaries else None
         prompt, summaries, history, rag, current = await self._fit_frame_to_budget_async(
+            prompt=frame.prompt,
+            summaries=frame.summaries,
+            history=frame.history,
+            rag=frame.rag,
+            current=frame.current,
+        )
+        frame = replace(
+            frame,
             prompt=prompt,
-            summaries=summaries,
+            summaries=_copy_messages(summaries),
             history=history,
             rag=rag,
             current=current,
-        )
-        frame = ContextFrame(
-            prompt=_copy_messages(prompt),
-            summaries=_copy_messages(summaries),
-            history=_copy_messages(history),
-            rag=_copy_messages(rag),
-            current=_copy_messages(current),
-            rag_chunks=list(rag_chunks),
         )
         messages = sanitize_provider_messages(frame.to_messages())
         tokens_after = await self._count_messages_async(messages)
@@ -1080,7 +1035,7 @@ class ContextCompactor:
 
         return ContextAssembly(
             messages=messages,
-            compacted=compacted,
+            compacted=bool(compacted_message_count),
             tokens_before=tokens_before,
             tokens_after=tokens_after,
             summary_message=summary_message,
@@ -1924,34 +1879,33 @@ def _message_has_model_content(message: Message) -> bool:
     return False
 
 
-def _split_leading_prompt_messages(messages: list[Message]) -> tuple[list[Message], list[Message], list[Message]]:
-    prompt_messages: list[Message] = []
-    summary_messages: list[Message] = []
-    first_history_index = 0
-    for index, message in enumerate(messages):
-        if _is_conversation_summary_message(message):
-            summary_messages.append(message)
-            first_history_index = index + 1
-            continue
-        if message.role not in {"system", "developer"}:
-            first_history_index = index
-            break
-        prompt_messages.append(message)
-    else:
-        first_history_index = len(messages)
-
-    return (
-        _copy_messages(prompt_messages),
-        _copy_messages(summary_messages),
-        _copy_messages(messages[first_history_index:]),
+def _initial_frame(
+    prompt_messages: list[Message],
+    history_messages: list[Message],
+    current_messages: list[Message],
+    rag_messages: list[Message] | None,
+    rag_chunks: list[RagChunk] | None,
+) -> ContextFrame:
+    prompt, summaries = _partition_summary_messages(sanitize_provider_messages(prompt_messages))
+    return ContextFrame(
+        prompt=prompt,
+        history=summaries + sanitize_provider_messages(history_messages),
+        current=sanitize_provider_messages(current_messages),
+        rag=sanitize_provider_messages(rag_messages or []),
+        rag_chunks=list(rag_chunks or []),
     )
 
 
-def _split_runtime_history_and_current(messages: list[Message]) -> tuple[list[Message], list[Message]]:
-    current_start = _current_turn_tail_start(messages)
-    if current_start >= len(messages):
-        return _copy_messages(messages), []
-    return _copy_messages(messages[:current_start]), _copy_messages(messages[current_start:])
+def _runtime_frame(messages: list[Message]) -> ContextFrame:
+    # Sanitize once before slicing. This owns the messages and keeps tool calls paired with their results.
+    messages = sanitize_provider_messages(messages)
+    start = 0
+    while start < len(messages) and messages[start].role in {"system", "developer"}:
+        start += 1
+    prompt, summaries = _partition_summary_messages(messages[:start])
+    runtime = messages[start:]
+    current_start = _current_turn_tail_start(runtime)
+    return ContextFrame(prompt=prompt, history=summaries + runtime[:current_start], current=runtime[current_start:])
 
 
 def _current_turn_tail_start(messages: list[Message]) -> int:
@@ -2047,7 +2001,7 @@ def _partition_summary_messages(messages: list[Message]) -> tuple[list[Message],
             summaries.append(message)
         else:
             prompts.append(message)
-    return _copy_messages(prompts), _copy_messages(summaries)
+    return prompts, summaries
 
 
 def _is_conversation_summary_message(message: Message) -> bool:

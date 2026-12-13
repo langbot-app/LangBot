@@ -3,10 +3,16 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from langbot_plugin.api.entities.builtin.provider.message import Message
+from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message
 from langbot_plugin.api.entities.builtin.runner.resources import ModelResource
 
-from pkg.context_pipeline import ContextBudget, ContextCompactor, HostContextTokenCounter
+from pkg.context_pipeline import (
+    ContextBudget,
+    ContextCompactor,
+    ContextTokenCounter,
+    ContextUsageAnchor,
+    HostContextTokenCounter,
+)
 from pkg.run_assembly import AgentRunAssembler
 from tests.test_runner import FakeRunnerAPIProxy, make_context
 
@@ -79,6 +85,45 @@ async def test_initial_assembly_and_model_hook_share_counts():
     ]
     api.count_tokens.assert_awaited_once()
     assert api.count_tokens.await_args.kwargs["messages"] == prepared
+
+
+@pytest.mark.asyncio
+async def test_runtime_frame_counts_clean_input_once_and_keeps_independent_snapshots():
+    counter = AsyncMock(spec=ContextTokenCounter)
+    counter.count.return_value = 42
+    summary = Message(role="system", content="<conversation_summary>old</conversation_summary>")
+    prompt = Message(role="system", content="instructions")
+    orphan = Message(role="tool", tool_call_id="missing", content="drop")
+    current = Message(role="user", content=[ContentElement.from_image_url("https://example.com/image")])
+    assembly = await ContextCompactor(ContextBudget(), token_counter=counter).compact_messages_async(
+        [summary, prompt, orphan, current]
+    )
+
+    counter.count.assert_awaited_once_with([prompt, summary, current])
+    assert assembly.messages == [prompt, summary, current]
+    assert assembly.frame.prompt == [prompt]
+    assert assembly.frame.history == [summary]
+    assert assembly.tokens_before == assembly.tokens_after == 42
+    assembly.messages[-1].content[0].image_url.url = "changed"
+    assert current.content[0].image_url.url == "https://example.com/image"
+    assert assembly.frame.current == [current]
+    assembly.frame.prompt[0].content = "changed"
+    assert prompt.content == assembly.messages[0].content == "instructions"
+
+
+@pytest.mark.asyncio
+async def test_usage_anchor_still_checks_full_input_before_accepting_frame():
+    counter = AsyncMock(spec=ContextTokenCounter)
+    counter.count.side_effect = [5, 31]
+    messages = [Message(role="assistant", content="previous"), Message(role="user", content="next")]
+    anchor = ContextUsageAnchor(message_count=1, total_tokens=10)
+    assembly = await ContextCompactor(
+        ContextBudget(), token_counter=counter, usage_anchor=anchor
+    ).compact_messages_async(messages)
+
+    assert [call.args[0] for call in counter.count.await_args_list] == [messages[1:], messages]
+    assert assembly.tokens_before == 15
+    assert assembly.tokens_after == 31
 
 
 @pytest.mark.asyncio
