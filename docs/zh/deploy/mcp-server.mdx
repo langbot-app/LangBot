@@ -15,6 +15,8 @@ LangBot 自带 MCP 服务。外部的 AI 助手或 Agent 连上之后，可以�
 
 在侧边栏的 **API 集成** 里创建密钥。一个密钥只属于一个工作区，只能访问授权范围内的内容。只有一个工作区的自部署实例，也可以使用 `config.yaml` 里的全局密钥 `api.global_api_key`。请像保管密码一样保管密钥：有写权限的密钥可以修改你的机器人。
 
+Agent 也可以从实例本身开始：`http://<你的 LangBot>:5300/llms.txt`（LangBot Cloud 为 `https://cloud.langbot.app/llms.txt`）列出该实例的版本、Service API 与 MCP 地址、获取密钥的方法，并链接到本文档。它由运行中的实例实时生成，始终与实例版本一致。
+
 ## 工具
 
 工具使用和 WebUI 相同的操作、权限与校验，返回内容里的密钥会被隐藏。
