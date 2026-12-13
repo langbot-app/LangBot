@@ -2993,6 +2993,11 @@ const ruRU = {
     basicInfoDescription: 'Задайте имя, иконку и описание',
     runnerSettings: 'Runner',
     advanced: 'Дополнительно',
+    instructionsTitle: 'Инструкции агента',
+    instructionsPreview: 'Просмотр',
+    instructionsPlaceholder:
+      'Опишите роль, цели и формат ответа агента. Поддерживается Markdown.',
+    instructionsEmpty: 'Нет текста для просмотра.',
     eventsAndTools: 'События и инструменты',
     eventsAndToolsDescription:
       'Задайте события запуска и доступные инструменты.',

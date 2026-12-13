@@ -2793,6 +2793,11 @@ const zhHans = {
     basicInfoDescription: '设置名称、图标和描述',
     runnerSettings: '运行器',
     advanced: '高级',
+    instructionsTitle: '预设指令',
+    instructionsPreview: '预览',
+    instructionsPlaceholder:
+      '写下这个 Agent 的职责、目标和输出要求，支持 Markdown。',
+    instructionsEmpty: '还没有可预览的内容。',
     eventsAndTools: '事件与工具',
     eventsAndToolsDescription: '设置触发范围和可用工具。',
     bindableEvents: '事件范围',

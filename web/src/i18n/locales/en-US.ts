@@ -2968,6 +2968,11 @@ const enUS = {
     basicInfoDescription: 'Set the name, icon and description',
     runnerSettings: 'Runner',
     advanced: 'Advanced',
+    instructionsTitle: 'Preset instructions',
+    instructionsPreview: 'Preview',
+    instructionsPlaceholder:
+      'Describe this Agent’s role, goals and response format. Markdown is supported.',
+    instructionsEmpty: 'Nothing to preview yet.',
     eventsAndTools: 'Events & tools',
     eventsAndToolsDescription: 'Set trigger events and available tools.',
     bindableEvents: 'Event scope',
