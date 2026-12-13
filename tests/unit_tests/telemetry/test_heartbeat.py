@@ -183,6 +183,25 @@ class TestBuildHeartbeatPayload:
         assert f['knowledge_base_count'] == 3
 
     @pytest.mark.asyncio
+    async def test_loaded_knowledge_modes_are_scoped_and_bounded(self):
+        ap = make_app()
+        ap.rag_mgr = SimpleNamespace(knowledge_bases={})
+        for index, mode in enumerate(
+            ('full_text', 'vector', 'hybrid', 'legacy', 'full_text', 'private-mode', 'vector')
+        ):
+            workspace = 'workspace-b' if index == 6 else 'workspace-a'
+            ap.rag_mgr.knowledge_bases[(workspace, index)] = SimpleNamespace(
+                execution_context=SimpleNamespace(workspace_uuid=workspace),
+                knowledge_base_entity=SimpleNamespace(retrieval_mode=mode, name='private-name'),
+                get_knowledge_engine_plugin_id=lambda: 'author/engine',
+            )
+        features = (await single_payload(ap))['features']
+        assert features['kb_full_text_count'] == 2
+        assert features['kb_vector_count'] == features['kb_hybrid_count'] == features['kb_legacy_count'] == 1
+        assert features['kb_engines'] == ['author/engine']
+        assert 'private' not in json.dumps(features)
+
+    @pytest.mark.asyncio
     async def test_payload_is_json_serializable(self):
         payload = await single_payload(make_app())
         json.dumps(payload)
@@ -225,8 +244,16 @@ class TestBuildHeartbeatPayload:
                 },
             ),
         )
-        kb_a = SimpleNamespace(execution_context=workspace_a, get_knowledge_engine_plugin_id=lambda: 'author/a')
-        kb_b = SimpleNamespace(execution_context=workspace_b, get_knowledge_engine_plugin_id=lambda: 'author/b')
+        kb_a = SimpleNamespace(
+            execution_context=workspace_a,
+            knowledge_base_entity=SimpleNamespace(retrieval_mode='hybrid'),
+            get_knowledge_engine_plugin_id=lambda: 'author/a',
+        )
+        kb_b = SimpleNamespace(
+            execution_context=workspace_b,
+            knowledge_base_entity=SimpleNamespace(retrieval_mode='full_text'),
+            get_knowledge_engine_plugin_id=lambda: 'author/b',
+        )
         bases = Mock()
         bases.values.return_value = [kb_a, kb_b]
         ap.rag_mgr = SimpleNamespace(knowledge_bases=bases)
@@ -268,6 +295,8 @@ class TestBuildHeartbeatPayload:
         assert by_workspace['workspace-a']['knowledge_base_count'] == 1
         assert by_workspace['workspace-a']['kb_engines'] == ['author/a']
         assert by_workspace['workspace-b']['kb_engines'] == ['author/b']
+        assert by_workspace['workspace-a']['kb_hybrid_count'] == by_workspace['workspace-b']['kb_full_text_count'] == 1
+        assert by_workspace['workspace-b']['kb_hybrid_count'] == by_workspace['workspace-a']['kb_full_text_count'] == 0
         assert by_workspace['workspace-a']['bot_count'] == 2
         assert by_workspace['workspace-a']['plugin_count'] == 2
         assert by_workspace['workspace-a']['extension_count'] == 4
