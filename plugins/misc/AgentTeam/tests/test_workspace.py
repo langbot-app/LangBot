@@ -23,10 +23,10 @@ async def test_inbox_project_and_target_do_not_require_any_teams():
     assert b['projects'] == ['Inbox', 'Release']
     c.host.finish()
     await c.call('sync')
-    await c.call('rework', id=card['id'], confirmed=True, note='Refine')
+    await c.call('status', id=card['id'], state='in_progress')
+    await c.call('dispatch', id=card['id'], agent='writer', note='Refine')
     c.host.finish()
-    await c.call('sync')
-    await c.call('accept', id=card['id'])
+    assert (await c.call('sync'))['cards'][0]['state'] == 'done'
     assert len(c.host.tasks) == 2
 
 
@@ -62,7 +62,7 @@ async def test_queue_survives_restart_and_drains_once_in_arrival_order():
     c.page.plugin.get_config = lambda: dict(max_concurrent=1)
     c.host.finish()
     b = await c.call('sync')
-    assert [x['state'] for x in b['cards']] == ['queued', 'running', 'review']
+    assert [x['state'] for x in b['cards']] == ['queued', 'running', 'done']
     assert len(c.host.tasks) == 2
     c.host.finish()
     b = await c.call('sync')
@@ -93,7 +93,7 @@ async def test_member_handoff_runs_next_member_without_intermediate_leader():
     complete_job(c, step, 'Approved')
     flow = (await c.call('sync'))['cards'][0]['flow']
     complete_job(c, flow['reviews'][0], {'decision': 'ready', 'summary': 'Ready'})
-    assert (await c.call('sync'))['cards'][0]['state'] == 'review'
+    assert (await c.call('sync'))['cards'][0]['state'] == 'done'
     assert len(c.host.tasks) == 4
 
 
@@ -134,7 +134,7 @@ async def test_failure_goes_back_to_leader_for_repair():
     assert len(b['cards'][0]['flow']['steps'][0]['attempts']) == 2
 
 
-async def test_leader_can_choose_next_assignment_and_rework_preserves_rules():
+async def test_leader_can_choose_next_assignment_and_rerunning_preserves_rules():
     c, flow = await start('leader')
     complete_job(c, flow['steps'][0], 'First')
     flow = (await c.call('sync'))['cards'][0]['flow']
@@ -145,7 +145,13 @@ async def test_leader_can_choose_next_assignment_and_rework_preserves_rules():
     complete_job(c, flow['reviews'][-1], {'decision': 'ready', 'summary': 'Done'})
     b = await c.call('sync')
     assert b['cards'][0]['flow']['revision_count'] == 0
-    await c.call('rework', id=b['cards'][0]['id'], confirmed=True, note='Again')
+    key = b['cards'][0]['id']
+    previous = b['cards'][0]['flow']
+    await c.call('status', id=key, state='todo')
+    restarted = await c.call('coordinate', id=key, confirmed=True)
+    card = restarted['cards'][0]
+    assert card['history'] == [{'flow': previous, 'attempts': []}]
+    assert card['call_count'] == b['cards'][0]['call_count'] + 1
     spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
     assert json.loads(spec['prompt_template'].splitlines()[-1])['team_instructions'] == 'Cite sources.'
 
@@ -288,5 +294,5 @@ async def test_team_member_deleted_during_queue_never_launches_or_reroutes():
     c.host.finish()
     b = await c.call('sync')
     assert b['cards'][0]['feedback_reason'] == 'queued_target_unavailable'
-    assert b['cards'][1]['state'] == 'review'
+    assert b['cards'][1]['state'] == 'done'
     assert len(c.host.tasks) == 1

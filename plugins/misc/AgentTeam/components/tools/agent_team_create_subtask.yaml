@@ -20,7 +20,7 @@ spec:
         description: Short task title, up to 120 characters.
       brief:
         type: string
-        description: Goal, context and acceptance criteria. Up to 4000 characters. Visible to board members.
+        description: Goal, context and expected result. Up to 4000 characters. Visible to board members.
       request_id:
         type: string
         description: Unique short ID per user request (max 80 characters). Reuse unchanged on retries.
@@ -31,7 +31,7 @@ spec:
     - request_id
     additionalProperties: false
   llm_prompt: Create a separate unstarted subtask under an open task from this conversation. Inherits its team.
-    Requires independent review.
+    Completes independently of its parent.
 execution:
   python:
     path: team.py

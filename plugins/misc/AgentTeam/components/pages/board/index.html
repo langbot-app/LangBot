@@ -450,17 +450,13 @@
         border: 1.8px solid #9299a4;
         flex: none;
       }
+      .dot.in_progress,
       .dot.running,
       .dot.submitting,
       .dot.queued {
         border-color: var(--accent);
         background: linear-gradient(90deg, var(--accent) 50%, transparent 50%);
         box-shadow: inset 0 0 0 1px var(--bg);
-      }
-      .dot.review {
-        border-color: var(--lb-warning, #d49423);
-        background: var(--lb-warning, #dfa83b);
-        box-shadow: inset 0 0 0 2px var(--bg);
       }
       .dot.done,
       .dot.completed {
@@ -552,10 +548,10 @@
       .lane[data-state='todo'] {
         --lane-color: var(--mute);
       }
-      .lane[data-state='running'] {
+      .lane[data-state='in_progress'] {
         --lane-color: var(--accent);
       }
-      .lane[data-state='review'] {
+      .lane[data-state='attention'] {
         --lane-color: light-dark(#d97706, #ffc45c);
       }
       .lane[data-state='done'] {
@@ -1973,13 +1969,13 @@
         background: color-mix(in srgb, currentColor 10%, var(--bg));
         border-radius: 5px;
       }
-      :root:not(.neutral) .statusTag.review {
+      :root:not(.neutral) .statusTag.queued {
         color: light-dark(#935900, #f4ca77);
       }
       :root:not(.neutral) .statusTag.done {
         color: var(--success);
       }
-      :root:not(.neutral) .statusTag.running {
+      :root:not(.neutral) .statusTag:is(.running, .in_progress) {
         color: var(--strong);
       }
       :root:not(.neutral) .statusTag:is(.failed, .submitting) {
@@ -2020,8 +2016,29 @@
       .previewResult h3 svg {
         color: var(--success);
       }
-      .decision {
-        margin: 16px 0;
+      .taskStatus {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin: 14px 0 18px;
+      }
+      .taskStatus > label {
+        font-weight: 550;
+        font-size: 13px;
+      }
+      .taskStatus .lb-select {
+        width: auto;
+        max-width: 100%;
+        min-width: 128px;
+        font-weight: 550;
+        cursor: pointer;
+      }
+      .taskStatus .lb-select:disabled {
+        cursor: default;
+      }
+      .taskStatus small {
+        overflow-wrap: anywhere;
       }
       #preview .bad {
         overflow-wrap: anywhere;
@@ -2154,17 +2171,6 @@
         }
         #path .code {
           margin-right: auto;
-        }
-        #path:has([data-op='accept']) {
-          gap: 4px;
-          padding-inline: 6px;
-        }
-        #path:has([data-op='accept']) button {
-          font-size: 12px;
-          padding-inline: 6px;
-        }
-        #path:has([data-op='accept']) button:not(.icon) svg {
-          display: none;
         }
         .buckets {
           padding: 6px;
@@ -2591,8 +2597,14 @@
         );
       const option = (id, name, active) =>
         `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(name)}</option>`;
-      const api = (action, body) =>
-        langbot.api('/' + action, body ?? null, body === undefined ? 'GET' : 'POST');
+      async function api(action, body) {
+        const data = await langbot.api('/' + action, body ?? null, body === undefined ? 'GET' : 'POST');
+        // Legacy board cards are complete. Internal step receipts retain their own states.
+        for (const card of data?.cards ?? []) {
+          if (card.state === 'review') card.state = 'done';
+        }
+        return data;
+      }
       const current = () => board?.teams.find((x) => x.id === selected);
       const projects = () => [
         ...new Set([...(board.projects || []), ...board.cards.map((c) => c.project)].filter(Boolean)),
@@ -2629,7 +2641,7 @@
         const target = targetOf(c);
         return target
           ? resource(target.kind, target.id, targetName(c))
-          : c.state === 'todo'
+          : editableTarget(c)
             ? btn('assign:' + c.id, t('Choose assignee', '选择执行对象', '担当を選択'), 'entity', 'plus')
             : esc(targetName(c));
       }
@@ -2784,17 +2796,18 @@
           : '<span class="muted">' + t('Unassigned', '未指派', '未割当') + '</span>';
       const status = (k) =>
         ({
-          todo: t('To do', '待办', '未着手'),
-          running: t('In progress', '执行中', '実行中'),
+          todo: t('To do', '待处理', '未着手'),
+          in_progress: t('In progress', '进行中', '進行中'),
+          running: t('Running', '执行中', '実行中'),
           done: t('Done', '已完成', '完了'),
-          review: t('Review', '待验收', 'レビュー待ち'),
-          failed: t('Needs attention', '需处理', '要対応'),
+          attention: t('Needs attention', '需关注', '要対応'),
+          failed: t('Failed', '执行失败', '実行失敗'),
           planning: t('Planning', '队长拆解', '計画中'),
           working: t('In progress', '成员执行', '作業中'),
           checking: t('Checking', '队长审核', '確認中'),
           human: t('Needs attention', '转人工', '要対応'),
           stopping: t('Stopping', '停止派单中', '停止中'),
-          ready: t('Ready for approval', '等待验收', '承認待ち'),
+          ready: t('Delivered', '已交付', '提出済み'),
           submitting: t('Verify receipt', '核对派单', '要確認'),
           queued: t('Queued', '正在排队中', '待機中'),
           waiting: t('Waiting', '等待中', '待機中'),
@@ -2803,17 +2816,26 @@
           interrupted: t('Interrupted', '中断', '中断'),
           cancelled: t('Cancelled', '取消', '取消'),
         })[k] || k;
+      const taskStates = ['todo', 'in_progress', 'done'];
+      const categories = ['todo', 'in_progress', 'attention', 'done'];
+      const statusLocked = (c) =>
+        ['queued', 'running', 'submitting'].includes(c.state) ||
+        !!c.pending_notes?.length ||
+        ['planning', 'working', 'checking', 'stopping'].includes(c.flow?.phase);
+      const editableTarget = (c) =>
+        ['todo', 'in_progress'].includes(c.state) &&
+        !c.origin &&
+        !c.flow &&
+        !c.attempts.length &&
+        !c.history?.length;
       const views = () => [
         ['all', t('All tasks', '全部任务', 'すべて'), 'all', () => true],
-        ['review', t('For review', '待我验收', '承認待ち'), 'review', (c) => c.state === 'review'],
-        [
-          'attention',
-          t('Needs me', '待我处理', '要対応'),
-          'warn',
-          (c) => ['attention', 'review'].includes(deskState(c)),
-        ],
-        ['running', status('running'), 'runs', isPending],
-        ['done', status('done'), 'clock', (c) => c.state === 'done'],
+        ...categories.map((key) => [
+          key,
+          status(key),
+          { todo: 'list', in_progress: 'runs', attention: 'warn', done: 'check' }[key],
+          (c) => deskState(c) === key,
+        ]),
       ];
       function work() {
         const parts = route.split('-');
@@ -2896,7 +2918,8 @@
         const desc = c.brief?.replace(/\s+/g, ' ').trim();
         const sub = c.parent && board.cards.find((k) => k.id === c.parent);
         const at =
-          c.accepted_at ||
+          c.status_changed_at ||
+          c.completed_at ||
           a?.finished ||
           a?.started ||
           c.flow?.reviews?.at(-1)?.attempts?.at(-1)?.finished ||
@@ -3004,50 +3027,17 @@
  ${!j && counts(c) ? '<small class="flex">' + icon('list') + counts(c) + '</small>' : ''}<span class="clip muted meta">${esc(info)}</span>
  <span class="flex assignee">${who(m)}</span></button>`;
       }
-      function decisionButtons(c) {
-        const action = (decision) => (route === 'desk' ? 'decide:' + decision + ':' + c.id : decision);
-        if (c.pending_notes?.length || childCards(c).some((x) => x.state !== 'done'))
-          return `<small>${c.pending_notes?.length ? t('Review queued', '队长复核已排队', '再確認を予約') : t('Finish subtasks first', '请先完成子任务', '子タスクの完了待ち')}</small>`;
-        const approve = btn(action('accept'), t('Approve', '验收通过', '承認'), 'primary', 'review');
-        return (c.call_count ?? logs(c).length) >= (board.settings?.max_calls ?? 16)
-          ? approve + '<small>' + t('Call limit reached', '已达调用上限', '呼び出し上限') + '</small>'
-          : approve + btn(action('rework'), t('Request changes', '退回修改', '修正依頼'), '', 'edit');
-      }
-      function decide(c, decision) {
-        if (decision === 'accept')
-          return confirmAction(
-            t('Approve', '验收通过', '承認'),
-            t(
-              'Mark this task complete after reviewing the result.',
-              '确认已检查交付结果，将此任务标记为完成。',
-              '結果を確認して完了します。',
-            ),
-            'accept',
-            c,
-          );
-        show(
-          t('Request changes', '退回修改', '修正依頼'),
-          `<strong>${code(c)} · ${esc(c.title)}</strong>
-          <label class="lb-field">${t('What needs to change?', '需要修改什么？', '修正箇所')}<textarea class="lb-input" name="note" rows="5" maxlength="1500" required autofocus></textarea></label>
-          <small>${t('This sends the previous result and your instructions for another run. Tools or workflow actions may repeat.', '将上次交付结果和修改要求一并发回，重新执行可能会重复调用工具或工作流中的外部操作。', '前回の成果と修正指示を再送します。ツールやワークフローの操作が再度実行される場合があります。')}</small>`,
-          submit('rework', t('Send and rerun', '发送并重新执行', '送信して再実行'), true),
-          (_, data) => ['rework', { id: c.id, note: data.note.trim(), confirmed: true }],
-        );
-      }
       const teamFor = (c) => board.teams.find((x) => x.id === c.team);
       function deskState(c) {
-        if (c.state === 'done') return 'done';
-        if (human(c) || c.flow?.reason === 'budget_exhausted' || c.feedback_reason === 'budget_exhausted')
-          return 'attention';
-        if (['running', 'queued'].includes(c.state) || c.pending_notes?.length) return 'running';
-        return c.state === 'review' ? 'review' : 'attention';
+        if (human(c)) return 'attention';
+        if (statusLocked(c)) return 'in_progress';
+        return taskStates.includes(c.state) ? c.state : 'attention';
       }
       function delivery(c) {
         const team = teamFor(c),
           runs = logs(c),
           latest = runs[0]?.a;
         const output = last(c)?.output || c.flow?.summary;
-        const state = deskState(c);
         const issue = c.feedback_reason || c.flow?.reason;
         const reason = issue ? humanReason(issue) : latest?.reason && pretty(runs[0]);
         return `<header class="row between">
@@ -3061,9 +3051,7 @@
           · ${t('Calls', '调用', '呼び出し')} ${esc(c.call_count ?? runs.length)}</div>
           ${reason ? `<p class="bad copy">${esc(reason)}</p>` : ''}
           ${output ? `<section class="previewResult"><h3 class="flex">${icon('review')} ${t('Delivery', '交付结果', '成果物')}</h3><div class="copy">${esc(output)}</div>${last(c)?.truncated ? `<small>${t('Truncated', '仅展示前 4000 字符', '先頭4000文字のみ')}</small>` : ''}</section>` : ''}
-          ${c.state === 'review' ? `<div class="decision row">${decisionButtons(c)}</div>` : ''}
-          <section><h3>${t('Brief and criteria', '任务说明与验收标准', '作業内容と完了条件')}</h3><div class="copy">${esc(c.brief)}</div></section>
-          ${state === 'attention' ? btnToTask(c, true) : ''}
+          <section><h3>${t('Task brief', '任务说明', 'タスクの説明')}</h3><div class="copy">${esc(c.brief)}</div></section>
           ${
             runs.length
               ? `<section><h3>${t('Latest runs', '最近运行', '最近の実行')}</h3>${runs
@@ -3073,16 +3061,11 @@
               : ''
           }`;
       }
-      function btnToTask(c, primary = false) {
-        return `<button type="button" data-go="${slug(c)}" class="${primary ? 'lb-button lb-primary' : 'link'}">${primary ? t('Handle task', '处理任务', '対応する') : t('Open task', '查看详情', '詳細')}${icon('right')}</button>`;
+      function btnToTask(c) {
+        return `<button type="button" data-go="${slug(c)}" class="lb-button lb-primary">${t('Open task', '查看任务', 'タスクを開く')}${icon('right')}</button>`;
       }
       function desk() {
-        const buckets = [
-          ['review', status('review')],
-          ['attention', t('Needs me', '待我处理', '要対応')],
-          ['running', t('Running', '运行中', '実行中')],
-          ['done', status('done')],
-        ];
+        const buckets = categories.map((key) => [key, status(key)]);
         const filtered = board.cards.filter((c) =>
           [code(c), c.title, c.project, teamFor(c)?.name, targetName(c), c.brief]
             .join(' ')
@@ -3110,7 +3093,7 @@
                 const team = teamFor(c),
                   a = logs(c)[0]?.a;
                 return `<button type="button" class="inboxItem" data-op="preview:${esc(c.id)}" aria-current="${c === focus}">
-                <span class="flex"><small class="clip fill">${esc(targetName(c))} · ${code(c)}</small><time>${stamp(c.accepted_at || a?.finished || a?.started || c.created)}</time></span>
+                <span class="flex"><small class="clip fill">${esc(targetName(c))} · ${code(c)}</small><time>${stamp(c.status_changed_at || c.completed_at || a?.finished || a?.started || c.created)}</time></span>
                 <strong class="clip">${esc(c.title)}</strong>
                 <span class="flex"><span class="statusTag ${esc(c.state)}">${esc(status(c.state))}</span><span class="clip muted fill">${esc((last(c)?.output || c.flow?.summary || c.brief || '').trim())}</span></span>
               </button>`;
@@ -3132,7 +3115,7 @@
 
       function listing() {
         const rows = filterRows(),
-          lanes = ['todo', 'running', 'review', 'done'];
+          lanes = categories;
         const [kind, id] = scope.split(':');
         const entity = { agent: agents, team: board.teams, workflow: flows }[kind]?.find(
           (item) => item.id === id,
@@ -3159,7 +3142,7 @@
         $('main').innerHTML =
           lastView === 'list'
             ? rows.length
-              ? ['failed', 'review', 'queued', 'running', 'submitting', 'todo', 'done']
+              ? ['failed', 'submitting', 'todo', 'in_progress', 'queued', 'running', 'done']
                   .map((state) => {
                     const group = rows.filter((x) => x.state === state);
                     return group.length
@@ -3170,11 +3153,7 @@
               : empty
             : `<div class="kanban">${lanes
                 .map((state) => {
-                  const group = rows.filter(
-                    (c) =>
-                      (({ failed: 'todo', submitting: 'running', queued: 'running' })[c.state] || c.state) ===
-                      state,
-                  );
+                  const group = rows.filter((c) => deskState(c) === state);
                   return `<section class="lane" data-state="${state}"><h3 class="flex">${dot(state)} ${status(state)} <small>${group.length}</small></h3>${group.map((c) => `<article class="lb-card card"><button type="button" class="cardLink" data-go="${slug(c)}"><div class="flex between"><span class="code">${code(c)}</span><small class="${human(c) ? 'bad' : ''}">${esc(status(c.state === 'running' && c.flow && !c.attempts.length ? c.flow.phase : c.state))}</small></div><strong>${esc(c.title)}</strong>${c.project ? `<small class="flex">${icon('folder')}<span class="clip">${esc(c.project)}</span></small>` : ''}</button><div class="flex between">${taskTarget(c)}<small>${counts(c)}</small></div></article>`).join('') || empty}</section>`;
                 })
                 .join('')}</div>`;
@@ -3189,13 +3168,23 @@
 
       function logs(c, j = null) {
         const output = [];
-        for (const job of j ? [j] : allRows(c)) {
-          for (const [i, a] of job.attempts.entries()) {
-            output.push({ a, job: job === c ? null : job, c, index: i + 1 });
+        // Step numbers are local to a round. Only the active round has deep links.
+        const collect = (task, round) => {
+          for (const job of j ? [j] : allRows(task)) {
+            for (const [i, a] of job.attempts.entries()) {
+              output.push({ a, job: job === task ? null : job, c: task, index: i + 1, round });
+            }
           }
+        };
+        if (!j) {
+          c.history?.forEach((past, i) =>
+            collect({ ...c, flow: past.flow, attempts: past.attempts, history: [] }, i + 1),
+          );
         }
+        collect(c, 0);
         return output.sort((x, y) => y.a.started.localeCompare(x.a.started));
       }
+      const roundLabel = (n) => (n ? t('Round ' + n, '第 ' + n + ' 轮', '第' + n + '回') + ' · ' : '');
       function pretty(row) {
         const { a, job } = row;
         if (job && (job.key === 'plan' || job.key.startsWith('check')) && a.output) {
@@ -3212,7 +3201,7 @@
       }
       function runLine(row, compact = false) {
         const { c, a, job, index } = row;
-        const label = job ? jobTitle(job) : c.title;
+        const label = roundLabel(row.round) + (job ? jobTitle(job) : c.title);
         if (compact)
           return `<div class="log"><button class="plain flex" data-log="${a.ref}">${dot(a.status)}<span class="clip fill">${esc(label)}</span><small>${duration(a)}</small></button><time>${esc(a.member.name)} · ${stamp(a.started)}${index > 1 ? ' · ×' + index : ''}</time></div>`;
         return `<button class="task" data-log="${a.ref}">${dot(a.status)}<span class="code">${code(c)}</span><span class="title clip">${esc(label)} <small>· ${index}</small></span><small>${esc(status(a.status))}</small><span class="flex assignee">${who(a.member)}</span><time class="date">${stamp(a.started)}</time><small>${duration(a)}</small></button>`;
@@ -3227,7 +3216,7 @@
         if (!runs.length) return '';
         const now = Date.now();
         const stampMs = (value) => when(value)?.getTime();
-        const data = runs.map(({ a, job, index }) => {
+        const data = runs.map(({ a, job, index, round }) => {
           const label = job
             ? jobTitle(job)
             : a.followup
@@ -3236,7 +3225,7 @@
           const start = a.status === 'queued' ? null : stampMs(a.executed_at);
           const finish = stampMs(a.finished) || (a.status === 'running' ? now : null);
           const lane = job?.key === 'plan' || job?.key.startsWith('check') || a.followup ? 'lead' : 'work';
-          return { a, job, index, label, lane, start, finish };
+          return { a, job, index, label: roundLabel(round) + label, lane, start, finish };
         });
         const timed = data.filter((d) => d.start && d.finish >= d.start);
         const first = Math.min(...timed.map((d) => d.start));
@@ -3611,7 +3600,7 @@
         if (!r) return;
         const { c, job, a } = r;
         show(
-          job ? jobTitle(job) : c.title,
+          roundLabel(r.round) + (job ? jobTitle(job) : c.title),
           `<div class="row between"><span class="flex">${who(a.member)}</span><span class="flex" id="current-run">${dot(a.status)}${esc(status(a.status))}</span></div>
            ${runContext(c, job, a)}
            ${a.workflow ? renderFlow(a) : `<div id="run-trace"><small class="lb-loading" role="status">${t('Loading events…', '正在读取事件…', '読み込み中…')}</small></div>`}
@@ -3620,7 +3609,7 @@
              <small>${t('Submitted', '提交时间', '提出日時')} · ${stamp(a.started)} · ${t('Finished', '完成时间', '完了日時')} · <span id="receipt-finished">${stamp(a.finished) || '—'}</span><br>Schedule · ${esc(a.schedule || a.ref)}<br>Run · <span id="receipt-id">${esc(a.run || '—')}</span>${a.workflow ? '' : `<br>Agent run · <span id="agent-link">${esc(a.agent_run || '—')}</span>`}</small></details>`,
           submit('locate', t('View task', '查看任务', 'タスクを開く'), true),
           () => {
-            go(slug(c, job));
+            go(slug(c, r.round ? null : job));
           },
         );
         panel.scrollTop = 0;
@@ -3876,19 +3865,24 @@
           action(
             a.started,
             'events',
-            `<span class="muted">${t('Assigned to', '派给', '担当')} </span><b>${esc(a.member.name)}</b> · ${esc(what)} ${index > 1 ? '<span class="lb-badge">×' + index + '</span>' : ''}`,
+            `<span class="muted">${t('Assigned to', '派给', '担当')} </span><b>${esc(a.member.name)}</b> · ${esc(roundLabel(row.round) + what)} ${index > 1 ? '<span class="lb-badge">×' + index + '</span>' : ''}`,
           );
           if (a.finished)
             action(
               a.finished,
               'events',
-              `<div class="row"><strong>${esc(a.member.name)}</strong>${dot(a.status)}<span>${esc(status(a.status))} · ${esc(what)}</span></div>
+              `<div class="row"><strong>${esc(a.member.name)}</strong>${dot(a.status)}<span>${esc(status(a.status))} · ${esc(roundLabel(row.round) + what)}</span></div>
       <details data-entry="${a.ref}"><summary>${t('See result', '展开结果', '結果を開く')}</summary><p class="comment copy">${esc(pretty(row))}</p></details>`,
             );
         }
         if (!j) {
           action(c.created, 'events', t('Task created', '创建了任务', 'タスクを作成'));
-          action(c.accepted_at, 'events', t('Approved', '人工验收通过', '承認済み'));
+          if (c.status_changed_at && taskStates.includes(c.state))
+            action(
+              c.status_changed_at,
+              'events',
+              t('Task status', '任务状态', 'タスクの状態') + ' · ' + esc(status(c.state)),
+            );
         }
         items.sort((a, b) => when(b.time) - when(a.time));
         const visible = items.filter((e) => stream === 'all' || stream === e.kind);
@@ -3903,56 +3897,65 @@
       }
       function taskActions(c, j) {
         if (j) return btn('parent', t('Parent task', '返回父任务', '親タスク'), '', 'back');
-        if (c.pending_notes?.length && c.state === 'review')
+        if (c.pending_notes?.length && c.state === 'done')
           return '<span class="lb-badge">' + t('Review queued', '队长复核已排队', '再確認を予約') + '</span>';
         const lost = jobs(c).find((x) => x.state === 'submitting');
         if (lost || c.state === 'submitting') return btn('receipt', status('submitting'), 'primary', 'link');
         if (c.state === 'queued') return btn('stop', t('Leave queue', '取消排队', '待機を解除'), '', 'clock');
-        if (c.state === 'done') return btn('remove', t('Remove', '移除', '削除'), 'ghost bad');
+        if (c.state === 'done') return '';
         if (c.state === 'running') {
           return c.flow && ['planning', 'checking', 'working'].includes(c.flow.phase)
             ? btn('stop', t('Stop queue', '停止后续派单', '新規割り当てを停止'), '', '')
             : btn('sync', t('Refresh', '刷新', '更新'), '', 'refresh');
         }
-        let result = c.state === 'review' ? decisionButtons(c) : '';
-        if (c.state === 'todo' && c.team && !c.owner && incomplete(teamFor(c)))
+        if (statusLocked(c)) return '';
+        let result = '';
+        const canStart = ['todo', 'in_progress', 'failed'].includes(c.state);
+        const teamTarget = targetOf(c)?.kind === 'team';
+        const rerun = !!(c.flow || c.attempts.length || c.history?.length);
+        if (canStart && teamTarget && incomplete(teamFor(c)))
           return btn(
             'open:team:' + c.team,
             t('Check unavailable members', '查看不可用成员', 'メンバーを確認'),
             'primary',
             'team',
           );
-        if (c.state === 'todo' && !c.team && !c.origin && c.owner && missingAgent(c.owner))
+        if (editableTarget(c) && !c.team && c.owner && missingAgent(c.owner))
           return btn(
             'props',
             t('Choose another Agent', '重新选择执行对象', '担当を選び直す'),
             'primary',
             'edit',
           );
-        if (c.state === 'todo' && !targetOf(c))
+        if (editableTarget(c) && !targetOf(c))
           return btn('props', t('Choose assignee', '选择执行对象', '担当を選択'), 'primary', 'plus');
         if (c.workflow) {
-          if (['todo', 'failed'].includes(c.state))
+          if (canStart)
             result += btn(
               'coordinate',
-              c.state === 'failed'
-                ? t('Run again', '重新执行', '再実行')
-                : t('Run workflow', '执行工作流', '実行'),
+              rerun ? t('Run again', '重新执行', '再実行') : t('Run workflow', '执行工作流', '実行'),
               'primary',
               'flow',
             );
         } else {
-          if (c.state === 'todo' && c.team && !c.owner)
-            result += btn('coordinate', t('Assign to team', '交给小队', 'チームに依頼'), 'primary', 'team');
+          if (canStart && teamTarget)
+            result += btn(
+              'coordinate',
+              rerun
+                ? t('Run team again', '重新交给小队', 'チームに再依頼')
+                : t('Assign to team', '交给小队', 'チームに依頼'),
+              'primary',
+              'team',
+            );
           if (participants(c).length)
             result += btn(
               'dispatch',
-              c.state === 'review'
-                ? t('Hand off', '交接', '引き継ぎ')
+              rerun
+                ? t('Dispatch again', '重新派发', '再依頼')
                 : c.team && !c.owner
                   ? t('Choose member', '指定成员', '担当を選択')
                   : t('Dispatch', '派发执行', '実行'),
-              c.state === 'todo' && c.owner ? 'primary' : '',
+              canStart && !teamTarget && c.owner ? 'primary' : '',
             );
         }
         return result;
@@ -3973,18 +3976,64 @@
  ${prop(t('Assignee', '执行对象', '担当'), j ? resource('agent', j.member.id, j.member.name) : taskTarget(c))}
  ${c.team && (j || targetOf(c)?.kind !== 'team') ? prop(t('Team', '小队', 'チーム'), resource('team', c.team, teamFor(c)?.name)) : ''}
  ${!j ? prop(t('Calls', '调用次数', '呼び出し'), esc(c.call_count ?? logs(c).length) + ' / ' + esc(board.settings?.max_calls ?? 16)) : ''}
- ${!j && c.notification ? prop(t('Chat notice', '会话通知', '会話に通知'), esc({ pending: t('Pending', '待发送', '待機中'), sent: t('Sent', '已发送', '送信済み'), disabled: t('Off', '未发送', '無効'), unconfirmed: t('Unconfirmed', '待核实', '要確認') }[c.notification])) : ''}
+ ${!j && c.notification ? prop(t('Chat notice', '会话通知', '会話に通知'), esc({ pending: t('Pending', '待发送', '待機中'), sent: t('Sent', '已发送', '送信済み'), disabled: t('Off', '未发送', '無効'), cancelled: t('Cancelled', '已取消', 'キャンセル済み'), unconfirmed: t('Unconfirmed', '待核实', '要確認') }[c.notification])) : ''}
  ${prop(t('Project', '项目', 'プロジェクト'), esc(c.project || '—'))}
  ${j && j.depends.length ? prop(t('Needs', '前置任务', '依存'), j.depends.map((n) => btn('dep:' + n, code(c) + '.' + n, 'link')).join('')) : ''}
  <h4>${t('Execution log', '执行日志', '実行ログ')} <span>${rows.length}${time ? ' · ' + t('Total ', '累计 ', '合計 ') + elapsed(time) : ''}</span></h4>
- ${!j && c.flow ? '<label class="flex muted"><input type="checkbox" id="includeJobs" ' + (includeJobs ? 'checked' : '') + '>' + t('Include steps', '包含编排步骤', 'ステップを含む') + '</label>' : ''}
+ ${!j && (c.flow || c.history?.some((h) => h.flow)) ? '<label class="flex muted"><input type="checkbox" id="includeJobs" ' + (includeJobs ? 'checked' : '') + '>' + t('Include steps', '包含编排步骤', 'ステップを含む') + '</label>' : ''}
  ${rows.map((r) => runLine(r, true)).join('') || '<div class="lb-empty empty">' + t('No runs', '暂无运行', '履歴なし') + '</div>'}
- ${!j && ['failed', 'todo'].includes(c.state) ? btn('remove', t('Remove task', '移除任务', '削除'), 'ghost bad') : ''}`;
+ ${!j && !statusLocked(c) && ['done', 'failed', 'todo', 'in_progress'].includes(c.state) ? btn('remove', t('Remove task', '移除任务', '削除'), 'ghost bad') : ''}`;
         if ($('includeJobs'))
           $('includeJobs').onchange = (e) => {
             includeJobs = e.target.checked;
             properties(c, j);
           };
+      }
+      function statusControl(c) {
+        const locked = statusLocked(c);
+        const choices = taskStates.includes(c.state) ? taskStates : [c.state, ...taskStates];
+        const hint = locked
+          ? t(
+              'Status is locked while work is pending.',
+              '任务执行或等待处理期间，状态不能手动修改。',
+              '処理中または待機中は状態を変更できません。',
+            )
+          : t(
+              'Changing status does not start a run.',
+              '修改状态不会触发执行。',
+              '状態を変更しても実行は開始されません。',
+            );
+        return `<div class="taskStatus">
+          <label for="task-status">${t('Task status', '任务状态', 'タスクの状態')}</label>
+          ${dot(c.state)}
+          <select class="lb-select" id="task-status" aria-describedby="status-hint" ${locked ? 'disabled' : ''}>
+            ${choices.map((state) => option(state, status(state), c.state)).join('')}
+          </select><small class="muted" id="status-hint">${hint}</small>
+        </div>`;
+      }
+      async function changeStatus(c, control) {
+        const state = control.value;
+        if (state === c.state) return;
+        if (busy || statusLocked(c) || !taskStates.includes(state)) {
+          control.value = c.state;
+          return;
+        }
+        busy = true;
+        control.disabled = true;
+        try {
+          board = await api('status', { id: c.id, state, revision: board.revision });
+          if (deskCard === c.id) deskScope = deskState(byId(board.cards, c.id));
+          $('notice').textContent = '';
+          render();
+          $('task-status')?.focus({ preventScroll: true });
+        } catch (err) {
+          control.value = c.state;
+          $('notice').textContent = err.message;
+          await loadBoard();
+        } finally {
+          busy = false;
+          if (control.isConnected) control.disabled = statusLocked(c);
+        }
       }
       function detail(c, j) {
         const parent = j ? c : board.cards.find((k) => k.id === c.parent);
@@ -4020,12 +4069,14 @@
         $('main').innerHTML =
           `<article class="paper">${parent ? btn('parent', '↖ ' + code(parent) + ' · ' + parent.title, 'link clip') : ''}
  <h1>${esc(title)}</h1>
+ ${j ? '' : statusControl(c)}
  ${!j && c.state === 'queued' ? `<div class="info flex">${icon('clock')}${status('queued')} · ${t('Starts when a slot opens', '有空位后自动开始', '空き次第開始')}</div>` : ''}
  ${!j && c.feedback_reason ? '<p class="bad copy">' + esc(humanReason(c.feedback_reason)) + '</p>' : ''}
  ${summary}
  <p class="copy brief">${esc(j ? j.member.role + ' · ' + status(workState(j)) : c.brief)}</p>
  ${retry ? '<div class="info">' + esc(t('Change requested: ', '返工要求：', '修正依頼：') + retry) + '</div>' : ''}
  ${!j ? renderFlow(attempt) : ''}${timeline(rows)}${steps}${children}${activity(c, j)}</article>`;
+        if (!j) $('task-status').onchange = (event) => changeStatus(c, event.currentTarget);
         properties(c, j);
         $('side').hidden = !sideOpen;
         composer(c, j);
@@ -4115,10 +4166,6 @@
               go('team');
             }
             if (op === 'dispatch') drafts.delete(route);
-            if (op === 'accept' || op === 'rework') {
-              deskCard = '';
-              if (!board.cards.some((card) => deskState(card) === deskScope)) deskScope = '';
-            }
             if (op === 'project') {
               scope = 'project:' + data.name;
               query = '';
@@ -4382,12 +4429,16 @@
         const feedback = !!(
           teamFor(c)?.wake_comments &&
           teamFor(c)?.leader === c.flow?.planner.member.id &&
-          ['review', 'running'].includes(c.state) &&
+          ['done', 'running'].includes(c.state) &&
           c.flow.phase !== 'stopping' &&
           c.attempts.length < 3 &&
           c.attempts.every((a) => a.followup)
         );
-        const allow = !j && participants(c).length > 0 && ['review', 'failed', 'todo'].includes(c.state);
+        const allow =
+          !j &&
+          !statusLocked(c) &&
+          participants(c).length > 0 &&
+          ['in_progress', 'failed', 'todo'].includes(c.state);
         area.hidden = false;
         const hint = allow
           ? t(
@@ -4531,7 +4582,7 @@
           items.length
             ? `<optgroup label="${title}">${items.map((item) => option(kind + ':' + item.id, item.name, chosen)).join('')}</optgroup>`
             : '';
-        const assigning = !c || (c.state === 'todo' && !c.origin && !c.attempts.length);
+        const assigning = !c || editableTarget(c);
         const key = target && target.kind;
         const changed =
           key === 'workflow' && c.workflow.updated_at !== byId(flows, c.workflow.id)?.updated_at;
@@ -4590,7 +4641,7 @@
             : t('New task', '新建任务', 'タスクを作成'),
           `${parent ? '<p class="muted">' + code(parent) + ' / ' + esc(parent.title) + '</p>' : ''}
  <label class="lb-field">${t('Title', '任务标题', 'タイトル')}<input class="lb-input" name="title" maxlength="120" required autofocus></label>
- <label class="lb-field">${t('Brief and acceptance criteria', '任务说明与验收标准', '作業内容と完了条件')}<textarea class="lb-input" name="brief" required rows="4" maxlength="4000"></textarea></label>
+ <label class="lb-field">${t('Task brief', '任务说明', 'タスクの説明')}<textarea class="lb-input" name="brief" required rows="4" maxlength="4000"></textarea></label>
  ${metadata(null, parent)}`,
           submit('card', t('Create task', '创建任务', '作成'), true),
           (_, data) => ['card', { parent: parent?.id, ...targetFields(data) }],
@@ -4683,12 +4734,6 @@
           $('preview').scrollTop = 0;
           return;
         }
-        if (op.startsWith('decide:')) {
-          const [, decision, id] = op.split(':');
-          const task = board.cards.find((x) => x.id === id);
-          if (task) decide(task, decision);
-          return;
-        }
         if (op.startsWith('collaboration:')) return changeCollaboration(op.split(':')[1]);
         if (op === 'inherit') return resetOverrides();
         if (op.startsWith('open:')) return openResource(...op.slice(5).split(':'));
@@ -4772,7 +4817,7 @@
           const flow = c.workflow;
           confirmAction(
             t('Run workflow', '确认执行工作流', '実行を確認'),
-            (c.state === 'failed'
+            (c.attempts.length
               ? t(
                   'Check the previous run for side effects before retrying. ',
                   '上次执行可能已经产生外部操作，请核对后再重试。',
@@ -4785,9 +4830,9 @@
               t(' nodes', ' 个节点', ' ノード') +
               '\n\n' +
               t(
-                'The title and brief will be sent to the saved workflow. Its configured actions and tools may run. Text replies will be returned here for approval.',
-                '任务标题和描述将作为输入。工作流按已保存的配置执行，可能调用工具或执行外部操作。文字回复会回到这里，等待你验收。',
-                'タスクのタイトルと説明を渡し、設定した操作やツールを実行します。テキストの返信をここで確認できます。',
+                'The title and brief will be sent to the saved workflow. Its configured actions and tools may run. The task will be marked done when execution succeeds.',
+                '任务标题和描述将作为输入。工作流按已保存的配置执行，可能调用工具或执行外部操作。执行成功后，任务会自动标记为已完成。',
+                'タスクのタイトルと説明を渡し、設定した操作やツールを実行します。実行に成功すると、タスクは自動的に完了になります。',
               ),
             'coordinate',
             c,
@@ -4802,9 +4847,9 @@
               leader().role +
               '\n\n' +
               t(
-                `The leader can plan up to four initial steps. Members can exchange results. Further handoffs are limited to eight total steps. Up to ${board.settings?.max_revisions ?? 1} automatic revisions and ${board.settings?.max_calls ?? 16} calls. You approve delivery.`,
-                `队长初次最多拆分 4 步，允许成员共享成果，含后续交接共计最多 8 步。自动返工上限 ${board.settings?.max_revisions ?? 1} 轮，单任务最多调用 ${board.settings?.max_calls ?? 16} 次。最后由你验收。`,
-                `最初は最大4ステップ、引き継ぎを含めて最大8ステップです。メンバー間で成果を共有できます。自動修正は最大${board.settings?.max_revisions ?? 1}回、呼び出しは最大${board.settings?.max_calls ?? 16}回です。成果は人が承認します。`,
+                `The leader can plan up to four initial steps. Members can exchange results. Further handoffs are limited to eight total steps. Up to ${board.settings?.max_revisions ?? 1} automatic revisions and ${board.settings?.max_calls ?? 16} calls. Successful runs mark the task done automatically.`,
+                `队长初次最多拆分 4 步，允许成员共享成果，含后续交接共计最多 8 步。自动返工上限 ${board.settings?.max_revisions ?? 1} 轮，单任务最多调用 ${board.settings?.max_calls ?? 16} 次。成功后自动标记为已完成。`,
+                `最初は最大4ステップ、引き継ぎを含めて最大8ステップです。メンバー間で成果を共有できます。自動修正は最大${board.settings?.max_revisions ?? 1}回、呼び出しは最大${board.settings?.max_calls ?? 16}回です。成功すると自動的に完了になります。`,
               ) +
               '\n\n' +
               (teamFor(c).instructions || ''),
@@ -4833,7 +4878,6 @@
             'stop',
             c,
           );
-        if (op === 'accept' || op === 'rework') decide(c, op);
         if (op === 'remove')
           confirmAction(
             t('Remove task', '移除任务', '削除'),
@@ -4889,12 +4933,12 @@
           try {
             const saved = JSON.parse(e.data.pageReturnState);
             if (saved.route === next) {
-              scope = saved.scope;
+              scope = saved.scope === 'review' ? 'done' : saved.scope;
               lastView = saved.lastView;
               returnView = saved.returnView;
               teamBack = saved.teamBack;
               query = saved.query;
-              deskScope = saved.deskScope;
+              deskScope = saved.deskScope === 'review' ? 'done' : saved.deskScope;
               deskCard = saved.deskCard;
               deskSearch = saved.deskSearch;
               returnState = saved;

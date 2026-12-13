@@ -2,7 +2,7 @@ from langbot_plugin.api.definition.components.page import Page, PageRequest, Pag
 
 
 def _public(value):
-    """Keep delivery coordinates, request keys and chat confirmations out of the iframe."""
+    """Keep delivery coordinates and request keys out of the iframe."""
     if isinstance(value, list):
         return [_public(item) for item in value]
     if not isinstance(value, dict):

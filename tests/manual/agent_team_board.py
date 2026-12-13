@@ -1,4 +1,4 @@
-"""Installed Agent Team -> schedule -> Runner -> review. Run on an isolated Linux dev host.
+"""Installed Agent Team -> schedule -> Runner -> automatic completion. Run on an isolated Linux dev host.
 
 LANGBOT_PERMISSION_E2E=1 uv run pytest -q tests/manual/agent_team_board.py
 """
@@ -84,7 +84,8 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     else:
         pytest.fail('Probe runner not registered')
     tool_names = sorted(path.stem for path in (plugin / 'components/tools').glob('*.yaml'))
-    assert len(tool_names) == 10
+    assert len(tool_names) == 8
+    assert not {'agent_team_accept_task', 'agent_team_revise_task'}.intersection(tool_names)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         catalog = request('/api/v1/operations/agent.metadata', json={})['host_tools']
@@ -184,10 +185,10 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         board = page('board')
-        if board['cards'][0]['state'] == 'review':
+        if board['cards'][0]['state'] == 'done':
             break
         time.sleep(0.5)
-    assert board['cards'][0]['state'] == 'review'
+    assert board['cards'][0]['state'] == 'done'
     board = page('team', revision=board['revision'], name='Editorial', leader=leader['id'], members=roster_members)
     assert board['settings']['color_mode'] == 'neutral' and not board['settings']['wide']
     assert board['settings']['max_calls'] == 6
@@ -257,11 +258,11 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
             assert runs[0]['status'] == 'completed' and (runs[0]['result_summary'] or '').startswith('DISPATCHED '), (
                 runs[0]
             )
-            if board['cards'][0]['state'] in ('review', 'failed'):
+            if board['cards'][0]['state'] in ('done', 'failed'):
                 break
         time.sleep(1)
     scheduled = [c for c in board['cards'] if c['title'] == 'Weekly feedback']
-    assert len(scheduled) == 1 and scheduled[0]['state'] == 'review', scheduled
+    assert len(scheduled) == 1 and scheduled[0]['state'] == 'done', scheduled
     assert scheduled[0]['flow']['summary'] == 'CHECKED_FEEDBACK' and scheduled[0]['call_count'] == 3
     assert not invoke('list_tasks')['tasks']
 
@@ -292,27 +293,7 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     assert len(messages) == 1 and messages[0][:2] == ['group', 'original-chat'], messages
     assert item['task'] in messages[0][-1] and 'Internal' not in messages[0][-1]
 
-    def confirm_review(proposal):
-        assert proposal['confirmation_required'] is True
-        current = page('board')['cards'][0]
-        assert current['state'] == 'review' and '_chat_review' not in current
-        return request(
-            f'/api/v1/agents/{intake["id"]}/debug',
-            json={'text': 'TEST_BOT_CONFIRM', 'data': {'reply': proposal['reply_options'][1]}},
-        )['final_text']
-
-    assert [c['task'] for c in chat('list_tasks', needs_me=True)['tasks']] == [item['task']]
-    revise = chat('revise_task', task=item['task'], request_id='revision', text='Add a conclusion.')
-    assert '已提交返工请求' in confirm_review(revise)
-    deadline = time.monotonic() + 45
-    while time.monotonic() < deadline:
-        revised = page('board')['cards'][0]
-        if revised['state'] == 'review' and len(revised['attempts']) == 2:
-            break
-        time.sleep(1)
-    assert len(revised['attempts']) == 2 and revised['attempts'][-1]['included_previous']
-    assert '已验收' in confirm_review(chat('accept_task', task=item['task'], request_id='approve'))
-    assert page('board')['cards'][0]['state'] == 'done'
+    assert observed['state'] == 'done'
     assert not chat('list_tasks', needs_me=True)['tasks']
     board = page('board')
     sample = {'team': team['id'], 'title': 'Tool dispatch', 'brief': 'Write from chat', 'request_id': 'chat-test'}
@@ -325,20 +306,34 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         board = page('board')
-        if board['cards'][0]['state'] == 'review':
+        if board['cards'][0]['state'] == 'done':
             break
         time.sleep(1)
     assert len(board['cards'][0]['attempts']) == 1
     detail = invoke('get_task', task=num)
-    assert detail['state'] == 'review' and detail['output'] == 'OPERATIONS_OK', detail
+    assert detail['state'] == 'done' and detail['output'] == 'OPERATIONS_OK', detail
+    # The parent and its linked child have independent task statuses.
+    parent_id = board['cards'][0]['id']
+    board = page('status', id=parent_id, revision=board['revision'], state='in_progress')
+    assert board['cards'][0]['state'] == 'in_progress'
     child = invoke('create_subtask', parent=num, title='Child', brief='Revise it', request_id='child')
     assert child['parent'] == num
+    board = page('status', id=parent_id, revision=page('board')['revision'], state='done')
+    assert board['cards'][0]['state'] == 'todo'
+    assert board['cards'][1]['id'] == parent_id and board['cards'][1]['state'] == 'done'
+    assert len(board['cards'][1]['attempts']) == 1
     assert len(invoke('list_tasks')['tasks']) == 2
     assert 'notification' not in detail
     board = page('board')
     board = page('card', revision=board['revision'], team=board['teams'][0]['id'], title='Intro', brief='Write a draft')
     key = board['cards'][0]['id']
     for index, member in enumerate(members):
+        if index:
+            prior = board['cards'][0]
+            board = page('status', id=key, revision=board['revision'], state='todo')
+            assert board['cards'][0]['state'] == 'todo'
+            assert board['cards'][0]['attempts'] == prior['attempts']
+            assert board['cards'][0]['call_count'] == prior['call_count']
         board = page('dispatch', revision=board['revision'], id=key, agent=member['id'], include_previous=index > 0)
         assert board['cards'][0]['state'] == 'running'
         deadline = time.monotonic() + 45
@@ -349,7 +344,7 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
             if card['state'] != 'running':
                 break
             time.sleep(1)
-        assert card['state'] == 'review', card
+        assert card['state'] == 'done', card
         attempt = card['attempts'][-1]
         assert attempt['output'] == 'OPERATIONS_OK'
         assert attempt['agent_run']
@@ -360,7 +355,6 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         assert schedule['status'] == 'archived'
         assert schedule['action_spec']['agent_uuid'] == member['id']
         assert ('OPERATIONS_OK' in schedule['action_spec']['prompt_template']) == bool(index)
-    page('accept', id=key, revision=board['revision'])
     assert page('board')['cards'][0]['state'] == 'done'
 
     # The browser can close immediately after submission. GET only reads storage.
@@ -402,7 +396,7 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         if parent['state'] != 'running' and not parent.get('pending_notes'):
             break
         time.sleep(2)
-    assert parent['state'] == 'review', parent
+    assert parent['state'] == 'done', parent
     flow = parent['flow']
     assert flow['summary'] == 'APPROVAL_PENDING'
     assert [len(s['attempts']) for s in flow['steps']] == [1, 2]
@@ -423,11 +417,11 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     while time.monotonic() < deadline:
         board = page('board')
         parent = board['cards'][0]
-        if parent['state'] == 'review' and len(parent['attempts']) == 2:
+        if parent['state'] == 'done' and len(parent['attempts']) == 2:
             break
         time.sleep(1)
     assert len(parent['attempts']) == 2 and parent['attempts'][-1]['output'] == 'BOARD_REPLIED', parent
-    assert page('accept', id=parent['id'], revision=board['revision'])['cards'][0]['state'] == 'done'
+    assert parent['state'] == 'done'
 
     # The scheduler must use the saved flow in production mode, including the pinned message start.
     workflows = page('workflows')
@@ -451,7 +445,7 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         if card['state'] != 'running':
             break
         time.sleep(1)
-    assert card['state'] == 'review' and len(card['attempts']) == 1, card
+    assert card['state'] == 'done' and len(card['attempts']) == 1, card
     a = card['attempts'][0]
     assert a['output'] == 'APPROVED_FROM_SCHEDULE', a
     assert [step['name'] for step in a['nodes']] == ['Start', 'draft', 'edit', 'Result'], a
@@ -460,7 +454,10 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
         json={'workflow_uuid': chosen['id'], 'execution_uuid': a['execution']},
     )['execution']
     assert record['trigger'] == 'schedule' and record['input_text'] == 'welcome\n\n' + brief
-    assert page('accept', id=card['id'], revision=board['revision'])['cards'][0]['state'] == 'done'
+    for status in ('in_progress', 'todo', 'done'):
+        board = page('status', id=card['id'], revision=board['revision'], state=status)
+        assert board['cards'][0]['state'] == status
+        assert board['cards'][0]['attempts'] == [a]
 
     # Only touch Agents created in this disposable instance. The team is not a
     # bot binding. Removing its Agents must not delete or reroute existing work.

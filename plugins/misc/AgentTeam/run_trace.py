@@ -3,7 +3,7 @@
 from hashlib import sha256
 import re
 
-from coordination import jobs
+from coordination import attempts
 
 
 def _unpack(response):
@@ -15,10 +15,9 @@ def _unpack(response):
 def _attempt(board, ref):
     if isinstance(ref, str) and ref:
         for card in board['cards']:
-            for job in [card] + (jobs(card['flow']) if card.get('flow') else []):
-                for attempt in job['attempts']:
-                    if attempt['ref'] == ref and not attempt.get('workflow'):
-                        return attempt
+            for attempt in attempts(card):
+                if attempt['ref'] == ref and not attempt.get('workflow'):
+                    return attempt
     raise ValueError('Agent attempt unavailable.')
 
 

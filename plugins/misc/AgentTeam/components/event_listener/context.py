@@ -2,17 +2,11 @@ from langbot_plugin.api.definition.components.common.event_listener import Event
 from langbot_plugin.api.entities import events
 
 import collaboration
-import team_chat
 
 
 class TeamContext(EventListener):
     def __init__(self):
         super().__init__()
-
-        @self.handler(events.GroupNormalMessageReceived)
-        @self.handler(events.PersonNormalMessageReceived)
-        async def review(ctx):
-            await team_chat.confirm_message(self.plugin, ctx)
 
         event_type = getattr(events, 'AgentContextRequested', None)
         if event_type is None:

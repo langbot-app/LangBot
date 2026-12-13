@@ -16,9 +16,9 @@ metadata:
     th_TH: ทีมเอเจนต์
     vi_VN: Nhóm tác nhân
   description:
-    en_US: Delegate work from chat and review deliveries from your teams in one place.
-    zh_Hans: 从聊天或工作台派单，集中查看各小队的进度、问题和待验收成果。
-    zh_Hant: 在看板中指派工作給智慧體、驗收結果並交接給下一位成員。
+    en_US: Assign tasks from chat or the board and track progress and results across teams.
+    zh_Hans: 从聊天或工作台派单，集中查看各小队的进度、问题和成果。
+    zh_Hant: 從聊天或看板指派工作，集中查看各小隊的進度、問題和成果。
     ja_JP: チャットやボードで作業を依頼し、各チームの進捗や成果をまとめて確認できます。
     es_ES: Asigna tareas a agentes, revisa resultados y transfiere el trabajo.
     ru_RU: Назначайте задачи агентам, проверяйте результаты и передавайте работу.

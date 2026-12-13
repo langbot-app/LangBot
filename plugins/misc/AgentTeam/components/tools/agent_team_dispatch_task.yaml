@@ -23,7 +23,7 @@ spec:
     - target
     additionalProperties: false
   llm_prompt: Only on an explicit request to execute, start a new task once. May use models and tools. Return the
-    AT number immediately. Use agent_team_get_task later. Human approval remains required.
+    AT number immediately. Use agent_team_get_task later. Successful deliveries complete automatically.
 execution:
   python:
     path: team.py

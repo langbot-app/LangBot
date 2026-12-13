@@ -21,6 +21,8 @@ KEY = 'workspace-board'
 TERMINAL = {'completed', 'failed', 'interrupted', 'skipped', 'cancelled', 'misfired'}
 MAX_CARDS = 60
 MAX_ATTEMPTS = 8
+MANUAL_STATES = ('todo', 'in_progress', 'done')
+DISPATCHABLE = ('todo', 'in_progress', 'failed')
 
 
 def text(obj, field, limit=80, *, optional=False):
@@ -108,14 +110,43 @@ def monitored(card):
     return bool(
         active(card)
         or card.get('pending_notes')
-        or (card.get('_route') and card['state'] in {'review', 'failed', 'done'})
+        or (card.get('_route') and card['state'] in {'failed', 'done'})
         or card['state'] in {'running', 'queued'}
     )
 
 
 def call_count(card):
-    flow = card.get('flow')
-    return len(card['attempts']) + (sum(len(job['attempts']) for job in co.jobs(flow)) if flow else 0)
+    return sum(1 for _ in co.attempts(card))
+
+
+def direct_count(card):
+    return len(card['attempts']) + sum(len(previous['attempts']) for previous in card.get('history', []))
+
+
+def locked(card):
+    return bool(active(card) or card['state'] in ('running', 'submitting', 'queued') or card.get('pending_notes'))
+
+
+def set_status(card, state):
+    card.update(state=state, status_changed_at=now().isoformat())
+    if state == 'done':
+        card['completed_at'] = card['status_changed_at']
+    else:
+        card.pop('completed_at', None)
+
+
+def change_status(card, body):
+    if locked(card):
+        raise ValueError('Wait for the current execution before editing.')
+    state = body.get('state')
+    if state not in MANUAL_STATES:
+        raise ValueError('Choose a task status.')
+    if state == card['state']:
+        return
+    # A manual transition cannot deliver an old pending receipt as its own.
+    if card.pop('_route', None):
+        card['notification'] = 'cancelled'
+    set_status(card, state)
 
 
 def budget(board, card):
@@ -229,6 +260,14 @@ class AgentTeam(BasePlugin):
         for team in board['teams']:
             team_settings.resolve(team, board['settings'])
         for card in board['cards']:
+            # Previous versions used "review" after successful delivery. Internal
+            # coordination jobs still use it to satisfy dependencies.
+            if card['state'] == 'review':
+                card['state'] = 'done'
+            if card.get('_queued', {}).get('prior') == 'review':
+                card['_queued']['prior'] = 'done'
+            card.pop('_chat_review', None)
+            card.pop('_reviewed', None)
             card['call_count'] = call_count(card)
         return board
 
@@ -272,7 +311,7 @@ class AgentTeam(BasePlugin):
         return team, owner, workflow
 
     async def update_card(self, board, card, body):
-        if active(card) or card['state'] in ('running', 'submitting', 'queued') or card.get('pending_notes'):
+        if locked(card):
             raise ValueError('Wait for the current execution before editing.')
         if any(k in body for k in ('team', 'owner', 'workflow_id')):
             change = dict(body)
@@ -281,7 +320,13 @@ class AgentTeam(BasePlugin):
                 change.update(workflow_id=card['workflow']['id'], workflow_version=card['workflow']['updated_at'])
             team, owner, wf = await self.target(board, change)
             if (team.get('id', ''), owner, wf) != (card['team'], card['owner'], card.get('workflow')):
-                if card['state'] != 'todo' or card.get('origin') or card.get('flow') or card['attempts']:
+                if (
+                    card['state'] not in ('todo', 'in_progress')
+                    or card.get('origin')
+                    or card.get('flow')
+                    or card.get('history')
+                    or card['attempts']
+                ):
                     raise ValueError('Only an unstarted board task can be reassigned.')
                 card.update(team=team.get('id', ''), owner=owner, workflow=wf)
         if not card.get('parent') and 'project' in body:
@@ -320,11 +365,7 @@ class AgentTeam(BasePlugin):
         )
         if body.get('id'):
             team = find(board['teams'], body['id'])
-            if any(
-                c['team'] == team['id']
-                and (active(c) or c['state'] in {'running', 'submitting', 'queued'} or c.get('pending_notes'))
-                for c in board['cards']
-            ):
+            if any(c['team'] == team['id'] and locked(c) for c in board['cards']):
                 raise ValueError('Stop automatic coordination before editing this team.')
             values['overrides'] = team_settings.edits(body, team['overrides'])
             team.update(values)
@@ -342,7 +383,7 @@ class AgentTeam(BasePlugin):
         agent = find(await self.agents(), text(body, 'agent'))
         member = find(team['members'], agent['id']) if team else dict(agent, role='Agent')
         budget(board, card)
-        if len(card['attempts']) >= MAX_ATTEMPTS:
+        if direct_count(card) >= MAX_ATTEMPTS:
             raise ValueError('Start a new card after eight runs.')
         note = text(body, 'note', 1500, optional=True)
         previous = next((r for r in reversed(card['attempts']) if r['status'] == 'completed'), None)
@@ -405,6 +446,7 @@ class AgentTeam(BasePlugin):
         card['attempts'].append(attempt)
         self.wake.set()
         card['state'] = 'submitting'
+        card.pop('completed_at', None)
         # Save the unique reference before the RPC. Never re-submit after lost acknowledgement.
         await self.save(board)
         response = await self.workspace.schedule.create(
@@ -435,7 +477,7 @@ class AgentTeam(BasePlugin):
         if flow['phase'] == 'human':
             card['state'] = 'failed'
         elif flow['phase'] == 'ready':
-            card['state'] = 'review'
+            set_status(card, 'done')
         if not ready:
             return
         valid = {a['id'] for a in await self.agents()}
@@ -518,7 +560,10 @@ class AgentTeam(BasePlugin):
             if attempt.get('followup') and status == 'completed' and not output.strip():
                 status = 'failed'
                 attempt.update(status=status, reason='incomplete_output')
-            card['state'] = 'review' if status == 'completed' else 'failed'
+            if 'number' in card:
+                set_status(card, 'done' if status == 'completed' else 'failed')
+            else:
+                card['state'] = 'review' if status == 'completed' else 'failed'
             # Completed schedules count against the workspace quota. Archive only
             # the matching, exhausted one-shot schedule and keep its run history.
             if task['status'] == 'completed' and not task.get('enabled'):
@@ -535,10 +580,10 @@ class AgentTeam(BasePlugin):
     async def process_feedback(self, board, card, team):
         if not card.get('pending_notes'):
             return
-        if card['state'] in ('failed', 'done') or not collaboration.eligible(card, team):
+        if not collaboration.eligible(card, team):
             card.pop('pending_notes', None)
             return
-        if card['state'] != 'review' or in_flight(board) >= board['settings']['max_concurrent']:
+        if card['state'] != 'done' or in_flight(board) >= board['settings']['max_concurrent']:
             return
         if call_count(card) >= board['settings']['max_calls']:
             card.pop('pending_notes', None)
@@ -547,7 +592,7 @@ class AgentTeam(BasePlugin):
         leader = card['flow']['planner']['member']
         if not any(a['id'] == leader['id'] for a in await self.agents()):
             card.pop('pending_notes', None)
-            card['state'] = 'failed'
+            set_status(card, 'failed')
             return
         prompt = collaboration.followup_prompt(card)
         notes = card.pop('pending_notes')
@@ -555,7 +600,7 @@ class AgentTeam(BasePlugin):
         self.wake.set()
 
     async def notify_chat(self, board, card, team):
-        if not card.get('_route') or card.get('pending_notes') or card['state'] not in ('failed', 'review', 'done'):
+        if not card.get('_route') or card.get('pending_notes') or card['state'] not in ('failed', 'done'):
             return
         route = card.pop('_route')
         if not team.get('notify_chat'):
@@ -631,8 +676,7 @@ class AgentTeam(BasePlugin):
         # slots before an existing plan starts another wave.
         for card in board['cards']:
             try:
-                all_jobs = [card] + (co.jobs(card['flow']) if card.get('flow') else [])
-                pending = [r for job in all_jobs for r in job['attempts'] if r.get('archive_pending')]
+                pending = [r for r in co.attempts(card) if r.get('archive_pending')]
                 for job in subjects(card):
                     if job['state'] == 'running':
                         await self.refresh(job)
@@ -686,7 +730,7 @@ class AgentTeam(BasePlugin):
                         and (not state or c['state'] == state)
                         and (
                             params.get('needs_me') is not True
-                            or (c['state'] in {'review', 'failed', 'submitting'} and not c.get('pending_notes'))
+                            or (c['state'] in {'todo', 'failed', 'submitting'} and not c.get('pending_notes'))
                         )
                     ]
                 }
@@ -731,18 +775,6 @@ class AgentTeam(BasePlugin):
                 card = tools.lookup(cards, text(params, 'task'))
                 if action == 'get_task':
                     return tools.describe(card, detail=True)
-                if action in ('accept_task', 'revise_task'):
-                    proposal = tools.propose(
-                        board,
-                        card,
-                        teams[card['team']],
-                        session,
-                        'accept' if action == 'accept_task' else 'revise',
-                        text(params, 'request_id'),
-                        text(params, 'text', 1500) if action == 'revise_task' else '',
-                    )
-                    await self.save(board)
-                    return proposal
                 if action == 'supplement_task':
                     tools.supplement(card, text(params, 'request_id'), text(params, 'text', 1500))
                 elif action == 'comment_task':
@@ -762,7 +794,13 @@ class AgentTeam(BasePlugin):
                     team = teams[card['team']]
                     if card.get('tool_dispatch') == target:
                         return tools.describe(card)
-                    if card['state'] != 'todo' or card.get('tool_dispatch'):
+                    if (
+                        card['state'] not in ('todo', 'in_progress')
+                        or card.get('tool_dispatch')
+                        or card['attempts']
+                        or card.get('flow')
+                        or card.get('history')
+                    ):
                         raise ValueError('Only an unstarted task can be dispatched. Check its state.')
                     card['tool_dispatch'] = target
                     route = collaboration.chat_route(teams[card['team']], session)
@@ -779,52 +817,6 @@ class AgentTeam(BasePlugin):
             await self.save(board)
             return tools.describe(card)
 
-    async def rework(self, board, card, note, *, source='page'):
-        """Revise the current result with its original contributor, never a new recipient."""
-        if card['state'] != 'review' or card.get('pending_notes'):
-            raise ValueError('Choose a result awaiting review.')
-        budget(board, card)
-        if len(card['attempts']) >= MAX_ATTEMPTS:
-            raise ValueError('Start a new card after eight runs.')
-        team = scope_team(board, card)
-        previous = card['attempts'][-1] if card['attempts'] else None
-        if previous and previous.get('workflow'):
-            target = previous['workflow']
-            if card.get('workflow') != target:
-                raise ValueError('Workflow changed. Start a new task.')
-            current = find(await self.workflows(), target['id'])
-            if current['updated_at'] != target['updated_at']:
-                raise ValueError('Workflow changed. Start a new task.')
-            prompt = '\n\n'.join(
-                [
-                    card['title'],
-                    card['brief'],
-                    team.get('instructions', ''),
-                    'Previous delivery:\n' + previous['output'],
-                    'Revision request:\n' + note,
-                ]
-            )
-            await self.submit(board, card, previous['member'], prompt, note, True, workflow=target, source=source)
-            return
-        if card.get('flow') and (not previous or previous.get('followup')):
-            leader = card['flow']['planner']['member']
-            if leader['id'] != team.get('leader'):
-                raise ValueError('Team leader changed. Start a new task.')
-            find(await self.agents(), leader['id'])
-            add_comment(card, {'text': note})
-            card['comments'][-1].update(source=source, review_requested=True)
-            card['pending_notes'] = [len(card['comments']) - 1]
-            prompt = collaboration.followup_prompt(card)
-            await self.submit(
-                board, card, leader, prompt, note, True, followup=card.pop('pending_notes'), source=source
-            )
-            return
-        if previous is None or previous['status'] != 'completed':
-            raise ValueError('No completed delivery to revise.')
-        await self.dispatch(
-            board, card, {'agent': previous['member']['id'], 'note': note, 'include_previous': True}, source=source
-        )
-
     async def check_roster(self, team):
         available = {agent['id'] for agent in await self.agents()}
         if any(m['id'] not in available for m in team['members']):
@@ -835,7 +827,7 @@ class AgentTeam(BasePlugin):
         team = scope_team(board, card)
         workflow = card.get('workflow')
         if workflow:
-            if len(card['attempts']) >= MAX_ATTEMPTS:
+            if direct_count(card) >= MAX_ATTEMPTS:
                 raise ValueError('Start a new card after eight runs.')
             current = find(await self.workflows(), workflow['id'])
             if current['updated_at'] != workflow['updated_at']:
@@ -858,6 +850,12 @@ class AgentTeam(BasePlugin):
         await self.begin_plan(board, card, team)
 
     async def begin_plan(self, board, card, team):
+        # Keep prior receipts discoverable without feeding their outputs to
+        # the new plan. The card's total dispatch budget spans every round.
+        if card.get('flow') or card['attempts']:
+            card.setdefault('history', []).append({'flow': card.get('flow'), 'attempts': card['attempts']})
+            card['attempts'] = []
+        card.pop('feedback_reason', None)
         card['flow'] = co.start(team)
         card['flow']['max_revisions'] = board['settings']['max_revisions']
         card['flow']['worker_feedback'] = bool(team.get('wake_comments'))
@@ -895,10 +893,7 @@ class AgentTeam(BasePlugin):
             if not isinstance(body, dict) or body.get('revision') != board['revision']:
                 raise ValueError('Board changed. Refresh and try again.')
             if endpoint == '/inherit':
-                if body.get('confirmed') is not True or any(
-                    active(c) or c['state'] in {'running', 'submitting', 'queued'} or c.get('pending_notes')
-                    for c in board['cards']
-                ):
+                if body.get('confirmed') is not True or any(locked(c) for c in board['cards']):
                     raise ValueError('Confirm the change after all running tasks have finished.')
                 for team in board['teams']:
                     team['overrides'] = {}
@@ -925,24 +920,19 @@ class AgentTeam(BasePlugin):
                         self.wake.set()
                 elif endpoint == '/properties':
                     await self.update_card(board, card, body)
+                elif endpoint == '/status':
+                    change_status(card, body)
                 elif (
                     endpoint == '/coordinate'
                     and body.get('confirmed') is True
-                    and (
-                        state == 'todo'
-                        or (
-                            state == 'failed'
-                            and card['attempts']
-                            and card['attempts'][-1].get('workflow')
-                            and card.get('workflow')
-                        )
-                    )
+                    and state in DISPATCHABLE
+                    and not locked(card)
                 ):
                     await self.start_team(board, card)
                 elif endpoint == '/stop' and state == 'queued':
                     request = card.pop('_queued')
                     card['state'] = request['prior']
-                    if card['state'] == 'todo':
+                    if card['state'] in ('todo', 'in_progress') and not card.get('flow') and not call_count(card):
                         card.pop('tool_dispatch', None)
                     if request.get('source') == 'tool' or card.get('_route'):
                         card.pop('_route', None)
@@ -965,25 +955,14 @@ class AgentTeam(BasePlugin):
                     else:
                         raise ValueError('Confirmation required.')
                     self.wake.set()
-                elif endpoint == '/dispatch' and state in {'todo', 'review', 'failed'}:
-                    if card.get('pending_notes'):
-                        raise ValueError('Wait for the leader to review new comments.')
+                elif endpoint == '/dispatch' and state in DISPATCHABLE and not locked(card):
                     await self.dispatch(board, card, body)
                 elif endpoint == '/reconcile' and state == 'submitting':
                     await self.reconcile(card, body)
                 elif endpoint == '/unlinked' and state == 'submitting' and body.get('confirmed') is True:
                     card['attempts'][-1].update(status='failed', reason='not_found_by_member')
                     card['state'] = 'failed'
-                elif endpoint == '/rework' and body.get('confirmed') is True:
-                    await self.rework(board, card, text(body, 'note', 1500))
-                elif endpoint == '/accept' and state == 'review':
-                    if card.get('pending_notes'):
-                        raise ValueError('Wait for the leader to review new comments.')
-                    if any(c.get('parent') == card['id'] and c['state'] != 'done' for c in board['cards']):
-                        raise ValueError('Complete the linked subtasks first.')
-                    card['state'] = 'done'
-                    card['accepted_at'] = now().isoformat()
-                elif endpoint == '/remove' and state in {'todo', 'done', 'failed'}:
+                elif endpoint == '/remove' and state in (*MANUAL_STATES, 'failed') and not locked(card):
                     if any(c.get('parent') == card['id'] for c in board['cards']):
                         raise ValueError('Remove linked subtasks first.')
                     board['cards'].remove(card)

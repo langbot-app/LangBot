@@ -48,6 +48,15 @@ def jobs(flow):
     return [flow['planner'], *flow['steps'], *flow['reviews']]
 
 
+def attempts(card):
+    """Iterate both current and archived receipts, including leader and worker runs."""
+    for batch in [card, *card.get('history', [])]:
+        yield from batch['attempts']
+        if batch.get('flow'):
+            for job in jobs(batch['flow']):
+                yield from job['attempts']
+
+
 def _string(data, field, limit):
     val = data.get(field)
     if not isinstance(val, str) or not val.strip() or len(val) > limit:
@@ -326,7 +335,7 @@ def prompt(card, job):
         payload['checkpoint'] = job['checkpoint']
         instruction = (
             'Review these results against the goal. Return one JSON object only. If satisfactory, '
-            'return {"decision":"ready","summary":"final answer for human review"}. If corrections '
+            'return {"decision":"ready","summary":"final answer for delivery"}. If corrections '
             'are needed and revisions_left is positive, return {"decision":"revise","step":1,'
             '"summary":"specific changes to this step"}. Use a 1-based step number. '
             'Limit the summary to 1800 characters. If any steps are waiting, never mark ready: '

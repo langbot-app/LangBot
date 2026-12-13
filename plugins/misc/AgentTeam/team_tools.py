@@ -2,8 +2,6 @@
 
 from hashlib import sha256
 import json
-from secrets import token_hex
-import time
 import unicodedata
 
 
@@ -72,12 +70,13 @@ def choose_team(teams, requested):
 
 def chat_delivery(card):
     """A board-only handoff or follow-up ends the chat's view of deliverables."""
-    return (
-        card.get('tool_dispatch')
-        and card['state'] in ('review', 'done')
-        and (card['attempts'] or card.get('flow'))
-        and all(a.get('source') == 'tool' for a in card['attempts'])
-    )
+    if not card.get('tool_dispatch') or card.get('history') or card.get('pending_notes') or card['state'] != 'done':
+        return False
+    if card['attempts']:
+        return card['attempts'][-1]['status'] == 'completed' and all(
+            a.get('source') == 'tool' for a in card['attempts']
+        )
+    return (card.get('flow') or {}).get('phase') == 'ready'
 
 
 def describe(card, detail=False):
@@ -92,7 +91,7 @@ def describe(card, detail=False):
         return result
     result['brief'] = card['brief']
     result['comments'] = [c['text'] for c in card.get('comments', []) if c.get('source') == 'tool'][-5:]
-    if card.get('flow') and card.get('tool_dispatch'):
+    if card.get('flow') and card.get('tool_dispatch') and not card.get('history'):
         result['steps'] = [
             {'step': s['key'], 'member': s['member']['name'], 'state': s['state']} for s in card['flow']['steps']
         ]
@@ -147,7 +146,13 @@ def supplement(card, key, note):
         if existing[key] != digest:
             raise ValueError('Request ID already used for a different supplement.')
         return
-    if card['state'] != 'todo' or card.get('tool_dispatch') or card['attempts']:
+    if (
+        card['state'] not in ('todo', 'in_progress')
+        or card.get('tool_dispatch')
+        or card['attempts']
+        or card.get('flow')
+        or card.get('history')
+    ):
         raise ValueError('Only an unstarted task can be supplemented. Use a comment for active work.')
     brief = card['brief'] + '\n\n' + note
     if len(brief) > 4000 or len(existing) >= 100:
@@ -155,49 +160,3 @@ def supplement(card, key, note):
     card.setdefault('_initial_brief', sha256(card['brief'].encode()).hexdigest())
     card['brief'] = brief
     card.setdefault('_supplements', {})[key] = digest
-
-
-def review_snapshot(board, card, team):
-    if not chat_delivery(card) or card['state'] != 'review' or card.get('pending_notes'):
-        raise ValueError('This delivery cannot be reviewed from chat. Check the board.')
-    if any(c.get('parent') == card['id'] and c['state'] != 'done' for c in board['cards']):
-        raise ValueError('Complete the linked subtasks first.')
-    delivery = describe(card, detail=True)
-    if delivery.get('truncated') or not delivery.get('output', '').strip():
-        raise ValueError('Check the full delivery on the board before reviewing.')
-    # Ignore unrelated board changes, but invalidate a draft if the delivery or recipient changes.
-    attempt = card['attempts'][-1]['ref'] if card['attempts'] else card['flow']['reviews'][-1]['attempts'][-1]['ref']
-    snapshot = [card['id'], card.get('owner'), attempt, delivery['output'], team]
-    return sha256(json.dumps(snapshot, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-
-
-WORDS = {'accept': ('ACCEPT', '验收', '承認'), 'revise': ('REVISE', '返工', '修正')}
-
-
-def propose(board, card, team, session, decision, key, note):
-    """Tools can request a review. Only an inbound message can confirm one."""
-    if getattr(session, 'host_trigger', None) != 'bot_message' or card.get('_bot_origin') is not True:
-        raise ValueError('Review requires the original bot chat.')
-    if key in card.get('_reviewed', ()):
-        raise ValueError('This review request was already confirmed. Check the current delivery.')
-    snapshot = review_snapshot(board, card, team)
-    pending = card.get('_chat_review')
-    if pending and pending['request_id'] == key:
-        if (pending['decision'], pending['note'], pending['snapshot']) != (decision, note, snapshot):
-            raise ValueError('Review request changed. Use a new request ID.')
-    if not pending or pending['request_id'] != key or pending['expires'] <= time.time():
-        pending = card['_chat_review'] = {
-            'request_id': key,
-            'decision': decision,
-            'note': note,
-            'snapshot': snapshot,
-            'code': token_hex(4).upper(),
-            'expires': int(time.time()) + 600,
-        }
-    return {
-        **describe(card),
-        'confirmation_required': True,
-        'expires_at': pending['expires'],
-        'reply_options': [f'{reference(card)} {word} {pending["code"]}' for word in WORDS[decision]],
-        **({'revision': note} if note else {}),
-    }

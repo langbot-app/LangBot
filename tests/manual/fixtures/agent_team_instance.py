@@ -5,7 +5,6 @@ import runpy
 from functools import wraps
 from uuid import uuid4
 
-from langbot_plugin.api.entities import events as plugin_events
 from langbot_plugin.api.entities.builtin.platform import entities, events
 from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
 from langbot.pkg.api.http.service.agent import AgentService
@@ -27,7 +26,7 @@ async def capture(self, context, agent_uuid, payload, **kwargs):
                 if text.startswith('AT-'):
                     messages.append([item.get('session_type'), name, text])
         return {'final_text': json.dumps(messages)}
-    if payload.get('text') not in ('TEST_BOT_MESSAGE', 'TEST_BOT_CONFIRM'):
+    if payload.get('text') != 'TEST_BOT_MESSAGE':
         return await debug(self, context, agent_uuid, payload, **kwargs)
 
     bot = await self.ap.platform_mgr.get_websocket_proxy_bot(context)
@@ -48,27 +47,6 @@ async def capture(self, context, agent_uuid, payload, **kwargs):
         chat_id='websocketgroup_original-chat',
         message_chain=MessageChain([Plain(text='Please delegate')]),
     )
-    if payload['text'] == 'TEST_BOT_CONFIRM':
-        # Exercise a real listener RPC, including its query-scoped get_bot_uuid.
-        event.message_chain = MessageChain([Plain(text=payload['data']['reply'])])
-        query, handled = await bot._begin_message(event, bot.adapter)
-        try:
-            assert not handled
-            message = plugin_events.GroupNormalMessageReceived(
-                launcher_type=query.launcher_type.value,
-                launcher_id=query.launcher_id,
-                sender_id=query.sender_id,
-                query=query,
-                message_event=query.message_event,
-                message_chain=query.message_chain,
-                text_message=str(query.message_chain),
-            )
-            result = await self.ap.plugin_connector.emit_event(message, ['huanghuoguoguo/AgentTeam'])
-            assert result.is_prevented_default()
-            return {'final_text': str(result.event.reply_message_chain)}
-        finally:
-            await self.ap.query_pool.remove_query(query)
-
     envelope = bot._eba_event_to_agent_envelope(event, bot.adapter)
     envelope.data.update(payload['data'])
     agent = await self.get_agent(context, agent_uuid)

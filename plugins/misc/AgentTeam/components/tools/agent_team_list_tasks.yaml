@@ -17,10 +17,10 @@ spec:
         description: Team ID returned by agent_team_list_teams.
       needs_me:
         type: boolean
-        description: Only deliveries for review, failures and unresolved submissions.
+        description: Only open to-do items, failures and unresolved submissions.
       state:
         type: string
-        description: One of todo, queued, submitting, running, review, failed, done.
+        description: One of todo, in_progress, queued, submitting, running, failed, done.
     required: []
     additionalProperties: false
   llm_prompt: List tasks created by the current sender in this conversation. Optionally filter by team or state.

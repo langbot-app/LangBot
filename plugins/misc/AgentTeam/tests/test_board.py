@@ -121,10 +121,9 @@ async def test_scope_and_missing_or_duplicate_agents():
     a.host.schedule.create.assert_not_called()
 
 
-async def test_review_handoff_and_restart():
+async def test_completion_handoff_and_restart():
     c = Client()
     key = await c.setup()
-    await c.call('accept', id=key, error=True)
     await c.call('dispatch', id=key, agent='writer')
     await c.call('remove', id=key, error=True)
     c = Client(c.host)
@@ -132,14 +131,14 @@ async def test_review_handoff_and_restart():
     assert board['cards'][0]['state'] == 'running'
     original = c.host.finish()
     board = await c.call('sync')
-    assert board['cards'][0]['state'] == 'review'
+    assert board['cards'][0]['state'] == 'done'
     c.host.schedule.archive.assert_awaited_once_with(schedule_uuid=original)
+    await c.call('status', id=key, state='in_progress')
     await c.call('dispatch', id=key, agent='editor', note='Fact check', include_previous=True)
     prompt = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']['prompt_template']
     assert 'Draft' in prompt and 'Reviewer' in prompt and 'Fact check' in prompt
     c.host.finish(output='Approved')
-    await c.call('sync')
-    done = await c.call('accept', id=key)
+    done = await c.call('sync')
     assert done['cards'][0]['state'] == 'done'
     assert [r['output'] for r in done['cards'][0]['attempts']] == ['Draft', 'Approved']
     await c.call('dispatch', id=key, agent='editor', error=True)
@@ -184,9 +183,10 @@ async def test_archive_failure_never_loses_result_or_repeats_run():
     c.host.schedule.archive.side_effect = [TimeoutError(), ok({})]
     board = await c.call('sync')
     assert board['unavailable'] == [key]
-    assert board['cards'][0]['state'] == 'review'
+    assert board['cards'][0]['state'] == 'done'
     assert board['cards'][0]['attempts'][0]['truncated']
     assert not (await c.call('sync'))['unavailable']
+    await c.call('status', id=key, state='todo')
     await c.call('dispatch', id=key, agent='editor')
     prompt = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']['prompt_template']
     assert 'aaaa' not in prompt
@@ -341,7 +341,6 @@ async def test_parallel_steps_retry_closure_and_escalation():
     assert card['state'] == 'failed'
     assert card['flow']['reason'] == 'revision_limit'
     assert len(c.host.tasks) == 10
-    await c.call('accept', id=key, error=True)
     await c.call('sync')
     assert len(c.host.tasks) == 10
 
@@ -431,7 +430,7 @@ async def test_stable_numbers_comments_and_ownership():
     await c.call('comment', id=key, text='stale', error=True)
 
 
-async def test_subtask_boundaries_and_independent_acceptance():
+async def test_parent_completes_even_with_an_unfinished_child():
     c = Client()
     key = await c.setup()
     t = (await c.call('board'))['teams'][0]
@@ -447,12 +446,11 @@ async def test_subtask_boundaries_and_independent_acceptance():
         await c.call('dispatch', id=target, agent='writer', note='Make a plan')
         await c.call('properties', id=target, owner='editor', error=True)
         c.host.finish()
-        await c.call('sync')
+        b = await c.call('sync')
         if target == key:
-            await c.call('accept', id=key, error=True)
-    await c.call('accept', id=child)
-    b = await c.call('accept', id=key)
-    assert all(x['accepted_at'] for x in b['cards'])
+            assert b['cards'][1]['state'] == 'done'
+            assert b['cards'][0]['state'] == 'todo'
+    assert all(x['completed_at'] and x['state'] == 'done' for x in b['cards'])
     await c.call('card', team=t['id'], title='child', brief='after completion', parent=key, error=True)
 
 
@@ -542,6 +540,7 @@ async def test_tools_retry_comments_and_worker_result():
     result = await call('get_task', target, caller())
     assert result['output'] == 'Draft' and result['comments'] == [note['text']]
     assert 'attempts' not in result
+    await client.call('status', id=board['cards'][0]['id'], state='todo')
     await client.call('dispatch', id=board['cards'][0]['id'], agent='editor')
     client.host.finish(output='Private review')
     await client.call('sync')
@@ -620,13 +619,12 @@ async def test_incomplete_receipt_needs_explicit_retry(invalid):
     client.host.finish(output=invalid)
     card = (await client.call('sync'))['cards'][0]
     assert card['state'] == 'failed' and not card['attempts'][0]['output']
-    await client.call('accept', id=key, error=True)
     await client.call('coordinate', id=key, confirmed=True)
     client.host.finish(
         output=json.dumps({'workflow_uuid': 'wf', 'execution_uuid': 'e2', 'output': 'Edited', 'steps': []})
     )
     card = (await client.call('sync'))['cards'][0]
-    assert card['state'] == 'review' and len(card['attempts']) == 2
+    assert card['state'] == 'done' and len(card['attempts']) == 2
     assert card['attempts'][1]['execution'] == 'e2'
 
 
@@ -737,7 +735,7 @@ async def test_context_scope_and_bounded_member_feedback():
     for i in range(3):
         await c.call('comment', id=key, text='revise')
         await c.call('comment', id=key, text='check again')
-        await c.call('accept', id=key, error=True)
+        await c.call('status', id=key, state='todo', error=True)
         b = await c.call('sync')
         assert b['cards'][0]['state'] == 'running'
         a = b['cards'][0]['attempts'][-1]
@@ -748,7 +746,7 @@ async def test_context_scope_and_bounded_member_feedback():
         await c.call('sync')
     await c.call('comment', id=key, text='More')
     b = await c.call('sync')
-    assert len(b['cards'][0]['attempts']) == 3 and b['cards'][0]['state'] == 'review'
+    assert len(b['cards'][0]['attempts']) == 3 and b['cards'][0]['state'] == 'done'
 
 
 async def test_trace_is_scoped_paged_and_minimal():

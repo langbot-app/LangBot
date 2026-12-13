@@ -44,13 +44,5 @@ class DispatchTask(TeamTool):
     action = 'dispatch_task'
 
 
-class AcceptTask(TeamTool):
-    action = 'accept_task'
-
-
-class ReviseTask(TeamTool):
-    action = 'revise_task'
-
-
 class SupplementTask(TeamTool):
     action = 'supplement_task'
