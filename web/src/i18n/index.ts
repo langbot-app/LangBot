@@ -11,6 +11,7 @@ import thTH from './locales/th-TH';
 import viVN from './locales/vi-VN';
 import esES from './locales/es-ES';
 import ruRU from './locales/ru-RU';
+import ptBR from './locales/pt-BR';
 
 i18n
   .use(LanguageDetector)
@@ -40,6 +41,9 @@ i18n
       },
       'ru-RU': {
         translation: { ...ruRU, botSetup: botSetup['ru-RU'] },
+      },
+      'pt-BR': {
+        translation: { ...ptBR, botSetup: botSetup['pt-BR'] },
       },
     },
     fallbackLng: 'zh-Hans',

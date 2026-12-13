@@ -29,7 +29,7 @@ function keys(value, prefix = '') {
     .sort();
 }
 
-test('workflow translations expose identical keys in all eight languages', () => {
+test('workflow translations expose identical keys in all nine languages', () => {
   const expected = keys(workflowLocale('en-US'));
   for (const language of [
     'zh-Hans',
@@ -37,6 +37,7 @@ test('workflow translations expose identical keys in all eight languages', () =>
     'ja-JP',
     'es-ES',
     'ru-RU',
+    'pt-BR',
     'th-TH',
     'vi-VN',
   ]) {

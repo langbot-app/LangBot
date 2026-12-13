@@ -54,6 +54,7 @@ test('WeChat QR login never reuses Feishu progress copy', () => {
     'es-ES.ts',
     'ja-JP.ts',
     'ru-RU.ts',
+    'pt-BR.ts',
     'th-TH.ts',
     'vi-VN.ts',
     'zh-Hans.ts',
