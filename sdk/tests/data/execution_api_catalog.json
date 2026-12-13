@@ -1005,6 +1005,27 @@
     "streaming": false,
     "input_schema": {
       "$defs": {
+        "ExecutionTokenSuffix": {
+          "additionalProperties": false,
+          "properties": {
+            "start": {
+              "minimum": 0,
+              "title": "Start",
+              "type": "integer"
+            },
+            "max_tokens": {
+              "minimum": 0,
+              "title": "Max Tokens",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "start",
+            "max_tokens"
+          ],
+          "title": "ExecutionTokenSuffix",
+          "type": "object"
+        },
         "JsonValue": {}
       },
       "additionalProperties": false,
@@ -1145,33 +1166,77 @@
           ],
           "default": null,
           "title": "Origin Query Uuid"
+        },
+        "suffix": {
+          "$ref": "#/$defs/ExecutionTokenSuffix",
+          "default": null
         }
       },
       "required": [
         "llm_model_uuid",
         "messages"
       ],
-      "title": "ExecutionModelInput",
+      "title": "ExecutionCountTokensInput",
       "type": "object"
     },
     "output_schema": {
       "$defs": {
+        "ExecutionTokensOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "tokens": {
+              "title": "Tokens",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tokens"
+          ],
+          "title": "ExecutionTokensOutput",
+          "type": "object"
+        },
+        "ExecutionTokensWithSuffixOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "suffix_tokens": {
+              "minimum": 0,
+              "title": "Suffix Tokens",
+              "type": "integer"
+            },
+            "tokens": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tokens"
+            }
+          },
+          "required": [
+            "suffix_tokens",
+            "tokens"
+          ],
+          "title": "ExecutionTokensWithSuffixOutput",
+          "type": "object"
+        },
         "JsonValue": {}
       },
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "properties": {
-        "tokens": {
-          "title": "Tokens",
-          "type": "integer"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExecutionTokensWithSuffixOutput"
+        },
+        {
+          "$ref": "#/$defs/ExecutionTokensOutput"
         }
-      },
-      "required": [
-        "tokens"
-      ],
-      "title": "ExecutionTokensOutput",
-      "type": "object"
+      ]
     }
   },
   {

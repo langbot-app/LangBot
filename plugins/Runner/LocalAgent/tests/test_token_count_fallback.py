@@ -68,6 +68,24 @@ async def test_media_failure_does_not_underestimate_unknown_size():
 
 
 @pytest.mark.asyncio
+async def test_paired_request_preserves_time_for_both_provider_counts(monkeypatch):
+    api = FakeRunnerAPIProxy()
+    api.count_tokens_with_suffix = AsyncMock(return_value=(8, 42))
+    timeouts = []
+
+    async def wait_for(call, timeout):
+        timeouts.append(timeout)
+        return await call
+
+    monkeypatch.setattr(context_pipeline.asyncio, "wait_for", wait_for)
+    counter = HostContextTokenCounter(api, "model-1")
+    messages = [Message(role="assistant", content="prior"), Message(role="user", content="new")]
+    assert await counter.count_suffix(messages, 1, 10) == 8
+    assert await counter.count(messages) == 42
+    assert timeouts == [2 * context_pipeline.HOST_TOKEN_COUNT_TIMEOUT]
+
+
+@pytest.mark.asyncio
 async def test_cancellation_propagates():
     api = FakeRunnerAPIProxy()
     api.count_tokens = AsyncMock(side_effect=asyncio.CancelledError())

@@ -1452,7 +1452,7 @@ class RuntimeConnectionHandler(handler.Handler):
             return handler.ActionResponse.success(
                 data={
                     'version': constants.semantic_version,
-                    'api_features': ['llm.reasoning_level'],
+                    'api_features': ['llm.reasoning_level', 'llm.count_tokens_with_suffix'],
                 },
             )
 
@@ -1687,7 +1687,7 @@ class RuntimeConnectionHandler(handler.Handler):
             """Count model input tokens.
 
             For Runner calls: requires run_id and validates model_uuid against session.resources.models.
-            For regular plugin calls: no run_id, unrestricted access (backward compatibility).
+            Regular plugin calls can only count the full request.
             """
             action_context, _ = await self._require_plugin_action_context()
             llm_model_uuid = data['llm_model_uuid']
@@ -1696,6 +1696,12 @@ class RuntimeConnectionHandler(handler.Handler):
             extra_args = data.get('extra_args', {})
             run_id = data.get('run_id')
             caller_plugin_identity = data.get('caller_plugin_identity')
+            suffix = data.get('suffix')
+            if suffix is not None:
+                if not run_id:
+                    return handler.ActionResponse.error(message='Counting a suffix requires a run_id')
+                if suffix['start'] > len(messages):
+                    return handler.ActionResponse.error(message='Suffix start exceeds the message count')
 
             session = None
             if run_id:
@@ -1738,6 +1744,12 @@ class RuntimeConnectionHandler(handler.Handler):
             if not callable(count_tokens_method):
                 return handler.ActionResponse.error(message='LLM provider does not support token counting')
 
+            async def count(items, tools) -> int:
+                value = await count_tokens_method(model=llm_model, messages=items, funcs=tools, extra_args=extra_args)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ValueError('LLM provider returned an invalid token count')
+                return value
+
             try:
                 from ..platform.image_urls import refresh_model_images
 
@@ -1745,16 +1757,16 @@ class RuntimeConnectionHandler(handler.Handler):
                 messages_obj = await refresh_model_images(
                     self.ap, self._execution_context(action_context), query, messages_obj
                 )
-                tokens = await count_tokens_method(
-                    model=llm_model,
-                    messages=messages_obj,
-                    funcs=funcs_obj,
-                    extra_args=extra_args,
-                )
+                if suffix is None:
+                    return handler.ActionResponse.success(data={'tokens': await count(messages_obj, funcs_obj)})
+
+                # The previous usage already covers tools. An oversized suffix triggers
+                # compaction, so the full count would be discarded in that case.
+                suffix_tokens = await count(messages_obj[suffix['start'] :], [])
+                tokens = await count(messages_obj, funcs_obj) if suffix_tokens <= suffix['max_tokens'] else None
+                return handler.ActionResponse.success(data={'suffix_tokens': suffix_tokens, 'tokens': tokens})
             except Exception as exc:
                 return handler.ActionResponse.error(message=f'Token counting failed: {exc}')
-
-            return handler.ActionResponse.success(data={'tokens': tokens})
 
         @self.action(PluginToRuntimeAction.INVOKE_LLM)
         async def invoke_llm(data: dict[str, Any]) -> handler.ActionResponse:

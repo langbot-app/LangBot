@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message
 from langbot_plugin.api.entities.builtin.runner.resources import ModelResource
+from langbot_plugin.api.proxies.runner.common import PermissionDeniedError
 
 from pkg.context_pipeline import (
     ContextBudget,
@@ -124,6 +125,104 @@ async def test_usage_anchor_still_checks_full_input_before_accepting_frame():
     assert [call.args[0] for call in counter.count.await_args_list] == [messages[1:], messages]
     assert assembly.tokens_before == 15
     assert assembly.tokens_after == 31
+
+
+@pytest.mark.asyncio
+async def test_paired_count_keeps_the_two_budgets_and_reuses_both_results():
+    api = FakeRunnerAPIProxy()
+    api.count_tokens_with_suffix = AsyncMock(return_value=(10, 93))
+    tools = [{"name": "search"}]
+    counter = HostContextTokenCounter(api, "model", tools, reasoning_level="high")
+    compactor = ContextCompactor(
+        ContextBudget(window_tokens=100, reserve_tokens=0),
+        token_counter=counter,
+        usage_anchor=ContextUsageAnchor(message_count=1, total_tokens=90),
+    )
+    messages = [Message(role="assistant", content="previous"), Message(role="user", content="next")]
+    assembly = await compactor.compact_messages_async(messages)
+    assert (assembly.tokens_before, assembly.tokens_after) == (100, 93)
+    assert await counter.count_slice(messages[1:]) == 10
+    assert await counter.count(messages) == 93
+    api.count_tokens_with_suffix.assert_awaited_once_with(
+        llm_model_uuid="model",
+        messages=messages,
+        funcs=tools,
+        reasoning_level="high",
+        suffix_start=1,
+        max_suffix_tokens=10,
+    )
+    api.count_tokens.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usage,full", [(95, None), (80, 105)])
+async def test_compaction_when_usage_and_full_count_disagree(usage, full):
+    api = FakeRunnerAPIProxy()
+    api.count_tokens_with_suffix = AsyncMock(return_value=(10, full))
+    messages = [Message(role="assistant", content="previous"), Message(role="user", content="next")]
+
+    async def count(messages, **kwargs):
+        if len(messages) == 2:
+            return 90 if full is None else full
+        return 95 if messages and messages[0].role == "assistant" else 10
+
+    api.count_tokens = AsyncMock(side_effect=count)
+    compactor = ContextCompactor(
+        ContextBudget(window_tokens=100, reserve_tokens=0, summary_tokens=0),
+        token_counter=HostContextTokenCounter(api, "model"),
+        usage_anchor=ContextUsageAnchor(message_count=1, total_tokens=usage),
+    )
+    assembly = await compactor.compact_messages_async(messages)
+    assert assembly.tokens_before == usage + 10
+    assert assembly.tokens_after <= 100
+    assert assembly.messages[-1] == messages[-1]
+    assert assembly.messages != messages
+    assert assembly.diagnostics.compacted_message_count == (1 if full is None else 0)
+    assert all(len(call.kwargs["messages"]) < 2 for call in api.count_tokens.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_paired_count_propagates_denial_and_falls_back_only_on_count_failure():
+    api = FakeRunnerAPIProxy()
+    api.count_tokens_with_suffix = AsyncMock(side_effect=[PermissionDeniedError("denied"), TimeoutError()])
+    counter = HostContextTokenCounter(api, "model")
+    messages = [Message(role="assistant", content="prior"), Message(role="user", content="new")]
+    with pytest.raises(PermissionDeniedError):
+        await counter.count_suffix(messages, 1, 100)
+    assert not counter.using_estimate
+    assert await counter.count_suffix(messages, 1, 100) > 0
+    assert counter.using_estimate and await counter.count(messages) > 0
+    api.count_tokens.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("structured", [False, True])
+async def test_text_clipping_preserves_message_shape_and_input(structured):
+    api = FakeRunnerAPIProxy()
+    text = "你好世界"
+    original = Message(role="user", content=[ContentElement.from_text(text)] if structured else text)
+    before = original.model_copy(deep=True)
+
+    async def count(messages, **kwargs):
+        content = messages[0].content
+        return 5 + (len(content) if isinstance(content, str) else 1 + len(content[0].text))
+
+    api.count_tokens = AsyncMock(side_effect=count)
+    compactor = ContextCompactor(ContextBudget(), token_counter=HostContextTokenCounter(api, "model"))
+    clipped = await compactor._truncate_message_to_tokens_async(original, 8)
+    assert clipped.content == ([ContentElement.from_text("你好")] if structured else "你好世")
+    assert original == before
+
+
+@pytest.mark.asyncio
+async def test_tail_stops_counting_when_the_last_message_uses_the_entire_budget():
+    api = FakeRunnerAPIProxy()
+    api.count_tokens = AsyncMock(side_effect=lambda messages, **kw: 10 * len(messages))
+    compactor = ContextCompactor(ContextBudget(), token_counter=HostContextTokenCounter(api, "model"))
+    messages = [Message(role="assistant", content="old"), Message(role="user", content="new")]
+    selected = await compactor._fit_messages_to_budget_async(messages, 10, keep_tail=True)
+    assert selected == messages[1:]
+    assert [call.kwargs["messages"] for call in api.count_tokens.await_args_list] == [messages, messages[1:]]
 
 
 @pytest.mark.asyncio

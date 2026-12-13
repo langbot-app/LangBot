@@ -1204,10 +1204,8 @@ class TestAgentRunProxyActions:
         assert response.data['usage'] == usage
         assert model_requester.LLM_USAGE_QUERY_VARIABLE not in query.variables
 
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize('reasoning_level', [None, 'minimal'])
-    async def test_count_tokens_validates_run_authorization_and_calls_provider(self, app, reasoning_level):
-        """COUNT_TOKENS is run-scoped and forwards messages/tools to the model requester."""
+    @pytest.fixture
+    async def count_tokens_run(self, app):
         from langbot.pkg.agent.runner.session_registry import get_session_registry
 
         run_id = 'run_proxy_count_tokens'
@@ -1227,7 +1225,28 @@ class TestAgentRunProxyActions:
             ),
         )
 
-        requester = SimpleNamespace(count_tokens=AsyncMock(return_value=37))
+        try:
+            yield run_id
+        finally:
+            await registry.unregister(run_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'reasoning_level, suffix, expected',
+        [
+            (None, None, {'tokens': 37}),
+            ('minimal', None, {'tokens': 37}),
+            ('minimal', {'start': 1, 'max_tokens': 3}, {'suffix_tokens': 3, 'tokens': 37}),
+            ('minimal', {'start': 1, 'max_tokens': 2}, {'suffix_tokens': 3, 'tokens': None}),
+            (None, {'start': 2, 'max_tokens': 4}, {'suffix_tokens': 3, 'tokens': 37}),
+            (None, {'start': 0, 'max_tokens': 0}, {'suffix_tokens': 3, 'tokens': None}),
+        ],
+    )
+    async def test_count_tokens_validates_run_authorization_and_calls_provider(
+        self, app, count_tokens_run, reasoning_level, suffix, expected
+    ):
+        """An anchored count charges tools only on the full request and only if the suffix fits."""
+        requester = SimpleNamespace(count_tokens=AsyncMock(side_effect=[3, 37] if suffix else [37]))
         model = SimpleNamespace(
             model_entity=SimpleNamespace(abilities=[], extra_args={'temperature': 0.2}),
             provider=SimpleNamespace(requester=requester),
@@ -1235,44 +1254,93 @@ class TestAgentRunProxyActions:
         app.model_mgr.get_model_by_uuid.return_value = model
         runtime_handler = make_handler(app)
 
-        try:
-            response = await runtime_handler.actions[PluginToRuntimeAction.COUNT_TOKENS.value](
-                {
-                    'run_id': run_id,
-                    'caller_plugin_identity': 'test/runner',
-                    'llm_model_uuid': 'llm_count_001',
-                    'messages': [{'role': 'user', 'content': 'hello'}],
-                    'funcs': [
-                        {
-                            'name': 'search',
-                            'human_desc': 'Search',
-                            'description': 'Search',
-                            'parameters': {'type': 'object'},
-                        }
-                    ],
-                    'extra_args': {'temperature': 0.7},
-                    'reasoning_level': reasoning_level,
-                }
-            )
-        finally:
-            await registry.unregister(run_id)
+        response = await runtime_handler.actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [{'role': 'user', 'content': 'hello'}, {'role': 'assistant', 'content': 'world'}],
+                'funcs': [
+                    {
+                        'name': 'search',
+                        'human_desc': 'Search',
+                        'description': 'Search',
+                        'parameters': {'type': 'object'},
+                    }
+                ],
+                'extra_args': {'temperature': 0.7},
+                'reasoning_level': reasoning_level,
+                **({'suffix': suffix} if suffix else {}),
+            }
+        )
 
         assert response.code == 0
-        assert response.data == {'tokens': 37}
-        requester.count_tokens.assert_awaited_once()
-        kwargs = requester.count_tokens.await_args.kwargs
+        assert response.data == expected
+        calls = [call.kwargs for call in requester.count_tokens.await_args_list]
+        assert len(calls) == int(suffix is not None) + int(expected['tokens'] is not None)
+        counted_model = calls[0]['model']
         if reasoning_level is None:
-            assert kwargs['model'] is model
+            assert counted_model is model
         else:
-            assert kwargs['model'] is not model
-            assert kwargs['model'].reasoning_config_override == {'level': reasoning_level}
+            assert counted_model is not model
+            assert counted_model.reasoning_config_override == {'level': reasoning_level}
             assert not hasattr(model, 'reasoning_config_override')
-        assert kwargs['messages'][0].content == 'hello'
-        assert [tool.name for tool in kwargs['funcs']] == ['search']
-        assert kwargs['extra_args'] == {'temperature': 0.7}
+        for kwargs in calls:
+            assert kwargs['model'] is counted_model
+            assert kwargs['extra_args'] == {'temperature': 0.7}
+        if suffix:
+            assert [m.content for m in calls[0]['messages']] == ['hello', 'world'][suffix['start'] :]
+            assert calls[0]['funcs'] == []
+        if expected['tokens'] is not None:
+            assert [m.content for m in calls[-1]['messages']] == ['hello', 'world']
+            assert [tool.name for tool in calls[-1]['funcs']] == ['search']
 
     @pytest.mark.asyncio
-    async def test_count_tokens_rejects_model_without_operation(self, app):
+    @pytest.mark.parametrize(
+        'suffix',
+        [
+            None,
+            {},
+            {'start': 0},
+            {'start': 2, 'max_tokens': 5},
+            {'start': -1, 'max_tokens': 5},
+            {'start': 0, 'max_tokens': -1},
+            {'start': True, 'max_tokens': 5},
+            {'start': 0, 'max_tokens': False},
+            {'start': '0', 'max_tokens': 5},
+            {'start': 0, 'max_tokens': 1.0},
+            {'start': 0, 'max_tokens': 5, 'extra': True},
+        ],
+    )
+    async def test_count_tokens_rejects_invalid_suffix(self, app, count_tokens_run, suffix):
+        count = make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value]
+        response = await count(
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [{'role': 'user', 'content': 'hello'}],
+                'suffix': suffix,
+            }
+        )
+        assert response.code != 0
+        app.model_mgr.get_model_by_uuid.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_count_tokens_suffix_requires_a_run(self, app):
+        actions = make_handler(app).actions
+        version = await actions[PluginToRuntimeAction.GET_LANGBOT_VERSION.value]({})
+        assert 'llm.count_tokens_with_suffix' in version.data['api_features']
+        response = await actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {'llm_model_uuid': 'llm_count_001', 'messages': [], 'suffix': {'start': 0, 'max_tokens': 5}}
+        )
+        assert response.code != 0
+        assert 'run_id' in response.message
+        app.model_mgr.get_model_by_uuid.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('with_suffix', [False, True])
+    async def test_count_tokens_rejects_model_without_operation(self, app, with_suffix):
         """COUNT_TOKENS requires the explicit model operation in the run snapshot."""
         from langbot.pkg.agent.runner.session_registry import get_session_registry
 
@@ -1298,6 +1366,7 @@ class TestAgentRunProxyActions:
                     'caller_plugin_identity': 'test/runner',
                     'llm_model_uuid': 'llm_count_002',
                     'messages': [{'role': 'user', 'content': 'hello'}],
+                    **({'suffix': {'start': 0, 'max_tokens': 5}} if with_suffix else {}),
                 }
             )
         finally:
