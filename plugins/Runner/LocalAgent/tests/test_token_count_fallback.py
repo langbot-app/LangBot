@@ -123,14 +123,14 @@ async def test_unshrinkable_tool_schemas_fail_closed():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["mixed-media", "parallel-tools"])
+@pytest.mark.parametrize("case", ["mixed-media", "parallel-tools", "oversized-tool-call"])
 async def test_schema_cost_cannot_silently_drop_part_of_the_current_turn(case):
     from pkg.agent_core import ToolCallRequest
 
     async def count(messages, funcs, **kwargs):
         tokens = 80 if funcs else 0
         for m in messages:
-            tokens += 8
+            tokens += 110 if case == "oversized-tool-call" and m.tool_calls else 8
             if isinstance(m.content, list):
                 tokens += sum(40 if c.type == "image_url" else 1 for c in m.content)
         return tokens

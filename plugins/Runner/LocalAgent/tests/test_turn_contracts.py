@@ -6,8 +6,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError, AgentAPIException
+from langbot_plugin.api.entities.builtin.runner.input import InputAttachment
+from langbot_plugin.api.entities.builtin.runner.resources import ToolResource
 
+from components.runner.default import RunInterruptChecker
 from pkg.agent_core import LangBotContextHooks
+from pkg.box import LocalAgentBox
 from tests.test_explicit_export_loop import ScriptedAPI
 from tests.test_localagent_state_machine_and_fuzz import call_chunk, collect, setup_runner
 
@@ -36,6 +40,63 @@ def _queue_follow_up(api, *, terminate):
     api.steering_pull.side_effect = [{"items": items}, {"items": []}]
     api.call_tool.return_value = {"terminate": terminate, "value": "ok"}
     return deliveries
+
+
+@pytest.mark.parametrize("before_delivery", [True, False])
+async def test_cancel_at_delivery_boundary_closes_stream_without_reading_again(monkeypatch, before_delivery):
+    runner, ctx, api, _ = _tool_run(monkeypatch, True)
+    cancelled = False
+    provider = []
+
+    async def is_cancelled(self, **kwargs):
+        return cancelled
+
+    async def stream(**kwargs):
+        nonlocal cancelled
+        try:
+            provider.append("first")
+            cancelled = before_delivery
+            yield MessageChunk(role="assistant", content="first", is_final=False)
+            provider.append("second")
+            yield MessageChunk(role="assistant", content="second", is_final=True)
+        finally:
+            provider.append("closed")
+
+    monkeypatch.setattr(RunInterruptChecker, "is_cancelled", is_cancelled)
+    api.invoke_llm_stream_events = stream
+    results = []
+    async for result in runner.run(ctx):
+        results.append(result)
+        cancelled = True
+
+    expected = [] if before_delivery else ["message.delta"]
+    assert [r.type for r in results] == [*expected, "run.failed"]
+    assert results[-1].data["code"] == "cancelled"
+    assert provider == ["first", "closed"]
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "runner.timeout"])
+async def test_run_interrupted_during_attachment_setup_never_calls_the_model(monkeypatch, outcome):
+    runner, ctx, api, model = _tool_run(monkeypatch, False)
+    ctx.context.available_apis.box = True
+    ctx.context.available_apis.run_get = True
+    ctx.input.attachments = [InputAttachment(ref="input-1", name="input.txt")]
+    api.get_allowed_tools = Mock(return_value=[ToolResource(tool_name="exec")])
+    prepare = AsyncMock()
+    monkeypatch.setattr(LocalAgentBox, "prepare", prepare)
+    if outcome == "cancelled":
+        api.run_get.side_effect = lambda _: {"status": "cancelled" if prepare.await_count else "running"}
+    else:
+        prepare.side_effect = AgentAPIException(AgentAPIError(code="deadline_exceeded", message="expired"))
+
+    results = await collect(runner.run(ctx))
+
+    prepare.assert_awaited_once()
+    assert [r.type for r in results] == ["run.failed"]
+    assert results[0].data["code"] == outcome
+    assert results[0].data["retryable"] is (outcome == "runner.timeout")
+    assert not model.histories
+    api.call_tool.assert_not_awaited()
 
 
 @pytest.mark.parametrize("streaming", [False, True])
@@ -178,6 +239,17 @@ async def test_failed_follow_up_keeps_lease(monkeypatch, streaming):
     assert len(model.histories) == 2
     api.steering_ack.assert_not_awaited()
     assert results[-1].type == "run.failed"
+
+
+async def test_claim_without_delivery_id_prevents_follow_up_and_ack(monkeypatch):
+    runner, ctx, api, model = _tool_run(monkeypatch, False)
+    _queue_follow_up(api, terminate=False)
+    api.steering_pull.side_effect = [{"items": [{"input": {"text": "missing lease"}}]}]
+    results = await collect(runner.run(ctx))
+    assert len(model.histories) == 1
+    api.steering_ack.assert_not_awaited()
+    assert results[-1].type == "run.failed"
+    assert "delivery ID" in results[-1].data["error"]
 
 
 async def test_incomplete_ack_stops_before_new_tool_side_effects(monkeypatch):
