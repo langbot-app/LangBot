@@ -1,0 +1,148 @@
+apiVersion: v1
+kind: Plugin
+metadata:
+  author: huanghuoguoguo
+  name: AgentTeam
+  version: 1.0.0
+  repository: https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam
+  icon: assets/icon.svg
+  label:
+    en_US: Agent Team
+    zh_Hans: 智能体小队
+    zh_Hant: 智慧體小隊
+    ja_JP: エージェントチーム
+    es_ES: Equipo de agentes
+    ru_RU: Команда агентов
+    th_TH: ทีมเอเจนต์
+    vi_VN: Nhóm tác nhân
+  description:
+    en_US: Delegate work from chat and review deliveries from your teams in one place.
+    zh_Hans: 从聊天或工作台派单，集中查看各小队的进度、问题和待验收成果。
+    zh_Hant: 在看板中指派工作給智慧體、驗收結果並交接給下一位成員。
+    ja_JP: チャットやボードで作業を依頼し、各チームの進捗や成果をまとめて確認できます。
+    es_ES: Asigna tareas a agentes, revisa resultados y transfiere el trabajo.
+    ru_RU: Назначайте задачи агентам, проверяйте результаты и передавайте работу.
+    th_TH: มอบหมายงานให้เอเจนต์ ตรวจผลลัพธ์ และส่งต่องาน
+    vi_VN: Giao việc cho tác nhân, duyệt kết quả và bàn giao công việc.
+spec:
+  config:
+    - name: wide
+      type: boolean
+      label:
+        en_US: Use full page width
+        zh_Hans: 宽屏工作台
+        ja_JP: ワイド表示
+      required: false
+      default: true
+    - name: color_mode
+      type: select
+      label:
+        en_US: Board colors
+        zh_Hans: 看板配色
+        ja_JP: ボードの配色
+      required: false
+      default: status
+      options:
+        - name: status
+          label:
+            en_US: By status
+            zh_Hans: 按状态区分
+            ja_JP: 状態別
+        - name: neutral
+          label:
+            en_US: Neutral
+            zh_Hans: 中性灰
+            ja_JP: 無彩色
+    - name: max_concurrent
+      type: integer
+      label:
+        en_US: Concurrent assignments (1–8)
+        zh_Hans: 同时执行上限（1–8）
+        ja_JP: 同時実行の上限（1–8）
+      required: false
+      default: 8
+    - name: max_calls
+      type: integer
+      label:
+        en_US: Dispatch budget per task (1–32)
+        zh_Hans: 单任务派单预算（1–32 次）
+        ja_JP: タスクごとの実行上限（1–32）
+      required: false
+      default: 16
+    - name: max_revisions
+      type: integer
+      label:
+        en_US: Automatic revision rounds (0–3)
+        zh_Hans: 自动返工上限（0–3 轮）
+        ja_JP: 自動修正回数（0–3）
+      required: false
+      default: 1
+    - name: wake_comments
+      type: boolean
+      label:
+        en_US: Send comments to the leader by default
+        zh_Hans: 默认由评论唤醒队长
+        ja_JP: 既定でコメントをリーダーに通知
+      required: false
+      default: false
+    - name: notify_chat
+      type: boolean
+      label:
+        en_US: Notify originating chat by default
+        zh_Hans: 默认通知原会话
+        ja_JP: 既定で元のチャットに通知
+      required: false
+      default: false
+    - name: notice_language
+      type: select
+      label:
+        en_US: Default notification language
+        zh_Hans: 默认通知语言
+        ja_JP: 既定の通知言語
+      required: false
+      default: en
+      options:
+        - name: en
+          label:
+            en_US: English
+            zh_Hans: 英文
+            ja_JP: 英語
+        - name: zh
+          label:
+            en_US: Chinese
+            zh_Hans: 中文
+            ja_JP: 中国語
+        - name: ja
+          label:
+            en_US: Japanese
+            zh_Hans: 日文
+            ja_JP: 日本語
+  permissions:
+    capabilities:
+      - storage.plugin
+      - agent.context
+      - bot.message.send
+    workspace_operations:
+      - agent.list
+      - agent.runs.list
+      - agent.runs.events
+      - workflow.list
+      - schedule.create
+      - schedule.get
+      - schedule.runs
+      - schedule.archive
+  components:
+    EventListener:
+      fromDirs:
+      - path: components/event_listener/
+    Tool:
+      fromDirs:
+      - path: components/tools/
+    Page:
+      fromDirs:
+      - path: components/pages/
+        maxDepth: 2
+execution:
+  python:
+    path: main.py
+    attr: AgentTeam

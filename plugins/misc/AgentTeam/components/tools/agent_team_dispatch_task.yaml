@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: agent_team_dispatch_task
+  label:
+    en_US: Dispatch team task
+    zh_Hans: 派发小队任务
+  description:
+    en_US: Dispatch team task
+    zh_Hans: 派发小队任务
+spec:
+  parameters:
+    type: object
+    properties:
+      task:
+        type: string
+        description: Task number, such as AT-012.
+      target:
+        type: string
+        description: Use team for leader coordination, or a roster member ID for a direct assignment.
+    required:
+    - task
+    - target
+    additionalProperties: false
+  llm_prompt: Only on an explicit request to execute, start a new task once. May use models and tools. Return the
+    AT number immediately. Use agent_team_get_task later. Human approval remains required.
+execution:
+  python:
+    path: team.py
+    attr: DispatchTask

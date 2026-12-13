@@ -1,0 +1,39 @@
+# Agent Team coordination and boundaries
+
+## Workspace tasks
+
+A dedicated plugin worker serializes changes to one installation board. The revision is checked on writes. A project can be empty and a card can remain unassigned. The card may target an existing Agent, a team or an enabled message workflow. The service checks the workflow UUID and update time before dispatch and again when matching its receipt. A linked child inherits the project and has an independent acceptance cycle. The parent waits for all linked children.
+
+The Page lists resources using granted Workspace operations. A member with resource management permission can view the board. Page requests do not provide a trusted author identity. Do not present this installation-wide view as a personal data boundary. The iframe receives no conversation digests, notification addresses, pending confirmations or pending dispatch payloads. The WebUI accepts a short list of resource types and IDs from its active frame during a user gesture. Navigation neither runs a task nor edits settings.
+
+## How assignments progress
+
+The [Multica squad guide](https://github.com/multica-ai/multica/blob/1f2345461c319549e8cd9b8671c808f15b557a91/apps/docs/content/docs/squads.mdx) informed the distinction between leader decisions and member handoffs. LangBot retains dependency-aware parallel work and asynchronous final review. The worker snapshots the approved roster, roles, rules and collaboration mode when coordination begins. The team page only changes the mode for new assignments. A queued assignment keeps the mode selected at submission. The worker validates the roster at dispatch and again at dequeue. Removing a saved Agent leaves team and card history intact. A plan uses up to four initial steps, numbered roster slots and backward-only dependencies. Two independent members can run at once. One member cannot run concurrent steps within a card.
+
+- **Leader assigns.** The leader reviews the result of a wave before the next wave. It can continue the plan, reassign a pending step, append a step, request revision, or ask a human for help. A revision reopens affected downstream dependencies. Only completed plans can advance to human acceptance.
+- **Member handoff.** A structured result can hand the deliverable to another roster slot. Text mentions never authorize execution. Self-delegation, invalid destinations, missing or incomplete results, and excessive back-and-forth go back to the leader. A pair can make at most three direct handoffs and a plan can grow to eight steps. The leader reviews the final result.
+- **Budgets.** Installation concurrency covers submissions awaiting acknowledgement and running receipts. Full capacity queues new work in installation storage before submission. The worker first reads existing receipts, then considers queued cards in arrival order before advancing active plans. A stopped queue entry cannot dispatch. Each saved submission, including uncertain ones, counts against the per-card dispatch limit. Checkpoints do not consume the separate automatic revision allowance. These limits do not cap tokens or charges.
+
+A submission persists the reference before the outbound call. An uncertain receipt requires reconciliation with a matching Core schedule. Never blindly replay it. Stop prevents future assignments and lets accepted work drain. The runtime needs a single active worker per installation. This design does not guarantee exactly-once external effects after a storage outage.
+
+The separate Core concurrency setting is shared across entry points for one Workspace and Agent on a single Core process. Admission is FIFO at Runner entry. A queued run stays owned by its Core while waiting. Its time counts toward existing deadlines. It is projected as queued to the UI. Multiple Core processes do not share this queue.
+
+## Identity and origin
+
+Core accepts context only from enabled providers that declare and hold the agent.context grant. Each provider sees the resolved Agent and only its own callable tool names. The returned system context lasts one turn and is read through the Runner prompt API. A Runner that never reads the Host prompt will not consume it. For an Agent in several teams, ordinary conversations get compact membership information without unrelated team rules. Scheduled team assignments instead carry the relevant frozen task instructions, role and dependency results. A follow-up includes the original team rules. The member preview cannot predict the final run-specific tool grants.
+
+Native LangBot schedules handle recurring requests. For an isolated Agent schedule created by an authenticated member, Core stamps the creator independently of the action payload. The Agent can use explicitly selected tools under the Runner's grants. Only teams containing the selected Agent are discoverable in that turn. A digest of the task, occurrence and Agent scopes retries and isolates later occurrences. The caller dispatches and returns, freeing its Runner slot. The team collects the deliverables asynchronously on the board.
+
+Internal plugin schedules are one-shot assignments. The Host verifies the installation grant and intersects requested callbacks with Agent configuration and the installation's own tool catalog. The current worker can only post an update on its own active step. Coordination decisions happen inside the bounded board state machine. The LocalAgent Runner treats the internal task body as data and does not ask the model to start a user conversation. Unmarked, API-key or unrelated schedules do not receive the member-schedule grant.
+
+## Conversation and confirmation
+
+The intake Agent discovers teams by name, responsibilities and roles and sends an exact team ID. The plugin never scans task text for routing keywords. Discovery does not expose private rules. Sender, bot and conversation limit access to tool-originated tasks. Creation and dispatch are separate operations. A user can supplement unstarted work without dispatching it.
+
+A proposed acceptance or revision expires after ten minutes. An inbound plain message from the original sender and conversation must confirm the current delivery. The worker checks the team and attempt snapshot and linked children, consumes the proposal and persists the receipt before dispatching a revision. Board-only output is withheld from the originating chat. Notifications are opt-in status-only replies to a live bot conversation. Consume the return route before an outbound call and never replay an uncertain send automatically.
+
+## Execution visibility and verification
+
+Receipt references resolve the exact scheduled Agent and event. A missing Agent run link can be matched across up to three recent pages of the same Agent using the exact schedule event ID. The projection contains event types, times, sequence numbers, stage codes, progress, tool names, opaque pairing, failure states and reported usage. The Page shows the reported stages without estimating overall completion or displaying percentages. It excludes raw tool inputs and outputs. No model usage is inferred from elapsed time. The active-time timeline combines overlapping intervals. Workflow receipts retain node summaries and the pinned execution ID.
+
+Run plugin unit tests in both the released SDK environment and the in-tree SDK environment. Run the [installed test](../../tests/manual/agent_team_board.py) with LANGBOT_PERMISSION_E2E=1 on an isolated Linux host. The test uses SQLite, a real Plugin Runtime, an offline Runner and local WebSocket queues. It covers independent tasks, native member scheduling, tool scope, duplicate calls, status routing, human confirmation, intermediate decisions, feedback, workflow execution, roster repair after Agent deletion and switching handoff modes. Provider quality, charges, third-party platform delivery and distributed admission require separate validation.

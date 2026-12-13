@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: agent_team_accept_task
+  label:
+    en_US: Request approval
+    zh_Hans: 请求验收
+  description:
+    en_US: Request approval
+    zh_Hans: 请求验收
+spec:
+  parameters:
+    type: object
+    properties:
+      task:
+        type: string
+        description: Task number, such as AT-012.
+      request_id:
+        type: string
+        description: Unique short ID per user request (max 80 characters). Reuse unchanged on retries.
+    required:
+    - task
+    - request_id
+    additionalProperties: false
+  llm_prompt: Ask the original sender to accept the latest delivery. No change until a person replies. Show one
+    exact reply_options phrase matching their language. Never reply for them or assume confirmation.
+execution:
+  python:
+    path: team.py
+    attr: AcceptTask

@@ -147,6 +147,13 @@
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AIImagePlugin"
   },
   {
+    "id": "huanghuoguoguo/AgentTeam",
+    "version": "1.0.0",
+    "category": "misc",
+    "path": "misc/AgentTeam",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/AgentTeam"
+  },
+  {
     "id": "langbot-team/AgenticRAG",
     "version": "0.1.7",
     "category": "misc",

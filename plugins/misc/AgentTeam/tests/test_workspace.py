@@ -1,0 +1,292 @@
+"""Task targets, bounded collaborative routing and native schedule isolation."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from test_board import Client, complete_job, flow_client, new_card, prepare_team, tool_client
+
+pytestmark = pytest.mark.asyncio
+
+
+async def test_inbox_project_and_target_do_not_require_any_teams():
+    c = Client()
+    await c.call('project', name='Inbox')
+    b = await c.call('card', title='Draft', brief='Brief', project='Inbox')
+    assert not b['teams'] and b['projects'] == ['Inbox']
+    card = b['cards'][0]
+    assert not card['team'] and not card.get('owner') and not card.get('workflow')
+    await c.call('coordinate', id=card['id'], confirmed=True, error=True)
+    await c.call('properties', id=card['id'], owner='writer', project='Release')
+    b = await c.call('dispatch', id=card['id'], agent='writer')
+    assert b['cards'][0]['state'] == 'running'
+    assert b['projects'] == ['Inbox', 'Release']
+    c.host.finish()
+    await c.call('sync')
+    await c.call('rework', id=card['id'], confirmed=True, note='Refine')
+    c.host.finish()
+    await c.call('sync')
+    await c.call('accept', id=card['id'])
+    assert len(c.host.tasks) == 2
+
+
+async def test_workflow_is_a_pinned_peer_not_a_team():
+    c, rows, key = await flow_client()
+    assert (await c.call('board'))['teams'] == []
+    await c.call('dispatch', id=key, agent='writer', error=True)
+    await c.call('card', title='X', brief='b', owner='writer', workflow_id='wf', workflow_version='v1', error=True)
+    await c.call('properties', id=key, workflow_id='', owner='writer')
+    await c.call('properties', id=key, workflow_id='wf', workflow_version='v1', owner='')
+    rows[0].update(updated_at='v2')
+    await c.call('coordinate', id=key, confirmed=True, error=True)
+    assert not c.host.tasks
+
+
+async def test_queue_survives_restart_and_drains_once_in_arrival_order():
+    c = Client()
+    c.page.plugin.get_config = lambda: dict(max_concurrent=1)
+    first = await prepare_team(c)
+    t = (await c.call('board'))['teams'][0]
+    second = (await c.call('card', team=t['id'], title='Two', brief='Second'))['cards'][0]['id']
+    third = (await c.call('card', title='Three', brief='Third'))['cards'][0]['id']
+    await c.call('dispatch', id=first, agent='writer')
+    await c.call('dispatch', id=second, agent='editor')
+    b = await c.call('coordinate', id=third, confirmed=True, error=True)
+    await c.call('properties', id=third, team=t['id'])
+    b = await c.call('coordinate', id=third, confirmed=True)
+    assert [x['state'] for x in b['cards']] == ['queued', 'queued', 'running']
+    assert '_queued' not in str(b)
+    await c.call('dispatch', id=second, agent='editor', error=True)
+    assert len(c.host.tasks) == 1
+    c = Client(c.host)
+    c.page.plugin.get_config = lambda: dict(max_concurrent=1)
+    c.host.finish()
+    b = await c.call('sync')
+    assert [x['state'] for x in b['cards']] == ['queued', 'running', 'review']
+    assert len(c.host.tasks) == 2
+    c.host.finish()
+    b = await c.call('sync')
+    assert b['cards'][0]['flow']['phase'] == 'planning'
+    await c.call('sync')
+    assert len(c.host.tasks) == 3
+
+
+async def start(mode='direct'):
+    c = Client()
+    key = await prepare_team(c)
+    t = (await c.call('board'))['teams'][0]
+    await c.call('team', **dict(t, collaboration=mode, description='Analysis'))
+    b = await c.call('coordinate', id=key, confirmed=True)
+    complete_job(c, b['cards'][0]['flow']['planner'], {'steps': [{'member': 'm1', 'task': 'Start'}]})
+    b = await c.call('sync')
+    return c, b['cards'][0]['flow']
+
+
+async def test_member_handoff_runs_next_member_without_intermediate_leader():
+    c, flow = await start()
+    complete_job(c, flow['steps'][0], {'output': 'Draft', 'handoff': {'member': 'm2', 'task': 'Check'}})
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    assert not flow['reviews']
+    step = flow['steps'][1]
+    assert step['member']['id'] == 'editor' and step['depends'] == [1]
+    assert 'Draft' in c.host.tasks[step['attempts'][0]['schedule']]['action_spec']['prompt_template']
+    complete_job(c, step, 'Approved')
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    complete_job(c, flow['reviews'][0], {'decision': 'ready', 'summary': 'Ready'})
+    assert (await c.call('sync'))['cards'][0]['state'] == 'review'
+    assert len(c.host.tasks) == 4
+
+
+@pytest.mark.parametrize(
+    'handoff',
+    [
+        {'member': 'm1', 'task': 'Loop'},
+        {'member': 'outside', 'task': 'Wrong'},
+        {'member': 'm2', 'task': 'Review', 'workflow': 'bad'},
+    ],
+)
+async def test_unauthorized_handoff_goes_back_to_leader(handoff):
+    c, flow = await start()
+    complete_job(c, flow['steps'][0], {'output': 'X', 'handoff': handoff})
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    assert len(flow['steps']) == 1
+    leader = flow['reviews'][0]
+    assert leader['member']['id'] == 'lead' and leader['escalation']
+    assert len(c.host.tasks) == 3
+
+
+async def test_member_ping_pong_stops_and_escalates():
+    c, flow = await start()
+    for target in ['m2', 'm1', 'm2', 'm1']:
+        complete_job(c, flow['steps'][-1], {'output': 'D', 'handoff': {'member': target, 'task': 'Check'}})
+        flow = (await c.call('sync'))['cards'][0]['flow']
+    assert flow['reviews'][-1]['escalation'] == 'handoff_limit'
+    assert len(flow['steps']) == 4
+
+
+async def test_failure_goes_back_to_leader_for_repair():
+    c, flow = await start()
+    complete_job(c, flow['steps'][0], '', 'failed')
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    assert flow['reviews'][0]['escalation'] == 'member_failed'
+    complete_job(c, flow['reviews'][0], {'decision': 'revise', 'step': 1, 'summary': 'Try once more'})
+    b = await c.call('sync')
+    assert len(b['cards'][0]['flow']['steps'][0]['attempts']) == 2
+
+
+async def test_leader_can_choose_next_assignment_and_rework_preserves_rules():
+    c, flow = await start('leader')
+    complete_job(c, flow['steps'][0], 'First')
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    complete_job(c, flow['reviews'][0], {'decision': 'assign', 'member': 'm2', 'task': 'Read result'})
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    complete_job(c, flow['steps'][1], 'Second')
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    complete_job(c, flow['reviews'][-1], {'decision': 'ready', 'summary': 'Done'})
+    b = await c.call('sync')
+    assert b['cards'][0]['flow']['revision_count'] == 0
+    await c.call('rework', id=b['cards'][0]['id'], confirmed=True, note='Again')
+    spec = c.host.schedule.create.call_args.kwargs['schedule_data']['action_spec']
+    assert json.loads(spec['prompt_template'].splitlines()[-1])['team_instructions'] == 'Cite sources.'
+
+
+def native(agent='lead', occurrence='slot-1', run='run', trigger='member_schedule'):
+    return SimpleNamespace(
+        host_trigger=trigger,
+        scheduled_agent_id=agent,
+        schedule_task_uuid='native',
+        schedule_occurrence_key=occurrence,
+        schedule_run_uuid=run,
+        sender_id='scheduler',
+        launcher_id='schedule_native',
+    )
+
+
+async def test_trusted_scheduled_entry_stays_scoped_and_retries_once():
+    c, call, team = await tool_client()
+    assert not (await call('list_teams', {}, native('elsewhere')))['teams']
+    assert len((await call('list_teams', {}, native()))['teams']) == 1
+    with pytest.raises(ValueError):
+        await call('create_task', new_card(team), native('elsewhere'))
+    params = new_card(team)
+    first = await call('create_task', params, native())
+    for session in (native(), native(run='retry')):
+        assert (await call('create_task', params, session))['task'] == first['task']
+        await call('dispatch_task', dict(task=first['task'], target='team'), session)
+    assert len(c.host.tasks) == 1
+    assert not (await call('list_tasks', {}, native(occurrence='next')))['tasks']
+    for other in (native(trigger='schedule'), native(occurrence=''), native(agent='')):
+        with pytest.raises(ValueError):
+            await call('create_task', params, other)
+    await c.call('routine', confirmed=True, error=True)
+
+
+async def test_preview_matches_member_and_context_is_bounded():
+    c, call, team = await tool_client()
+    b = await c.call('team', **dict(team, instructions='Directive' * 132))
+    plugin = c.page.plugin
+    preview = await plugin.handle('POST', '/preview', dict(team=team['id'], agent='writer'))
+    assert 'Author' in preview['context'] and len(preview['context']) <= 1200
+    assert preview['role'] == 'Author' and preview['instructions'] == b['teams'][0]['instructions']
+    with pytest.raises(ValueError):
+        await plugin.handle('POST', '/preview', dict(team=team['id'], agent='unrelated'))
+
+
+async def test_stopped_first_chat_submission_cannot_expose_a_board_run():
+    from test_board import caller
+
+    c, call, t = await tool_client()
+    c.page.plugin.get_config = lambda: dict(max_concurrent=1)
+    card = (await c.call('board'))['cards'][0]
+    await c.call('dispatch', id=card['id'], agent='writer')
+    task = await call('create_task', new_card(t), caller())
+    lookup = dict(task=task['task'])
+    assert (await call('dispatch_task', dict(lookup, target='writer'), caller()))['state'] == 'queued'
+    b = await c.call('board')
+    key = b['cards'][0]['id']
+    await c.call('stop', id=key)
+    c.host.finish()
+    await c.call('sync')
+    await c.call('dispatch', id=key, agent='writer')
+    c.host.finish(output='Board result only')
+    await c.call('sync')
+    assert 'output' not in await call('get_task', lookup, caller())
+
+
+async def test_unrelated_team_rules_and_tools_are_not_merged():
+    c, call, t = await tool_client()
+    await c.call('team', name='Another', instructions='Unrelated rule', leader='lead', members=t['members'])
+    preview = await c.page.plugin.handle('POST', '/preview', {'team': t['id'], 'agent': 'writer'})
+    assert 'Unrelated rule' not in preview['context'] and 'Cite sources' not in preview['context']
+    assert 'agent_team_dispatch_task' not in preview['context']
+    assert 'Cite sources' in preview['instructions']
+
+
+async def test_missing_handoff_recipient_goes_back_to_leader():
+    c, flow = await start()
+    c.host.agents[:] = [a for a in c.host.agents if a['uuid'] != 'editor']
+    complete_job(c, flow['steps'][0], {'output': 'Page', 'handoff': {'member': 'm2', 'task': 'Review'}})
+    await c.call('sync')
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    assert flow['reviews'][0]['escalation'] == 'member_unavailable'
+    complete_job(c, flow['reviews'][0], {'decision': 'assign', 'step': 2, 'member': 'm1', 'task': 'Proofread'})
+    flow = (await c.call('sync'))['cards'][0]['flow']
+    assert flow['steps'][1]['state'] == 'running' and flow['steps'][1]['member']['id'] == 'writer'
+
+
+async def test_mode_switch_preserves_queued_and_running_work():
+    c = Client()
+    c.page.plugin.get_config = lambda: dict(max_concurrent=1)
+    first = await prepare_team(c)
+    team = (await c.call('board'))['teams'][0]
+    key = team['id']
+    await c.call('collaboration', id=key, collaboration='bad', error=True)
+    await c.call('collaboration', id=key, collaboration='direct', revision=-1, error=True)
+    await c.call('dispatch', id=first, agent='writer')
+    second = (await c.call('card', team=key, title='Second', brief='Details'))['cards'][0]['id']
+    await c.call('coordinate', id=second, confirmed=True)
+    b = await c.call('collaboration', id=key, collaboration='direct', name='Ignored')
+    assert b['teams'][0] == dict(team, collaboration='direct')
+    assert len(c.host.tasks) == 1
+    c.host.finish()
+    b = await c.call('sync')
+    assert b['cards'][0]['flow']['collaboration'] == 'leader'
+    third = (await c.call('card', team=key, title='Third', brief='More'))['cards'][0]['id']
+    await c.call('coordinate', id=third, confirmed=True)
+    b = await c.call('collaboration', id=key, collaboration='leader')
+    assert b['teams'][0] == team
+    assert b['cards'][1]['flow']['collaboration'] == 'leader'
+    assert len(c.host.tasks) == 2
+
+
+@pytest.mark.parametrize('missing', ['lead', 'writer'])
+async def test_missing_agent_stops_new_team_dispatch_and_preserves_cards(missing):
+    c = Client()
+    key = await prepare_team(c)
+    before = await c.call('board')
+    team = before['teams'][0]
+    c.host.agents[:] = [a for a in c.host.agents if a['uuid'] != missing]
+    error = await c.call('coordinate', id=key, confirmed=True, error=True)
+    assert 'Edit the team' in error
+    await c.call('dispatch', id=key, agent=missing, error=True)
+    await c.call('team', **team, error=True)
+    assert not c.host.tasks and await c.call('board') == before
+    await c.call('team', **dict(team, leader='editor', members=[m for m in team['members'] if m['id'] != missing]))
+    await c.call('coordinate', id=key, confirmed=True)
+    assert len(c.host.tasks) == 1
+
+
+async def test_team_member_deleted_during_queue_never_launches_or_reroutes():
+    c = Client()
+    c.page.plugin.get_config = lambda: dict(max_concurrent=1)
+    first = await prepare_team(c)
+    team = (await c.call('board'))['teams'][0]
+    await c.call('dispatch', id=first, agent='writer')
+    second = (await c.call('card', team=team['id'], title='Two', brief='Second'))['cards'][0]['id']
+    await c.call('coordinate', id=second, confirmed=True)
+    c.host.agents[:] = [a for a in c.host.agents if a['uuid'] != 'editor']
+    c.host.finish()
+    b = await c.call('sync')
+    assert b['cards'][0]['feedback_reason'] == 'queued_target_unavailable'
+    assert b['cards'][1]['state'] == 'review'
+    assert len(c.host.tasks) == 1

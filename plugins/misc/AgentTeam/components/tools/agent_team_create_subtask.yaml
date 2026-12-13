@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: agent_team_create_subtask
+  label:
+    en_US: Create team subtask
+    zh_Hans: 创建独立子任务
+  description:
+    en_US: Create team subtask
+    zh_Hans: 创建独立子任务
+spec:
+  parameters:
+    type: object
+    properties:
+      parent:
+        type: string
+        description: Top-level task number, such as AT-012.
+      title:
+        type: string
+        description: Short task title, up to 120 characters.
+      brief:
+        type: string
+        description: Goal, context and acceptance criteria. Up to 4000 characters. Visible to board members.
+      request_id:
+        type: string
+        description: Unique short ID per user request (max 80 characters). Reuse unchanged on retries.
+    required:
+    - parent
+    - title
+    - brief
+    - request_id
+    additionalProperties: false
+  llm_prompt: Create a separate unstarted subtask under an open task from this conversation. Inherits its team.
+    Requires independent review.
+execution:
+  python:
+    path: team.py
+    attr: CreateSubtask

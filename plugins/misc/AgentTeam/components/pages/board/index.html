@@ -1,0 +1,4997 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Agent Team</title>
+    <style>
+      @layer team-defaults, langbot;
+    </style>
+    <link rel="stylesheet" href="/api/v1/plugins/_sdk/page-ui.css" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --bg: var(--lb-background, var(--langbot-bg, #fff));
+        --fg: var(--lb-foreground, var(--langbot-text, #1c2024));
+        --line: var(--lb-border, var(--langbot-border, #e6e9ed));
+        --mute: var(--lb-muted-foreground, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+        --sub: var(--lb-muted, color-mix(in srgb, var(--fg) 4%, var(--bg)));
+        --hover: color-mix(in srgb, var(--fg) 6%, var(--bg));
+        --accent: var(--lb-action, #2288ee);
+        --brand: color-mix(in srgb, var(--accent) 84%, black);
+        --strong: color-mix(in srgb, var(--accent) 78%, var(--fg));
+        --tint: color-mix(in srgb, var(--accent) 10%, var(--bg));
+        --bad: var(--lb-danger, #bc482d);
+        --success: var(--lb-success, #047857);
+        --corner: var(--lb-radius, 0.625rem);
+        color-scheme: var(--lb-scheme, light);
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --bad: var(--lb-danger, #ff957d);
+        --success: var(--lb-success, #6ee7b7);
+        --strong: color-mix(in srgb, var(--accent) 59%, var(--fg));
+      }
+      html,
+      body {
+        height: 100%;
+      }
+      body.lb-page {
+        padding: 0;
+        -webkit-font-smoothing: antialiased;
+      }
+      /* Let Page UI own controls on supported hosts. Keep older iframes usable. */
+      @layer team-defaults {
+        body {
+          margin: 0;
+          font:
+            14px/1.5 system-ui,
+            sans-serif;
+          color: var(--fg);
+          background: var(--bg);
+        }
+        .lb-field {
+          display: grid;
+          gap: 7px;
+          font-weight: 500;
+        }
+        .lb-field > :is(input, select, textarea) {
+          width: 100%;
+        }
+        .lb-switch {
+          width: auto;
+          accent-color: var(--accent);
+        }
+        .lb-tabs {
+          display: inline-flex;
+          background: var(--sub);
+          padding: 3px;
+          border-radius: var(--corner);
+        }
+        .lb-tab {
+          border: 0;
+          background: transparent;
+        }
+        .lb-tab[aria-selected='true'] {
+          background: var(--bg);
+          box-shadow: 0 1px 3px #0001;
+        }
+        .lb-badge {
+          display: inline-flex;
+          border-radius: 6px;
+          padding: 2px 7px;
+          background: var(--sub);
+          font-size: 12px;
+        }
+        .lb-empty {
+          color: var(--mute);
+          padding: 24px;
+          text-align: center;
+        }
+        .lb-dialog {
+          border: 1px solid var(--line);
+          background: var(--bg);
+          border-radius: 14px;
+          color: var(--fg);
+          padding: 20px;
+        }
+        .lb-dialog::backdrop {
+          background: #0006;
+        }
+
+        button,
+        input,
+        select,
+        textarea {
+          font: inherit;
+          color: inherit;
+          min-width: 0;
+          max-width: 100%;
+          background: var(--bg);
+          border: 1px solid var(--line);
+          padding: 7px 10px;
+          border-radius: 7px;
+        }
+        button,
+        select,
+        summary {
+          cursor: pointer;
+        }
+        button {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 7px;
+          font-size: 13px;
+          font-weight: 500;
+          white-space: nowrap;
+        }
+        button:hover,
+        summary:hover {
+          background: var(--hover);
+        }
+        :focus-visible {
+          outline: 2px solid var(--strong);
+          outline-offset: 2px;
+        }
+        button:disabled {
+          opacity: 0.5;
+          cursor: wait;
+        }
+        .lb-primary {
+          background: var(--brand);
+          border-color: transparent;
+          color: #fff;
+          font-weight: 600;
+        }
+        .lb-primary:hover {
+          background: color-mix(in srgb, var(--brand) 90%, black);
+        }
+      }
+      .plain,
+      .ghost,
+      .icon,
+      .link {
+        border: 0;
+        background: none;
+      }
+      .icon {
+        padding: 6px;
+        color: var(--mute);
+      }
+      .ghost {
+        color: var(--mute);
+      }
+
+      .link {
+        color: var(--strong);
+        padding: 3px 5px;
+      }
+      .bad,
+      .issue {
+        color: var(--bad);
+      }
+      :where(h1, h2, h3, p) {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(20px, 2vw, 25px);
+        letter-spacing: -0.45px;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+      }
+      h2 {
+        font-size: 17px;
+        line-height: 1.45;
+      }
+      h3 {
+        font-size: 14px;
+        font-weight: 620;
+      }
+      small:not(.lb-badge),
+      time,
+      .muted,
+      .num,
+      .code {
+        color: var(--mute);
+        font-size: 12px;
+      }
+      .num,
+      .code,
+      time {
+        font-variant-numeric: tabular-nums;
+      }
+      .code {
+        font-family: ui-monospace, Consolas, monospace;
+        white-space: nowrap;
+        letter-spacing: -0.15px;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        stroke-width: 1.65;
+        stroke: currentColor;
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .flex,
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .row {
+        flex-wrap: wrap;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .fill {
+        flex: 1;
+        min-width: 0;
+      }
+      .clip {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+        text-align: left;
+      }
+      .copy {
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        line-height: 1.75;
+      }
+      [hidden],
+      .issue:empty {
+        display: none !important;
+      }
+      #frame {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+      }
+      #head {
+        height: 57px;
+        flex: none;
+        border-bottom: 1px solid var(--line);
+        padding: 0 17px;
+        gap: 16px;
+      }
+      #notice:not(:empty) {
+        padding: 8px 16px;
+        background: var(--sub);
+        color: var(--bad);
+        overflow-wrap: anywhere;
+      }
+      #layout {
+        min-height: 0;
+        flex: 1;
+        display: flex;
+      }
+      #rail {
+        width: 184px;
+        flex: none;
+        background: var(--sub);
+        padding: 15px 10px;
+        overflow: auto;
+        border-right: 1px solid var(--line);
+      }
+      #rail button {
+        width: 100%;
+        background: transparent;
+        justify-content: flex-start;
+        border: 0;
+        text-align: left;
+        padding: 7px 9px;
+        margin: 1px 0;
+        color: var(--mute);
+        gap: 10px;
+      }
+      #rail button:hover {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      #rail button.sel,
+      .sel {
+        background: var(--tint);
+        color: var(--strong);
+        font-weight: 600;
+      }
+      #rail h4,
+      #side h4 {
+        font-size: 12px;
+        font-weight: 550;
+        color: var(--mute);
+        margin: 22px 9px 7px;
+      }
+      #rail h4:first-child,
+      #side h4:first-child {
+        margin-top: 3px;
+      }
+      #rail .num {
+        margin-left: auto;
+      }
+      #rail .recent {
+        white-space: normal;
+        display: block;
+      }
+      #rail .recent .clip {
+        color: var(--fg);
+        padding-bottom: 3px;
+      }
+      #panelMain {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      #path {
+        min-height: 49px;
+        padding: 7px 19px;
+        border-bottom: 1px solid var(--line);
+        gap: 10px;
+      }
+      #path h2 {
+        font-size: 15px;
+      }
+
+      #filter {
+        width: 158px;
+        padding: 6px 8px;
+        font-size: 13px;
+      }
+      #split {
+        display: flex;
+        flex: 1;
+        min-height: 0;
+      }
+      #read {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      #main {
+        flex: 1;
+        overflow: auto;
+        scrollbar-width: thin;
+        scrollbar-gutter: stable;
+        min-height: 0;
+      }
+      #side {
+        width: 242px;
+        flex: none;
+        border-left: 1px solid var(--line);
+        padding: 18px 16px;
+        overflow: auto;
+        scrollbar-width: thin;
+      }
+      #side h4 {
+        margin-left: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      #side .prop {
+        display: grid;
+        grid-template-columns: 65px minmax(0, 1fr);
+        font-size: 13px;
+        align-items: start;
+        margin: 13px 0;
+        gap: 7px;
+      }
+      #side .prop > span:first-child {
+        color: var(--mute);
+      }
+      #side .log {
+        display: block;
+        width: 100%;
+        text-align: left;
+        padding: 9px 3px;
+      }
+      #side .log + .log {
+        border-top: 1px solid var(--line);
+      }
+      #side .log button {
+        width: 100%;
+        padding: 2px;
+      }
+      #side .log time {
+        display: block;
+        padding-left: 24px;
+      }
+      #side .prop .val {
+        overflow-wrap: anywhere;
+        white-space: normal;
+      }
+      .avatar {
+        border-radius: 50%;
+        color: #265b48;
+        background: #d5efe6;
+        font-size: 11px;
+        flex: none;
+        width: 21px;
+        height: 21px;
+        display: inline-grid;
+        place-items: center;
+        text-transform: uppercase;
+        font-weight: 650;
+      }
+      .a1 {
+        background: #ebe6ff;
+        color: #5644a1;
+      }
+      .a2 {
+        background: #ffead2;
+        color: #864a17;
+      }
+      .a3 {
+        background: #deedff;
+        color: #205089;
+      }
+      .a4 {
+        background: #fde3ee;
+        color: #9f3462;
+      }
+
+      .dot {
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 1.8px solid #9299a4;
+        flex: none;
+      }
+      .dot.running,
+      .dot.submitting,
+      .dot.queued {
+        border-color: var(--accent);
+        background: linear-gradient(90deg, var(--accent) 50%, transparent 50%);
+        box-shadow: inset 0 0 0 1px var(--bg);
+      }
+      .dot.review {
+        border-color: var(--lb-warning, #d49423);
+        background: var(--lb-warning, #dfa83b);
+        box-shadow: inset 0 0 0 2px var(--bg);
+      }
+      .dot.done,
+      .dot.completed {
+        border: 0;
+        background: var(--success);
+        color: #fff;
+        font-size: 11px;
+        text-align: center;
+        line-height: 14px;
+      }
+      .dot.done:after,
+      .dot.completed:after {
+        content: '✓';
+      }
+      .dot.failed,
+      .dot.cancelled,
+      .dot.interrupted {
+        border-color: var(--bad);
+        color: var(--bad);
+        text-align: center;
+        font: bold 11px/10px sans-serif;
+      }
+      .dot.failed:after,
+      .dot.cancelled:after,
+      .dot.interrupted:after {
+        content: '!';
+      }
+      .task {
+        display: flex;
+        gap: 10px;
+        width: 100%;
+        text-align: left;
+        justify-content: flex-start;
+        align-items: center;
+        padding: 11px 18px;
+        border-radius: 0;
+        background: transparent;
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      .task:last-child {
+        border-bottom: 0;
+      }
+      .task .title {
+        font-weight: 550;
+        flex: 1;
+      }
+      .task .assignee {
+        width: 128px;
+        color: var(--mute);
+        font-weight: 400;
+      }
+      .task .meta {
+        max-width: 21%;
+        font-weight: 400;
+      }
+      .strip {
+        padding: 9px 19px;
+        background: var(--sub);
+        font-size: 13px;
+        border-bottom: 1px solid var(--line);
+        font-weight: 600;
+      }
+
+      .empty.big {
+        padding-top: 13vh;
+      }
+      .empty h2 {
+        color: var(--fg);
+        margin-bottom: 8px;
+      }
+      .kanban {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(178px, 1fr));
+        gap: 12px;
+        padding: 16px;
+        min-height: 100%;
+        align-items: stretch;
+      }
+      .lane {
+        background: var(--sub);
+        border-radius: 9px;
+        padding: 10px;
+      }
+      .lane h3 {
+        margin: 3px 3px 14px;
+      }
+      .lane[data-state='todo'] {
+        --lane-color: var(--mute);
+      }
+      .lane[data-state='running'] {
+        --lane-color: var(--accent);
+      }
+      .lane[data-state='review'] {
+        --lane-color: light-dark(#d97706, #ffc45c);
+      }
+      .lane[data-state='done'] {
+        --lane-color: var(--success);
+      }
+      :root:not(.neutral) .lane {
+        background: color-mix(in srgb, var(--lane-color) 8%, var(--bg));
+        box-shadow: inset 0 3px color-mix(in srgb, var(--lane-color) 76%, var(--bg));
+      }
+      :root:not(.neutral) .lane h3 small {
+        padding: 0 6px;
+        border-radius: 6px;
+        background: color-mix(in srgb, var(--lane-color) 15%, transparent);
+        color: var(--quiet);
+      }
+      .card {
+        display: block;
+        white-space: normal;
+        text-align: left;
+        width: 100%;
+        margin-bottom: 9px;
+        padding: 12px;
+        box-shadow: 0 1px 3px #00000008;
+        overflow-wrap: anywhere;
+      }
+      .card strong {
+        font-size: 14px;
+        display: block;
+        margin: 7px 0 13px;
+      }
+      .card .clip {
+        max-width: 135px;
+      }
+      .paper {
+        max-width: 870px;
+        padding: 28px clamp(18px, 3vw, 45px) 50px;
+        margin: auto;
+      }
+      .paper > section {
+        margin-top: 27px;
+      }
+      .paper .brief {
+        margin: 13px 0;
+        color: color-mix(in srgb, var(--fg) 84%, var(--bg));
+      }
+      .paper h3 {
+        margin-bottom: 10px;
+      }
+      .box {
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        overflow: hidden;
+      }
+      .box .task {
+        padding: 10px 11px;
+      }
+      .box .task .assignee {
+        width: auto;
+        max-width: 26%;
+      }
+      .box .task .title {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .result {
+        border: 1px solid var(--line);
+        border-radius: calc(var(--corner) + 2px);
+        padding: 15px 17px;
+        background: var(--lb-card, var(--bg));
+        box-shadow: var(--lb-shadow-xs, none);
+
+        font-size: 14px;
+        margin: 18px 0;
+      }
+      .result .copy {
+        margin-top: 5px;
+      }
+      .event {
+        padding: 10px 0 10px 14px;
+        position: relative;
+        margin-left: 10px;
+        border-left: 1px solid var(--line);
+      }
+      .event > .avatar {
+        position: absolute;
+        left: -11px;
+        top: 11px;
+        border: 2px solid var(--bg);
+        width: 24px;
+        height: 24px;
+      }
+      .event .inner {
+        margin-left: 10px;
+      }
+      .event .comment {
+        padding: 11px 14px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        margin-top: 8px;
+      }
+      .event .row {
+        font-size: 13px;
+      }
+      .event .copy {
+        font-size: 13px;
+      }
+      .event summary {
+        font-size: 13px;
+        color: var(--mute);
+        margin: 4px 0;
+      }
+      #compose {
+        flex: none;
+        padding: 9px 16px 14px;
+      }
+      #compose > div {
+        border: 1px solid var(--line);
+        max-width: 790px;
+        margin: auto;
+        padding: 8px 12px;
+        border-radius: 11px;
+        box-shadow: 0 2px 7px #00000008;
+      }
+      #compose:focus-within > div {
+        border-color: var(--strong);
+      }
+      #compose textarea {
+        display: block;
+        width: 100%;
+        border: 0;
+        background: none;
+        padding: 4px;
+        resize: vertical;
+        max-height: 120px;
+        min-height: 38px;
+        outline: none;
+      }
+      #compose select {
+        padding: 5px 8px;
+        font-size: 12px;
+        max-width: 48%;
+      }
+      #compose .lb-primary {
+        padding: 6px 12px;
+      }
+      .info {
+        border: 1px solid var(--line);
+        padding: 15px;
+        border-radius: 10px;
+        margin-bottom: 11px;
+      }
+      .person {
+        padding: 14px 12px;
+        border-bottom: 1px solid var(--line);
+        align-items: center;
+      }
+      .person:last-child {
+        border: 0;
+      }
+      .person .avatar {
+        width: 32px;
+        height: 32px;
+        font-size: 14px;
+      }
+      dialog.lb-dialog {
+        --inset: clamp(14px, 3vw, 22px);
+        width: min(560px, 94vw);
+        padding: 0 var(--inset);
+        max-height: 92vh;
+        scroll-padding-block: 72px;
+        overscroll-behavior: contain;
+      }
+      .lb-dialog form > :is(header, footer) {
+        position: sticky;
+        margin-inline: calc(-1 * var(--inset));
+        padding: 14px var(--inset);
+        background: var(--lb-card, var(--bg));
+        z-index: 2;
+      }
+      .lb-dialog form > header {
+        top: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .lb-dialog form > footer {
+        bottom: 0;
+      }
+      .lb-dialog form > .issue {
+        margin: 0;
+      }
+      .lb-dialog .lb-button {
+        white-space: normal;
+      }
+      .lb-dialog .lb-field:has(+ small) {
+        margin-bottom: -10px;
+      }
+      #rosterFields:not([hidden]) {
+        display: grid;
+        gap: 10px;
+      }
+      #addPerson {
+        font-size: 12px;
+        min-block-size: 29px;
+        padding: 2px 9px;
+      }
+      .lb-dialog .switchList {
+        margin: 0;
+      }
+      .lb-dialog .switchList:not([hidden]) {
+        margin-top: 6px;
+      }
+      #people > div {
+        align-items: center;
+      }
+      #people button:hover {
+        color: var(--bad);
+      }
+      @media (max-width: 460px) {
+        .lb-dialog .lb-select,
+        .lb-dialog .lb-input {
+          padding-inline: 8px;
+          font-size: 13px;
+        }
+        .lb-dialog form > :is(header, footer) {
+          padding-block: 10px;
+        }
+        #rosterFields #people > div {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 22px;
+          gap: 4px;
+        }
+      }
+      dialog.lb-dialog::backdrop {
+        backdrop-filter: blur(2px);
+      }
+      .lb-dialog form {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .lb-dialog header .ghost {
+        padding: 4px 8px;
+      }
+      .lb-dialog footer .lb-button {
+        min-inline-size: 88px;
+      }
+      .lb-card.box {
+        padding: 0;
+      }
+      .lb-empty {
+        margin: 16px;
+      }
+      :is(.lane, #side, .box) .lb-empty {
+        margin: 6px 0;
+        padding: 16px 8px;
+        font-size: 12px;
+      }
+      .lb-badge {
+        vertical-align: middle;
+        white-space: nowrap;
+      }
+      #compose .lb-select {
+        inline-size: auto;
+        min-block-size: 2rem;
+      }
+      .lb-loading {
+        color: var(--mute);
+        padding: 14px;
+      }
+      .result h3 {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .result h3 svg {
+        color: var(--success);
+      }
+      #compose .lb-input {
+        min-block-size: 38px;
+        box-shadow: none;
+      }
+      .lb-tabs .lb-tab {
+        white-space: nowrap;
+      }
+      #head .lb-tab:focus-visible {
+        position: relative;
+      }
+      .lb-button svg {
+        flex-shrink: 0;
+      }
+      .lb-card.card:hover {
+        border-color: var(--lb-ring, var(--mute));
+        background: var(--mist);
+      }
+      .lb-card.card:focus-visible {
+        outline-offset: -2px;
+      }
+      .lb-dialog .lb-button:disabled {
+        cursor: not-allowed;
+      }
+
+      .lb-dialog .lb-input,
+      .lb-dialog .lb-select {
+        min-width: 0;
+      }
+      #form .switchList input.lb-switch {
+        flex: none;
+      }
+
+      form {
+        display: grid;
+        gap: 15px;
+        overflow-wrap: anywhere;
+      }
+      form header {
+        justify-content: space-between;
+      }
+      form h2 {
+        max-width: 85%;
+      }
+      form footer {
+        justify-content: flex-end;
+        padding-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+      form label:is(.flex, .row) {
+        display: flex;
+      }
+      form .lb-field {
+        font-size: 13px;
+      }
+      form .lb-field :is(input, select, textarea) {
+        font-weight: 400;
+      }
+
+      #people {
+        display: grid;
+        gap: 8px;
+      }
+      #people > div {
+        display: grid;
+        grid-template-columns: 1fr 1fr 28px;
+        gap: 7px;
+      }
+      #people .ghost {
+        padding: 4px;
+      }
+      #mobileNav {
+        display: none;
+      }
+      @media (max-width: 1100px) {
+        #rail {
+          width: 158px;
+        }
+        #side {
+          width: 213px;
+          padding: 14px 12px;
+        }
+        .task .assignee {
+          width: 95px;
+        }
+        .paper {
+          padding-inline: 20px;
+        }
+        .kanban {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 920px) {
+        #mobileNav {
+          display: flex;
+        }
+        #rail {
+          display: none;
+        }
+        #rail.visible {
+          display: block;
+          position: absolute;
+          z-index: 5;
+          inset: 56px auto 0 0;
+          background: var(--bg);
+          width: 210px;
+          box-shadow: 0 7px 30px #0002;
+        }
+        .task .meta {
+          display: none;
+        }
+        #head {
+          gap: 8px;
+          padding: 0 8px;
+        }
+        #head nav {
+          gap: 1px;
+        }
+        #head nav button {
+          padding: 0 6px;
+        }
+      }
+      @media (max-width: 725px) {
+        #side {
+          position: absolute;
+          right: 0;
+          top: 105px;
+          bottom: 0;
+          width: min(90%, 280px);
+          background: var(--bg);
+          box-shadow: -5px 5px 25px #0001;
+          z-index: 3;
+        }
+        #head .logo,
+        #head nav button span,
+        #head .new span,
+        #path .date,
+        .task .assignee span,
+        .task .date,
+        .wide {
+          display: none;
+        }
+        #head .new {
+          padding: 7px;
+        }
+        #head button {
+          gap: 2px;
+        }
+        #head nav button {
+          padding-inline: 8px;
+        }
+        #path {
+          gap: 6px;
+          padding: 6px 9px;
+        }
+        #filter {
+          width: 108px;
+        }
+        .task {
+          gap: 7px;
+          padding: 11px 10px;
+        }
+        .task .assignee {
+          width: auto;
+        }
+        .paper {
+          padding: 18px 13px;
+        }
+        .paper h1 {
+          font-size: 19px;
+        }
+        #compose {
+          padding: 6px 10px 11px;
+        }
+        .box .task {
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .box .task .title {
+          min-width: 42%;
+        }
+        .kanban {
+          grid-template-columns: 1fr;
+        }
+        .group button {
+          padding: 4px 6px;
+        }
+        #head {
+          gap: 3px;
+        }
+        #path h2 {
+          font-size: 13px;
+        }
+        .task .code {
+          font-size: 11px;
+        }
+        .mobile-text {
+          font-size: 12px;
+        }
+      }
+      .event-content {
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      .event-content .comment {
+        white-space: pre-wrap;
+        line-height: 1.7;
+      }
+      #compose > div {
+        position: relative;
+      }
+      #options {
+        position: absolute;
+        bottom: 100%;
+        left: 0;
+        z-index: 2;
+        margin-bottom: 4px;
+        width: min(315px, 100%);
+        max-height: 175px;
+        overflow: auto;
+        padding: 6px;
+        border-radius: 10px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        box-shadow: 0 6px 24px #12171d17;
+      }
+      #options button {
+        display: flex;
+        justify-content: flex-start;
+        width: 100%;
+        border: none;
+        white-space: normal;
+        text-align: left;
+      }
+      #options button small {
+        margin-left: auto;
+        max-width: 48%;
+        overflow-wrap: anywhere;
+      }
+      #side .log time {
+        overflow-wrap: anywhere;
+      }
+      .task .title {
+        line-height: 1.55;
+      }
+      .card .clip {
+        max-width: 100%;
+        flex: 1;
+      }
+      .task:hover {
+        background: var(--hover);
+      }
+      .result h3 {
+        margin-bottom: 6px;
+      }
+      @media (max-width: 420px) {
+        #head nav button {
+          padding-inline: 6px;
+        }
+        #filter {
+          width: min(27vw, 100px);
+        }
+        #path .group button span {
+          display: none;
+        }
+        #path .group button {
+          padding: 6px;
+        }
+        #path button {
+          padding-inline: 7px;
+        }
+        .paper .row {
+          gap: 5px;
+        }
+        #path .code {
+          font-size: 11px;
+        }
+      }
+      /* Shared navigation, switching and task summaries. */
+      :root {
+        --quiet: color-mix(in srgb, var(--fg) 72%, var(--bg));
+        --edge: color-mix(in srgb, var(--fg) 9%, var(--bg));
+        --mist: color-mix(in srgb, var(--fg) 2%, var(--bg));
+        --shadow: 0 12px 34px #122c3b17, 0 2px 6px #122c3b0a;
+      }
+
+      button {
+        transition:
+          background-color 120ms,
+          color 120ms,
+          box-shadow 120ms;
+      }
+
+      #head {
+        height: 64px;
+        padding: 0 18px 0 11px;
+        gap: 14px;
+      }
+      .teamMark {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        color: white;
+        background: var(--brand);
+        box-shadow:
+          inset 0 0 0 1px #00000008,
+          inset 0 1px 1px #ffffff23;
+      }
+      .teamMark svg {
+        width: 17px;
+        height: 17px;
+      }
+      #head nav {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+      }
+      #head .lb-tabs {
+        align-self: auto;
+        flex-wrap: nowrap;
+        gap: 2px;
+      }
+      #head .lb-tab {
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      #head .lb-tab[aria-selected='true'] svg {
+        color: var(--strong);
+      }
+      #head .new {
+        white-space: nowrap;
+      }
+
+      #rail {
+        width: 222px;
+        padding: 17px 12px;
+        background: var(--mist);
+      }
+      #rail h4 {
+        font-size: 11.5px;
+        letter-spacing: 0.04em;
+        margin: 24px 10px 8px;
+      }
+      #rail button {
+        padding: 8px 10px;
+        border-radius: 8px;
+        gap: 10px;
+        color: var(--quiet);
+        font-weight: 450;
+      }
+      #rail button.sel {
+        color: var(--strong);
+        font-weight: 580;
+      }
+      #rail .num,
+      .counter {
+        font-size: 11.5px;
+        line-height: 19px;
+        font-variant-numeric: tabular-nums;
+        color: var(--mute);
+        font-weight: 500;
+      }
+      .counter,
+      #rail .sel .num {
+        background: var(--hover);
+        border-radius: 6px;
+        min-width: 20px;
+        text-align: center;
+        padding-inline: 5px;
+      }
+      #rail .sel .num {
+        color: var(--strong);
+        background: var(--bg);
+      }
+      #path {
+        min-height: 61px;
+        padding: 10px 23px;
+        gap: 12px;
+      }
+      #path h2 {
+        font-size: 16px;
+        letter-spacing: -0.015em;
+      }
+      .searchField {
+        position: relative;
+        min-width: 0;
+      }
+      .searchField svg {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        left: 10px;
+        pointer-events: none;
+        color: var(--mute);
+        width: 15px;
+      }
+      #filter {
+        padding: 6px 9px 6px 31px;
+        width: 190px;
+        max-width: 100%;
+        background: var(--mist);
+        font-size: 12.5px;
+      }
+      #path .group {
+        gap: 2px;
+        flex: none;
+        flex-wrap: nowrap;
+      }
+      #path .group button {
+        padding: 4px 9px;
+        font-size: 12px;
+      }
+
+      .taskGroup {
+        margin: 18px 23px 24px;
+        overflow: hidden;
+        border-radius: 12px;
+        border: 1px solid var(--edge);
+        box-shadow: 0 1px 2px #15333804;
+      }
+      .taskGroup .strip {
+        background: var(--mist);
+        gap: 9px;
+        padding: 10px 16px;
+        font-size: 13px;
+        font-weight: 550;
+        border-color: var(--edge);
+      }
+      .taskGroup .strip .counter {
+        background: transparent;
+        font-size: 12px;
+        min-width: 0;
+        padding: 0;
+      }
+      .itemRow {
+        padding: 15px 16px;
+        gap: 14px;
+        min-height: 62px;
+        border-color: var(--edge);
+      }
+      .itemRow .code {
+        font-size: 11.5px;
+        color: var(--mute);
+        font-family: ui-monospace, Consolas, monospace;
+      }
+      .itemRow .rowTitle {
+        display: grid;
+        min-width: 0;
+        gap: 3px;
+        font-size: 14px;
+        line-height: 1.55;
+      }
+      .rowTitle > small {
+        color: var(--mute);
+        font-weight: 400;
+        font-size: 12px;
+      }
+      .itemRow:hover,
+      .card:hover {
+        background: var(--mist);
+      }
+      .itemRow:hover .rowTitle > span,
+      .itemRow:hover > svg {
+        color: var(--strong);
+      }
+      .itemRow .assignee {
+        font-size: 12.5px;
+        width: 120px;
+        min-width: 0;
+        gap: 7px;
+        color: var(--quiet);
+      }
+      .itemRow .date {
+        font-size: 11.5px;
+        font-weight: 400;
+        color: var(--mute);
+        font-variant-numeric: tabular-nums;
+      }
+      .itemRow > svg {
+        width: 14px;
+        color: var(--mute);
+      }
+      .projectName {
+        max-width: 14%;
+      }
+      .runProgress {
+        font-weight: 450;
+        color: var(--mute);
+        font-size: 12px;
+        gap: 7px;
+      }
+      .runProgress > span {
+        display: block;
+        width: 48px;
+        height: 4px;
+        border-radius: 4px;
+        overflow: hidden;
+        background: var(--edge);
+      }
+      .runProgress i {
+        display: block;
+        height: 100%;
+        background: var(--strong);
+      }
+      .card {
+        box-shadow: var(--lb-shadow-xs, none);
+      }
+
+      form h3 {
+        font-size: 13px;
+      }
+      #leadField {
+        margin-top: 4px;
+      }
+      .executionPlan .nodes {
+        border: 1px solid var(--edge);
+        border-radius: 10px;
+        margin: 9px 0;
+      }
+      .executionPlan h3 {
+        color: var(--strong);
+        gap: 7px;
+      }
+      .node {
+        padding: 10px 13px;
+        gap: 10px;
+        font-size: 13px;
+      }
+      .node + .node {
+        border-top: 1px solid var(--edge);
+      }
+      .executionPlan > small {
+        font-size: 11px;
+        overflow-wrap: anywhere;
+      }
+      @supports (appearance: base-select) {
+        select,
+        ::picker(select) {
+          appearance: base-select;
+        }
+        ::picker(select) {
+          background: var(--bg);
+          color: var(--fg);
+          border: 1px solid var(--edge);
+          border-radius: 12px;
+          box-shadow: var(--shadow);
+          padding: 5px;
+          max-height: 260px;
+          margin-block: 4px;
+        }
+        option {
+          padding: 8px 10px;
+          gap: 8px;
+          border-radius: 7px;
+          font-size: 13px;
+        }
+        option:checked {
+          color: var(--strong);
+          background: var(--tint);
+        }
+        option:hover,
+        option:focus-visible {
+          background: var(--hover);
+        }
+        option::checkmark {
+          color: var(--strong);
+          order: 1;
+          margin-left: auto;
+        }
+      }
+      @media (max-width: 1100px) {
+        #rail {
+          width: 186px;
+        }
+        .itemRow .date,
+        .runProgress > span {
+          display: none;
+        }
+        .itemRow {
+          gap: 10px;
+        }
+        .itemRow .assignee {
+          width: 108px;
+        }
+      }
+      @media (max-width: 920px) {
+        #head {
+          gap: 7px;
+          padding: 0 11px;
+        }
+        #head nav button {
+          padding: 0 9px;
+        }
+        #rail.visible {
+          top: 64px;
+          width: 218px;
+        }
+        .taskGroup {
+          margin: 14px;
+        }
+      }
+      @media (max-width: 725px) {
+        #head {
+          gap: 4px;
+          padding: 0 6px;
+          height: 56px;
+        }
+        #head nav {
+          gap: 2px;
+          flex: 0 0 auto;
+        }
+        #head nav button,
+        #head .new {
+          padding: 6px 7px;
+        }
+        #head .new {
+          border-radius: 9px;
+        }
+        #path {
+          padding: 8px 10px;
+          min-height: 51px;
+          gap: 7px;
+        }
+        #path h2 {
+          font-size: 14px;
+        }
+        #filter {
+          width: 106px;
+          padding-left: 27px;
+        }
+        #path .group button {
+          padding-inline: 6px;
+        }
+        .taskGroup {
+          margin: 10px 9px 16px;
+          border-radius: 10px;
+        }
+        .itemRow {
+          padding: 12px 10px;
+          gap: 8px;
+        }
+        .taskGroup .strip {
+          padding: 9px 11px;
+        }
+        .itemRow .rowTitle {
+          font-size: 13px;
+        }
+        .itemRow .assignee {
+          width: 21px;
+        }
+        .itemRow > svg,
+        .itemRow .projectName,
+        .runProgress,
+        .itemRow .code {
+          display: none;
+        }
+        #rail.visible {
+          top: 56px;
+        }
+      }
+      @media (max-width: 435px) {
+        #path .group button span,
+        .listTitle > .counter {
+          display: none;
+        }
+        #filter {
+          width: 88px;
+          font-size: 12px;
+        }
+        #head nav button {
+          padding-inline: 6px;
+        }
+        .listTitle .avatar {
+          display: none;
+        }
+      }
+      .itemRow .date {
+        min-width: 69px;
+        text-align: right;
+      }
+      @media (max-width: 1250px) {
+        .itemRow .date {
+          display: none;
+        }
+      }
+      @media (max-width: 435px) {
+        .searchField input {
+          min-width: 83px;
+        }
+      }
+      .switchList {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        margin: 8px 0;
+        overflow: hidden;
+      }
+      .switchList label,
+      .feature {
+        margin: 0;
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        cursor: pointer;
+        padding: 12px;
+        text-align: left;
+        white-space: normal;
+        border: 0;
+        width: 100%;
+        border-radius: 0;
+      }
+      .switchList label + label,
+      .feature + .feature {
+        border-top: 1px solid var(--edge);
+      }
+      .switchList label:hover {
+        background: var(--mist);
+      }
+      .switchList label > svg,
+      .feature svg {
+        color: var(--mute);
+        flex: none;
+      }
+      .switchList label > span,
+      .feature > span {
+        flex: 1;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .switchList b,
+      .feature b {
+        font-weight: 550;
+      }
+      .switchList small,
+      .feature span small {
+        display: block;
+        margin-top: 3px;
+        color: var(--mute);
+        font-size: 11.5px;
+        font-weight: 400;
+      }
+
+      .execution h3,
+      .execution > .row > small {
+        margin: 0 0 10px;
+      }
+      .execution h3 svg,
+      .live {
+        color: var(--strong);
+      }
+      .paper .execution h3 {
+        margin: 0;
+      }
+      .axis-key {
+        display: block;
+        margin: 7px 0 10px;
+        font-variant-numeric: tabular-nums;
+      }
+      .lanes {
+        container-type: inline-size;
+        font-variant-numeric: tabular-nums;
+      }
+      .run-lane {
+        display: grid;
+        grid-template-columns: minmax(0, 36%) minmax(0, 1fr) 66px;
+        gap: 14px;
+        align-items: center;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        border-radius: 0;
+        padding: 7px 14px;
+        background: transparent;
+        white-space: nowrap;
+        min-height: 45px;
+      }
+      .run-lane + .run-lane {
+        border-top: 1px solid var(--edge);
+      }
+      .run-lane.scale {
+        min-height: 30px;
+        background: var(--mist);
+      }
+      .run-lane .avatar {
+        width: 24px;
+        height: 24px;
+        flex-shrink: 0;
+      }
+      .run-repeat {
+        display: inline-block;
+        margin-right: 5px;
+        font-size: 11px;
+        padding: 0 4px;
+        border-radius: 4px;
+        color: light-dark(#985b10, #f5c477);
+        background: color-mix(in srgb, #eaba58 18%, var(--bg));
+      }
+      .run-lane .clip {
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .run-lane small.clip,
+      .run-lane.scale small {
+        font-size: 11px;
+      }
+      .run-lane > :last-child {
+        justify-content: flex-end;
+        text-align: right;
+        font-size: 12px;
+        gap: 5px;
+        color: var(--quiet);
+      }
+      .run-lane > :last-child svg {
+        color: var(--mute);
+        width: 12px;
+      }
+      .run-lane .track {
+        position: relative;
+        align-self: stretch;
+        display: flex;
+        align-items: center;
+        margin: -7px 0;
+        overflow: hidden;
+        border-right: 1px solid var(--edge);
+        background: repeating-linear-gradient(to right, var(--edge) 0 1px, transparent 1px 25%);
+      }
+      .track small {
+        padding-inline: 6px;
+      }
+      .segment {
+        display: block;
+        position: absolute;
+        height: 13px;
+        min-width: 4px;
+        border-radius: 4px;
+        background: var(--strong);
+        opacity: 0.8;
+      }
+      .lead .segment {
+        background: light-dark(#7571ce, #aaa4ff);
+      }
+      .segment:is(.failed, .interrupted, .cancelled) {
+        background: var(--bad);
+      }
+      .run-lane:hover .segment {
+        opacity: 1;
+        box-shadow: 0 0 0 3px var(--tint);
+      }
+      .run-lane:focus-visible {
+        outline-offset: -2px;
+      }
+      @container (max-width:440px) {
+        .run-lane {
+          grid-template-columns: minmax(0, 42%) minmax(0, 1fr) 46px;
+          gap: 8px;
+          padding-inline: 9px;
+        }
+        .run-lane .avatar,
+        .run-lane svg,
+        .scale .row span:nth-child(2) {
+          display: none;
+        }
+      }
+      #panel:has(#run-trace) {
+        width: min(640px, 94vw);
+      }
+      #run-trace {
+        min-width: 0;
+      }
+      .measure {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px 0;
+        border: 1px solid var(--line);
+        padding: 13px 0;
+        border-radius: 11px;
+        background: var(--mist);
+      }
+      .measure > span {
+        flex: 1 0 102px;
+        display: grid;
+        gap: 4px;
+        padding-inline: 16px;
+      }
+      .measure > span + span {
+        border-left: 1px solid var(--line);
+      }
+      .measure b {
+        font-size: 18px;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+      .trace-head {
+        margin: 18px 0 9px;
+        min-height: 27px;
+      }
+      .filters.lb-tabs {
+        align-self: auto;
+        gap: 2px;
+      }
+      .filters .lb-tab {
+        padding: 2px 10px;
+        font-size: 12px;
+        min-block-size: 1.5rem;
+      }
+      .filters .lb-tab[aria-pressed='true'],
+      .group .lb-tab[aria-pressed='true'] {
+        color: var(--fg);
+        background: var(--bg);
+        box-shadow: var(--lb-shadow-xs, 0 1px 3px #0001);
+      }
+
+      .live {
+        font-weight: 600;
+        font-size: 10px;
+        letter-spacing: 0.06em;
+      }
+      .live .dot {
+        width: 8px;
+        height: 8px;
+        margin-right: 4px;
+      }
+      #run-trace ol {
+        padding: 0;
+        margin: 0;
+        max-height: 34vh;
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+      #run-trace li {
+        display: grid;
+        grid-template-columns: 60px 25px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 11px;
+        font-size: 13px;
+        min-height: 39px;
+        position: relative;
+      }
+      #run-trace li:not(:last-child):before {
+        content: '';
+        height: 100%;
+        position: absolute;
+        left: 83px;
+        top: 50%;
+        border-left: 1px solid var(--line);
+      }
+      #run-trace time {
+        color: var(--mute);
+        font:
+          11px ui-monospace,
+          monospace;
+      }
+      .pin {
+        position: relative;
+        border-radius: 50%;
+        height: 25px;
+        display: grid;
+        place-items: center;
+        background: var(--tint);
+        color: var(--strong);
+      }
+      .pin svg {
+        width: 14px;
+        height: 14px;
+      }
+      .tool .pin {
+        background: color-mix(in srgb, #7862dd 12%, var(--bg));
+        color: light-dark(#6650ca, #beb3ff);
+      }
+      .tool .evname {
+        font:
+          12px ui-monospace,
+          monospace;
+      }
+      .error .pin,
+      .error small {
+        color: var(--bad);
+      }
+      .trace-hint {
+        font-size: 12px;
+        color: var(--mute);
+        margin-top: 6px;
+      }
+      .runContext dl {
+        display: grid;
+        grid-template-columns: minmax(75px, 26%) minmax(0, 1fr);
+        gap: 9px 14px;
+        background: var(--sub);
+        border-radius: 10px;
+        margin: 8px 0 0;
+        padding: 14px;
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      .runContext dt {
+        color: var(--mute);
+        overflow-wrap: anywhere;
+      }
+      .runContext dd {
+        margin: 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .trace-output {
+        border-radius: 10px;
+        padding: 13px 15px;
+        background: var(--sub);
+      }
+      .trace-output .copy {
+        margin-top: 6px;
+        max-height: 20vh;
+        overflow: auto;
+        font-size: 13px;
+      }
+      @media (max-width: 520px) {
+        .measure > span {
+          padding-inline: 9px;
+          flex-basis: 76px;
+        }
+        .measure small {
+          font-size: 11px;
+        }
+        .measure b {
+          font-size: 16px;
+        }
+        #run-trace li {
+          gap: 6px;
+          grid-template-columns: 54px 25px minmax(0, 1fr) auto;
+        }
+        #run-trace li:not(:last-child):before {
+          left: 72px;
+        }
+      }
+
+      #frame:not(.wideLayout) {
+        max-width: 1360px;
+        margin-inline: auto;
+      }
+      .wideLayout .paper,
+      .wideLayout #compose > div {
+        max-width: none;
+      }
+      .deskView #main {
+        scrollbar-gutter: auto;
+      }
+      .desk {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .buckets {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        flex: none;
+        border-bottom: 1px solid var(--line);
+        gap: 6px;
+        padding: 8px 14px;
+      }
+      .buckets button {
+        min-width: 0;
+        border: 1px solid transparent;
+        border-radius: var(--corner);
+        background: transparent;
+        color: var(--quiet);
+        font-weight: 500;
+        padding: 12px;
+        gap: 9px;
+      }
+      .buckets button:hover {
+        background: var(--mist);
+      }
+      .buckets button[aria-pressed='true'] {
+        background: var(--sub);
+        border-color: var(--line);
+        color: var(--fg);
+      }
+      .buckets b {
+        font-size: 19px;
+        font-weight: 620;
+        font-variant-numeric: tabular-nums;
+        margin-left: auto;
+      }
+      .deskGrid {
+        display: grid;
+        grid-template-columns: clamp(280px, 34%, 620px) minmax(0, 1fr);
+        min-height: 0;
+        flex: 1;
+      }
+      .inbox,
+      #preview {
+        min-width: 0;
+        overflow: auto;
+        scrollbar-width: thin;
+      }
+      .inbox {
+        border-right: 1px solid var(--line);
+      }
+      button.inboxItem {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        text-align: left;
+        width: 100%;
+        padding: 16px 20px;
+        gap: 6px;
+        border: none;
+        border-bottom: 1px solid var(--edge);
+        border-radius: 0;
+        color: var(--fg);
+        background: transparent;
+      }
+      .inboxItem small,
+      .inboxItem time {
+        font-size: 11.5px;
+        color: var(--mute);
+      }
+      .inboxItem strong {
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .inboxItem .muted {
+        font-size: 12.5px;
+      }
+      .inboxItem:hover {
+        background: var(--sub);
+      }
+      .inboxItem[aria-current='true'] {
+        background: var(--tint);
+        box-shadow: inset 3px 0 0 var(--accent);
+      }
+      .inboxItem:focus-visible {
+        outline-offset: -3px;
+      }
+      .statusTag {
+        color: var(--mute);
+        font-size: 11px;
+        font-weight: 550;
+        padding: 1px 6px;
+        background: color-mix(in srgb, currentColor 10%, var(--bg));
+        border-radius: 5px;
+      }
+      :root:not(.neutral) .statusTag.review {
+        color: light-dark(#935900, #f4ca77);
+      }
+      :root:not(.neutral) .statusTag.done {
+        color: var(--success);
+      }
+      :root:not(.neutral) .statusTag.running {
+        color: var(--strong);
+      }
+      :root:not(.neutral) .statusTag:is(.failed, .submitting) {
+        color: var(--bad);
+      }
+      .neutral :is(.dot, .segment, .lb-badge, .pin, .run-repeat) {
+        filter: grayscale(100%);
+      }
+      .neutral .error small,
+      .neutral .bad {
+        color: var(--quiet);
+      }
+      #preview {
+        width: 100%;
+        margin: 0;
+        padding: 24px clamp(20px, 3vw, 52px) 48px;
+        overflow-wrap: anywhere;
+      }
+      #preview h1 {
+        margin: 16px 0 8px;
+      }
+      .deskMeta {
+        color: var(--mute);
+        font-size: 12px;
+      }
+      .deskMeta + .bad {
+        margin-top: 12px;
+      }
+      .paper h1 + .result {
+        margin-top: 16px;
+      }
+      .previewResult {
+        background: var(--mist);
+        border: 1px solid var(--edge);
+        border-radius: var(--corner);
+        padding: 17px 20px;
+      }
+      .previewResult h3 svg {
+        color: var(--success);
+      }
+      .decision {
+        margin: 16px 0;
+      }
+      #preview .bad {
+        overflow-wrap: anywhere;
+      }
+      #preview .task {
+        padding-inline: 0;
+      }
+      #preview .assignee,
+      #preview .task time {
+        display: none;
+      }
+      .suite .feature .source {
+        flex: none;
+        text-align: right;
+        max-width: 38%;
+        overflow-wrap: anywhere;
+      }
+      .suite .muted {
+        font-size: 12px;
+        margin: 10px 0;
+      }
+      .setting {
+        padding-bottom: 12px;
+      }
+      .setting + .setting {
+        border-top: 1px solid var(--line);
+      }
+      .setting .lb-select {
+        margin-left: 36px;
+        width: calc(100% - 48px);
+        font-size: 12px;
+      }
+      #run-trace li {
+        display: block;
+      }
+      #run-trace summary {
+        position: relative;
+        display: grid;
+        grid-template-columns: 60px 25px minmax(0, 1fr) auto 16px;
+        gap: 11px;
+        align-items: center;
+        min-height: 39px;
+        cursor: pointer;
+        list-style: none;
+      }
+      #run-trace summary::-webkit-details-marker {
+        display: none;
+      }
+      #run-trace summary:hover {
+        background: var(--mist);
+      }
+      #run-trace summary > svg {
+        color: var(--mute);
+        width: 14px;
+      }
+      #run-trace details[open] summary > svg {
+        transform: rotate(180deg);
+      }
+      #run-trace .evname {
+        overflow-wrap: anywhere;
+      }
+      #run-trace .stepInfo {
+        padding: 3px 12px 12px 107px;
+        font-size: 12px;
+        line-height: 1.8;
+        overflow-wrap: anywhere;
+        color: var(--mute);
+      }
+      @media (max-width: 1060px) {
+        #head nav .lb-tab {
+          padding-inline: 8px;
+          gap: 4px;
+        }
+        #head .lb-tab:not([aria-selected='true']) > svg {
+          display: none;
+        }
+      }
+      @media (max-width: 915px) {
+        #head nav .lb-tab:not([aria-selected='true']) span {
+          display: none;
+        }
+        #head nav .lb-tab:not([aria-selected='true']) > svg {
+          display: block;
+        }
+      }
+      @media (max-width: 725px) {
+        #head {
+          height: auto;
+          min-height: 90px;
+          flex-wrap: wrap;
+          padding: 6px 8px;
+          gap: 3px 7px;
+        }
+        #head nav {
+          order: 1;
+          flex: 1 0 100%;
+          overflow: auto;
+          scrollbar-width: none;
+        }
+        #head .lb-tabs {
+          width: 100%;
+          display: flex;
+        }
+        #head nav .lb-tab {
+          flex: 1;
+          min-height: 30px;
+          min-block-size: 30px;
+          font-size: 12px;
+          padding: 3px 5px;
+        }
+        #head nav .lb-tab span,
+        #head nav .lb-tab:not([aria-selected='true']) span {
+          display: inline;
+        }
+        #head nav .lb-tab > svg,
+        #head nav .lb-tab:not([aria-selected='true']) > svg {
+          display: none;
+        }
+        #head .new span {
+          display: inline;
+        }
+        #rail.visible {
+          top: 90px;
+        }
+        #path {
+          flex-wrap: wrap;
+        }
+        #path button {
+          padding-inline: 7px;
+        }
+        #path .code {
+          margin-right: auto;
+        }
+        #path:has([data-op='accept']) {
+          gap: 4px;
+          padding-inline: 6px;
+        }
+        #path:has([data-op='accept']) button {
+          font-size: 12px;
+          padding-inline: 6px;
+        }
+        #path:has([data-op='accept']) button:not(.icon) svg {
+          display: none;
+        }
+        .buckets {
+          padding: 6px;
+          gap: 3px;
+        }
+        .buckets button {
+          flex-direction: column-reverse;
+          padding: 5px 1px;
+          gap: 1px;
+          line-height: 1.4;
+          font-size: 12px;
+          white-space: normal;
+        }
+        .buckets b {
+          font-size: 17px;
+          margin: 0;
+        }
+        .buckets .dot,
+        #preview {
+          display: none;
+        }
+        .deskGrid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .inbox {
+          border-right: 0;
+        }
+        button.inboxItem {
+          padding: 13px;
+        }
+        .inboxItem[aria-current='true'] {
+          box-shadow: none;
+          background: var(--bg);
+        }
+      }
+      @media (max-width: 520px) {
+        #run-trace summary {
+          grid-template-columns: 54px 25px minmax(0, 1fr) auto 14px;
+          gap: 6px;
+        }
+        #run-trace .stepInfo {
+          padding-left: 91px;
+        }
+      }
+
+      #rail h4 {
+        margin: 18px 6px 5px 10px;
+      }
+      #rail h4 .icon,
+      #rail button.shortcut {
+        width: 28px;
+        height: 28px;
+        justify-content: center;
+        padding: 3px;
+        flex: none;
+      }
+      .railRow {
+        display: flex;
+        align-items: center;
+        border-radius: 8px;
+        min-width: 0;
+      }
+      .railRow:not(.sel):hover {
+        background: var(--hover);
+      }
+      #rail .railRow button:first-child {
+        min-width: 0;
+        flex: 1;
+        padding-right: 5px;
+      }
+      #rail .railRow.sel button {
+        color: var(--strong);
+        font-weight: 600;
+      }
+      #rail .railRow button.shortcut {
+        color: var(--mute);
+      }
+      #rail .railRow button.shortcut:hover {
+        color: var(--strong);
+        background: var(--line);
+      }
+      .emptyHint {
+        display: block;
+        padding: 5px 10px;
+      }
+      .entity,
+      .cardLink,
+      .taskLink {
+        background: none;
+        border: 0;
+        color: inherit;
+        padding: 0;
+        min-width: 0;
+        max-width: 100%;
+        font: inherit;
+        text-align: left;
+        white-space: normal;
+      }
+      .entity {
+        display: inline-flex;
+        align-items: center;
+        color: var(--quiet);
+        font-size: 12.5px;
+        padding: 3px;
+        gap: 6px;
+        vertical-align: middle;
+      }
+      .entity > svg:last-child {
+        opacity: 0.7;
+        width: 14px;
+      }
+      .entity:hover {
+        background: var(--tint);
+        color: var(--strong);
+      }
+      .cardLink {
+        width: 100%;
+        display: block;
+        overflow-wrap: anywhere;
+        white-space: normal;
+        line-height: 1.5;
+        padding-bottom: 8px;
+        cursor: pointer;
+      }
+      .cardLink > strong {
+        margin: 8px 0;
+        white-space: normal;
+      }
+      .cardLink:hover,
+      .taskLink:hover {
+        background: none;
+        color: var(--strong);
+      }
+      .taskLink {
+        justify-content: flex-start;
+        gap: 12px;
+      }
+      .rowTarget {
+        flex: 0 0 21%;
+        min-width: 0;
+      }
+      .teamPage .person {
+        align-items: center;
+      }
+      .teamPage .person .entity {
+        font-weight: 600;
+        font-size: 14px;
+        padding-left: 0;
+      }
+      .teamPage .person .copy {
+        font-size: 12px;
+      }
+      .teamColumns {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 26px;
+      }
+      .teamColumns > div {
+        min-width: 0;
+      }
+      .teamColumns section {
+        margin-top: 24px;
+      }
+      .teamColumns .log button {
+        border-radius: 0;
+        width: 100%;
+        text-align: left;
+        padding: 8px 0 2px;
+      }
+      .teamColumns .log time {
+        padding-left: 22px;
+      }
+      .policy {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 14px 17px;
+        color: var(--mute);
+        line-height: 1.55;
+      }
+      button.policy {
+        width: 100%;
+        height: auto;
+        justify-content: flex-start;
+        border-radius: 0;
+        text-align: start;
+        white-space: normal;
+      }
+      button.policy:hover,
+      button.policy:focus-visible {
+        color: var(--strong);
+        background: var(--tint);
+      }
+      button.policy:focus-visible {
+        outline-offset: -3px;
+      }
+      .policy + .policy {
+        border-top: 1px solid var(--line);
+      }
+      .policy b {
+        font-size: 13px;
+      }
+      .policy small {
+        display: block;
+        margin-top: 3px;
+      }
+      .policy.chosen,
+      .policy:has(input:checked) {
+        color: var(--strong);
+        background: var(--tint);
+      }
+      .policy.chosen:has(input:not(:checked)) {
+        color: var(--mute);
+        background: none;
+      }
+      .policy svg,
+      .policy input[type='radio'] {
+        flex: none;
+        margin: 3px 0 0;
+        width: 16px;
+        height: 16px;
+        accent-color: var(--strong);
+      }
+      #form .policy {
+        cursor: pointer;
+        display: flex;
+        flex-direction: row;
+        margin: 0;
+      }
+      #form .policy:has(input:not(:checked)) b {
+        color: var(--fg);
+      }
+      .policies {
+        padding: 0;
+        overflow: hidden;
+      }
+      .groupGrid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
+        padding: 20px;
+        gap: 14px;
+      }
+      .teamTile {
+        display: grid;
+        gap: 12px;
+        text-align: left;
+        padding: 18px;
+        color: var(--fg);
+        line-height: 1.5;
+        min-width: 0;
+        white-space: normal;
+        justify-items: stretch;
+        justify-content: stretch;
+      }
+      .teamTile:hover {
+        background: var(--mist);
+      }
+      .teamTile .copy {
+        font-size: 13px;
+        line-height: 1.65;
+        align-self: start;
+      }
+      #contextBody pre {
+        max-height: 43vh;
+        overflow: auto;
+        background: var(--sub);
+        padding: 14px;
+        border-radius: 10px;
+        font:
+          13px/1.65 ui-monospace,
+          monospace;
+        white-space: pre-wrap;
+      }
+      #head .nativeSchedule {
+        color: var(--quiet);
+      }
+      #head .nativeSchedule svg:last-child {
+        width: 13px;
+      }
+      #main .card .clip {
+        flex: unset;
+      }
+      .kanban .card {
+        min-width: 0;
+      }
+      @media (min-width: 1280px) {
+        .wideLayout .teamColumns {
+          grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+          gap: clamp(24px, 3vw, 64px);
+        }
+      }
+      @media (max-width: 1100px) {
+        #head .nativeSchedule span,
+        #head .nativeSchedule svg:last-child {
+          display: none;
+        }
+      }
+      @media (max-width: 725px) {
+        #head .nativeSchedule {
+          margin-right: auto;
+          padding-inline: 6px;
+        }
+        #head .nativeSchedule span {
+          display: inline;
+        }
+        .rowTarget {
+          flex-basis: 28%;
+        }
+        .rowTarget .entity svg:last-child {
+          display: none;
+        }
+        .teamColumns {
+          gap: 0;
+        }
+        .teamPage .person {
+          gap: 6px;
+        }
+        .teamPage .person .link {
+          font-size: 12px;
+          white-space: nowrap;
+          padding: 4px;
+        }
+        .teamPage .person .link svg {
+          display: none;
+        }
+        .taskLink {
+          gap: 8px;
+        }
+        .kanban {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          padding: 10px;
+          gap: 10px;
+        }
+        .groupGrid {
+          padding: 12px;
+        }
+      }
+      @media (max-width: 490px) {
+        .kanban {
+          display: flex;
+          align-items: stretch;
+          min-width: max-content;
+        }
+        .lane {
+          width: clamp(225px, 76vw, 295px);
+        }
+      }
+      @media (max-width: 388px) {
+        #head .nativeSchedule span {
+          display: none;
+        }
+        .rowTarget .entity svg {
+          display: none;
+        }
+        .teamPage .person .avatar {
+          display: none;
+        }
+        .teamPage .person .entity {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body class="lb-page">
+    <div id="frame">
+      <header id="head" class="flex"></header>
+      <div id="notice" role="status"></div>
+      <div id="layout">
+        <aside id="rail"></aside>
+        <section id="panelMain" role="tabpanel" tabindex="0">
+          <div id="path" class="flex"></div>
+          <div id="split">
+            <div id="read">
+              <main id="main"></main>
+              <div id="compose" hidden></div>
+            </div>
+            <aside id="side" hidden></aside>
+          </div>
+        </section>
+      </div>
+    </div>
+    <dialog id="panel" class="lb-dialog" aria-labelledby="dialog-title"><form id="form"></form></dialog>
+    <script src="/api/v1/plugins/_sdk/page-sdk.js"></script>
+    <script>
+      'use strict';
+
+      const $ = (id) => document.getElementById(id),
+        panel = $('panel'),
+        form = $('form');
+      let board = null,
+        language = 0,
+        selected = '',
+        agents = [],
+        flows = [],
+        catalogWarning = '',
+        returnState = null,
+        busy = false,
+        formRevision = 0,
+        route = 'desk',
+        returnView = 'desk',
+        deskScope = '',
+        deskCard = '',
+        deskSearch = '',
+        lastView = 'board',
+        scope = 'all',
+        query = '',
+        stream = 'all',
+        includeJobs = true;
+      let sideOpen = innerWidth > 725,
+        navOpen = false;
+      const narrowView = window.matchMedia('(max-width: 725px)');
+      narrowView.addEventListener('change', (e) => {
+        sideOpen = !e.matches;
+        navOpen = false;
+        $('rail').classList.remove('visible');
+        $('side').hidden = !sideOpen || !board || !work().c;
+      });
+      const drafts = new Map();
+      const t = (en, zh, ja) => [en, zh, ja][language];
+      const esc = (x) =>
+        String(x ?? '').replace(
+          /[&<>"']/g,
+          (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+        );
+      const option = (id, name, active) =>
+        `<option value="${esc(id)}" ${active === id ? 'selected' : ''}>${esc(name)}</option>`;
+      const api = (action, body) =>
+        langbot.api('/' + action, body ?? null, body === undefined ? 'GET' : 'POST');
+      const current = () => board?.teams.find((x) => x.id === selected);
+      const projects = () => [
+        ...new Set([...(board.projects || []), ...board.cards.map((c) => c.project)].filter(Boolean)),
+      ];
+      const byId = (list, id) => list.find((item) => item.id === id);
+      const agentFor = (id) =>
+        byId(agents, id) || board.teams.flatMap((team) => team.members).find((item) => item.id === id);
+      const targetOf = (c) =>
+        c.workflow
+          ? { kind: 'workflow', ...c.workflow }
+          : c.team && (!c.owner || (c.flow && !c.attempts.some((a) => !a.followup)))
+            ? { kind: 'team', id: c.team, name: teamFor(c)?.name }
+            : c.owner
+              ? { kind: 'agent', id: c.owner, name: agentFor(c.owner)?.name || last(c)?.member.name }
+              : null;
+      function targetName(c) {
+        return (
+          targetOf(c)?.name ||
+          (targetOf(c) ? t('Unavailable', '不可用', '利用不可') : t('Unassigned', '未指派', '未割当'))
+        );
+      }
+      const targetIcon = (kind) => icon({ team: 'team', workflow: 'flow', agent: 'bot' }[kind] || 'plus');
+      const missingAgent = (id) => !catalogWarning.includes('agent.list') && !byId(agents, id);
+      const incomplete = (team) => team?.members.some((m) => missingAgent(m.id));
+      function resource(kind, id, name, compact = false) {
+        if (kind === 'agent' && missingAgent(id))
+          return compact
+            ? ''
+            : `<span class="bad">${esc(name)} · ${t('Unavailable', '不可用', '利用不可')}</span>`;
+        const label = t('Open ', '打开', '開く ') + name;
+        return `<button type="button" class="${compact ? 'shortcut icon' : 'entity'}" data-op="open:${kind}:${esc(id)}" title="${esc(label)}" aria-label="${esc(label)}">${compact ? '' : targetIcon(kind) + '<span class="clip">' + esc(name) + '</span>'}${icon(kind === 'team' ? 'right' : 'external')}</button>`;
+      }
+      function taskTarget(c) {
+        const target = targetOf(c);
+        return target
+          ? resource(target.kind, target.id, targetName(c))
+          : c.state === 'todo'
+            ? btn('assign:' + c.id, t('Choose assignee', '选择执行对象', '担当を選択'), 'entity', 'plus')
+            : esc(targetName(c));
+      }
+      const participants = (c) =>
+        c.workflow ? [] : teamFor(c)?.members.filter((m) => byId(agents, m.id)) || agents;
+      function openResource(kind, id) {
+        if (kind === 'team') {
+          if (route !== 'team') teamBack = route;
+          selected = id;
+          return go('team');
+        }
+        const viewState = JSON.stringify({
+          route,
+          scope,
+          selected,
+          lastView,
+          returnView,
+          teamBack,
+          query,
+          deskScope,
+          deskCard,
+          deskSearch,
+          y: $('main').scrollTop,
+          x: $('main').scrollLeft,
+          railY: $('rail').scrollTop,
+          inboxY: document.querySelector('.inbox')?.scrollTop,
+          previewY: $('preview')?.scrollTop,
+        });
+        if (!langbot.openResource?.(kind, id, viewState))
+          $('notice').textContent = t(
+            'Update WebUI and the Page SDK to open this resource.',
+            '请更新 WebUI 和 Page SDK 后再打开原生页面。',
+            'WebUI と Page SDK を更新してください。',
+          );
+      }
+      let teamBack = 'board';
+      async function catalog() {
+        const [a, f] = await Promise.allSettled([api('agents'), api('workflows')]);
+        agents = a.status === 'fulfilled' ? a.value : [];
+        flows = f.status === 'fulfilled' ? f.value : [];
+        catalogWarning = [
+          a.status === 'rejected' ? 'agent.list' : '',
+          f.status === 'rejected' ? 'workflow.list' : '',
+        ]
+          .filter(Boolean)
+          .join(' / ');
+      }
+      const catalogNote = () =>
+        catalogWarning
+          ? '<p class="bad">' +
+            t(
+              'Check permission or refresh. ',
+              '请检查授权或刷新。',
+              '権限を確認して再読み込みしてください。',
+            ) +
+            esc(catalogWarning) +
+            '</p>'
+          : '';
+
+      const code = (c) => 'AT-' + String(c.number).padStart(3, '0');
+      const slug = (c, j) => 'task-' + c.number + (j ? '-' + j.key : '');
+      const last = (x) => x?.attempts?.at(-1);
+      const jobs = (c) => (c.flow ? [c.flow.planner, ...c.flow.steps, ...c.flow.reviews] : []);
+      const childCards = (c) => board.cards.filter((x) => x.parent === c.id);
+      const allRows = (c) => [c, ...jobs(c)];
+      const isPending = (c) =>
+        ['running', 'submitting', 'queued'].includes(c.state) ||
+        !!c.pending_notes?.length ||
+        c.notification === 'pending';
+      const pickPerson = agentFor;
+      const owner = (c) =>
+        pickPerson(c.owner) ||
+        (last(c)?.workflow
+          ? last(c).member
+          : 'owner' in c
+            ? null
+            : last(c)?.member || c.flow?.planner.member);
+      const leader = () => byId(teamFor(work().c)?.members || [], teamFor(work().c)?.leader);
+
+      const human = (c) =>
+        c.state === 'failed' || c.state === 'submitting' || jobs(c).some((j) => j.state === 'submitting');
+      const when = (iso) => (iso ? new Date(/(Z|[+-]\d\d:\d\d)$/.test(iso) ? iso : iso + 'Z') : null);
+      function stamp(iso) {
+        const d = when(iso);
+        if (!d || isNaN(d)) return '';
+        return d.toLocaleString(['en-US', 'zh-CN', 'ja-JP'][language], {
+          month: 'numeric',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        });
+      }
+      function duration(a) {
+        const start = when(a.executed_at),
+          end = when(a.finished);
+        if (!start || !end || end < start) return '';
+        const seconds = (end - start) / 1000;
+        return seconds < 60
+          ? seconds.toFixed(1) + 's'
+          : Math.floor(seconds / 60) + 'm ' + Math.round(seconds % 60) + 's';
+      }
+      const icons = {
+        external: 'M6 18 18 6M8 6h10v10',
+        bot: 'M5 6h14a2 2 0 0 1 2 2v10H3V8a2 2 0 0 1 2-2ZM12 6V2M8 11v2m8-2v2M3 12H1m20 0h2',
+        desk: 'M4 4h16l2 12v4H2v-4L4 4zM3 13h5l2 3h4l2-3h5',
+        schedules: 'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-12 4h2m4 0h2m-8 3h2',
+        chevron: 'm7 10 5 5 5-5',
+        check: 'm4 12 5 5 11-11',
+        search: 'M18 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 5 5',
+        close: 'M6 6l12 12M18 6 6 18',
+        flow: 'M4 3h6v6H4zM14 15h6v6h-6zM7 9v6a3 3 0 0 0 3 3h4M17 15v-4',
+        settings: 'M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zm5 10h4v4h-4z',
+        plus: 'M12 5v14M5 12h14',
+        nav: 'M3 6h18M3 12h18M3 18h18',
+        stack: 'm3 8 9-5 9 5-9 5z M3 12l9 5 9-5M3 16l9 5 9-5',
+        work: 'M3 5h18v14H3z M3 10h18M9 10v9',
+        team: 'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 20a7 6 0 0 1 14 0M16 5a4 4 0 0 1 0 7M18 15q4 1 4 5',
+        runs: 'M2 12h5l3-8 4 16 3-8h5',
+        all: 'M5 3h14v18H5zM8 8h8M8 12h8M8 16h5',
+        review: 'm3 13 4 4L20 5 M15 17l6-6',
+        warn: 'M12 3 2 20h20z M12 9v4M12 17h.1',
+        back: 'M20 12H4M11 5l-7 7 7 7',
+        right: 'm9 6 6 6-6 6',
+        folder: 'M2 6h7l2 2h11v12H2z',
+        edit: 'M4 16 16 4l4 4L8 20H4zM13 7l4 4',
+        side: 'M3 4h18v16H3z M15 4v16',
+        refresh: 'M20 5v6h-6M20 11a8 8 0 1 0-1 6',
+        link: 'M10 14l4-4M8 11l-3 3a4 4 0 0 0 6 6l3-3M10 7l3-3a4 4 0 0 1 6 6l-3 3',
+        note: 'M3 4h18v13H9l-6 4z M7 9h10M7 12h6',
+        list: 'M4 6h1M9 6h11M4 12h1M9 12h11M4 18h1M9 18h11',
+        board: 'M3 4h18v16H3zM9 4v16M15 4v16',
+        auto: 'M13 2 4 14h7l-1 8 10-13h-8z',
+        clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
+      };
+      const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name]}"/></svg>`;
+      const btn = (op, label, css = 'plain', glyph = '') =>
+        `<button type="button" class="${css.startsWith('primary') ? css.replace('primary', 'lb-button lb-primary') : css || 'lb-button'}" data-op="${esc(op)}" title="${esc(label)}" aria-label="${esc(label)}">${glyph ? icon(glyph) : ''}${css === 'icon' ? '' : '<span>' + esc(label) + '</span>'}</button>`;
+      const dot = (state) => `<i class="dot ${esc(state)}" title="${esc(status(state))}"></i>`;
+      function avatar(m) {
+        const name = m?.name || '';
+        const label = name.split('·').at(-1).trim();
+        const i = m?.id ? Array.from(m.id).reduce((n, c) => n + c.charCodeAt(0), 0) % 5 : 0;
+        return `<b class="avatar a${i}" title="${esc(name)}">${esc(Array.from(label)[0] || '·')}</b>`;
+      }
+      const who = (m) =>
+        m
+          ? (m.id?.startsWith('workflow:') ? icon('flow') : avatar(m)) +
+            '<span class="clip">' +
+            esc(m.name) +
+            '</span>'
+          : '<span class="muted">' + t('Unassigned', '未指派', '未割当') + '</span>';
+      const status = (k) =>
+        ({
+          todo: t('To do', '待办', '未着手'),
+          running: t('In progress', '执行中', '実行中'),
+          done: t('Done', '已完成', '完了'),
+          review: t('Review', '待验收', 'レビュー待ち'),
+          failed: t('Needs attention', '需处理', '要対応'),
+          planning: t('Planning', '队长拆解', '計画中'),
+          working: t('In progress', '成员执行', '作業中'),
+          checking: t('Checking', '队长审核', '確認中'),
+          human: t('Needs attention', '转人工', '要対応'),
+          stopping: t('Stopping', '停止派单中', '停止中'),
+          ready: t('Ready for approval', '等待验收', '承認待ち'),
+          submitting: t('Verify receipt', '核对派单', '要確認'),
+          queued: t('Queued', '正在排队中', '待機中'),
+          waiting: t('Waiting', '等待中', '待機中'),
+          skipped: t('Skipped', '已跳过', 'スキップ'),
+          completed: t('Delivered', '已交付', '提出済み'),
+          interrupted: t('Interrupted', '中断', '中断'),
+          cancelled: t('Cancelled', '取消', '取消'),
+        })[k] || k;
+      const views = () => [
+        ['all', t('All tasks', '全部任务', 'すべて'), 'all', () => true],
+        ['review', t('For review', '待我验收', '承認待ち'), 'review', (c) => c.state === 'review'],
+        [
+          'attention',
+          t('Needs me', '待我处理', '要対応'),
+          'warn',
+          (c) => ['attention', 'review'].includes(deskState(c)),
+        ],
+        ['running', status('running'), 'runs', isPending],
+        ['done', status('done'), 'clock', (c) => c.state === 'done'],
+      ];
+      function work() {
+        const parts = route.split('-');
+        const c = parts[0] === 'task' ? board.cards.find((x) => String(x.number) === parts[1]) : null;
+        return { c, j: c ? jobs(c).find((x) => x.key === parts[2]) : null };
+      }
+      function go(where, publish = true) {
+        if (panel.open) panel.close();
+        if (where.startsWith('task-') && !route.startsWith('task-')) returnView = route;
+        route = where || 'desk';
+        if (['list', 'board'].includes(route)) lastView = route;
+        navOpen = false;
+        stream = 'all';
+        includeJobs = true;
+        sideOpen = innerWidth > 725;
+        const view = route === 'team' && selected ? 'team-' + selected : route;
+        if (publish) window.parent.postMessage({ type: 'langbot:page-view', view }, '*');
+        if (board) {
+          render();
+          $('main').scrollTop = 0;
+          $('side').scrollTop = 0;
+        }
+      }
+      function matches(c, key) {
+        const view = views().find((v) => v[0] === key);
+        if (view) return view[3](c);
+        if (key.startsWith('project:')) return (c.project || '') === key.slice(8);
+        if (key.startsWith('team:')) return c.team === key.slice(5);
+        if (key.startsWith('workflow:')) return c.workflow?.id === key.slice(9);
+        if (key.startsWith('agent:'))
+          return c.owner === key.slice(6) || jobs(c).some((j) => j.member.id === key.slice(6));
+        return false;
+      }
+      function filterRows() {
+        return board.cards.filter(
+          (c) =>
+            matches(c, scope) &&
+            [code(c), c.title, c.brief, c.project, teamFor(c)?.name, targetName(c)]
+              .join(' ')
+              .toLowerCase()
+              .includes(query.toLowerCase().trim()),
+        );
+      }
+      const teamMark = () => `<span class="teamMark">${icon('team')}</span>`;
+      function renderFlow(a) {
+        if (!a?.workflow) return '';
+        const nodes = a.nodes || [];
+        const reasons = {
+          workflow_changed: t(
+            'Workflow changed. Review its settings.',
+            '工作流已更新，请核对配置并重新指派。',
+            '設定を再確認してください。',
+          ),
+          workflow_no_result: t(
+            'No text reply. Check the last step.',
+            '没有收到文字交付结果，请检查工作流的回复步骤。',
+            'テキストの返信がありません。',
+          ),
+          workflow_disabled: t('Workflow disabled.', '工作流已停用。', 'ワークフローが無効です。'),
+          workflow_failed: t(
+            'Workflow failed. Check its run history.',
+            '工作流执行失败，请查看工作流的运行历史。',
+            '実行履歴を確認してください。',
+          ),
+        };
+        return `<section class="executionPlan"><div class="flex between"><h3 class="flex">${icon('flow')} ${esc(a.workflow.name)}</h3><span class="lb-badge">${esc(status(a.status))}</span></div>
+        ${a.reason ? '<p class="bad">' + esc(reasons[a.reason] || a.reason) + '</p>' : ''}
+        ${nodes.length ? `<div class="nodes">${nodes.map((n, i) => `<div class="node flex">${dot(n.state)}<small>${String(i + 1).padStart(2, '0')}</small><span class="clip fill">${esc(n.name)}</span><small>${esc({ start: t('Input', '输入', '入力'), reply: t('Reply', '回复', '返信'), call: t('Processor', '调用处理器', 'プロセッサ'), agent: 'Agent' }[n.type] || n.type)}</small></div>`).join('')}</div>` : ''}
+        ${a.node_count > nodes.length ? ' <small>' + nodes.length + ' / ' + a.node_count + '</small>' : ''}
+        ${a.execution ? `<small class="copy">${t('Workflow run', '工作流执行编号', '実行ID')} · ${esc(a.execution)}</small>` : ''}</section>`;
+      }
+      function lineItem(c) {
+        const a = last(c);
+        const progress =
+          counts(c) ||
+          (a?.node_count
+            ? String(a.nodes.filter((n) => n.state === 'completed').length) + '/' + a.node_count
+            : '');
+        const [done, total] = progress.split('/').map(Number);
+        const desc = c.brief?.replace(/\s+/g, ' ').trim();
+        const sub = c.parent && board.cards.find((k) => k.id === c.parent);
+        const at =
+          c.accepted_at ||
+          a?.finished ||
+          a?.started ||
+          c.flow?.reviews?.at(-1)?.attempts?.at(-1)?.finished ||
+          c.created;
+        return `<div class="task itemRow"><button type="button" class="taskLink flex fill" data-go="${slug(c)}">
+          ${dot(c.state)}<span class="code">${code(c)}</span>
+          <span class="title rowTitle"><span class="clip">${esc(c.title)}</span>${desc ? `<small class="clip">${esc(desc)}</small>` : ''}</span>
+          ${sub ? `<span class="lb-badge">↳ ${code(sub)}</span>` : ''}
+          ${c.project ? `<small class="projectName clip">${esc(c.project)}</small>` : ''}
+          ${progress ? `<small class="runProgress flex"><span><i style="width:${Math.min(100, (100 * done) / total)}%"></i></span>${esc(progress)}</small>` : ''}
+          <time class="date">${stamp(at)}</time></button>
+          <div class="rowTarget">${taskTarget(c)}</div>
+        </div>`;
+      }
+      function head() {
+        const tabs = [
+          ['desk', t('My work', '我的工作', '自分の仕事')],
+          ['work', t('Tasks', '任务', 'タスク')],
+          ['team', t('Teams', '小队', 'チーム')],
+          ['runs', t('Runs', '执行记录', '実行履歴')],
+        ];
+        const active = ['desk', 'team', 'runs'].includes(route) ? route : 'work';
+        $('panelMain').setAttribute('aria-labelledby', 'view-' + active);
+        const schedules = t('Schedules', '定时任务', 'スケジュール');
+        $('head').innerHTML =
+          `<button id="mobileNav" ${route === 'desk' ? 'hidden' : ''} class="icon" data-op="menu" aria-label="${t('Filters', '筛选', '絞り込み')}">${icon('nav')}</button>
+        <nav class="fill"><div class="lb-tabs" role="tablist" aria-label="${t('Views', '视图', 'ビュー')}">${tabs.map(([id, l]) => `<button type="button" class="lb-tab" role="tab" id="view-${id}" data-op="tab:${id}" aria-controls="panelMain" aria-label="${esc(l)}" aria-selected="${id === active}" tabindex="${id === active ? 0 : -1}">${icon(id)}<span>${esc(l)}</span></button>`).join('')}</div></nav>
+        ${btn('sync', t('Refresh', '刷新', '更新'), 'icon', 'refresh')}<button class="ghost nativeSchedule" title="${schedules}" aria-label="${schedules}" data-op="open:schedules">${icon('schedules')}<span>${schedules}</span>${icon('external')}</button>${btn('new', t('New task', '新建任务', '新規タスク'), 'primary new', 'plus')}`;
+      }
+      function rail() {
+        const nav = (key, label, glyph, entity = null) => {
+          const active =
+            route === 'team'
+              ? key === 'team:' + selected
+              : ['board', 'list'].includes(route) && scope === key;
+          const n = board.cards.filter((c) => matches(c, key)).length;
+          return `<div class="railRow ${active ? 'sel' : ''}"><button type="button" data-op="scope:${esc(key)}" title="${esc(label)}" ${active ? 'aria-current="page"' : ''}>${glyph}<span class="clip">${esc(label)}</span><small class="num">${n}</small></button>${entity ? resource(entity.kind, entity.id, label, true) : ''}</div>`;
+        };
+        const section = (title, add = '', label = '') =>
+          `<h4 class="flex between">${title}${add ? btn(add, label, 'icon', 'plus') : ''}</h4>`;
+        const group = (kind, title, items) =>
+          section(title, kind === 'team' ? 'addTeam' : '', t('New team', '新建小队', '新規チーム')) +
+          (items
+            .map((o) =>
+              nav(kind + ':' + o.id, o.name, kind === 'agent' ? avatar(o) : targetIcon(kind), {
+                kind,
+                id: o.id,
+              }),
+            )
+            .join('') || '<small class="emptyHint">' + t('None', '暂无', 'なし') + '</small>');
+        $('rail').classList.toggle('visible', navOpen);
+        $('rail').innerHTML =
+          views()
+            .filter((v) => ['all', 'attention'].includes(v[0]))
+            .map(([k, n, g]) => nav(k, n, icon(g)))
+            .join('') +
+          section(
+            t('Projects', '项目', 'プロジェクト'),
+            'addProject',
+            t('New project', '新建项目', '新規プロジェクト'),
+          ) +
+          projects()
+            .map((p) => nav('project:' + p, p, icon('folder')))
+            .join('') +
+          nav('project:', t('No project', '无项目', '未分類'), icon('folder')) +
+          group('team', t('Teams', '小队', 'チーム'), board.teams) +
+          group('agent', 'Agent', agents) +
+          group('workflow', t('Workflows', '工作流', 'ワークフロー'), flows) +
+          catalogNote();
+      }
+      const jobTitle = (j) =>
+        j.key === 'plan'
+          ? t('Task plan', '任务拆解', '計画')
+          : j.key.startsWith('check')
+            ? (j.checkpoint
+                ? t('Leader check ', '队长复核 ', '中間確認 ')
+                : t('Review ', '队长审核 ', 'レビュー ')) + j.key.slice(5)
+            : j.title;
+      const workState = (j) => (j.state === 'review' ? 'completed' : j.state);
+      function counts(c) {
+        const parts = c.flow?.steps || [],
+          subs = childCards(c);
+        return parts.length + subs.length
+          ? parts.filter((j) => j.state === 'review').length +
+              subs.filter((k) => k.state === 'done').length +
+              '/' +
+              (parts.length + subs.length)
+          : '';
+      }
+      function taskRow(c, j = null) {
+        const id = code(c) + (j ? '.' + j.key.replace('plan', 'P').replace('check', 'R') : '');
+        const state = j ? workState(j) : c.state,
+          m = j ? j.member : owner(c);
+        const info = j
+          ? j.from_step
+            ? t('Handoff from ', '交接自步骤 ', '引き継ぎ元 ') + j.from_step
+            : j.depends.length
+              ? t('After ', '依赖 ', '依存 ') + j.depends.join(', ')
+              : ''
+          : c.parent
+            ? '↳ ' + code(board.cards.find((k) => k.id === c.parent))
+            : c.project;
+        return `<button type="button" class="task" data-go="${slug(c, j)}">${dot(state)}<span class="code">${esc(id)}</span>
+ <span class="clip title">${esc(j ? jobTitle(j) : c.title)}</span>${j && j.attempts.length > 1 ? '<span class="lb-badge">' + t('Revised', '已返工', '修正済み') + '</span>' : ''}
+ ${!j && counts(c) ? '<small class="flex">' + icon('list') + counts(c) + '</small>' : ''}<span class="clip muted meta">${esc(info)}</span>
+ <span class="flex assignee">${who(m)}</span></button>`;
+      }
+      function decisionButtons(c) {
+        const action = (decision) => (route === 'desk' ? 'decide:' + decision + ':' + c.id : decision);
+        if (c.pending_notes?.length || childCards(c).some((x) => x.state !== 'done'))
+          return `<small>${c.pending_notes?.length ? t('Review queued', '队长复核已排队', '再確認を予約') : t('Finish subtasks first', '请先完成子任务', '子タスクの完了待ち')}</small>`;
+        const approve = btn(action('accept'), t('Approve', '验收通过', '承認'), 'primary', 'review');
+        return (c.call_count ?? logs(c).length) >= (board.settings?.max_calls ?? 16)
+          ? approve + '<small>' + t('Call limit reached', '已达调用上限', '呼び出し上限') + '</small>'
+          : approve + btn(action('rework'), t('Request changes', '退回修改', '修正依頼'), '', 'edit');
+      }
+      function decide(c, decision) {
+        if (decision === 'accept')
+          return confirmAction(
+            t('Approve', '验收通过', '承認'),
+            t(
+              'Mark this task complete after reviewing the result.',
+              '确认已检查交付结果，将此任务标记为完成。',
+              '結果を確認して完了します。',
+            ),
+            'accept',
+            c,
+          );
+        show(
+          t('Request changes', '退回修改', '修正依頼'),
+          `<strong>${code(c)} · ${esc(c.title)}</strong>
+          <label class="lb-field">${t('What needs to change?', '需要修改什么？', '修正箇所')}<textarea class="lb-input" name="note" rows="5" maxlength="1500" required autofocus></textarea></label>
+          <small>${t('This sends the previous result and your instructions for another run. Tools or workflow actions may repeat.', '将上次交付结果和修改要求一并发回，重新执行可能会重复调用工具或工作流中的外部操作。', '前回の成果と修正指示を再送します。ツールやワークフローの操作が再度実行される場合があります。')}</small>`,
+          submit('rework', t('Send and rerun', '发送并重新执行', '送信して再実行'), true),
+          (_, data) => ['rework', { id: c.id, note: data.note.trim(), confirmed: true }],
+        );
+      }
+      const teamFor = (c) => board.teams.find((x) => x.id === c.team);
+      function deskState(c) {
+        if (c.state === 'done') return 'done';
+        if (human(c) || c.flow?.reason === 'budget_exhausted' || c.feedback_reason === 'budget_exhausted')
+          return 'attention';
+        if (['running', 'queued'].includes(c.state) || c.pending_notes?.length) return 'running';
+        return c.state === 'review' ? 'review' : 'attention';
+      }
+      function delivery(c) {
+        const team = teamFor(c),
+          runs = logs(c),
+          latest = runs[0]?.a;
+        const output = last(c)?.output || c.flow?.summary;
+        const state = deskState(c);
+        const issue = c.feedback_reason || c.flow?.reason;
+        const reason = issue ? humanReason(issue) : latest?.reason && pretty(runs[0]);
+        return `<header class="row between">
+            <span class="flex fill muted">${team ? teamMark(team) : ''}<span class="clip">${esc(targetName(c))} · ${code(c)}</span></span>
+            ${btnToTask(c)}
+          </header>
+          <h1>${esc(c.title)}</h1>
+          <div class="row deskMeta">${dot(c.state)}${esc(status(c.state))} ${c.project ? ' · ' + esc(c.project) : ''}
+          ${c.origin ? ' · ' + t('Chat', '会话派单', 'チャット') : ''}
+          ${latest ? ' · ' + esc(latest.member?.name) : ''}
+          · ${t('Calls', '调用', '呼び出し')} ${esc(c.call_count ?? runs.length)}</div>
+          ${reason ? `<p class="bad copy">${esc(reason)}</p>` : ''}
+          ${output ? `<section class="previewResult"><h3 class="flex">${icon('review')} ${t('Delivery', '交付结果', '成果物')}</h3><div class="copy">${esc(output)}</div>${last(c)?.truncated ? `<small>${t('Truncated', '仅展示前 4000 字符', '先頭4000文字のみ')}</small>` : ''}</section>` : ''}
+          ${c.state === 'review' ? `<div class="decision row">${decisionButtons(c)}</div>` : ''}
+          <section><h3>${t('Brief and criteria', '任务说明与验收标准', '作業内容と完了条件')}</h3><div class="copy">${esc(c.brief)}</div></section>
+          ${state === 'attention' ? btnToTask(c, true) : ''}
+          ${
+            runs.length
+              ? `<section><h3>${t('Latest runs', '最近运行', '最近の実行')}</h3>${runs
+                  .slice(0, 3)
+                  .map((r) => runLine(r))
+                  .join('')}</section>`
+              : ''
+          }`;
+      }
+      function btnToTask(c, primary = false) {
+        return `<button type="button" data-go="${slug(c)}" class="${primary ? 'lb-button lb-primary' : 'link'}">${primary ? t('Handle task', '处理任务', '対応する') : t('Open task', '查看详情', '詳細')}${icon('right')}</button>`;
+      }
+      function desk() {
+        const buckets = [
+          ['review', status('review')],
+          ['attention', t('Needs me', '待我处理', '要対応')],
+          ['running', t('Running', '运行中', '実行中')],
+          ['done', status('done')],
+        ];
+        const filtered = board.cards.filter((c) =>
+          [code(c), c.title, c.project, teamFor(c)?.name, targetName(c), c.brief]
+            .join(' ')
+            .toLowerCase()
+            .includes(deskSearch.trim().toLowerCase()),
+        );
+        const groups = buckets.map(([key, title]) => ({
+          key,
+          title,
+          items: filtered.filter((c) => deskState(c) === key),
+        }));
+        const group =
+          groups.find((g) => g.key === deskScope) || groups.find((g) => g.items.length) || groups[0];
+        const focus = group.items.find((c) => c.id === deskCard) || group.items[0];
+        $('path').innerHTML = `<h2>${t('My work', '我的工作', '自分の仕事')}</h2>
+          <small class="muted fill clip">${t('All tasks', '全部任务', '全タスク')} · ${board.cards.length}</small>
+          <div class="searchField">${icon('search')}<input class="lb-input" id="filter" type="search" placeholder="${innerWidth < 540 ? t('Find', '搜索', '検索') : t('Search tasks', '搜索全部任务', 'タスクを検索')}" aria-label="${t('Search tasks', '搜索全部任务', 'タスクを検索')}" value="${esc(deskSearch)}"></div>`;
+        $('main').innerHTML = `<div class="desk">
+          <div class="buckets" role="group" aria-label="${t('Status', '状态', '状態')}">${groups.map((g) => `<button type="button" data-op="desk:${g.key}" aria-pressed="${group === g}">${dot(g.key === 'attention' ? 'failed' : g.key)}<span>${g.title}</span><b>${g.items.length}</b></button>`).join('')}</div>
+          ${
+            focus
+              ? `<div class="deskGrid"><div class="inbox">
+            ${group.items
+              .map((c) => {
+                const team = teamFor(c),
+                  a = logs(c)[0]?.a;
+                return `<button type="button" class="inboxItem" data-op="preview:${esc(c.id)}" aria-current="${c === focus}">
+                <span class="flex"><small class="clip fill">${esc(targetName(c))} · ${code(c)}</small><time>${stamp(c.accepted_at || a?.finished || a?.started || c.created)}</time></span>
+                <strong class="clip">${esc(c.title)}</strong>
+                <span class="flex"><span class="statusTag ${esc(c.state)}">${esc(status(c.state))}</span><span class="clip muted fill">${esc((last(c)?.output || c.flow?.summary || c.brief || '').trim())}</span></span>
+              </button>`;
+              })
+              .join('')}</div>
+            <article id="preview" class="paper" aria-live="polite">${delivery(focus)}</article></div>`
+              : `<div class="lb-empty empty big"><h2>${deskSearch ? t('No matching tasks', '没有匹配的任务', '一致するタスクがありません') : t('Nothing here yet', '这里暂无任务', 'タスクはありません')}</h2>${btn('tab:work', t('Browse tasks', '浏览任务', 'タスクを見る'), 'link', 'right')}</div>`
+          }
+          </div>`;
+        $('filter').oninput = (event) => {
+          deskSearch = event.target.value;
+          const pos = event.target.selectionStart;
+          deskScope = deskCard = '';
+          desk();
+          $('filter').focus();
+          $('filter').setSelectionRange(pos, pos);
+        };
+      }
+
+      function listing() {
+        const rows = filterRows(),
+          lanes = ['todo', 'running', 'review', 'done'];
+        const [kind, id] = scope.split(':');
+        const entity = { agent: agents, team: board.teams, workflow: flows }[kind]?.find(
+          (item) => item.id === id,
+        );
+        const scopeTitle =
+          views().find((v) => v[0] === scope)?.[1] ||
+          entity?.name ||
+          (kind === 'project'
+            ? scope.slice(8) || t('No project', '无项目', '未分類')
+            : t('Unavailable', '不可用', '利用不可'));
+        $('path').innerHTML =
+          `<div class="flex fill listTitle">${scope.startsWith('agent:') ? avatar(pickPerson(scope.slice(6))) : ''}<h2 class="clip">${esc(scopeTitle)}</h2><small class="counter">${rows.length}</small>${entity ? resource(kind, id, entity.name, true) : ''}${scope !== 'all' ? btn('scope:all', t('Clear filter', '清除筛选', 'フィルターを解除'), 'icon', 'close') : ''}</div>
+ <div class="searchField">${icon('search')}<input class="lb-input" id="filter" type="search" placeholder="${innerWidth < 475 ? t('Find', '搜索', '検索') : t('Search', '搜索任务', '検索')}" aria-label="${t('Search', '搜索任务', '検索')}" value="${esc(query)}"></div>
+ <div class="lb-tabs group" role="group" aria-label="${t('Layout', '布局', 'レイアウト')}">${[
+   ['list', t('List', '列表', 'リスト')],
+   ['board', t('Board', '看板', 'ボード')],
+ ]
+   .map(
+     ([id, label]) =>
+       `<button type="button" class="lb-tab" data-op="${id}" aria-pressed="${id === lastView}" aria-label="${label}">${icon(id)}<span>${label}</span></button>`,
+   )
+   .join('')}</div>`;
+        const empty = '<div class="lb-empty empty">' + t('No tasks', '暂无任务', 'タスクなし') + '</div>';
+        $('main').innerHTML =
+          lastView === 'list'
+            ? rows.length
+              ? ['failed', 'review', 'queued', 'running', 'submitting', 'todo', 'done']
+                  .map((state) => {
+                    const group = rows.filter((x) => x.state === state);
+                    return group.length
+                      ? `<section class="taskGroup"><div class="strip flex">${dot(state)} ${status(state)} <span class="counter">${group.length}</span></div>${group.map(lineItem).join('')}</section>`
+                      : '';
+                  })
+                  .join('')
+              : empty
+            : `<div class="kanban">${lanes
+                .map((state) => {
+                  const group = rows.filter(
+                    (c) =>
+                      (({ failed: 'todo', submitting: 'running', queued: 'running' })[c.state] || c.state) ===
+                      state,
+                  );
+                  return `<section class="lane" data-state="${state}"><h3 class="flex">${dot(state)} ${status(state)} <small>${group.length}</small></h3>${group.map((c) => `<article class="lb-card card"><button type="button" class="cardLink" data-go="${slug(c)}"><div class="flex between"><span class="code">${code(c)}</span><small class="${human(c) ? 'bad' : ''}">${esc(status(c.state === 'running' && c.flow && !c.attempts.length ? c.flow.phase : c.state))}</small></div><strong>${esc(c.title)}</strong>${c.project ? `<small class="flex">${icon('folder')}<span class="clip">${esc(c.project)}</span></small>` : ''}</button><div class="flex between">${taskTarget(c)}<small>${counts(c)}</small></div></article>`).join('') || empty}</section>`;
+                })
+                .join('')}</div>`;
+        $('filter').oninput = (e) => {
+          query = e.target.value;
+          const pos = e.target.selectionStart;
+          listing();
+          $('filter').focus();
+          $('filter').setSelectionRange(pos, pos);
+        };
+      }
+
+      function logs(c, j = null) {
+        const output = [];
+        for (const job of j ? [j] : allRows(c)) {
+          for (const [i, a] of job.attempts.entries()) {
+            output.push({ a, job: job === c ? null : job, c, index: i + 1 });
+          }
+        }
+        return output.sort((x, y) => y.a.started.localeCompare(x.a.started));
+      }
+      function pretty(row) {
+        const { a, job } = row;
+        if (job && (job.key === 'plan' || job.key.startsWith('check')) && a.output) {
+          try {
+            const doc = JSON.parse(a.output.replace(/^\x60{3}json\s*|\x60{3}$/g, ''));
+            return (
+              doc.summary ||
+              doc.steps?.map((step, i) => String(i + 1) + '. ' + step.task).join('\n') ||
+              a.output
+            );
+          } catch {}
+        }
+        return a.output || a.reason || status(a.status);
+      }
+      function runLine(row, compact = false) {
+        const { c, a, job, index } = row;
+        const label = job ? jobTitle(job) : c.title;
+        if (compact)
+          return `<div class="log"><button class="plain flex" data-log="${a.ref}">${dot(a.status)}<span class="clip fill">${esc(label)}</span><small>${duration(a)}</small></button><time>${esc(a.member.name)} · ${stamp(a.started)}${index > 1 ? ' · ×' + index : ''}</time></div>`;
+        return `<button class="task" data-log="${a.ref}">${dot(a.status)}<span class="code">${code(c)}</span><span class="title clip">${esc(label)} <small>· ${index}</small></span><small>${esc(status(a.status))}</small><span class="flex assignee">${who(a.member)}</span><time class="date">${stamp(a.started)}</time><small>${duration(a)}</small></button>`;
+      }
+      const elapsed = (ms) =>
+        ms < 60000
+          ? (ms / 1000).toFixed(1) + 's'
+          : Math.floor(ms / 60000) + 'm ' + Math.floor((ms % 60000) / 1000) + 's';
+      let showIdle = false;
+      function timeline(rows) {
+        const runs = rows.filter(({ a }) => !a.workflow).reverse();
+        if (!runs.length) return '';
+        const now = Date.now();
+        const stampMs = (value) => when(value)?.getTime();
+        const data = runs.map(({ a, job, index }) => {
+          const label = job
+            ? jobTitle(job)
+            : a.followup
+              ? t('Follow-up', '反馈复核', '再確認')
+              : t('Assignment', '指派执行', '割り当て');
+          const start = a.status === 'queued' ? null : stampMs(a.executed_at);
+          const finish = stampMs(a.finished) || (a.status === 'running' ? now : null);
+          const lane = job?.key === 'plan' || job?.key.startsWith('check') || a.followup ? 'lead' : 'work';
+          return { a, job, index, label, lane, start, finish };
+        });
+        const timed = data.filter((d) => d.start && d.finish >= d.start);
+        const first = Math.min(...timed.map((d) => d.start));
+        const intervals = [];
+        for (const { start, finish } of [...timed].sort((x, y) => x.start - y.start)) {
+          const last = intervals.at(-1);
+          if (last && start <= last.finish) last.finish = Math.max(last.finish, finish);
+          else intervals.push({ start, finish });
+        }
+        const offset = (ms) =>
+          showIdle
+            ? ms - first
+            : intervals.reduce((n, i) => n + Math.max(0, Math.min(i.finish, ms) - i.start), 0);
+        const span = timed.length ? offset(intervals.at(-1).finish) : 0;
+        const peak = Math.max(
+          0,
+          ...timed.map((d) => timed.filter((v) => v.start <= d.start && v.finish > d.start).length),
+        );
+        const clock = showIdle ? t('Elapsed', '含等待', '経過') : t('Active time', '实际执行', '稼働時間');
+        const toggle =
+          intervals.length > 1
+            ? `<div class="lb-tabs filters" role="group" aria-label="${t('Time scale', '时间轴范围', '時間軸')}"><button type="button" class="lb-tab" data-scale="active" aria-pressed="${!showIdle}">${t('Active only', '仅执行', '稼働のみ')}</button><button type="button" class="lb-tab" data-scale="elapsed" aria-pressed="${showIdle}">${t('Include idle', '含等待', '待機を含む')}</button></div>`
+            : '';
+        return `<section class="execution">
+          <div class="row between"><h3 class="flex">${icon('runs')}${t('Execution timeline', '执行轨迹', '実行タイムライン')}</h3>${toggle}</div>
+          <small class="axis-key" title="${t('Active time counts overlapping intervals once.', '多名成员同时执行的时间只计算一次。', '同時実行の時間は一度だけ数えます。')}">${runs.length} ${t('runs', '次执行', '回')}${peak > 1 ? ' · ' + t('Peak concurrency ', '最高并行 ', '最大並列 ') + peak : ''}${span ? ' · ' + clock + ' ' + elapsed(span) : ''}</small>
+          <div class="lb-card box lanes">
+            ${span ? `<div class="run-lane scale"><small>${t('Agent / Step', '智能体 / 步骤', '担当 / ステップ')}</small><small class="row between"><span>0s</span><span>${elapsed(span / 2)}</span><span>${elapsed(span)}</span></small><small>${t('Time', '用时', '時間')}</small></div>` : ''}
+            ${data
+              .map(({ a, job, index, label, lane, start, finish }) => {
+                const ok = start && finish >= start;
+                const left = ok ? (offset(start) * 100) / (span || 1) : 0;
+                const width = ok ? ((finish - start) * 100) / (span || 1) : 0;
+                const depends = job?.depends?.length
+                  ? ' · ' + t('After ', '依赖步骤 ', '依存 ') + job.depends.join(', ')
+                  : '';
+                const title =
+                  a.member.name +
+                  ' · ' +
+                  label +
+                  (index > 1 ? ' ×' + index : '') +
+                  depends +
+                  ' · ' +
+                  status(a.status);
+                const retry = index > 1 ? '<b class="run-repeat">×' + index + '</b>' : '';
+                const number = job && /^\d+$/.test(job.key) ? job.key + '. ' : '';
+                return `<button type="button" class="run-lane ${lane}" data-log="${esc(a.ref)}" title="${esc(title)}">
+               <span class="flex">${avatar(a.member)}<span class="fill"><span class="clip">${retry}${number}${esc(label)}</span><small class="clip">${esc(a.member.name)}${esc(depends)}</small></span></span>
+               <span class="track">${ok ? `<span class="segment ${esc(a.status)}" style="left:min(${left}%,calc(100% - 4px));width:${width}%"></span>` : `<small>${esc(status(a.status))}</small>`}</span>
+               <span class="flex">${ok ? elapsed(finish - start) : '—'}${icon('right')}</span></button>`;
+              })
+              .join('')}
+          </div></section>`;
+      }
+
+      function traceSteps(events) {
+        const steps = [],
+          calls = new Map();
+        const labels = {
+          'run.completed': t('Run completed', '执行完成', '実行完了'),
+          'run.failed': t('Run failed', '执行失败', '実行失敗'),
+          'run.cancelled': status('cancelled'),
+          'message.completed': t('Message completed', '消息生成完成', 'メッセージ完了'),
+          'message.delta': t('Streaming reply', '流式回复', '応答を生成中'),
+          'processor.log': t('Processor log', '处理器日志', '処理ログ'),
+          'action.requested': t('Action requested', '请求操作', '操作リクエスト'),
+          'state.updated': t('State updated', '已更新状态', '状態更新'),
+          'run.progress': t('Progress update', '进度更新', '進捗更新'),
+        };
+        const stages = {
+          prepare: t('Prepare', '准备任务', '準備'),
+          plan: jobTitle({ key: 'plan' }),
+          work: t('Execute step', '执行分工', '作業実行'),
+          review: t('Review', '审核成果', '成果の確認'),
+          followup: t('Follow-up', '复核反馈', '再確認'),
+          summarize: t('Summarize', '汇总成果', '要約'),
+          finalize: t('Finalize', '整理交付', '仕上げ'),
+        };
+        for (const e of events) {
+          const tool = e.type.startsWith('tool.');
+          if (e.type === 'tool.call.completed' && calls.has(e.call)) {
+            const pair = calls.get(e.call);
+            pair.end = e.at;
+            pair.last = e.seq;
+            pair.failed = pair.failed || e.failed;
+            pair.name ||= e.name;
+            if (pair.name) pair.label = pair.name;
+            pair.pending = false;
+            calls.delete(e.call);
+            continue;
+          }
+          const prev = steps.at(-1);
+          if (prev && prev.type === e.type && ['message.delta', 'processor.log'].includes(e.type)) {
+            prev.last = e.seq;
+            prev.end = e.at;
+            prev.count++;
+            continue;
+          }
+          const step = {
+            ...e,
+            tool,
+            count: 1,
+            failed: e.failed || e.type === 'run.failed',
+            label: tool
+              ? e.name || t('Tool call', '工具调用', 'ツール呼び出し')
+              : stages[e.stage] || labels[e.type] || t('Other event', '其他事件', 'その他'),
+            pending: e.type === 'tool.call.started',
+          };
+          if (step.pending && e.call) calls.set(e.call, step);
+          steps.push(step);
+        }
+        return steps;
+      }
+
+      function inspectRun(a) {
+        const root = $('run-trace');
+        if (missingAgent(a.member.id)) {
+          root.textContent = t(
+            'Agent unavailable. Only the saved receipt is available.',
+            'Agent 不可用，仅显示已保存的执行记录。',
+            'Agent が利用できないため保存済みの記録のみ表示します。',
+          );
+          return;
+        }
+        let more = false,
+          onlyTools = false,
+          loading = false,
+          meta = {},
+          timer,
+          failed = false;
+        const events = [];
+        const expandedSteps = new Set();
+        const visible = () => panel.open && root.isConnected;
+        const pending = ['queued', 'running', 'submitting'].includes(a.status);
+        let receiptPolls = 0;
+        async function updateReceipt() {
+          if (!visible()) return;
+          try {
+            const snapshot = await api('board');
+            if (!visible()) return;
+            const row = snapshot.cards.flatMap((c) => logs(c)).find((r) => r.a.ref === a.ref);
+            if (!row) return;
+            if (row.a.finished || row.a.reason) {
+              $('receipt-finished').textContent = stamp(row.a.finished) || '—';
+              $('receipt-id').textContent = row.a.run || '—';
+              if (row.a.output || row.a.reason) {
+                $('receipt-text').textContent = pretty(row);
+                $('receipt').hidden = false;
+              }
+              return;
+            }
+          } catch {
+            // The board may still be persisting the terminal schedule receipt.
+          }
+          if (visible() && ++receiptPolls < 5) timer = setTimeout(updateReceipt, 2000);
+        }
+        const stop = () => {
+          clearTimeout(timer);
+          if (pending) refresh(true, true);
+        };
+        panel.addEventListener('close', stop, { once: true });
+        function draw() {
+          for (const details of root.querySelectorAll('[data-step]')) {
+            if (details.open) expandedSteps.add(details.dataset.step);
+            else expandedSteps.delete(details.dataset.step);
+          }
+          const activeStep = document.activeElement?.closest('#run-trace [data-step]')?.dataset.step;
+          const steps = traceSteps(events);
+          const tools = steps.filter((s) => s.tool);
+          const shown = onlyTools ? tools : steps;
+          const live = meta.active && !failed;
+          const usage = meta.usage || {};
+          const time =
+            meta.finished && meta.started && meta.finished >= meta.started
+              ? elapsed(meta.finished - meta.started)
+              : '';
+          const metrics = [
+            [t('Agent time', 'Agent 用时', '実行時間'), time || (live ? status('running') : '—')],
+            [t('Events', '已载入事件', 'イベント'), events.length],
+            [t('Tool calls', '工具调用', 'ツール呼び出し'), tools.length],
+          ];
+          if (usage.total_tokens != null) metrics.push(['Tokens', usage.total_tokens.toLocaleString()]);
+          else {
+            if (usage.prompt_tokens != null)
+              metrics.push([t('Input tokens', '输入 Tokens', '入力トークン'), usage.prompt_tokens]);
+            if (usage.completion_tokens != null)
+              metrics.push([t('Output tokens', '输出 Tokens', '出力トークン'), usage.completion_tokens]);
+          }
+          const detail = (e) => {
+            const clock = Number.isFinite(e.at)
+              ? new Date(e.at * 1000).toLocaleTimeString('en-GB', { hour12: false })
+              : '—';
+            const state = e.failed
+              ? t('Failed', '失败', '失敗')
+              : e.pending
+                ? live
+                  ? status('running')
+                  : t('No result', '未上报结果', '結果なし')
+                : e.tool
+                  ? t('Succeeded', '成功', '成功')
+                  : '';
+            const sec = e.end != null && e.at != null && e.end > e.at ? '~' + (e.end - e.at) + 's' : '';
+            const badge = e.count > 1 ? '×' + e.count : state;
+            const sequence = '#' + e.seq + (e.last ? ' → #' + e.last : '');
+            const end = Number.isFinite(e.end)
+              ? new Date(e.end * 1000).toLocaleTimeString('en-GB', { hour12: false })
+              : '';
+            const paired = e.tool && e.type === 'tool.call.started' && !e.pending;
+            const eventType = paired ? 'tool.call.started → tool.call.completed' : e.type;
+            return `<li class="${e.tool ? 'tool' : ''} ${e.failed ? 'error' : ''}">
+              <details data-step="${esc(e.seq)}" ${expandedSteps.has(String(e.seq)) ? 'open' : ''}>
+                <summary>
+                  <time>${esc(clock)}</time><span class="pin">${icon(e.failed ? 'warn' : e.tool ? 'work' : e.type === 'run.completed' ? 'review' : e.type.startsWith('message.') ? 'note' : 'runs')}</span>
+                  <span class="evname">${esc(e.label)}</span><small>${esc(sec)} ${esc(badge)}</small>${icon('chevron')}
+                </summary>
+                <div class="stepInfo"><b>${esc(sequence)}</b> · ${esc(eventType)}
+                  <div>${esc(clock)}${end ? ' → ' + esc(end) : ''} ${e.name ? ' · ' + esc(e.name) : ''} ${esc(state)}</div>
+                </div>
+              </details>
+            </li>`;
+          };
+          const hint =
+            meta.status === 'queued'
+              ? status('queued')
+              : failed
+                ? t(
+                    'Could not read events. Check permissions or retry.',
+                    '无法读取事件，请检查运行记录权限或重试。',
+                    '権限を確認して再試行してください。',
+                  )
+                : !meta.id
+                  ? live
+                    ? t('Waiting for Agent…', '正在等待智能体启动…', '開始待ち…')
+                    : t(
+                        'No linked run in recent history.',
+                        '近期记录中没有找到对应的 Agent 执行。',
+                        '最近の履歴に該当する実行がありません。',
+                      )
+                  : !events.length
+                    ? t('No events reported yet.', '尚未收到运行事件。', 'イベントはまだありません。')
+                    : !more &&
+                        events.every((e) => ['run.completed', 'run.failed', 'run.cancelled'].includes(e.type))
+                      ? t(
+                          'Only the final event was reported. No intermediate steps are available.',
+                          'Runner 仅上报了最终状态，没有中间步骤记录。',
+                          '最終状態のみが報告されました。',
+                        )
+                      : '';
+          const y = root.querySelector('ol')?.scrollTop || 0;
+          const focused = root.contains(document.activeElement)
+            ? document.activeElement.dataset.filter
+            : null;
+          root.innerHTML = `<div class="measure">${metrics.map(([label, v]) => `<span><small>${label}</small><b>${esc(v)}</b></span>`).join('')}</div>
+            <div class="row between trace-head"><div class="flex"><strong>${t('Run events', '运行事件', '実行イベント')}</strong>
+            ${live ? `<small class="live">${dot('running')} LIVE</small>` : ''}</div>
+            ${tools.length ? `<div class="lb-tabs filters" role="group" aria-label="${t('Event filter', '筛选事件', 'イベント絞り込み')}"><button type="button" class="lb-tab" data-filter="all" aria-pressed="${!onlyTools}">${t('All', '全部', 'すべて')}</button><button type="button" class="lb-tab" data-filter="tools" aria-pressed="${onlyTools}">${t('Tools', '工具', 'ツール')} · ${tools.length}</button></div>` : ''}</div>
+            ${shown.length ? `<ol>${shown.map(detail).join('')}</ol>` : ''}
+            ${hint ? `<p class="trace-hint" role="status">${hint}</p>` : ''}
+            ${more || failed ? `<button type="button" class="link" data-next>${failed ? t('Retry', '重试', '再試行') : t('Load more', '加载更多事件', 'さらに読み込む')}</button>` : ''}`;
+          if (root.querySelector('ol')) root.querySelector('ol').scrollTop = y;
+          if (activeStep)
+            root.querySelector('[data-step="' + activeStep + '"] summary')?.focus({ preventScroll: true });
+          if (focused) root.querySelector('[data-filter="' + focused + '"]')?.focus({ preventScroll: true });
+          $('current-run').innerHTML = dot(meta.status || a.status) + esc(status(meta.status || a.status));
+          if (meta.id) $('agent-link').textContent = meta.id;
+        }
+        async function read() {
+          if (!visible() || loading) return;
+          if (document.hidden) {
+            timer = setTimeout(read, 3000);
+            return;
+          }
+          loading = true;
+          failed = false;
+          try {
+            const body = { ref: a.ref };
+            if (events.length) body.after = events.at(-1).seq;
+            const data = await api('trace', body);
+            if (!visible()) return;
+            if (meta.id && data.id !== meta.id) throw Error();
+            meta = data;
+            for (const e of data.items) if (e.seq > (events.at(-1)?.seq ?? -1)) events.push(e);
+            more = data.has_more;
+            if (data.status === 'queued' || a.status === 'queued' || data.status === 'running') {
+              for (const lane of document.querySelectorAll('button.run-lane')) {
+                if (lane.dataset.log !== a.ref) continue;
+                const track = lane.querySelector('.track');
+                if (data.status === 'queued')
+                  track.innerHTML = '<small>' + esc(status('queued')) + '</small>';
+                else if (track.querySelector('small'))
+                  track.querySelector('small').textContent = status(data.status);
+              }
+            }
+            if (data.active && !more) timer = setTimeout(read, 2500);
+            else if (pending && !more) updateReceipt();
+          } catch {
+            failed = true;
+          } finally {
+            loading = false;
+            if (visible()) draw();
+          }
+        }
+        root.onclick = (e) => {
+          const node = e.target.closest('button');
+          if (!node) return;
+          if (node.dataset.filter) {
+            onlyTools = node.dataset.filter === 'tools';
+            draw();
+          }
+          if (node.hasAttribute('data-next')) {
+            node.disabled = true;
+            read();
+          }
+        };
+        read();
+      }
+      function runContext(c, job, a) {
+        const flow = c.flow;
+        const followup = !job && Array.isArray(a.followup) && a.followup.length > 0;
+        if (!flow || a.workflow || (!job && !followup)) return '';
+
+        // Read the frozen assignment. A later handoff may use the same card and a different roster.
+        const leader = flow.planner.member;
+        const member = a.member;
+        const isLead = followup || job.key === 'plan' || job.key.startsWith('check');
+        const purpose = followup
+          ? t(
+              'Review the delivery in light of feedback',
+              '根据反馈复核交付结果',
+              'フィードバックを踏まえて成果を再確認',
+            )
+          : job.key === 'plan'
+            ? t('Break down the goal and assign work', '拆解目标并分派任务', '目標を分解して作業を割り当てる')
+            : job.key.startsWith('check')
+              ? job.checkpoint
+                ? t(
+                    'Check progress and decide the next step',
+                    '复核当前进展并决定下一步',
+                    '進捗を確認して次の作業を決定',
+                  )
+                : t('Review delivery against the goal', '对照目标审核交付结果', '目標に照らして成果を確認')
+              : job.title;
+        const direct = flow.collaboration === 'direct';
+        const rows = [
+          [t('Team', '所属小队', 'チーム'), flow.team_name],
+          [t('Agent', '执行成员', '担当'), member.name],
+          [
+            t('Position', '身份', '立場'),
+            isLead ? t('Leader', '队长', 'リーダー') : t('Member', '成员', 'メンバー'),
+          ],
+          [t('Role', '分工', '役割'), member.role],
+          ...(!isLead ? [[t('Leader', '队长', 'リーダー'), leader.name]] : []),
+          [
+            t('Handoff mode', '协作方式', '連携方法'),
+            direct
+              ? t('Member handoff', '成员直接交接', 'メンバー間で引き継ぐ')
+              : t('Leader assigns', '由队长派活', 'リーダーが割り当て'),
+          ],
+          [t('Instructions', '小队指令', 'チームの指示'), flow.instructions],
+          [t('Task', '任务目标', 'タスク'), code(c) + ' · ' + c.title],
+          [t('This step', '本步目标', 'このステップの目標'), purpose],
+          [
+            t('Dependencies', '前置步骤', '依存ステップ'),
+            job?.depends?.map((n) => code(c) + '.' + n).join(', '),
+          ],
+        ];
+        return `<details class="runContext"><summary>${t('Team context for this run', '本轮小队上下文', '今回のチームコンテキスト')}</summary>
+         <dl>${rows.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value || '—')}</dd>`).join('')}</dl></details>`;
+      }
+      function runDetails(ref) {
+        const r = board.cards.flatMap((c) => logs(c)).find((row) => row.a.ref === ref);
+        if (!r) return;
+        const { c, job, a } = r;
+        show(
+          job ? jobTitle(job) : c.title,
+          `<div class="row between"><span class="flex">${who(a.member)}</span><span class="flex" id="current-run">${dot(a.status)}${esc(status(a.status))}</span></div>
+           ${runContext(c, job, a)}
+           ${a.workflow ? renderFlow(a) : `<div id="run-trace"><small class="lb-loading" role="status">${t('Loading events…', '正在读取事件…', '読み込み中…')}</small></div>`}
+           <div id="receipt" class="trace-output" ${a.output || a.reason ? '' : 'hidden'}><small>${t('Result', '执行结果', '結果')}</small><div class="copy" id="receipt-text">${esc(pretty(r))}</div></div>
+           <details><summary>${t('Timing and identifiers', '时间与运行编号', '時間と実行ID')}</summary>
+             <small>${t('Submitted', '提交时间', '提出日時')} · ${stamp(a.started)} · ${t('Finished', '完成时间', '完了日時')} · <span id="receipt-finished">${stamp(a.finished) || '—'}</span><br>Schedule · ${esc(a.schedule || a.ref)}<br>Run · <span id="receipt-id">${esc(a.run || '—')}</span>${a.workflow ? '' : `<br>Agent run · <span id="agent-link">${esc(a.agent_run || '—')}</span>`}</small></details>`,
+          submit('locate', t('View task', '查看任务', 'タスクを開く'), true),
+          () => {
+            go(slug(c, job));
+          },
+        );
+        panel.scrollTop = 0;
+        if (!a.workflow) inspectRun(a);
+      }
+
+      const flags = () => [
+        [
+          'wake_comments',
+          'note',
+          t('Review comments', '评论唤醒队长', 'コメントを再確認'),
+          t(
+            'Batch new feedback for the leader. Up to three extra runs per task.',
+            '合并新反馈后请队长复核，每张任务卡最多追加 3 次运行。',
+            '新しい意見をまとめてリーダーに渡します。追加は最大3回です。',
+          ),
+        ],
+        [
+          'notify_chat',
+          'link',
+          t('Notify original chat', '完成后通知原会话', '元の会話に通知'),
+          t(
+            'For new bot requests, send only the task number and status, once.',
+            '仅新 Bot 派单生效。向原私聊或群聊发送一次任务号和状态。',
+            '新しいボット依頼の番号と状態だけを元の会話に一度送ります。',
+          ),
+        ],
+      ];
+      const overridden = (team, key) => Object.hasOwn(team?.overrides || {}, key);
+      const source = (team, key) =>
+        overridden(team, key)
+          ? t('Team override', '小队自定义', 'チーム独自')
+          : t('Plugin default', '继承插件配置', 'プラグイン設定');
+      const toggleName = (value) => (value ? t('On', '已开启', '有効') : t('Off', '未开启', '無効'));
+      const languageNames = { en: 'English', zh: '中文', ja: '日本語' };
+      const languageLabel = () => t('Notification language', '通知语言', '通知言語');
+      function switches(team) {
+        const defaults = board.settings?.defaults || {};
+        const language = team?.overrides?.notice_language || '';
+        return `<div class="switchList">${flags()
+          .map(([key, glyph, label, help]) => {
+            const custom = overridden(team, key);
+            const value = custom ? team.overrides[key] : defaults[key];
+            return `<div class="setting" data-setting="${key}">
+              <label>${icon(glyph)}<span><b>${label}</b><small>${help}</small></span>
+              <input class="lb-switch" type="checkbox" role="switch" name="${key}" ${value ? 'checked' : ''}></label>
+              <select class="lb-select" name="source:${key}" aria-label="${label} · ${t('Source', '配置来源', '設定元')}">
+                ${option('inherit', source(null, key) + ' · ' + toggleName(defaults[key]), custom ? '' : 'inherit')}
+                ${option('override', t('Team override', '小队自定义', 'チーム独自'), custom ? 'override' : '')}
+              </select></div>`;
+          })
+          .join('')}</div>
+          <label class="lb-field" data-setting="notice_language">${languageLabel()}
+          <select class="lb-select" name="notice_language">${option('', source(null, 'notice_language') + ' · ' + languageNames[defaults.notice_language || 'en'], language)}${Object.entries(
+            languageNames,
+          )
+            .map(([id, label]) => option(id, label, language))
+            .join('')}</select></label>`;
+      }
+      function suite(team) {
+        const rows = flags();
+        if (team.notify_chat) rows.push(['notice_language', 'note', languageLabel(), '']);
+        const settings = board.settings || {};
+        return `<section class="suite"><div class="row between"><h3>${t('Collaboration', '协作设置', '連携設定')}</h3>
+          ${btn('inherit', t('Reset all teams to defaults', '全部小队恢复继承', '全チームを既定値に戻す'), 'link', 'refresh')}</div>
+          <div class="lb-card box">${rows
+            .map(
+              ([key, glyph, label, help]) =>
+                `<button class="feature" data-op="editTeam">${icon(glyph)}<span class="fill"><b>${label}</b><small>${help}</small></span><span class="source"><small>${source(team, key)}</small><b>${key === 'notice_language' ? esc(languageNames[team[key]]) : toggleName(team[key])}</b></span>${icon('right')}</button>`,
+            )
+            .join('')}</div>
+          <p class="muted">${t('Concurrent runs', '并发上限', '同時実行')} ${esc(settings.max_concurrent ?? 8)} · ${t('Calls per task', '单任务调用上限', 'タスクごとの呼び出し')} ${esc(settings.max_calls ?? 16)} · ${t('Automatic revisions', '自动返工上限', '自動修正回数')} ${esc(settings.max_revisions ?? 1)}</p>
+          </section>`;
+      }
+      function resetOverrides() {
+        const defaults = board.settings?.defaults || {};
+        show(
+          t('Reset all teams to defaults', '全部小队恢复继承', '全チームを既定値に戻す'),
+          `<p class="copy">${t('Clear custom collaboration settings on every team. This can enable leader review or chat notifications. Wait for current runs to finish first.', '将清除全部小队的协作自定义设置。继承后可能开启评论复核或会话通知。请先等待运行结束。', '全チームの独自設定を解除します。コメントの再確認や通知が有効になる場合があります。実行が終わってから変更してください。')}</p>
+            <strong>${t('Teams', '小队', 'チーム')} · ${board.teams.length}</strong>
+            <div class="lb-card box">${flags()
+              .map(
+                ([key, , label]) =>
+                  `<div class="prop"><span>${label}</span><b>${toggleName(defaults[key])}</b></div>`,
+              )
+              .join('')}
+            <div class="prop"><span>${languageLabel()}</span><b>${esc(languageNames[defaults.notice_language || 'en'])}</b></div></div>`,
+          submit('inherit', t('Reset all teams', '确认全部恢复继承', '全チームに適用'), true),
+          () => ['inherit', { confirmed: true }],
+        );
+      }
+      function strategy(team, editable) {
+        const modes = [
+          [
+            'leader',
+            t('Leader assigns', '由队长派活', 'リーダーが割り当て'),
+            t(
+              'The leader reviews each round and chooses who works next.',
+              '每轮由队长核对结果，再决定下一步交给谁。',
+              '各ラウンドの結果を確認し、リーダーが次の担当を選びます。',
+            ),
+          ],
+          [
+            'direct',
+            t('Member handoff', '成员直接交接', 'メンバー間で引き継ぐ'),
+            t(
+              'The leader starts the work. Members can pass it on. Exceptions return to the leader.',
+              '队长先派活，成员可直接把成果交给下一位，异常时再交回队长。',
+              '最初にリーダーが依頼し、メンバーが次の担当へ直接引き継ぎます。例外はリーダーに戻ります。',
+            ),
+          ],
+        ];
+        const value = team?.collaboration || 'leader';
+        return `<div class="lb-card policies">${modes
+          .map(([key, label, help]) => {
+            const selected = value === key;
+            const content = `<span><b>${label}</b><small>${help}</small></span>`;
+            return editable
+              ? `<label class="policy"><input type="radio" name="collaboration" value="${key}" ${selected ? 'checked' : ''}>${content}</label>`
+              : `<button type="button" class="policy ${selected ? 'chosen' : ''}" data-op="collaboration:${key}" aria-pressed="${selected}">${icon(selected ? 'check' : 'right')}${content}</button>`;
+          })
+          .join('')}</div>`;
+      }
+      async function changeCollaboration(mode) {
+        const team = current();
+        if (!team || busy || team.collaboration === mode) return;
+        busy = true;
+        const top = $('main').scrollTop;
+        try {
+          board = await api('collaboration', { id: team.id, collaboration: mode, revision: board.revision });
+          $('notice').textContent = '';
+          render();
+          $('main').scrollTop = top;
+          document.querySelector('.policy[aria-pressed=true]')?.focus({ preventScroll: true });
+        } catch (error) {
+          $('notice').textContent = error.message;
+          await loadBoard();
+        } finally {
+          busy = false;
+        }
+      }
+      async function previewContext(id) {
+        const team = current(),
+          person = byId(team.members, id);
+        if (!person) return;
+        show(
+          t('Context preview', '上下文预览', 'コンテキストのプレビュー'),
+          `<div class="flex">${who(person)}<small>${esc(person.role)}</small></div>
+          <small>${t('Only granted tools are available. Task inputs and progress are added at runtime.', '执行时仅提供实际获授权的工具，具体任务和进度会在运行时补充。', '実行時にタスクと進捗を追加します。権限が付与されたツールのみ利用できます。')}</small>
+          <section id="contextBody" aria-live="polite" class="lb-loading">${t('Loading…', '正在加载…', '読み込み中…')}</section>`,
+          submit('close', t('Close', '关闭', '閉じる'), true),
+          () => {
+            panel.close();
+          },
+        );
+        const container = $('contextBody');
+        try {
+          const data = await api('preview', { team: team.id, agent: id });
+          container.innerHTML = `<h3>${t('Role context', '角色上下文', '役割のコンテキスト')}</h3><pre class="copy">${esc(data.context || '—')}</pre>
+          <h3>${t('Team instructions', '小队指令', 'チーム指示')}</h3><div class="copy">${esc(data.instructions || '—')}</div>`;
+        } catch (error) {
+          container.textContent = error.message;
+        } finally {
+          container.classList.remove('lb-loading');
+        }
+      }
+      function overview() {
+        if (route === 'runs') {
+          const history = board.cards
+            .flatMap((c) => logs(c))
+            .sort((a, b) => b.a.started.localeCompare(a.a.started));
+          $('path').innerHTML =
+            `<h2 class="fill">${t('Execution history', '执行记录', '実行履歴')} <small>${history.length}</small></h2>`;
+          $('main').innerHTML =
+            history.map((r) => runLine(r)).join('') ||
+            `<p class="lb-empty empty">${t('No runs', '暂无执行记录', '履歴なし')}</p>`;
+          return;
+        }
+        const team = current();
+        $('path').innerHTML =
+          (team ? btn('backTeam', t('Back', '返回', '戻る'), 'icon', 'back') : '') +
+          `<h2 class="fill clip">${team ? esc(team.name) : t('Teams', '小队', 'チーム')}</h2>` +
+          (team
+            ? btn('editTeam', t('Edit team', '编辑小队', 'チーム編集'), '', 'edit')
+            : btn('addTeam', t('New team', '新建小队', '新規チーム'), '', 'plus'));
+        if (!team) {
+          $('main').innerHTML =
+            `<div class="groupGrid">${board.teams.map((o) => `<button class="lb-card teamTile" data-op="open:team:${esc(o.id)}"><span class="flex">${teamMark()}<strong class="clip fill">${esc(o.name)}</strong>${icon('right')}</span><span class="copy">${esc(o.description || byId(o.members, o.leader)?.name)}</span><small>${o.members.length} ${t('members', '位成员', '人')} · ${board.cards.filter((c) => c.team === o.id).length} ${t('tasks', '个任务', 'タスク')}</small></button>`).join('')}</div>`;
+          if (!board.teams.length)
+            $('main').innerHTML =
+              `<div class="lb-empty empty big"><h2>${t('Create a team', '组建第一支小队', 'チームを作成')}</h2>${t('Select a leader and members from existing Agents. You can also assign tasks directly to an Agent or workflow.', '从已有 Agent 中指定队长与成员。也可直接把任务交给 Agent 或工作流。', '既存の Agent からメンバーとリーダーを選択します。Agent やワークフローにも直接依頼できます。')}</div>`;
+          return;
+        }
+        const items = board.cards.filter((c) => c.team === team.id),
+          history = items.flatMap((c) => logs(c)).sort((a, b) => b.a.started.localeCompare(a.a.started));
+        $('main').innerHTML =
+          `<article class="paper teamPage"><header class="row between"><div class="fill"><h1 class="flex">${teamMark()}<span class="clip">${esc(team.name)}</span></h1><p class="muted copy">${esc(team.description)}</p></div>${btn('scope:team:' + team.id, t('View tasks', '查看任务', 'タスクを表示') + ' ' + items.length, 'link', 'right')}</header>
+        ${catalogNote()}
+        ${incomplete(team) ? `<p class="bad" role="status">${t('An Agent is unavailable. Edit the team to replace or remove them before assigning new team tasks.', '有成员不可用。请在「编辑小队」中更换或移除该成员后再向小队派单。', '利用できないメンバーがいます。次の依頼の前にチーム編集で変更または削除してください。')}</p>` : ''}
+        <div class="teamColumns"><div>
+        <section><h3>${t('Members', '小队成员', 'メンバー')} <small>${team.members.length}</small></h3>
+        <div class="lb-card box">${[...team.members]
+          .sort((a, b) => Number(b.id === team.leader) - Number(a.id === team.leader))
+          .map((m) => {
+            const active = history.filter(
+              (r) => r.a.member.id === m.id && ['running', 'queued', 'submitting'].includes(r.a.status),
+            ).length;
+            return `<div class="person flex">${avatar(m)}<div class="fill">${resource('agent', m.id, m.name)} ${m.id === team.leader ? '<span class="lb-badge">' + t('Leader', '队长', 'リーダー') + '</span>' : ''}<p class="muted copy">${esc(m.role)}</p></div>
+           ${!byId(agents, m.id) ? '' : `<small class="wide">${active ? status('running') + ' ' + active : t('Idle', '空闲', '待機')}</small>${btn('context:' + m.id, t('Preview', '预览上下文', '内容を確認'), 'link', 'note')}`}</div>`;
+          })
+          .join('')}</div></section>
+        <section><h3>${t('Handoff mode', '协作方式', '連携方法')}</h3>${strategy(team, false)}<small>${t('Applies to new assignments.', '切换后对新派发的任务生效。', '次の依頼から適用されます。')}</small></section>
+        <section><h3>${t('Instructions', '小队指令', '指示')}</h3><p class="brief copy">${esc(team.instructions || t('No instructions yet', '暂未设置', '未設定'))}</p></section>
+        </div><div>${suite(team)}
+        <section><h3>${t('Recent work', '最近运行', '最近の実行')}</h3>${
+          history
+            .slice(0, 6)
+            .map((r) => runLine(r, true))
+            .join('') || `<small>${t('No runs', '暂无运行', '実行履歴なし')}</small>`
+        }</section>
+        </div></div></article>`;
+      }
+      function activity(c, j) {
+        let items = [];
+        const action = (time, kind, html) => {
+          if (time) items.push({ time, kind, html });
+        };
+        const person = t('Workspace member', '工作区成员', 'ワークスペースのメンバー');
+        for (const note of c.comments || []) {
+          if (j && note.step !== j.key) continue;
+          const label = jobs(c).find((x) => x.key === note.step);
+          action(
+            note.at,
+            'notes',
+            `<strong>${note.source === 'member' ? esc(note.member) : note.source === 'tool' ? t('Agent tool', '智能体工具', 'エージェントツール') : person}</strong> ${note.review_requested ? '<span class="lb-badge">' + t('Leader review', '已提醒队长', '再確認') + '</span>' : ''} ${label ? '<small> · ' + esc(jobTitle(label)) + '</small>' : ''}<div class="comment copy">${esc(note.text)}</div>`,
+          );
+        }
+        for (const row of logs(c, j)) {
+          const { a, job, index } = row;
+          const what = a.followup
+            ? t('Leader follow-up', '队长复核反馈', 'フィードバックの確認')
+            : job
+              ? jobTitle(job)
+              : a.workflow
+                ? t('Workflow run', '执行工作流', 'ワークフロー実行')
+                : t('Direct assignment', '直接派单', '直接依頼');
+          if (a.note)
+            action(
+              a.started,
+              'notes',
+              `<strong>${person}</strong><div class="comment copy"><b class="lb-badge">@${esc(a.member.name)}</b> ${esc(a.note)}</div>`,
+            );
+          action(
+            a.started,
+            'events',
+            `<span class="muted">${t('Assigned to', '派给', '担当')} </span><b>${esc(a.member.name)}</b> · ${esc(what)} ${index > 1 ? '<span class="lb-badge">×' + index + '</span>' : ''}`,
+          );
+          if (a.finished)
+            action(
+              a.finished,
+              'events',
+              `<div class="row"><strong>${esc(a.member.name)}</strong>${dot(a.status)}<span>${esc(status(a.status))} · ${esc(what)}</span></div>
+      <details data-entry="${a.ref}"><summary>${t('See result', '展开结果', '結果を開く')}</summary><p class="comment copy">${esc(pretty(row))}</p></details>`,
+            );
+        }
+        if (!j) {
+          action(c.created, 'events', t('Task created', '创建了任务', 'タスクを作成'));
+          action(c.accepted_at, 'events', t('Approved', '人工验收通过', '承認済み'));
+        }
+        items.sort((a, b) => when(b.time) - when(a.time));
+        const visible = items.filter((e) => stream === 'all' || stream === e.kind);
+        return `<section><div class="row between"><h3>${t('Activity', '动态', 'アクティビティ')}</h3><div class="group flex">${[
+          ['all', t('All', '全部', 'すべて')],
+          ['notes', t('Comments', '评论', 'コメント')],
+          ['events', t('Runs', '执行', '実行')],
+        ]
+          .map(([k, label]) => btn('feed:' + k, label, 'plain ' + (stream === k ? 'sel' : '')))
+          .join('')}</div></div>
+ ${visible.map((e) => `<div class="event"><b class="avatar ${e.kind === 'notes' ? 'a1' : 'a3'}">${icon(e.kind === 'notes' ? 'note' : 'clock')}</b><div class="inner"><time>${stamp(e.time)}</time><div class="event-content">${e.html}</div></div></div>`).join('') || '<p class="lb-empty empty">' + t('No activity yet', '暂无动态', '履歴なし') + '</p>'}</section>`;
+      }
+      function taskActions(c, j) {
+        if (j) return btn('parent', t('Parent task', '返回父任务', '親タスク'), '', 'back');
+        if (c.pending_notes?.length && c.state === 'review')
+          return '<span class="lb-badge">' + t('Review queued', '队长复核已排队', '再確認を予約') + '</span>';
+        const lost = jobs(c).find((x) => x.state === 'submitting');
+        if (lost || c.state === 'submitting') return btn('receipt', status('submitting'), 'primary', 'link');
+        if (c.state === 'queued') return btn('stop', t('Leave queue', '取消排队', '待機を解除'), '', 'clock');
+        if (c.state === 'done') return btn('remove', t('Remove', '移除', '削除'), 'ghost bad');
+        if (c.state === 'running') {
+          return c.flow && ['planning', 'checking', 'working'].includes(c.flow.phase)
+            ? btn('stop', t('Stop queue', '停止后续派单', '新規割り当てを停止'), '', '')
+            : btn('sync', t('Refresh', '刷新', '更新'), '', 'refresh');
+        }
+        let result = c.state === 'review' ? decisionButtons(c) : '';
+        if (c.state === 'todo' && c.team && !c.owner && incomplete(teamFor(c)))
+          return btn(
+            'open:team:' + c.team,
+            t('Check unavailable members', '查看不可用成员', 'メンバーを確認'),
+            'primary',
+            'team',
+          );
+        if (c.state === 'todo' && !c.team && !c.origin && c.owner && missingAgent(c.owner))
+          return btn(
+            'props',
+            t('Choose another Agent', '重新选择执行对象', '担当を選び直す'),
+            'primary',
+            'edit',
+          );
+        if (c.state === 'todo' && !targetOf(c))
+          return btn('props', t('Choose assignee', '选择执行对象', '担当を選択'), 'primary', 'plus');
+        if (c.workflow) {
+          if (['todo', 'failed'].includes(c.state))
+            result += btn(
+              'coordinate',
+              c.state === 'failed'
+                ? t('Run again', '重新执行', '再実行')
+                : t('Run workflow', '执行工作流', '実行'),
+              'primary',
+              'flow',
+            );
+        } else {
+          if (c.state === 'todo' && c.team && !c.owner)
+            result += btn('coordinate', t('Assign to team', '交给小队', 'チームに依頼'), 'primary', 'team');
+          if (participants(c).length)
+            result += btn(
+              'dispatch',
+              c.state === 'review'
+                ? t('Hand off', '交接', '引き継ぎ')
+                : c.team && !c.owner
+                  ? t('Choose member', '指定成员', '担当を選択')
+                  : t('Dispatch', '派发执行', '実行'),
+              c.state === 'todo' && c.owner ? 'primary' : '',
+            );
+        }
+        return result;
+      }
+      function properties(c, j) {
+        const state = j ? workState(j) : c.state;
+        const rows = logs(c, j).filter((r) => j || includeJobs || !r.job);
+        const prop = (name, val) =>
+          `<div class="prop"><span>${name}</span><div class="val">${val}</div></div>`;
+        const time = rows.reduce((total, r) => {
+          const start = when(r.a.executed_at),
+            end = when(r.a.finished);
+          return total + (start && end ? Math.max(0, end - start) : 0);
+        }, 0);
+        $('side').innerHTML =
+          `<h4>${t('Properties', '属性', 'プロパティ')} ${j || isPending(c) ? '' : btn('props', t('Edit', '编辑', '編集'), 'icon', 'edit')}</h4>
+ ${prop(t('Status', '状态', '状態'), '<span class="flex">' + dot(state) + esc(status(state)) + '</span>')}
+ ${prop(t('Assignee', '执行对象', '担当'), j ? resource('agent', j.member.id, j.member.name) : taskTarget(c))}
+ ${c.team && (j || targetOf(c)?.kind !== 'team') ? prop(t('Team', '小队', 'チーム'), resource('team', c.team, teamFor(c)?.name)) : ''}
+ ${!j ? prop(t('Calls', '调用次数', '呼び出し'), esc(c.call_count ?? logs(c).length) + ' / ' + esc(board.settings?.max_calls ?? 16)) : ''}
+ ${!j && c.notification ? prop(t('Chat notice', '会话通知', '会話に通知'), esc({ pending: t('Pending', '待发送', '待機中'), sent: t('Sent', '已发送', '送信済み'), disabled: t('Off', '未发送', '無効'), unconfirmed: t('Unconfirmed', '待核实', '要確認') }[c.notification])) : ''}
+ ${prop(t('Project', '项目', 'プロジェクト'), esc(c.project || '—'))}
+ ${j && j.depends.length ? prop(t('Needs', '前置任务', '依存'), j.depends.map((n) => btn('dep:' + n, code(c) + '.' + n, 'link')).join('')) : ''}
+ <h4>${t('Execution log', '执行日志', '実行ログ')} <span>${rows.length}${time ? ' · ' + t('Total ', '累计 ', '合計 ') + elapsed(time) : ''}</span></h4>
+ ${!j && c.flow ? '<label class="flex muted"><input type="checkbox" id="includeJobs" ' + (includeJobs ? 'checked' : '') + '>' + t('Include steps', '包含编排步骤', 'ステップを含む') + '</label>' : ''}
+ ${rows.map((r) => runLine(r, true)).join('') || '<div class="lb-empty empty">' + t('No runs', '暂无运行', '履歴なし') + '</div>'}
+ ${!j && ['failed', 'todo'].includes(c.state) ? btn('remove', t('Remove task', '移除任务', '削除'), 'ghost bad') : ''}`;
+        if ($('includeJobs'))
+          $('includeJobs').onchange = (e) => {
+            includeJobs = e.target.checked;
+            properties(c, j);
+          };
+      }
+      function detail(c, j) {
+        const parent = j ? c : board.cards.find((k) => k.id === c.parent);
+        const title = j ? jobTitle(j) : c.title,
+          id = code(c) + (j ? '.' + j.key.replace('plan', 'P').replace('check', 'R') : '');
+        $('path').innerHTML =
+          btn('return', t('Back', '返回', '戻る'), 'icon', 'back') +
+          `<span class="code">${id}</span><span class="clip fill muted wide">${esc(title)}</span>${taskActions(c, j)}${btn('side', t('Properties', '属性', 'プロパティ'), 'icon', 'side')}`;
+        const rows = logs(c, j),
+          attempt = last(j || c);
+        const output = j ? rows.length && pretty(rows[0]) : attempt?.output || c.flow?.summary;
+        const kids = childCards(c);
+        const retry = j && j.revision_note;
+        const summary = output
+          ? `<div class="lb-card result"><h3>${icon('review')}${t('Delivery', '交付结果', '成果物')}</h3><div class="copy">${esc(output)}</div>${attempt?.truncated ? '<small>' + t('Truncated', '仅展示前 4000 字符', '先頭4000文字のみ') + '</small>' : ''}</div>`
+          : '';
+        const flow = c.flow;
+        const pill = flow
+          ? `<span class="lb-badge ${flow.phase === 'ready' ? 'lb-success' : flow.reason ? 'lb-warning' : ''}">${esc(status(flow.phase))}</span>`
+          : '';
+        const steps =
+          !j && flow
+            ? `<section><div class="row between"><h3>${t('Team steps', '小队分工', 'チーム作業')} · ${flow.steps.filter((s) => s.state === 'review').length}/${flow.steps.length || '—'}</h3>${pill}</div>${flow.reason ? '<p class="bad">' + esc(humanReason(flow.reason)) + '</p>' : ''}
+ <div class="lb-card box">${jobs(c)
+   .map((job) => taskRow(c, job))
+   .join('')}</div></section>`
+            : '';
+        const children =
+          !j && !parent
+            ? `<section><div class="row between"><h3>${t('Subtasks', '子任务', '子タスク')} <small>${kids.filter((x) => x.state === 'done').length}/${kids.length}</small></h3>${c.state === 'done' ? '' : btn('sub', t('Add subtask', '添加子任务', '追加'), 'ghost', 'plus')}</div>
+ ${kids.length ? '<div class="lb-card box">' + kids.map((k) => taskRow(k)).join('') + '</div>' : ''}</section>`
+            : '';
+        $('main').innerHTML =
+          `<article class="paper">${parent ? btn('parent', '↖ ' + code(parent) + ' · ' + parent.title, 'link clip') : ''}
+ <h1>${esc(title)}</h1>
+ ${!j && c.state === 'queued' ? `<div class="info flex">${icon('clock')}${status('queued')} · ${t('Starts when a slot opens', '有空位后自动开始', '空き次第開始')}</div>` : ''}
+ ${!j && c.feedback_reason ? '<p class="bad copy">' + esc(humanReason(c.feedback_reason)) + '</p>' : ''}
+ ${summary}
+ <p class="copy brief">${esc(j ? j.member.role + ' · ' + status(workState(j)) : c.brief)}</p>
+ ${retry ? '<div class="info">' + esc(t('Change requested: ', '返工要求：', '修正依頼：') + retry) + '</div>' : ''}
+ ${!j ? renderFlow(attempt) : ''}${timeline(rows)}${steps}${children}${activity(c, j)}</article>`;
+        properties(c, j);
+        $('side').hidden = !sideOpen;
+        composer(c, j);
+      }
+
+      // Unnamed controls also carry team members and their roles.
+      function formState() {
+        return JSON.stringify(
+          [...form.querySelectorAll('input,textarea,select')].map((el) => [el.name, el.value, el.checked]),
+        );
+      }
+      let savedForm = '',
+        backdropDown = false;
+      function dismiss() {
+        if (busy || !panel.open) return;
+        if (savedForm === formState()) return panel.close();
+        const issue = form.querySelector('.issue');
+        issue.innerHTML = `<span>${t('Discard unsaved changes?', '放弃未保存的修改？', '変更を破棄しますか？')}</span>
+        <button type="button" class="lb-button" id="keepEditing">${t('Keep editing', '继续编辑', '編集を続ける')}</button>
+        <button type="button" class="lb-button bad" id="discard">${t('Discard', '放弃修改', '破棄')}</button>`;
+        $('discard').onclick = () => {
+          if (!busy) panel.close();
+        };
+        $('keepEditing').onclick = () => {
+          issue.replaceChildren();
+          form.querySelector('input:not([type=hidden]),textarea,select')?.focus();
+        };
+        $('keepEditing').focus();
+        issue.scrollIntoView({ block: 'center' });
+      }
+      function backdrop(event) {
+        if (event.target !== panel || event.button !== 0) return false;
+        const { left, right, top, bottom } = panel.getBoundingClientRect();
+        return (
+          event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+        );
+      }
+      panel.addEventListener('pointerdown', (e) => {
+        backdropDown = e.isPrimary && backdrop(e);
+      });
+      panel.addEventListener('pointercancel', () => {
+        backdropDown = false;
+      });
+      panel.addEventListener('click', (e) => {
+        if (backdropDown && backdrop(e)) dismiss();
+        backdropDown = false;
+      });
+      panel.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        dismiss();
+      });
+      function show(title, fields, actions, onSubmit) {
+        delete form.dataset.confirmed;
+        delete form.dataset.watching;
+        formRevision = board.revision;
+        form.innerHTML =
+          '<header class="lb-row between"><h2 class="lb-title" id="dialog-title">' +
+          esc(title) +
+          '</h2><button type="button" class="ghost" id="close" aria-label="' +
+          t('Close', '关闭', '閉じる') +
+          '">✕</button></header>' +
+          fields +
+          '<p class="issue" role="alert"></p><footer class="lb-row actions">' +
+          actions +
+          '</footer>';
+        $('close').onclick = dismiss;
+        backdropDown = false;
+        queueMicrotask(() => {
+          savedForm = formState();
+        });
+        form.onsubmit = async (event) => {
+          event.preventDefault();
+          if (busy) return;
+          busy = true;
+          form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+          try {
+            const change = await onSubmit(
+              event.submitter?.value || '',
+              Object.fromEntries(new FormData(form)),
+            );
+            if (!change) return;
+            const [op, data] = change;
+            board = await api(op, { ...data, revision: formRevision });
+            if (op === 'team') {
+              if (route !== 'team') teamBack = route;
+              selected = data.id || board.teams.at(-1).id;
+              go('team');
+            }
+            if (op === 'dispatch') drafts.delete(route);
+            if (op === 'accept' || op === 'rework') {
+              deskCard = '';
+              if (!board.cards.some((card) => deskState(card) === deskScope)) deskScope = '';
+            }
+            if (op === 'project') {
+              scope = 'project:' + data.name;
+              query = '';
+              go(lastView);
+            }
+            if (op === 'card') {
+              go(slug(board.cards[0]));
+            }
+            if (op === 'remove') {
+              drafts.delete(route);
+              go(lastView);
+            }
+            $('notice').textContent = '';
+            if (panel.open) panel.close();
+            render();
+          } catch (err) {
+            form.querySelector('.issue').textContent = err.message;
+            await loadBoard();
+          } finally {
+            busy = false;
+            form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+          }
+        };
+        if (!panel.open) panel.showModal();
+        panel.scrollTop = 0;
+      }
+      const submit = (name, title, primary = false) =>
+        '<button type="submit" value="' +
+        name +
+        '" class="' +
+        (name === 'remove' ? 'lb-button lb-danger' : primary ? 'lb-button lb-primary' : 'lb-button') +
+        '">' +
+        title +
+        '</button>';
+      async function teamDialog(team) {
+        if (busy || !board) return;
+        busy = true;
+        try {
+          await catalog();
+          if (agents.length < 2 && !team)
+            throw Error(
+              t(
+                'Create at least two Agents first.',
+                '请先在处理器中创建至少两位 Agent。',
+                '先に Agent を2つ以上作成してください。',
+              ),
+            );
+          const fields =
+            catalogNote() +
+            '<label class="lb-field">' +
+            t('Team name', '小队名称', 'チーム名') +
+            '<input class="lb-input" name="name" required maxlength="80" value="' +
+            esc(team?.name) +
+            '"></label>' +
+            `<label class="lb-field">${t('What this team does', '小队职责', 'チームの役割')}<textarea class="lb-input" name="description" maxlength="360" rows="2" placeholder="${t('Describe when an Agent should choose this team.', '例如，负责产品体验评估、用户访谈和需求分析，便于 Agent 选择小队。', 'Agent がこのチームを選ぶ判断材料を記入してください。')}">${esc(team?.description)}</textarea></label>
+            <div id="rosterFields"><div class="row between"><h3>` +
+            t('Agent and role', '成员与分工', '担当と役割') +
+            '</h3><button class="lb-button" id="addPerson" type="button">＋ ' +
+            t('Add member', '添加成员', 'メンバーを追加') +
+            '</button></div><div id="people"></div><label class="lb-field" id="leadField">' +
+            t('Team leader', '小队队长', 'リーダー') +
+            '<select class="lb-select" id="leader" name="leader" required></select></label></div>' +
+            '<section><h3>' +
+            t('Handoff mode', '协作方式', '連携方法') +
+            '</h3>' +
+            strategy(team, true) +
+            '</section>' +
+            '<label class="lb-field">' +
+            t('Team instructions', '协作规则', 'チームのルール') +
+            '<textarea class="lb-input" maxlength="1200" rows="2" name="instructions" placeholder="' +
+            t(
+              'When should the leader ask for help?',
+              '例如，资料不足时交由人工确认，不猜测数据。',
+              '例：情報が不足しているときは人に確認する',
+            ) +
+            '">' +
+            esc(team?.instructions) +
+            '</textarea></label>' +
+            '<section><h3>' +
+            t('Collaboration', '协作设置', '連携設定') +
+            '</h3>' +
+            switches(team) +
+            '</section>';
+          show(
+            team ? t('Edit team', '编辑小队', 'チーム編集') : t('New team', '新建小队', '新規チーム'),
+            fields,
+            submit('team', t('Save team', '保存小队', '保存'), true),
+            (_, data) => {
+              if (!data.leader)
+                throw Error(t('Choose a leader.', '请选择队长。', 'リーダーを選択してください。'));
+              const members = [...$('people').children].map((row) => ({
+                id: row.querySelector('select').value,
+                role: row.querySelector('input').value,
+              }));
+              if (members.some((m) => !byId(agents, m.id)))
+                throw Error(
+                  t(
+                    'Replace or remove unavailable members.',
+                    '请更换或移除不可用的成员。',
+                    '利用できないメンバーを変更または削除してください。',
+                  ),
+                );
+              return [
+                'team',
+                {
+                  id: team?.id,
+                  name: data.name,
+                  leader: data.leader,
+                  description: data.description.trim(),
+                  collaboration: data.collaboration,
+                  instructions: data.instructions,
+                  overrides: {
+                    ...Object.fromEntries(
+                      flags()
+                        .filter(([key]) => data['source:' + key] === 'override')
+                        .map(([key]) => [key, !!data[key]]),
+                    ),
+                    ...(data.notice_language ? { notice_language: data.notice_language } : {}),
+                  },
+                  members,
+                },
+              ];
+            },
+          );
+          function roster(active = $('leader').value) {
+            const people = [...$('people').querySelectorAll('select')];
+            $('addPerson').hidden = people.length >= Math.min(12, agents.length);
+            $('leader').innerHTML =
+              option('', t('Choose a leader', '请选择队长', 'リーダーを選択'), active) +
+              (people.length > 1
+                ? people
+                    .map((item) => option(item.value, item.selectedOptions[0].textContent, active))
+                    .join('')
+                : '');
+          }
+          function add(person) {
+            if (
+              $('people').children.length >= Math.min(12, Math.max(agents.length, team?.members.length || 0))
+            )
+              return;
+            const row = document.createElement('div');
+            const used = [...$('people').querySelectorAll('select')].map((s) => s.value);
+            const active = person?.id || agents.find((a) => !used.includes(a.id))?.id;
+            row.innerHTML =
+              '<select class="lb-select" aria-label="Agent">' +
+              agents.map((a) => option(a.id, a.name, active)).join('') +
+              '</select><input class="lb-input" required maxlength="40" aria-label="' +
+              t('Role', '分工', '役割') +
+              '" placeholder="' +
+              t('Role', '分工，例如审核', '役割') +
+              '" value="' +
+              esc(person?.role) +
+              '"><button type="button" class="ghost" aria-label="' +
+              t('Remove', '移除', '削除') +
+              '">−</button>';
+            if (person && !agents.some((a) => a.id === active))
+              row
+                .querySelector('select')
+                .insertAdjacentHTML(
+                  'afterbegin',
+                  option(active, person.name + ' (' + t('Missing', '不可用', '利用不可') + ')', active),
+                );
+            row.querySelector('button').onclick = () => {
+              row.remove();
+              roster();
+            };
+            row.querySelector('select').onchange = () => roster();
+            $('people').append(row);
+            roster();
+          }
+          (team?.members?.length ? team.members : [null, null]).forEach(add);
+          function modeChanged() {
+            form.querySelector('[data-setting=notice_language]').hidden = !form.elements.notify_chat.checked;
+          }
+          for (const [key] of flags()) {
+            const toggle = form.elements.namedItem(key),
+              source = form.elements.namedItem('source:' + key);
+            toggle.onchange = () => {
+              source.value = 'override';
+              modeChanged();
+            };
+            source.onchange = () => {
+              if (source.value === 'inherit') toggle.checked = !!board.settings?.defaults?.[key];
+              modeChanged();
+            };
+          }
+          modeChanged();
+          roster(team?.leader || agents[0]?.id);
+          $('addPerson').onclick = () => add();
+        } catch (err) {
+          $('notice').textContent = err.message;
+        } finally {
+          busy = false;
+        }
+      }
+
+      function humanReason(code) {
+        const reasons = {
+          budget_exhausted: t(
+            'Call limit reached. Review the result before continuing.',
+            '已达到调用上限，请人工核对已有成果。',
+            '呼び出し上限に達しました。成果を確認してください。',
+          ),
+          queued_target_unavailable: t(
+            'Assignee changed while queued. Review the task.',
+            '排队期间执行对象发生变化，请核对任务。',
+            '待機中に担当が変更されました。タスクをご確認ください。',
+          ),
+          invalid_handoff: t(
+            'Invalid handoff. The leader will review it.',
+            '成员交接无效，交回队长处理。',
+            '引き継ぎを確認できないためリーダーが対応します。',
+          ),
+          handoff_limit: t(
+            'Handoff limit reached. Returned to leader.',
+            '达到交接上限，已交回队长。',
+            '引き継ぎ回数の上限に達したためリーダーに戻しました。',
+          ),
+          stopped_by_member: t('Stopped by a team member', '已由成员停止后续派单', 'メンバーが停止しました'),
+          run_failed: t('An assignment failed', '有步骤执行失败，请查看详情', '実行失敗'),
+          revision_limit: t(
+            'Revision limit reached',
+            '已达到自动返工上限，请人工决定下一步',
+            '修正上限に達しました',
+          ),
+          leader_requested_help: t('Leader requested help', '队长请求人工判断', 'リーダーの確認依頼'),
+          member_unavailable: t('Agent unavailable', '成员已不可用', 'メンバーを利用できません'),
+          incomplete_output: t(
+            'Output missing or truncated',
+            '结果缺失或被截断，请检查后再交接',
+            '出力が不完全です',
+          ),
+        };
+        return (
+          reasons[code] ||
+          t('Please check the plan', '请核对编排结果', '計画を確認してください') + ' · ' + code
+        );
+      }
+
+      function render() {
+        if (!board) return;
+        const { c, j } = work();
+        $('frame').classList.toggle('wideLayout', board.settings?.wide !== false);
+        $('frame').classList.toggle('deskView', route === 'desk');
+        document.documentElement.classList.toggle('neutral', board.settings?.color_mode === 'neutral');
+        head();
+        $('side').hidden = true;
+        $('compose').hidden = true;
+        $('rail').hidden = route === 'desk';
+        $('path').hidden = false;
+        if (route === 'desk') return desk();
+        rail();
+        if (c) detail(c, j);
+        else if (['team', 'runs'].includes(route)) overview();
+        else listing();
+      }
+      function composer(c, j) {
+        const area = $('compose'),
+          key = slug(c, j),
+          draft = drafts.get(key) || { text: '', agent: '' };
+        const feedback = !!(
+          teamFor(c)?.wake_comments &&
+          teamFor(c)?.leader === c.flow?.planner.member.id &&
+          ['review', 'running'].includes(c.state) &&
+          c.flow.phase !== 'stopping' &&
+          c.attempts.length < 3 &&
+          c.attempts.every((a) => a.followup)
+        );
+        const allow = !j && participants(c).length > 0 && ['review', 'failed', 'todo'].includes(c.state);
+        area.hidden = false;
+        const hint = allow
+          ? t(
+              'Leave a comment or select @ to assign a new run',
+              '留下评论，或选择 @ 成员发起新一轮任务',
+              'コメントを残すか、@ で次の担当を選択',
+            )
+          : t('Leave a comment', '留下评论…', 'コメントを入力');
+        area.innerHTML = `<div><div id="options" hidden></div><textarea class="lb-input" maxlength="1500" rows="2" id="message" aria-label="${hint}" placeholder="${hint}">${esc(draft.text)}</textarea><div class="flex between">
+ ${
+   allow || feedback
+     ? '<select class="lb-select" id="mention" aria-label="' +
+       t('Mention', '选择成员', '担当者') +
+       '">' +
+       (feedback
+         ? option('', t('Ask leader', '请队长复核', '再確認を依頼'), draft.agent) +
+           option('silent', t('Comment only', '仅评论', 'コメントのみ'), draft.agent)
+         : option('', t('Comment only', '仅评论', 'コメントのみ'), draft.agent)) +
+       (allow
+         ? participants(c)
+             .map((m) => option(m.id, '@ ' + m.name, draft.agent))
+             .join('')
+         : '') +
+       '</select>'
+     : '<span></span>'
+ }
+ <div class="flex"><small class="wide">Ctrl ↵</small><button class="lb-button lb-primary" id="send"></button></div></div></div>`;
+        const update = () => {
+          const agent = $('mention')?.value || '',
+            text = $('message').value;
+          drafts.set(key, { text, agent });
+          $('send').textContent =
+            feedback && !agent
+              ? t('Send for review', '评论并提醒', '確認を依頼')
+              : agent && agent !== 'silent'
+                ? t('Review dispatch', '确认派单…', '依頼を確認')
+                : t('Comment', '发表评论', 'コメント');
+          $('send').disabled = !text.trim();
+        };
+        const menu = $('options');
+        $('message').oninput = () => {
+          update();
+          const input = $('message');
+          const typed = allow && input.value.slice(0, input.selectionStart).match(/(?:^|\s)@([^\s@]*)$/);
+          const results = typed
+            ? participants(c).filter((m) =>
+                (m.name + ' ' + m.role).toLowerCase().includes(typed[1].toLowerCase()),
+              )
+            : [];
+          menu.hidden = !results.length;
+          if (menu.hidden) return;
+          const end = input.selectionStart;
+          menu.innerHTML = results
+            .map(
+              (m) =>
+                '<button type="button" data-member="' +
+                esc(m.id) +
+                '">' +
+                who(m) +
+                '<small>' +
+                esc(m.role) +
+                '</small></button>',
+            )
+            .join('');
+          menu.onclick = (event) => {
+            const person = event.target.closest('[data-member]');
+            if (!person) return;
+            $('mention').value = person.dataset.member;
+            input.setRangeText('', end - typed[1].length - 1, end, 'end');
+            menu.hidden = true;
+            input.focus();
+            update();
+          };
+        };
+        if ($('mention'))
+          $('mention').onchange = () => {
+            menu.hidden = true;
+            update();
+          };
+        $('message').onkeydown = (e) => {
+          if (!menu.hidden && e.key === 'Escape') {
+            menu.hidden = true;
+            return;
+          }
+          if (!menu.hidden && e.key === 'ArrowDown') {
+            e.preventDefault();
+            menu.querySelector('button')?.focus();
+            return;
+          }
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing) {
+            e.preventDefault();
+            $('send').click();
+          }
+        };
+        $('send').onclick = async () => {
+          if (busy) return;
+          const draft = drafts.get(key);
+          if (draft?.agent && draft.agent !== 'silent') {
+            dispatchForm(c, draft);
+            return;
+          }
+          busy = true;
+          try {
+            const response = await api('comment', {
+              id: c.id,
+              text: draft.text,
+              step: j?.key,
+              silent: !feedback || draft.agent === 'silent',
+              revision: board.revision,
+            });
+            board = response;
+            drafts.delete(key);
+            stream = 'all';
+            $('notice').textContent = '';
+            render();
+            $('main').querySelector('.event')?.scrollIntoView({ block: 'nearest' });
+          } catch (err) {
+            $('notice').textContent = err.message;
+            await loadBoard();
+          } finally {
+            busy = false;
+          }
+        };
+        update();
+      }
+      function projectField(value) {
+        return `<label class="lb-field">${t('Project', '项目', 'プロジェクト')}<input class="lb-input" name="project" maxlength="60" list="projects" value="${esc(value)}" placeholder="${t('Choose or enter a project', '选择或输入项目名称', '選択または新規入力')}"><datalist id="projects">${projects()
+          .map((p) => option(p, p))
+          .join('')}</datalist></label>`;
+      }
+      function metadata(c, parent) {
+        const target = c && targetOf(c);
+        const chosen = c
+          ? target
+            ? target.kind + ':' + target.id
+            : ''
+          : route === 'team' && selected
+            ? 'team:' + selected
+            : scope;
+        const group = (title, kind, items) =>
+          items.length
+            ? `<optgroup label="${title}">${items.map((item) => option(kind + ':' + item.id, item.name, chosen)).join('')}</optgroup>`
+            : '';
+        const assigning = !c || (c.state === 'todo' && !c.origin && !c.attempts.length);
+        const key = target && target.kind;
+        const changed =
+          key === 'workflow' && c.workflow.updated_at !== byId(flows, c.workflow.id)?.updated_at;
+        const missing =
+          target && !byId({ team: board.teams, agent: agents, workflow: flows }[key], target.id);
+        return (
+          (parent ? '' : projectField(c?.project ?? (scope.startsWith('project:') ? scope.slice(8) : ''))) +
+          (assigning
+            ? `${catalogNote()}<label class="lb-field">${t('Assignee', '执行对象', '担当')}<select class="lb-select" name="target">
+            ${option('', t('Unassigned', '暂不指派', '未割当'), chosen)}
+            ${missing ? option(chosen, targetName(c) + ' · ' + t('Unavailable', '不可用', '利用不可'), chosen) : ''}
+            ${group(t('Teams', '小队', 'チーム'), 'team', board.teams)}${group('Agent', 'agent', agents)}${group(t('Workflows', '工作流', 'ワークフロー'), 'workflow', flows)}
+            </select></label>
+            ${changed ? `<p class="bad">${t('The workflow changed. Check it before saving the new revision.', '工作流已变更，请核对后再保存新版本。', 'ワークフローが変更されました。保存前に確認してください。')}</p>` : ''}
+            <small>${t('Saving never starts work. Confirm execution on the task. Only enabled message workflows can be selected.', '保存后请在任务详情确认执行。可选工作流需已启用，且以「收到消息」为起点。', 'タスクを保存後、詳細画面で実行を確認します。有効なメッセージ起点のワークフローのみ選択できます。')}</small>`
+            : `<small>${esc(targetName(c))} · ${t('Only unstarted board tasks can be reassigned.', '仅未执行的看板任务可更换执行对象。', '未実行のボードタスクのみ担当変更できます。')}</small>`)
+        );
+      }
+      function targetFields(data, c) {
+        const { target, ...rest } = data;
+        if (target === undefined) return rest;
+        const [kind, id] = target.split(':');
+        const wf = kind === 'workflow' ? byId(flows, id) : null;
+        if (target && !byId({ team: board.teams, agent: agents, workflow: flows }[kind] || [], id))
+          throw Error(
+            t('Choose an available assignee.', '请选择可用的执行对象。', '有効な担当を選択してください。'),
+          );
+        return {
+          ...rest,
+          team: kind === 'team' ? id : c?.team && c.owner === id ? c.team : '',
+          owner: kind === 'agent' ? id : '',
+          workflow_id: wf?.id || '',
+          workflow_version: wf?.updated_at,
+        };
+      }
+      function editProperties(c) {
+        show(
+          t('Properties', '任务属性', 'プロパティ'),
+          metadata(c, c.parent),
+          submit('properties', t('Save', '保存', '保存'), true),
+          (_, data) => ['properties', { id: c.id, ...targetFields(data, c) }],
+        );
+      }
+      function newProject() {
+        show(
+          t('New project', '新建项目', '新規プロジェクト'),
+          `<label class="lb-field">${t('Project name', '项目名称', 'プロジェクト名')}<input name="name" class="lb-input" required autofocus maxlength="60"></label>`,
+          submit('project', t('Create project', '创建项目', '作成'), true),
+          (_, data) => ['project', { name: data.name.trim() }],
+        );
+      }
+      function newTask(parent) {
+        show(
+          parent
+            ? t('New subtask', '添加子任务', '子タスクを追加')
+            : t('New task', '新建任务', 'タスクを作成'),
+          `${parent ? '<p class="muted">' + code(parent) + ' / ' + esc(parent.title) + '</p>' : ''}
+ <label class="lb-field">${t('Title', '任务标题', 'タイトル')}<input class="lb-input" name="title" maxlength="120" required autofocus></label>
+ <label class="lb-field">${t('Brief and acceptance criteria', '任务说明与验收标准', '作業内容と完了条件')}<textarea class="lb-input" name="brief" required rows="4" maxlength="4000"></textarea></label>
+ ${metadata(null, parent)}`,
+          submit('card', t('Create task', '创建任务', '作成'), true),
+          (_, data) => ['card', { parent: parent?.id, ...targetFields(data) }],
+        );
+      }
+      function dispatchForm(c, draft = {}) {
+        const members = participants(c);
+        const chosen =
+          draft.agent || (!last(c) ? c.owner : null) || members.find((m) => m.id !== last(c)?.member.id)?.id;
+        const unavailable =
+          (chosen && !byId(members, chosen)) || (!draft.agent && c.owner && !byId(members, c.owner));
+        const offer = c.flow?.summary || c.attempts.some((a) => a.status === 'completed');
+        show(
+          t('Assign a run', '指派执行', '実行を依頼'),
+          `<strong>${esc(c.title)}</strong><label class="lb-field">${t('Agent', '执行成员', '担当')}<select class="lb-select" name="agent" required>${unavailable ? option('', t('Select a replacement', '请选择替代成员', '新しい担当を選択'), '') : ''}${members.map((m) => option(m.id, m.name + (m.role ? ' · ' + m.role : ''), unavailable ? '' : chosen)).join('')}</select></label>
+ <label class="lb-field">${t('Instructions', '补充要求', '依頼内容')}<textarea class="lb-input" name="note" maxlength="1500" rows="4">${esc(draft.text)}</textarea></label>
+ ${offer ? '<label class="row"><input style="width:auto" type="checkbox" name="include">' + t('Include the last reviewed output', '我已核对，附上上次成功的结果', '前回の成果を確認して添付する') + '</label>' : ''}
+ <small>${t('The Agent receives the task and your instructions. Only authorized tools are available to scheduled runs.', '成员将收到原任务和补充要求，仅可使用本次调度已获授权的工具。', '依頼と追加指示を担当者に渡します。スケジュールで許可されたツールだけが利用できます。')}</small>`,
+          submit('dispatch', t('Dispatch', '派发执行', '実行'), true),
+          (_, data) => [
+            'dispatch',
+            { id: c.id, agent: data.agent, note: data.note, include_previous: !!data.include },
+          ],
+        );
+      }
+      function confirmAction(title, explanation, op, c) {
+        show(
+          title,
+          `<strong>${esc(c.title)}</strong><p class="copy">${esc(explanation)}</p>`,
+          submit(op, title, true),
+          () => [op, { id: c.id, confirmed: true }],
+        );
+      }
+      function receive(c) {
+        const missing = jobs(c).find((x) => x.state === 'submitting');
+        show(
+          status('submitting'),
+          `<p>${t('Match this reference in Schedules and enter its UUID.', '请到定时任务中核对下方名称，填写对应的任务 UUID。', 'スケジュール名を照合し、UUIDを入力してください。')}</p><span class="copy">AgentTeam / ${esc(last(missing || c).ref)}</span><input class="lb-input" name="schedule" placeholder="UUID" required>`,
+          submit('reconcile', t('Reconnect', '恢复跟踪', '再接続'), true) +
+            '<button formnovalidate value="unlinked">' +
+            t('No schedule found', '未找到任务', '未登録') +
+            '</button>',
+          (action, data) => {
+            if (action === 'unlinked' && form.dataset.confirmed !== 'missing') {
+              form.dataset.confirmed = 'missing';
+              form.querySelector('.issue').textContent = t(
+                'Press again to mark as failed. No resubmission.',
+                '再次点击将标记为失败，不会重派。',
+                '再度押すと失敗として記録します。',
+              );
+              return;
+            }
+            return [action, { ...data, id: c.id, job: missing?.key, confirmed: true }];
+          },
+        );
+      }
+      $('head').addEventListener('keydown', (e) => {
+        if (!e.target.matches('[role="tab"]') || busy) return;
+        const tabs = [...$('head').querySelectorAll('[role="tab"]')];
+        const i = tabs.indexOf(e.target);
+        const next = {
+          ArrowRight: (i + 1) % tabs.length,
+          ArrowLeft: (i + tabs.length - 1) % tabs.length,
+          Home: 0,
+          End: tabs.length - 1,
+        }[e.key];
+        if (!Number.isInteger(next)) return;
+        e.preventDefault();
+        tabs[next].click();
+      });
+      function action(op) {
+        const { c, j } = work();
+        if (op.startsWith('desk:')) {
+          deskScope = op.slice(5);
+          deskCard = '';
+          desk();
+          $('main').scrollTop = 0;
+          $('main').querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
+          return;
+        }
+        if (op.startsWith('preview:')) {
+          deskCard = op.slice(8);
+          const task = board.cards.find((x) => x.id === deskCard);
+          if (!task) return;
+          deskScope = deskState(task);
+          if (narrowView.matches) return go(slug(task));
+          for (const row of document.querySelectorAll('.inboxItem'))
+            row.setAttribute('aria-current', String(row.dataset.op === op));
+          $('preview').innerHTML = delivery(task);
+          $('preview').scrollTop = 0;
+          return;
+        }
+        if (op.startsWith('decide:')) {
+          const [, decision, id] = op.split(':');
+          const task = board.cards.find((x) => x.id === id);
+          if (task) decide(task, decision);
+          return;
+        }
+        if (op.startsWith('collaboration:')) return changeCollaboration(op.split(':')[1]);
+        if (op === 'inherit') return resetOverrides();
+        if (op.startsWith('open:')) return openResource(...op.slice(5).split(':'));
+        if (op.startsWith('assign:')) return editProperties(byId(board.cards, op.slice(7)));
+        if (op.startsWith('context:')) return previewContext(op.slice(8));
+        if (op === 'addProject') return newProject();
+        if (op === 'backTeam') {
+          selected = '';
+          return go(teamBack);
+        }
+        if (op === 'menu') {
+          navOpen = !navOpen;
+          rail();
+          return;
+        }
+        if (op === 'sync') {
+          refresh(true);
+          return;
+        }
+        if (op === 'addTeam') {
+          teamDialog(null);
+          return;
+        }
+        if (op === 'editTeam') {
+          teamDialog(current());
+          return;
+        }
+        if (op === 'new') {
+          newTask();
+          return;
+        }
+        if (op === 'side') {
+          sideOpen = !sideOpen;
+          $('side').hidden = !sideOpen;
+          return;
+        }
+        if (op === 'list' || op === 'board') {
+          go(op);
+          return;
+        }
+        if (op.startsWith('scope:')) {
+          scope = op.slice(6);
+          query = '';
+          go(lastView);
+          return;
+        }
+        if (op.startsWith('tab:')) {
+          scope = 'all';
+          query = '';
+          if (op === 'tab:team') {
+            selected = '';
+            teamBack = 'team';
+          }
+          go(op === 'tab:work' ? lastView : op.slice(4));
+          $('head').querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+          return;
+        }
+        if (!c) return;
+        if (op === 'return' || op === 'parent') {
+          const parent = j ? c : board.cards.find((p) => p.id === c.parent);
+          go(parent ? slug(parent) : returnView);
+          return;
+        }
+        if (op.startsWith('dep:'))
+          go(
+            slug(
+              c,
+              jobs(c).find((n) => n.key === op.slice(4)),
+            ),
+          );
+        if (op.startsWith('feed:')) {
+          stream = op.slice(5);
+          const section = $('main').querySelector('.paper>section:last-child');
+          section.outerHTML = activity(c, j);
+          return;
+        }
+        if (op === 'sub') newTask(c);
+        if (op === 'props') return editProperties(c);
+        if (op === 'dispatch') dispatchForm(c);
+        if (op === 'coordinate' && c.workflow) {
+          const flow = c.workflow;
+          confirmAction(
+            t('Run workflow', '确认执行工作流', '実行を確認'),
+            (c.state === 'failed'
+              ? t(
+                  'Check the previous run for side effects before retrying. ',
+                  '上次执行可能已经产生外部操作，请核对后再重试。',
+                  '再実行前に前回の処理を確認してください。',
+                )
+              : '') +
+              flow.name +
+              ' · ' +
+              flow.steps +
+              t(' nodes', ' 个节点', ' ノード') +
+              '\n\n' +
+              t(
+                'The title and brief will be sent to the saved workflow. Its configured actions and tools may run. Text replies will be returned here for approval.',
+                '任务标题和描述将作为输入。工作流按已保存的配置执行，可能调用工具或执行外部操作。文字回复会回到这里，等待你验收。',
+                'タスクのタイトルと説明を渡し、設定した操作やツールを実行します。テキストの返信をここで確認できます。',
+              ),
+            'coordinate',
+            c,
+          );
+          return;
+        }
+        if (op === 'coordinate')
+          confirmAction(
+            t('Confirm assignment', '确认交给小队', '実行を確認'),
+            leader().name +
+              ' · ' +
+              leader().role +
+              '\n\n' +
+              t(
+                `The leader can plan up to four initial steps. Members can exchange results. Further handoffs are limited to eight total steps. Up to ${board.settings?.max_revisions ?? 1} automatic revisions and ${board.settings?.max_calls ?? 16} calls. You approve delivery.`,
+                `队长初次最多拆分 4 步，允许成员共享成果，含后续交接共计最多 8 步。自动返工上限 ${board.settings?.max_revisions ?? 1} 轮，单任务最多调用 ${board.settings?.max_calls ?? 16} 次。最后由你验收。`,
+                `最初は最大4ステップ、引き継ぎを含めて最大8ステップです。メンバー間で成果を共有できます。自動修正は最大${board.settings?.max_revisions ?? 1}回、呼び出しは最大${board.settings?.max_calls ?? 16}回です。成果は人が承認します。`,
+              ) +
+              '\n\n' +
+              (teamFor(c).instructions || ''),
+            'coordinate',
+            c,
+          );
+        if (op === 'stop' && c.state === 'queued')
+          return confirmAction(
+            t('Leave queue', '取消排队', '待機を解除'),
+            t(
+              'Cancel this pending assignment and keep the task.',
+              '撤回尚未开始的派单，保留任务。',
+              'タスクを残して未実行の依頼を取り消します。',
+            ),
+            'stop',
+            c,
+          );
+        if (op === 'stop')
+          confirmAction(
+            t('Stop new assignments', '停止后续派单', '新規割り当てを停止'),
+            t(
+              'Submitted work will finish.',
+              '已提交的任务会继续执行，后续步骤转交人工。',
+              '処理中の実行は続行します。',
+            ),
+            'stop',
+            c,
+          );
+        if (op === 'accept' || op === 'rework') decide(c, op);
+        if (op === 'remove')
+          confirmAction(
+            t('Remove task', '移除任务', '削除'),
+            t(
+              'Remove the card and discussion. Scheduled run history is retained.',
+              '移除这张卡片及讨论内容，定时任务记录仍会保留。',
+              'カードと議論を削除します。スケジュール履歴は残ります。',
+            ),
+            'remove',
+            c,
+          );
+        if (op === 'receipt') receive(c);
+      }
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && navOpen && !panel.open) {
+          navOpen = false;
+          $('rail').classList.remove('visible');
+          $('mobileNav')?.focus();
+        }
+      });
+      document.addEventListener('pointerdown', (e) => {
+        if (navOpen && !e.target.closest('#rail,#mobileNav')) {
+          navOpen = false;
+          $('rail').classList.remove('visible');
+        }
+      });
+      $('frame').onclick = (e) => {
+        const node = e.target.closest('button');
+        if (!node || busy || !board) return;
+        if (node.dataset.go) go(node.dataset.go);
+        if (node.dataset.op) action(node.dataset.op);
+        if (node.dataset.scale) {
+          showIdle = node.dataset.scale === 'elapsed';
+          const { c, j } = work();
+          const area = node.closest('.execution');
+          area.outerHTML = timeline(logs(c, j));
+          document.querySelector('.execution [aria-pressed=true]')?.focus({ preventScroll: true });
+        }
+        if (node.dataset.log) runDetails(node.dataset.log);
+      };
+      window.addEventListener('message', (e) => {
+        if (e.source !== window.parent || e.data?.type !== 'langbot:context') return;
+        const key = e.data.pageView;
+        if (
+          typeof key !== 'string' ||
+          !/^(?:task-\d+(?:-(?:plan|check\d+|\d+))?|desk|list|board|team(?:-[\w-]+)?|runs)?$/.test(key)
+        )
+          return;
+        if (key.startsWith('team-')) selected = key.slice(5);
+        else if (key === 'team') selected = '';
+        const next = key.startsWith('team-') ? 'team' : key || 'desk';
+        if (!board && typeof e.data.pageReturnState === 'string') {
+          try {
+            const saved = JSON.parse(e.data.pageReturnState);
+            if (saved.route === next) {
+              scope = saved.scope;
+              lastView = saved.lastView;
+              returnView = saved.returnView;
+              teamBack = saved.teamBack;
+              query = saved.query;
+              deskScope = saved.deskScope;
+              deskCard = saved.deskCard;
+              deskSearch = saved.deskSearch;
+              returnState = saved;
+            }
+          } catch {}
+        }
+        if (next !== route) go(next, false);
+        else if (board && next === 'team') render();
+      });
+      async function loadBoard() {
+        try {
+          board = await api('board');
+          render();
+        } catch (err) {
+          $('notice').textContent = err.message;
+        }
+      }
+      async function refresh(force = false, readOnly = false) {
+        if (busy || panel.open) return;
+        if (!force && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+        busy = true;
+        try {
+          const [data] = await Promise.all([
+            readOnly ? api('board') : api('sync', {}),
+            force ? catalog() : null,
+          ]);
+          $('notice').textContent = data.unavailable?.length
+            ? t(
+                'Some runs could not be synced.',
+                '部分运行尚未同步，请核对授权。',
+                '一部の実行データを取得できません。',
+              )
+            : '';
+          if (
+            !force &&
+            board?.revision === data.revision &&
+            JSON.stringify(board.settings) === JSON.stringify(data.settings)
+          )
+            return;
+          const pos = [$('main').scrollTop, $('side').scrollTop, $('rail').scrollTop];
+          const inboxY = document.querySelector('.inbox')?.scrollTop || 0;
+          const previewY = $('preview')?.scrollTop || 0;
+          const expanded = [...document.querySelectorAll('details[data-entry][open]')].map(
+            (d) => d.dataset.entry,
+          );
+          board = data;
+          render();
+          document
+            .querySelectorAll('details[data-entry]')
+            .forEach((d) => (d.open = expanded.includes(d.dataset.entry)));
+          [$('main').scrollTop, $('side').scrollTop, $('rail').scrollTop] = pos;
+          if (returnState) {
+            const s = returnState;
+            returnState = null;
+            $('main').scrollTop = s.y;
+            $('main').scrollLeft = s.x;
+            $('rail').scrollTop = s.railY;
+            if ($('preview')) {
+              $('preview').scrollTop = s.previewY;
+              document.querySelector('.inbox').scrollTop = s.inboxY;
+            }
+          } else if ($('preview')) {
+            $('preview').scrollTop = previewY;
+            document.querySelector('.inbox').scrollTop = inboxY;
+          }
+        } catch (err) {
+          $('notice').textContent = err.message;
+        } finally {
+          busy = false;
+        }
+      }
+      function locale(lang) {
+        language = lang.startsWith('zh') ? 1 : lang.startsWith('ja') ? 2 : 0;
+        document.documentElement.lang = lang;
+        render();
+      }
+      langbot.onThemeChange((theme) => (document.documentElement.dataset.theme = theme));
+      langbot.onLanguageChange(locale);
+      langbot.onReady((ctx) => {
+        document.documentElement.dataset.theme = ctx.theme;
+        locale(ctx.language);
+        refresh(true);
+        let idle = 0;
+        setInterval(() => {
+          if (document.hidden || !board) return;
+          if (board.cards.some(isPending)) {
+            idle = 0;
+            refresh();
+          } else if (++idle >= 4) {
+            idle = 0;
+            refresh(false, true);
+          }
+        }, 4500);
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && board) refresh(true, true);
+        });
+      });
+    </script>
+  </body>
+</html>

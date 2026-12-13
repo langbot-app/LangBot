@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Tool
+metadata:
+  name: agent_team_create_task
+  label:
+    en_US: Create team task
+    zh_Hans: 创建小队任务
+  description:
+    en_US: Create team task
+    zh_Hans: 创建小队任务
+spec:
+  parameters:
+    type: object
+    properties:
+      team:
+        type: string
+        description: Exact team ID from agent_team_list_teams. May be omitted when only one team is available.
+      title:
+        type: string
+        description: Short task title, up to 120 characters.
+      brief:
+        type: string
+        description: Goal, context and acceptance criteria. Up to 4000 characters. Visible to board members.
+      request_id:
+        type: string
+        description: Unique short ID per user request (max 80 characters). Reuse unchanged on retries.
+    required:
+    - title
+    - brief
+    - request_id
+    additionalProperties: false
+  llm_prompt: Discover teams with agent_team_list_teams. Choose the best team ID by its responsibilities
+    and member roles. Ask the user only when ambiguous. Create a shared card only when requested.
+    Return the AT number. Use agent_team_dispatch_task separately to start execution.
+execution:
+  python:
+    path: team.py
+    attr: CreateTask
