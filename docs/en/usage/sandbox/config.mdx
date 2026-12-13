@@ -166,6 +166,12 @@ In LangBot Cloud, open **Execution environment** in Workspace settings and selec
 - **Platform sandbox** uses platform credentials and has no internet access. **Test connection** checks connectivity without creating a sandbox or charging credits. Switching to this option keeps your saved E2B credentials.
 - **Custom E2B (BYO)** uses your API key and public HTTPS endpoints. The API and sandbox proxy default to `https://api.e2b.app` and `https://sandbox.e2b.app`. You can use compatible services such as CubeSandbox. Re-enter the key when changing endpoints. **Test connection** creates a temporary sandbox and runs a command, which may incur provider charges. Network access follows `box.local.profile`, with internet access enabled in the `default` profile.
 
+### Command timeout
+
+Open **Workspace settings → Execution environment** and expand the workspace limits. When **Command timeout (seconds)** is editable, enter a whole number from 1 to the displayed maximum. Clear the field and save to inherit the default. With a 45-second workspace limit, a command requesting 180 seconds gets 45 seconds and one requesting 8 seconds still gets 8.
+
+The Cloud policy `box.admission.max_timeout_sec` defaults to 120 seconds. The security profile or an administrator's `box.workspace_limit_caps.timeout_sec` can lower the ceiling. A command timeout resets the sandbox independently of the session idle timer. E2B preserves nonzero exit codes in command results so you can distinguish process failures from timeouts and connection errors.
+
 ### Platform sandbox billing
 
 Before starting a platform sandbox, LangBot checks the Workspace owner's current Space credit balance. A launch is blocked if the balance is below the minimum or cannot be verified. You can still export results from an already bound session.

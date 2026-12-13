@@ -600,16 +600,25 @@ class ToolManager:
             raise
 
         duration_ms = int((time.perf_counter() - start_time) * 1000)
+        outcome = 'success'
+        failure = None
+        if source == 'native' and isinstance(result, dict) and result.get('ok') is False:
+            # Keep command output in the tool result, never in the shared trace.
+            outcome = 'timeout' if result.get('status') == 'timed_out' else 'failed'
+            failure = 'sandbox_timeout' if outcome == 'timeout' else 'sandbox_tool_failed'
+            if type(result.get('exit_code')) is int:
+                failure += f' exit_code={result["exit_code"]}'
         await self._record_tool_call(
             name=name,
             source=source,
             parameters=parameters,
             query=query,
             duration_ms=duration_ms,
-            status='success',
+            status='success' if outcome == 'success' else 'error',
             result=result,
+            error_message=failure,
         )
-        self._trace_tool_call(source=source, name=name, query=query, outcome='success')
+        self._trace_tool_call(source=source, name=name, query=query, outcome=outcome, error=failure or '')
         return result
 
     def _trace_tool_call(
