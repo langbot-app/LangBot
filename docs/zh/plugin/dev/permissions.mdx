@@ -81,6 +81,7 @@ spec:
 | --- | --- | --- | --- |
 | `langbot.info` | `get_langbot_version` | `resource.view` | 只读 |
 | `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 只读 |
+| `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | 仅本轮对话补充智能体上下文，必须显式授权。 |
 | `bot.message.send` | `send_message` | `runtime.operate` | 可以给用户和群组发消息 |
 | `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危险**：直接调用 IM 平台原生接口 |
 | `models.read` | `get_llm_models` | `resource.view` | 只读 |

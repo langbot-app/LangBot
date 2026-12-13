@@ -3020,6 +3020,10 @@ const esES = {
     eventsAndToolsDescription:
       'Define los eventos de activación y las herramientas disponibles.',
     bindableEvents: 'Rango de eventos vinculables',
+    concurrencyTitle: 'Ejecuciones simultáneas',
+    concurrencyHint:
+      'Elige cuántas tareas puede procesar este agente a la vez (1–64). Al alcanzar el límite, las tareas nuevas esperan en la cola. Usa 0 para no establecer ningún límite.',
+    concurrencyQueued: 'Esperando en cola',
     bindableEventsDescription:
       'Limita qué rutas de eventos del bot pueden seleccionar este Agent. El valor predeterminado sirve para la mayoría de los casos.',
     configuredEvents: 'Eventos añadidos',

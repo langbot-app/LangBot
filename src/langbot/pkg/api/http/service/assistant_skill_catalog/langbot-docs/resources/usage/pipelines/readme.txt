@@ -16,6 +16,7 @@ The runner defines how to schedule the large model to process messages. The defa
 You can also choose to use external Agent platforms such as `Dify`, `n8n` (https://n8n.io/). In this case, the models, prompts, tools, and other resources used will be provided by the Agent platform.
 - For detailed steps on connecting to Dify, you can refer to the tutorial.
 - For detailed steps on connecting to n8n, you can refer to the tutorial.
+On a dedicated machine, the Codex Agent runner (https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent#private-desktop-threads) can let a trusted owner search and resume local threads from a private chat. The optional desktop mode grants access to projects outside the configured workspace. Keep the private-chat allowlist enabled. Use `/sessions`, `/resume 1` and `/codex model` to select a thread and inspect its settings.
 
 ### Group chat context
 **Group chat context** under Runner decides how conversation memory is split in group chats:

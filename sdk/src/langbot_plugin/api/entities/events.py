@@ -687,6 +687,16 @@ class NormalMessageResponded(_WithReplyMessageChain):
     """调用的函数列表"""
 
 
+class AgentContextRequested(BaseEventModel):
+    """Contribute a short context block to a single Agent turn. No transcript or prompt is exposed."""
+
+    event_name: str = "AgentContextRequested"
+    agent_id: str
+    trigger: str
+    tools: list[str] = pydantic.Field(default_factory=list)
+    context_text: str = pydantic.Field(default="", max_length=1200)
+
+
 class PromptPreProcessing(BaseEventModel):
     """会话中的Prompt预处理时触发"""
 

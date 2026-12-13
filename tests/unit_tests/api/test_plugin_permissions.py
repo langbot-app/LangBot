@@ -238,7 +238,9 @@ async def test_marketplace_auto_confirmation_respects_member_ceiling(app):
 
 
 def test_capability_and_action_catalogs_are_complete():
-    assert set(get_args(Capability)) == set(CAPABILITY_PERMISSIONS) == set(CAPABILITY_ACTIONS) == LEGACY_CAPABILITIES
+    assert set(get_args(Capability)) == set(CAPABILITY_PERMISSIONS) == set(CAPABILITY_ACTIONS)
+    assert set(CAPABILITY_PERMISSIONS) - LEGACY_CAPABILITIES == {'agent.context'}
+    assert not CAPABILITY_ACTIONS['agent.context']
     actions = [action.value for group in CAPABILITY_ACTIONS.values() for action in group]
     assert len(actions) == len(set(actions))
     assert not (set(actions) & CONTEXT_ACTIONS)
