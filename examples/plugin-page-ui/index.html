@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notifications</title>
+  <link rel="stylesheet" href="/api/v1/plugins/_sdk/page-ui.css">
+  <style>
+    main { max-width: 40rem; margin-inline: auto; }
+    header, footer { justify-content: space-between; }
+    .fields { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); }
+  </style>
+</head>
+<body class="lb-page">
+  <main class="lb-stack">
+    <header class="lb-row">
+      <h1 class="lb-title">Notifications</h1>
+      <span id="state" class="lb-badge lb-success">Enabled</span>
+    </header>
+
+    <div class="lb-tabs" role="tablist" aria-label="Notifications">
+      <button class="lb-tab" role="tab" id="settings-tab" aria-controls="settings" aria-selected="true">Delivery</button>
+      <button class="lb-tab" role="tab" id="history-tab" aria-controls="history" aria-selected="false" tabindex="-1">History</button>
+    </div>
+
+    <section id="settings" role="tabpanel" aria-labelledby="settings-tab">
+      <form id="delivery" class="lb-card lb-stack">
+        <div class="fields">
+          <label class="lb-field">
+            Channel
+            <input class="lb-input" name="channel" value="Updates" required maxlength="60">
+          </label>
+          <label class="lb-field">
+            Frequency
+            <select class="lb-select" name="frequency">
+              <option>Daily</option>
+              <option>Weekly</option>
+            </select>
+          </label>
+        </div>
+        <label class="lb-row">
+          <input class="lb-switch" type="checkbox" role="switch" name="enabled" checked>
+          Send notifications
+        </label>
+        <p class="lb-muted">This example keeps changes until you reload the page.</p>
+        <footer class="lb-row">
+          <span role="status" id="status"></span>
+          <div class="lb-row">
+            <button class="lb-button" type="reset" disabled>Cancel</button>
+            <button class="lb-button lb-primary" type="submit">Save changes</button>
+          </div>
+        </footer>
+      </form>
+    </section>
+
+    <section id="history" role="tabpanel" aria-labelledby="history-tab" tabindex="0" hidden>
+      <div class="lb-empty">No changes yet. Save your delivery settings to see them here.</div>
+      <ol class="lb-card lb-stack" hidden></ol>
+    </section>
+  </main>
+
+  <dialog class="lb-dialog" aria-labelledby="question">
+    <form method="dialog" class="lb-stack">
+      <h2 class="lb-title" id="question">Save delivery settings?</h2>
+      <p class="lb-muted" id="summary"></p>
+      <div class="lb-row">
+        <button class="lb-button" value="cancel" autofocus>Cancel</button>
+        <button class="lb-button lb-primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/api/v1/plugins/_sdk/page-sdk.js"></script>
+  <script>
+    const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+    function activate(target) {
+      for (const tab of tabs) {
+        const selected = tab === target;
+        tab.tabIndex = selected ? 0 : -1;
+        tab.setAttribute('aria-selected', String(selected));
+        document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
+      }
+      target.focus();
+    }
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => activate(tab));
+      tab.addEventListener('keydown', (event) => {
+        const positions = {
+          ArrowRight: (index + 1) % tabs.length,
+          ArrowLeft: (index + tabs.length - 1) % tabs.length,
+          Home: 0,
+          End: tabs.length - 1,
+        };
+        if (!Object.hasOwn(positions, event.key)) return;
+        event.preventDefault();
+        activate(tabs[positions[event.key]]);
+      });
+    });
+
+    const form = document.getElementById('delivery');
+    const cancel = form.querySelector('[type="reset"]');
+    const dialog = document.querySelector('dialog');
+    const summary = document.getElementById('summary');
+    const statusText = document.getElementById('status');
+    const state = document.getElementById('state');
+    const historyList = document.querySelector('#history ol');
+    const channel = form.elements.channel;
+    const frequency = form.elements.frequency;
+    const enabled = form.elements.enabled;
+    form.addEventListener('input', () => {
+      cancel.disabled = false;
+      statusText.textContent = '';
+    });
+    form.addEventListener('reset', () => { cancel.disabled = true; });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      summary.textContent = enabled.checked
+        ? frequency.value + ' notifications to ' + channel.value
+        : 'Pause notifications to ' + channel.value;
+      dialog.returnValue = '';
+      dialog.showModal();
+    });
+    dialog.addEventListener('close', async () => {
+      if (dialog.returnValue !== 'save') return;
+      statusText.className = 'lb-loading';
+      statusText.textContent = 'Saving…';
+      form.querySelectorAll('input, select, button').forEach(el => { el.disabled = true; });
+      // Simulate a round trip. A plugin can await langbot.api() here.
+      await new Promise(resolve => setTimeout(resolve, 600));
+      channel.defaultValue = channel.value;
+      for (const option of frequency.options) option.defaultSelected = option.selected;
+      enabled.defaultChecked = enabled.checked;
+      state.textContent = enabled.checked ? 'Enabled' : 'Paused';
+      state.className = enabled.checked ? 'lb-badge lb-success' : 'lb-badge lb-warning';
+      const entry = document.createElement('li');
+      entry.textContent = summary.textContent;
+      historyList.prepend(entry);
+      historyList.hidden = false;
+      document.querySelector('.lb-empty').hidden = true;
+      form.querySelectorAll('input, select, button').forEach(el => { el.disabled = false; });
+      cancel.disabled = true;
+      statusText.className = 'lb-muted';
+      statusText.textContent = 'Saved';
+    });
+  </script>
+</body>
+</html>
