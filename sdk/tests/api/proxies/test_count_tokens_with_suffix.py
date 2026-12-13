@@ -1,5 +1,7 @@
 """Runner token budgeting across Host versions."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from langbot_plugin.api.definition.plugin import NonePlugin
@@ -49,6 +51,7 @@ async def test_budget_preserves_scope_tools_and_reasoning(limit, full, legacy):
         return {"suffix_tokens": 4, "tokens": full}
 
     api, handler = runner(respond, legacy=legacy)
+    handler.call_action = AsyncMock(wraps=handler.call_action)
     counts = await api.count_tokens_with_suffix(
         "one",
         MESSAGES,
@@ -64,6 +67,8 @@ async def test_budget_preserves_scope_tools_and_reasoning(limit, full, legacy):
     assert handler.calls[0][2] == 10
     calls = handler.calls[1:]
     assert len(calls) == (2 if legacy and full is not None else 1)
+    for call in handler.call_action.await_args_list[1:]:
+        assert call.kwargs["cancel_peer_on_cancel"] is (not legacy)
     for index, (action, data, timeout) in enumerate(calls):
         assert action == Action.COUNT_TOKENS
         tail_only = legacy and index == 0

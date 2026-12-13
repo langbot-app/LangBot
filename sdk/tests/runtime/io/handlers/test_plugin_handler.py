@@ -170,16 +170,20 @@ def _handler(debug_plugin=False, action_context=None, *, runtime_profile=None):
     return handler, manager, control_handler
 
 
-@pytest.mark.parametrize("search", [True, False])
-async def test_history_search_cancels_the_host_without_changing_normal_counts(search):
+@pytest.mark.parametrize(
+    "options, response",
+    [
+        ({}, {"tokens": 4}),
+        ({"history_budget": 0}, {"history_start": 0, "tokens": None}),
+        ({"suffix": {"start": 0, "max_tokens": 4}}, {"suffix_tokens": 4, "tokens": 4}),
+    ],
+)
+async def test_multi_probe_counts_forward_cancellation(options, response):
     binding = _action_context()
     handler, manager, control = _handler(action_context=binding)
     manager.plugins = [FakePluginContainer(runtime_handler=handler)]
-    response = {"history_start": 0, "tokens": None} if search else {"tokens": 4}
     control.call_action = AsyncMock(return_value=response)
-    payload = {"run_id": "run-1", "llm_model_uuid": "model", "messages": []}
-    if search:
-        payload["history_budget"] = 0
+    payload = {"run_id": "run-1", "llm_model_uuid": "model", "messages": [], **options}
     action = PluginToRuntimeAction.COUNT_TOKENS
     async with ProtocolSession(handler) as session:
         result = await session.request(action.value, {**payload, "timeout": 6})
@@ -189,7 +193,7 @@ async def test_history_search_cancels_the_host_without_changing_normal_counts(se
         {**payload, "caller_plugin_identity": "tester/demo"},
         timeout=6,
         action_context=binding,
-        cancel_peer_on_cancel=search,
+        cancel_peer_on_cancel=bool(options),
     )
 
 

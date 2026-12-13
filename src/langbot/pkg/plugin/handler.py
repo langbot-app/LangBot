@@ -1714,6 +1714,12 @@ class RuntimeConnectionHandler(handler.Handler):
             For Runner calls: requires run_id and validates model_uuid against session.resources.models.
             Regular plugin calls can only count the full request.
             """
+            from ..api.application.contracts import ApplicationAPIError, ApplicationAPIException
+
+            def denied(message: str) -> ApplicationAPIException:
+                # Runners may estimate on tokenizer failures, never on a denied grant.
+                return ApplicationAPIException(ApplicationAPIError('permission_denied', message, 403))
+
             action_context, _ = await self._require_plugin_action_context()
             llm_model_uuid = data['llm_model_uuid']
             messages = data['messages']
@@ -1725,7 +1731,7 @@ class RuntimeConnectionHandler(handler.Handler):
             history_budget = data.get('history_budget')
             if history_budget is not None:
                 if not run_id:
-                    return handler.ActionResponse.error(message='Counting history requires a run_id')
+                    raise denied('Counting history requires a run_id')
                 if suffix is not None or funcs or extra_args:
                     return handler.ActionResponse.error(
                         message='History counting does not accept suffix, funcs or extra_args'
@@ -1734,7 +1740,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     return handler.ActionResponse.error(message='History exceeds the message limit')
             if suffix is not None:
                 if not run_id:
-                    return handler.ActionResponse.error(message='Counting a suffix requires a run_id')
+                    raise denied('Counting a suffix requires a run_id')
                 if suffix['start'] > len(messages):
                     return handler.ActionResponse.error(message='Suffix start exceeds the message count')
 
@@ -1750,7 +1756,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     workspace_uuid=action_context.workspace_uuid,
                 )
                 if error:
-                    return error
+                    raise denied(error.message)
 
             try:
                 llm_model = await self.ap.model_mgr.get_model_by_uuid(
@@ -1763,7 +1769,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 )
 
             if getattr(llm_model.model_entity, 'workspace_uuid', None) not in (None, action_context.workspace_uuid):
-                return handler.ActionResponse.error(message='LLM model belongs to another Workspace')
+                raise denied('LLM model belongs to another Workspace')
             # Token counting preserves the requested input representation without
             # validating whether a generation reasoning level is supported.
             if data.get('reasoning_level') is not None:
@@ -1780,9 +1786,8 @@ class RuntimeConnectionHandler(handler.Handler):
                 return handler.ActionResponse.error(message='LLM provider does not support token counting')
 
             async def count(items, tools) -> int:
-                value = await count_tokens_method(
-                    model=llm_model, messages=items, funcs=tools, extra_args=dict(extra_args)
-                )
+                args = copy.deepcopy(extra_args) if suffix is not None else dict(extra_args)
+                value = await count_tokens_method(model=llm_model, messages=items, funcs=tools, extra_args=args)
                 if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                     raise ValueError('LLM provider returned an invalid token count')
                 return value
@@ -1803,7 +1808,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
                 # The previous usage already covers tools. An oversized suffix triggers
                 # compaction, so the full count would be discarded in that case.
-                suffix_tokens = await count(messages_obj[suffix['start'] :], [])
+                suffix_tokens = await count(copy.deepcopy(messages_obj[suffix['start'] :]), [])
                 tokens = await count(messages_obj, funcs_obj) if suffix_tokens <= suffix['max_tokens'] else None
                 return handler.ActionResponse.success(data={'suffix_tokens': suffix_tokens, 'tokens': tokens})
             except Exception as exc:

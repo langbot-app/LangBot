@@ -1296,6 +1296,59 @@ class TestAgentRunProxyActions:
             assert [tool.name for tool in calls[-1]['funcs']] == ['search']
 
     @pytest.mark.asyncio
+    async def test_suffix_requester_mutations_do_not_change_full_count(self, app, count_tokens_run):
+        async def measure(*, messages, extra_args, **kwargs):
+            text = messages[-1].content[0].text
+            factor = extra_args['settings']['factor']
+            messages[-1].content[0].text = ''
+            extra_args['settings']['factor'] = 0
+            return len(messages) * len(text) * factor
+
+        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
+            model_entity=SimpleNamespace(), provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=measure))
+        )
+        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [
+                    {'role': 'assistant', 'content': 'old'},
+                    {'role': 'user', 'content': [{'type': 'text', 'text': 'new'}]},
+                ],
+                'extra_args': {'settings': {'factor': 2}},
+                'suffix': {'start': 1, 'max_tokens': 6},
+            }
+        )
+        assert response.code == 0
+        assert response.data == {'suffix_tokens': 6, 'tokens': 12}
+
+    @pytest.mark.asyncio
+    async def test_count_tokens_distinguishes_workspace_denial_from_tokenizer_failure(self, app, count_tokens_run):
+        count = AsyncMock(side_effect=RuntimeError('tokenizer offline'))
+        entity = SimpleNamespace(workspace_uuid='workspace-b')
+        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
+            model_entity=entity, provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count))
+        )
+        action = make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value]
+        payload = {
+            'run_id': count_tokens_run,
+            'caller_plugin_identity': 'test/runner',
+            'llm_model_uuid': 'llm_count_001',
+            'messages': [{'role': 'user', 'content': 'hello'}],
+        }
+        denied = await action(payload)
+        assert denied.code != 0 and denied.data['code'] == 'permission_denied'
+        assert denied.message == 'LLM model belongs to another Workspace'
+        count.assert_not_awaited()
+
+        entity.workspace_uuid = 'workspace-a'
+        failed = await action(payload)
+        assert failed.code != 0 and failed.data['code'] == 'application_error'
+        assert 'tokenizer offline' in failed.message
+        count.assert_awaited_once()
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         'suffix',
         [
@@ -1438,6 +1491,7 @@ class TestAgentRunProxyActions:
             {'llm_model_uuid': 'llm_count_001', 'messages': [], **options}
         )
         assert response.code != 0
+        assert response.data['code'] == 'permission_denied'
         assert 'run_id' in response.message
         app.model_mgr.get_model_by_uuid.assert_not_awaited()
 
@@ -1476,6 +1530,7 @@ class TestAgentRunProxyActions:
             await registry.unregister(run_id)
 
         assert response.code != 0
+        assert response.data['code'] == 'permission_denied'
         assert 'operation count_tokens' in response.message
         app.model_mgr.get_model_by_uuid.assert_not_awaited()
 

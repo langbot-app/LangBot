@@ -205,7 +205,7 @@ class AgentRunResourceAPIMixin:
             PluginToRuntimeAction.COUNT_TOKENS,
             data,
             effective_timeout,
-            cancel_peer_on_cancel=history_budget is not None,
+            cancel_peer_on_cancel=suffix is not None or history_budget is not None,
         )
 
     def _read_count(self, resp: dict[str, Any], key: str) -> int:
