@@ -33,7 +33,7 @@ import type {
   WorkspaceLimits,
   WorkspaceSandboxSettings,
 } from '@/app/infra/entities/workspace';
-import { backendClient } from '@/app/infra/http';
+import { backendClient, systemInfo } from '@/app/infra/http';
 import { PanelBody } from '@/app/home/components/settings-dialog/panel-layout';
 
 interface ExecutionEnvironmentPanelProps {
@@ -103,15 +103,17 @@ export default function ExecutionEnvironmentPanel({
     null,
   );
   const [sandbox, setSandbox] = useState<WorkspaceSandboxSettings | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [checkFailed, setCheckFailed] = useState(false);
   const [savingSandbox, setSavingSandbox] = useState(false);
   const [checkingSandbox, setCheckingSandbox] = useState(false);
   const [testingE2b, setTestingE2b] = useState(false);
   const [limitsExpanded, setLimitsExpanded] = useState(false);
   const [draftBackend, setDraftBackend] = useState('');
-  const [detectedBackends, setDetectedBackends] = useState<
-    WorkspaceSandboxSettings['backends']
-  >([]);
+  const [detection, setDetection] = useState<
+    Pick<WorkspaceSandboxSettings, 'enabled' | 'backends'>
+  >({ enabled: false, backends: [] });
+  const detectedBackends = sandbox ? detection.backends : [];
   const [e2bDraft, setE2bDraft] = useState<E2BConfigInput>({
     api_url: DEFAULT_E2B_API_URL,
     sandbox_url: DEFAULT_E2B_SANDBOX_URL,
@@ -150,7 +152,8 @@ export default function ExecutionEnvironmentPanel({
       setDraftBackend(
         settings.effective_backend || settings.backends[0]?.name || '',
       );
-      setDetectedBackends(settings.backends);
+      setDetection(settings);
+      setCheckFailed(false);
       setE2bDraft({
         api_url: settings.e2b?.api_url || DEFAULT_E2B_API_URL,
         sandbox_url: settings.e2b?.sandbox_url || DEFAULT_E2B_SANDBOX_URL,
@@ -168,22 +171,26 @@ export default function ExecutionEnvironmentPanel({
     [getBaselineLimitText],
   );
 
-  const loadEnvironment = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [current, sandboxSettings] = await Promise.all([
-        backendClient.getCurrentWorkspace(),
-        backendClient.getWorkspaceSandbox(),
-      ]);
-      setWorkspaceInfo(current);
-      setSandbox(sandboxSettings);
-      resetSandboxDraft(sandboxSettings);
-    } catch {
-      toast.error(t('workspaceSandbox.loadFailed'));
-    } finally {
-      setLoading(false);
-    }
-  }, [t, resetSandboxDraft]);
+  const loadEnvironment = useCallback(
+    async (refresh = false) => {
+      setLoading(true);
+      try {
+        const [current, sandboxSettings] = await Promise.all([
+          backendClient.getCurrentWorkspace(),
+          backendClient.getWorkspaceSandbox(refresh),
+        ]);
+        setWorkspaceInfo(current);
+        setSandbox(sandboxSettings);
+        resetSandboxDraft(sandboxSettings);
+      } catch {
+        setSandbox(null);
+        setCheckFailed(true);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [resetSandboxDraft],
+  );
 
   useEffect(() => {
     if (active) void loadEnvironment();
@@ -349,8 +356,9 @@ export default function ExecutionEnvironmentPanel({
 
   function resetE2bCheck() {
     setE2bReady(false);
-    setDetectedBackends((current) =>
-      current.map((item) =>
+    setDetection((current) => ({
+      ...current,
+      backends: current.backends.map((item) =>
         item.name === 'e2b'
           ? {
               ...item,
@@ -361,7 +369,7 @@ export default function ExecutionEnvironmentPanel({
             }
           : item,
       ),
-    );
+    }));
   }
 
   async function refreshSandbox(testRun = false) {
@@ -385,7 +393,8 @@ export default function ExecutionEnvironmentPanel({
         resetSandboxDraft(result);
         return;
       }
-      setDetectedBackends(result.backends);
+      setDetection(result);
+      setCheckFailed(false);
       setE2bReady(
         result.backends.some(
           (item) =>
@@ -396,7 +405,7 @@ export default function ExecutionEnvironmentPanel({
       );
     } catch {
       setE2bReady(false);
-      toast.error(t('workspaceSandbox.loadFailed'));
+      setCheckFailed(true);
     } finally {
       setCheckingSandbox(false);
       setTestingE2b(false);
@@ -411,7 +420,8 @@ export default function ExecutionEnvironmentPanel({
         draftBackend === 'e2b'
           ? await backendClient.checkWorkspaceSandbox(e2bPayload, targetSource)
           : await backendClient.getWorkspaceSandbox(true);
-      setDetectedBackends(checked.backends);
+      setDetection(checked);
+      setCheckFailed(false);
       if (
         !checked.backends.some(
           (item) => item.name === draftBackend && item.available,
@@ -463,6 +473,12 @@ export default function ExecutionEnvironmentPanel({
       </div>
     );
   }
+
+  const selfHosted =
+    systemInfo.deployment_mode !== 'cloud' &&
+    workspaceInfo?.workspace.source === 'local';
+  const noBackends = detectedBackends.length === 0;
+  const allUnavailable = detectedBackends.every((item) => !item.available);
 
   const draftBackendLabel = SANDBOX_LABELS[draftBackend] || draftBackend;
 
@@ -563,7 +579,9 @@ export default function ExecutionEnvironmentPanel({
   return (
     <>
       <PanelBody className="space-y-4">
-        {sandbox?.backend &&
+        {!checkFailed &&
+          !noBackends &&
+          sandbox?.backend &&
           !sandbox.backends.some(
             (item) => item.name === sandbox.backend && item.available,
           ) && (
@@ -586,7 +604,9 @@ export default function ExecutionEnvironmentPanel({
               variant="ghost"
               size="sm"
               className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
-              onClick={() => refreshSandbox(false)}
+              onClick={() =>
+                sandbox ? refreshSandbox(false) : loadEnvironment(true)
+              }
               disabled={busy}
             >
               {checkingSandbox ? (
@@ -598,10 +618,42 @@ export default function ExecutionEnvironmentPanel({
             </Button>
           </div>
 
+          {checkFailed ? (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm text-destructive"
+            >
+              <AlertCircle className="size-4 shrink-0" />
+              {t('workspaceSandbox.loadFailed')}
+            </div>
+          ) : noBackends ? (
+            <div
+              role="status"
+              className="space-y-1 rounded-lg border bg-muted/30 p-4"
+            >
+              <p className="text-sm font-medium">
+                {detection.enabled
+                  ? t('workspaceSandbox.noneDetected')
+                  : t('workspaceSandbox.boxDisabled')}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {!selfHosted
+                  ? t('workspaceSandbox.cloudHint')
+                  : detection.enabled
+                    ? t('workspaceSandbox.runtimeHint')
+                    : t('workspaceSandbox.enableHint')}
+              </p>
+            </div>
+          ) : allUnavailable && !sandbox?.backend ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t('workspaceSandbox.noEnvironment')}
+            </p>
+          ) : null}
+
           <div
             role="radiogroup"
             aria-label={t('workspaceSandbox.label')}
-            className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+            className="grid grid-cols-1 gap-2.5 empty:hidden sm:grid-cols-3"
           >
             {detectedBackends.map((item) => {
               const selected = draftBackend === item.name;
@@ -681,7 +733,7 @@ export default function ExecutionEnvironmentPanel({
         </section>
 
         {/* E2B connection configuration */}
-        {draftBackend === 'e2b' && (
+        {selectedEnvironment?.name === 'e2b' && (
           <section className="space-y-4 rounded-lg border p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
@@ -1060,7 +1112,7 @@ export default function ExecutionEnvironmentPanel({
         )}
 
         {/* Collapsible grouped resource & runtime limits */}
-        <section className="rounded-lg border">
+        <section hidden={!sandbox} className="rounded-lg border">
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-1.5">
@@ -1139,7 +1191,10 @@ export default function ExecutionEnvironmentPanel({
         </section>
       </PanelBody>
 
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t px-3 py-3 sm:px-6">
+      <div
+        hidden={!sandbox}
+        className="flex shrink-0 items-center justify-between gap-3 border-t px-3 py-3 sm:px-6"
+      >
         <div className="min-w-0 truncate text-xs text-muted-foreground">
           {invalidLimits ? (
             <span className="text-destructive">
@@ -1171,7 +1226,7 @@ export default function ExecutionEnvironmentPanel({
               busy ||
               !sandboxDirty ||
               !canUpdate ||
-              !draftBackend ||
+              !selectedEnvironment ||
               invalidLimits ||
               backendSaveBlocked
             }
