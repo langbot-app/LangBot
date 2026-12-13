@@ -11,6 +11,13 @@ from .persistent_state_store import get_persistent_state_store
 from .state_scope import get_binding_identity
 
 
+def is_setting(name: str) -> bool:
+    # Published SDKs predating the opt-in extension can still run ordinary commands.
+    from langbot_plugin.api.entities.builtin.runner.session_controls import SESSION_SETTING_KEYS
+
+    return name in SESSION_SETTING_KEYS
+
+
 def declaration(descriptor, config):
     """Only opted-in bindings use exclusive admission. The plugin rechecks access."""
     manifest = getattr(descriptor, 'raw_manifest', None)
@@ -118,7 +125,7 @@ async def session_operation(orchestrator, context, event, binding, descriptor, o
                     raise ValueError('Runner session operation failed')
                 return SessionReply.model_validate(result['data']['session_control'])
 
-        if operation in ('model', 'effort', 'fast'):
+        if is_setting(operation):
             capabilities = await invoke(SessionRequest(operation='describe'))
             setting = capabilities.settings.get(operation)
             if not setting:
@@ -131,6 +138,8 @@ async def session_operation(orchestrator, context, event, binding, descriptor, o
             if argument and argument not in setting.allowed:
                 return SessionReply(text=t('Allowed values') + ' · ' + ', '.join(setting.allowed))
         reply = await invoke(request)
+        if operation == 'describe':
+            reply.settings = {name: item for name, item in reply.settings.items() if name in controls['commands']}
         if reply.changes:
             if operation not in ('sessions', 'resume', 'back', 'new'):
                 raise ValueError('Unexpected selection update')

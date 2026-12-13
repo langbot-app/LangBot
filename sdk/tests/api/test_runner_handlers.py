@@ -380,3 +380,28 @@ def test_session_schema_rejects_untrusted_identity_and_account_writes():
     assert not SessionSetting(
         current=None, allowed=[], scope="account", writable=False
     ).writable
+
+
+def test_session_setting_keys_are_shared_by_commands_and_descriptions():
+    from typing import get_args
+
+    from langbot_plugin.api.entities.builtin.runner import (
+        SESSION_SETTING_KEYS,
+        SessionControls,
+        SessionReply,
+        SessionRequest,
+        SessionSettingKey,
+    )
+
+    assert SESSION_SETTING_KEYS == get_args(SessionSettingKey)
+    commands = {key: {"en_US": key} for key in SESSION_SETTING_KEYS}
+    controls = SessionControls(owners_config="owners", commands=commands)
+    for key in controls.commands:
+        assert SessionRequest(operation=key).operation == key
+    setting = dict(current=None, allowed=[], scope="session", writable=False)
+    reply = SessionReply.model_validate(
+        {"settings": {k: setting for k in SESSION_SETTING_KEYS}}
+    )
+    assert reply.settings.keys() == controls.commands.keys()
+    with pytest.raises(ValueError):
+        SessionReply.model_validate({"settings": {"models": setting}})

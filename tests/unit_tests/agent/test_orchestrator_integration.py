@@ -2783,7 +2783,7 @@ def session_orchestrator(engine, connector):
 @pytest.mark.asyncio
 async def test_private_commands_and_normal_turn_share_one_persisted_selection(clean_agent_state):
     from langbot_plugin.api.definition.components.runner import Runner, RunnerContext
-    from langbot.pkg.command.runner_sessions import SessionRoute
+    from langbot.pkg.command.runner_sessions import CommandRunner
 
     connector = FakePluginConnector()
     host, descriptor = session_orchestrator(clean_agent_state, connector)
@@ -2807,6 +2807,7 @@ async def test_private_commands_and_normal_turn_share_one_persisted_selection(cl
                     settings={
                         'effort': dict(current='medium', allowed=['high', 'medium'], scope='session', writable=True),
                         'fast': dict(current='off', allowed=['on', 'off'], scope='account', writable=False),
+                        'model': dict(current='x', allowed=['x', 'y'], scope='session', writable=True),
                     }
                 )
             assert request.operation == 'effort' and request.argument == 'high'
@@ -2838,7 +2839,7 @@ async def test_private_commands_and_normal_turn_share_one_persisted_selection(cl
         get_session=AsyncMock(return_value=query.session), get_conversation=AsyncMock()
     )
     pipeline = types.SimpleNamespace(pipeline_entity=types.SimpleNamespace(config=query.pipeline_config))
-    route = SessionRoute(descriptor, descriptor.raw_manifest['metadata']['session_controls']['commands'], pipeline)
+    route = CommandRunner(descriptor, query.pipeline_config['ai']['runner_config'][RUNNER_ID], pipeline)
     bot = types.SimpleNamespace(ap=host.ap, execution_context=TEST_CONTEXT)
 
     async def command(text):
@@ -2854,6 +2855,12 @@ async def test_private_commands_and_normal_turn_share_one_persisted_selection(cl
     assert 'off' in await command('fast on')
     assert 'medium' in await command('effort unsupported')
     assert observed[4:] == [('describe', 'B'), ('describe', 'B')]
+    # A provider may report more capabilities than the binding exposes.
+    event = types.SimpleNamespace(_entry_query=session_query())
+    assert set((await route.invoke(bot, event, None, 'describe')).settings) == {'effort', 'fast'}
+    with pytest.raises(ValueError, match='scope'):
+        await route.invoke(bot, event, None, 'model', 'y')
+    assert observed[6:] == [('describe', 'B')]
     assert [m.content async for m in host.run_from_query(session_query())] == ['B']
     other = session_query()
     other.session.using_conversation = types.SimpleNamespace(uuid='different', create_time=FakeConversation.create_time)

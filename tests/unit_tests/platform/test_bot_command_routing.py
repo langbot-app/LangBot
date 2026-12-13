@@ -947,7 +947,9 @@ def session_bot(kind='pipeline'):
     ap.sess_mgr = SessionManager(ap)
     ap.cmd_mgr = CommandManager(ap)
     ap.cmd_mgr.is_admin = AsyncMock(return_value=False)
-    ap.runner_registry = SimpleNamespace(get=AsyncMock(return_value=descriptor))
+    ap.runner_registry = SimpleNamespace(
+        get=AsyncMock(return_value=descriptor), list_runners=AsyncMock(return_value=[descriptor])
+    )
     ap.agent_run_orchestrator = SimpleNamespace(query_bridge=QueryRunBridge(AgentBindingResolver()))
     ap.agent_service.get_agent = AsyncMock(return_value={'uuid': 'target', 'kind': 'agent', 'config': cfg})
     ap.pipeline_mgr = SimpleNamespace(
@@ -1046,6 +1048,18 @@ async def test_session_commands_require_private_owner_and_selected_runner(reason
     object.__setattr__(event, '_selected_route', route)
     object.__setattr__(event, '_entry_query', SimpleNamespace(_listener_plugins=[] if reason == 'unbound' else None))
     assert await bot._match_plugin_command(event) is None
+
+
+@pytest.mark.parametrize('kind', ['pipeline', 'agent'])
+@pytest.mark.parametrize('private', [True, False])
+async def test_legacy_duplicate_cannot_bypass_private_session_owner(kind, private):
+    bot, _ = session_bot(kind)
+    bot.ap.plugin_connector.list_commands.return_value = [runner_command('author/example', name='resume')]
+    event = make_message_event('/resume 2', chat_type='private' if private else 'group', chat_id='other')
+    object.__setattr__(event, '_selected_route', bot._resolve_eba_event_binding.return_value)
+    object.__setattr__(event, '_entry_query', SimpleNamespace(_listener_plugins=None))
+    assert await bot._match_plugin_command(event) is None
+    assert 'Duplicate /resume' in bot.logger.warning.await_args.args[0]
 
 
 def runner_command(owner='author/demo', name='sessions', runner='default'):
@@ -1191,7 +1205,7 @@ async def test_runner_commands_respect_builtin_aliases_and_plugin_order():
     object.__setattr__(event, '_entry_query', query)
     object.__setattr__(event, '_selected_route', {'target_type': 'pipeline', 'target_uuid': 'target'})
     assert (await bot._match_plugin_command(event))[:2] == ('', 'new')
-    bot.ap.pipeline_mgr.get_pipeline_by_uuid.assert_not_awaited()
+    bot.ap.pipeline_mgr.get_pipeline_by_uuid.assert_awaited_once()
     help_text = await _help(bot, event, bot.bot_entity.command_settings, True)
     assert '/reset —' not in help_text
     assert help_text.count('/sessions —') == 1

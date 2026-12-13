@@ -72,6 +72,8 @@ execution:
     attr: Sessions
 ```
 
+If `/sessions` needs to share the selection with the next Runner turn, use [Runner session controls](/en/plugin/dev/components/runner) instead. Declaring the same command both ways for one Runner fails registration.
+
 For each message, Core checks the selected route and the enabled plugins. If another plugin's `default` Runner handles the route, this command is absent from matching and `/help`. A missing route, an unavailable Runner or an invalid scope also excludes it. Omit the field for an ordinary plugin command.
 
 The normal prefix, system command priority, plugin order and sender permissions apply. Set `plugin_permissions["author/plugin/sessions"]` to `admins` for sensitive operations. Scope alone grants no extra permissions. Route-specific commands stay out of bot-wide platform menus. A match invokes the standard Command handler with `ExecuteContext`. The plugin owns session storage and business logic.

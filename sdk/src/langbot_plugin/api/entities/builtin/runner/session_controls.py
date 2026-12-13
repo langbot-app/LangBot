@@ -1,11 +1,13 @@
 """Optional session management over the existing trusted Runner invocation."""
 
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+SessionSettingKey = Literal["model", "effort", "fast"]
+SESSION_SETTING_KEYS: tuple[SessionSettingKey, ...] = get_args(SessionSettingKey)
 Operation = Literal[
-    "sessions", "current", "resume", "new", "back", "model", "models", "effort", "fast"
+    "sessions", "current", "resume", "new", "back", "models", SessionSettingKey
 ]
 
 
@@ -44,7 +46,5 @@ class SessionReply(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     text: str = ""
-    settings: dict[Literal["model", "effort", "fast"], SessionSetting] = Field(
-        default_factory=dict
-    )
+    settings: dict[SessionSettingKey, SessionSetting] = Field(default_factory=dict)
     changes: dict[str, JsonValue] = Field(default_factory=dict)
