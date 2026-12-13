@@ -1,0 +1,6 @@
+# Loaded explicitly by CI. Compose does not forward the runner environment by default.
+services:
+  langbot:
+    environment:
+      SPACE__DISABLE_TELEMETRY: ${SPACE__DISABLE_TELEMETRY:?Set SPACE__DISABLE_TELEMETRY in CI}
+      ANONYMIZED_TELEMETRY: ${ANONYMIZED_TELEMETRY:?Set ANONYMIZED_TELEMETRY in CI}
