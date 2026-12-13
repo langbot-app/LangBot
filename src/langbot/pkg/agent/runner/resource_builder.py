@@ -7,6 +7,7 @@ import typing
 from ...core import app
 from ...api.http.context import ExecutionContext
 from .descriptor import RunnerDescriptor
+from .config_resolver import KNOWLEDGE_MODE
 from .context_builder import (
     AgentResources,
     ModelResource,
@@ -131,12 +132,25 @@ class AgentResourceBuilder:
             descriptor,
             runner_config,
         )
-        if resource_policy.editable_knowledge_base_uuids and runner_uses_host_tools:
-            from .knowledge_tools import TOOL_NAME, document_tool
+        # A fallback model's tool support must never suppress the primary model's automatic retrieval.
+        tool_models = {model['model_id'] for model in models if model.pop('_can_call_tools', False)}
+        if KNOWLEDGE_MODE in runner_config or resource_policy.editable_knowledge_base_uuids:
+            from .knowledge_tools import TOOL_NAME, build_knowledge_tool, is_agentic_rag
 
-            document = document_tool(binding, event, knowledge_bases, host_tool_operations)
-            if document and not any(tool['tool_name'] == TOOL_NAME for tool in tools):
-                tools.append(document)
+            knowledge = None
+            primary, _ = config_schema.extract_model_selection(descriptor, runner_config)
+            if binding.processor_type == 'pipeline' and resource_policy.allowed_model_uuids:
+                primary = resource_policy.allowed_model_uuids[0]
+            if (
+                primary in tool_models
+                and config_schema.supports_agentic_retrieval(descriptor)
+                and not any(tool['tool_name'] == TOOL_NAME for tool in tools)
+            ):
+                knowledge = build_knowledge_tool(binding, event, knowledge_bases, host_tool_operations)
+            if KNOWLEDGE_MODE in runner_config or knowledge:
+                tools = [tool for tool in tools if not is_agentic_rag(tool)]
+            if knowledge:
+                tools.append(knowledge)
         if getattr(self.ap, 'skill_mgr', None) is not None:
             await self.ap.skill_mgr.reload_skills(execution_context)
         skills = self._build_skills_from_binding(
@@ -421,7 +435,10 @@ class AgentResourceBuilder:
 
         # Also include resource policy grants.
         allowed_uuids = resource_policy.allowed_kb_uuids
-        if allowed_uuids:
+        if runner_config.get(KNOWLEDGE_MODE) == 'agentic' and allowed_uuids is not None:
+            # A query hook can narrow the Host selection. Never widen it for explicit tool calls.
+            kb_uuids = [kb for kb in kb_uuids if kb in allowed_uuids]
+        elif allowed_uuids:
             kb_uuids = list(dict.fromkeys([*kb_uuids, *allowed_uuids]))
 
         for kb_uuid in kb_uuids:
@@ -543,10 +560,12 @@ class AgentResourceBuilder:
                 model_uuid,
             )
             if model and model.model_entity:
+                abilities = getattr(model.model_entity, 'abilities', None)
                 models.append(
                     {
                         'model_id': model_uuid,
                         'model_type': getattr(model.model_entity, 'model_type', None),
+                        '_can_call_tools': isinstance(abilities, (list, set, tuple)) and 'func_call' in abilities,
                         'provider': getattr(model.provider_entity, 'name', None)
                         if hasattr(model, 'provider_entity')
                         else None,

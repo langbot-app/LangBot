@@ -227,3 +227,9 @@ def test_validate_pipeline_config_rejects_non_plugin_runner_ids(runner_id):
 def test_validate_pipeline_config_accepts_plugin_runner_id():
     config = _pipeline_config('plugin:langbot-team/LocalAgent/default')
     assert RunnerConfigResolver.validate_pipeline_config(config) is config
+
+
+@pytest.mark.parametrize('value', [True, False, 'invalid', {}, [], None])
+def test_reject_invalid_knowledge_retrieval_mode(value):
+    with pytest.raises(ValueError, match='knowledge-retrieval-mode'):
+        RunnerConfigResolver.validate_runner_security_fields({'knowledge-retrieval-mode': value})

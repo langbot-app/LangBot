@@ -395,7 +395,7 @@ async def test_exact_edit_preserves_unseen_text_and_rejects_ambiguous_matches(do
 
 
 async def test_chat_agent_can_edit_only_the_frozen_and_still_granted_base(documents):
-    from langbot.pkg.agent.runner.knowledge_tools import TOOL_NAME, document_tool
+    from langbot.pkg.agent.runner.knowledge_tools import TOOL_NAME, build_knowledge_tool
     from langbot.pkg.agent.runner.session_registry import get_session_registry
     from langbot.pkg.agent.runner.resource_policy import ResourcePolicyProjector
     from langbot.pkg.api.http.service.agent import AgentService
@@ -427,10 +427,10 @@ async def test_chat_agent_can_edit_only_the_frozen_and_still_granted_base(docume
             )
     agent = await d.ap.agent_service.create_agent(d.context, {'config': config})
     policy = ResourcePolicyProjector.from_agent_config(config, selected, allowed_platform_tool_names=[])
-    binding = SimpleNamespace(processor_type='agent', resource_policy=policy)
+    binding = SimpleNamespace(processor_type='agent', resource_policy=policy, runner_config=selected)
     event = SimpleNamespace(event_type='message.received', source='platform')
-    bases = [{'kb_id': kb} for kb in selected['knowledge-bases']]
-    tool = document_tool(binding, event, bases, ['call', 'detail'])
+    bases = [{'kb_id': kb, 'operations': ['list', 'retrieve']} for kb in selected['knowledge-bases']]
+    tool = build_knowledge_tool(binding, event, bases, ['call', 'detail'])
     registry, run = get_session_registry(), str(uuid4())
     await registry.register(
         run,
@@ -451,7 +451,7 @@ async def test_chat_agent_can_edit_only_the_frozen_and_still_granted_base(docume
     async def call(action, kb_uuid=d.kb_id, **args):
         return await manager.execute_func_call(
             TOOL_NAME,
-            {'action': action, 'kb_uuid': kb_uuid, **args},
+            {'action': action, **({} if action == 'list' else {'kb_uuid': kb_uuid}), **args},
             query,
             {'source': 'knowledge', 'source_id': TOOL_NAME},
         )
@@ -459,7 +459,9 @@ async def test_chat_agent_can_edit_only_the_frozen_and_still_granted_base(docume
     try:
         created = await call('create', name='Guide', markdown='# Hello\n' + 'a' * 8100)
         file_id = created['file_id']
-        files = await call('list')
+        visible = await call('list')
+        assert {item['kb_uuid']: item['editable'] for item in visible} == {d.kb_id: True, 'read-only': False}
+        files = await call('files')
         assert files['files'][0]['file_id'] == file_id and files['next_offset'] is None
         page = await call('read', file_id=file_id)
         assert page['version'] == 1 and page['next_offset'] == 8000

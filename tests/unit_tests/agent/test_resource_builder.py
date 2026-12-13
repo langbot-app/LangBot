@@ -759,7 +759,10 @@ async def test_knowledge_editor_requires_explicit_agent_and_installation_grants(
 
     descriptor = make_descriptor(
         capabilities={'knowledge_retrieval': True, 'tool_calling': True},
-        config_schema=[{'name': 'knowledge-bases', 'type': 'knowledge-base-multi-selector'}],
+        config_schema=[
+            {'name': 'knowledge-bases', 'type': 'knowledge-base-multi-selector'},
+            {'name': 'model', 'type': 'model-fallback-selector'},
+        ],
     )
     event = AgentEventEnvelope(
         event_id='chat',
@@ -768,7 +771,10 @@ async def test_knowledge_editor_requires_explicit_agent_and_installation_grants(
         input=AgentInput(text='hello'),
         delivery=DeliveryContext(surface='platform', reply_target={'target_type': 'person', 'target_id': 'user'}),
     )
-    runner = {'knowledge-bases': ['read', 'write'], 'enable-all-tools': True}
+    runner = {'knowledge-bases': ['read', 'write'], 'enable-all-tools': True, 'model': {'primary': 'llm'}}
+    model = make_model()
+    model.model_entity.abilities = ['func_call']
+    app.model_mgr.get_model_by_uuid = AsyncMock(return_value=model)
     app.rag_mgr.get_knowledge_base_by_uuid.return_value = SimpleNamespace(
         get_name=lambda: 'Guide', knowledge_base_entity=SimpleNamespace(kb_type='default')
     )
@@ -796,8 +802,16 @@ async def test_knowledge_editor_requires_explicit_agent_and_installation_grants(
     resources = await build(config)
     (tool,) = resources['tools']
     assert tool['tool_name'] == TOOL_NAME
-    assert tool['parameters']['properties']['kb_uuid']['enum'] == ['write']
-    assert set(tool['parameters']['properties']['action']['enum']) == {'list', 'read', 'create', 'edit'}
+    assert tool['parameters']['properties']['kb_uuid']['enum'] == ['read', 'write']
+    assert 'Editable bases: write.' in tool['description']
+    assert set(tool['parameters']['properties']['action']['enum']) == {
+        'list',
+        'search',
+        'files',
+        'read',
+        'create',
+        'edit',
+    }
     setting = SimpleNamespace(
         permission_declaration={'capabilities': ['knowledge.read']},
         permission_grants={'capabilities': ['knowledge.read']},
@@ -807,3 +821,45 @@ async def test_knowledge_editor_requires_explicit_agent_and_installation_grants(
     setting.permission_grants = {'capabilities': []}
     builder.apply_installation_grants(resources, setting)
     assert resources['tools'] == [] and resources['knowledge_bases'] == []
+
+
+@pytest.mark.asyncio
+async def test_explicit_knowledge_mode_preserves_narrowing_and_never_uses_fallback_tool_capabilities(app):
+    descriptor = make_descriptor(
+        capabilities={'knowledge_retrieval': True, 'tool_calling': True},
+        config_schema=[
+            {'name': 'knowledge-bases', 'type': 'knowledge-base-multi-selector'},
+            {'name': 'model', 'type': 'model-fallback-selector'},
+        ],
+    )
+    primary, fallback = make_model(), make_model()
+    primary.model_entity.abilities = []
+    fallback.model_entity.abilities = ['func_call']
+    app.model_mgr.get_model_by_uuid = AsyncMock(
+        side_effect=lambda ctx, model: primary if model == 'primary' else fallback
+    )
+    app.rag_mgr.get_knowledge_base_by_uuid.return_value = SimpleNamespace(
+        get_name=lambda: 'Guide', knowledge_base_entity=SimpleNamespace(kb_type='default')
+    )
+    config = {
+        'model': {'primary': 'primary', 'fallbacks': ['fallback']},
+        'knowledge-bases': ['guide', 'filtered'],
+        'knowledge-retrieval-mode': 'agentic',
+    }
+
+    async def build(selected):
+        query = make_query(config, variables={'_knowledge_base_uuids': selected}, use_llm_model_uuid='primary')
+        return await build_resources(app, query, descriptor)
+
+    assert not (await build(['guide']))['tools']
+    primary.model_entity.abilities = ['func_call']
+    resources = await build(['guide', 'outside'])
+    assert [kb['kb_id'] for kb in resources['knowledge_bases']] == ['guide']
+    (tool,) = resources['tools']
+    assert tool['tool_name'] == 'knowledge'
+    assert tool['parameters']['properties']['kb_uuid']['enum'] == ['guide']
+    assert 'edit' not in tool['parameters']['properties']['action']['enum']
+    assert 'new_text' not in tool['parameters']['properties']
+    assert not (await build([]))['tools']
+    config['knowledge-retrieval-mode'] = 'automatic'
+    assert not (await build(['guide']))['tools']
