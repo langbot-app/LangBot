@@ -688,7 +688,8 @@ cooldown. Each mixed suite has a 2,400-second guard after preparation. The
 SQLite and PostgreSQL jobs run in parallel with independent 60-minute limits.
 The verifier checks the set of groups at each expansion and contraction and
 requires continuous turn numbers in the original groups after pressure.
-Missing phase evidence fails acceptance. Compare normal and recovery throughput,
+It reconciles each phase with its requested load settings, elapsed time and
+receipt count. Missing phase evidence fails acceptance. Compare normal and recovery throughput,
 peak HTTP concurrency, schedule lag, per-case P95 and CPU per successful request.
 Always report the dispatched share of planned requests alongside successful RPS.
 

@@ -69,7 +69,7 @@ def service_interval(record):
     return start, start + duration
 
 
-def _verify_phase_groups(phases, rows):
+def _verify_phases(phases, summaries, rows):
     """Match the requested phases to receipts and check continuity when load scales back down."""
     groups = defaultdict(lambda: defaultdict(list))
     for row in rows:
@@ -82,6 +82,24 @@ def _verify_phase_groups(phases, rows):
     for phase in phases:
         name = phase['name']
         current = groups[name]
+        summary = summaries[name]
+        expected = {
+            'duration_requested_seconds': phase['duration_seconds'],
+            'target_rps': phase['rps'],
+            'workers': phase['workers'],
+            'cooldown_seconds': phase.get('cooldown_seconds', 0),
+            'request_limit': phase.get('max_requests'),
+        }
+        for field, value in expected.items():
+            if field not in summary or summary[field] != value:
+                raise MissingEvidence(f'{name}: {field} does not match the workload')
+        elapsed = summary.get('load_elapsed_seconds')
+        if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed <= 0:
+            raise MissingEvidence(f'{name}: missing or invalid load duration')
+        if phase.get('max_requests') is None and elapsed < phase['duration_seconds']:
+            raise MissingEvidence(f'{name}: load stopped before the requested duration')
+        if summary.get('requests') != sum(map(len, current.values())):
+            raise MissingEvidence(f'{name}: request count does not match the receipts')
         if len(current) != phase['groups']:
             raise MissingEvidence(f'{name}: expected {phase["groups"]} groups, observed {len(current)}')
         # Each phase uses the first N groups from the same shared group-state file.
@@ -114,7 +132,7 @@ def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phas
         if not rows:
             raise MissingEvidence('No measured group request records')
         if expected_phases is not None:
-            result['phase_groups'] = _verify_phase_groups(expected_phases, rows)
+            result['phase_groups'] = _verify_phases(expected_phases, phases, rows)
         recovery = {}
         for name, summary in phases.items():
             queues = summary.get('resource_observations', {}).get('queues', {})

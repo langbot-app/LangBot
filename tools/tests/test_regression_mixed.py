@@ -145,7 +145,16 @@ class MixedEvidenceTest(unittest.TestCase):
         return verify_mixed(self.suite, self.db, self.paths)
 
     def test_recovery_requires_the_original_groups_and_continuous_turns(self):
-        phases = [{'name': 'load', 'groups': 4}, {'name': 'recovery', 'groups': 4}]
+        phases = [dict(name=name, groups=4, duration_seconds=10, rps=1, workers=4) for name in ('load', 'recovery')]
+        self.phase_summary.update(
+            duration_requested_seconds=10,
+            load_elapsed_seconds=11,
+            target_rps=1,
+            workers=4,
+            cooldown_seconds=0,
+            request_limit=None,
+            requests=4,
+        )
 
         def check():
             return verify_mixed(self.suite, self.db, self.paths, expected_phases=phases)
@@ -161,6 +170,14 @@ class MixedEvidenceTest(unittest.TestCase):
         result = check()
         self.assertTrue(result['passed'], result)
         self.assertEqual(result['phase_groups'], {'load': 4, 'recovery': 4})
+
+        for key, value in [('requests', 5), ('load_elapsed_seconds', 9), ('target_rps', 2), ('workers', 8)]:
+            with self.subTest(field=key):
+                original_value = self.phase_summary[key]
+                self.phase_summary[key] = value
+                self.write()
+                self.assertEqual(check()['outcome'], 'INCOMPLETE')
+                self.phase_summary[key] = original_value
 
         for mutation, reason in [({'turn': 1}, 'group turns'), ({'group_id': 'new'}, 'group identity')]:
             with self.subTest(mutation=mutation):
