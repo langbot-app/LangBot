@@ -542,19 +542,19 @@ Still worth adding later:
 
 ## Memory Console
 
-In addition to the `!memory` command surface, the plugin ships a web **Memory Console** page (registered under the plugin's Page component) for visual inspection and maintenance. It talks to the plugin through scoped page endpoints and never escapes the selected memory space.
+Choose the memory knowledge base (KB), memory space and speaker at the top. The speaker selection affects profiles and semantic searches. The episode list includes all speakers within the current `user_key`.
 
-The console is organized into a scope sidebar plus tabbed panels:
+If the space is missing, expand **Scope details**. Enter `bot_uuid`, `session_name` and `isolation`, then select **Derive** to calculate `scope_key` and `user_key`. You can also edit the raw fields here.
 
-- **Memory Space sidebar** — pick a known scope, or fill in `bot_uuid` / `session_name` / `isolation` and click **Derive** to compute the matching `scope_key` and `user_key`. An **Advanced / Raw** area exposes the underlying keys for power users.
-- **Profiles** — view the session profile and the current speaker profile for the selected scope.
-- **Episodes** — list (paginated) or semantic-search L2 episodes for the current `user_key`, filtered by lifecycle status; archive, restore, or delete individual episodes inline. Every mutating action writes a scoped audit entry, exactly like the equivalent `!memory` command.
-- **Injection** — load the **last memory-injection snapshot** for the scope: whether anything was injected on the latest turn, how many blocks and characters, which speaker, the session/speaker profiles that were used, and the L2 episodes that were auto-recalled. This answers "what did the bot actually remember on the last turn?" without scraping logs.
-- **Audit** — browse (paginated) and export the scoped audit log.
-- **Export** — export L1 profiles and L2 episodes for the current scope as JSON.
-- **Diagnostics** — **Run Health Check** executes the same metadata-isolation probe as `!memory health` directly from the UI (KB config, embedding model, and `user_key` filter isolation on search / list / delete), rendered as red/amber/green status cards. Use this before trusting scoped recall, especially on backends listed as unsupported above. Note: the console cannot verify that the KB is attached to a specific pipeline — run `!memory health` inside a pipeline to confirm that part. **Clear Fence** acknowledges reconciliation for the selected memory space / knowledge base after a Host write whose outcome was unknown; see [Write serialization and fences](#write-serialization-and-fences).
+- **Episodes** opens by default and loads the first page of L2 memories automatically. Filter by status, browse pages or enter a query to run a semantic search. You can archive or restore individual records. Deletion requires confirmation in a dialog. Changes appear in the audit log.
+- **Profiles** shows the session profile and the selected speaker’s profile.
+- **Injection** shows the latest injection snapshot, including the profiles used and L2 memories recalled.
+- **Audit** lists changes by page. **Export Audit** opens the **Export** tab with the log in JSON.
+- **Export** produces JSON for L1 profiles or L2 episodes in the current scope.
+- **Diagnostics** checks the KB, embedding model and `user_key` isolation. Run `!memory health` in the pipeline to check that the KB is attached. You can also review a proposed summary against its sources before applying it, or [clear a write fence](#write-serialization-and-fences) after verifying the affected records.
 
-The console is i18n-aware (`en_US`, `zh_Hans`) and follows the host LangBot light/dark theme.
+The console supports English and Simplified Chinese and follows the LangBot light or dark theme.
+After editing `components/pages/memory_console/i18n/`, run `python3 plugins/scripts/sync_page_i18n.py` from the repository root to update the translations embedded in the sandboxed Page.
 
 ## Write serialization and fences
 
