@@ -1,0 +1,73 @@
+sdk/tests/data/execution_api_catalog.json
+  s_323d7cd3ce097a::t_940b72a5267b35 1008-1028,1169-1172,1179,1184-1229,1232-1237,1239
+plugins/Runner/LocalAgent/tests/test_token_count_reuse.py
+  s_323d7cd3ce097a::t_f0c541f211d651 8,130-146,153-225
+  s_323d7cd3ce097a::t_4b3f6c682f05a9 147-152
+  s_323d7cd3ce097a::t_35981cefb895ba 226-227
+docs/en/plugin/dev/apis/llm-requests.mdx
+  s_323d7cd3ce097a::t_9f2e786ac2ede1 69,71
+  s_323d7cd3ce097a::t_c7c9400ff243ce 62-68,70
+  s_323d7cd3ce097a::t_bf068b41e2619d 61
+sdk/tests/api/proxies/test_count_tokens_with_suffix.py
+  s_323d7cd3ce097a::t_8c2f40203abedb 5,32-39
+  s_323d7cd3ce097a::t_b245b5061c734b 64,79-89
+  s_323d7cd3ce097a::t_36804f84dceee9 1-4,6-31,40-63,65-78,90-136
+docs/ja/plugin/dev/apis/llm-requests.mdx
+  s_323d7cd3ce097a::t_02bc904f75d487 69,71
+  s_323d7cd3ce097a::t_c7c9400ff243ce 61-68,70
+plugins/Runner/LocalAgent/tests/test_token_count_fallback.py
+  s_323d7cd3ce097a::t_1e2deb2440dbf2 71-87
+  s_993ea4d84ad081::t_f924064ffd9382 70
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_323d7cd3ce097a::t_20f69fde52829c 456-468,476-486,488-504,507-515,524,537,541,980,1331-1334
+  s_323d7cd3ce097a::t_4bbbf0dc27338a 1053-1054,1067,1200-1203,1205-1216,1218-1220,1222-1224,1257-1261,1263,1265,1267,1269,1271,1273,1275-1276,1352-1353,1359-1362,1371,1375,1464,1481-1482,1504,1506-1507,1510-1513
+  s_323d7cd3ce097a::t_b245b5061c734b 17,469-475,487,505-506
+sdk/src/langbot_plugin/api/proxies/runner/resources.py
+  s_323d7cd3ce097a::t_99c100629f5973 123-124,132-140
+  s_323d7cd3ce097a::t_10faa413c437f6 74-96,100-122,128-131,141,143,150-151,153,157-159,162
+  s_323d7cd3ce097a::t_b245b5061c734b 97-99
+  s_323d7cd3ce097a::t_4b3f6c682f05a9 125-127
+tests/unit_tests/plugin/test_handler_actions.py
+  s_323d7cd3ce097a::t_29900889f0dccf 1207-1208,1228-1249,1257-1275,1278-1281,1283,1285-1286,1288-1339,1342-1343,1369
+docs/zh/plugin/dev/apis/llm-requests.mdx
+  s_323d7cd3ce097a::t_232e51f9566be2 69,71
+  s_323d7cd3ce097a::t_c7c9400ff243ce 61-68,70
+plugins/Runner/LocalAgent/README.md
+  s_323d7cd3ce097a::t_33ab171f3c980f 32
+src/langbot/pkg/plugin/handler.py
+  s_323d7cd3ce097a::t_dcd62117e14454 1455,1690,1699-1704,1747-1752,1760-1767
+src/langbot/pkg/api/application/execution.py
+  s_323d7cd3ce097a::t_32c8eaa62c8ddd 200-201,263-265,346
+sdk/src/langbot_plugin/api/proxies/langbot_api.py
+  s_323d7cd3ce097a::t_10faa413c437f6 83-84,86-89,96-98
+  s_323d7cd3ce097a::t_8c2f40203abedb 41
+  s_323d7cd3ce097a::t_b245b5061c734b 82,85
+plugins/Runner/LocalAgent/tests/test_sdk_runtime.py
+  s_323d7cd3ce097a::t_2e5fc782a6f249 21,45,55,65-66,294-313
+  s_323d7cd3ce097a::t_b245b5061c734b 44,61-62,288-293
+  s_993ea4d84ad081::t_df102b36174211 314-315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "354dfde897b1c8ce840440002b123dbcd4233e4c",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_993ea4d84ad081": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f40-66e3-7651-adbf-7f6dfc497c5a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
