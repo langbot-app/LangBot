@@ -22,7 +22,7 @@
   },
   {
     "id": "langbot-team/LongTermMemory",
-    "version": "0.2.13",
+    "version": "0.2.14",
     "category": "KnowledgeEngine",
     "path": "KnowledgeEngine/LongTermMemory",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LongTermMemory"
@@ -176,7 +176,7 @@
   },
   {
     "id": "langbot-team/GeneralParsers",
-    "version": "0.1.13",
+    "version": "0.1.14",
     "category": "misc",
     "path": "misc/GeneralParsers",
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/misc/GeneralParsers"

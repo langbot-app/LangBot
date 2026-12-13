@@ -21,7 +21,7 @@ import httpx
 from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
-from .errors import BoxError, BoxValidationError
+from .errors import BoxError, BoxSessionNotFoundError, BoxValidationError
 from .e2b_recovery import E2BCreateRejected, MANAGED_OWNER, managed_sandbox_states
 from .models import (
     ARTIFACT_MOUNT_ROOT,
@@ -647,16 +647,50 @@ class E2BSandboxBackend(BaseSandboxBackend):
         """Reconnect the original VM without creating a replacement on error."""
         if not _check_e2b_available() or not session._e2b_managed_owner:
             raise BoxError("Managed E2B resume is unavailable")
+        from e2b.exceptions import SandboxNotFoundException
+
         sandbox_id = session.backend_session_id
         options = self._connection_kwargs(sandbox_id)
         if session._e2b_timeout_sec is not None:
             options["timeout"] = session._e2b_timeout_sec
+        idle = dt.datetime.now(dt.timezone.utc) - session.last_used_at
+        started = time.monotonic()
+        outcome = "cancelled"
         try:
             await self._connect_session(session, request_timeout=30, **options)
+            outcome = "connected"
         except Exception as exc:
+            outcome = type(exc).__name__
+            if (
+                isinstance(exc, SandboxNotFoundException)
+                and session.credential_source == "platform"
+                and not session.durable_workspace
+            ):
+                # A connect 404 alone can be transient. Require both an owner
+                # listing miss and a typed not-found from the detail request.
+                outcome = "unverified"
+                if not await self.is_session_alive(session):
+                    outcome = "confirmed_missing"
+                    raise BoxSessionNotFoundError(
+                        "Platform sandbox expired before resume"
+                    ) from None
+                outcome = "still_present"
             raise BoxError(
                 f"Cannot resume managed E2B sandbox ({type(exc).__name__})"
             ) from None
+        finally:
+            self.logger.info(
+                "box_e2b_resume sandbox_ref=%s session_ref=%s outcome=%s "
+                "provider_timeout_sec=%s idle_sec=%.1f resume_ms=%.1f",
+                hashlib.sha256(sandbox_id.encode()).hexdigest()[:16],
+                hashlib.sha256(session.session_generation.encode()).hexdigest()[:16]
+                if session.session_generation
+                else None,
+                outcome,
+                session._e2b_timeout_sec,
+                max(0.0, idle.total_seconds()),
+                (time.monotonic() - started) * 1000,
+            )
 
     @staticmethod
     async def _connect_session(session: BoxSessionInfo, **options):

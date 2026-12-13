@@ -14,6 +14,7 @@ LangBot 的長期記憶插件，採用雙層設計：
 - 透過 EventListener 注入設定檔記憶和當前發言者身份
 - 使用 EventListener 在模型調用前檢索並注入相關的片段記憶
 - 提供 `!memory` 指令：用於檢查和調試
+- 提供網頁版**記憶控制台**，可檢視和管理片段記憶、設定檔、注入快照及稽核日誌
 - 提供 `!memory list [page]` 指令：分頁瀏覽片段記憶
 - 提供 `!memory forget <episode_id>` 指令：刪除特定片段記憶
 - 提供 `!memory search <query>` 指令：搜尋片段記憶（結果包含片段 ID）
@@ -343,7 +344,7 @@ class PersonalityCustomizer(EventListener):
 
 - **匯出 (L1 設定檔)：** 使用 `!memory export` 將當前範圍的會話和發言者設定檔匯出為 JSON。它不會匯出其他會話或範圍的數據。
 - **匯入 (L2 片段記憶)：** 透過 LangBot 知識庫 UI 上傳 JSON 文件，以批量匯入片段記憶。
-- **L2 片段記憶可以瀏覽**：透過 `!memory list [page]` 瀏覽，並透過 `!memory forget <id>` 刪除單個片段。目前尚未實現完整的批量匯出。
+- 使用 `!memory list [page]` 分頁瀏覽 L2 片段記憶，使用 `!memory forget <id>` 刪除單筆記憶。也可在記憶控制台依狀態匯出。
 
 ## 關鍵技術問答
 
@@ -416,11 +417,9 @@ L2 排名不僅取決於向量相似度。它還應用了時間衰減，因此�
 
 因此這不是完全的失敗，但會浪費上下文並使提示詞變得更嘈雜。
 
-### Q8. 為什麼目前不支持 L2 匯出？
+### Q8. 如何匯出 L2 片段記憶？
 
-SDK 現在提供了一個 `vector_list` API 用於向量存儲內容的分頁枚舉。片段記憶可以透過 `!memory list [page]` 瀏覽，並透過 `!memory forget <episode_id>` 或 `forget` 工具單個刪除。
-
-完整的批量匯出尚未實現，但構建塊已經到位。
+在記憶控制台的「匯出」分頁選擇狀態並匯出片段記憶，或使用 `!memory export l2`。匯出範圍由目前的 `user_key` 決定。
 
 ### Q9. 同時啟用 LongTermMemory 和 AgenticRAG 時會重複檢索嗎？
 
@@ -430,12 +429,28 @@ SDK 現在提供了一個 `vector_list` API 用於向量存儲內容的分頁枚
 - 自動 L2 回想由 LongTermMemory 處理
 - 更深入的即時檢索仍可透過 AgenticRAG 進行
 
+## 記憶控制台
+
+在頂端選擇記憶知識庫、記憶空間和發言者。發言者的選擇會影響設定檔和語意搜尋。片段記憶清單會顯示目前 `user_key` 範圍內所有發言者的記憶。
+
+若找不到目標空間，展開「範圍詳細資訊」，填入 `bot_uuid`、`session_name` 和 `isolation`，按一下 **Derive** 來計算 `scope_key` 和 `user_key`。也可以在這裡編輯原始欄位。
+
+- **片段記憶**是預設分頁，開啟後會自動載入第一頁 L2 記憶。可依狀態篩選、逐頁瀏覽，或輸入查詢內容來執行語意搜尋。單筆記憶可封存、還原或刪除。刪除前會顯示確認對話框，變更會記錄在稽核日誌中。
+- **設定檔**顯示目前工作階段和所選發言者的資料。
+- **注入快照**顯示最近一次注入時使用的設定檔及召回的 L2 記憶。
+- **稽核**可分頁檢視變更。選擇「匯出稽核」後，畫面會切換到「匯出」分頁，顯示 JSON 格式的日誌。
+- **匯出**可將目前範圍的 L1 設定檔或 L2 片段記憶匯出為 JSON。
+- **診斷**可檢查知識庫設定、嵌入模型和 `user_key` 的隔離效果。在管線中執行 `!memory health` 可確認是否已掛載知識庫。你也可以對照原始記錄審核並套用記憶摘要，或在核對寫入結果後解除寫入限制。
+
+控制台支援簡體中文和英文，並跟隨 LangBot 的淺色或深色主題。
+
 ## 組件
 
 - KnowledgeEngine：[memory_engine.py](components/knowledge_engine/memory_engine.py)
 - EventListener：[memory_injector.py](components/event_listener/memory_injector.py)
 - 工具：[remember.py](components/tools/remember.py), [recall_memory.py](components/tools/recall_memory.py), [update_profile.py](components/tools/update_profile.py), [forget.py](components/tools/forget.py)
 - 指令：[memory.py](components/commands/memory.py)
+- Page：[memory_console.py](../components/pages/memory_console/memory_console.py)、[index.html](../components/pages/memory_console/index.html)
 
 ## 目前差距
 

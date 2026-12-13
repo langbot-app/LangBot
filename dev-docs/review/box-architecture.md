@@ -17,6 +17,14 @@ Core 在 `BoxService._managed_policy_payload` 中用 `box.admission.max_timeout_
 
 对同一沙箱和作用域比较 CPU 使用秒数、限流周期数和内存限制失败次数的增量。内存当前值与上限的单位都是字节。计数回退时重新建立基线。采集异常标为 `scrape_error`，缺失值和采样间隔内结束的命令都无法据此判断资源用量。退出码 137 或内存限制失败次数增加都不足以单独确认 OOM，需要结合节点或客户机的进程终止记录。
 
+### 平台 E2B 的暂停、恢复与回收
+
+准入续期只表示工作区仍有使用权限。普通平台 E2B 会话即使标记为持久会话，Box 也会按最后使用时间执行空闲回收。未指定空闲时限时，Box 采用运行时默认值，服务商的超时再增加一次最长命令耗时和一次清理周期（默认 300 + 120 + 30 秒，最多 86400 秒）。服务商可能从连接开始计时，而 Box 在命令完成后更新使用时间。显式空闲时限、自有 E2B 和持久工作区保留原策略。
+
+恢复时用 `box_e2b_resume` 的 `sandbox_ref`、`session_ref`、`idle_sec`、`provider_timeout_sec` 和 `resume_ms` 与节点日志对照。连接返回 SandboxNotFound、按所有权列举未找到且详情也明确返回 SandboxNotFound 时，才记录 `confirmed_missing`。仅新申请可在完成旧会话清理和准入复查后重新创建。已绑定的代次、文件操作、命令不会自动换沙箱。列举冲突、无法核对、超时等保留原会话，不开启新计费窗口。
+
+Cubelet 默认只导出宿主机指标。若需对照沙箱内部的资源使用，在节点空闲时备份 Cubelet 配置，将资源指标插件的 `export_scopes` 改为 `["all"]` 并重启 Cubelet。检查依赖服务和原有节点指标，再用运行中的同一沙箱核对两个作用域。内部指标依赖支持 StatsContainer 的 cube-agent 和 cgroup v2。缺少内部指标时，宿主机的写时复制内存用量不能作为调整用户内存规格的依据。
+
 ## 持久助手工作区的存储选择
 
 Core 在 INIT 中发送 `box.workspace_storage.provider`，选择 JuiceFS 时要求 SDK 与 Box Runtime 确认能力。普通临时工作区保持 Runtime 私有目录。部署方在每个写入节点上为同一持久 owner 准备专属挂载，Box 只向 Docker 或 nsjail 绑定 `files/`。Core、Runner 和沙盒均不接收 JuiceFS 凭据。详细步骤见[助手沙盒配置](../../docs/zh/usage/sandbox/readme.mdx)。
