@@ -2791,6 +2791,9 @@ const zhHant = {
     eventsAndTools: '事件與工具',
     eventsAndToolsDescription: '設置觸發範圍和可用工具。',
     bindableEvents: '可綁定事件範圍',
+    knowledgeEdits: '允許編輯文件',
+    knowledgeEditsHint:
+      '聊天觸發此 Agent 時，它可直接在勾選的知識庫中新增文件或修改段落，無須逐次核准。請僅在可信任的聊天中啟用。',
     bindableEventsDescription:
       '限制此 Agent 可被機器人事件路由選擇的事件範圍。通常保持預設即可。',
     configuredEvents: '已添加事件',

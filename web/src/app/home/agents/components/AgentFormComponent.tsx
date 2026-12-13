@@ -143,6 +143,18 @@ export interface AgentFormHandle {
   }) => void;
 }
 
+function selectedEditGrants(grants: unknown, selected: unknown): string[] {
+  if (!Array.isArray(grants) || !Array.isArray(selected)) return [];
+  return [
+    ...new Set(
+      grants.filter(
+        (id): id is string =>
+          typeof id === 'string' && id.length > 0 && selected.includes(id),
+      ),
+    ),
+  ];
+}
+
 function isRequiredRunnerValueMissing(value: unknown): boolean {
   if (value === null || value === undefined) return true;
   if (typeof value === 'string') return value.trim() === '';
@@ -213,7 +225,8 @@ function AgentFormComponent(
   ref: ForwardedRef<AgentFormHandle>,
 ) {
   const { t } = useTranslation();
-  const { skills } = useSidebarData();
+  const { skills, knowledgeBases } = useSidebarData();
+  const [isChatAgent, setIsChatAgent] = useState(false);
   const skillsById = useMemo(
     () => new Map(skills.map((skill) => [skill.id, skill])),
     [skills],
@@ -265,6 +278,7 @@ function AgentFormComponent(
     allowed_tools: z.array(z.string()),
     allowed_skills: z.array(z.string()).nullable(),
     allowed_workspace_operations: z.array(z.string()),
+    editable_knowledge_base_uuids: z.array(z.string()),
   });
   type FormValues = z.infer<typeof formSchema>;
 
@@ -284,6 +298,7 @@ function AgentFormComponent(
       allowed_tools: [],
       allowed_skills: null,
       allowed_workspace_operations: [],
+      editable_knowledge_base_uuids: [],
     },
   });
   const runnerInstallScope = `agent:${agentId}`;
@@ -363,6 +378,7 @@ function AgentFormComponent(
         setOperationGrants(metadata.workspace_operation_grants || {});
         setDomains(metadata.domains || []);
         const agent = resp.agent;
+        setIsChatAgent(agent.kind === 'agent');
         const config = (agent.config ?? {}) as Record<string, any>;
         const configuredHostTools = Array.isArray(config.allowed_tools)
           ? config.allowed_tools.filter(
@@ -417,6 +433,10 @@ function AgentFormComponent(
             configuredHostTools ?? availableHostTools.map((tool) => tool.name),
           allowed_skills: config.allowed_skills ?? null,
           allowed_workspace_operations: configuredWorkspaceOperations,
+          editable_knowledge_base_uuids: selectedEditGrants(
+            config.editable_knowledge_base_uuids,
+            config.runner_config?.[config.runner?.id]?.['knowledge-bases'],
+          ),
         };
         form.reset(loadedValues);
         savedSnapshotRef.current = JSON.stringify(loadedValues);
@@ -487,6 +507,18 @@ function AgentFormComponent(
     name: 'runner',
     compute: (runner) => runner?.id,
   });
+  const selectedBases = useWatch({
+    control: form.control,
+    compute: (values) =>
+      values.runner_config?.[values.runner?.id]?.['knowledge-bases'],
+  });
+  const editableBases =
+    isChatAgent && Array.isArray(selectedBases)
+      ? knowledgeBases.filter(
+          (base) =>
+            base.supportsDocumentEditing && selectedBases.includes(base.id),
+        )
+      : [];
   const runnerOptions = useMemo(() => {
     const runnerStage = runnerConfigSchema?.stages.find(
       (stage) => stage.name === 'runner',
@@ -684,6 +716,9 @@ function AgentFormComponent(
   const readRunner = () =>
     (form.getValues('runner') as Record<string, unknown>) ?? {};
   const writeRunner = (next: Record<string, unknown>) => {
+    if (next.id !== readRunner().id) {
+      form.setValue('editable_knowledge_base_uuids', [], { shouldDirty: true });
+    }
     form.setValue('runner', next, { shouldDirty: true });
     const id = next.id;
     const configs =
@@ -702,7 +737,15 @@ function AgentFormComponent(
     ((form.getValues('runner_config') as Record<string, any>) ?? {})[
       currentRunner
     ] ?? {};
-  const writeRunnerConfig = (next: Record<string, unknown>) =>
+  const writeRunnerConfig = (next: Record<string, unknown>) => {
+    // Re-adding a removed base must never silently grant write access again.
+    const grants = form.getValues('editable_knowledge_base_uuids');
+    const retained = selectedEditGrants(grants, next['knowledge-bases']);
+    if (retained.length !== grants.length) {
+      form.setValue('editable_knowledge_base_uuids', retained, {
+        shouldDirty: true,
+      });
+    }
     form.setValue(
       'runner_config',
       {
@@ -711,6 +754,7 @@ function AgentFormComponent(
       },
       { shouldDirty: true },
     );
+  };
   const runnerForm = (items: PipelineConfigStage['config']) => (
     <SubsetForm
       key={`${currentRunner}:${items.map((item) => item.name).join(',')}`}
@@ -758,6 +802,12 @@ function AgentFormComponent(
         allowed_skills: values.allowed_skills,
         allowed_workspace_operations: values.allowed_workspace_operations,
       };
+      if (isChatAgent) {
+        config.editable_knowledge_base_uuids = selectedEditGrants(
+          values.editable_knowledge_base_uuids,
+          values.runner_config[runner.id]?.['knowledge-bases'],
+        );
+      }
       if (hostToolCatalogAvailable) {
         config.allowed_tools = values.allowed_tools;
       } else if (loadedHostToolPolicyRef.current !== undefined) {
@@ -799,6 +849,7 @@ function AgentFormComponent(
     [
       agentId,
       hostToolCatalogAvailable,
+      isChatAgent,
       onFinish,
       onSavingChange,
       refreshDirty,
@@ -1123,6 +1174,42 @@ function AgentFormComponent(
                       guide={parametersGuide('knowledge')}
                     >
                       {runnerForm(runnerGroups.knowledge)}
+                      {editableBases.length > 0 && (
+                        <FormField
+                          control={form.control}
+                          name="editable_knowledge_base_uuids"
+                          render={({ field }) => (
+                            <fieldset className="mt-3 space-y-2 rounded-lg border p-3">
+                              <legend className="px-1 text-sm font-medium">
+                                {t('agents.knowledgeEdits')}
+                              </legend>
+                              <p className="text-xs text-muted-foreground">
+                                {t('agents.knowledgeEditsHint')}
+                              </p>
+                              {editableBases.map((base) => (
+                                <label
+                                  key={base.id}
+                                  className="flex cursor-pointer items-center gap-2 py-1 text-sm"
+                                >
+                                  <Checkbox
+                                    checked={field.value.includes(base.id)}
+                                    onCheckedChange={(checked) =>
+                                      field.onChange(
+                                        checked === true
+                                          ? [...field.value, base.id]
+                                          : field.value.filter(
+                                              (id) => id !== base.id,
+                                            ),
+                                      )
+                                    }
+                                  />
+                                  <span className="break-all">{base.name}</span>
+                                </label>
+                              ))}
+                            </fieldset>
+                          )}
+                        />
+                      )}
                       {runnerGroups.retrieval.length > 0 && (
                         <RetrievalSettings label={t(ck('retrieval'))}>
                           {runnerForm(runnerGroups.retrieval)}

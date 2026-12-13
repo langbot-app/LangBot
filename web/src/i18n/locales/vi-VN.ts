@@ -2952,6 +2952,9 @@ const viVN = {
     eventsAndTools: 'Sự kiện và công cụ',
     eventsAndToolsDescription: 'Đặt sự kiện kích hoạt và công cụ có thể dùng.',
     bindableEvents: 'Phạm vi sự kiện có thể gắn',
+    knowledgeEdits: 'Cho phép chỉnh sửa tài liệu',
+    knowledgeEditsHint:
+      'Khi được kích hoạt trong cuộc trò chuyện, Agent này có thể tạo tài liệu và sửa đoạn văn trong các kho đã chọn mà không cần phê duyệt từng lần. Chỉ bật cho cuộc trò chuyện đáng tin cậy.',
     bindableEventsDescription:
       'Giới hạn những tuyến sự kiện bot có thể chọn Agent này. Mặc định phù hợp với hầu hết trường hợp.',
     configuredEvents: 'Sự kiện đã thêm',

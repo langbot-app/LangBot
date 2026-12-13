@@ -2971,6 +2971,9 @@ const enUS = {
     eventsAndTools: 'Events & tools',
     eventsAndToolsDescription: 'Set trigger events and available tools.',
     bindableEvents: 'Event scope',
+    knowledgeEdits: 'Allow document edits',
+    knowledgeEditsHint:
+      'In chats that trigger this Agent, it can create documents and edit passages in checked bases without further approval. Enable only for trusted chats.',
     bindableEventsDescription:
       'Add an event to automatically provide its tools to the Agent.',
     configuredEvents: 'Added events',

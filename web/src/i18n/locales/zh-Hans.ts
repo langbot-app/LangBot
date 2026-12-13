@@ -2796,6 +2796,9 @@ const zhHans = {
     eventsAndTools: '事件与工具',
     eventsAndToolsDescription: '设置触发范围和可用工具。',
     bindableEvents: '事件范围',
+    knowledgeEdits: '允许编辑文档',
+    knowledgeEditsHint:
+      '聊天触发此 Agent 时，它可直接在勾选的知识库中新建文档或修改段落，无需逐次审批。请仅在可信聊天中启用。',
     bindableEventsDescription: '添加事件后，对应工具会自动提供给 Agent。',
     configuredEvents: '已添加事件',
     configuredEventsCount: '共 {{count}} 项',

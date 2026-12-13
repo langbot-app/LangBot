@@ -3015,6 +3015,9 @@ const esES = {
     eventsAndToolsDescription:
       'Define los eventos de activación y las herramientas disponibles.',
     bindableEvents: 'Rango de eventos vinculables',
+    knowledgeEdits: 'Permitir editar documentos',
+    knowledgeEditsHint:
+      'Cuando un chat activa este agente, puede crear documentos y editar pasajes en las bases seleccionadas sin aprobación adicional. Actívalo solo en chats de confianza.',
     bindableEventsDescription:
       'Limita qué rutas de eventos del bot pueden seleccionar este Agent. El valor predeterminado sirve para la mayoría de los casos.',
     configuredEvents: 'Eventos añadidos',

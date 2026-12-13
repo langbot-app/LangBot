@@ -2981,6 +2981,9 @@ const jaJP = {
     eventsAndTools: 'イベントとツール',
     eventsAndToolsDescription: '起動イベントと利用できるツールを設定します。',
     bindableEvents: '紐付け可能なイベント範囲',
+    knowledgeEdits: 'ドキュメントの編集を許可',
+    knowledgeEditsHint:
+      'チャットでこの Agent が起動すると、選択したナレッジベースで承認なしに文書の作成や段落の編集ができます。信頼できるチャットでのみ有効にしてください。',
     bindableEventsDescription:
       'この Agent を選択できるボットイベントルートの範囲を制限します。通常は既定値のままで問題ありません。',
     configuredEvents: '追加済みのイベント',
