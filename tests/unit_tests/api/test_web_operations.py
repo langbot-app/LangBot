@@ -250,6 +250,25 @@ async def test_pages_are_read_as_text_and_redirects_are_checked(monkeypatch):
         await runner.cleanup()
 
 
+async def test_a_link_that_cannot_be_parsed_does_not_fail_the_page(monkeypatch):
+    from aiohttp import web
+
+    async def handler(request):
+        return web.Response(
+            text='<title>T</title><main>Open <a href="http://[server-ip]:8080/">the panel</a>'
+            '<a href="http://[::1">Broken</a><a href="/next">Next</a></main>',
+            content_type='text/html',
+        )
+
+    runner, base = await serve(monkeypatch, handler)
+    try:
+        page = await web_page.read_page(base + '/')
+        assert page.links == (('Next', f'{base}/next'),)
+        assert 'the panel' in page.text and 'Broken' in page.text
+    finally:
+        await runner.cleanup()
+
+
 def conversation(*, user='', search=None, fetched=None):
     messages = [{'role': 'user', 'content': user}]
     for name, result in (('web_search', search), ('web_fetch', fetched)):

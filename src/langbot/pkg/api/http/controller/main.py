@@ -228,6 +228,15 @@ class HTTPController:
             response.headers['Expires'] = '0'
             return response
 
+        @self.quart_app.route('/llms.txt')
+        async def llms_txt():
+            from .llms_txt import render_for_app
+
+            response = quart.Response(render_for_app(self.ap), mimetype='text/plain')
+            response.headers['Cache-Control'] = 'no-cache'
+            response.headers['Access-Control-Allow-Origin'] = '*'
+            return response
+
         @self.quart_app.route('/<path:path>')
         async def static_file(path: str):
             if not (
