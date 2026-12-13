@@ -528,6 +528,13 @@ async def test_operation_log_unknown_preserves_history_and_refuses_lossy_downgra
     assert rows[:-1] == before
     assert rows[-1][1:] == ('unknown', 'd' * 64, 'c' * 64)
 
+    # Upgrading an audit-only release must keep signed outcomes across both startup attempts.
+    for _ in range(2):
+        await run_alembic_upgrade(engine, 'head')
+        assert await get_alembic_current(engine) == get_alembic_head()
+        assert await history() == rows
+        await check_schema()
+
 
 def _legacy_shared_certification(**overrides):
     certification = {
