@@ -273,7 +273,6 @@ class StreamingModelCaller:
         self._tool_calls_map: dict[str, dict[str, typing.Any]] = {}
         self._tool_call_id_keys: dict[str, str] = {}
         self._tool_call_position_keys: dict[str, str] = {}
-        self._msg_idx = 0
         self._msg_sequence = 0
         self._last_emit_at = 0.0
         self._active_stream = None
@@ -335,17 +334,20 @@ class StreamingModelCaller:
         self._committed_model_id = model_id
         # No retry or fallback once a provider produced a usable chunk.
         try:
-            chunk, stream_finished = self._process_chunk(first_chunk)
-            yield chunk, not stream_finished
+            stream_finished = first_chunk.is_final
+            chunk = self._process_chunk(first_chunk)
+            if chunk is not None:
+                yield chunk, not chunk.is_final
             async for raw_stream_item in self._active_stream:
                 raw_chunk, usage = _normalize_stream_chunk(raw_stream_item)
                 if usage is not None:
                     self._usage = usage
                 if raw_chunk is None:
                     continue
-                chunk, is_final = self._process_chunk(raw_chunk)
-                stream_finished = stream_finished or is_final
-                yield chunk, not is_final
+                stream_finished = stream_finished or raw_chunk.is_final
+                chunk = self._process_chunk(raw_chunk)
+                if chunk is not None:
+                    yield chunk, not chunk.is_final
             if not stream_finished:
                 raise ModelCallError(
                     f"Model {model_id} stream ended without a final chunk after first chunk (no fallback possible)",
@@ -365,14 +367,8 @@ class StreamingModelCaller:
                 retryable=False,
             )
 
-    def _process_chunk(self, raw_chunk: MessageChunk) -> tuple[MessageChunk, bool]:
-        """Process and accumulate a chunk.
-
-        Returns:
-            Tuple of (processed_chunk, is_final)
-        """
-        self._msg_idx += 1
-
+    def _process_chunk(self, raw_chunk: MessageChunk) -> MessageChunk | None:
+        """Accumulate every chunk and emit only display snapshots."""
         # Accumulate content
         if raw_chunk.content:
             if isinstance(raw_chunk.content, str):
@@ -433,7 +429,7 @@ class StreamingModelCaller:
                     for tc in self._tool_calls_map.values()
                 ]
 
-            chunk = MessageChunk(
+            return MessageChunk(
                 role=raw_chunk.role or "assistant",
                 content=self._accumulated_content,
                 provider_specific_fields=copy.deepcopy(self._provider_specific_fields) or None,
@@ -441,10 +437,7 @@ class StreamingModelCaller:
                 is_final=raw_chunk.is_final,
                 msg_sequence=self._msg_sequence,
             )
-            return chunk, raw_chunk.is_final
-
-        # Don't yield yet
-        return MessageChunk(role="assistant", content="", is_final=False), False
+        return None
 
     def get_accumulated_content(self) -> str:
         """Get accumulated content so far."""
