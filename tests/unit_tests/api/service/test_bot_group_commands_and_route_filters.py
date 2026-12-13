@@ -219,3 +219,22 @@ async def test_preview_finds_a_command_behind_a_mention():
     assert preview['matched'] is True
     assert preview['target']['target_type'] == 'plugin_command'
     assert preview['target']['target_name'] == '/help'
+
+
+@pytest.mark.parametrize('selected', ['default', 'other'])
+async def test_group_bypass_preview_respects_selected_runner(selected):
+    from tests.unit_tests.platform.test_bot_command_routing import bind_runner, runner_command
+
+    settings = {'group_bypass_respond_rules': True, 'processors': [{'plugin_id': 'author/demo'}]}
+    live = make_bot(settings)
+    bind_runner(live, f'plugin:author/demo/{selected}')
+    live.ap.plugin_connector.list_commands.return_value = [runner_command()]
+    bot = {'event_bindings': [route('group')], 'message_policy': schema.default_policy(), 'command_settings': settings}
+    preview = await preview_service(bot, live).dry_run_event_route(
+        CONTEXT, 'bot-123', 'message.received', {**GROUP_SAMPLE, 'message_text': '/sessions'}
+    )
+    assert preview['matched'] == (selected == 'default')
+    if selected == 'default':
+        assert preview['group_rules'] == 'bypassed_by_command'
+    else:
+        assert preview['failure_code'] == 'message_policy'

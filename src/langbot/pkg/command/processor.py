@@ -43,6 +43,20 @@ def command_name(manifest: typing.Any) -> str:
     return str(getattr(metadata, 'name', '') or '')
 
 
+def command_runner_id(manifest: typing.Any) -> str | None:
+    """Return the owning plugin's Runner ID, None for a global command or '' for an invalid scope."""
+    spec = getattr(manifest, 'spec', None)
+    if not isinstance(spec, dict) or 'runner' not in spec:
+        return None
+    name = spec['runner']
+    owner = getattr(manifest, 'owner', None)
+    if not isinstance(name, str) or not name or name.strip() != name or '/' in name:
+        return ''
+    if not isinstance(owner, str) or owner.count('/') != 1 or not all(owner.split('/')):
+        return ''
+    return f'{COMPONENT_REF_PREFIX}{owner}/{name}'
+
+
 def merge_command_config(schema: list[dict[str, typing.Any]], values: typing.Any) -> dict[str, typing.Any]:
     """Fill schema defaults under instance values so newly declared fields stay usable."""
     merged = {item['name']: copy.deepcopy(item['default']) for item in schema if 'default' in item}

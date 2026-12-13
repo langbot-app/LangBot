@@ -1046,3 +1046,155 @@ async def test_session_commands_require_private_owner_and_selected_runner(reason
     object.__setattr__(event, '_selected_route', route)
     object.__setattr__(event, '_entry_query', SimpleNamespace(_listener_plugins=[] if reason == 'unbound' else None))
     assert await bot._match_plugin_command(event) is None
+
+
+def runner_command(owner='author/demo', name='sessions', runner='default'):
+    from langbot_plugin.api.definition.components.manifest import ComponentManifest
+
+    return ComponentManifest(
+        owner=owner,
+        rel_path=f'components/commands/{name}.yaml',
+        manifest={
+            'apiVersion': 'v1',
+            'kind': 'Command',
+            'metadata': {'name': name, 'label': {'en_US': name}, 'description': {'en_US': f'List for {owner}'}},
+            'spec': {'runner': runner},
+        },
+    )
+
+
+def bind_runner(bot, runner_id):
+    config = {'runner': {'id': runner_id}, 'runner_config': {runner_id: {}}}
+    pipeline = SimpleNamespace(pipeline_entity=SimpleNamespace(config={'ai': config}))
+    bot.ap.pipeline_mgr = SimpleNamespace(get_pipeline_by_uuid=AsyncMock(return_value=pipeline))
+    bot.ap.agent_service.get_agent = AsyncMock(return_value={'kind': 'agent', 'config': config})
+    bot.ap.runner_registry = SimpleNamespace(list_runners=AsyncMock(return_value=[SimpleNamespace(id=runner_id)]))
+
+
+@pytest.mark.parametrize('kind', ['agent', 'pipeline'])
+async def test_runner_commands_follow_each_route_and_help_permissions(kind):
+    from langbot.pkg.command.builtin import _help
+
+    bot = make_bot({'prefixes': ['!'], 'plugin_permissions': {'author/demo/sessions': 'admins'}})
+    bot.ap.plugin_connector.list_commands.return_value = [runner_command(), runner_command('author/other')]
+    event = make_message_event('!sessions page 2')
+    query = SimpleNamespace(_listener_plugins=['author/demo', 'author/other'])
+    object.__setattr__(event, '_entry_query', query)
+    object.__setattr__(event, '_selected_route', {'target_type': kind, 'target_uuid': 'target'})
+    settings = bot.bot_entity.command_settings
+    bind_runner(bot, 'plugin:author/demo/default')
+    assert '!sessions' not in await _help(bot, event, settings, False)
+    assert '!sessions — List for author/demo' in await _help(bot, event, settings, True)
+    bot._execute_matched_plugin_command = AsyncMock()
+    assert await bot._try_handle_plugin_command(event, Mock())
+    bot._execute_matched_plugin_command.assert_not_awaited()
+    assert bot._record_event_route_trace.await_args.kwargs['failure_code'] == 'command_permission_denied'
+
+    bind_runner(bot, 'plugin:author/other/default')
+    assert (await bot._match_plugin_command(event))[:3] == ('author/other', 'sessions', 'sessions page 2')
+    assert '!sessions — List for author/other' in await _help(bot, event, settings, False)
+    query._listener_plugins = ['author/demo']
+    assert await bot._match_plugin_command(event) is None
+    query._listener_plugins = None
+    settings['processors'] = [{'plugin_id': 'author/other', 'enabled': False}]
+    assert await bot._match_plugin_command(event) is None
+
+
+@pytest.mark.parametrize('scope', [None, '', ' default', 'author/demo/default', ['default'], {}, 'other'])
+async def test_runner_scope_never_becomes_global(scope):
+    bot = make_bot({'processors': [{'plugin_id': 'author/demo'}]})
+    bind_runner(bot, 'plugin:author/demo/default')
+    bot.ap.plugin_connector.list_commands.return_value = [runner_command(runner=scope)]
+    event = make_message_event('/sessions')
+    assert await bot._match_plugin_command(event) is None
+    object.__setattr__(event, '_selected_route', {'target_type': 'pipeline', 'target_uuid': 'target'})
+    assert await bot._match_plugin_command(event) is None
+
+
+async def test_unknown_runner_and_lookup_failures_keep_ordinary_commands():
+    bot = make_bot({'processors': [{'plugin_id': 'author/demo'}]})
+    bind_runner(bot, 'plugin:author/demo/default')
+    bot.ap.plugin_connector.list_commands.return_value = [runner_command(), FakeCommandManifest('author/demo', 'ping')]
+    event = make_message_event('/sessions')
+    route = {'target_type': 'workflow', 'target_uuid': 'target'}
+    object.__setattr__(event, '_selected_route', route)
+    assert await bot._match_plugin_command(event) is None
+    route['target_type'] = 'pipeline'
+    bot.ap.runner_registry.list_runners.return_value = []
+    assert await bot._match_plugin_command(event) is None
+    bot.ap.pipeline_mgr.get_pipeline_by_uuid.side_effect = RuntimeError('unavailable')
+    assert await bot._match_plugin_command(event) is None
+    ping = make_message_event('/ping')
+    object.__setattr__(ping, '_selected_route', route)
+    assert (await bot._match_plugin_command(ping))[1] == 'ping'
+
+
+async def test_scoped_command_dispatch_and_legacy_fallback_are_isolated():
+    from langbot_plugin.api.definition.components.command.command import Command
+    from langbot_plugin.api.entities.builtin.command.context import CommandReturn, ExecuteContext
+
+    bot = make_bot({'processors': [{'plugin_id': 'author/demo'}]})
+    bind_runner(bot, 'plugin:author/demo/default')
+    event = make_message_event('/sessions abc')
+    object.__setattr__(event, '_selected_route', {'target_type': 'agent', 'target_uuid': 'target'})
+    connector = bot.ap.plugin_connector
+    manifest = runner_command()
+    connector.list_commands.return_value = [type(manifest).model_validate(manifest.model_dump(mode='json'))]
+    sent = []
+    handler = Command()
+
+    @handler.subcommand('*')
+    async def sessions(self, ctx):
+        yield CommandReturn(text=f'Sessions for {ctx.crt_params[0]}')
+
+    async def execute(ctx, bound_plugins):
+        sent.append((ctx, bound_plugins))
+        incoming = ExecuteContext.model_validate(ctx.model_dump(mode='json'))
+        async for result in handler._execute(incoming):
+            yield result
+
+    connector.execute_command = execute
+    bot.ap.cmd_mgr = CommandManager(bot.ap)
+    bot.ap.cmd_mgr.cmd_list = []
+    bot.ap.cmd_mgr.is_admin = AsyncMock(return_value=True)
+    bot.ap.sess_mgr.get_session_by_launcher.return_value = provider_session.Session(
+        launcher_type=provider_session.LauncherTypes.PERSON, launcher_id='1001'
+    )
+    adapter = SimpleNamespace(reply_message=AsyncMock())
+    await bot._try_handle_plugin_command(event, adapter)
+    assert adapter.reply_message.await_args.kwargs['message'][0].text == 'Sessions for abc'
+    assert len(sent) == 1
+    ctx, owners = sent[0]
+    assert ctx.command == 'sessions' and owners == ['author/demo']
+    assert [r.error async for r in bot.ap.cmd_mgr.execute_command(ctx)][0] is not None
+    connector.list_commands.return_value = [runner_command(runner='changed')]
+    changed = bot.ap.cmd_mgr.execute_command(ctx, owners, runner_id='plugin:author/demo/default')
+    assert [r.error async for r in changed][0] is not None
+    assert len(sent) == 1
+    connector.list_commands.return_value.append(FakeCommandManifest('author/global', 'sessions'))
+    assert [r.text async for r in bot.ap.cmd_mgr.execute_command(ctx)] == ['Sessions for abc']
+    assert sent[-1][1] == ['author/global']
+
+
+async def test_runner_commands_respect_builtin_aliases_and_plugin_order():
+    from langbot.pkg.command.builtin import _help
+
+    bot = make_bot()
+    bind_runner(bot, 'plugin:author/demo/default')
+    bot.ap.plugin_connector.list_commands.return_value = [
+        runner_command(name='reset'),
+        runner_command(),
+        FakeCommandManifest('author/other', 'sessions'),
+    ]
+    query = SimpleNamespace(_listener_plugins=['author/other', 'author/demo'])
+    event = make_message_event('/reset')
+    object.__setattr__(event, '_entry_query', query)
+    object.__setattr__(event, '_selected_route', {'target_type': 'pipeline', 'target_uuid': 'target'})
+    assert (await bot._match_plugin_command(event))[:2] == ('', 'new')
+    bot.ap.pipeline_mgr.get_pipeline_by_uuid.assert_not_awaited()
+    help_text = await _help(bot, event, bot.bot_entity.command_settings, True)
+    assert '/reset —' not in help_text
+    assert help_text.count('/sessions —') == 1
+    assert '/sessions — List for author/demo' not in help_text
+    query._listener_plugins.reverse()
+    assert '/sessions — List for author/demo' in await _help(bot, event, bot.bot_entity.command_settings, True)

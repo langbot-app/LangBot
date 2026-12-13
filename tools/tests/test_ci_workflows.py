@@ -194,6 +194,7 @@ class CoverageWorkflowTests(unittest.TestCase):
                 'tests/unit_tests/pipeline',
                 'tests/unit_tests/agent/test_orchestrator_integration.py',
                 'tests/unit_tests/platform/test_bot_command_routing.py',
+                'tests/unit_tests/platform/test_platform_command_registration.py',
                 'tests/unit_tests/platform/test_group_command_bypass.py',
                 'tests/unit_tests/api/service/test_bot_group_commands_and_route_filters.py',
             },

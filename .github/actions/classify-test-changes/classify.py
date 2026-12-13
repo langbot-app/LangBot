@@ -211,10 +211,12 @@ def classify(paths):
                 lanes |= {'seekdb', 'sdk'}
             if under(
                 path,
+                'src/langbot/pkg/command/',
                 'src/langbot/pkg/plugin/',
                 'src/langbot/pkg/platform/',
                 'src/langbot/pkg/pipeline/',
                 'src/langbot/pkg/entity/',
+                'tests/unit_tests/command/',
                 'tests/unit_tests/plugin/',
                 'tests/unit_tests/platform/',
             ):
