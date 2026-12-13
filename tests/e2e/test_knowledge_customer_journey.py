@@ -67,9 +67,29 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
     # The scripted provider checks each current input before it issues the next tool call.
     query = {'kb_id': kb, 'top_k': 1}
     fallback = {'steps': [{'expect_current_retrieved': current, 'forbid_prompt': [old, other], 'content': current}]}
+    revised = 'QFDEPOT992'
+
+    def document(action, **args):
+        return [{'name': 'knowledge_documents', 'arguments': {'action': action, 'kb_uuid': kb, **args}}]
+
     backend = mock_llm(
         {
             'auto-support': {'steps': [{'expect_current_retrieved': old, 'forbid_prompt': [other], 'content': old}]},
+            'kb-editor': {
+                'steps': [
+                    {'tool_calls': document('list')},
+                    {'expect_tool_output': file['file_id'], 'tool_calls': document('read', file_id=file['file_id'])},
+                    {
+                        'expect_tool_output': current,
+                        'tool_calls': document(
+                            'edit', file_id=file['file_id'], expected_version=2, old_text=current, new_text=revised
+                        ),
+                    },
+                    {'expect_tool_output': file['file_id'], 'tool_calls': document('read', file_id=file['file_id'])},
+                    {'expect_tool_output': revised, 'content': 'EDIT_COMPLETE'},
+                ]
+            },
+            'kb-reader': {'steps': [{'content': 'READ_ONLY'}]},
             'text-only-model': fallback,
             'tool-disabled': fallback,
             'agent-support': {
@@ -97,18 +117,18 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
         api_keys=['fixture'],
     )['uuid']
 
-    def ask(name, question, *, supports_tools=True, enable_tools=True):
+    def ask(name, question, *, supports_tools=True, enable_tools=True, bases=None, agent_config=None):
         abilities = ['func_call'] if supports_tools else []
         model = post('provider/models/llm', name=name, provider_uuid=provider, abilities=abilities)['uuid']
         config = {
             'model': {'primary': model},
-            'knowledge-bases': [kb],
+            'knowledge-bases': bases or [kb],
             'retrieval-top-k': 1,
             'box-enabled': False,
             'enable-all-tools': enable_tools,
             'tools': [],
         }
-        bot = create_route(client, name, LOCAL_RUNNER_ID, config)
+        bot = create_route(client, name, LOCAL_RUNNER_ID, config, agent_config=agent_config)
         data = send_bot_text(client, bot, question, session_id=name, secret='fixture-signature')
         failures = [row['error'] for row in backend.records() if row.get('error')]
         assert not failures, (name, failures)
@@ -141,3 +161,27 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
     page = json.loads(results[3])
     assert page['document_id'] == file['file_id']
     assert '青瓷路 9 号' in page['items'][0]['text']
+
+    # Both Agents can search two bases and use all tools. Only one can edit the support guide.
+    read_only = post('knowledge/bases', name='Other', knowledge_engine_plugin_id=engine)['uuid']
+    for name, grants, expected in [('kb-editor', [kb], 'EDIT_COMPLETE'), ('kb-reader', [], 'READ_ONLY')]:
+        answer = ask(
+            name,
+            f'Change the shipping depot code to {revised}.',
+            bases=[kb, read_only],
+            agent_config={'editable_knowledge_base_uuids': grants},
+        )
+        assert expected in answer
+        first = next(row['request'] for row in backend.records() if row['request'].get('model') == name)
+        tools = [
+            tool['function'] for tool in first.get('tools', []) if tool['function']['name'] == 'knowledge_documents'
+        ]
+        if grants:
+            assert len(tools) == 1 and tools[0]['parameters']['properties']['kb_uuid']['enum'] == grants
+        else:
+            assert not tools
+
+    latest = api(client.get(f'/api/v1/{base}/files/{file["file_id"]}/document'))
+    assert latest['version'] == 3 and latest['markdown'] == updated['markdown'].replace(current, revised)
+    assert revised in json.dumps(post(base + '/retrieve', query=revised)['results'])
+    assert not post(base + '/retrieve', query=current)['results']
