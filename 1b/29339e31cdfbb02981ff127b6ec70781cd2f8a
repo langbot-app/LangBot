@@ -1,0 +1,39 @@
+plugins/Runner/LocalAgent/components/runner/default.py
+  s_323d7cd3ce097a::t_a17772bd3bb59e 26-29,198,200-203,205-235,238,240,244-245,247,250,252-253,264-265,268
+plugins/Runner/LocalAgent/pkg/agent_core/langbot.py
+  s_323d7cd3ce097a::t_cb96171a0f8d3f 444,450
+plugins/Runner/LocalAgent/pkg/agent_core/loop.py
+  s_323d7cd3ce097a::t_45bc8fe6aef1f4 127-128,184,189,204,215-216,271,295,298,305,309,313,317,336,339,348,351-354,357-359,366-367,392-393
+plugins/Runner/LocalAgent/pkg/box.py
+  s_323d7cd3ce097a::t_743fdc287567f3 137,140
+plugins/Runner/LocalAgent/pkg/run_assembly.py
+  s_323d7cd3ce097a::t_d3f297d752d354 11,43,48,50,55-60,135,137-139,143,174
+plugins/Runner/LocalAgent/tests/test_agent_core.py
+  s_323d7cd3ce097a::t_fd17ec3180556c 34,147-150,421-423,591
+plugins/Runner/LocalAgent/tests/test_box.py
+  s_323d7cd3ce097a::t_2e0976ec78b074 74,130-131
+plugins/Runner/LocalAgent/tests/test_box_lazy.py
+  s_323d7cd3ce097a::t_9692be9b0cfd2c 43
+plugins/Runner/LocalAgent/tests/test_run_assembly.py
+  s_323d7cd3ce097a::t_1a5bb7baee1fb3 160,321-338
+plugins/Runner/LocalAgent/tests/test_turn_contracts.py
+  s_323d7cd3ce097a::t_c3a1ebe9a4504d 4,8,41-80,101-134
+tests/unit_tests/agent/test_run_recovery.py
+  s_323d7cd3ce097a::t_d2181c627f1d97 375,417
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1b29339e31cdfbb02981ff127b6ec70781cd2f8a",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
