@@ -1,0 +1,46 @@
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_323d7cd3ce097a::t_adbed3141dfdf4 1882-1895,1899-1908,2004
+  s_323d7cd3ce097a::t_d0f0cf7bc0a9fa 807,811,822-827,836,851,864,884,901-902,904-907,909,913-922,928-931,936-941,943-944,1001,1008-1015,1017,1038
+  s_323d7cd3ce097a::t_ec4a71f5956f85 923-925,927,932,934,945,1005-1006
+  s_323d7cd3ce097a::t_7828301e18b24b 910-911
+plugins/Runner/LocalAgent/tests/test_token_count_reuse.py
+  s_323d7cd3ce097a::t_ace5b8470ed574 6,90-126
+  s_323d7cd3ce097a::t_5f90479fd76f38 9-15
+  s_323d7cd3ce097a::t_c9bb44c4ffc647 127-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "542047319d0c159d47ac22e546b6ede6f6eec9a5",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_122c75912efbd1": 3,
+    "t_1920e852ce0b59": 3,
+    "t_3057e92ba27361": 3,
+    "t_33a0f9763f1ed6": 3,
+    "t_3ac20322e5809c": 3,
+    "t_5f90479fd76f38": 3,
+    "t_64daf2e7b38072": 3,
+    "t_6f8c5de78a03c7": 3,
+    "t_7828301e18b24b": 3,
+    "t_81f21b9be635d4": 3,
+    "t_ab92ad509ab03b": 3,
+    "t_ace5b8470ed574": 3,
+    "t_adbed3141dfdf4": 3,
+    "t_b5ed2b1a1196e0": 3,
+    "t_c519964f8db3ef": 3,
+    "t_d0f0cf7bc0a9fa": 3,
+    "t_dce18f5fcb1910": 3,
+    "t_ec4a71f5956f85": 3
+  }
+}
