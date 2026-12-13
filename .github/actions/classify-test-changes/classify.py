@@ -149,6 +149,11 @@ def classify(paths):
                 lanes.add('frontend')
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
+            if path in {
+                'src/langbot/pkg/command/runner_sessions.py',
+                'src/langbot/pkg/agent/runner/session_controls.py',
+            }:
+                lanes |= {'sdk', 'plugins', 'plugin_identity'}
             if under(
                 path,
                 'src/langbot/pkg/core/',

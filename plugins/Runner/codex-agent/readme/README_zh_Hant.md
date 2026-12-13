@@ -35,6 +35,8 @@
 | `timeout` | `integer` | 否 | `300` |
 | `streaming` | `boolean` | 否 | true |
 | `reuse-session` | `boolean` | 否 | true |
+| `desktop-owners-json` | `string` | 否 | `""` |
+| `desktop-queue` | `boolean` | 否 | false |
 | `approval-policy` | `select` | 否 | `never` |
 | `sandbox-mode` | `select` | 否 | `danger-full-access` |
 | `knowledge-bases` | `knowledge-base-multi-selector` | 否 | `[]` |
@@ -63,3 +65,5 @@
 
 
 > Shared runtime / daemon upgrade: [required setup and safety contract](../README.md#shared-worker-candidate--daemon-upgrade). Shared 模式必须配置独立强 token 和端口；默认本地工作目录为 `/data/workspace`。请同时升级 daemon.py 与完整 pkg 目录；旧客户端不兼容。
+
+僅限單人專用環境。授權後可存取本機帳號的專案與歷史會話。 [Desktop mode (English)](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent#private-desktop-threads)

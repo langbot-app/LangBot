@@ -5,7 +5,7 @@ from . import event_waiting
 from ..cloud.plan_policy import require_workspace_platform
 
 from ..i18n import language_scope, t
-from ..command.permissions import builtin_settings, can_run, commands_bypass_group_rules
+from ..command.permissions import builtin_settings, command_allowed, commands_bypass_group_rules
 from ..command.catalog import DESCRIPTIONS
 from ..telemetry.message_policy import observe
 from ..i18n.workspace import get_workspace_language
@@ -32,6 +32,7 @@ from ..discover import engine
 from ..entity.persistence import bot as persistence_bot
 from ..entity.errors import platform as platform_errors
 from ..agent.runner.config_resolver import RunnerConfigResolver
+from ..command import runner_sessions
 from ..agent.runner.host_models import (
     AgentBinding,
     AgentEventEnvelope,
@@ -1292,47 +1293,63 @@ class RuntimeBot:
         if not command_text:
             return None
 
+        object.__setattr__(event, '_runner_session_route', None)
+        object.__setattr__(event, '_command_runner_id', None)
         command_name = command_text.split()[0]
         canonical = 'new' if command_name == 'reset' else command_name
+        builtin = None
         if canonical in DESCRIPTIONS and builtin_settings(command_settings, canonical)['enabled']:
-            return '', canonical, command_text, full_command_text, {}, ''
+            builtin = ('', canonical, command_text, full_command_text, {}, '')
+            if canonical not in ('new', 'model') or not runner_sessions.private_entry(event):
+                return builtin
+            command_name = canonical
 
         for plugin_id, agent, manifest in await self._effective_plugin_commands(event, processors):
-            if command_name == command_processor.command_name(manifest):
+            if command_name != command_processor.command_name(manifest):
+                continue
+            if isinstance(manifest, runner_sessions.SessionCommand):
+                object.__setattr__(event, '_runner_session_route', manifest.route)
+            elif builtin:
+                return builtin
+            else:
                 object.__setattr__(event, '_command_runner_id', command_processor.command_runner_id(manifest))
-                return (
-                    plugin_id,
-                    command_name,
-                    command_text,
-                    full_command_text,
-                    command_processor.instance_command_config(agent, command_name),
-                    str(agent.get('uuid') or ''),
-                )
-        return None
+            return (
+                plugin_id,
+                command_name,
+                command_text,
+                full_command_text,
+                command_processor.instance_command_config(agent, command_name),
+                str(agent.get('uuid') or ''),
+            )
+        return builtin
 
-    async def _command_route_runner(self, event) -> str | None:
-        """Resolve only the selected primary route, without starting a runner or opening a session."""
+    async def _command_route_runner(self, event) -> runner_sessions.CommandRunner | None:
+        """Resolve the selected binding once for both scoped Commands and session operations."""
         route = getattr(event, '_selected_route', None) or {}
         target = route.get('target_uuid')
-        if not target:
+        if not target or not getattr(self.ap, 'runner_registry', None):
             return None
         context = self.execution_context
         try:
+            pipeline = agent = None
             if route.get('target_type') == 'pipeline':
                 pipeline = await self.ap.pipeline_mgr.get_pipeline_by_uuid(context, target)
                 if not pipeline:
                     return None
                 config = RunnerConfigResolver.validate_pipeline_config(pipeline.pipeline_entity.config)
                 runner_id = RunnerConfigResolver.resolve_runner_id(config)
+                runner_config = RunnerConfigResolver.resolve_runner_config(config, runner_id) if runner_id else {}
             elif route.get('target_type') == 'agent':
                 agent = await self.ap.agent_service.get_agent(context, target)
                 if not agent or agent.get('kind') != 'agent':
                     return None
-                _, runner_id, _ = RunnerConfigResolver.resolve_agent_config(agent.get('config'))
+                _, runner_id, runner_config = RunnerConfigResolver.resolve_agent_config(agent.get('config'))
             else:
                 return None
-            if runner_id and any(item.id == runner_id for item in await self.ap.runner_registry.list_runners(context)):
-                return runner_id
+            if runner_id:
+                for descriptor in await self.ap.runner_registry.list_runners(context):
+                    if descriptor.id == runner_id:
+                        return runner_sessions.CommandRunner(descriptor, runner_config, pipeline, agent)
         except Exception as exc:
             # A missing or invalid binding must not hide unrelated commands or expose scoped ones.
             await self.logger.warning(f'Unable to resolve command runner: {type(exc).__name__}')
@@ -1361,10 +1378,12 @@ class RuntimeBot:
             await self.logger.warning(f'Failed to list plugin commands: {exc}')
             return []
 
-        runner_id = None
-        if any(command_processor.command_runner_id(cmd) for cmd in available_commands):
-            runner_id = await self._command_route_runner(event)
-
+        selected = None
+        if runner_sessions.private_entry(event) or any(
+            command_processor.command_runner_id(cmd) for cmd in available_commands
+        ):
+            selected = await self._command_route_runner(event)
+        runner_id = selected.descriptor.id if selected else None
         commands_by_plugin = {}
         for cmd in available_commands:
             scope = command_processor.command_runner_id(cmd)
@@ -1372,8 +1391,11 @@ class RuntimeBot:
                 continue
             owner = str(getattr(cmd, 'owner', '') or '').strip()
             name = command_processor.command_name(cmd)
-            if owner and name:
-                commands_by_plugin.setdefault(owner, {})[name] = cmd
+            if not owner or not name or (allowed is not None and owner not in allowed):
+                continue
+            commands_by_plugin.setdefault(owner, {})[name] = cmd
+        if selected:
+            await runner_sessions.merge_commands(self, event, selected, commands_by_plugin, allowed)
 
         # Registered names only, in binding priority order.
         if query is not None:
@@ -1392,7 +1414,19 @@ class RuntimeBot:
                 # the same order lifecycle hooks are dispatched in.
                 position = {name: index for index, name in enumerate(allowed)}
                 resolved.sort(key=lambda item: position.get(item[0], len(position)))
-        return [(owner, agent, cmd) for owner, agent in resolved for cmd in commands_by_plugin.get(owner, {}).values()]
+        # Resolve names before checking permission so denial cannot fall through to another plugin.
+        winners = {}
+        for owner, agent in resolved:
+            for name, command in commands_by_plugin.get(owner, {}).items():
+                winners.setdefault(name, (owner, agent, command))
+        return list(winners.values())
+
+    async def _command_access(self, event, owner, name):
+        settings = getattr(self.bot_entity, 'command_settings', None) or {}
+        is_admin = await self.ap.cmd_mgr.is_admin(
+            self.execution_context.workspace_uuid, self.bot_entity.uuid, 'person', event.sender.id, event.sender.id
+        )
+        return is_admin, command_allowed(settings, owner, name, is_admin)
 
     def _commands_skip_group_rules(self) -> bool:
         """Whether a matched command on this bot is admitted without the group respond rules."""
@@ -1436,15 +1470,7 @@ class RuntimeBot:
         query = getattr(event, '_entry_query', None)
         runtime = getattr(query, '_message_policy', None)
         settings = getattr(self.bot_entity, 'command_settings', None) or {}
-        permission = (
-            settings.get('plugin_permissions', {}).get(f'{plugin_id}/{cmd_name}', 'everyone')
-            if plugin_id
-            else builtin_settings(settings, cmd_name)['permission']
-        )
-        is_admin = await self.ap.cmd_mgr.is_admin(
-            self.execution_context.workspace_uuid, self.bot_entity.uuid, 'person', event.sender.id, event.sender.id
-        )
-        allowed = can_run(permission, is_admin)
+        is_admin, allowed = await self._command_access(event, plugin_id, cmd_name)
         denied_reply = settings.get('denied_reply', 'silent')
         kind = 'processor' if processor_uuid else 'plugin' if plugin_id else 'builtin'
         dims = {'kind': kind, 'name': 'plugin' if plugin_id else cmd_name}
@@ -1607,11 +1633,18 @@ class RuntimeBot:
                     text=f'{hook.__name__} handled by {owner}',
                     details={'hook': 'CommandSent'},
                 )
-        if not plugin_id:
+        session_route = getattr(event, '_runner_session_route', None)
+        if session_route is not None or not plugin_id:
             from ..command.builtin import execute_builtin
 
             try:
-                text = await execute_builtin(self, event, adapter, command_name, command_text, query, session, is_admin)
+                if session_route is not None:
+                    cmd_ctx.command = command_name
+                    text = await session_route.execute(self, event, adapter, cmd_ctx)
+                else:
+                    text = await execute_builtin(
+                        self, event, adapter, command_name, command_text, query, session, is_admin
+                    )
                 chain = platform_message.MessageChain([platform_message.Plain(text=text)])
                 if query is not None:
                     await query._message_policy.send_command_reply(query, chain, handled_by=f'command:{command_name}')
@@ -1625,10 +1658,10 @@ class RuntimeBot:
                 event_type=event.type,
                 binding=getattr(event, '_selected_route', None),
                 status=status,
-                target_type='builtin_command',
-                target_uuid=command_name,
-                text=f'Builtin command {command_name}: {status}',
-                details={'route_ref': f'builtin:{command_name}'},
+                target_type='plugin_command' if plugin_id else 'builtin_command',
+                target_uuid=f'{plugin_id}/{command_name}' if plugin_id else command_name,
+                text=f'Command {command_name}: {status}',
+                details={'route_ref': 'plugin_command' if plugin_id else f'builtin:{command_name}'},
                 failure_code='command_execution_failed' if status == 'failed' else None,
             )
 

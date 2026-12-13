@@ -225,6 +225,30 @@ async with ctx.reply_stream() as reply:
 
 完全な仕様は[認証プラグインと共有実行](/ja/plugin/certified-plugins)を参照してください。
 
+## オプションのセッション管理
+
+専用のプライベートボットでは、対応するコマンドを `spec.session_controls` に宣言し、`async def manage_session(self, ctx, request)` を実装します。`owners_config` で指定した設定項目に、ボット UUID と送信者 ID の対応を明示します。Runner でも呼び出し元と対象セッションへのアクセス権を確認します。
+
+```yaml
+spec:
+  session_controls:
+    owners_config: private-owners
+    commands:
+      sessions: {en_US: List sessions}
+      current: {en_US: Show the active session}
+      resume: {en_US: Select a session}
+      new: {en_US: Start fresh}
+      effort: {en_US: View or change effort}
+```
+
+同じ Runner のコマンド名には一つのハンドラーを割り当てます。プラグインがここで `/sessions` を宣言し、同じ Runner 向けまたはスコープ未指定の同名 Command も定義すると、SDK は登録を拒否します。別の Runner では同じ名前を使えます。
+
+SDK の `SessionSettingKey` と `SESSION_SETTING_KEYS` は `model`、`effort`、`fast` を定義します。ヘルプと入力検証には、コマンドとして宣言され、かつ `describe` が返した設定を使います。`high` などの値をプロバイダーの形式に変換し、変更後の値を確認するのは Runner の役割です。
+
+ホストは通常の `run()` と別に `SessionRequest` を渡します。`sessions` では有効期限付きの一覧を `SessionReply.changes` に返します。`resume` では直前の一覧から番号を解決し、権限を確認してから変更を返します。ホストは `ctx.state.conversation` に変更を保存してから切り替えを通知します。次の通常メッセージも同じ選択を参照します。`new` では選択を解除し、次のメッセージでセッションを作成できます。
+
+`describe` は `SessionReply.settings` に読み取り専用の情報を返します。各 `SessionSetting` は現在値、選択肢、適用範囲、変更可否を示します。未対応の設定は省略します。ホストはヘルプを絞り込み、変更要求を検証します。書き込み直前に Runner でも対象を再確認します。アカウント設定は読み取り専用です。同じチャットで処理が進行中の場合、ビジー応答を確認し、終了後に再送してください。
+
 ## 次のステップ
 
 - [`RunnerContext` API リファレンス](/ja/plugin/dev/apis/agent-run#runner)を確認します。

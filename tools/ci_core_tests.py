@@ -22,6 +22,7 @@ UNIT_AREAS = {
     'command': (
         'command',
         'pipeline',
+        'agent/test_orchestrator_integration.py',
         # Scoped commands share admission, help, route previews and platform menu generation.
         'platform/test_bot_command_routing.py',
         'platform/test_platform_command_registration.py',

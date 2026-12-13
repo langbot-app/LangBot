@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
 
@@ -38,6 +39,11 @@ def load_plugin(folder, relative=None):
 
 
 def live(pid):
+    if sys.platform == "darwin":
+        # macOS has no procfs. Check the process state, including zombies.
+        proc = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+        assert proc.returncode in (0, 1) and not proc.stderr, proc.stderr
+        return bool(proc.stdout.strip()) and not proc.stdout.strip().startswith("Z")
     try:
         return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1].split()[0] != "Z"
     except FileNotFoundError:

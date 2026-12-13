@@ -225,6 +225,30 @@ async with ctx.reply_stream() as reply:
 
 以上约束的完整说明见[认证插件与共享运行](/zh/plugin/certified-plugins)。
 
+## 可选的会话管理
+
+在专用私聊机器人中，可以在 `spec.session_controls` 声明支持的命令，并实现 `async def manage_session(self, ctx, request)`。在当前绑定中，按 `owners_config` 指定的配置项显式设置机器人 UUID 到私聊发送者 ID 的映射。运行器仍需核验调用者身份和目标会话的访问权限。
+
+```yaml
+spec:
+  session_controls:
+    owners_config: private-owners
+    commands:
+      sessions: {en_US: List sessions}
+      current: {en_US: Show the active session}
+      resume: {en_US: Select a session}
+      new: {en_US: Start fresh}
+      effort: {en_US: View or change effort}
+```
+
+每个运行器中的同名命令只能有一个处理入口。如果同一个插件在这里声明了 `/sessions`，又为该运行器注册同名 Command，或注册不限定运行器的同名 Command，SDK 会拒绝注册。不同运行器可以使用相同的命令名。
+
+SDK 通过 `SessionSettingKey` 和 `SESSION_SETTING_KEYS` 定义 `model`、`effort` 和 `fast`。帮助和参数校验只采用既声明为命令、又由 `describe` 返回的设置。运行器负责把 `high` 等值转换为服务商参数，并在写入后核对结果。
+
+宿主将类型化的 `SessionRequest` 单独交给会话处理函数。处理 `sessions` 时，在 `SessionReply.changes` 中返回有时效的列表。处理 `resume` 时，根据上次列表解析编号，确认调用者有权访问后再返回变更。宿主先把变更提交到 `ctx.state.conversation`，再确认切换。下一条普通消息读取同一份状态。`new` 可以先清空选择，等下一条消息到来再创建会话。
+
+处理 `describe` 时，通过 `SessionReply.settings` 返回只读的能力描述。每个 `SessionSetting` 包含当前值、可选值、作用域和是否可写。省略不支持的设置。宿主据此过滤帮助内容并检查修改请求。实际写入前，运行器还应根据当前会话再次校验。账号级设置只读。会话有任务或命令执行时，同一私聊会收到忙碌提示，需稍后手动重试。
+
 ## 接下来做什么
 
 - 查看 [`RunnerContext` 上下文 API](/zh/plugin/dev/apis/agent-run#runner)。

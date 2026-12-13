@@ -225,6 +225,30 @@ A Workspace installs each plugin once, but that installation is reused by **seve
 
 See [Certified plugins and shared runtime](/en/plugin/certified-plugins) for the full specification.
 
+## Optional session controls
+
+For a dedicated private bot, declare the supported commands under `spec.session_controls` and implement `async def manage_session(self, ctx, request)`. The selected binding must explicitly map bot UUIDs to private sender IDs in the option named by `owners_config`. Verify the actor and access to each target again in the runner.
+
+```yaml
+spec:
+  session_controls:
+    owners_config: private-owners
+    commands:
+      sessions: {en_US: List sessions}
+      current: {en_US: Show the active session}
+      resume: {en_US: Select a session}
+      new: {en_US: Start fresh}
+      effort: {en_US: View or change effort}
+```
+
+Give each command name one handler per Runner. If a plugin declares `/sessions` here and also registers a Command named `sessions` for the same Runner or without a scope, the SDK rejects registration. Different Runners may use the same name.
+
+The SDK defines `SessionSettingKey` and `SESSION_SETTING_KEYS` for `model`, `effort` and `fast`. Help and validation use the settings both declared as commands and returned by `describe`. Translate public values such as `high` to provider values and verify the result inside the Runner.
+
+The host dispatches a typed `SessionRequest` separately from `run()`. For `sessions`, return a short-lived page in `SessionReply.changes`. For `resume`, resolve the reference against that page and validate access before returning a change. The host commits changes to `ctx.state.conversation` before confirming. The next ordinary turn reads the same selection. `new` can clear the selection and defer creation until the next turn.
+
+For `describe`, return a read-only map in `SessionReply.settings`. Each `SessionSetting` gives the current value, allowed values, scope and writability. Omit unsupported keys. The host filters help and checks changes. Revalidate against the live session before applying a setting. Account settings are read-only. While a turn or command is running, the same chat gets a busy reply and must retry explicitly.
+
 ## Next Steps
 
 - See the [`RunnerContext` API reference](/en/plugin/dev/apis/agent-run#runner).
