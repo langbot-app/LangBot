@@ -702,7 +702,12 @@ export default function KBForm({
       <form onSubmit={form.handleSubmit(onSubmit)} id="kb-form">
         <fieldset
           className="min-w-0 space-y-5"
-          disabled={indexPending || form.formState.isSubmitting}
+          // Ordinary saves track a submitted snapshot and preserve later edits.
+          // Initialization and index changes can replace the whole form.
+          disabled={
+            indexPending ||
+            (form.formState.isSubmitting && (!locked || choice !== null))
+          }
         >
           <Card
             data-guide="knowledge-basic"

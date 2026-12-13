@@ -216,7 +216,7 @@ Retrieval = _input(
 )
 
 
-class ReadKnowledgePassages(Input):
+class ReadKnowledgePassages(_HostInput):
     query_id: QueryID
     query_uuid: Text | None = None
     kb_id: Text
