@@ -7,10 +7,12 @@ import datetime
 import mimetypes
 import os
 import re
+import uuid
 import xxhash
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..persistence.tenant_uow import PersistenceScopeKind, TenantScopeRequiredError
 from ..utils.image import DEFAULT_BASE64_MEDIA_LIMIT, has_inline_images, inline_image_payload
 
 if TYPE_CHECKING:
@@ -20,7 +22,11 @@ if TYPE_CHECKING:
 DEFAULT_RETENTION_DAYS = 30
 DEFAULT_MAX_SIZE_MB = 1024
 MEDIA_DIR = 'media_cache'
-SAFE_MEDIA_FILENAME = re.compile(r'^[a-f0-9]{32,64}(\.[a-zA-Z0-9]{1,10})?$')
+# Persistent media names carry the owning Workspace before the content hash.
+# The URL keeps its existing hex-plus-extension shape, so anonymous consumers
+# are unaffected while the read can apply a Workspace predicate.
+WORKSPACE_MEDIA_NAME = re.compile(r'^w([a-f0-9]{32})_([a-f0-9]{32,64}(?:\.[a-zA-Z0-9]{1,10})?)$')
+SAFE_MEDIA_FILENAME = re.compile(r'^(?:w[a-f0-9]{32}_)?[a-f0-9]{32,64}(\.[a-zA-Z0-9]{1,10})?$')
 
 
 class MediaCache:
@@ -118,6 +124,21 @@ class MediaCache:
             return '.jpg'
         return ext or default
 
+    def _public_media_workspace(self) -> str:
+        scope = self.ap.persistence_mgr.current_scope()
+        if scope is None or scope.kind != PersistenceScopeKind.WORKSPACE:
+            raise TenantScopeRequiredError('Publishing media requires a trusted Workspace scope')
+        return dict(scope.settings)['langbot.workspace_uuid']
+
+    @staticmethod
+    def _workspace_media_name(filename: str, workspace_uuid: str) -> str:
+        return f'w{uuid.UUID(workspace_uuid).hex}_{filename}'
+
+    @staticmethod
+    def _workspace_media_workspace(filename: str) -> str | None:
+        match = WORKSPACE_MEDIA_NAME.fullmatch(filename)
+        return None if match is None else str(uuid.UUID(hex=match.group(1)))
+
     async def save_media(self, data: bytes, mime_type: str | None = None) -> tuple[str, str, int]:
         """Save media bytes into content-addressable storage cache.
 
@@ -126,10 +147,13 @@ class MediaCache:
         """
         hash_str = self.hash_bytes(data)
         ext = self.guess_extension(mime_type)
-        storage_key = f'{MEDIA_DIR}/{hash_str}{ext}'
+        filename = f'{hash_str}{ext}'
         if getattr(self.storage_mgr, 'persistent_content', False) is True:
+            filename = self._workspace_media_name(filename, self._public_media_workspace())
+            storage_key = f'{MEDIA_DIR}/{filename}'
             await self.storage_mgr.content_store.save_public_media(storage_key, data)
             return hash_str, storage_key, len(data)
+        storage_key = f'{MEDIA_DIR}/{filename}'
         provider = self.storage_mgr.storage_provider
 
         if not await provider.exists(storage_key):
@@ -146,8 +170,11 @@ class MediaCache:
             return None
         storage_key = f'{MEDIA_DIR}/{filename}'
         if getattr(self.storage_mgr, 'persistent_content', False) is True:
+            # Legacy unscoped names stay readable until their cache entries expire.
             data = await self.storage_mgr.content_store.get_public_media(
-                storage_key, max_bytes=self.storage_mgr._object_read_limit()
+                storage_key,
+                workspace_uuid=self._workspace_media_workspace(filename),
+                max_bytes=self.storage_mgr._object_read_limit(),
             )
             if data is None:
                 return None

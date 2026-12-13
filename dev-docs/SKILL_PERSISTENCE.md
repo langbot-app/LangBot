@@ -79,11 +79,13 @@ validation, cancellation before publication or a stale base cannot publish a
 partial version. The original sandbox draft is retained.
 
 Public media retains its existing anonymous HTTP contract. Writes require a
-trusted Workspace scope and explicitly register `public_media`. Reads use an
-exact media key and a SELECT-only PostgreSQL policy; the public scope clears the
-OSS singleton Workspace setting. Private bytes cannot be exposed by giving them
-a media-shaped filename. Scoped upload aliases continue to validate their
-Workspace and placement through StorageMgr.
+trusted Workspace scope and explicitly register `public_media`. Persistent media
+names embed the owning Workspace ahead of the content hash, so reads use an exact
+media key and apply a Workspace predicate alongside the SELECT-only PostgreSQL
+policy; the public scope clears the OSS singleton Workspace setting. Legacy
+unscoped names remain readable until their cache entries expire. Private bytes
+cannot be exposed by giving them a media-shaped filename. Scoped upload
+aliases continue to validate their Workspace and placement through StorageMgr.
 
 ## Complete package publication from lbctl
 

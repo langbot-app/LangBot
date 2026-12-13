@@ -4,10 +4,12 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from quart import Quart
 
+from langbot.pkg.persistence.tenant_uow import PersistenceScopeKind
 from langbot.pkg.storage.media import MediaCache, SAFE_MEDIA_FILENAME
 from langbot.pkg.api.http.service.monitoring import MonitoringService
 from langbot.pkg.api.http.controller.groups.files import FilesRouterGroup
@@ -35,6 +37,8 @@ class TestMediaCache:
         assert not SAFE_MEDIA_FILENAME.match('foo/bar.png')
         assert not SAFE_MEDIA_FILENAME.match('test.exe')
         assert not SAFE_MEDIA_FILENAME.match('3f8a9b1c2d3e4f5a6b7c8d9e0f1a2b3cXpng')
+        assert SAFE_MEDIA_FILENAME.match('w' + 'a' * 32 + '_3f8a9b1c2d3e4f5a6b7c8d9e0f1a2b3c.png')
+        assert not SAFE_MEDIA_FILENAME.match('w' + 'a' * 31 + '_3f8a9b1c2d3e4f5a6b7c8d9e0f1a2b3c.png')
 
     def test_hash_bytes(self):
         data1 = b'hello image content'
@@ -53,6 +57,27 @@ class TestMediaCache:
         data, mime = parsed
         assert data == raw
         assert mime == 'image/png'
+
+    @pytest.mark.asyncio
+    async def test_persistent_media_names_include_workspace(self):
+        workspace = '00000000-0000-0000-0000-000000000001'
+        self.mock_storage_mgr.persistent_content = True
+        self.mock_storage_mgr.content_store = Mock()
+        self.mock_storage_mgr.content_store.save_public_media = AsyncMock()
+        self.mock_storage_mgr.content_store.get_public_media = AsyncMock(return_value=b'image')
+        self.mock_app.persistence_mgr.current_scope = Mock(
+            return_value=SimpleNamespace(
+                kind=PersistenceScopeKind.WORKSPACE,
+                settings=(('langbot.workspace_uuid', workspace),),
+            )
+        )
+
+        _, key, _ = await self.media_cache.save_media(b'image', 'image/png')
+
+        assert key.startswith('media_cache/w00000000000000000000000000000001_')
+        self.mock_storage_mgr.content_store.save_public_media.assert_awaited_once_with(key, b'image')
+        assert await self.media_cache.get_media(key.rsplit('/', 1)[1]) == (b'image', 'image/png')
+        assert self.mock_storage_mgr.content_store.get_public_media.await_args.kwargs['workspace_uuid'] == workspace
 
     @pytest.mark.asyncio
     async def test_save_media_deduplication(self):

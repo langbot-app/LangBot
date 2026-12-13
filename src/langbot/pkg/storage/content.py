@@ -334,23 +334,22 @@ class ContentStore:
 
     @staticmethod
     def _media_key(key):
-        if not isinstance(key, str) or not re.fullmatch(r'media_cache/[a-f0-9]{32,64}(?:\.[a-zA-Z0-9]{1,10})?', key):
+        if not isinstance(key, str) or not re.fullmatch(
+            r'media_cache/(?:w[a-f0-9]{32}_)?[a-f0-9]{32,64}(?:\.[a-zA-Z0-9]{1,10})?', key
+        ):
             raise ValueError('Invalid public media key')
 
-    async def get_public_media(self, key, *, max_bytes=HARD_MAX_STORAGE_OBJECT_BYTES):
+    async def get_public_media(self, key, *, workspace_uuid=None, max_bytes=HARD_MAX_STORAGE_OBJECT_BYTES):
         self._media_key(key)
+        if workspace_uuid is not None and (not isinstance(workspace_uuid, str) or not workspace_uuid):
+            raise ValueError('Invalid Workspace for public media read')
         async with self.ap.persistence_mgr.public_media_uow(key) as uow:
-            row = (
-                (
-                    await uow.execute(
-                        sa.select(ContentObject.__table__)
-                        .where(ContentObject.public_media.is_(True), ContentObject.public_key == key)
-                        .limit(1)
-                    )
-                )
-                .mappings()
-                .first()
+            statement = sa.select(ContentObject.__table__).where(
+                ContentObject.public_media.is_(True), ContentObject.public_key == key
             )
+            if workspace_uuid is not None:
+                statement = statement.where(ContentObject.workspace_uuid == workspace_uuid)
+            row = (await uow.execute(statement.limit(1))).mappings().first()
             return None if row is None else await self._read(row, max_bytes)
 
     async def shutdown(self):

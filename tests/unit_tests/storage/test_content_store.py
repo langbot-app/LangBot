@@ -428,7 +428,24 @@ async def test_public_media_requires_trusted_write_scope_and_cannot_read_private
         await store.get_public_media(private)
     async with storage.ap.persistence_mgr.tenant_uow(WORKSPACE):
         await store.save_public_media(key, b'image')
-    assert await store.get_public_media(key) == b'image'
+    assert await store.get_public_media(key, workspace_uuid=WORKSPACE) == b'image'
+    assert await store.get_public_media(key, workspace_uuid=OTHER) is None
+
+
+@pytest.mark.asyncio
+async def test_public_media_names_are_workspace_scoped(storage):
+    cache = storage.media_cache
+    async with storage.ap.persistence_mgr.tenant_uow(WORKSPACE):
+        content_hash, workspace_key, _ = await cache.save_media(b'image', 'image/png')
+    async with storage.ap.persistence_mgr.tenant_uow(OTHER):
+        other_hash, other_key, _ = await cache.save_media(b'image', 'image/png')
+
+    assert content_hash == other_hash
+    assert workspace_key != other_key
+    assert workspace_key.rsplit('/', 1)[1].startswith('w' + WORKSPACE.replace('-', '') + '_')
+    assert other_key.rsplit('/', 1)[1].startswith('w' + OTHER.replace('-', '') + '_')
+    assert await cache.get_media(workspace_key.rsplit('/', 1)[1]) == (b'image', 'image/png')
+    assert await cache.get_media(other_key.rsplit('/', 1)[1]) == (b'image', 'image/png')
 
 
 @pytest.mark.asyncio
