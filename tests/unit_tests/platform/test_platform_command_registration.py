@@ -382,3 +382,15 @@ async def test_plugin_install_enable_change_and_removal_refresh_command_menus():
     await PluginRuntimeConnector._synchronize_workspace(connector, context)
     assert connector._refresh_platform_commands.await_count == 3
     handler.remove_plugin_installation.assert_awaited_once_with(desired.binding)
+
+
+def test_bot_wide_menus_exclude_scoped_commands_without_reserving_names():
+    scoped = command('sessions')
+    scoped.spec = {'runner': 'default'}
+    plan = build_command_plan(settings(['sessions']), [scoped], ['author/first'], TELEGRAM_COMMANDS, 'en_US')
+    assert plan['rejected'] == [{'name': 'sessions', 'reason': 'unavailable'}]
+    ordinary = command('sessions', 'author/second', {'en_US': 'Global sessions'})
+    plan = build_command_plan(
+        settings(['sessions']), [scoped, ordinary], ['author/first', 'author/second'], DISCORD_COMMANDS, 'en_US'
+    )
+    assert plan['commands'][0]['description'] == 'Global sessions'

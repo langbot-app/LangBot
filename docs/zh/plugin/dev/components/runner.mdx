@@ -4,6 +4,8 @@ title: "组件：运行器"
 
 运行器组件通过 SDK 的 `Runner` 类型实现 Agent 的运行逻辑，也可以按事件注册处理函数，供「插件处理器」使用。两种写法共用 `RunnerContext`，插件安装后由用户选择组件并配置。
 
+在[命令组件](/zh/plugin/dev/components/command)的清单中用 `spec.runner` 指定当前运行器，即可为它声明专属命令。
+
 环境准备见[插件开发教程](/zh/plugin/dev/tutor)。
 
 `RunnerContext` 的完整字段和方法见[上下文 API](/zh/plugin/dev/apis/agent-run#runner)。

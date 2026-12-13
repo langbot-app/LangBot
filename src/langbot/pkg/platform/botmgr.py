@@ -1299,6 +1299,7 @@ class RuntimeBot:
 
         for plugin_id, agent, manifest in await self._effective_plugin_commands(event, processors):
             if command_name == command_processor.command_name(manifest):
+                object.__setattr__(event, '_command_runner_id', command_processor.command_runner_id(manifest))
                 return (
                     plugin_id,
                     command_name,
@@ -1307,6 +1308,34 @@ class RuntimeBot:
                     command_processor.instance_command_config(agent, command_name),
                     str(agent.get('uuid') or ''),
                 )
+        return None
+
+    async def _command_route_runner(self, event) -> str | None:
+        """Resolve only the selected primary route, without starting a runner or opening a session."""
+        route = getattr(event, '_selected_route', None) or {}
+        target = route.get('target_uuid')
+        if not target:
+            return None
+        context = self.execution_context
+        try:
+            if route.get('target_type') == 'pipeline':
+                pipeline = await self.ap.pipeline_mgr.get_pipeline_by_uuid(context, target)
+                if not pipeline:
+                    return None
+                config = RunnerConfigResolver.validate_pipeline_config(pipeline.pipeline_entity.config)
+                runner_id = RunnerConfigResolver.resolve_runner_id(config)
+            elif route.get('target_type') == 'agent':
+                agent = await self.ap.agent_service.get_agent(context, target)
+                if not agent or agent.get('kind') != 'agent':
+                    return None
+                _, runner_id, _ = RunnerConfigResolver.resolve_agent_config(agent.get('config'))
+            else:
+                return None
+            if runner_id and any(item.id == runner_id for item in await self.ap.runner_registry.list_runners(context)):
+                return runner_id
+        except Exception as exc:
+            # A missing or invalid binding must not hide unrelated commands or expose scoped ones.
+            await self.logger.warning(f'Unable to resolve command runner: {type(exc).__name__}')
         return None
 
     async def _effective_plugin_commands(self, event, processors):
@@ -1332,8 +1361,15 @@ class RuntimeBot:
             await self.logger.warning(f'Failed to list plugin commands: {exc}')
             return []
 
+        runner_id = None
+        if any(command_processor.command_runner_id(cmd) for cmd in available_commands):
+            runner_id = await self._command_route_runner(event)
+
         commands_by_plugin = {}
         for cmd in available_commands:
+            scope = command_processor.command_runner_id(cmd)
+            if scope is not None and scope != runner_id:
+                continue
             owner = str(getattr(cmd, 'owner', '') or '').strip()
             name = command_processor.command_name(cmd)
             if owner and name:
@@ -1634,7 +1670,9 @@ class RuntimeBot:
 
         try:
             with trace_mod.scope(route_ref='plugin_command'):
-                async for ret in self.ap.cmd_mgr.execute_command(cmd_ctx, bound_plugins=[plugin_id]):
+                async for ret in self.ap.cmd_mgr.execute_command(
+                    cmd_ctx, bound_plugins=[plugin_id], runner_id=getattr(event, '_command_runner_id', None)
+                ):
                     await run_recorder.output(ret)
                     if ret.error is not None:
                         command_error = str(ret.error)

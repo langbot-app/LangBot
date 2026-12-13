@@ -8,6 +8,7 @@ import typing
 import regex
 from ..command.catalog import builtin_commands
 from ..command.permissions import builtin_settings
+from ..command.processor import command_runner_id
 from langbot_plugin.api.entities.builtin.platform.events import MessageReceivedEvent
 
 
@@ -88,6 +89,9 @@ def build_command_plan(
                 effective[name] = command['description']
     for plugin_id in plugin_ids:
         for manifest in manifests:
+            # Platform menus are bot-wide and have no selected message route.
+            if command_runner_id(manifest) is not None:
+                continue
             name = manifest.metadata.name
             if manifest.owner == plugin_id and name not in reserved:
                 reserved.add(name)
