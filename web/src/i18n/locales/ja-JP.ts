@@ -3910,6 +3910,15 @@ const jaJP = {
       all: 'すべて',
       countItems: '{{count}} 件',
       none: 'なし',
+      retrievalMode: 'ナレッジベースの検索方針',
+      retrievalMode_automatic: '応答前に検索',
+      retrievalMode_agentic: '必要に応じて検索',
+      retrievalInherited: '従来の設定を維持',
+      automaticHint: '応答する前に、選択したナレッジベースを毎回検索します。',
+      agenticHint:
+        '検索のタイミングと内容を Agent が判断します。Runner またはメインモデルがツールを呼び出せない場合は、毎回応答前に検索します。',
+      retrievalCompatibility:
+        '有効な AgenticRAG プラグインが検索を引き継ぐ場合があります。それ以外は毎回応答前に検索します。',
       retrieval: '検索設定',
       runnerSettings: '{{runner}} の設定',
       more: 'その他の設定',

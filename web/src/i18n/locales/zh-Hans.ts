@@ -3669,6 +3669,15 @@ const zhHans = {
       all: '全部',
       countItems: '{{count}} 个',
       none: '未启用',
+      retrievalMode: '知识库调用策略',
+      retrievalMode_automatic: '回复前检索',
+      retrievalMode_agentic: '按需检索',
+      retrievalInherited: '沿用原有设置',
+      automaticHint: '每次回复前都会检索已绑定的知识库。',
+      agenticHint:
+        '由 Agent 决定何时检索、检索什么。若运行器或主模型无法调用工具，则在每次回复前检索。',
+      retrievalCompatibility:
+        '已启用的 AgenticRAG 插件可接管检索，否则在每次回复前检索。',
       retrieval: '检索设置',
       runnerSettings: '{{runner}} 设置',
       more: '更多设置',

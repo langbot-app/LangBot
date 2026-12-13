@@ -21,6 +21,7 @@ import { systemInfo } from '@/app/infra/http';
 import { GetPipelineResponseData, Pipeline } from '@/app/infra/entities/api';
 import { PipelineConfigTab } from '@/app/infra/entities/pipeline';
 import { getDefaultValues } from '@/app/home/components/dynamic-form/DynamicFormItemConfig';
+import { retrievalPolicyForRunner } from '@/app/home/components/runner-layout/knowledge-policy';
 import { withNewChatRunnerDefaults } from '@/app/home/pipelines/new-chat-runner-defaults';
 import { Button } from '@/components/ui/button';
 import { useForm, useWatch } from 'react-hook-form';
@@ -523,10 +524,16 @@ const PipelineFormComponent = forwardRef<
         if (runnerStage) {
           nextValues.runner_config = {
             ...runnerConfigs,
-            [selectedRunner]: withNewChatRunnerDefaults(
-              getDefaultValues(runnerStage.config),
-              runnerStage.config,
-            ),
+            [selectedRunner]: {
+              ...withNewChatRunnerDefaults(
+                getDefaultValues(runnerStage.config),
+                runnerStage.config,
+              ),
+              ...retrievalPolicyForRunner(
+                'pipeline',
+                fromEdit && runnerStage.supports_agentic_retrieval,
+              ),
+            },
           };
         }
       }

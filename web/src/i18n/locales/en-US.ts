@@ -3896,6 +3896,15 @@ const enUS = {
       all: 'All',
       countItems: '{{count}}',
       none: 'None',
+      retrievalMode: 'Knowledge retrieval policy',
+      retrievalMode_automatic: 'Search before replying',
+      retrievalMode_agentic: 'Search on demand',
+      retrievalInherited: 'Keep existing behavior',
+      automaticHint: 'Search the selected knowledge bases before every reply.',
+      agenticHint:
+        'The Agent decides when and what to search. If the Runner or primary model cannot call tools, search runs before each reply.',
+      retrievalCompatibility:
+        'The AgenticRAG plugin can handle retrieval if enabled. Otherwise, search runs before each reply.',
       retrieval: 'Retrieval settings',
       runnerSettings: '{{runner}} settings',
       more: 'More settings',

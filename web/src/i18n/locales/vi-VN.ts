@@ -3875,6 +3875,15 @@ const viVN = {
       all: 'Tất cả',
       countItems: '{{count}}',
       none: 'Không có',
+      retrievalMode: 'Chính sách tra cứu kho kiến thức',
+      retrievalMode_automatic: 'Tra cứu trước khi trả lời',
+      retrievalMode_agentic: 'Tra cứu khi cần',
+      retrievalInherited: 'Giữ thiết lập hiện tại',
+      automaticHint: 'Tra cứu các kho đã chọn trước mỗi lần trả lời.',
+      agenticHint:
+        'Agent quyết định khi nào và cần tìm gì. Nếu Runner hoặc mô hình chính không thể gọi công cụ, hệ thống sẽ tra cứu trước mỗi lần trả lời.',
+      retrievalCompatibility:
+        'Plugin AgenticRAG có thể đảm nhận việc tra cứu nếu được bật. Nếu không, hệ thống sẽ tra cứu trước mỗi lần trả lời.',
       retrieval: 'Cài đặt truy xuất',
       runnerSettings: 'Cài đặt {{runner}}',
       more: 'Cài đặt khác',

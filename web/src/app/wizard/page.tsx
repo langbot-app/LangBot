@@ -50,6 +50,7 @@ import {
   parseDynamicFormItemType,
 } from '@/app/home/components/dynamic-form/DynamicFormItemConfig';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
+import { retrievalPolicyForRunner } from '@/app/home/components/runner-layout/knowledge-policy';
 import { withNewChatRunnerDefaults } from '@/app/home/pipelines/new-chat-runner-defaults';
 import { BotLogListComponent } from '@/app/home/bots/components/bot-log/view/BotLogListComponent';
 import { extractI18nObject } from '@/i18n/I18nProvider';
@@ -897,6 +898,11 @@ export default function WizardPage() {
           localStage.config,
         ),
         ...configs[LOCAL_AGENT_RUNNER_ID],
+        ...retrievalPolicyForRunner(
+          'pipeline',
+          localStage.supports_agentic_retrieval,
+          configs[LOCAL_AGENT_RUNNER_ID],
+        ),
       };
       const model = localConfig.model as { primary?: string } | undefined;
       const modelUuid =
@@ -1028,6 +1034,10 @@ export default function WizardPage() {
           updatedConfig = configureLocalAgentPrimaryModel(config, model.uuid);
         } else if (aiChoice === 'external' && selectedRunner) {
           const ai = (config.ai ?? {}) as Record<string, unknown>;
+          const configs = (ai.runner_config ?? {}) as Record<
+            string,
+            Record<string, unknown>
+          >;
           updatedConfig = {
             ...config,
             ai: {
@@ -1037,8 +1047,15 @@ export default function WizardPage() {
                 id: selectedRunner,
               },
               runner_config: {
-                ...(ai.runner_config as Record<string, unknown>),
-                [selectedRunner]: runnerConfig,
+                ...configs,
+                [selectedRunner]: {
+                  ...runnerConfig,
+                  ...retrievalPolicyForRunner(
+                    'pipeline',
+                    selectedRunnerConfigStage?.supports_agentic_retrieval,
+                    configs[selectedRunner],
+                  ),
+                },
               },
             },
           };
@@ -1071,6 +1088,7 @@ export default function WizardPage() {
     aiChoice,
     ownModelSelection,
     selectedRunner,
+    selectedRunnerConfigStage,
     runnerConfig,
     saveProgress,
     t,

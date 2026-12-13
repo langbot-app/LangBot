@@ -3954,6 +3954,16 @@ const esES = {
       all: 'Todos',
       countItems: '{{count}}',
       none: 'Ninguno',
+      retrievalMode: 'Política de búsqueda de conocimiento',
+      retrievalMode_automatic: 'Buscar antes de responder',
+      retrievalMode_agentic: 'Buscar bajo demanda',
+      retrievalInherited: 'Mantener el comportamiento actual',
+      automaticHint:
+        'Busca en las bases seleccionadas antes de cada respuesta.',
+      agenticHint:
+        'El agente decide cuándo y qué buscar. Si el ejecutor o el modelo principal no pueden invocar herramientas, se busca antes de cada respuesta.',
+      retrievalCompatibility:
+        'El complemento AgenticRAG puede encargarse de la búsqueda si está habilitado. En caso contrario, se busca antes de cada respuesta.',
       retrieval: 'Ajustes de búsqueda',
       runnerSettings: 'Ajustes de {{runner}}',
       more: 'Más ajustes',

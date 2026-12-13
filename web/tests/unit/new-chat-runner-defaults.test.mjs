@@ -9,6 +9,44 @@ const { withNewChatRunnerDefaults } = loadTs(
   ),
 );
 
+const { retrievalPolicyForRunner, hasBoundKnowledgeBases } = loadTs(
+  new URL(
+    '../../src/app/home/components/runner-layout/knowledge-policy.ts',
+    import.meta.url,
+  ),
+);
+
+test('only a newly configured capable Runner receives a retrieval default', () => {
+  const key = 'knowledge-retrieval-mode';
+  assert.deepEqual(retrievalPolicyForRunner('pipeline', true), {
+    [key]: 'automatic',
+  });
+  assert.deepEqual(retrievalPolicyForRunner('agent', true), {
+    [key]: 'agentic',
+  });
+  for (const kind of ['agent', 'pipeline']) {
+    assert.deepEqual(retrievalPolicyForRunner(kind, false), {});
+    assert.deepEqual(retrievalPolicyForRunner(kind, undefined), {});
+    assert.deepEqual(retrievalPolicyForRunner(kind, true, {}), {});
+    for (const mode of ['automatic', 'agentic']) {
+      assert.deepEqual(
+        retrievalPolicyForRunner(kind, true, { [key]: mode, model: 'm' }),
+        {
+          [key]: mode,
+        },
+      );
+    }
+  }
+});
+
+test('the retrieval setting needs a real knowledge base selection', () => {
+  assert.equal(
+    hasBoundKnowledgeBases([null, ' ', '__none__', '__none']),
+    false,
+  );
+  assert.equal(hasBoundKnowledgeBases(['__none__', 'manual']), true);
+});
+
 test('a Runner with remove-think starts with thinking hidden (LANG-898)', () => {
   const schema = [{ name: 'api-key' }, { name: 'remove-think' }];
   assert.deepEqual(

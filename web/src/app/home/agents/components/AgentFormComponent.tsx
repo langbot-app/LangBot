@@ -76,6 +76,11 @@ import {
   groupRunnerFields,
   modifiedCount,
 } from '@/app/home/components/runner-layout/RunnerConfigLayout';
+import { KnowledgeRetrievalMode } from '@/app/home/components/runner-layout/KnowledgeRetrievalMode';
+import {
+  hasBoundKnowledgeBases,
+  retrievalPolicyForRunner,
+} from '@/app/home/components/runner-layout/knowledge-policy';
 import {
   SettingGroup,
   SettingRow,
@@ -712,6 +717,11 @@ function AgentFormComponent(
     () => groupRunnerFields(activeRunnerStage?.config ?? []),
     [activeRunnerStage],
   );
+  const showKnowledgePolicy =
+    isChatAgent &&
+    activeRunnerStage?.supports_agentic_retrieval !== false &&
+    runnerGroups.knowledge.length > 0 &&
+    hasBoundKnowledgeBases(selectedBases);
   const runnerIdItems = useMemo(
     () => (runnerSelectorStage?.config ?? []).filter((i) => i.name === 'id'),
     [runnerSelectorStage],
@@ -735,7 +745,16 @@ function AgentFormComponent(
     if (typeof id === 'string' && id && stage && !(id in configs)) {
       form.setValue(
         'runner_config',
-        { ...configs, [id]: getDefaultValues(stage.config) },
+        {
+          ...configs,
+          [id]: {
+            ...getDefaultValues(stage.config),
+            ...retrievalPolicyForRunner(
+              'agent',
+              isChatAgent && stage.supports_agentic_retrieval,
+            ),
+          },
+        },
         { shouldDirty: true },
       );
     }
@@ -1256,12 +1275,22 @@ function AgentFormComponent(
                       {runnerForm(runnerGroups.basic)}
                     </PrimaryBlock>
                   )}
-                  {(runnerExtraItems.length > 0 ||
+                  {(showKnowledgePolicy ||
+                    runnerExtraItems.length > 0 ||
                     runnerGroups.context.length > 0 ||
                     runnerGroups.runtime.length > 0 ||
                     runnerGroups.sandbox.length > 0 ||
                     runnerGroups.advanced.length > 0) && (
                     <SettingGroup title={t(ck('more'))}>
+                      {showKnowledgePolicy && (
+                        <KnowledgeRetrievalMode
+                          control={watchControl}
+                          configPath="runner_config"
+                          runnerId={currentRunner}
+                          read={readRunnerConfig}
+                          write={writeRunnerConfig}
+                        />
+                      )}
                       {(runnerExtraItems.length > 0 ||
                         runnerGroups.context.length > 0) && (
                         <Watch<Record<string, Record<string, unknown>>>

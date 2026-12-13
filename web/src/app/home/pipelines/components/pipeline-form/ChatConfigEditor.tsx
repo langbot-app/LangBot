@@ -52,6 +52,7 @@ import {
   groupRunnerFields,
   modifiedCount,
 } from '@/app/home/components/runner-layout/RunnerConfigLayout';
+import { KnowledgeRetrievalMode } from '@/app/home/components/runner-layout/KnowledgeRetrievalMode';
 
 type Values = Record<string, unknown>;
 type FormName = 'ai' | 'speech' | 'output';
@@ -404,6 +405,16 @@ export default function ChatConfigEditor({
           data-guide={replyItems.length ? undefined : 'pipeline-section-output'}
         >
           <SettingGroup title={t(k('more'))}>
+            {groups.knowledge.length > 0 &&
+              runnerConfigStage?.supports_agentic_retrieval !== false && (
+                <KnowledgeRetrievalMode
+                  control={control}
+                  configPath={configPath}
+                  runnerId={runnerId}
+                  read={readRunnerConfig}
+                  write={writeRunnerConfig}
+                />
+              )}
             {(runnerContextItems.length > 0 || groups.context.length > 0) && (
               <Watch<Values> control={control} name="ai.runner">
                 {(runner) => (

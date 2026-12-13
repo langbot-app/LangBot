@@ -3664,6 +3664,15 @@ const zhHant = {
       all: '全部',
       countItems: '{{count}} 個',
       none: '未啟用',
+      retrievalMode: '知識庫呼叫策略',
+      retrievalMode_automatic: '回覆前檢索',
+      retrievalMode_agentic: '按需檢索',
+      retrievalInherited: '沿用原有設定',
+      automaticHint: '每次回覆前都會檢索已綁定的知識庫。',
+      agenticHint:
+        '由 Agent 決定何時檢索和檢索內容。若執行器或主要模型無法呼叫工具，則在每次回覆前檢索。',
+      retrievalCompatibility:
+        '已啟用的 AgenticRAG 外掛可接管檢索，否則在每次回覆前檢索。',
       retrieval: '檢索設定',
       runnerSettings: '{{runner}} 設定',
       more: '更多設定',

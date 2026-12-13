@@ -39,7 +39,7 @@ export function SettingRow({
           className="h-auto w-full justify-start gap-3 rounded-none px-4 py-3 text-left font-normal hover:bg-muted/40"
         >
           <Icon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="w-32 shrink-0 text-sm font-medium sm:w-40">
+          <span className="w-32 shrink-0 text-sm font-medium whitespace-normal sm:w-40">
             {title}
           </span>
           <span
