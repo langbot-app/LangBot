@@ -152,6 +152,21 @@ async def test_managed_resume_never_replaces_a_missing_or_different_vm(
     ]
 
 
+@pytest.mark.parametrize("state", ["running", "paused", "pausing"])
+async def test_platform_connect_not_found_with_listed_vm_is_not_expiry(provider, state):
+    from langbot_plugin.box.errors import BoxSessionNotFoundError
+
+    control, backend, session = provider
+    session.credential_source = "platform"
+    control.connected_id = None
+    control.state = state
+    with pytest.raises(BoxError) as error:
+        await backend.resume_managed_session(session)
+    assert not isinstance(error.value, BoxSessionNotFoundError)
+    assert control.calls[-1] == ("GET", "/sandboxes")
+    assert all(method != "DELETE" for method, _ in control.calls)
+
+
 @pytest.mark.parametrize(
     "owner, state", [("another", "running"), ("receipt", "unknown")]
 )

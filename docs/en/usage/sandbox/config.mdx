@@ -176,7 +176,9 @@ The Cloud policy `box.admission.max_timeout_sec` defaults to 120 seconds. The se
 
 Before starting a platform sandbox, LangBot checks the Workspace owner's current Space credit balance. A launch is blocked if the balance is below the minimum or cannot be verified. You can still export results from an already bound session.
 
-For a standard platform sandbox, Box forwards its idle timeout (300 seconds by default) to the provider when the session has no explicit timeout. If the provider cannot confirm the requested CPU and memory at startup, the session generates no sandbox usage charges.
+Box reclaims a standard platform sandbox after 300 idle seconds by default. Unrelated chat messages do not extend this timer. The provider has a later fallback deadline. Paused time is excluded from billing. If the original sandbox has expired, a new run can acquire an empty sandbox. A run bound to the old sandbox will never switch automatically or replay commands. Export files you want to keep before the sandbox expires.
+
+If the provider cannot confirm the requested CPU and memory at startup, the session generates no sandbox usage charges.
 
 Space charges the owner for CPU and memory per second of runtime. The execution environment panel shows the configured resources, estimated rate and minimum duration. The default allocation is 2 GiB per vCPU. The minimum duration applies only to the first billing window of each session. Later windows use elapsed seconds. BYO and self-hosted open-source deployments do not incur Space sandbox charges.
 

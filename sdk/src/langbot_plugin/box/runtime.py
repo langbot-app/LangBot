@@ -3521,10 +3521,23 @@ done
                     try:
                         if existing.needs_resume:
                             async with existing.lock:
-                                await self._resume_managed_session(
-                                    existing, action_context
-                                )
-                            alive = True
+                                try:
+                                    await self._resume_managed_session(
+                                        existing, action_context
+                                    )
+                                    alive = True
+                                except BoxSessionNotFoundError:
+                                    # Only a fresh, admitted acquire can replace a
+                                    # confirmed lost VM. Never replay bound work.
+                                    if (
+                                        not register_turn
+                                        or spec.expected_session_generation is not None
+                                        or existing.info.credential_source != "platform"
+                                        or existing.info.durable_workspace
+                                        or existing.closing
+                                    ):
+                                        raise
+                                    alive = False
                         elif probe_due:
                             try:
                                 if existing.info.credential_source == "platform":
@@ -3634,6 +3647,7 @@ done
                 owned_workspace = None
                 volume = None
                 backend_spec = None
+                runtime_idle_ttl = spec.idle_ttl_sec
                 cancelled = False
                 try:
                     if backend.name == "e2b":
@@ -3643,8 +3657,9 @@ done
                                 "host_path_mode": BoxHostMountMode.NONE,
                             }
                         )
-                        # CubeSandbox only reports endAt for a timed sandbox. The
-                        # E2B client needs it to verify the platform allocation.
+                        # The provider timer can start before execution while
+                        # Runtime idle time starts after the last operation.
+                        # Leave room for a full command and one reaper cycle.
                         if (
                             spec.credential_source == "platform"
                             and not spec.durable_workspace
@@ -3652,6 +3667,14 @@ done
                             and self.session_ttl_sec > 0
                         ):
                             backend_spec.idle_ttl_sec = self.session_ttl_sec
+                            if self.admission_required:
+                                runtime_idle_ttl = self.session_ttl_sec
+                                backend_spec.idle_ttl_sec = min(
+                                    86400,
+                                    runtime_idle_ttl
+                                    + self.admission_policy.max_timeout_sec
+                                    + _REAPER_INTERVAL_SEC,
+                                )
                     else:
                         if spec.host_path_mode == BoxHostMountMode.NONE:
                             raise BoxValidationError(
@@ -3739,7 +3762,7 @@ done
                                 content_addressed_mounts=backend.content_addressed_mounts,
                             ),
                             liveness_checked_at=time.monotonic(),
-                            idle_ttl_sec=spec.idle_ttl_sec,
+                            idle_ttl_sec=runtime_idle_ttl,
                             owned_workspace=owned_workspace,
                             volume=volume,
                             active_started_at=started_ts,
@@ -3774,7 +3797,7 @@ done
                             self._sessions[spec.session_id] = runtime_session
                             if (
                                 not runtime_session.info.persistent
-                                or spec.idle_ttl_sec is not None
+                                or runtime_idle_ttl is not None
                             ):
                                 self._expirable_session_ids.add(spec.session_id)
                             if workspace_key is not None:
@@ -3864,7 +3887,7 @@ done
                                 workspace_key, spec.session_id
                             )
 
-                if spec.idle_ttl_sec is not None:
+                if runtime_idle_ttl is not None:
                     self.start_background_reaper()
                 self.logger.info(
                     "LangBot Box session created: "
@@ -4045,6 +4068,17 @@ done
                 and self._session_leases.get(session_id, 0) <= 0
                 and not any(mp.is_running for mp in session.managed_processes.values())
             ):
+                if session.info.credential_source == "platform":
+                    self.logger.info(
+                        "box_e2b_idle_expiry sandbox_ref=%s idle_sec=%.1f "
+                        "runtime_ttl_sec=%s provider_timeout_sec=%s",
+                        hashlib.sha256(
+                            session.info.backend_session_id.encode()
+                        ).hexdigest()[:16],
+                        (now - session.info.last_used_at).total_seconds(),
+                        ttl,
+                        session.info._e2b_timeout_sec,
+                    )
                 expired_session_ids.append(session_id)
 
         cleanup_tasks: list[asyncio.Task[None]] = []
