@@ -3807,11 +3807,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         self,
         event: events.BaseEventModel,
         bound_plugins: list[str] | None = None,
-        *,
-        exclude_plugins: frozenset[str] = frozenset(),
     ) -> context.EventContext:
-        if exclude_plugins and bound_plugins is not None:
-            bound_plugins = [name for name in bound_plugins if name not in exclude_plugins]
         query = getattr(event, 'query', None)
         settings = None
         if query is not None:
@@ -3831,21 +3827,6 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         emitted_plugins: list[Any] = []
         response_sources: list[dict[str, Any]] = []
         # Reuse the settings read under the reconciliation lock for this dispatch.
-        if exclude_plugins and bound_plugins is None:
-            current = await self._current_execution_context()
-            if settings is None:
-                settings = await self._load_workspace_settings(current)
-            settings = [item for item in settings if f'{item.plugin_author}/{item.plugin_name}' not in exclude_plugins]
-            if self.runtime_profile == 'oss_dev':
-                # The development bridge can host multiple local plugins under one binding.
-                with runtime_handler.installation_scope(self._legacy_oss_bridge_binding(current)):
-                    plugins = await runtime_handler.list_plugins()
-                bound_plugins = [f'{item.plugin_author}/{item.plugin_name}' for item in settings]
-                for plugin in plugins:
-                    meta = plugin['manifest']['manifest']['metadata']
-                    plugin_id = f'{meta["author"]}/{meta["name"]}'
-                    if plugin_id not in exclude_plugins and plugin_id not in bound_plugins:
-                        bound_plugins.append(plugin_id)
         bindings = await self._operation_bindings(include_plugins=bound_plugins, settings=settings)
         batch = (
             bindings if len(bindings) > 1 and getattr(runtime_handler, 'supports_event_batch', False) is True else None

@@ -1,4 +1,4 @@
-"""Signed LocalAgent requests with built-in, automatic and legacy plugin knowledge retrieval."""
+"""Signed support requests through LocalAgent, LangRAG and AgenticRAG with a scripted HTTP model."""
 
 import json
 from pathlib import Path
@@ -39,11 +39,7 @@ def _install(client, token, tmp_path, plugin, endpoint, field, identity):
         time.sleep(0.25)
 
 
-def _knowledge(action, **arguments):
-    return [{'name': 'knowledge', 'arguments': {'action': action, **arguments}}]
-
-
-def _legacy_call(action, **arguments):
+def _call(action, **arguments):
     return [{'name': 'query_knowledge', 'arguments': {'action': action, **arguments}}]
 
 
@@ -73,77 +69,46 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
     fallback = {'steps': [{'expect_current_retrieved': current, 'forbid_prompt': [old, other], 'content': current}]}
     revised = 'QFDEPOT992'
 
-    # The same question retrieves a passage in automatic mode. In agentic mode none
-    # of the codes may reach the model before it explicitly requests a search.
-    builtin = {
-        'steps': [
-            {'forbid_prompt': [old, current, other], 'tool_calls': _knowledge('list')},
-            {
-                'expect_tool_output': kb,
-                'forbid_prompt': [old, current, other],
-                'tool_calls': _knowledge('search', kb_uuid=kb, query_text='青枫耳机换货', top_k=1),
+    def document(action, **args):
+        return [{'name': 'knowledge', 'arguments': {'action': action, 'kb_uuid': kb, **args}}]
+
+    backend = mock_llm(
+        {
+            'auto-support': {'steps': [{'expect_current_retrieved': old, 'forbid_prompt': [other], 'content': old}]},
+            'kb-editor': {
+                'steps': [
+                    {'tool_calls': document('files')},
+                    {'expect_tool_output': file['file_id'], 'tool_calls': document('read', file_id=file['file_id'])},
+                    {
+                        'expect_tool_output': current,
+                        'tool_calls': document(
+                            'edit', file_id=file['file_id'], expected_version=2, old_text=current, new_text=revised
+                        ),
+                    },
+                    {'expect_tool_output': file['file_id'], 'tool_calls': document('read', file_id=file['file_id'])},
+                    {'expect_tool_output': revised, 'content': 'EDIT_COMPLETE'},
+                ]
             },
-            {
-                'expect_tool_output': current,
-                'tool_calls': _knowledge('read', kb_uuid=kb, document_id=file['file_id']),
+            'kb-reader': {'steps': [{'content': 'READ_ONLY'}]},
+            'text-only-model': fallback,
+            'tool-disabled': fallback,
+            'agent-support': {
+                'steps': [
+                    {'forbid_prompt': [old, current, other], 'tool_calls': _call('list')},
+                    {'expect_tool_output': kb, 'tool_calls': _call('query', query_text=old, **query)},
+                    {
+                        'expect_tool_output': 'No relevant documents found.',
+                        'tool_calls': _call('query', query_text='青枫耳机换货', **query),
+                    },
+                    {
+                        'expect_tool_output': current,
+                        'tool_calls': _call('read', kb_id=kb, document_id=file['file_id']),
+                    },
+                    {'expect_tool_output': current, 'forbid_prompt': [other], 'content': current},
+                ]
             },
-            {'expect_tool_output': current, 'forbid_prompt': [old, other], 'content': current},
-        ],
-    }
-    scenarios = {
-        'builtin-chat': builtin,
-        'builtin-agent': builtin,
-        'builtin-text-only': fallback,
-        'builtin-agent-text-only': fallback,
-        'builtin-with-plugin': builtin,
-        'automatic-with-plugin': fallback,
-        'auto-support': {'steps': [{'expect_current_retrieved': old, 'forbid_prompt': [other], 'content': old}]},
-        'kb-editor': {
-            'steps': [
-                {'tool_calls': _knowledge('list')},
-                {'expect_tool_output': kb, 'tool_calls': _knowledge('files', kb_uuid=kb)},
-                {
-                    'expect_tool_output': file['file_id'],
-                    'tool_calls': _knowledge('read', kb_uuid=kb, file_id=file['file_id']),
-                },
-                {
-                    'expect_tool_output': current,
-                    'tool_calls': _knowledge(
-                        'edit',
-                        kb_uuid=kb,
-                        file_id=file['file_id'],
-                        expected_version=2,
-                        old_text=current,
-                        new_text=revised,
-                    ),
-                },
-                {
-                    'expect_tool_output': file['file_id'],
-                    'tool_calls': _knowledge('read', kb_uuid=kb, file_id=file['file_id']),
-                },
-                {'expect_tool_output': revised, 'content': 'EDIT_COMPLETE'},
-            ]
-        },
-        'kb-reader': {'steps': [{'content': 'READ_ONLY'}]},
-        'text-only-model': fallback,
-        'tool-disabled': fallback,
-        'agent-support': {
-            'steps': [
-                {'forbid_prompt': [old, current, other], 'tool_calls': _legacy_call('list')},
-                {'expect_tool_output': kb, 'tool_calls': _legacy_call('query', query_text=old, **query)},
-                {
-                    'expect_tool_output': 'No relevant documents found.',
-                    'tool_calls': _legacy_call('query', query_text='青枫耳机换货', **query),
-                },
-                {
-                    'expect_tool_output': current,
-                    'tool_calls': _legacy_call('read', kb_id=kb, document_id=file['file_id']),
-                },
-                {'expect_tool_output': current, 'forbid_prompt': [other], 'content': current},
-            ]
-        },
-    }
-    backend = mock_llm(scenarios)
+        }
+    )
     provider = post(
         'provider/providers',
         name='Support model',
@@ -152,17 +117,7 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
         api_keys=['fixture'],
     )['uuid']
 
-    def ask(
-        name,
-        question,
-        *,
-        mode=None,
-        expected_tool=None,
-        supports_tools=True,
-        enable_tools=True,
-        bases=None,
-        agent_config=None,
-    ):
+    def ask(name, question, *, supports_tools=True, enable_tools=True, bases=None, agent_config=None):
         abilities = ['func_call'] if supports_tools else []
         model = post('provider/models/llm', name=name, provider_uuid=provider, abilities=abilities)['uuid']
         config = {
@@ -173,30 +128,13 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
             'enable-all-tools': enable_tools,
             'tools': [],
         }
-        if mode is not None:
-            config['knowledge-retrieval-mode'] = mode
         bot = create_route(client, name, LOCAL_RUNNER_ID, config, agent_config=agent_config)
-        start = len(backend.records())
         data = send_bot_text(client, bot, question, session_id=name, secret='fixture-signature')
-        expected = len(scenarios[name]['steps'])
-        rows = backend.records(expected=start + expected)[start:]
-        failures = [row['error'] for row in rows if row.get('error')]
+        failures = [row['error'] for row in backend.records() if row.get('error')]
         assert not failures, (name, failures)
-        assert len(rows) == expected, (name, data)
-        assert all(row['path'] == '/v1/chat/completions' and row['status'] == 200 for row in rows)
-        first = rows[0]['request']
-        tools = [
-            tool['function']
-            for tool in first.get('tools') or []
-            if tool['function']['name'] in {'query_knowledge', 'knowledge', 'knowledge_documents'}
-        ]
-        assert [tool['name'] for tool in tools] == ([expected_tool] if expected_tool else []), name
-        results = [msg['content'] for msg in rows[-1]['request']['messages'] if msg['role'] == 'tool']
-        answer = ''.join(item['text'] for item in data['message'] if item['type'] == 'Plain')
-        return answer, tools, results
+        return ''.join(item['text'] for item in data['message'] if item['type'] == 'Plain')
 
-    answer, _, _ = ask('auto-support', '青枫耳机换货的收件仓编码是多少？')
-    assert old in answer
+    assert old in ask('auto-support', '青枫耳机换货的收件仓编码是多少？')
     updated = api(
         client.put(
             f'/api/v1/{base}/files/{file["file_id"]}/document',
@@ -207,38 +145,14 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
         )
     )
     assert updated['version'] == 2
-    question = '青枫耳机换货，仓库搬迁后寄到哪里？'
-
-    def check_builtin(name, agent_config=None):
-        answer, tools, results = ask(
-            name, question, mode='agentic', expected_tool='knowledge', agent_config=agent_config
-        )
-        assert current in answer and len(results) == 3
-        assert json.loads(results[0]) == [{'kb_uuid': kb, 'name': '售后手册', 'editable': False}]
-        assert '青瓷路 9 号' in results[-1]
-        actions = tools[0]['parameters']['properties']['action']['enum']
-        assert {'list', 'search', 'read'} <= set(actions)
-        assert not {'create', 'edit'}.intersection(actions)
-
-    # No AgenticRAG installation is needed for either a Chat or an independent Agent.
-    check_builtin('builtin-chat')
-    check_builtin('builtin-agent', agent_config={})
-    answer, _, _ = ask('builtin-text-only', question, mode='agentic', supports_tools=False)
-    assert current in answer
-    answer, _, _ = ask('builtin-agent-text-only', question, mode='agentic', supports_tools=False, agent_config={})
-    assert current in answer
-
-    # Existing configurations keep their plugin. Explicit modes take precedence.
     _install(client, token, tmp_path, 'misc/AgenticRAG', 'tools', 'name', 'query_knowledge')
-    check_builtin('builtin-with-plugin')
-    answer, _, _ = ask('automatic-with-plugin', question, mode='automatic')
-    assert current in answer
-    answer, _, _ = ask('text-only-model', question, supports_tools=False)
-    assert current in answer
-    answer, _, _ = ask('tool-disabled', question, enable_tools=False)
-    assert current in answer
-    answer, _, results = ask('agent-support', question, expected_tool='query_knowledge')
-    assert current in answer
+    question = '青枫耳机换货，仓库搬迁后寄到哪里？'
+    assert current in ask('text-only-model', question, supports_tools=False)
+    assert current in ask('tool-disabled', question, enable_tools=False)
+    assert current in ask('agent-support', question)
+    rows = backend.records(expected=8)
+    assert len(rows) == 8 and all(row['path'] == '/v1/chat/completions' and row['status'] == 200 for row in rows)
+    results = [msg['content'] for msg in rows[-1]['request']['messages'] if msg['role'] == 'tool']
     assert len(results) == 4
     assert old not in ''.join(results)
     (hit,) = json.loads(results[2])
@@ -251,21 +165,19 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
     # Both Agents can search two bases and use all tools. Only one can edit the support guide.
     read_only = post('knowledge/bases', name='Other', knowledge_engine_plugin_id=engine)['uuid']
     for name, grants, expected in [('kb-editor', [kb], 'EDIT_COMPLETE'), ('kb-reader', [], 'READ_ONLY')]:
-        answer, tools, results = ask(
+        answer = ask(
             name,
             f'Change the shipping depot code to {revised}.',
-            mode='automatic',
-            expected_tool='knowledge' if grants else None,
             bases=[kb, read_only],
             agent_config={'editable_knowledge_base_uuids': grants},
         )
         assert expected in answer
+        first = next(row['request'] for row in backend.records() if row['request'].get('model') == name)
+        tools = [tool['function'] for tool in first.get('tools', []) if tool['function']['name'] == 'knowledge']
         if grants:
-            assert {row['kb_uuid']: row['editable'] for row in json.loads(results[0])} == {kb: True, read_only: False}
-            assert f'Editable bases: {kb}' in tools[0]['description']
-            properties = tools[0]['parameters']['properties']
-            assert set(properties['kb_uuid']['enum']) == {kb, read_only}
-            assert {'files', 'read', 'create', 'edit'} <= set(properties['action']['enum'])
+            assert len(tools) == 1 and tools[0]['parameters']['properties']['kb_uuid']['enum'] == grants
+        else:
+            assert not tools
 
     latest = api(client.get(f'/api/v1/{base}/files/{file["file_id"]}/document'))
     assert latest['version'] == 3 and latest['markdown'] == updated['markdown'].replace(current, revised)

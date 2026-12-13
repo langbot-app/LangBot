@@ -13,7 +13,6 @@ from ...core import app
 from ...api.http.context import ExecutionContext
 from ...api.http.service.tenant import TenantContext
 from .descriptor import RunnerDescriptor
-from .config_schema import supports_agentic_retrieval
 from .id import parse_runner_id, format_runner_id
 from .errors import RunnerNotFoundError
 
@@ -319,7 +318,6 @@ class RunnerRegistry:
                         'name': descriptor.id,
                         'label': descriptor.label,
                         'description': descriptor.description,
-                        'supports_agentic_retrieval': supports_agentic_retrieval(descriptor),
                         'config': config_schema,
                     }
                 )

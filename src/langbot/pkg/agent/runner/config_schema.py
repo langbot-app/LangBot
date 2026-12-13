@@ -113,16 +113,6 @@ def uses_host_knowledge_bases(descriptor: RunnerDescriptor | None) -> bool:
     return descriptor is not None and descriptor.supports_knowledge_retrieval()
 
 
-def supports_agentic_retrieval(descriptor: RunnerDescriptor) -> bool:
-    return (
-        uses_host_tools(descriptor)
-        and uses_host_knowledge_bases(descriptor)
-        and 'call' in descriptor.permissions.tools
-        and 'retrieve' in descriptor.permissions.knowledge_bases
-        and uses_host_models(descriptor)
-    )
-
-
 def supports_skill_authoring(descriptor: RunnerDescriptor | None) -> bool:
     """Return whether the runner wants Host skill-authoring tools."""
     if descriptor is None:

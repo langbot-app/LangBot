@@ -534,8 +534,6 @@ class ToolManager:
             }
             if isinstance(result, dict):
                 result = {key: result[key] for key in ('file_id', 'version', 'next_offset') if key in result}
-            elif result is not None:
-                result = {'count': len(result)} if isinstance(result, list) else None
         variables = getattr(query, 'variables', {}) or {}
         message_id = variables.get('_monitoring_message_id') if isinstance(variables, dict) else None
         bot_name = variables.get('_monitoring_bot_name') if isinstance(variables, dict) else None
@@ -699,7 +697,7 @@ class ToolManager:
             execution_context = get_query_execution_context(query)
             host_context = self._query_tool_context(query)
             if source_ref['source'] == 'knowledge':
-                from ...agent.runner.knowledge_tools import TOOL_NAME, execute_knowledge_tool
+                from ...agent.runner.knowledge_tools import TOOL_NAME, execute_document_tool
 
                 if name != TOOL_NAME or source_ref.get('source_id') != TOOL_NAME:
                     raise ToolNotFoundError(name)
@@ -709,7 +707,7 @@ class ToolManager:
                     parameters=parameters,
                     query=query,
                     source_id=TOOL_NAME,
-                    invoke=lambda: execute_knowledge_tool(
+                    invoke=lambda: execute_document_tool(
                         self.ap, execution_context, host_context.run_session, parameters
                     ),
                 )

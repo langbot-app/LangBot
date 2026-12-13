@@ -32,8 +32,6 @@ from .descriptor import RunnerDescriptor
 from . import input_spool
 from .errors import RunnerExecutionError
 from .config_schema import extract_prompt_config, project_automatic_knowledge_bases
-from .config_resolver import KNOWLEDGE_MODE
-from .knowledge_tools import RETRIEVAL_GUIDANCE, TOOL_NAME as KNOWLEDGE_TOOL, editor_grants, is_agentic_rag
 from .execution_context import (
     append_mcp_resource_context_to_event,
     build_mcp_resource_context_addition,
@@ -297,26 +295,21 @@ class AgentRunOrchestrator:
         context['context']['available_apis']['box'] = box_allowed
         context['context']['available_apis']['storage'] = any(resources['storage'].values())
         query_variables = execution_query.variables or {}
-        # Choose after installation filtering, so a missing tool never turns off retrieval.
-        tools = resources.get('tools', [])
-        use_knowledge = binding.runner_config.get(KNOWLEDGE_MODE) == 'agentic' and any(
-            tool.get('source') == 'knowledge' and tool['tool_name'] == KNOWLEDGE_TOOL and 'call' in tool['operations']
-            for tool in tools
-        )
-        if use_knowledge:
-            prompt = getattr(execution_query, 'prompt', None)
-            if prompt is not None:
-                prompt = prompt.model_copy(deep=True)
-                prompt.messages.append(provider_message.Message(role='system', content=RETRIEVAL_GUIDANCE))
-                execution_query.prompt = prompt
-        if use_knowledge or (binding.processor_type == 'pipeline' and '_knowledge_base_uuids' in query_variables):
-            legacy = (
-                KNOWLEDGE_MODE not in binding.runner_config
-                and query_variables.get('_host_query_knowledge_available') is True
+        if binding.processor_type == 'pipeline' and '_knowledge_base_uuids' in query_variables:
+            selected_kbs = query_variables['_knowledge_base_uuids']
+            # Suppress only the automatic lookup. Keep the original scope for
+            # list/query/read and fall back if the runner lost the tool grant.
+            if (
+                query_variables.get('_host_query_knowledge_available') is True
                 and query_variables.get('_skip_automatic_knowledge_retrieval') is True
-                and any(is_agentic_rag(tool) and 'call' in tool['operations'] for tool in tools)
-            )
-            selected_kbs = [] if use_knowledge or legacy else query_variables.get('_knowledge_base_uuids')
+                and any(
+                    tool['tool_name'] == 'query_knowledge'
+                    and tool.get('source_id') == 'langbot-team/AgenticRAG'
+                    and 'call' in tool['operations']
+                    for tool in resources.get('tools', [])
+                )
+            ):
+                selected_kbs = []
             context['config'] = project_automatic_knowledge_bases(
                 descriptor,
                 binding.runner_config,
@@ -511,7 +504,7 @@ class AgentRunOrchestrator:
                 state_context=state_context,
                 execution_query=execution_query,
                 platform_context=freeze_platform_context(event),
-                editable_knowledge_base_uuids=editor_grants(binding, event),
+                editable_knowledge_base_uuids=binding.resource_policy.editable_knowledge_base_uuids,
                 reply_streams=reply_streams,
                 binding_id=binding.binding_id,
                 processor_type=binding.processor_type,

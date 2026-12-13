@@ -3875,14 +3875,6 @@ const viVN = {
       all: 'Tất cả',
       countItems: '{{count}}',
       none: 'Không có',
-      retrievalMode: 'Cách tra cứu kho kiến thức',
-      retrievalMode_automatic: 'Tự động',
-      retrievalMode_agentic: 'Agent tự quyết định',
-      automaticHint: 'Tra cứu các kho đã chọn trước mỗi lần trả lời.',
-      agenticHint:
-        'Agent quyết định khi nào và cần tìm gì. Nếu Runner hoặc mô hình chính không thể gọi công cụ, hệ thống sẽ tự động tra cứu.',
-      retrievalCompatibility:
-        'Khi chưa chọn chế độ, plugin AgenticRAG có thể đảm nhận việc tra cứu nếu được bật.',
       retrieval: 'Cài đặt truy xuất',
       runnerSettings: 'Cài đặt {{runner}}',
       more: 'Cài đặt khác',

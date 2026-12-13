@@ -1549,36 +1549,6 @@ async def test_event_dispatch_reuses_reconciled_settings_and_refreshes_next_even
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('selected', [None, ['author/plugin-01', 'author/plugin-02']])
-async def test_prompt_excludes_only_legacy_retrieval_listener_for_explicit_modes(selected):
-    from langbot_plugin.api.entities.events import PromptPreProcessing
-    from tests.factories import text_query
-
-    keep, legacy = plugin_setting('01', 'a' * 64), plugin_setting('02', 'b' * 64)
-    connector = shared_connector([[execution_binding('workspace-a')]], {'workspace-a': [keep, legacy]})
-    connector.handler = runtime_handler()
-    connector._apply_desired_state = AsyncMock()
-    connector.handler.emit_event = AsyncMock(side_effect=lambda payload, **kwargs: {'event_context': payload})
-    query = text_query('hello')
-    object.__setattr__(
-        query,
-        '_execution_context',
-        ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1),
-    )
-    event = PromptPreProcessing(query=query, session_name='chat', prompt=[], default_prompt=[])
-    await connector.emit_event(event, selected, exclude_plugins=frozenset({'author/plugin-02'}))
-    connector.handler.emit_event.assert_awaited_once()
-    assert connector.handler.installation_scope.call_args.args[0].installation_uuid == keep.installation_uuid
-    assert [setting.plugin_name for setting in await connector._load_workspace_settings(query._execution_context)] == [
-        'plugin-01',
-        'plugin-02',
-    ]
-    if selected is not None:
-        assert selected == ['author/plugin-01', 'author/plugin-02']
-        assert connector.handler.emit_event.await_args.kwargs['include_plugins'] == ['author/plugin-01']
-
-
-@pytest.mark.asyncio
 async def test_rag_dispatch_checks_workspace_then_reports_disabled_runtime_before_plugin_lookup():
     binding = execution_binding('workspace-a')
     connector = shared_connector([[binding]], {'workspace-a': []})

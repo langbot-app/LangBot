@@ -77,16 +77,7 @@ Choose **… → Version history** in the top right, then select a version in th
 
 If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval tuning → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
 
-### Choose automatic or agent-led search
-
-Select one or more knowledge bases in the Chat or Agent settings, then choose a retrieval mode.
-
-- **Automatic search** checks the selected bases before each reply. Use it when every answer should refer to the same manual.
-- **Agent-led search** lets the model choose when to search, which bases to use and which terms to try. The built-in `knowledge` tool can list bases and files, search across bases, follow a LangRAG hit to nearby passages and page through indexed documents. Selecting this mode leaves document permissions unchanged.
-
-Keep the LangRAG engine installed. Agent-led search works without the AgenticRAG plugin. It requires a Runner and primary model that support tools. If the tool is unavailable, retrieval falls back to automatic search. When the tool is available and the model chooses not to call it, the turn gets no automatic passages.
-
-Older configurations without an explicit mode can still use an installed AgenticRAG plugin. Selecting and saving either mode gives Core control for that configuration without uninstalling the plugin.
+With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its neighboring passages or read the same document a page at a time. This works for knowledge bases indexed in the Core database and only within the knowledge bases bound to the current chat.
 
 ## Using the Knowledge Base
 

@@ -66,7 +66,6 @@ class ModelResource(typing.TypedDict):
 
     model_id: str
     model_type: str | None
-    _can_call_tools: typing.NotRequired[bool]  # Consumed during resource assembly, never sent to the Runner.
     provider: str | None
     operations: list[str]
 

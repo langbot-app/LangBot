@@ -3928,14 +3928,6 @@ const ruRU = {
       all: 'Все',
       countItems: '{{count}}',
       none: 'Нет',
-      retrievalMode: 'Поиск в базе знаний',
-      retrievalMode_automatic: 'Автоматический',
-      retrievalMode_agentic: 'По решению агента',
-      automaticHint: 'Искать в выбранных базах перед каждым ответом.',
-      agenticHint:
-        'Агент решает, когда и что искать. Если исполнитель или основная модель не могут вызывать инструменты, поиск запускается автоматически.',
-      retrievalCompatibility:
-        'Пока режим не выбран явно, поиск может выполнять включённый плагин AgenticRAG.',
       retrieval: 'Настройки поиска',
       runnerSettings: 'Настройки {{runner}}',
       more: 'Другие настройки',

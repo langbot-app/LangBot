@@ -16,7 +16,6 @@ export interface PipelineConfigTab {
 }
 
 export interface PipelineConfigStage {
-  supports_agentic_retrieval?: boolean;
   name: string;
   label: I18nObject;
   description?: I18nObject;

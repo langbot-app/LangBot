@@ -11,7 +11,7 @@ import langbot_plugin.api.entities.builtin.platform.events as platform_events
 from ...pipeline.pool import get_query_execution_context
 
 from ...agent.runner.descriptor import RunnerDescriptor, is_local_agent
-from ...agent.runner.config_resolver import KNOWLEDGE_MODE, RunnerConfigResolver
+from ...agent.runner.config_resolver import RunnerConfigResolver
 from ...agent.runner import config_schema, input_media
 from ...agent.runner.resource_policy import ResourcePolicyProjector
 from ...provider.tools.toolmgr import ToolManager
@@ -110,10 +110,6 @@ class PreProcessor(stage.PipelineStage):
             else None,
         )
         catalog = ResourcePolicyProjector.filter_tools(catalog, policy)
-        if KNOWLEDGE_MODE in runner_config:
-            from ...agent.runner.knowledge_tools import is_agentic_rag
-
-            catalog = [tool for tool in catalog if not is_agentic_rag(tool)]
         ToolManager.bind_query_tool_sources(query, catalog)
         try:
             from ...telemetry import resources as telemetry_resources
@@ -463,15 +459,7 @@ class PreProcessor(stage.PipelineStage):
 
         # Get bound plugins for filtering
         bound_plugins = getattr(query, '_listener_plugins', None)
-        if KNOWLEDGE_MODE in runner_config:
-            # Older AgenticRAG releases clear the KB selection even without a visible tool.
-            from ...agent.runner.knowledge_tools import AGENTIC_RAG_PLUGIN
-
-            event_ctx = await self.ap.plugin_connector.emit_event(
-                event, bound_plugins, exclude_plugins=frozenset({AGENTIC_RAG_PLUGIN})
-            )
-        else:
-            event_ctx = await self.ap.plugin_connector.emit_event(event, bound_plugins)
+        event_ctx = await self.ap.plugin_connector.emit_event(event, bound_plugins)
 
         query.prompt.messages = event_ctx.event.default_prompt
         query.messages = event_ctx.event.prompt

@@ -76,7 +76,6 @@ import {
   groupRunnerFields,
   modifiedCount,
 } from '@/app/home/components/runner-layout/RunnerConfigLayout';
-import { KnowledgeRetrievalMode } from '@/app/home/components/runner-layout/KnowledgeRetrievalMode';
 import {
   SettingGroup,
   SettingRow,
@@ -1182,17 +1181,6 @@ function AgentFormComponent(
                       guide={parametersGuide('knowledge')}
                     >
                       {runnerForm(runnerGroups.knowledge)}
-                      {isChatAgent &&
-                        activeRunnerStage.supports_agentic_retrieval !==
-                          false && (
-                          <KnowledgeRetrievalMode
-                            control={watchControl}
-                            configPath="runner_config"
-                            runnerId={currentRunner}
-                            read={readRunnerConfig}
-                            write={writeRunnerConfig}
-                          />
-                        )}
                       {editableBases.length > 0 && (
                         <FormField
                           control={form.control}

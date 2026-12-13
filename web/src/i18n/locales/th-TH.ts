@@ -3810,14 +3810,6 @@ const thTH = {
       all: 'ทั้งหมด',
       countItems: '{{count}} รายการ',
       none: 'ไม่มี',
-      retrievalMode: 'วิธีค้นหาฐานความรู้',
-      retrievalMode_automatic: 'ค้นหาอัตโนมัติ',
-      retrievalMode_agentic: 'ให้ Agent ตัดสินใจ',
-      automaticHint: 'ค้นหาฐานความรู้ที่เลือกก่อนตอบทุกครั้ง',
-      agenticHint:
-        'Agent จะเลือกว่าจะค้นหาเมื่อใดและค้นหาอะไร หาก Runner หรือโมเดลหลักเรียกใช้เครื่องมือไม่ได้ ระบบจะค้นหาโดยอัตโนมัติ',
-      retrievalCompatibility:
-        'หากยังไม่เลือกโหมด ปลั๊กอิน AgenticRAG ที่เปิดใช้อยู่ยังสามารถจัดการการค้นหาได้',
       retrieval: 'การตั้งค่าการค้นหา',
       runnerSettings: 'การตั้งค่า {{runner}}',
       more: 'การตั้งค่าเพิ่มเติม',

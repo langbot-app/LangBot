@@ -3896,14 +3896,6 @@ const enUS = {
       all: 'All',
       countItems: '{{count}}',
       none: 'None',
-      retrievalMode: 'Knowledge retrieval',
-      retrievalMode_automatic: 'Automatic search',
-      retrievalMode_agentic: 'Agent-led search',
-      automaticHint: 'Search the selected bases before each reply.',
-      agenticHint:
-        'The Agent decides when and what to search. If the Runner or primary model cannot call tools, search runs automatically.',
-      retrievalCompatibility:
-        'Until you choose a mode, the AgenticRAG plugin can take over if enabled.',
       retrieval: 'Retrieval settings',
       runnerSettings: '{{runner}} settings',
       more: 'More settings',

@@ -55,9 +55,6 @@ needs a real id and there must be a recommended default.
 - Attach the base for retrieval with `pipeline.configure_local_agent` (`knowledge_base_uuids`).
   If the user supplied material for a LangRAG document, follow the `knowledge-editing` Skill.
   Otherwise give the user the knowledge base link for uploads.
-- Use the built-in Agent-led search setting when the user wants the model to decide when to search.
-  LangRAG is the engine. AgenticRAG is optional for older configurations. Keep document access read-only
-  unless the user explicitly authorizes editing for that Agent and base.
 
 ## 5. Plugins
 

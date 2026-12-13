@@ -667,7 +667,6 @@
         "persistence",
         "pipeline",
         "provider",
-        "rag",
         "schedule",
         "storage",
         "telemetry",
