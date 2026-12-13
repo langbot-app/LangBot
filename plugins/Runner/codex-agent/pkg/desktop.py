@@ -19,6 +19,7 @@ COMMANDS = {"sessions", "resume", "current", "new", "back", "model", "models", "
 HELD = "Another client owns this thread. Change settings there or release it first."
 UNCERTAIN = "Desktop delivery unconfirmed. Check the original thread before sending again."
 BUSY = "Thread busy or queued. Wait for it to finish and try again."
+REJECTED = "The thread was busy. This message was not applied. Send it again to retry."
 
 
 class DesktopError(Exception):
@@ -48,14 +49,16 @@ def authorize(ctx, owners, config, shared):
         and chat.sender_id
         # Query-backed Chats provide the Host's stable session_id even when
         # launcher fields are omitted and the conversation UUID rotates.
-        and chat.session_id == f"person_{chat.sender_id}"
+        and (
+            (ctx.event.source == "host_adapter" and chat.session_id == f"person_{chat.sender_id}")
+            or (ctx.event.source == "platform" and chat.conversation_id == f"person_{chat.sender_id}")
+        )
         and chat.launcher_type in (None, "person")
         and chat.launcher_id in (None, chat.sender_id)
         and chat.sender_id == owners.get(chat.bot_id)
         and ctx.actor
         and ctx.actor.actor_type == "user"
         and ctx.actor.actor_id == chat.sender_id
-        and ctx.event.source == "host_adapter"
         and ctx.event.event_type == "message.received"
     ):
         raise DesktopError("Desktop mode is restricted to the configured private chat.")
@@ -233,6 +236,28 @@ async def resume(client, row):
     return result
 
 
+async def describe(client, home, current):
+    """Report capabilities for exactly the selected model, without resuming the thread."""
+    if not current:
+        return {}
+    row = await lookup(client, current)
+    models = await catalog(client)
+    model = row.get("model")
+
+    def setting(value, allowed):
+        return {"current": value, "allowed": list(allowed), "scope": "session", "writable": True}
+
+    settings = {"model": setting(model, models)}
+    efforts, tiers = models.get(model, ([], set()))
+    if efforts:
+        settings["effort"] = setting(row.get("reasoningEffort"), efforts)
+    if "priority" in tiers:
+        tier = row.get("serviceTier") or await asyncio.to_thread(recorded_tier, home, row)
+        speed = {"priority": "on", "fast": "on", "default": "off"}.get(tier)
+        settings["fast"] = setting(speed, ["on", "off"])
+    return settings
+
+
 async def change(client, row, name, arg):
     models = await catalog(client)
     if name == "model" and arg not in models:
@@ -247,6 +272,8 @@ async def change(client, row, name, arg):
     if values["model"] not in models:
         raise DesktopError("Choose an available model with /model first.")
     efforts, tiers = models[values["model"]]
+    if name == "fast" and "priority" not in tiers:
+        raise DesktopError("Unsupported speed for the selected model.")
     if values["reasoningEffort"] and values["reasoningEffort"] not in efforts:
         raise DesktopError("Supported effort levels: " + ", ".join(efforts))
     if values["serviceTier"] not in (None, "default", *tiers):
@@ -293,6 +320,17 @@ async def control(client, home, state, key, command):
     if name == "current":
         return f"{title(row)}\n{row['cwd']}\n{current}", {}
     if not arg:
+        if name == "effort":
+            efforts, _ = (await catalog(client)).get(row.get("model"), ([], set()))
+            if not efforts:
+                raise DesktopError("Unsupported effort for the selected model.")
+            return display(
+                row.get("model"), row.get("reasoningEffort"), row.get("serviceTier")
+            ) + "\nAllowed: " + ", ".join(efforts), {}
+        if name == "fast":
+            _, tiers = (await catalog(client)).get(row.get("model"), ([], set()))
+            if "priority" not in tiers:
+                raise DesktopError("Unsupported speed for the selected model.")
         tier = row.get("serviceTier") or await asyncio.to_thread(recorded_tier, home, row)
         return display(row.get("model"), row.get("reasoningEffort"), tier), {}
     return await change(client, row, name, arg), {}

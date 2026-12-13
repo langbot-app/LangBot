@@ -911,3 +911,138 @@ async def test_windows_missing_font_falls_back_to_forward_strategy(monkeypatch):
     await runtime._initialize_long_text()
     assert runtime.policy['output']['long-text-processing']['strategy'] == 'forward'
     assert runtime.long_text_strategy.name == 'forward'
+
+
+def session_bot(kind='pipeline'):
+    from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
+    from langbot.pkg.agent.runner.query_bridge import QueryRunBridge
+    from langbot.pkg.agent.runner.binding_resolver import AgentBindingResolver
+    from langbot.pkg.provider.session.sessionmgr import SessionManager
+
+    bot = make_bot()
+    bot.execution_context = ExecutionContext(instance_uuid='inst-1', workspace_uuid='ws-1', placement_generation=1)
+    bot._resolve_eba_event_binding = Mock(return_value={'id': 'route', 'target_type': kind, 'target_uuid': 'target'})
+    rid = 'plugin:author/example/default'
+    descriptor = RunnerDescriptor(
+        id=rid,
+        source='plugin',
+        plugin_author='author',
+        plugin_name='example',
+        runner_name='default',
+        usages=['agent'],
+        label={'en_US': 'Demo'},
+        raw_manifest={
+            'metadata': {
+                'session_controls': {
+                    'owners_config': 'owners',
+                    'commands': {k: {'en_US': k} for k in ('resume', 'new', 'model', 'fast', 'effort')},
+                }
+            }
+        },
+    )
+    cfg = {'runner': {'id': rid}, 'runner_config': {rid: {'owners': '{"bot-123":"1001"}'}}}
+    ap = bot.ap
+    ap.query_pool = QueryPool()
+    ap.instance_config = SimpleNamespace(data={'concurrency': {'session': 1}})
+    ap.sess_mgr = SessionManager(ap)
+    ap.cmd_mgr = CommandManager(ap)
+    ap.cmd_mgr.is_admin = AsyncMock(return_value=False)
+    ap.runner_registry = SimpleNamespace(get=AsyncMock(return_value=descriptor))
+    ap.agent_run_orchestrator = SimpleNamespace(query_bridge=QueryRunBridge(AgentBindingResolver()))
+    ap.agent_service.get_agent = AsyncMock(return_value={'uuid': 'target', 'kind': 'agent', 'config': cfg})
+    ap.pipeline_mgr = SimpleNamespace(
+        get_pipeline_by_uuid=AsyncMock(
+            return_value=SimpleNamespace(pipeline_entity=SimpleNamespace(config={'ai': cfg}))
+        )
+    )
+    runtime = MessagePolicyRuntime(ap, neutral_policy())
+
+    @asynccontextmanager
+    async def admit(*args, **kwargs):
+        yield None
+
+    runtime.admit = admit
+    runtime.send_command_reply = AsyncMock()
+    ap.message_policy_mgr = SimpleNamespace(bind_query=AsyncMock(side_effect=runtime.attach))
+    ap.plugin_connector.emit_event = AsyncMock(side_effect=lambda event, plugins: EventContext.from_event(event))
+    return bot, runtime
+
+
+@pytest.mark.parametrize('kind', ['pipeline', 'agent'])
+async def test_session_commands_project_the_selected_chat_and_filter_help(monkeypatch, kind):
+    from langbot.pkg.agent.runner import session_controls
+
+    bot, policy = session_bot(kind)
+    adapter = Mock(spec=AbstractMessagePlatformAdapter)
+    operations = []
+
+    async def invoke(host, context, event, binding, descriptor, operation, argument):
+        operations.append((operation, argument, event.conversation_id, binding.binding_id))
+        assert event.workspace_id == context.workspace_uuid == 'ws-1'
+        assert event.actor.actor_id == '1001' and event.bot_id == 'bot-123'
+        return SimpleNamespace(text='ok', settings={'effort': {}, 'model': {}})
+
+    monkeypatch.setattr(session_controls, 'session_operation', invoke)
+
+    async def command(text):
+        event = make_message_event(text)
+        query, _ = await bot._begin_message(event, adapter)
+        try:
+            assert await bot._try_handle_plugin_command(event, adapter)
+            return str(policy.send_command_reply.await_args.args[1])
+        finally:
+            await bot.ap.query_pool.remove_query(query)
+
+    help_text = await command('/help')
+    assert '/effort' in help_text and '/model' in help_text and '/fast' not in help_text
+    assert help_text.count('/new') == 1
+    for text in ['/resume 2', '/effort high', '/reset']:
+        assert 'ok' in await command(text)
+    assert [(op, arg) for op, arg, _, _ in operations] == [
+        ('describe', ''),
+        ('resume', '2'),
+        ('effort', 'high'),
+        ('new', ''),
+    ]
+    assert len({(conv, binding) for _, _, conv, binding in operations}) == 1
+    assert operations[0][2]
+    bot.bot_entity.command_settings['plugin_permissions'] = {'author/example/resume': 'admins'}
+    assert '/resume' not in await command('/help')
+    await command('/resume 3')
+    assert operations[-1][0] == 'describe'
+    bot.bot_entity.command_settings['builtin'] = {'model': {'enabled': True, 'permission': 'everyone'}}
+    assert 'ok' in await command('/model beta')
+    assert operations[-1][:2] == ('model', 'beta')
+    bot.bot_entity.command_settings['plugin_permissions']['author/example/model'] = 'admins'
+    assert '/model' not in await command('/help')
+    before = operations.copy()
+    await command('/model gamma')
+    assert operations == before
+
+
+@pytest.mark.parametrize('reason', ['group', 'stranger', 'disabled', 'unbound', 'different_route', 'legacy'])
+async def test_session_commands_require_private_owner_and_selected_runner(reason):
+    bot, _ = session_bot()
+    event = make_message_event(
+        '/resume 2',
+        chat_type='group' if reason == 'group' else 'private',
+        chat_id='other' if reason == 'stranger' else '1001',
+    )
+    route = bot._resolve_eba_event_binding.return_value
+    if reason == 'different_route':
+        route['target_type'] = 'discard'
+    if reason == 'legacy':
+        bot.ap.runner_registry.get.return_value.raw_manifest = {}
+    if reason == 'disabled':
+        bot.bot_entity.command_settings['processors'] = [{'processor_uuid': 'proc-example', 'enabled': False}]
+        bot.ap.agent_service.get_agent = AsyncMock(
+            return_value={
+                'uuid': 'proc-example',
+                'kind': 'command_processor',
+                'component_ref': 'plugin:author/example',
+                'config': {},
+            }
+        )
+    object.__setattr__(event, '_selected_route', route)
+    object.__setattr__(event, '_entry_query', SimpleNamespace(_listener_plugins=[] if reason == 'unbound' else None))
+    assert await bot._match_plugin_command(event) is None

@@ -9,6 +9,7 @@ from langbot_plugin.api.entities.builtin.runner.manifest import (
     RunnerManifest,
 )
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
+from langbot_plugin.api.entities.builtin.runner.session_controls import SessionControls
 from langbot_plugin.entities.io.actions.enums import RuntimeToPluginAction
 from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 from langbot_plugin.runtime.plugin import container as runtime_plugin_container
@@ -226,6 +227,11 @@ class RunnerRuntimeService:
                 raise ValueError(
                     "resume_questions requires committed checkpoints and interaction access"
                 )
+            controls = {}
+            if "session_controls" in spec:
+                controls["session_controls"] = SessionControls.model_validate(
+                    spec["session_controls"]
+                ).model_dump(mode="json")
             runner_manifest = RunnerManifest(
                 id=runner_id,
                 component_kind=component.manifest.kind,
@@ -243,6 +249,7 @@ class RunnerRuntimeService:
                     "plugin_author": plugin.manifest.metadata.author,
                     "plugin_name": plugin.manifest.metadata.name,
                     "runner_name": runner_name,
+                    **controls,
                     "supports_resume": spec.get("resume", False) is True,
                     **({"resume_checkpoint": checkpoint} if checkpoint else {}),
                     "resume_questions": spec.get("resume_questions") is True,

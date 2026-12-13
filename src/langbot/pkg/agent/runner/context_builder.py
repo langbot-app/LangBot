@@ -166,6 +166,7 @@ class RunnerContextPayload(typing.TypedDict):
     context: dict[str, typing.Any]  # ContextAccess - REQUIRED for Protocol v1
     state: AgentRunState
     runtime: AgentRuntimeContext
+    session_control: typing.NotRequired[dict[str, typing.Any]]
     config: dict[str, typing.Any]  # Agent/runner config from ai.runner_config[runner_id]
     adapter: dict[str, typing.Any] | None  # Entry adapter context
     metadata: dict[str, typing.Any]  # Additional metadata

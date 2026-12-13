@@ -94,7 +94,18 @@ def bot(monkeypatch, tmp_path):
             return []
         return [args for name, args in map(json.loads, log.read_text().splitlines()) if name == method]
 
-    yield NS(ctx=ctx, send=send, calls=calls, home=home, mod=mod, d=mod.desktop, config=config, state=state, db=db)
+    yield NS(
+        runner=runner,
+        ctx=ctx,
+        send=send,
+        calls=calls,
+        home=home,
+        mod=mod,
+        d=mod.desktop,
+        config=config,
+        state=state,
+        db=db,
+    )
     assert (home / "config.toml").read_text() == 'model = "unchanged"'
     assert not (tmp_path / ".langbot-codex-home").exists()
 
@@ -356,3 +367,72 @@ async def test_ambiguous_queue_result_cannot_leak_a_different_reply(bot, status)
 
     with pytest.raises(bot.d.DesktopError, match="unconfirmed"):
         await bot.d.enqueue(NS(request=rpc), {"id": IDS[0], "cwd": str(bot.home)}, "prompt")
+
+
+async def control(bot, operation, argument=""):
+    bot.ctx.input = NS(attachments=[], to_text=lambda: "")
+    reply = await bot.runner.manage_session(bot.ctx, NS(operation=operation, argument=argument))
+    bot.state.update(reply["changes"])
+    return reply
+
+
+async def test_managed_selection_and_settings_feed_the_next_ordinary_turn(bot):
+    rows = json.loads(bot.db.read_text())
+    rows[IDS[1]]["reasoningEffort"] = "medium"
+    bot.db.write_text(json.dumps(rows))
+    assert "Project 1" in (await control(bot, "sessions"))["text"]
+    assert bot.state[KEY] == IDS[0]
+    assert IDS[1] in (await control(bot, "resume", "2"))["text"]
+    settings = (await control(bot, "describe"))["settings"]
+    assert settings["effort"]["current"] == "medium"
+    assert set(settings["effort"]["allowed"]) == {"high", "medium"}
+    assert settings["fast"] == dict(current="off", allowed=["on", "off"], scope="session", writable=True)
+    assert "hidden" not in settings["model"]["allowed"]
+    assert "Allowed:" in (await control(bot, "effort"))["text"]
+    assert "high" in (await control(bot, "effort", "high"))["text"]
+    assert bot.calls("thread/settings/update") == [{"threadId": IDS[1], "effort": "high"}]
+    assert not bot.calls("turn/start")
+    bot.ctx.runtime.metadata["managed_session"] = True
+    await bot.send("/codex resume 1", failed=True)
+    assert await bot.send("continue") == "direct reply"
+    assert [args["threadId"] for args in bot.calls("turn/start")] == [IDS[1]]
+    assert not bot.calls("thread/start")
+    await control(bot, "new")
+    assert not bot.state[KEY] and not (await control(bot, "describe"))["settings"]
+    await bot.send("start fresh")
+    assert len(bot.calls("thread/start")) == 1
+
+
+async def test_capabilities_follow_selected_model_and_recheck_owner(bot):
+    await control(bot, "model", "slow")
+    assert "fast" not in (await control(bot, "describe"))["settings"]
+    assert "Unsupported" in (await control(bot, "fast", "off"))["text"]
+    assert len(bot.calls("thread/settings/update")) == 1
+    bot.ctx.actor.actor_id = "stranger"
+    with pytest.raises(bot.d.DesktopError):
+        await control(bot, "describe")
+    assert not bot.calls("turn/start")
+
+
+async def test_older_host_pending_followup_and_switch_get_busy_replies(bot):
+    from unittest.mock import AsyncMock, call
+
+    bot.ctx.context = NS(available_apis=NS(steering_pull=True, steering_ack=True))
+    bot.ctx.input = NS(to_text=lambda: "continue", attachments=[])
+    pending = [NS(items=[NS(delivery_id=str(i), text=text)]) for i, text in enumerate(["more", "/resume 2"])]
+    api = NS(
+        steering_pull=AsyncMock(side_effect=[*pending, NS(items=[])]),
+        steering_ack=AsyncMock(side_effect=[NS(acknowledged=["0"]), NS(acknowledged=["1"])]),
+    )
+    bot.runner.get_run_api = lambda ctx: api
+    events = [e async for e in bot.runner.run(bot.ctx)]
+    assert [e.data["message"]["content"] for e in events if e.type == "message.completed"] == [
+        "direct reply",
+        bot.d.REJECTED,
+        bot.d.REJECTED,
+    ]
+    assert events[-1].type == "run.completed"
+    assert [e.sequence for e in events] == list(range(1, len(events) + 1))
+    assert api.steering_ack.await_args_list == [call(["0"]), call(["1"])]
+    assert [args["threadId"] for args in bot.calls("turn/start")] == [IDS[0]]
+    assert all(row["includedThreadIds"] == [IDS[0]] for row in bot.calls("thread/list"))

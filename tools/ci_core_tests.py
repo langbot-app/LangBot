@@ -23,6 +23,8 @@ UNIT_AREAS = {
         'command',
         'pipeline',
         # Command settings decide group admission at runtime and in route previews.
+        'agent/test_orchestrator_integration.py',
+        'platform/test_bot_command_routing.py',
         'platform/test_group_command_bypass.py',
         'api/service/test_bot_group_commands_and_route_filters.py',
     ),

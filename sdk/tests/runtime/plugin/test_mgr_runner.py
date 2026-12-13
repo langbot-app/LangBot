@@ -1137,3 +1137,28 @@ async def test_event_usage_requires_an_explicit_event_declaration():
         plugins=lambda: [plugin], find_plugin=lambda author, name: plugin
     )
     assert await service.list_runners() == []
+
+
+@pytest.mark.anyio
+async def test_optional_runner_session_controls_are_validated_and_discovered():
+    from langbot_plugin.runtime.plugin.mgr import PluginManager
+    from langbot_plugin.runtime.context import RuntimeContext
+
+    mgr = PluginManager(Mock(spec=RuntimeContext))
+    plugin = create_mock_plugin(
+        "test-author", "test-plugin", [("default", MockRunner())]
+    )
+    mgr.plugins = [plugin]
+    controls = {
+        "owners_config": "owners",
+        "commands": {"new": {"en_US": "New session"}},
+    }
+    assert (
+        "session_controls" not in (await mgr.list_runners())[0]["manifest"]["metadata"]
+    )
+    plugin.components[0].manifest.spec["session_controls"] = controls
+    assert (await mgr.list_runners())[0]["manifest"]["metadata"][
+        "session_controls"
+    ] == controls
+    controls["commands"]["execute"] = {"en_US": "Invalid operation"}
+    assert not await mgr.list_runners()

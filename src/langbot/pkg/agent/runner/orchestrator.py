@@ -52,6 +52,7 @@ from .run_ledger_store import TerminalRunTransitionError, TerminalWriteDeferred
 from ...utils.execution_lease import defer_run_outcome, terminal_run_outcome
 from .session_registry import AgentRunSessionRegistry, get_session_registry
 from .state_scope import build_state_context
+from . import session_controls
 from ...provider.tools.loaders import skill as skill_loader
 from ...telemetry import resources as telemetry_resources
 from ...telemetry import trace as trace_mod
@@ -134,6 +135,7 @@ class AgentRunOrchestrator:
         self.interaction_manager = InteractionManager(ap)
         self.journal = AgentRunJournal(ap)
         self._session_registry = get_session_registry()
+        self.session_admission = session_controls.SessionAdmission()
 
     async def run(
         self,
@@ -214,6 +216,22 @@ class AgentRunOrchestrator:
         if usage not in descriptor.usages:
             raise ValueError(f'The selected Runner does not support {usage} usage')
 
+        managed = session_controls.declaration(descriptor, binding.runner_config)
+        admission = self.session_admission.reserve(event, binding) if managed else contextlib.nullcontext()
+        try:
+            with admission:
+                async with contextlib.aclosing(
+                    self._run_admitted(event, binding, adapter_context, execution_context, execution_query, descriptor)
+                ) as stream:
+                    async for item in stream:
+                        yield item
+        except session_controls.SessionBusy:
+            if execution_query is not None:
+                yield provider_message.Message(role='assistant', content=session_controls.busy_text())
+            else:
+                await session_controls.reply_busy((adapter_context or {}).get('_entry_query'))
+
+    async def _run_admitted(self, event, binding, adapter_context, execution_context, execution_query, descriptor):
         if execution_query is None:
             entry_query = (adapter_context or {}).get('_entry_query')
             if entry_query is not None:
@@ -293,6 +311,10 @@ class AgentRunOrchestrator:
             descriptor=descriptor,
             resources=resources,
         )
+        if session_controls.declaration(descriptor, binding.runner_config):
+            context['runtime']['metadata']['managed_session'] = True
+            context['context']['available_apis']['steering_pull'] = False
+            context['context']['available_apis']['steering_ack'] = False
         context['context']['available_apis']['box'] = box_allowed
         context['context']['available_apis']['storage'] = any(resources['storage'].values())
         query_variables = execution_query.variables or {}
@@ -1206,6 +1228,11 @@ class AgentRunOrchestrator:
         if not event.input.attachments and not event.input.to_text().strip():
             return False
         descriptor = await self.registry.get(execution_context, binding.runner_id, bound_plugins)
+        if session_controls.declaration(descriptor, getattr(binding, 'runner_config', {})):
+            if query is not None and session_controls.scope(event, binding) in self.session_admission.active:
+                await session_controls.reply_busy(query)
+                return True
+            return False
         if not descriptor.supports_steering():
             return False
 
@@ -1372,6 +1399,8 @@ class AgentRunOrchestrator:
         binding: AgentBinding | None = None,
     ) -> list[dict[str, typing.Any]]:
         """Rebuild unacknowledged steering inputs after a run restart."""
+        if binding is not None and session_controls.declaration(descriptor, binding.runner_config):
+            return []
         if not event.conversation_id or not descriptor.supports_steering():
             return []
         from .event_log_store import EventLogStore

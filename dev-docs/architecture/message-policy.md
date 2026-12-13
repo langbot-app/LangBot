@@ -54,6 +54,14 @@ RuntimeBot._begin_message
 - Command processors (`command_settings.processors`) only carry per-bot command configuration; the WebUI edits them as **Command settings** on a plugin's row in the bot's Plugins tab. An enabled plugin without a processor uses default config; a legacy processor bound with `enabled: false` still disables that plugin's commands. When plugins share a command name, the order of the effective plugin list (the same order hooks are dispatched in) decides the winner; with `enable_all` the Runtime's command list order applies. The WebUI keeps `plugins` sorted in list order when it writes a selection.
 - `GET /api/v1/platform/bots/<uuid>/plugin-registrations[?route_id=&include_disabled=1]` / MCP `list_bot_plugin_registrations` return each plugin's commands, events and `event_processors` (hook → `messaging` / `agent` / `command`).
 
+## Optional Runner session commands
+
+For a private message, the selected Chat or Agent binding contributes the commands declared in its Runner manifest only for an explicitly configured sender. Bot plugin selection, command priority, permissions and admission still apply. Discovery and preview inspect declarations only. Help also queries the selected model's settings. Session controls are local to the matched route and never published as global platform commands.
+
+The command handler takes the operation and argument from `ExecuteContext`. The host derives actor, bot, workspace and conversation from the same entry query or platform event as the next turn. It sends `RunnerContext.session_control` over the existing invocation transport with no tools and a conversation-only snapshot. The Runner validates access and returns a typed reply. The host persists a selection and its references in one transaction before replying. The ordinary turn reads that same conversation state. The host never interprets vendor thread IDs.
+
+Opted-in bindings use exclusive admission per stable chat, workspace, bot, binding, Runner and thread in one host process. Overlapping inputs receive a busy reply. Steering remains available to other bindings. This is intended for a dedicated host and provides no distributed coordination across workers. Concurrent external clients must still be handled by each Runner.
+
 ## SDK and compatibility
 
 - The SDK dispatches events in the order of the plugin list the host passes and skips plugins without a handler for the event; the runtime reports per-plugin event/command registrations.

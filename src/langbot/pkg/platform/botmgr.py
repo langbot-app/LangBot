@@ -32,6 +32,7 @@ from ..discover import engine
 from ..entity.persistence import bot as persistence_bot
 from ..entity.errors import platform as platform_errors
 from ..agent.runner.config_resolver import RunnerConfigResolver
+from ..command import runner_sessions
 from ..agent.runner.host_models import (
     AgentBinding,
     AgentEventEnvelope,
@@ -1292,6 +1293,7 @@ class RuntimeBot:
         if not command_text:
             return None
 
+        object.__setattr__(event, '_runner_session_route', None)
         command_name = command_text.split()[0]
         canonical = 'new' if command_name == 'reset' else command_name
         if canonical in DESCRIPTIONS and builtin_settings(command_settings, canonical)['enabled']:
@@ -1299,6 +1301,8 @@ class RuntimeBot:
 
         for plugin_id, agent, manifest in await self._effective_plugin_commands(event, processors):
             if command_name == command_processor.command_name(manifest):
+                if isinstance(manifest, runner_sessions.SessionCommand):
+                    object.__setattr__(event, '_runner_session_route', manifest.route)
                 return (
                     plugin_id,
                     command_name,
@@ -1338,6 +1342,9 @@ class RuntimeBot:
             name = command_processor.command_name(cmd)
             if owner and name:
                 commands_by_plugin.setdefault(owner, {})[name] = cmd
+
+        for command in await runner_sessions.commands(self, event, allowed):
+            commands_by_plugin.setdefault(command.owner, {}).setdefault(command.metadata.name, command)
 
         # Registered names only, in binding priority order.
         if query is not None:
@@ -1571,11 +1578,23 @@ class RuntimeBot:
                     text=f'{hook.__name__} handled by {owner}',
                     details={'hook': 'CommandSent'},
                 )
-        if not plugin_id:
+        session_route = getattr(event, '_runner_session_route', None)
+        if session_route is not None or not plugin_id:
             from ..command.builtin import execute_builtin
 
             try:
-                text = await execute_builtin(self, event, adapter, command_name, command_text, query, session, is_admin)
+                text = None
+                if session_route is not None:
+                    text = await session_route.execute(self, event, adapter, cmd_ctx)
+                elif command_name in ('new', 'model'):
+                    cmd_ctx.command = command_name
+                    text = await runner_sessions.builtin_session_command(
+                        self, event, adapter, self.bot_entity.command_settings or {}, is_admin, cmd_ctx
+                    )
+                if text is None:
+                    text = await execute_builtin(
+                        self, event, adapter, command_name, command_text, query, session, is_admin
+                    )
                 chain = platform_message.MessageChain([platform_message.Plain(text=text)])
                 if query is not None:
                     await query._message_policy.send_command_reply(query, chain, handled_by=f'command:{command_name}')
@@ -1589,10 +1608,10 @@ class RuntimeBot:
                 event_type=event.type,
                 binding=getattr(event, '_selected_route', None),
                 status=status,
-                target_type='builtin_command',
-                target_uuid=command_name,
-                text=f'Builtin command {command_name}: {status}',
-                details={'route_ref': f'builtin:{command_name}'},
+                target_type='plugin_command' if plugin_id else 'builtin_command',
+                target_uuid=f'{plugin_id}/{command_name}' if plugin_id else command_name,
+                text=f'Command {command_name}: {status}',
+                details={'route_ref': 'plugin_command' if plugin_id else f'builtin:{command_name}'},
                 failure_code='command_execution_failed' if status == 'failed' else None,
             )
 

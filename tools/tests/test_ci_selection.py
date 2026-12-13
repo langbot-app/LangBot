@@ -63,6 +63,12 @@ class ChangeSelectionTests(unittest.TestCase):
 
     def test_representative_changes_select_and_omit_expected_boundaries(self):
         cases = [
+            ('src/langbot/pkg/command/runner_sessions.py', {'core', 'sdk', 'plugins', 'plugin_identity'}, {'frontend'}),
+            (
+                'src/langbot/pkg/agent/runner/session_controls.py',
+                {'core', 'sdk', 'plugins', 'plugin_identity'},
+                {'frontend'},
+            ),
             ('docs/en/dev.mdx', {'docs'}, {'core', 'frontend', 'sdk', 'packaging', 'persistence'}),
             ('web/src/components/widget.tsx', {'frontend'}, {'core', 'sdk', 'persistence', 'packaging'}),
             ('src/langbot/pkg/i18n/messages.py', {'core'}, {'core_full', 'frontend', 'sdk', 'persistence'}),
