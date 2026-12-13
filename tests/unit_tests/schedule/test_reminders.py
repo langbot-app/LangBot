@@ -306,6 +306,7 @@ def test_saying_when():
         {},
         {'after': 'PT5M', 'cron': '0 7 * * *'},
         {'after': 'P'},
+        {'after': 'P1DT'},
         {'after': '5 minutes'},
         {'after': 'PT0S'},
         {'at': '2026-12-01T19:00'},  # 11:00 UTC, already past
