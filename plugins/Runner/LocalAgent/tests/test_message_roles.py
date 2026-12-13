@@ -11,8 +11,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, FunctionCall, Message, ToolCall
+from pydantic import ConfigDict, PrivateAttr
 
-from pkg.messages import build_rag_context_message, normalize_provider_message_roles
+from pkg.messages import build_rag_context_message, copy_message, normalize_provider_message_roles
 from pkg.model_calling import StreamingModelCaller, invoke_with_fallback
 
 
@@ -96,9 +97,43 @@ def test_tool_call_turns_are_never_merged():
 def test_normalization_does_not_mutate_input():
     messages = [Message(role="user", content="a"), Message(role="user", content="b")]
 
-    normalize_provider_message_roles(messages)
+    normalized = normalize_provider_message_roles(messages)
 
+    assert normalized[0].content == "a\n\nb"
     assert [message.content for message in messages] == ["a", "b"]
+
+
+def test_normalization_detaches_nested_content_and_tool_metadata():
+    def image(name):
+        return ContentElement.from_image_url(f"https://example.com/{name}")
+
+    messages = [
+        Message(role="user", content=[image("first")]),
+        Message(role="user", content=[image("second")]),
+        Message(role="user", content="question"),
+        Message(role="assistant", tool_calls=[_tool_call("id")], provider_specific_fields={"blocks": []}),
+    ]
+    user, assistant = normalize_provider_message_roles(messages)
+    assert [part.type for part in user.content] == ["image_url", "image_url", "text"]
+    user.content[0].image_url.url = user.content[1].image_url.url = "changed"
+    assistant.tool_calls[0].function.arguments = "changed"
+    assistant.provider_specific_fields["blocks"].append("changed")
+    assert messages[0].content == [image("first")]
+    assert messages[1].content == [image("second")]
+    assert messages[3].tool_calls == [_tool_call("id")]
+    assert messages[3].provider_specific_fields == {"blocks": []}
+
+
+def test_copy_message_detaches_sdk_extensions():
+    class ExtendedMessage(Message):
+        model_config = ConfigDict(extra="allow")
+        _state: list[str] = PrivateAttr(default_factory=list)
+
+    original = ExtendedMessage(role="user", content="hi", data=[])
+    copied = copy_message(original)
+    copied.data.append("changed")
+    copied._state.append("changed")
+    assert original.data == original._state == []
 
 
 @pytest.mark.asyncio
