@@ -13,6 +13,10 @@ It is a thin runtime adapter:
 - LangBot tools, knowledge bases, and history are exposed through the SDK-owned run-scoped MCP bridge.
 - `!new` resets the current ACP binding for any location. Daemon mode additionally provides `!list`, `!sessions`, `!switch`, and `!delete` when the ACP client advertises the required session capabilities. `!stop` uses the Host's generic Runner cancellation contract.
 
+## Scheduled tasks
+
+For a Host scheduler event (`schedule.triggered`), the Runner sends the task and its author as user-level turn data. The event grants no additional tools or permissions. Internal assignments ask for the deliverable only. When the scheduler allows a silent reply, the model may return `[NO_REPLY]`. Review the execution account and workspace before scheduling unattended work.
+
 ## Runner ID
 
 `plugin:langbot-team/ACPAgentRunner/default`

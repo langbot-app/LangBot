@@ -37,6 +37,8 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerResult,
 )
 
+from pkg.scheduled_input import turn_input
+
 SESSION_STATE_KEY = "external.claude_code_session_id"
 SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
 
@@ -270,7 +272,7 @@ def _remote_shell_command(
 
 
 def _input_text(ctx: RunnerContext) -> str:
-    return ctx.input.to_text().strip()
+    return turn_input(ctx, ctx.input.to_text().strip())
 
 
 def _claude_question_tool_use(event: dict[str, typing.Any]) -> tuple[str, dict[str, typing.Any]] | None:
