@@ -622,7 +622,8 @@
                       "en/usage/pipelines/langflow",
                       "en/usage/pipelines/coze",
                       "en/usage/pipelines/weknora",
-                      "en/usage/pipelines/deerflow"
+                      "en/usage/pipelines/deerflow",
+                      "en/usage/pipelines/katonic"
                     ]
                   },
                   "en/usage/knowledge/readme",
