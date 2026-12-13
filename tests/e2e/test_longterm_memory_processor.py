@@ -88,12 +88,15 @@ def test_local_agent_memory_tools_without_pipeline(
         await local.confirm_plugin_permissions(
             ap, await ap.plugin_connector._current_execution_context(), 'langbot-team', 'LongTermMemory'
         )
+        # Tool manifests can be listed before the Runtime initializes the engine.
+        engine = 'langbot-team/LongTermMemory'
         for _ in range(60):
             if 'remember' in {tool.metadata.name for tool in await ap.plugin_connector.list_tools()}:
-                break
+                if engine in {item['plugin_id'] for item in await ap.plugin_connector.list_knowledge_engines()}:
+                    break
             await asyncio.sleep(1)
         else:
-            pytest.fail('LongTermMemory tools were not discovered')
+            pytest.fail('LongTermMemory tool and knowledge engine did not become ready')
 
         context = await ap.plugin_connector._current_execution_context()
         provider = await ap.provider_service.create_provider(
@@ -113,8 +116,6 @@ def test_local_agent_memory_tools_without_pipeline(
                 'extra_args': {},
             },
         )
-        engines = await ap.plugin_connector.list_knowledge_engines()
-        engine = next(item['plugin_id'] for item in engines if 'LongTermMemory' in item['plugin_id'])
         kb = await ap.rag_mgr.create_knowledge_base(
             context,
             name='Processor memory',
