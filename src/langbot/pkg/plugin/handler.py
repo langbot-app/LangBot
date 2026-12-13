@@ -2731,7 +2731,8 @@ class RuntimeConnectionHandler(handler.Handler):
                         message.model_dump(mode='json') if hasattr(message, 'model_dump') else message
                         for message in messages
                     ]
-                    + system_context,
+                    + system_context
+                    + (session.get('prompt_extensions') or []),
                 }
             )
 

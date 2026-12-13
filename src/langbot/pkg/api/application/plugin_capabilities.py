@@ -18,6 +18,7 @@ TOOL_SOURCE_CAPABILITIES = {
 CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
     'langbot.info': frozenset({Permission.RESOURCE_VIEW}),
     'bot.read': frozenset({Permission.RESOURCE_VIEW}),
+    'agent.context': frozenset({Permission.RESOURCE_MANAGE, Permission.RUNTIME_OPERATE}),
     'bot.message.send': frozenset({Permission.RUNTIME_OPERATE}),
     'bot.platform_api': frozenset({Permission.RUNTIME_OPERATE, Permission.RESOURCE_MANAGE}),
     'models.read': frozenset({Permission.RESOURCE_VIEW}),
@@ -55,9 +56,11 @@ LEGACY_CAPABILITIES = frozenset(
     }
 )
 
-DANGEROUS_CAPABILITIES = frozenset({'bot.platform_api', 'mcp', 'sandbox'})
+DANGEROUS_CAPABILITIES = frozenset({'bot.platform_api', 'mcp', 'sandbox', 'agent.context'})
 
 CAPABILITY_ACTIONS = {
+    # Inbound only. An explicit installation grant is required even on legacy hosts.
+    'agent.context': (),
     'langbot.info': (PluginAction.GET_LANGBOT_VERSION,),
     'bot.read': (PluginAction.GET_BOTS, PluginAction.GET_BOT_INFO),
     'bot.message.send': (PluginAction.SEND_MESSAGE,),

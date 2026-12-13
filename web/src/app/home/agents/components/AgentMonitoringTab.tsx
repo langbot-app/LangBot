@@ -238,12 +238,14 @@ export default function AgentMonitoringTab({
     ),
   ];
   const stateLabel = (run: ProcessorRun) =>
-    t(
-      `agents.eventProcessor.status_${({ created: 'pending', claimed: 'queued' } as Record<string, string>)[run.status] ?? run.status}`,
-      {
-        defaultValue: run.status,
-      },
-    );
+    run.status === 'queued' && run.status_reason === 'agent_concurrency_limit'
+      ? t('agents.concurrencyQueued')
+      : t(
+          `agents.eventProcessor.status_${({ created: 'pending', claimed: 'queued' } as Record<string, string>)[run.status] ?? run.status}`,
+          {
+            defaultValue: run.status,
+          },
+        );
   const debugRun = (run: ProcessorRun) =>
     run.binding_id?.startsWith('debug:') || run.metadata.source === 'webui';
 

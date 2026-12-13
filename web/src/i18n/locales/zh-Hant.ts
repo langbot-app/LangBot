@@ -2791,6 +2791,10 @@ const zhHant = {
     eventsAndTools: '事件與工具',
     eventsAndToolsDescription: '設置觸發範圍和可用工具。',
     bindableEvents: '可綁定事件範圍',
+    concurrencyTitle: '同時執行上限',
+    concurrencyHint:
+      '設定這個 Agent 最多可同時處理幾項任務（1–64）。達到上限後，新任務會排隊等候。設為 0 表示不限制。',
+    concurrencyQueued: '正在排隊中',
     bindableEventsDescription:
       '限制此 Agent 可被機器人事件路由選擇的事件範圍。通常保持預設即可。',
     configuredEvents: '已添加事件',

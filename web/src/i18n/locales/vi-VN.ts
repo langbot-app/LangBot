@@ -2952,6 +2952,10 @@ const viVN = {
     eventsAndTools: 'Sự kiện và công cụ',
     eventsAndToolsDescription: 'Đặt sự kiện kích hoạt và công cụ có thể dùng.',
     bindableEvents: 'Phạm vi sự kiện có thể gắn',
+    concurrencyTitle: 'Lượt chạy đồng thời',
+    concurrencyHint:
+      'Đặt số tác vụ tối đa mà tác nhân này có thể xử lý cùng lúc (1–64). Khi đạt giới hạn, tác vụ mới sẽ chờ trong hàng đợi. Đặt 0 để không giới hạn.',
+    concurrencyQueued: 'Đang chờ trong hàng đợi',
     bindableEventsDescription:
       'Giới hạn những tuyến sự kiện bot có thể chọn Agent này. Mặc định phù hợp với hầu hết trường hợp.',
     configuredEvents: 'Sự kiện đã thêm',

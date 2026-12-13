@@ -81,6 +81,7 @@ Each capability unlocks a group of SDK methods. The member confirming it needs t
 | --- | --- | --- | --- |
 | `langbot.info` | `get_langbot_version` | `resource.view` | Read-only |
 | `bot.read` | `get_bots`, `get_bot_info` | `resource.view` | Read-only |
+| `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | Contribute short, per-turn Agent context. Explicit grant only. |
 | `bot.message.send` | `send_message` | `runtime.operate` | Sends messages to users and groups |
 | `bot.platform_api` | `call_platform_api` | `runtime.operate`, `resource.manage` | **Dangerous**: raw access to the IM platform |
 | `models.read` | `get_llm_models` | `resource.view` | Read-only |

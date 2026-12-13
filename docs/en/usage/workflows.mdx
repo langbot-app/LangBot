@@ -194,3 +194,15 @@ Inserted variables look like `{{ step_id.result }}`. Remembered values are `{{ m
 ## Activity notices
 
 Activity notices are configured only on Chats. Standalone Agents do not send them. Workflow Agent nodes do not automatically send tool-call or knowledge-search notices; inspect execution records for internal details. Add explicit reply steps to report progress to users. When a workflow calls a Chat, that Chat uses its own activity settings. Legacy `graph.activity` and `config.agent.activity` fields are ignored.
+
+## Limit simultaneous runs of an Agent
+
+In **Processors**, open an Agent and set **Concurrent runs**. Use 1 to run one request at a time, 2–64 to allow parallel runs, or 0 (the default) to keep the existing unlimited behavior. Bot messages, debug requests, schedules and workflows calling the same saved Agent in one workspace share its limit. An inline Agent step has no saved Agent identity and does not share that queue.
+
+Additional runs wait in arrival order at Runner admission. Check the Agent’s run history for **Waiting in queue**. Debugging also shows the wait and lets you stop the run. Waiting counts toward the existing timeout. Separate server processes enforce their own limits.
+
+## Run a workflow on a schedule
+
+An enabled workflow can receive text through its message start. The task collects the reply without sending a chat message. Tools, requests and writes execute for real. Check their permissions and effects first.
+
+Plugins can submit a `workflow` action through `schedule.create` with `workflow_uuid` and a nonempty `input_text`. Optionally pass `updated_at` from `workflow.list` as `expected_updated_at` to stop execution after an edit. Omit bot, targets and explicit start IDs. Read the execution ID, answer and step summaries from the JSON in `schedule.runs` field `result_summary`.

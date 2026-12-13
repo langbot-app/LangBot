@@ -2796,6 +2796,10 @@ const zhHans = {
     eventsAndTools: '事件与工具',
     eventsAndToolsDescription: '设置触发范围和可用工具。',
     bindableEvents: '事件范围',
+    concurrencyTitle: '同时运行上限',
+    concurrencyHint:
+      '设置这个 Agent 最多能同时处理多少个任务（1–64）。达到上限后，新任务会排队等待。设为 0 表示不限制。',
+    concurrencyQueued: '正在排队中',
     bindableEventsDescription: '添加事件后，对应工具会自动提供给 Agent。',
     configuredEvents: '已添加事件',
     configuredEventsCount: '共 {{count}} 项',

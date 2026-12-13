@@ -80,6 +80,17 @@ class Session(WorkspaceExecutionScope):
     bot_uuid: str | None = None
     """Bot UUID used as part of the Workspace-scoped session key."""
 
+    host_trigger: (
+        typing.Literal["bot_message", "schedule", "member_schedule"] | None
+    ) = None
+    """Origin marked by Core for this tool turn. This metadata grants no permissions."""
+
+    schedule_task_uuid: str | None = None
+    schedule_run_uuid: str | None = None
+    schedule_occurrence_key: str | None = None
+    scheduled_agent_id: str | None = None
+    """Host-scoped isolated schedule identifiers. A retry keeps the occurrence key."""
+
     use_prompt_name: typing.Optional[str] = "default"
 
     using_conversation: typing.Optional[Conversation] = None

@@ -2971,6 +2971,10 @@ const enUS = {
     eventsAndTools: 'Events & tools',
     eventsAndToolsDescription: 'Set trigger events and available tools.',
     bindableEvents: 'Event scope',
+    concurrencyTitle: 'Concurrent runs',
+    concurrencyHint:
+      'Choose how many tasks this Agent can handle at once (1–64). New tasks wait in a queue when the limit is reached. Set 0 for no limit.',
+    concurrencyQueued: 'Waiting in queue',
     bindableEventsDescription:
       'Add an event to automatically provide its tools to the Agent.',
     configuredEvents: 'Added events',
