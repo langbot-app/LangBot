@@ -52,6 +52,13 @@ def _is_message_too_long(exc: Exception) -> bool:
     return 'message is too long' in text or 'message_too_long' in text
 
 
+def _topic_thread_id(message: typing.Any) -> int | None:
+    """Return message_thread_id only for real forum/private topic messages."""
+    if message is None or getattr(message, 'is_topic_message', None) is not True:
+        return None
+    return getattr(message, 'message_thread_id', None) or None
+
+
 class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatformAdapter):
     """Telegram adapter (EBA version)."""
 
@@ -364,8 +371,9 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
                 'chat_id': message_source.source_platform_object.effective_chat.id,
             }
 
-            if message_source.source_platform_object.message.message_thread_id:
-                args['message_thread_id'] = message_source.source_platform_object.message.message_thread_id
+            topic_thread_id = _topic_thread_id(message_source.source_platform_object.message)
+            if topic_thread_id:
+                args['message_thread_id'] = topic_thread_id
 
             if quote_origin:
                 args['reply_to_message_id'] = message_source.source_platform_object.message.id
@@ -471,7 +479,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         update = event.source_platform_object
         chat_id = update.effective_chat.id
         effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        message_thread_id = _topic_thread_id(effective_message)
 
         args = self._build_message_args(chat_id, 'Thinking...', message_thread_id)
         send_msg = await self.bot.send_message(**args)
@@ -494,7 +502,7 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         update = message_source.source_platform_object
         chat_id = update.effective_chat.id
         effective_message = update.effective_message
-        message_thread_id = getattr(effective_message, 'message_thread_id', None) if effective_message else None
+        message_thread_id = _topic_thread_id(effective_message)
 
         if message_id not in self.msg_stream_id:
             return
@@ -606,11 +614,12 @@ class TelegramAdapter(TelegramAPIMixin, abstract_platform_adapter.AbstractPlatfo
         if not message:
             return None
 
-        if message.message_thread_id:
+        topic_thread_id = _topic_thread_id(message)
+        if topic_thread_id:
             if isinstance(event, platform_events.GroupMessage):
-                return f'{event.group.id}#{message.message_thread_id}'
+                return f'{event.group.id}#{topic_thread_id}'
             elif isinstance(event, platform_events.FriendMessage):
-                return f'{event.sender.id}#{message.message_thread_id}'
+                return f'{event.sender.id}#{topic_thread_id}'
 
         return None
 
