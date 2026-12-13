@@ -31,6 +31,15 @@ box:
 Core owns Skill management, activation and read-only resources without Box; scripts and sandbox draft publication require Box. Core and Box transfer files over authenticated network RPC with no shared Skill or workspace directories. See [Skills](../skills/readme) for persistence and upgrades.
 </Note>
 
+## Check execution environments
+
+Open **Settings → Execution environment**. **Check again** refreshes the list without enabling Box or saving changes.
+
+- **Box is disabled**. On a self-hosted instance, an administrator can set `box.enabled` to `true` in `data/config.yaml` and restart LangBot.
+- **No execution environments detected**. Box is enabled. Check that Box Runtime is running and connected to LangBot, then check again.
+- **Environments are listed but unavailable**. Check the reason on each card, such as missing E2B credentials or a platform restriction.
+- **Failed to check environments**. Retry the request. A failed check does not tell you whether Box is enabled.
+
 ## Backend Selection
 
 Box can run in **local containers**, in a **cloud sandbox**, or as a **process on the Box Runtime host**. `box.backend` picks which:

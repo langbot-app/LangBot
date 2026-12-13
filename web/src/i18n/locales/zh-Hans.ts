@@ -125,6 +125,13 @@ const zhHans = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box 未启用',
+    enableHint:
+      '如需使用 Box，请联系实例管理员将 data/config.yaml 中的 box.enabled 设为 true，并重启 LangBot。',
+    noneDetected: '未检测到执行环境',
+    runtimeHint:
+      'Box 已启用。请确认 Box 运行时已启动并连接到 LangBot，然后重新检测。',
+    cloudHint: '请稍后重新检测，或联系平台管理员。',
     available: '可用',
     activeBadge: '使用中',
     selectTitle: '选择执行环境',

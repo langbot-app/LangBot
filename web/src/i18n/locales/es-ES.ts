@@ -129,6 +129,14 @@ const esES = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box está desactivado',
+    enableHint:
+      'Para usar Box, pide al administrador de la instancia que establezca box.enabled en true en data/config.yaml y reinicie LangBot.',
+    noneDetected: 'No se detectaron entornos de ejecución',
+    runtimeHint:
+      'Box está activado. Comprueba que Box Runtime esté en ejecución y conectado a LangBot y vuelve a intentarlo.',
+    cloudHint:
+      'Inténtalo más tarde o contacta con el administrador de la plataforma.',
     available: 'Disponible',
     activeBadge: 'Activo',
     selectTitle: 'Seleccionar entorno de ejecución',

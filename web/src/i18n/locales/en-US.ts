@@ -130,6 +130,13 @@ const enUS = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box is disabled',
+    enableHint:
+      'To use Box, ask the instance administrator to set box.enabled to true in data/config.yaml and restart LangBot.',
+    noneDetected: 'No execution environments detected',
+    runtimeHint:
+      'Box is enabled. Check that Box Runtime is running and connected to LangBot, then try again.',
+    cloudHint: 'Try again later or contact your platform administrator.',
     available: 'Available',
     activeBadge: 'Active',
     selectTitle: 'Choose execution environment',
