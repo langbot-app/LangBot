@@ -428,6 +428,11 @@ async def test_public_media_requires_trusted_write_scope_and_cannot_read_private
         await store.get_public_media(private)
     async with storage.ap.persistence_mgr.tenant_uow(WORKSPACE):
         await store.save_public_media(key, b'image')
+        assert await store.get_public_media(key) == b'image'
+    async with storage.ap.persistence_mgr.tenant_uow(OTHER):
+        assert await store.get_public_media(key) is None
+    assert await store.get_public_media(key, workspace_uuid=OTHER) is None
+    assert await store.get_public_media(key, workspace_uuid=WORKSPACE) == b'image'
     assert await store.get_public_media(key) == b'image'
 
 
