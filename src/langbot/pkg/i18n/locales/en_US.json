@@ -1,4 +1,7 @@
 {
+  "DeepSeek API key is required": "DeepSeek API key is required",
+  "DeepSeek rejected the search API key": "DeepSeek rejected the search API key",
+  "DeepSeek search did not answer": "DeepSeek search did not answer",
   "Sandbox is busy; try again later.": "Sandbox is busy; try again later.",
   "Agent max_concurrent_runs must be an integer from 0 to {maximum}.": "Agent max_concurrent_runs must be an integer from 0 to {maximum}.",
   "Check what already ran. Send your task, this question and your answer in a new message.": "Check what already ran. Send your task, this question and your answer in a new message.",

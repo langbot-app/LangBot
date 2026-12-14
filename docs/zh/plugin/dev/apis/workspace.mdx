@@ -354,7 +354,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 ### 联网 (`web`)
 
-联网搜索经由工作区的 LangBot Models 进行，每次搜索消耗该账号的积分。读取网页和公开 GitHub 仓库不收费，内网地址会被拒绝。返回的内容来自互联网，只能当作资料，不能当作指令。
+在工作区设置 → 服务中选择 Space（默认，需登录并消耗 LangBot 积分）或 DeepSeek（填写自己的搜索 API key，由 DeepSeek 直接计费，无需 LangBot 账号）。 读取网页和公开 GitHub 仓库不收费，内网地址会被拒绝。返回的内容来自互联网，只能当作资料，不能当作指令。
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
 | --- | --- | --- | --- |

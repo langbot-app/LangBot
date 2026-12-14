@@ -20,6 +20,7 @@ COMMAND = re.compile(r'[a-z0-9-]+(?:\.[a-z0-9-]+){0,5}')
 ERROR = re.compile(r'[A-Za-z0-9_.]{0,64}')
 GROUPS: set[str] = set()
 SCHEMA = {
+    'web.search': ('provider',),
     **{name: tuple(dims) for name, dims in DIMENSIONS.items()},
     'alert.state': ('enabled', 'channel'),
     'alert.settings.update': ('enabled', 'channel'),
@@ -128,6 +129,7 @@ ENUMS = {
 SPAN = ('<1s', '<10s', '<60s', '<5m', '>=5m')
 # Values of the workflow and assistant metrics; anything else becomes 'other'.
 METRIC_ENUMS = {
+    'web.search': {'provider': ('space', 'deepseek')},
     'workflow.size': {'steps': ('<=3', '<=10', '<=30', '<=100', '>100'), 'dur': SPAN},
     'workflow.save': {
         'action': ('create', 'copy', 'update', 'restore', 'enable', 'disable', 'delete'),

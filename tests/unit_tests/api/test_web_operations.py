@@ -25,13 +25,14 @@ assistant = assistant_fixture
 
 @pytest.fixture(autouse=True)
 def fresh():
+    web_operations._searches.clear()
     web_operations._recent.clear()
     web_operations._pages.clear()
 
 
 def app(*, keys=('key',), **data):
     row = SimpleNamespace(base_url='https://gateway/v1/', api_keys=list(keys or ()))
-    found = SimpleNamespace(first=lambda: row if keys is not None else None)
+    found = SimpleNamespace(first=lambda: row if keys is not None else None, scalar_one_or_none=lambda: None)
     return SimpleNamespace(
         persistence_mgr=SimpleNamespace(execute_async=AsyncMock(return_value=found)),
         instance_config=SimpleNamespace(data=data),
@@ -47,10 +48,17 @@ def answers(monkeypatch, module, handler):
 
     real = httpx.AsyncClient
     monkeypatch.setattr(
-        module.httpx,
-        'AsyncClient',
-        lambda **options: real(
-            transport=httpx.MockTransport(handle), event_hooks=options.get('event_hooks'), timeout=options['timeout']
+        module,
+        'httpx',
+        SimpleNamespace(
+            **{
+                **vars(httpx),
+                'AsyncClient': lambda **options: real(
+                    transport=httpx.MockTransport(handle),
+                    event_hooks=options.get('event_hooks'),
+                    timeout=options['timeout'],
+                ),
+            }
         ),
     )
     return seen
@@ -129,8 +137,48 @@ async def test_a_loop_cannot_spend_an_account(monkeypatch):
         await web_operations.search(app(), context(), web_operations.SearchInput(query='a'))
     with pytest.raises(ApplicationAPIException) as failed:
         await web_operations.search(app(), context(), web_operations.SearchInput(query='a'))
-    assert failed.value.error.code == 'web_rate_limited' and len(seen) == 2
+    assert failed.value.error.code == 'web_rate_limited' and len(seen) == 1
     await web_operations.search(app(), context(workspace='workspace-b'), web_operations.SearchInput(query='a'))
+
+
+async def test_direct_search_and_mask_roundtrip(monkeypatch):
+    from langbot.pkg.api.application import search_settings as settings
+
+    ap = app(keys=None, system={'jwt': {'secret': 'instance-test-secret'}})
+    ctx = context()
+    save = AsyncMock()
+    monkeypatch.setattr(settings, 'upsert_workspace_metadata', save)
+    payload = settings.Settings(services={'search': {'provider': 'deepseek', 'api_key': 'test-key'}})
+    masked = await settings.update_settings(ap, ctx, payload)
+    assert masked == {'services': {'search': {'provider': 'deepseek', 'api_key': '***'}}}
+    stored = save.await_args.args[-1]
+    assert 'test-key' not in stored
+    monkeypatch.setattr(settings, 'get_workspace_metadata', AsyncMock(return_value=stored))
+    assert await settings.get_settings(ap, ctx, None) == masked
+    await settings.update_settings(ap, ctx, settings.Settings(**masked))
+    assert save.await_args.args[-1] == stored
+    seen = answers(
+        monkeypatch,
+        web_operations,
+        lambda _: httpx.Response(
+            200, json={'results': [{'url': 'https://example.com', 'snippet': 'found', 'site_name': 'example'}]}
+        ),
+    )
+    query = web_operations.SearchInput(query='search test')
+    result = await web_operations.search(ap, ctx, query)
+    assert result['results'][0]['summary'] == 'found' and result['results'][0]['site'] == 'example'
+    assert await web_operations.search(ap, ctx, query) == result
+    (request,) = seen
+    assert str(request.url) == 'https://api.deepseek.com/v1/tools/search'
+    assert json.loads(request.content) == query.model_dump() and request.headers['Authorization'] == 'Bearer test-key'
+
+
+@pytest.mark.parametrize('status,code', [(401, 'web_search_invalid_key'), (500, 'web_search_provider_error')])
+async def test_direct_search_error(monkeypatch, status, code):
+    answers(monkeypatch, web_operations, lambda _: httpx.Response(status))
+    with pytest.raises(ApplicationAPIException) as failed:
+        await web_operations._deepseek_search('test-key', web_operations.SearchInput(query='query'))
+    assert failed.value.error.code == code
 
 
 def test_search_is_no_api_of_its_own():
