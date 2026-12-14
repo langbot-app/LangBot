@@ -103,8 +103,11 @@ function Benefits({
   spaceURL: string;
 }) {
   const { t, i18n } = useTranslation();
+  // i18n.language can be a raw browser code (e.g. zh-CN) that only falls back
+  // to a bundled locale; plan copy and currency must follow the resolved one.
+  const uiLanguage = i18n.resolvedLanguage ?? i18n.language;
   const text = (values: Parameters<typeof localizedPlanText>[0]) =>
-    localizedPlanText(values, i18n.language);
+    localizedPlanText(values, uiLanguage);
   const config = plan.display_config;
   const platforms = supportedPlanPlatforms(plan.disabled_adapters);
   const quotaLabel = text(config?.quota_summary) || t('cloudPlans.quotas');
@@ -343,12 +346,15 @@ export default function CloudPlansDialog({
   spaceURL: string;
 }) {
   const { t, i18n } = useTranslation();
+  // i18n.language can be a raw browser code (e.g. zh-CN) that only falls back
+  // to a bundled locale; plan copy and currency must follow the resolved one.
+  const uiLanguage = i18n.resolvedLanguage ?? i18n.language;
   const [plans, setPlans] = useState<PublicCloudPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [cycle, setCycle] = useState<CloudPlanBillingCycle>('annual');
-  const currency = cloudPlanCurrencyForLanguage(i18n.language);
+  const currency = cloudPlanCurrencyForLanguage(uiLanguage);
   const canManage = ['owner', 'admin'].includes(workspace.membership.role);
   useEffect(() => {
     if (!open) return;
@@ -458,12 +464,12 @@ export default function CloudPlansDialog({
     ? t('planRevision.subscribedOn', {
         interpolation: { escapeValue: false },
         date: new Date(owned.subscription_started_at * 1000).toLocaleDateString(
-          i18n.language.replace('_', '-'),
+          uiLanguage.replace('_', '-'),
         ),
       })
     : null;
   const formatPrice = (price: number) =>
-    new Intl.NumberFormat(i18n.language.replace('_', '-'), {
+    new Intl.NumberFormat(uiLanguage.replace('_', '-'), {
       style: 'currency',
       currency,
       maximumFractionDigits: currency === 'JPY' ? 0 : 2,
@@ -567,7 +573,7 @@ export default function CloudPlansDialog({
                       ) && plan.name === 'free';
                     const price = cloudPlanPrice(plan, cycle, currency);
                     const name =
-                      localizedPlanText(plan.display_name, i18n.language) ||
+                      localizedPlanText(plan.display_name, uiLanguage) ||
                       plan.name.toUpperCase();
                     return (
                       <article
@@ -595,7 +601,7 @@ export default function CloudPlansDialog({
                           ) : null}
                         </div>
                         <p className="mt-2 text-sm text-muted-foreground">
-                          {localizedPlanText(plan.description, i18n.language)}
+                          {localizedPlanText(plan.description, uiLanguage)}
                           {distinct &&
                             !ownedCard &&
                             plan.name === owned?.name && (
