@@ -608,6 +608,11 @@ Box can execute through multiple sandbox backends:
   bounded command output. New sandboxes set `EXECD_API_GRACE_SHUTDOWN=0s`
   to remove execd's post-command delay. Box applies a static network policy
   before execution and still reads the entire foreground stream through EOF.
+  Each workspace profile reuses SDK connection settings and its TLS context
+  after rereading the key file. Each SDK resource owns its transport. Sandbox
+  clients use a shorter initial backoff for retryable requests during startup
+  and operation. Management clients keep the default retry policy. Readiness
+  and egress validation still precede command execution.
   Within a Runtime, calls to the same service can run concurrently. For Docker
   deployments that stall peer streams during container removal, normal removal
   waits up to 500 ms for current data calls and incoming data calls wait up to
@@ -634,6 +639,11 @@ Box can execute through multiple sandbox backends:
   source and attempt before the previous snapshot is discarded. A paused
   container retains its source image until it is gone. Changes in CPU or memory
   require a fresh restore. The Runtime never resumes interrupted execution.
+  The Runtime journals a snapshot attempt before submission, persists the
+  verified Ready checkpoint, then records release and successful cleanup
+  together. A cleanup failure leaves the new checkpoint and old references
+  available for reconciliation. A paused writer that expires during renewal
+  can recover from its verified snapshot. Uncertain renewal failures propagate.
   Unknown ownership or an uncheckpointed missing sandbox blocks recovery.
   The optional workspace routing file is read at startup. A host-controlled
   probe uses the trusted Workspace ID and bypasses the shared detection cache.

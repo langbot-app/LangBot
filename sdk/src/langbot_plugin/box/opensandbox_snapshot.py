@@ -134,7 +134,14 @@ class SnapshotStore:
             if getattr(exc, "status_code", None) != 404:
                 raise
 
-    async def _retire_previous(self, manager):
+    async def _retire_previous(self, manager, *, warm_until: float | None = None):
+        # Persist the release and its cleanup in one receipt. The new checkpoint
+        # is already durable. If cleanup fails, retry by ID (404 is harmless).
+        changes = {}
+        if warm_until is not None:
+            changes["warm_until"] = warm_until
+            if not warm_until:
+                changes["live"] = None
         # Docker keeps the source image in use for the lifetime of a restored
         # container, including its paused intervals. Keep at most one such base.
         previous = self.record.get("previous")
@@ -142,11 +149,14 @@ class SnapshotStore:
         if previous:
             if previous != base:
                 await self._remove_snapshot(manager, previous)
-            await self.update(previous=None)
-        if base and not self.record.get("live") and not self.record.get("creating"):
+            changes["previous"] = None
+        live = changes.get("live", self.record.get("live"))
+        if base and not live and not self.record.get("creating"):
             if base != self.record.get("current"):
                 await self._remove_snapshot(manager, base)
-            await self.update(base=None)
+            changes["base"] = None
+        if changes:
+            await self.update(**changes)
 
     async def _checkpoint(self, manager, info):
         if info.status.state == "Running":
@@ -164,7 +174,8 @@ class SnapshotStore:
             snapshot = await manager.create_snapshot(info.id, name=name)
         ref = {**self.record["saving"], "id": snapshot.id}
         self._verify_snapshot(snapshot, ref)
-        deadline = time.monotonic() + 20
+        started = time.monotonic()
+        deadline = started + 20
         while snapshot.status.state != "Ready":
             if (
                 snapshot.status.state in ("Failed", "Deleted")
@@ -173,7 +184,11 @@ class SnapshotStore:
                 raise BoxError(
                     "OpenSandbox snapshot not ready; retained the original sandbox"
                 )
-            await asyncio.sleep(0.25)
+            # Detect short Docker commits promptly, then back off on busy
+            # servers. The 20s budget and the Ready/ownership checks still apply.
+            elapsed = time.monotonic() - started
+            interval = 0.2 if elapsed < 1 else 0.3 if elapsed < 3 else 0.5
+            await asyncio.sleep(min(interval, max(0.0, deadline - time.monotonic())))
             snapshot = await manager.get_snapshot(snapshot.id)
             self._verify_snapshot(snapshot, ref)
         await self.update(
@@ -193,18 +208,17 @@ class SnapshotStore:
             raise BoxSessionConflictError(
                 "OpenSandbox disappeared before checkpoint; refusing to roll back"
             )
+        warm_until = 0.0
         if info is not None:
             if not purge and not self.record.get("saved"):
                 await self._checkpoint(manager, info)
             if warm_seconds and not purge:
                 await manager.renew_sandbox(info.id, dt.timedelta(seconds=warm_seconds))
-                await self.update(warm_until=time.time() + warm_seconds)
+                warm_until = time.time() + warm_seconds
             else:
                 async with removal or contextlib.nullcontext():
                     await manager.kill_sandbox(info.id)
-        if not warm_seconds or purge:
-            await self.update(live=None, warm_until=0)
-        await self._retire_previous(manager)
+        await self._retire_previous(manager, warm_until=warm_until)
 
     async def prepare(
         self, manager, profile: str, network: str, lease: int, *, attached, resources
@@ -234,13 +248,24 @@ class SnapshotStore:
         if (
             self.record.get("warm_until", 0) > time.time()
             and self.record.get("resources") == resources
+            and self.record.get("saved")
+            and self.record.get("current")
         ):
             info = await self._live(manager)
-            if info and info.status.state == "Paused" and self.record.get("saved"):
+            if info and info.status.state == "Paused":
                 await self._retire_previous(manager)
-                await manager.renew_sandbox(info.id, dt.timedelta(seconds=lease))
-                await self.update(warm_until=0, saved=False)
-                return info.id, None
+                try:
+                    await manager.renew_sandbox(info.id, dt.timedelta(seconds=lease))
+                except Exception as exc:
+                    if getattr(exc, "status_code", None) != 404:
+                        raise
+                    # Expiration can race the renewal. Require the same owner
+                    # checks as normal recovery before choosing the snapshot.
+                else:
+                    await self.update(warm_until=0, saved=False)
+                    return info.id, None
+            if info is None:
+                await self.update(live=None, warm_until=0)
         if self.record.get("live") or self.record.get("creating"):
             await self._finish(manager)
         await self._retire_previous(manager)
@@ -266,7 +291,14 @@ class SnapshotStore:
             raise BoxSessionConflictError(_CONFLICT)
         if self.record.get("live") and self.record["live"] != sandbox.id:
             raise BoxSessionConflictError(_CONFLICT)
-        await self.update(creating=None, live=sandbox.id, saved=False)
+        # A verified warm resume already persisted this exact writer before
+        # unpausing. Cold creates still need the attempt-to-ID transition.
+        if (
+            self.record.get("creating")
+            or self.record.get("live") != sandbox.id
+            or self.record.get("saved")
+        ):
+            await self.update(creating=None, live=sandbox.id, saved=False)
 
     async def finish(
         self, manager, sandbox_id: str, warm_seconds: int, *, removal=None

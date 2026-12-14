@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from opensandbox.exceptions.sandbox import SandboxApiException
 
+from langbot_plugin.box import opensandbox_snapshot
 from langbot_plugin.box.errors import BoxSessionConflictError
 from langbot_plugin.box.opensandbox_snapshot import SnapshotStore
 
@@ -113,7 +114,10 @@ async def test_warm_resume_keeps_id_and_never_reuses_an_old_snapshot_name(
     info.status.state = "Paused"
     store = receipt(tmp_path)
     assert await open_session(store, manager) == (info.id, None)
+    store.update = AsyncMock(wraps=store.update)
     await store.confirm(Item(id=info.id, get_info=manager.get_sandbox_info))
+    store.update.assert_not_awaited()
+    assert not store.load()["saved"]
     await store.finish(manager, info.id, 0)
     names = [call.kwargs["name"] for call in manager.create_snapshot.await_args_list]
     assert len(set(names)) == 2
@@ -135,8 +139,98 @@ async def test_changed_resource_limits_force_cold_restore(active, tmp_path):
 async def test_expired_warm_sandbox_recovers_only_verified_checkpoint(active, tmp_path):
     store, manager, info = active
     await store.finish(manager, info.id, 120)
+    manager.get_sandbox_info.reset_mock()
     manager.get_sandbox_info.side_effect = SandboxApiException(status_code=404)
     assert await open_session(receipt(tmp_path), manager) == (None, "s0")
+    manager.get_sandbox_info.assert_awaited_once_with(info.id)
+
+
+async def test_warm_expiry_during_renewal_restores_verified_checkpoint(
+    active, tmp_path
+):
+    store, manager, info = active
+    await store.finish(manager, info.id, 120)
+    info.status.state = "Paused"
+    manager.renew_sandbox.side_effect = SandboxApiException(status_code=404)
+    manager.get_sandbox_info.side_effect = [info, SandboxApiException(status_code=404)]
+    assert await open_session(receipt(tmp_path), manager) == (None, "s0")
+    manager.get_snapshot.assert_awaited_once_with("s0")
+    manager.kill_sandbox.assert_not_called()
+    manager.create_snapshot.assert_awaited_once()
+
+
+async def test_ambiguous_renewal_does_not_replace_paused_writer(active, tmp_path):
+    store, manager, info = active
+    await store.finish(manager, info.id, 120)
+    info.status.state = "Paused"
+    before = store.load()
+    manager.renew_sandbox.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        await open_session(receipt(tmp_path), manager)
+    assert before == store.load()
+    manager.kill_sandbox.assert_not_called()
+
+
+async def test_poll_backs_off_and_does_not_release_before_ready(active, monkeypatch):
+    store, manager, info = active
+    create = manager.create_snapshot.side_effect
+    now = 0.0
+    delays = []
+
+    async def pending(source, *, name):
+        snap = await create(source, name=name)
+        snap.status.state = "Creating"
+        return snap
+
+    async def sleep(seconds):
+        nonlocal now
+        delays.append(seconds)
+        now += seconds
+        manager.kill_sandbox.assert_not_called()
+        assert store.record["saving"] and not store.record["saved"]
+
+    get = manager.get_snapshot.side_effect
+
+    def poll(sid):
+        snap = get(sid)
+        if now >= 4:
+            snap.status.state = "Ready"
+        return snap
+
+    manager.create_snapshot.side_effect = pending
+    manager.get_snapshot.side_effect = poll
+    monkeypatch.setattr(opensandbox_snapshot, "time", Item(monotonic=lambda: now))
+    monkeypatch.setattr(opensandbox_snapshot, "asyncio", Item(sleep=sleep))
+    await store.finish(manager, info.id, 0)
+    assert delays[0] < 0.25 and delays[-1] > 0.25
+    assert len(delays) <= 16
+    assert store.load()["current"]["id"] == "s0"
+    manager.kill_sandbox.assert_awaited_once_with(info.id)
+
+
+async def test_cleanup_failure_after_kill_reconciles_from_the_new_checkpoint(
+    active, tmp_path
+):
+    store, manager, info = active
+    await store.finish(manager, info.id, 0)
+    writer = receipt(tmp_path)
+    assert await open_session(writer, manager) == (None, "s0")
+    info.id = "second"
+    info.metadata["langbot-attempt"] = writer.record["creating"]
+    await writer.confirm(Item(id=info.id, get_info=manager.get_sandbox_info))
+    manager.delete_snapshot.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        await writer.finish(manager, info.id, 0)
+    record = writer.load()
+    assert record["saved"] and record["current"]["id"] == "s1"
+    assert record["base"]["id"] == "s0"
+    manager.get_sandbox_info.side_effect = SandboxApiException(status_code=404)
+    manager.delete_snapshot.side_effect = SandboxApiException(status_code=404)
+    recovered = receipt(tmp_path)
+    assert await open_session(recovered, manager) == (None, "s1")
+    assert recovered.record["base"]["id"] == "s1"
+    assert manager.create_snapshot.await_count == 2
+    assert manager.kill_sandbox.await_count == 2
 
 
 async def test_uncheckpointed_disappearance_or_foreign_metadata_never_replays(

@@ -65,6 +65,38 @@ def provider(tmp_path, monkeypatch):
     return OpenSandboxBackend(_LOG), remote, manager
 
 
+async def test_sdk_config_reuses_tls_setup_but_not_transports_or_old_keys(
+    provider, tmp_path
+):
+    from opensandbox.transport import RetryPolicy
+
+    backend, _, _ = provider
+    control = backend._connection()
+    stream = backend._connection(streaming=True)
+    assert control is not stream
+    assert backend._connection(streaming=True) is stream
+    assert control.retry_policy == RetryPolicy()
+    assert stream.retry_policy.initial_backoff.total_seconds() == 0.05
+    assert not stream.retry_policy.retryable_status_codes_non_idempotent
+    first = stream.with_transport_if_missing()
+    second = stream.with_transport_if_missing()
+    try:
+        assert first.transport is not second.transport
+        assert stream.transport is None
+    finally:
+        await first.close_transport_if_owned()
+        await second.close_transport_if_owned()
+
+    key = tmp_path / "key"
+    key.write_text("replacement")
+    assert backend._connection().api_key == "replacement"
+    assert backend._connection(streaming=True) is not stream
+    key.unlink()
+    with pytest.raises(BoxBackendUnavailableError):
+        backend._connection()
+    assert not backend._connections
+
+
 async def test_explicit_only_and_readonly_probe(provider):
     backend, _, manager = provider
     runtime = BoxRuntime(_LOG, backends=[backend])
@@ -125,6 +157,9 @@ async def test_runtime_reuses_private_session_and_bounds_output(provider):
         assert Sandbox.create.call_args.kwargs["env"] == {
             "EXECD_API_GRACE_SHUTDOWN": "0s"
         }
+        launch = Sandbox.create.call_args.kwargs
+        assert launch["health_check_polling_interval"].total_seconds() == 0.1
+        assert not launch.get("skip_health_check")
         assert Sandbox.create.call_args.kwargs["resource"] == {
             "cpu": "1.0",
             "memory": "512Mi",

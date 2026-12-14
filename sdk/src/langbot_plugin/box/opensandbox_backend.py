@@ -46,6 +46,7 @@ from .models import (
 
 if TYPE_CHECKING:
     from opensandbox import Sandbox
+    from opensandbox.config import ConnectionConfig
 
 _UID = 65534
 _ROOT = DEFAULT_BOX_MOUNT_PATH
@@ -173,6 +174,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
                 "OpenSandbox pause window must be between 0 and 3600 seconds"
             )
         self._clients: dict[str, _Remote] = {}
+        self._connections: dict[bool, ConnectionConfig] = {}
         self._reason = "environment_unavailable"
         self._metrics = os.environ.get("LANGBOT_OPENSANDBOX_METRICS") == "1"
         self._streams, self._removals = _Activity(), _Activity()
@@ -201,6 +203,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
                     raise ValueError
                 child = copy.copy(self)
                 child._clients = {}
+                child._connections = {}
                 child._profiles = {}
                 child.egress_enforced = entry.get("egress_mode") == "dns+nft"
                 child.url, child._key_file, child.image = (
@@ -229,11 +232,13 @@ class OpenSandboxBackend(BaseSandboxBackend):
 
     def _connection(self, *, streaming: bool = False):
         if not (self.url and self.image and self._key_file):
+            self._connections.clear()
             raise BoxBackendUnavailableError(
                 "OpenSandbox requires a URL, image and API key file"
             )
         try:
             from opensandbox.config import ConnectionConfig
+            from opensandbox.transport import RetryPolicy
         except ImportError:
             self._reason = "opensandbox_sdk_missing"
             raise BoxBackendUnavailableError(
@@ -252,16 +257,36 @@ class OpenSandboxBackend(BaseSandboxBackend):
                 or url.path not in ("", "/")
             ):
                 raise ValueError
-            return ConnectionConfig(
+            # Reuse only the SDK configuration (including its TLS context).
+            # Each manager/sandbox owns a fresh transport. Always re-read the
+            # operator's file so key rotation does not require a restart.
+            cached = self._connections.get(streaming)
+            if cached is not None:
+                if (
+                    cached.domain == url.netloc
+                    and cached.protocol == url.scheme
+                    and cached.api_key == key
+                ):
+                    return cached
+                self._connections.clear()
+            config = ConnectionConfig(
                 domain=url.netloc,
                 protocol=url.scheme,
                 api_key=key,
                 disable_metrics=True,
                 follow_redirects=False,
+                # The first /ping can race execd startup. Keep the SDK's
+                # idempotency rules and readiness deadline intact.
+                retry_policy=RetryPolicy(initial_backoff=dt.timedelta(milliseconds=50))
+                if streaming
+                else RetryPolicy(),
                 # Silent commands may run up to the network_extended profile ceiling.
                 request_timeout=dt.timedelta(seconds=310 if streaming else 8),
             )
+            self._connections[streaming] = config
+            return config
         except (OSError, ValueError):
+            self._connections.clear()
             raise BoxBackendUnavailableError(
                 "Invalid OpenSandbox connection settings"
             ) from None
@@ -411,6 +436,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
                     # Keep draining SSE through EOF, including trailing output.
                     env={"EXECD_API_GRACE_SHUTDOWN": "0s"},
                     connection_config=connection,
+                    health_check_polling_interval=dt.timedelta(milliseconds=100),
                     volumes=volumes,
                     network_policy=network_policy,
                     resource={"cpu": str(spec.cpus), "memory": f"{spec.memory_mb}Mi"},
