@@ -118,3 +118,21 @@ def test_jitter_is_stable_and_independent_of_python_hash_seed():
         for _ in range(3)
     }
     assert len(values) == 1
+
+
+def test_cron_keeps_a_pending_jittered_run_and_advances_from_its_due_time():
+    spec = parse_schedule('cron', cron_expression='0 9 * * *', task_uuid='task-1', jitter_seconds=60)
+    morning = dt.datetime(2026, 1, 1, 9)
+    due = spec.next_run(morning - dt.timedelta(seconds=1))
+    assert morning < due < morning + dt.timedelta(minutes=1)
+    assert spec.next_run(due - dt.timedelta(microseconds=1)) == due
+    assert spec.next_run(due) == due + dt.timedelta(days=1)
+
+
+def test_jitter_longer_than_the_cron_period_does_not_skip_occurrences():
+    spec = parse_schedule('cron', cron_expression='* * * * *', task_uuid='every-minute', jitter_seconds=180)
+    start = dt.datetime(2026, 1, 1)
+    first, second, third = spec.preview_next_runs(3, now=start)
+    minute = dt.timedelta(minutes=1)
+    assert start < first <= start + minute
+    assert second - first == third - second == minute

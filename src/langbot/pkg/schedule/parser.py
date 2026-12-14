@@ -241,7 +241,9 @@ class ScheduleSpec:
         if self.schedule_type == 'interval':
             return after + dt.timedelta(seconds=self.interval_seconds)  # type: ignore[arg-type]
         zone = ZoneInfo(self.timezone)
-        local_after = after.replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
+        # Search in unshifted UTC so a pending occurrence is not skipped when its cron minute has passed.
+        jitter = dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
+        local_after = (after - jitter).replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
         start = local_after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
         assert self._cron is not None
         for candidate in self._cron.matching_minutes(start):
@@ -252,7 +254,7 @@ class ScheduleSpec:
                 if warning_sink is not None:
                     warning_sink.append(message)
             due = aware.astimezone(dt.timezone.utc).replace(tzinfo=None)
-            due += dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
+            due += jitter
             if due > after:
                 return due
         raise ValueError('could not find a matching cron occurrence within search horizon')
