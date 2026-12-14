@@ -22,7 +22,7 @@ IMAGE_INPUTS = {
 def select(paths):
     paths = set(paths)
     shared = any(
-        p.startswith(('sdk/', 'src/', 'res/', '.github/workflows/'))
+        p.startswith(('sdk/', 'src/', '.github/workflows/'))
         or p
         in {
             'pyproject.toml',

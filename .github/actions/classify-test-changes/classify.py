@@ -70,6 +70,39 @@ REGRESSION_TOOL_PREFIXES = (
     'tools/fixtures/',
     'tools/tests/',
 )
+# Workflows that only sync, notify, build or publish. No PR test suite executes
+# them, so editing one cannot change the result of a Core, SDK or plugin check.
+STANDALONE_WORKFLOWS = {
+    '.github/workflows/build-desktop.yaml',
+    '.github/workflows/build-dev-image.yaml',
+    '.github/workflows/build-docker-image.yml',
+    '.github/workflows/build-fnos-fpk.yaml',
+    '.github/workflows/build-release-artifacts.yaml',
+    '.github/workflows/changelog-sync.yml',
+    '.github/workflows/cla.yml',
+    '.github/workflows/context7-refresh.yml',
+    '.github/workflows/platform-adapter-review-notice.yml',
+    '.github/workflows/publish-to-pypi.yml',
+    '.github/workflows/sdk-publish.yml',
+    '.github/workflows/sync-blog-articles.yml',
+    '.github/workflows/sync-github-wiki.yml',
+    '.github/workflows/sync-landing-submodule.yml',
+    '.github/workflows/test-dev-image.yaml',
+}
+# Repository metadata and editor/bot configuration that no test, build or image reads.
+UNTESTED_ROOT_FILES = {
+    '.mcp.json',
+    '.pre-commit-config.yaml',
+    'codecov.yml',
+    'context7.json',
+    '.github/dependabot.yml',
+    '.github/pull_request_template.md',
+}
+# README images and announcement data (res/), the desktop launcher (built and
+# checked by build-desktop.yaml on its own paths) and agent skills with the lbs
+# harness (skills/). Core, SDK and plugin suites do not read them; the one
+# skills/ fixture used by tools/profiles runs in Core Smoke on every PR.
+UNTESTED_PREFIXES = ('res/', 'desktop/', 'skills/')
 
 
 def _is_ci_tool(path):
@@ -97,7 +130,11 @@ def classify(paths):
             'web/pnpm-lock.yaml',
         }:
             lanes.add('production_image')
-        if under(path, '.github/workflows/', '.github/actions/') or _is_ci_tool(path):
+        if path in STANDALONE_WORKFLOWS:
+            lanes.add('workflows')
+        elif path in UNTESTED_ROOT_FILES or under(path, *UNTESTED_PREFIXES):
+            continue
+        elif under(path, '.github/workflows/', '.github/actions/') or _is_ci_tool(path):
             lanes |= ALL - {'production_image'}
         elif path == 'scripts/probes/cloud_runtime_soak.py':
             # This standalone probe has an explicit Core test target in tools/ci_core_tests.py.
@@ -132,21 +169,25 @@ def classify(paths):
             '/' not in path and (path.endswith('.md') or path in {'LICENSE', 'CLAUDE.md'})
         ):
             continue
-        elif under(path, 'docker/', 'packaging/', 'examples/') or path in {
+        elif path == '.gitignore':
+            # Build backends use it to choose packaged files; it changes no runtime behavior.
+            lanes.add('packaging')
+        elif under(path, 'examples/'):
+            # Standalone integration samples. Only the browser suite loads one of
+            # them, as a sandboxed plugin asset.
+            if under(path, 'examples/plugin-page-ui/'):
+                lanes.add('frontend')
+        elif under(path, 'docker/', 'packaging/') or path in {
             'Dockerfile',
             'Dockerfile.acceptance',
             '.dockerignore',
             '.gitattributes',
-            '.gitignore',
             'MANIFEST.in',
             'scripts/build/check_core_artifacts.py',
             'scripts/build/check_sdk_release_pin.py',
             'scripts/build/stamp_build_revision.py',
         }:
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
-            if under(path, 'examples/plugin-page-ui/'):
-                # The browser suite loads this example as a sandboxed plugin asset.
-                lanes.add('frontend')
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
             if path in {
@@ -223,7 +264,7 @@ def classify(paths):
                 lanes |= {'plugin_identity', 'plugins'}
             if under(path, 'tests/integration/', 'tests/e2e/', 'src/langbot/web/'):
                 lanes |= {'box', 'persistence', 'permissions', 'sdk', 'frontend'}
-        elif under(path, 'scripts/', 'res/', 'skills/') or path == 'main.py':
+        elif under(path, 'scripts/') or path == 'main.py':
             lanes |= CORE_BOUNDARIES | {'packaging', 'plugins'}
         else:
             # A new top-level source/config location must not silently bypass CI.
