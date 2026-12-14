@@ -55,6 +55,12 @@ Empezar lleva tres pasos: elige una app de chat, elige una IA y envía un mensaj
 
 No hay que escribir código ni alquilar un servidor. El plan gratuito incluye LangBot Models, así que no necesitas tu propia clave de API, y plataformas como QQ se conectan escaneando un código QR.
 
+### App de escritorio (macOS / Windows)
+
+Si usas macOS o Windows, te recomendamos la [app de escritorio](https://langbot.app/en/desktop). Descarga el instalador, ábrelo y LangBot ya está en marcha. No hace falta instalar Python ni Docker, y desde el lanzador puedes iniciar, detener y actualizar LangBot. Por ahora está en beta.
+
+La app de escritorio solo funciona mientras tu ordenador está encendido. Si el bot tiene que estar en línea todo el día, usa LangBot Cloud (arriba) o despliégalo en un servidor con las opciones de abajo.
+
 ### Instalación propia con un comando
 
 macOS / Linux:

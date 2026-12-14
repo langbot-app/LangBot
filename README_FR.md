@@ -55,6 +55,12 @@ Trois étapes suffisent : choisissez une messagerie, choisissez une IA, puis env
 
 Pas de code à écrire ni de serveur à louer. L'offre gratuite inclut LangBot Models, vous n'avez donc pas besoin de votre propre clé d'API, et des plateformes comme QQ se connectent en scannant un QR code.
 
+### Application de bureau (macOS / Windows)
+
+Sous macOS ou Windows, nous recommandons l'[application de bureau](https://langbot.app/en/desktop). Téléchargez l'installateur, ouvrez-le, et LangBot tourne. Pas besoin d'installer Python ni Docker : le démarrage, l'arrêt et les mises à jour se font depuis le lanceur. Elle est actuellement en bêta.
+
+L'application de bureau ne tourne que lorsque votre ordinateur est allumé. Pour un bot en ligne en permanence, utilisez LangBot Cloud (ci-dessus) ou déployez sur un serveur avec les options ci-dessous.
+
 ### Auto-hébergement en une commande
 
 macOS / Linux:

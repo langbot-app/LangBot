@@ -60,6 +60,12 @@
 
 不用写代码，也不用自己买服务器。免费版可以直接用 LangBot Models，不需要自己准备模型 API Key，QQ 等平台扫码就能绑定。
 
+### 桌面版（macOS / Windows）
+
+用 macOS 或 Windows 的话，推荐直接装[桌面版](https://langbot.app/zh/desktop)。下载安装包，点一下就能跑起 LangBot，不用装 Python 和 Docker，启动、停止和升级都在启动器里操作。目前是 Beta 版。
+
+桌面版只在这台电脑开机时运行。机器人需要全天在线的话，用上面的在线版，或者按下面的方式部署到服务器。
+
 ### 一行命令自部署
 
 macOS / Linux:
