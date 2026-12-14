@@ -382,18 +382,72 @@ async def test_community_mcp_install_outcome(ap, failed):
             await installer.install(context, data)
     else:
         await installer.install(context, data)
-    assert usage.take_batch('ws')['c'] == [
-        [
-            'ugc.install',
-            {
-                'type': 'mcp',
-                'source': 'community',
-                'outcome': 'failed' if failed else 'ok',
-                'unfilled': 'yes',
-            },
-            1,
-        ]
+    counters = usage.take_batch('ws')['c']
+    assert counters[0] == [
+        'ugc.install',
+        {
+            'type': 'mcp',
+            'source': 'community',
+            'outcome': 'failed' if failed else 'ok',
+            'unfilled': 'yes',
+        },
+        1,
     ]
+    # A failure also says why, without the message that may quote configuration.
+    assert counters[1:] == (
+        [['ugc.install.failure', {'type': 'mcp', 'source': 'community', 'transport': 'stdio', 'err': 'ValueError'}, 1]]
+        if failed
+        else []
+    )
+    assert 'private' not in str(counters)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('mode', 'error', 'transport', 'reason'),
+    [
+        ('stdio', 'stdio_disabled', 'stdio', 'mcp_stdio_disabled'),
+        ('http', 'limit', 'remote', 'extension_limit'),
+        ('sse', 'numeric_code', 'remote', 'CodedError'),
+        ('remote', 'unsafe_code', 'remote', 'CodedError'),
+    ],
+)
+async def test_install_failure_reason_prefers_a_safe_error_code(ap, mode, error, transport, reason):
+    from langbot.pkg.provider.tools.loaders.mcp_policy import MCPStdioDisabledError
+    from langbot.pkg.workspace.errors import ExtensionLimitReachedError
+
+    class CodedError(Exception):
+        def __init__(self, code):
+            self.code = code
+
+    errors = {
+        'stdio_disabled': MCPStdioDisabledError(),
+        'limit': ExtensionLimitReachedError('Maximum number of extensions (3) reached'),
+        'numeric_code': CodedError(1006),
+        'unsafe_code': CodedError('https://private.example/mcp?token=secret'),
+    }
+
+    class Installer:
+        @usage.observe_install('mcp', 'market')
+        async def install(self, context, mcp_data):
+            raise errors[error]
+
+    installer = Installer()
+    installer.ap = ap
+    with pytest.raises(Exception):
+        await installer.install(SimpleNamespace(workspace_uuid='ws'), {'mode': mode})
+    counters = usage.take_batch('ws')['c']
+    assert counters[1] == [
+        'ugc.install.failure',
+        {'type': 'mcp', 'source': 'market', 'transport': transport, 'err': reason},
+        1,
+    ]
+    assert 'private' not in str(counters)
+
+
+def test_install_failed_outside_an_exception_counts_nothing(ap):
+    usage.install_failed(ap, 'ws', 'plugin', 'market')
+    assert usage.take_batch('ws') is None
 
 
 @pytest.mark.asyncio

@@ -33,7 +33,7 @@ from ...plugin.management import (
     restore_plugin_secret_placeholders,
 )
 from ...utils import httpclient
-from ...workspace.errors import WorkspaceNotFoundError
+from ...workspace.errors import ExtensionLimitReachedError, WorkspaceNotFoundError
 from ..authz import Permission
 from ..context import PrincipalType
 from ..http.service.workspace_limits import workspace_limits
@@ -542,7 +542,9 @@ async def _check_limit(ap, context):
         plugins = await ap.plugin_connector.list_plugins()
         servers = await ap.mcp_service.get_mcp_servers(context)
         if len(plugins) + len(servers) >= limit:
-            raise ValueError(t('Maximum number of {resource} ({limit}) reached', resource=t('extensions'), limit=limit))
+            raise ExtensionLimitReachedError(
+                t('Maximum number of {resource} ({limit}) reached', resource=t('extensions'), limit=limit)
+            )
 
 
 async def _run_fenced(ap, execution, operation):

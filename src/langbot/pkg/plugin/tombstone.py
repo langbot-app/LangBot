@@ -10,6 +10,7 @@ from ..entity.persistence.operation_log import WorkspaceOperationLog
 from ..entity.persistence.plugin import PluginSetting as Setting
 from ..entity.persistence.workspace import Workspace
 from ..persistence.plugin_idle import NOTICE, RESTORED, active_at
+from ..workspace.errors import ExtensionLimitReachedError
 from ..persistence.workspace_metadata import (
     delete_workspace_metadata,
     get_workspace_metadata,
@@ -269,7 +270,7 @@ async def _restore(ap, execution, target=None):
             )
         ).scalar_one()
         if limit >= 0 and sum(row.tombstoned_at is None for row in rows) + len(selected) + servers > limit:
-            raise ValueError(f'Maximum number of extensions ({limit}) reached')
+            raise ExtensionLimitReachedError(f'Maximum number of extensions ({limit}) reached')
         restoring = [
             (
                 row.installation_uuid,

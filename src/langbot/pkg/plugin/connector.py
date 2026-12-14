@@ -2679,6 +2679,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                         outcome='failed',
                         unfilled='no',
                     )
+                    usage.install_failed(self.ap, execution_context.workspace_uuid, 'skill', source)
                     raise
                 await self._install_skill_from_zip(
                     execution_context,
@@ -2782,6 +2783,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                         outcome=outcome,
                         unfilled='no',
                     )
+                    if outcome == 'failed':
+                        usage.install_failed(self.ap, getattr(context, 'workspace_uuid', None), 'plugin', source)
             except Exception:
                 pass
             finally:

@@ -61,6 +61,7 @@
 | `ugc.library.browse` | kind | messaging/agent/other |
 | `ugc.prompt.apply` | kind | 同上 |
 | `ugc.install` | type, source, outcome, unfilled | type = plugin/mcp/skill；source = market/community/local/github/other；outcome = ok/failed；unfilled = yes/no（仅 MCP 有意义，其他填 no） |
+| `ugc.install.failure` | type, source, transport, err | 每次安装失败时与 `ugc.install`（outcome=failed）同时记一次。transport = stdio/remote（仅 MCP），其他为 none；err = 异常自带的 `code`（如 `mcp_stdio_disabled`、`extension_limit`），没有或不合规时取异常类名。不含错误消息、地址和参数 |
 | `alert.state` | enabled, channel | enabled = yes/no；channel = auto/instance/space/off |
 | `alert.settings.update` | enabled, channel | 同上 |
 | `alert.incident` | rule, event | rule = pipeline_failures/model_failures/bot_offline/other；event = opened/resolved |
