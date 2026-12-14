@@ -49,7 +49,7 @@ Box は**ローカルコンテナ**、**クラウドサンドボックス**、�
 | `local`（既定） | ローカルコンテナ | Docker / Nsjail から利用可能なものを自動選択（Docker 優先） |
 | `docker` | ローカルコンテナ | Docker を強制使用。Docker daemon が必要 |
 | `nsjail` | ローカルコンテナ | Nsjail を強制使用（Linux のみ）。カスタムイメージ非対応 |
-| `opensandbox` | セルフホスト | OpenSandbox で一時セッションを実行 |
+| `opensandbox` | セルフホスト | 一時セッションと単一ホストの Docker ボリュームに対応 |
 | `e2b` | クラウド | [E2B](https://e2b.dev) クラウドサンドボックスを使用。API キーが必要 |
 | `host` | Box Runtime ホスト | Box Runtime ユーザーの権限でローカルプロセスを直接起動。POSIX と `sh` が必要 |
 
@@ -150,7 +150,30 @@ box:
 
 管理者が指定する信頼済み Linux イメージには Bash、Python 3、root で初期化できる環境が必要です。コマンドは UID 65534 で実行します。`network_extended` ではネットワークとルートファイルシステムへの書き込みが有効になり、同じ環境の他のワークスペースにも影響します。オフラインまたは読み取り専用が必要な環境は分離してください。
 
-ワークスペースの実行環境で OpenSandbox を選択するか、インスタンスの既定値に設定します。接続確認では一覧のみを取得し、初回実行時にサンドボックスを作成します。ファイルはセッション内で共有され、削除、実行のキャンセル、タイムアウト、アイドル期限で破棄されます。読み取り専用の Skill と実行前後の容量検査に対応します。CPU とメモリは OpenSandbox に要求し、プロセス数はサーバー側で制限します。永続ワークスペース、管理プロセス（stdio MCP を含む）、Cloud 管理には対応していません。
+ワークスペースの実行環境で OpenSandbox を選択するか、インスタンスの既定値に設定します。接続確認では一覧のみを取得し、初回実行時にサンドボックスを作成します。ファイルはセッション内で共有され、削除、実行のキャンセル、タイムアウト、アイドル期限で破棄されます。読み取り専用の Skill と実行前後の容量検査に対応します。CPU とメモリは OpenSandbox に要求し、プロセス数はサーバー側で制限します。管理プロセス（stdio MCP を含む）と Cloud 管理には対応していません。
+
+### 単一の Docker ホストでプロジェクトを保持する
+
+既定のセッションではコンテナの削除時にファイルが失われます。アシスタントと Agent の個人チャットでファイルを保持するには、Box Runtime と OpenSandbox を**同じ Docker デーモン**に接続します。信頼できる Box Runtime にのみ Docker CLI とボリュームの管理権限を付与します。ユーザーのサンドボックスに Docker ソケットをマウントしないでください。
+
+Box Runtime の環境に `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1` を設定します。上記の接続情報を保持し、既存の `box` 設定に以下を追加して再起動します。アシスタントだけに使う場合は `agent_workspaces` を省略できます。
+
+```yaml
+box:
+  backend: opensandbox
+  local:
+    profile: network_extended
+  workspace_storage:
+    provider: opensandbox
+  agent_workspaces:
+    enabled: true
+    max_directories: 32
+    retention_days: 30
+```
+
+Box はワークスペースと個人チャットごとに名前付きボリュームを管理します。プロジェクトと仮想環境を `/workspace` に置いてください。venv を含むイメージでは `python3 -m venv /workspace/.venv` を実行できます。システムディレクトリ、`/tmp`、実行中のプロセスは保持されません。イメージの変更時は依存関係の互換性を確認してください。
+
+Box データディレクトリと Docker ボリュームの両方を保持してください。アシスタントのリセットや期限切れの処理で対象のボリュームが削除されます。FUSE は不要です。ホスト間の移行、JuiceFS、アシスタントのチェックポイントには対応していません。既存のデータは自動移行されません。
 
 ## クラウドバックエンド設定（box.e2b.*）
 

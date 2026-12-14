@@ -108,8 +108,11 @@ class AssistantSandbox:
         except pydantic.ValidationError:
             return Settings()
 
+    def _storage_provider(self) -> str:
+        return _get_box_config(self.ap).get('workspace_storage', {}).get('provider', 'local')
+
     def _uses_juicefs(self) -> bool:
-        return _get_box_config(self.ap).get('workspace_storage', {}).get('provider') == 'juicefs'
+        return self._storage_provider() == 'juicefs'
 
     async def _require_juicefs_workspace(self, context, backend) -> None:
         from .checkpoints import WorkspaceCheckpoints
@@ -131,7 +134,8 @@ class AssistantSandbox:
             return {**result, 'state': 'disabled'}
         if box.managed_admission_required:
             return {**result, 'state': 'unsupported'}
-        juicefs = self._uses_juicefs()
+        provider = self._storage_provider()
+        juicefs = provider == 'juicefs'
         if juicefs and getattr(box.client, 'supports_juicefs_workspace', False) is not True:
             return {**result, 'state': 'outdated', 'reason': 'JuiceFS requires an updated Box SDK'}
         status = await box.get_status(context)
@@ -144,8 +148,11 @@ class AssistantSandbox:
                 'state': 'backend_unavailable' if backend.get('name') else 'unreachable',
                 'reason': str(status.get('connector_error') or '')[:300],
             }
-        if backend.get('name') == 'opensandbox':
-            return {**result, 'state': 'backend_unavailable', 'reason': 'OpenSandbox requires an ephemeral workspace'}
+        volumes = provider == 'opensandbox'
+        if (result['backend'] == 'opensandbox') != volumes or ('opensandbox_workspace' in features) != volumes:
+            return {**result, 'state': 'backend_unavailable', 'reason': 'OpenSandbox volume configuration mismatch'}
+        if volumes and not settings.network:
+            return {**result, 'state': 'backend_unavailable', 'reason': 'OpenSandbox requires network access'}
         if backend.get('name') == 'host':
             return {**result, 'state': 'unsafe'}
         if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in features:
@@ -283,6 +290,12 @@ class AssistantSandbox:
 
     async def _delete_workspace(self, execution, spec, *, idle_since=None):
         action = self.box._action_context(execution)
+        if self._storage_provider() == 'opensandbox':
+            if spec.backend != 'opensandbox':
+                raise BoxValidationError('OpenSandbox volume configuration mismatch')
+            return await self.box.client.delete_durable_workspace(
+                spec, action_context=action, only_if_asleep=idle_since is not None
+            )
         if self._uses_juicefs():
             from .checkpoints import WorkspaceCheckpoints
 
@@ -413,6 +426,8 @@ class AssistantSandbox:
     async def _payload(self, context) -> tuple[dict, dict]:
         settings = await self.settings(context)
         selection = await self.box.resolve_workspace_selection(context)
+        if (self._storage_provider() == 'opensandbox') != (selection['backend'] == 'opensandbox'):
+            raise BoxValidationError('OpenSandbox volume configuration mismatch')
         if self._uses_juicefs() and selection['backend'] not in _JUICEFS_BACKENDS:
             raise BoxValidationError(_JUICEFS_BACKEND_ERROR)
         payload = {

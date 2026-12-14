@@ -368,8 +368,10 @@ def suggest(paths):
         )
     if touches('sdk/src/langbot_plugin/box/opensandbox', 'sdk/tests/box/test_opensandbox'):
         notes.append(
-            'Run sdk/tests/box/test_opensandbox_backend.py with SDK dev dependencies. '
-            'On a configured Linux Box, repeat network_plugin with LANGBOT_CORE_NETWORK_BACKEND=opensandbox.'
+            'Run sdk/tests/box/test_opensandbox*.py with SDK dev dependencies. '
+            'On a configured Linux Box, repeat network_plugin with LANGBOT_CORE_NETWORK_BACKEND=opensandbox. '
+            'For Docker volumes on the same daemon, also test with LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1 '
+            'and LANGBOT_NETWORK_AGENT_WORKSPACES=1.'
         )
     if touches('src/langbot/pkg/box/agent_', 'sdk/src/langbot_plugin/box/juicefs_'):
         notes.append(

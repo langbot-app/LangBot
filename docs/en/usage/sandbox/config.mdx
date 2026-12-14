@@ -49,7 +49,7 @@ Box can run in **local containers**, in a **cloud sandbox**, or as a **process o
 | `local` (default) | Local containers | Auto-pick from Docker / Nsjail (Docker preferred) |
 | `docker` | Local containers | Force Docker; requires the Docker daemon |
 | `nsjail` | Local containers | Force Nsjail (Linux only); no custom image support |
-| `opensandbox` | OpenSandbox | Run ephemeral sessions on a self-hosted OpenSandbox service |
+| `opensandbox` | OpenSandbox | Run ephemeral sessions or use single-host Docker volumes |
 | `e2b` | Cloud | Use [E2B](https://e2b.dev) cloud sandbox; requires API key |
 | `host` | Box Runtime host | Start local processes with the Box Runtime user's permissions; requires POSIX and `sh` |
 
@@ -170,7 +170,30 @@ Use `uv run --extra opensandbox main.py` for a source deployment. For standalone
 
 Use a trusted Linux image with Bash, Python 3 and a root bootstrap user. Box fixes the image at startup and runs commands as UID 65534. The `network_extended` profile enables networking and a writable root filesystem. This profile also affects other workspaces on the deployment. Keep an existing offline or read-only deployment separate.
 
-Select OpenSandbox in the workspace execution settings or set it as the instance default. The connection check only lists sandboxes. The first execution creates one. Commands and files share the session until deletion, cancellation, timeout or idle expiry. Box supports verified read-only Skill packages and before/after workspace quota checks. CPU and memory are requested from OpenSandbox. Set PID limits on the server. Durable workspaces, managed processes (including stdio MCP) and managed Cloud admission are unsupported.
+Select OpenSandbox in the workspace execution settings or set it as the instance default. The connection check only lists sandboxes. The first execution creates one. Commands and files share the session until deletion, cancellation, timeout or idle expiry. Box supports verified read-only Skill packages and before/after workspace quota checks. CPU and memory are requested from OpenSandbox. Set PID limits on the server. Managed processes (including stdio MCP) and managed Cloud admission are unsupported.
+
+### Keep projects on a single Docker host
+
+Default sessions lose their files on removal. For persistent assistant and private Agent workspaces, point Box Runtime and OpenSandbox at **the same Docker daemon**. Only the trusted Box Runtime needs Docker CLI access to manage volumes. Keep the Docker socket out of user sandboxes.
+
+Set `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1` in the Box Runtime environment. Keep the connection settings above, merge these keys into the existing `box` configuration and restart. Omit `agent_workspaces` if only the assistant needs persistence.
+
+```yaml
+box:
+  backend: opensandbox
+  local:
+    profile: network_extended
+  workspace_storage:
+    provider: opensandbox
+  agent_workspaces:
+    enabled: true
+    max_directories: 32
+    retention_days: 30
+```
+
+Box assigns named volumes by workspace and private conversation. Store projects and their virtual environments in `/workspace`. For example, use `python3 -m venv /workspace/.venv` with an image that includes venv. System directories, `/tmp` and running processes disappear with the container. Check dependency compatibility before switching images.
+
+Preserve both the Box data directory and the Docker volumes. Assistant reset and expiry remove the corresponding volume. This mode needs no FUSE and does not support cross-host migration, JuiceFS or assistant checkpoints. Existing workspaces do not migrate automatically.
 
 ## Cloud Backend Configuration (box.e2b.*)
 

@@ -108,6 +108,8 @@ async def live_network_box(tmp_path, monkeypatch, request):
         from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
 
         backend = OpenSandboxBackend(logger)
+        if getattr(request, "param", None) == "durable":
+            config["workspace_storage"] = {"provider": "opensandbox"}
     elif _BACKEND == "nsjail":
         backend = NsjailBackend(logger, base_dir=str(tmp_path / "nsjail-sessions"))
         build_args = backend._build_nsjail_args
@@ -269,7 +271,9 @@ async def live_network_box(tmp_path, monkeypatch, request):
                     require_e2b_state=require_e2b_state,
                 )
             finally:
-                if _BACKEND == "e2b" and spec.durable_workspace and created_e2b:
+                if spec.durable_workspace and (
+                    _BACKEND == "opensandbox" or created_e2b
+                ):
                     await _step(
                         "delete_exact_durable_workspace",
                         client.delete_durable_workspace(spec, context),
@@ -438,7 +442,8 @@ async def test_single_sandbox_file_transfer(live_network_box, monkeypatch):
 
 
 @pytest.mark.skipif(
-    _BACKEND not in {"docker", "e2b"}, reason="requires a Docker or E2B lifecycle"
+    _BACKEND not in {"docker", "e2b", "opensandbox"},
+    reason="requires durable workspaces",
 )
 @pytest.mark.parametrize("live_network_box", ["durable"], indirect=True)
 async def test_durable_turn_sleeps_and_reopens_files(live_network_box):
@@ -473,6 +478,9 @@ async def test_durable_turn_sleeps_and_reopens_files(live_network_box):
     assert (await client.get_status(ctx))["capacity"]["used"] == 0
     if _BACKEND == "e2b":
         await _step("provider_paused", box.require_e2b_state("paused"))
+    elif _BACKEND == "opensandbox":
+        state = await client.get_durable_workspace(spec.durable_workspace, ctx)
+        assert state["exists"] and not state["awake"]
     else:
         code, containers = await _docker(
             "ps", "-aq", "--filter", f"name=^/{first['backend_session_id']}$"
@@ -491,6 +499,8 @@ async def test_durable_turn_sleeps_and_reopens_files(live_network_box):
     if _BACKEND == "e2b":
         assert first["backend_session_id"] == resumed["backend_session_id"]
         await _step("provider_resumed", box.require_e2b_state("running"))
+    if _BACKEND == "opensandbox":
+        assert first["backend_session_id"] != resumed["backend_session_id"]
     assert resumed["session_generation"] != generation
     assert data == content
     print(
@@ -498,3 +508,75 @@ async def test_durable_turn_sleeps_and_reopens_files(live_network_box):
         f"reopen and read={reopen_elapsed:.3f}s, bytes={len(data)}, capacity=1,0,1"
     )
     assert (await client.get_status(ctx))["capacity"]["used"] == 1
+
+
+@pytest.mark.skipif(
+    _BACKEND != "opensandbox", reason="requires OpenSandbox named volumes"
+)
+@pytest.mark.parametrize("live_network_box", ["durable"], indirect=True)
+async def test_opensandbox_project_survives_replacement_and_reset(live_network_box):
+    """Install an offline wheel inside /workspace and re-import it in a new container."""
+    import io
+    import zipfile
+
+    box = live_network_box
+    client, ctx, spec = box.client, box.context, box.spec
+    wheel = io.BytesIO()
+    with zipfile.ZipFile(wheel, "w") as archive:
+        meta = "box_fixture-1.0.dist-info/"
+        archive.writestr("box_fixture.py", "answer = 42\n")
+        archive.writestr(
+            meta + "METADATA",
+            "Metadata-Version: 2.1\nName: box-fixture\nVersion: 1.0\n",
+        )
+        archive.writestr(
+            meta + "WHEEL",
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        )
+        archive.writestr(
+            meta + "RECORD", "".join(f"{name},,\n" for name in archive.namelist())
+        )
+    first = await client.create_session(spec, ctx)
+    await client.upload_file(
+        spec.session_id,
+        "/workspace/box_fixture-1.0-py3-none-any.whl",
+        wheel.getvalue(),
+        ctx,
+    )
+
+    async def run(info, command):
+        result = await client.execute(
+            spec.model_copy(
+                update={
+                    "cmd": command,
+                    "timeout_sec": 25,
+                    "expected_session_generation": info["session_generation"],
+                }
+            ),
+            action_context=ctx,
+        )
+        assert result.ok, result.stderr
+        return result.stdout
+
+    await run(
+        first,
+        "python3 -m venv .venv && .venv/bin/python -m pip install --no-index --no-cache-dir "
+        "./box_fixture-1.0-py3-none-any.whl && rm *.whl && "
+        "echo 'import box_fixture; print(box_fixture.answer)' > app.py && echo ephemeral >/tmp/box-ephemeral",
+    )
+    assert not await client.delete_durable_workspace(spec, ctx, only_if_asleep=True)
+    assert await client.finish_durable_turn(
+        spec.session_id, first["session_generation"], spec.durable_turn_id, ctx
+    )
+    resumed = await client.create_session(spec, ctx)
+    assert first["backend_session_id"] != resumed["backend_session_id"]
+    assert (
+        await run(resumed, "test ! -e /tmp/box-ephemeral && .venv/bin/python app.py")
+        == "42"
+    )
+    assert await client.delete_durable_workspace(spec, ctx)
+    assert not (await client.get_durable_workspace(spec.durable_workspace, ctx))[
+        "exists"
+    ]
+    fresh = await client.create_session(spec, ctx)
+    await run(fresh, "test ! -e app.py && test ! -e .venv")

@@ -214,6 +214,10 @@ with `uv sync --dev --extra opensandbox --frozen`. Repeat
 `tests/unit_tests/box/test_network_file_transfer.py` with the same backend.
 For the SDK file smoke set `LANGBOT_FILE_TRANSFER_BACKEND=opensandbox` and run
 `pytest sdk/tests/e2e/test_box_file_transfer_live.py::test_single_sandbox_file_transfer`.
+For a single Docker daemon shared by Box and OpenSandbox, opt in with
+`LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1`. Run the entire SDK file smoke module
+for the offline wheel and reset cases, then repeat the network suite with
+`LANGBOT_NETWORK_AGENT_WORKSPACES=1` to verify restart and conversation isolation.
 The suite exercises an installed Runner, grants, file delivery and provider
 cleanup. The SDK dev suite runs provider contract tests without a live service.
 

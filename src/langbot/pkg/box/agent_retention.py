@@ -40,7 +40,12 @@ async def reserve_agent_directory(box, context, name, backend):
     config = _get_box_config(box.ap)
     policy = config.get('agent_workspaces', {})
     provider = config.get('workspace_storage', {}).get('provider', 'local')
-    if not policy.get('enabled') or not _NAME.fullmatch(name) or backend not in ('nsjail', 'docker'):
+    if (
+        not policy.get('enabled')
+        or not _NAME.fullmatch(name)
+        or backend not in ('nsjail', 'docker', 'opensandbox')
+        or (backend == 'opensandbox') != (provider == 'opensandbox')
+    ):
         raise BoxValidationError(t('Invalid Agent workspace reservation'))
     async with _directories(box, context) as entries:
         existing = entries.get(name)
@@ -81,6 +86,7 @@ async def cleanup_idle_agent_directories(box, context, *, now=None):
         'agent_workspace_turn' not in features
         or ('juicefs_workspace' in features) != (provider == 'juicefs')
         or (provider == 'juicefs' and 'juicefs_auto_mount' not in features)
+        or ('opensandbox_workspace' in features) != (provider == 'opensandbox')
     ):
         return 0
     action = box._action_context(execution)

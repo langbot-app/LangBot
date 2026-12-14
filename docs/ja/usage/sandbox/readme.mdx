@@ -80,7 +80,7 @@ Host は LangBot / Box Runtime ユーザーの権限でコマンドを直接実�
 
 ## Agent との個人チャットでファイルを保持する
 
-セルフホストの Docker または nsjail では、Core の `config.yaml` で有効にできます。既定では無効です。ボットが個人チャットのメッセージを Agent に振り分け、Agent がインストール済みの Runner を通じて Box を使う場合に適用されます。グループチャットやその他の実行方法の動作は変わりません。
+セルフホストの Docker、nsjail、[名前付きボリュームを使う OpenSandbox](./config#opensandbox) では、Core の `config.yaml` で有効にできます。既定では無効です。ボットが個人チャットのメッセージを Agent に振り分け、Agent がインストール済みの Runner を通じて Box を使う場合に適用されます。グループチャットやその他の実行方法の動作は変わりません。
 
 ```yaml
 box:
@@ -106,7 +106,7 @@ Box の初回利用時にディレクトリが割り当てられます。アイ�
 - アシスタントが書き出したファイルは回答の下からダウンロードできます。ビルドしたプラグインはプレビューの後、確認してからインストールされます。
 - パスワードやキーを置かないでください。
 
-Docker、nsjail、E2B のいずれかと、`box.file_transfer_mode: network`・`box.workspace_mode: private`（既定値）が必要です。`host` バックエンドは隔離されないため、アシスタントは使用しません。クラウドは未対応です。使えない理由はパネルに表示されます。
+Docker、nsjail、E2B、[名前付きボリュームを使う OpenSandbox](./config#opensandbox) のいずれかと、`box.file_transfer_mode: network`・`box.workspace_mode: private`（既定値）が必要です。`host` バックエンドは隔離されないため、アシスタントは使用しません。クラウドは未対応です。使えない理由はパネルに表示されます。
 
 ローカル保存の場合、Docker と nsjail のファイルは Box Runtime のデータディレクトリ内の `workspaces/.langbot-durable-workspaces` にあります。バックアップに含め、コンテナ環境では永続ボリュームに置いてください。E2B では一時停止したサンドボックス内に残ります。
 

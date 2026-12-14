@@ -21,6 +21,7 @@ import uuid
 from .. import artifact
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from . import file_io
+from .opensandbox_workspace import OpenSandboxWorkspace
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
 from .errors import (
     BoxBackendUnavailableError,
@@ -181,13 +182,12 @@ class OpenSandboxBackend(BaseSandboxBackend):
                 "OpenSandbox requires the network_extended Box profile"
             )
         if (
-            spec.durable_workspace
-            or spec.host_path
+            spec.host_path
             or any(not mount.is_content_addressed for mount in spec.extra_mounts)
             or spec.artifact_mounts
         ):
             raise BoxValidationError(
-                "OpenSandbox requires an ephemeral workspace and verified artifacts"
+                "OpenSandbox only accepts Runtime-owned volumes and verified artifacts"
             )
         if (
             spec.mount_path != _ROOT
@@ -196,10 +196,46 @@ class OpenSandboxBackend(BaseSandboxBackend):
             raise BoxValidationError("OpenSandbox requires a writable /workspace")
 
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
+        if spec.durable_workspace:
+            raise BoxValidationError("OpenSandbox requires a Runtime-owned volume")
+        return await self._start(spec)
+
+    async def start_volume_session(
+        self, spec: BoxSpec, volume: OpenSandboxWorkspace, max_entries: int
+    ) -> BoxSessionInfo:
+        if not spec.durable_workspace:
+            raise BoxValidationError("OpenSandbox volumes require a durable workspace")
+        return await self._start(spec, volume, max_entries)
+
+    async def _start(
+        self,
+        spec: BoxSpec,
+        volume: OpenSandboxWorkspace | None = None,
+        max_entries: int = 0,
+    ) -> BoxSessionInfo:
         self._validate(spec)
         image = self.resolve_image(spec)
         connection = self._connection(streaming=True)
         from opensandbox import Sandbox
+
+        volumes = None
+        if volume is not None:
+            from opensandbox.models.sandboxes import PVC, Volume
+
+            volumes = [
+                Volume(
+                    name="workspace",
+                    mount_path=_ROOT,
+                    pvc=PVC(
+                        claim_name=volume.name,
+                        create_if_not_exists=False,
+                        delete_on_sandbox_termination=False,
+                    ),
+                )
+            ]
+            await run_blocking_with_backpressure(
+                volume.acquire, spec.workspace_quota_mb, max_entries
+            )
 
         idle = spec.idle_ttl_sec or self._ttl
         lease = min(86400, max(600, idle + spec.timeout_sec + 90))
@@ -208,13 +244,19 @@ class OpenSandboxBackend(BaseSandboxBackend):
             sandbox = await Sandbox.create(
                 image,
                 connection_config=connection,
+                volumes=volumes,
                 resource={"cpu": str(spec.cpus), "memory": f"{spec.memory_mb}Mi"},
                 timeout=dt.timedelta(seconds=lease),
                 metadata={"langbot-instance": self.instance_id},
             )
-        except Exception:
+        except Exception as exc:
+            if volume is not None and getattr(exc, "status_code", None) in (401, 403):
+                # An explicit rejection differs from an ambiguous transport failure.
+                await run_blocking_with_backpressure(volume.confirm_rejection)
             raise BoxError("Failed to create OpenSandbox session") from None
         try:
+            if volume is not None:
+                await run_blocking_with_backpressure(volume.confirm_start, sandbox.id)
             await self._python(sandbox, _SETUP)
             now = dt.datetime.now(dt.timezone.utc)
             info = BoxSessionInfo(
@@ -225,6 +267,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
                 network=spec.network,
                 host_path_mode=spec.host_path_mode,
                 persistent=spec.persistent,
+                durable_workspace=spec.durable_workspace,
                 cpus=spec.cpus,
                 memory_mb=spec.memory_mb,
                 pids_limit=spec.pids_limit,
@@ -244,9 +287,6 @@ class OpenSandboxBackend(BaseSandboxBackend):
             raise
         self._clients[sandbox.id] = _Remote(sandbox, expires_at, idle)
         return info
-
-    async def start_durable_session(self, spec: BoxSpec, owner: str) -> BoxSessionInfo:
-        raise BoxValidationError("OpenSandbox does not support durable workspaces")
 
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         remote = self._clients.get(session.backend_session_id)

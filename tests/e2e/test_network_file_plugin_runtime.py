@@ -4,7 +4,7 @@ Run on Linux with LANGBOT_NETWORK_PLUGIN_E2E=1 and an in-tree SDK installed.
 LANGBOT_CORE_NETWORK_BACKEND selects host (default), docker, nsjail, opensandbox or e2b. The latter
 uses E2B_API_KEY/API_URL/SANDBOX_URL/TEMPLATE; nsjail uses the existing delegated
 LANGBOT_NSJAIL_CGROUP_V1_PARENT. No test client or dispatcher replacement is used.
-Set LANGBOT_NETWORK_AGENT_WORKSPACES=1 with docker to also check private Agent
+Set LANGBOT_NETWORK_AGENT_WORKSPACES=1 with docker or opensandbox to also check private Agent
 directory isolation across a full Core and Box restart.
 """
 
@@ -79,6 +79,12 @@ def runner_e2e_tmpdir(network_process_env):
         # rmdir also verifies transient snapshots did not survive run cleanup.
         if os.environ.get('LANGBOT_NETWORK_AGENT_WORKSPACES') == '1':
             durable = directory / 'data/box/workspaces/.langbot-durable-workspaces'
+            if os.environ.get('LANGBOT_CORE_NETWORK_BACKEND') == 'opensandbox':
+                from langbot_plugin.box.opensandbox_workspace import OpenSandboxWorkspace
+
+                for receipt in durable.glob('*.opensandbox'):
+                    generation = json.loads(receipt.read_text())['generation']
+                    OpenSandboxWorkspace(receipt.with_suffix(''), generation).delete()
             for snapshots in durable.glob('*/.langbot-snapshots'):
                 snapshots.rmdir()
         # Runtime seals dependency directories; all processes using this owned tree have stopped.
@@ -239,7 +245,9 @@ def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_po
     if backend == 'opensandbox':
         config['box']['local']['profile'] = 'network_extended'
     if os.environ.get('LANGBOT_NETWORK_AGENT_WORKSPACES') == '1':
-        assert backend == 'docker', 'the Agent workspace acceptance path requires Docker'
+        assert backend in {'docker', 'opensandbox'}
+        if backend == 'opensandbox':
+            config['box']['workspace_storage'] = {'provider': 'opensandbox'}
         config['box']['agent_workspaces'] = {'enabled': True}
     if backend == 'nsjail':
         parent = os.environ.get('LANGBOT_NSJAIL_CGROUP_V1_PARENT')
@@ -648,7 +656,9 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     roundtrip()
     assert source_requests == ['/input.bin', '/input.bin'], source_requests
 
-    if backend in {'e2b', 'opensandbox'}:
+    if workspace and backend == 'opensandbox':
+        assert not _data(client.get('/api/v1/box/sessions', headers=headers))
+    elif backend in {'e2b', 'opensandbox'}:
         sessions = _data(client.get('/api/v1/box/sessions', headers=headers))
         assert len(sessions) == 1
         _provider_presence(sessions[0], True, runner_langbot_process.e2b_config)

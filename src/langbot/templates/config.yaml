@@ -550,11 +550,13 @@ box:
     assistant_sandbox_retention_days: 30
     # Enable private checkpoints and restore on first access after a placement hand-off.
     assistant_workspace_checkpoints: false
-    # Storage for the self-hosted assistant's persistent workspace only.
+    # Storage for the self-hosted assistant and private Agent workspaces.
     # 'juicefs' requires a prepared Linux Docker or nsjail Box Runtime and no checkpoints.
     # Mounts and credentials belong on the Runtime. Set BOX__WORKSPACE_STORAGE__PROVIDER to override.
     workspace_storage:
-        provider: local  # 'local' or 'juicefs'
+        # OpenSandbox named volumes require LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1 on
+        # Box Runtime and Docker CLI access to the OpenSandbox server's daemon.
+        provider: local  # 'local', 'juicefs' or 'opensandbox'
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.
         image: ''  # Custom local sandbox image. Leave empty to use the profile default.

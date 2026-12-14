@@ -603,13 +603,22 @@ Box can execute through multiple sandbox backends:
 - Docker/Podman through the local CLI backend path.
 - nsjail for local Linux sandboxing.
 - E2B for remote cloud sandboxes.
-- OpenSandbox for explicitly selected remote ephemeral sessions. Only Box Runtime
+- OpenSandbox for explicitly selected remote sessions. Only Box Runtime
   reads its service key file and resolves the image. The optional SDK streams
   bounded command output. Timeouts, cancellation and interrupted streams retire
   the sandbox. The provider lease bounds orphan lifetime after a crash.
   Transfers stage bytes outside the command user's workspace and use the same
   descriptor-relative helpers as local Box. Verified artifacts are atomically
   published as root-owned read-only trees.
+  With `workspace_storage.provider=opensandbox` and the process-level
+  `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1` opt-in, Box provisions one Docker
+  volume per durable owner. OpenSandbox attaches this existing PVC to
+  `/workspace` without permission to create or remove it. The private
+  `.opensandbox` receipt records its random ownership label and placement.
+  A missing, mismatched or attached volume blocks replacement and deletion.
+  For an unconfirmed start, preserve the receipt and inspect the associated
+  OpenSandbox creation and Docker consumers before any manual reconciliation.
+  Reset verifies the owner again and removes only the detached volume.
 - Host processes for explicitly opted-in, trusted local development without
   sandbox isolation.
 

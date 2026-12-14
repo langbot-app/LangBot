@@ -49,7 +49,7 @@ Box 可以跑在**本机容器**、**云端沙箱**，也可以直接使用 **Bo
 | `local`（默认） | 本机容器 | 自动从 Docker / Nsjail 里选可用的（Docker 优先） |
 | `docker` | 本机容器 | 强制使用 Docker，需要 Docker daemon |
 | `nsjail` | 本机容器 | 强制使用 Nsjail（仅 Linux），不支持自定义镜像 |
-| `opensandbox` | 自托管服务 | 在 OpenSandbox 中运行临时会话 |
+| `opensandbox` | 自托管服务 | 支持临时会话和单机 Docker 持久卷 |
 | `e2b` | 云端 | 使用 [E2B](https://e2b.dev) 云沙箱，需要 API Key |
 | `host` | Box Runtime 主机 | 直接以 Box Runtime 用户权限启动本机进程；仅支持 POSIX 系统且需要 `sh` |
 
@@ -170,7 +170,30 @@ box:
 
 镜像由 Box 管理员指定，需使用可信的 Linux 镜像，包含 Bash、Python 3，并允许以 root 初始化。用户命令以 UID 65534 执行。`network_extended` 允许联网和写入根文件系统，会影响同一部署下其他工作区。已有离线或只读要求的环境应独立部署。
 
-可以在工作区执行环境选择 OpenSandbox，也可以设置为实例默认后端。连接检查只查询沙箱列表，第一次执行才创建沙箱。会话内可复用文件，删除会话、取消执行、命令超时或空闲过期会回收沙箱。支持只读 Skill 包和命令前后的工作区配额检查。CPU、内存由 OpenSandbox 分配，进程数上限在服务端配置。暂不支持持久工作区、托管进程（包括 stdio MCP）和 Cloud 托管准入。
+可以在工作区执行环境选择 OpenSandbox，也可以设置为实例默认后端。连接检查只查询沙箱列表，第一次执行才创建沙箱。会话内可复用文件，删除会话、取消执行、命令超时或空闲过期会回收沙箱。支持只读 Skill 包和命令前后的工作区配额检查。CPU、内存由 OpenSandbox 分配，进程数上限在服务端配置。暂不支持托管进程（包括 stdio MCP）和 Cloud 托管准入。
+
+### 在单机 Docker 上保留项目
+
+默认会话的文件随容器回收。若要让助手和 Agent 私聊在新容器中继续使用项目，确保 Box Runtime 与 OpenSandbox 服务访问**同一个 Docker 守护进程**。只有可信的 Box Runtime 需要 Docker CLI 和管理卷的权限。不要把 Docker 套接字挂进用户沙箱。
+
+在 Box Runtime 的启动环境设置 `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1`，保留上面的连接配置，将以下字段合并到现有 `box` 配置并重启。只需要助手持久工作区时，可以省略 `agent_workspaces`。
+
+```yaml
+box:
+  backend: opensandbox
+  local:
+    profile: network_extended
+  workspace_storage:
+    provider: opensandbox
+  agent_workspaces:
+    enabled: true
+    max_directories: 32
+    retention_days: 30
+```
+
+Box 为不同的工作区和私聊分别管理命名卷，容器退出后保留 `/workspace`。将项目和虚拟环境都放在此目录，例如 `python3 -m venv /workspace/.venv`。镜像需要包含 venv 模块。容器的系统目录、`/tmp` 和运行中的进程不会保留。更换镜像时要检查依赖兼容性。
+
+同时保留 Box 数据目录和 Docker 卷。助手重置或过期清理会删除对应卷。此模式无需 FUSE，不支持跨主机迁移、JuiceFS 或助手检查点。已有工作区不会自动迁移。
 
 ## 云端后端配置（box.e2b.*）
 

@@ -253,7 +253,7 @@ In `sdk/`:
 
 - `src/langbot_plugin/box/server.py` implements `lbp box` and the WebSocket endpoints on `:5410`.
 - `src/langbot_plugin/box/runtime.py` owns sandbox sessions, Runtime-private workspaces, artifact cache mounts, quotas, and managed processes.
-- `backend.py`, `nsjail_backend.py`, `e2b_backend.py` and `opensandbox_backend.py` implement sandbox backends. OpenSandbox is opt-in and uses Runtime-owned connection settings and ephemeral remote workspaces.
+- `backend.py`, `nsjail_backend.py`, `e2b_backend.py` and `opensandbox_backend.py` implement sandbox backends. OpenSandbox uses Runtime-owned connection settings. Optional single-host named volumes preserve assistant and private Agent workspaces.
 - `src/langbot_plugin/skill_store.py` is consumed by Core, not Box. Activation
   pins the first revision for a run in Host-owned run ledger metadata; instructions,
   resource reads, execution mounts, and revision-scoped dependency state use that

@@ -34,7 +34,11 @@ class AgentWorkspaceTurn:
     @classmethod
     def for_run(cls, ap, query, run_id, context, event, native, binding, installation, state_context):
         """Only a bot-routed private message has a trusted, stable conversation owner."""
-        if not isinstance(native, MessageReceivedEvent) or query._sandbox_backend not in ('docker', 'nsjail'):
+        if not isinstance(native, MessageReceivedEvent) or query._sandbox_backend not in (
+            'docker',
+            'nsjail',
+            'opensandbox',
+        ):
             return None
         config = _get_box_config(ap)
         if config.get('agent_workspaces', {}).get('enabled') is not True:
@@ -107,6 +111,8 @@ class AgentWorkspaceTurn:
             not status.get('available')
             or not required <= features
             or ('juicefs_workspace' in features) != (self.provider == 'juicefs')
+            or ('opensandbox_workspace' in features) != (self.provider == 'opensandbox')
+            or (self.backend == 'opensandbox') != (self.provider == 'opensandbox')
         ):
             raise BoxValidationError(t('Agent workspaces require a matching Box Runtime and storage provider'))
         self.quota_mb = await box.assistant._quota(context)

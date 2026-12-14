@@ -122,3 +122,22 @@ async def test_cleanup_sees_use_by_current_lock_holder(sandbox):
         stored[('ws', LAST_USED_KEY)] = NOW.isoformat()
     assert not await cleanup
     client.delete_durable_workspace.assert_not_called()
+
+
+async def test_opensandbox_retention_retries_if_a_turn_reopened(sandbox):
+    item, stored, client = sandbox
+    item.ap.instance_config.data['box'] = {
+        'backend': 'opensandbox',
+        'local': {'profile': 'network_extended'},
+        'workspace_storage': {'provider': 'opensandbox'},
+    }
+    spec = SimpleNamespace(backend='opensandbox')
+    item._spec.return_value = ('execution', spec)
+    old = (NOW - datetime.timedelta(days=40)).isoformat()
+    stored['ws', LAST_USED_KEY] = old
+    client.delete_durable_workspace.side_effect = [False, True]
+    assert not await item.cleanup_idle(CTX, now=NOW)
+    client.delete_durable_workspace.assert_awaited_once_with(spec, action_context='action', only_if_asleep=True)
+    assert stored['ws', LAST_USED_KEY] == old
+    assert await item.cleanup_idle(CTX, now=NOW)
+    assert not await item.last_used('ws')

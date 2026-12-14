@@ -44,6 +44,7 @@ from .workspace_storage import (
 from .e2b_recovery import ManagedE2BRecovery
 from .nsjail_backend import NsjailBackend
 from .opensandbox_backend import OpenSandboxBackend
+from .opensandbox_workspace import OpenSandboxWorkspace
 from .errors import (
     BoxAdmissionError,
     BoxBackendUnavailableError,
@@ -2672,7 +2673,11 @@ done
             volume = self._durable_volume(context, spec.durable_workspace)
             if not await self._artifact_work(volume.needs_reset):
                 return
+        remote_volume = None
+        if self._storage is OpenSandboxWorkspace:
+            remote_volume = self._durable_volume(context, spec.durable_workspace)
         delete_workspace = getattr(backend, "delete_durable_workspace", None)
+        delete_after_stop = remote_volume is not None or delete_workspace is not None
         async with self._lock:
             matching = {
                 session_id: session
@@ -2689,20 +2694,23 @@ done
                 == owner_key
             }
             if any(
-                isinstance(s.volume, MountedWorkspace)
+                isinstance(s.volume, (MountedWorkspace, OpenSandboxWorkspace))
                 and s.volume.generation > context.placement_generation
                 for s in matching.values()
             ):
                 raise BoxSessionConflictError(
                     f"Cannot reset a newer {self._storage.label} placement"
                 )
-            if delete_workspace is not None:
+            if delete_after_stop:
                 for session in matching.values():
                     session.info._durable_purge = True
         for session_id in matching:
-            if delete_workspace is not None or session_id != spec.session_id:
+            if delete_after_stop or session_id != spec.session_id:
                 with contextlib.suppress(BoxSessionNotFoundError):
                     await self.delete_session(session_id)
+        if isinstance(remote_volume, OpenSandboxWorkspace):
+            await self._artifact_work(remote_volume.delete)
+            return
         if delete_workspace is not None:
             await delete_workspace(self._durable_owner(context, spec.durable_workspace))
             return
@@ -3775,8 +3783,15 @@ done
                 cancelled = False
                 try:
                     if backend.name == "opensandbox":
-                        # The remote sandbox owns its workspace for the session's lifetime.
                         backend_spec = spec
+                        if spec.durable_workspace:
+                            volume = self._durable_volume(
+                                context, spec.durable_workspace
+                            )
+                            if not isinstance(volume, OpenSandboxWorkspace):
+                                raise BoxValidationError(
+                                    "OpenSandbox requires its own workspace storage provider"
+                                )
                     elif backend.name == "e2b":
                         backend_spec = spec.model_copy(
                             update={
@@ -3845,7 +3860,11 @@ done
                                 self._usage_outbox.ensure_writable
                             )
                         recovery_owner = None
-                        if spec.durable_workspace:
+                        if isinstance(volume, OpenSandboxWorkspace):
+                            info = await backend.start_volume_session(
+                                backend_spec, volume, self.max_workspace_entries
+                            )
+                        elif spec.durable_workspace:
                             info = await backend.start_durable_session(
                                 backend_spec,
                                 self._durable_owner(context, spec.durable_workspace),
