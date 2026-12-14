@@ -10,6 +10,18 @@ from langbot.pkg.persistence import mgr as _persistence_mgr  # noqa: F401
 from langbot.pkg.persistence.databases import postgresql
 
 
+def test_checkout_preserves_live_driver_errors():
+    failure = RuntimeError('query failed')
+
+    def fail(probe):
+        raise failure
+
+    connection = SimpleNamespace(run_async=fail, driver_connection=SimpleNamespace(is_closed=lambda: False))
+    with pytest.raises(RuntimeError) as error:
+        postgresql._ping_asyncpg(connection, None, None)
+    assert error.value is failure
+
+
 @pytest.mark.asyncio
 async def test_postgresql_manager_parses_explicit_url_without_string_reassembly(monkeypatch) -> None:
     captured = None

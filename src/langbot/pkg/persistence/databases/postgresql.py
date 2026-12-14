@@ -15,6 +15,18 @@ MAX_LOCK_TIMEOUT_MS = 60_000
 MAX_IDLE_TRANSACTION_TIMEOUT_MS = 300_000
 
 
+def _ping_asyncpg(connection, _record, _proxy):
+    """Probe a pooled connection in one simple query before the tenant transaction."""
+    try:
+        # No parameters or prepared statement. The asyncpg dialect's normal
+        # ping needs BEGIN, a probe and ROLLBACK for transaction poolers.
+        connection.run_async(lambda driver: driver.execute('SELECT 1'))
+    except Exception as exc:
+        if connection.driver_connection.is_closed():
+            raise sqlalchemy.exc.InvalidatePoolError('PostgreSQL checkout disconnected') from exc
+        raise
+
+
 @database.manager_class('postgresql')
 class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
     """PostgreSQL database manager"""
@@ -126,15 +138,18 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
                     'idle_in_transaction_session_timeout': str(self.idle_transaction_timeout_ms),
                 }
             }
+        simple_ping = self.persistence_mode == 'oss_compat' and engine_url.drivername == 'postgresql+asyncpg'
         self.engine = sqlalchemy_asyncio.create_async_engine(
             engine_url,
             pool_size=self.pool_size,
             max_overflow=self.max_overflow,
             pool_timeout=self.pool_timeout_seconds,
             pool_recycle=self.pool_recycle_seconds,
-            pool_pre_ping=True,
+            pool_pre_ping=not simple_ping,
             **({'connect_args': connect_args} if connect_args else {}),
         )
+        if simple_ping:
+            sqlalchemy.event.listen(self.engine.sync_engine, 'checkout', _ping_asyncpg)
 
     def resource_stats(self) -> dict[str, int]:
         """Return aggregate pool gauges without exposing connection details."""

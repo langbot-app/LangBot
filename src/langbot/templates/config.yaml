@@ -191,9 +191,9 @@ database:
     use: sqlite
     sqlite:
         path: 'data/langbot.db'
-        # Experimental: queue Artifact publication, Ledger and monitoring writes within this Core process.
-        # Set to artifact_ledger to leave monitoring writes out of the queue.
-        experimental_write_queue: false
+        # Queue Artifact, Ledger and monitoring writes, with a separate queue for message status updates.
+        # true serializes all three, artifact_ledger serializes only the first two, false disables admission.
+        experimental_write_queue: split
         experimental_write_timing: false
     postgresql:
         # Optional SQLAlchemy URL (postgresql[+asyncpg]://...). When set, it

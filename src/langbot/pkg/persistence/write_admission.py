@@ -32,8 +32,12 @@ class _WriterQueue(asyncio.Lock):
         super().release()
 
 
-def enable_sqlite_write_queue(engine: AsyncEngine, *, monitoring=True) -> None:
-    engine.update_execution_options(langbot_sqlite_write_queue=_WriterQueue(), langbot_queue_monitoring=monitoring)
+def enable_sqlite_write_queue(engine: AsyncEngine, *, monitoring=True, separate_status=False) -> None:
+    engine.update_execution_options(
+        langbot_sqlite_write_queue=_WriterQueue(),
+        langbot_queue_monitoring=monitoring,
+        langbot_status_queue=_WriterQueue() if separate_status else None,
+    )
 
 
 @dataclass
@@ -134,6 +138,13 @@ def write_slot(engine: AsyncEngine, operation: str = 'ledger', *, reuse_owned: b
     queue = options.get('langbot_sqlite_write_queue')
     if operation.startswith('monitoring.') and not options.get('langbot_queue_monitoring'):
         queue = None
+    status_queue = options.get('langbot_status_queue')
+    if queue is not None and status_queue is not None:
+        # Keep the deadline-bound UPDATE out of the ledger backlog. A nested
+        # write must still see the slot the current task already owns.
+        task = asyncio.current_task()
+        if status_queue.owner is task or (operation == 'monitoring.update_message_status' and queue.owner is not task):
+            queue = status_queue
     if reuse_owned and queue is not None and queue.owner is asyncio.current_task():
         queue = None
     slot = queue or nullcontext()

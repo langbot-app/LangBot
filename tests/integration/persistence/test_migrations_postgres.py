@@ -255,6 +255,30 @@ async def postgres_engine(postgres_url):
     await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_oss_checkout_replaces_disconnected_driver_before_tenant_transaction(postgres_url):
+    from langbot.pkg.persistence.databases.postgresql import PostgreSQLDatabaseManager
+
+    app = _application_for_postgres_url(postgres_url, 'postgres-checkout')
+    manager = PostgreSQLDatabaseManager(app, url_override=sa.engine.make_url(postgres_url))
+    manager.persistence_mode = 'oss_compat'
+    await manager.initialize()
+    engine = manager.get_engine()
+    try:
+        async with engine.connect() as conn:
+            driver = (await conn.get_raw_connection()).driver_connection
+            assert not driver.is_in_transaction()
+            assert await conn.scalar(sa.text('SELECT 1')) == 1
+        await driver.close()
+        async with engine.connect() as conn:
+            replacement = (await conn.get_raw_connection()).driver_connection
+            assert replacement is not driver
+            assert not replacement.is_in_transaction()
+            assert await conn.scalar(sa.text('SELECT 1')) == 1
+    finally:
+        await engine.dispose()
+
+
 @pytest.fixture
 async def clean_tables(postgres_engine):
     """Drop all tables before and after each test for isolation."""
