@@ -450,6 +450,34 @@ const viVN = {
     close: 'Đóng',
   },
   assistant: {
+    approvalMode: {
+      label: 'Chế độ phê duyệt',
+      current: 'Chế độ phê duyệt: {{mode}}',
+      default: 'Mặc định',
+      scopeHint:
+        'Áp dụng cho cuộc trò chuyện này. Cuộc trò chuyện mới sẽ dùng lựa chọn gần nhất của bạn.',
+      auto: 'Tự động',
+      autoDescription:
+        'Chạy mọi bước, kể cả thay đổi, và chỉ dừng khi bạn cần chọn phương án.',
+      pre_approval: 'Phê duyệt trước',
+      pre_approvalDescription:
+        'Hỏi trước mỗi thay đổi. Thao tác nguy hiểm cần xác nhận thêm.',
+      checkpoint: 'Điểm kiểm tra',
+      checkpointDescription:
+        'Bạn phê duyệt kế hoạch trước. Thay đổi trong kế hoạch tự chạy; bước nguy hiểm hoặc ngoài kế hoạch sẽ dừng chờ bạn.',
+      unsupported: 'Máy chủ này chưa hỗ trợ chế độ phê duyệt.',
+      saveFailed: 'Không thể đổi chế độ phê duyệt.',
+      autoApproved: 'Đã tự chạy',
+      autoApprovedHint: 'Đã chạy mà không hỏi theo chế độ phê duyệt.',
+      confirmDangerous:
+        'Tôi hiểu thao tác này nguy hiểm và có thể không hoàn tác được.',
+      planTitle: 'Phê duyệt kế hoạch này',
+      planHint:
+        'Sau đó, các thay đổi trong kế hoạch sẽ tự chạy. Các bước nguy hiểm hoặc ngoài kế hoạch vẫn dừng lại để bạn xác nhận.',
+      outsidePlanTitle: 'Xác nhận các bước ngoài kế hoạch',
+      outsidePlanHint:
+        'Các thay đổi trong kế hoạch đã duyệt đã được thực hiện. Các bước dưới đây nằm ngoài kế hoạch hoặc nguy hiểm nên cần bạn xác nhận.',
+    },
     feedback: {
       up: 'Hữu ích',
       down: 'Không hữu ích',

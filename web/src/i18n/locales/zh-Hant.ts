@@ -423,6 +423,31 @@ const zhHant = {
     close: '關閉',
   },
   assistant: {
+    approvalMode: {
+      label: '審批模式',
+      current: '審批模式：{{mode}}',
+      default: '預設',
+      scopeHint: '對目前對話生效，新對話會沿用你上次的選擇。',
+      auto: '自動',
+      autoDescription:
+        '自動執行所有步驟（包括修改），只在需要你決策方案時停下。',
+      pre_approval: '預先審批',
+      pre_approvalDescription: '每次修改前先徵求同意，危險操作需要再次確認。',
+      checkpoint: '檢查點',
+      checkpointDescription:
+        '先由你批准計畫。計畫內的修改自動執行，危險或計畫外的步驟會停下等你。',
+      unsupported: '目前伺服器尚不支援審批模式。',
+      saveFailed: '切換審批模式失敗。',
+      autoApproved: '已自動執行',
+      autoApprovedHint: '依審批模式未經詢問直接執行。',
+      confirmDangerous: '我了解此操作有危險，且可能無法復原。',
+      planTitle: '確認這個計畫',
+      planHint:
+        '核准後，計畫內的修改會自動執行；危險或計畫外的操作仍會暫停等你確認。',
+      outsidePlanTitle: '計畫外的步驟需要確認',
+      outsidePlanHint:
+        '計畫內的修改已自動執行。下面的步驟不在已核准的計畫中或有危險，需要你再次確認。',
+    },
     feedback: {
       up: '有幫助',
       down: '沒幫助',

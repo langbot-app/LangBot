@@ -461,6 +461,34 @@ const esES = {
     close: 'Cerrar',
   },
   assistant: {
+    approvalMode: {
+      label: 'Modo de aprobación',
+      current: 'Modo de aprobación: {{mode}}',
+      default: 'Predeterminado',
+      scopeHint:
+        'Se aplica a esta conversación. Las nuevas conversaciones empiezan con tu última elección.',
+      auto: 'Automático',
+      autoDescription:
+        'Ejecuta todos los pasos, incluidos los cambios, y solo se detiene cuando debes elegir un plan.',
+      pre_approval: 'Aprobación previa',
+      pre_approvalDescription:
+        'Pregunta antes de cada cambio. Las operaciones peligrosas requieren una confirmación adicional.',
+      checkpoint: 'Punto de control',
+      checkpointDescription:
+        'Primero apruebas un plan. Los cambios del plan se ejecutan solos; los pasos peligrosos o fuera del plan se detienen.',
+      unsupported: 'Este servidor aún no admite modos de aprobación.',
+      saveFailed: 'No se pudo cambiar el modo de aprobación.',
+      autoApproved: 'Ejecutado automáticamente',
+      autoApprovedHint: 'Se ejecutó sin preguntar por el modo de aprobación.',
+      confirmDangerous:
+        'Entiendo que esta operación es peligrosa y puede no ser reversible.',
+      planTitle: 'Aprobar este plan',
+      planHint:
+        'Los cambios de este plan se ejecutarán solos. Los pasos peligrosos o no planificados seguirán esperando tu confirmación.',
+      outsidePlanTitle: 'Confirmar pasos fuera del plan',
+      outsidePlanHint:
+        'Los cambios del plan aprobado ya se ejecutaron. Los pasos siguientes están fuera del plan o son peligrosos, así que necesitan tu confirmación.',
+    },
     feedback: {
       up: 'Útil',
       down: 'No útil',
