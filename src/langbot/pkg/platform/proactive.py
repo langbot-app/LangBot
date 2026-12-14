@@ -171,6 +171,20 @@ _CATALOG: dict[str, dict] = {
         ],
         'source': 'https://developer.work.weixin.qq.com/document/path/101463',
     },
+    'qwpad': {
+        'level': 'limited',
+        'notes': [
+            {
+                'en_US': 'Proactive text requires a signed-in WeCom employee account and a conversation '
+                'that account can message.',
+                'zh_Hans': '主动发送文字需要已登录的企业微信员工号，且该账号有权向目标会话发送消息。',
+                'zh_Hant': '主動傳送文字需要已登入的企業微信員工帳號，且該帳號有權向目標會話傳送訊息。',
+                'ja_JP': '能動的なテキスト送信には、ログイン済みの WeCom 従業員アカウントと、'
+                'そのアカウントが送信できる会話が必要です。',
+            },
+        ],
+        'source': 'https://api.qwpad.com/openapi.json',
+    },
     'wecomcs': {
         'level': 'limited',
         'notes': [
