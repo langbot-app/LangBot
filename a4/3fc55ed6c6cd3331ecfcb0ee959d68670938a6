@@ -1,0 +1,43 @@
+src/langbot/pkg/workspace/service.py
+  s_323d7cd3ce097a::t_9eaf6d42a4c1eb 3,60-62,248-250,253-260,263-271,276-285,306
+  s_323d7cd3ce097a::t_c4c74ab6f7e113 244-247,251-252,261-262
+  s_323d7cd3ce097a::t_3f5b43bb47a155 272-275
+tests/unit_tests/persistence/test_persistence_manager_boundaries.py
+  s_323d7cd3ce097a::t_699f3f79e4ee7d 177-193
+  s_323d7cd3ce097a::t_a11ba921b8d2c0 176
+src/langbot/pkg/persistence/mgr.py
+  s_323d7cd3ce097a::t_c4c74ab6f7e113 1806
+  s_323d7cd3ce097a::t_3f5b43bb47a155 1812-1813
+  s_323d7cd3ce097a::t_9eaf6d42a4c1eb 1804-1805,1807-1811,1814-1815
+tests/unit_tests/workspace/test_workspace_service.py
+  s_323d7cd3ce097a::t_3a1f51db9afd7f 3-4,188-223,235-247,249-272
+  s_323d7cd3ce097a::t_3f5b43bb47a155 226-233
+  s_323d7cd3ce097a::t_699f3f79e4ee7d 224-225,234,248
+  s_323d7cd3ce097a::t_401e09aceac741 273-274
+tests/integration/persistence/test_migrations_postgres.py
+  s_323d7cd3ce097a::t_f40222dcfb89ad 953-961
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a43fc55ed6c6cd3331ecfcb0ee959d68670938a6",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3a1f51db9afd7f": 13,
+    "t_3f5b43bb47a155": 13,
+    "t_699f3f79e4ee7d": 13,
+    "t_9eaf6d42a4c1eb": 13,
+    "t_c4c74ab6f7e113": 13,
+    "t_f40222dcfb89ad": 13
+  }
+}
