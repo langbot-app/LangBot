@@ -1,5 +1,6 @@
 import asyncio
 import io
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -22,6 +23,43 @@ async def failure(client, status, code, **fields):
     response = await client.post('/v1/render', json={'html': '<p>Hello</p>', **fields})
     assert response.status == status
     assert (await response.json())['error']['code'] == code
+
+
+@pytest.mark.asyncio
+async def test_pixel_budget(monkeypatch):
+    monkeypatch.setenv('RENDERER_MAX_PIXELS', '40000')
+    async with TestClient(TestServer(server.application())) as client:
+        job = {'html': '<body style="height:100px;margin:0">', 'device_scale_factor': 2}
+        assert (await client.post('/v1/render', json={**job, 'width': 100})).status == 200
+        await failure(client, 413, 'too_large', **job, width=101)
+
+
+@pytest.mark.asyncio
+async def test_cleanup_deadline():
+    drain = Mock()
+    await asyncio.wait_for(server.close_resource(Mock(close=asyncio.Event().wait), drain), timeout=1)
+    drain.assert_called_once_with('cleanup TimeoutError')
+
+
+@pytest.mark.asyncio
+async def test_supervisor_retries_close_and_missing_pid():
+    pool = server.Pool()
+    pool.browser = Mock(close=AsyncMock(side_effect=[RuntimeError(), None]))
+    incomplete = Mock(
+        close=AsyncMock(),
+        new_browser_cdp_session=AsyncMock(return_value=Mock(send=AsyncMock(return_value={'processInfo': []}))),
+    )
+    session = Mock(send=AsyncMock(return_value={'processInfo': [{'type': 'browser', 'id': 1}]}), detach=AsyncMock())
+    healthy = Mock(new_browser_cdp_session=AsyncMock(return_value=session))
+    supervisor = asyncio.create_task(pool.supervise(Mock(launch=AsyncMock(side_effect=[incomplete, healthy]))))
+    try:
+        await asyncio.wait_for(pool.ready.wait(), timeout=5)
+        assert pool.browser is healthy
+        incomplete.close.assert_awaited_once()
+    finally:
+        supervisor.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await supervisor
 
 
 @pytest.mark.asyncio

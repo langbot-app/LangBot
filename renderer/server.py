@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import logging
 import math
 import os
 import time
@@ -11,6 +12,7 @@ from aiohttp import web
 from playwright.async_api import Error, TimeoutError as BrowserTimeout, async_playwright
 
 MAX_IMAGE_BYTES = 10 * 1024**2
+logger = logging.getLogger(__name__)
 
 
 class Failure(Exception):
@@ -47,7 +49,15 @@ async def route_resource(route):
         await route.abort()
 
 
-async def screenshot(browser, job):
+async def close_resource(resource, drain):
+    try:
+        async with asyncio.timeout(0.2):
+            await resource.close()
+    except (TimeoutError, Error) as exc:
+        drain(f'cleanup {type(exc).__name__}')
+
+
+async def screenshot(browser, job, max_pixels, drain):
     context = await browser.new_context(
         viewport={'width': job.width, 'height': 1},
         device_scale_factor=job.device_scale_factor,
@@ -69,6 +79,9 @@ async def screenshot(browser, job):
             pixels = max(1, math.floor(height * job.device_scale_factor + 0.5))
             if pixels > 16000 or height > 16000:
                 raise Failure(413, 'too_large', 'Image height exceeds 16000')
+            width_px = max(1, math.floor(job.width * job.device_scale_factor + 0.5))
+            if width_px * pixels > max_pixels:
+                raise Failure(413, 'too_large', 'Image exceeds pixel budget')
             image = await page.screenshot(
                 type=job.format,
                 quality=job.quality if job.format == 'jpeg' else None,
@@ -80,9 +93,9 @@ async def screenshot(browser, job):
                 raise Failure(413, 'too_large', 'Image exceeds 10 MiB')
             return image, pixels
         finally:
-            await page.close()
+            await close_resource(page, drain)
     finally:
-        await context.close()
+        await close_resource(context, drain)
 
 
 class Pool:
@@ -90,6 +103,7 @@ class Pool:
         self.capacity = max(1, int(os.getenv('RENDERER_CONCURRENCY', '3')))
         self.limit = max(1, int(os.getenv('RENDERER_RESTART_EVERY', '200')))
         self.max_rss = int(os.getenv('RENDERER_MAX_RSS_MB', '900')) * 1024**2
+        self.max_pixels = int(os.getenv('RENDERER_MAX_PIXELS', '8000000'))
         self.slots = asyncio.Semaphore(self.capacity)
         self.ready = asyncio.Event()
         self.changed = asyncio.Event()
@@ -107,18 +121,20 @@ class Pool:
                     total += proc.memory_info().rss
         return total
 
-    def drain(self):
+    def drain(self, reason='disconnected'):
+        if self.ready.is_set():
+            logger.info('Scheduling browser restart: %s', reason)
         self.ready.clear()
         self.changed.set()
 
     async def supervise(self, chromium):
         while True:
             if not self.ready.is_set() and not self.inflight:
-                if self.browser:
-                    await self.browser.close()
-                    self.browser = self.process = None
-                    self.restarts += 1
                 try:
+                    if self.browser:
+                        await self.browser.close()
+                        self.browser = self.process = None
+                        self.restarts += 1
                     self.browser = await chromium.launch(
                         args=[
                             '--disable-dev-shm-usage',
@@ -136,9 +152,11 @@ class Pool:
                     )
                     await session.detach()
                     self.jobs = 0
-                    self.browser.on('disconnected', self.drain)
+                    self.browser.on('disconnected', lambda: self.drain('disconnected'))
                     self.ready.set()
-                except (Error, psutil.NoSuchProcess):
+                    logger.info('Browser ready: pid=%d restarts=%d', self.process.pid, self.restarts)
+                except Exception as exc:
+                    logger.warning('Browser restart failed: %s; retrying', type(exc).__name__)
                     await asyncio.sleep(1)
                     continue
             self.changed.clear()
@@ -156,17 +174,17 @@ class Pool:
                 self.inflight += 1
                 self.jobs += 1
                 if self.jobs >= self.limit:
-                    self.drain()
+                    self.drain('job limit')
                 try:
-                    return await screenshot(self.browser, job)
+                    return await screenshot(self.browser, job, self.max_pixels, self.drain)
                 except asyncio.CancelledError:
-                    self.drain()
+                    self.drain('job cancelled')
                     raise
                 finally:
                     self.inflight -= 1
                     self.queued += 1
                     if self.rss() >= self.max_rss:
-                        self.drain()
+                        self.drain('RSS limit')
                     self.changed.set()
         finally:
             self.queued -= 1
@@ -247,4 +265,5 @@ def application():
 
 
 if __name__ == '__main__':
-    web.run_app(application(), port=8080)
+    logging.basicConfig(level=logging.INFO)
+    web.run_app(application(), port=8080, access_log=None)

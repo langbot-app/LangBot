@@ -529,7 +529,7 @@ test("beta deployment instructions render in all six localized deployment pages"
         for (const literal of ["compose.yaml", "rockchin/langbot:beta", "langbot", "langbot_plugin_runtime", "langbot_box"]) {
           assert.ok(article.includes(`<code>${literal}</code>`), `${locale}/${page}: ${literal}`);
         }
-        assert.ok(commands.includes("docker compose --profile all pull\ndocker compose --profile all up -d"));
+        assert.ok(commands.includes("docker compose --profile default pull\ndocker compose --profile default up -d"));
       } else {
         assert.ok(commands.includes("uvx langbot@latest"));
         assert.ok(commands.includes("uvx --prerelease=allow --refresh langbot==4.11.0b3"));
