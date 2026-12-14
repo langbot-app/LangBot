@@ -1,0 +1,30 @@
+plugins/KnowledgeEngine/LangRAG/components/observability/installation.py
+  h_646b9ba2de3fc4 1-5,10,25,34-43,52,60-61,81,83-90,104-105,107-108,116,119-124
+plugins/KnowledgeEngine/LangRAG/components/observability/telemetry.py
+  h_646b9ba2de3fc4 853-859,872,882-887,992,998,1006
+plugins/KnowledgeEngine/LangRAG/components/pages/i18n/en_US.json
+  h_646b9ba2de3fc4 2,4,6,12-13,17,77,88,99,104,110,116,119-120,125,132
+plugins/KnowledgeEngine/LangRAG/components/pages/i18n/zh_Hans.json
+  h_646b9ba2de3fc4 2,4,6,12-13,17,22-23,28,33,37,46,51,77,88,99,104,107,110,113-114,116-117,119-120,125-126,129,132
+plugins/KnowledgeEngine/LangRAG/components/pages/observability.html
+  h_646b9ba2de3fc4 9-23,25,27-40,43,46-73,76-96,98-109,111-119,121,123,125-195,199,201-213,215-222,224-268,270-275,277-285,288,290-308,310-357,359-388,392-419,421,423-429,431-563,565-566,568-569,573,578,581-584,586-589,593,595-601,604-606,608-644,646-647,649,652,654-655,657,659,661-662,664-665,667,670,672-673,675,677-678,680-687,689-712,714-737,739,742,750,768,770,772,791,805,830-836,855,859-860,865,871,898,903,906-911,914,916-917,926,937,939,947,952,954,959,965,967,970,972,1004-1005,1007,1009,1016-1019,1024-1025,1037-1039,1041,1048-1049,1057,1067,1075,1082,1136-1137,1142,1153,1159-1160,1166-1171,1174-1175,1185,1187,1189-1191,1199,1202-1203,1208,1220-1224,1227-1228,1231-1234,1236-1238,1240-1246,1250,1253,1255,1257-1260,1262,1270,1273-1284,1290-1292,1294-1296,1298-1305,1337-1344
+plugins/KnowledgeEngine/LangRAG/components/pages/observability.py
+  h_646b9ba2de3fc4 10,20-21,27,31-33,36
+plugins/KnowledgeEngine/LangRAG/main.py
+  h_646b9ba2de3fc4 14,27-31
+plugins/KnowledgeEngine/LangRAG/tests/test_observability.py
+  h_646b9ba2de3fc4 10,137-138,165,176-177,204-205
+plugins/KnowledgeEngine/certification-tests/sdk_rpc_probe.py
+  h_646b9ba2de3fc4 274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e4143e021d33dd8c5f3394e8e2df4e90bf4ad0d0",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
