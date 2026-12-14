@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { UUID } from 'uuidjs';
@@ -82,6 +89,14 @@ import {
 import OwnModelSetup, {
   type OwnModelSelection,
 } from '@/app/wizard/components/OwnModelSetup';
+import {
+  AssistantSetupHint,
+  WizardNextSteps,
+  useAssistantReady,
+} from '@/app/wizard/components/onboarding';
+import { leaveWizard } from '@/app/wizard/leave';
+import { queueAssistantRequest } from '@/app/home/components/assistant/assistant-bridge';
+import type { LibraryWorkflow } from '@/app/infra/entities/space-share';
 import {
   prepareWizardBot,
   wizardBindingsIfMissing,
@@ -1083,21 +1098,7 @@ export default function WizardPage() {
   const handleSkipConfirm = useCallback(async () => {
     setIsSkipping(true);
     try {
-      if (systemInfo.wizard_status === 'none') {
-        await httpClient.updateWizardStatus('skipped');
-        systemInfo.wizard_status = 'skipped';
-      }
-      // Always clear persisted progress so re-entering starts fresh
-      await httpClient.saveWizardProgress({
-        step: 0,
-        selected_scenario: null,
-        selected_adapter: null,
-        created_bot_uuid: null,
-        created_pipeline_uuid: null,
-        bot_saved: false,
-        selected_runner: null,
-      });
-      systemInfo.wizard_progress = null;
+      await leaveWizard('skipped');
     } catch {
       toast.error(t('wizard.skipSaveError'));
       setIsSkipping(false);
@@ -1106,6 +1107,21 @@ export default function WizardPage() {
     setIsSkipping(false);
     setShowSkipConfirm(false);
     navigate('/home');
+  }, [navigate, t]);
+
+  // ---- Hand the setup to the workspace assistant instead ----
+  const assistantReady = useAssistantReady();
+  const handleAskAssistantSetup = useCallback(async () => {
+    setIsSkipping(true);
+    try {
+      await leaveWizard('skipped');
+    } catch {
+      toast.error(t('wizard.skipSaveError'));
+      setIsSkipping(false);
+      return;
+    }
+    queueAssistantRequest(t('wizard.onboarding.setupRequest'));
+    navigate('/home/bots');
   }, [navigate, t]);
 
   // ---- Render ----
@@ -1213,6 +1229,14 @@ export default function WizardPage() {
       >
         {currentStep === 0 && (
           <StepPlatform
+            assistantHint={
+              assistantReady && !createdBotUuid ? (
+                <AssistantSetupHint
+                  busy={isSkipping}
+                  onAsk={() => void handleAskAssistantSetup()}
+                />
+              ) : null
+            }
             adapters={adapters}
             selected={selectedAdapter}
             onSelect={setSelectedAdapter}
@@ -1268,7 +1292,9 @@ export default function WizardPage() {
             onRunnerConfigChange={setRunnerConfig}
           />
         )}
-        {currentStep === 3 && <StepDone />}
+        {currentStep === 3 && (
+          <StepDone botUuid={createdBotUuid} assistantReady={assistantReady} />
+        )}
       </div>
 
       {/* Footer navigation */}
@@ -1354,10 +1380,12 @@ export default function WizardPage() {
 // ---------------------------------------------------------------------------
 
 function StepPlatform({
+  assistantHint,
   adapters,
   selected,
   onSelect,
 }: {
+  assistantHint: ReactNode;
   adapters: Adapter[];
   selected: string | null;
   onSelect: (name: string) => void;
@@ -1398,6 +1426,7 @@ function StepPlatform({
             {t('wizard.platform.description')}
           </p>
         </div>
+        {assistantHint}
         {groupedAdapters.map((group) => (
           <div key={group.categoryId ?? 'uncategorized'} className="space-y-3">
             {group.categoryId && (
@@ -2534,7 +2563,13 @@ function StepAIEngine({
 // Step 3: Done
 // ---------------------------------------------------------------------------
 
-function StepDone() {
+function StepDone({
+  botUuid,
+  assistantReady,
+}: {
+  botUuid: string | null;
+  assistantReady: boolean;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
 
@@ -2558,35 +2593,42 @@ function StepDone() {
 
   const [isCompleting, setIsCompleting] = useState(false);
 
-  const handleBack = useCallback(async () => {
-    setIsCompleting(true);
-    try {
-      if (systemInfo.wizard_status === 'none') {
-        await httpClient.updateWizardStatus('completed');
-        systemInfo.wizard_status = 'completed';
+  const botPage = botUuid
+    ? `/home/bots?id=${encodeURIComponent(botUuid)}`
+    : '/home/bots';
+
+  const complete = useCallback(
+    async (target: string, assistantRequest?: string) => {
+      setIsCompleting(true);
+      try {
+        await leaveWizard('completed');
+      } catch {
+        toast.error(t('wizard.completeSaveError'));
+        setIsCompleting(false);
+        return;
       }
-      // Always clear persisted progress so re-entering starts fresh
-      await httpClient.saveWizardProgress({
-        step: 0,
-        selected_scenario: null,
-        selected_adapter: null,
-        created_bot_uuid: null,
-        created_pipeline_uuid: null,
-        bot_saved: false,
-        selected_runner: null,
-      });
-      systemInfo.wizard_progress = null;
-    } catch {
-      toast.error(t('wizard.completeSaveError'));
+      if (assistantRequest) queueAssistantRequest(assistantRequest);
       setIsCompleting(false);
-      return;
-    }
-    setIsCompleting(false);
-    navigate('/home/bots');
-  }, [navigate, t]);
+      navigate(target);
+    },
+    [navigate, t],
+  );
+
+  const handleBack = useCallback(() => void complete('/home/bots'), [complete]);
+  const handleAskAssistant = useCallback(
+    () => void complete(botPage, t('wizard.onboarding.refineRequest')),
+    [botPage, complete, t],
+  );
+  const handleUseTemplate = useCallback(
+    (item: LibraryWorkflow) =>
+      void complete(
+        `/home/use-workflow?workflow=${encodeURIComponent(item.author)}/${encodeURIComponent(item.name)}`,
+      ),
+    [complete],
+  );
 
   return (
-    <div className="relative flex flex-col items-center justify-center h-full min-h-[400px]">
+    <div className="relative flex flex-col items-center justify-center min-h-full py-6">
       {/* Confetti particles */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         {particles.map((p) => (
@@ -2612,6 +2654,15 @@ function StepDone() {
         {isCompleting && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
         {t('wizard.done.backToWorkbench')}
       </Button>
+
+      <div className="mt-10 flex w-full justify-center">
+        <WizardNextSteps
+          assistantReady={assistantReady}
+          busy={isCompleting}
+          onAskAssistant={handleAskAssistant}
+          onUseTemplate={handleUseTemplate}
+        />
+      </div>
 
       <style>{`
         @keyframes wizardConfetti {

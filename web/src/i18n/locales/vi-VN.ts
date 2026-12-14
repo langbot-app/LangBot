@@ -5611,6 +5611,25 @@ const viVN = {
         'Bot của bạn đã được tạo và kết nối với Chat AI. Bạn có thể quản lý nó từ bàn làm việc.',
       backToWorkbench: 'Quay lại bàn làm việc',
     },
+    onboarding: {
+      askTitle: 'Chưa biết bắt đầu từ đâu? Để trợ lý thiết lập giúp',
+      askDescription:
+        'Cho trợ lý biết bot sẽ hoạt động ở đâu và dùng để làm gì. Trợ lý sẽ tạo và cấu hình từng bước.',
+      askButton: 'Thiết lập cùng trợ lý',
+      setupRequest:
+        'Tôi mới dùng LangBot và muốn kết nối một chatbot. Trước tiên hãy hỏi tôi muốn dùng nền tảng nào và bot dùng để làm gì, sau đó giúp tôi tạo bot và cấu hình trả lời từng bước.',
+      nextTitle: 'Tiếp theo',
+      refineTitle: 'Hoàn thiện bot cùng trợ lý',
+      refineDescription:
+        'Kiểm tra bot vừa kết nối và thêm prompt nhân vật, cơ sở tri thức hoặc quy tắc trả lời.',
+      refineButton: 'Mở trợ lý',
+      refineRequest:
+        'Tôi vừa kết nối bot này qua bắt đầu nhanh. Hãy kiểm tra cấu hình, cho tôi biết nên cải thiện gì tiếp (ví dụ prompt nhân vật, cơ sở tri thức hoặc quy trình tự động) và giúp tôi làm bước đầu tiên.',
+      templatesTitle: 'Bắt đầu từ mẫu',
+      templatesDescription:
+        'Quy trình có sẵn do cộng đồng chia sẻ. Chọn một mẫu để mở trong trình chỉnh sửa.',
+      browseTemplates: 'Xem tất cả mẫu',
+    },
   },
   addExtension: {
     installTitle: 'Cài đặt {{type}}',

@@ -5634,6 +5634,25 @@ const enUS = {
         'Your bot has been created and connected to its chat. You can now manage it from the workbench.',
       backToWorkbench: 'Back to Workbench',
     },
+    onboarding: {
+      askTitle: 'Not sure where to start? Let the assistant set it up',
+      askDescription:
+        'Tell it where the bot should live and what it should do. The assistant creates and configures it step by step.',
+      askButton: 'Set up with the assistant',
+      setupRequest:
+        "I'm new to LangBot and want to connect a chat bot. First ask me which platform I want to use and what the bot is for, then help me create the bot and set up its replies step by step.",
+      nextTitle: 'What to do next',
+      refineTitle: 'Refine your bot with the assistant',
+      refineDescription:
+        'Review the bot you just connected and add a persona prompt, a knowledge base or reply rules.',
+      refineButton: 'Open the assistant',
+      refineRequest:
+        'I just connected this bot through the quick start. Please review its setup, tell me what to improve next (for example a persona prompt, a knowledge base or an automation workflow), and help me with the first step.',
+      templatesTitle: 'Start from a template',
+      templatesDescription:
+        'Ready-made workflows shared by the community. Pick one to open it in the editor.',
+      browseTemplates: 'Browse all templates',
+    },
   },
   addExtension: {
     installTitle: 'Install {{type}}',

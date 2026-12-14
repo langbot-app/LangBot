@@ -81,7 +81,12 @@ import { type AssistantTool, useToolLabel } from './AssistantToolResult';
 import { ShellBarContext } from '../app-shell/shell-bar';
 import AssistantSandbox from './AssistantSandbox';
 import AssistantTurn from './AssistantTurn';
-import { onAskAssistant, onStopAssistant } from './assistant-bridge';
+import {
+  onAskAssistant,
+  onStopAssistant,
+  takeQueuedAssistantRequest,
+} from './assistant-bridge';
+import { usableAssistantModels } from './assistant-models';
 import PageChip, { useMessagePage } from './PageChip';
 import type { Conversation, Rating, TurnFeedback } from './types';
 import { useAssistantChanges } from './useAssistantChanges';
@@ -131,15 +136,7 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
       try {
         const { models } = await backendClient.getProviderLLMModels();
         if (active && currentCheck === latestCheck) {
-          const usableModels = models.filter(
-            (model) =>
-              !!model.uuid?.trim() &&
-              model.abilities?.includes('func_call') &&
-              (model.provider?.requester !==
-                LANGBOT_MODELS_PROVIDER_REQUESTER ||
-                (userInfo?.account_type === 'space' &&
-                  !systemInfo.disable_models_service)),
-          );
+          const usableModels = usableAssistantModels(models);
           setAvailable(usableModels.length > 0);
           setModels(
             usableModels.map(({ uuid, name, provider }) => ({
@@ -531,18 +528,21 @@ function AssistantPanel({
       window.requestAnimationFrame(() => input.current?.focus());
   }
 
-  useEffect(
-    () =>
-      onAskAssistant((request) => {
-        setText(request);
-        expand();
-        window.requestAnimationFrame(() => {
-          input.current?.focus();
-          input.current?.setSelectionRange(request.length, request.length);
-        });
-      }),
-    [],
-  );
+  useEffect(() => {
+    function fill(request: string) {
+      setText(request);
+      expand();
+      window.requestAnimationFrame(() => {
+        input.current?.focus();
+        input.current?.setSelectionRange(request.length, request.length);
+      });
+    }
+    const stop = onAskAssistant(fill);
+    // Handed over by the quick start before the workbench existed.
+    const queued = takeQueuedAssistantRequest();
+    if (queued) fill(queued);
+    return stop;
+  }, []);
 
   useAssistantChanges(conversation);
   const { place, page, leaveOut } = useMessagePage();

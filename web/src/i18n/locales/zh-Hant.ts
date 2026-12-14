@@ -5318,6 +5318,25 @@ const zhHant = {
       description: '機器人已建立並連接到 AI 聊天。你現在可以在工作台中管理它。',
       backToWorkbench: '返回工作台',
     },
+    onboarding: {
+      askTitle: '不確定怎麼選？讓助手帶你接入',
+      askDescription:
+        '說說你想把機器人接到哪裡、用來做什麼，助手會一步步幫你建立和設定。',
+      askButton: '讓助手幫我',
+      setupRequest:
+        '我第一次使用 LangBot，想接入一個聊天機器人。請先問我要接入哪個平台、用來做什麼，然後一步步幫我建立機器人並設定好回覆。',
+      nextTitle: '接下來可以',
+      refineTitle: '讓助手幫你完善機器人',
+      refineDescription:
+        '檢查剛接入的機器人，補上人設提示詞、知識庫或自動回覆規則。',
+      refineButton: '開啟助手',
+      refineRequest:
+        '我剛透過快速開始接入了這個機器人。請檢查它的設定，告訴我接下來可以怎麼完善（例如人設提示詞、知識庫、自動化工作流），並幫我做第一步。',
+      templatesTitle: '從模板市場開始',
+      templatesDescription:
+        '社群分享的現成工作流，選一個即可在工作台中開啟編輯。',
+      browseTemplates: '瀏覽全部模板',
+    },
   },
   addExtension: {
     installTitle: '安裝{{type}}',
