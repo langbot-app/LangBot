@@ -31,7 +31,7 @@ def _now() -> str:
 def stream_events(text: str) -> Iterator[str]:
     """Read complete SSE data events, preserving Unicode inside JSON strings."""
     data = []
-    for line in io.StringIO(text, newline=None):
+    for line in io.StringIO(text.removeprefix('\ufeff'), newline=None):
         line = line.removesuffix('\n')
         if not line:
             if data:

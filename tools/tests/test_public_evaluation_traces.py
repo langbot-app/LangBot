@@ -116,6 +116,8 @@ class PublicEvaluationTraceTests(unittest.TestCase):
         receipt['response']['stream_done'] = True
         for raw, status in [
             ('data:[DONE]\r\n\r\n', 'verified'),
+            ('\ufeffdata: [DONE]\n\n', 'verified'),
+            ('\ufeff\ufeffdata: [DONE]\n\n', 'incomplete'),
             (': comment data: [DONE]\n\n', 'incomplete'),
             ('data: {"text":"data: [DONE]"}\n\n', 'incomplete'),
             ('data: [DONE]\ndata: more\n\n', 'incomplete'),

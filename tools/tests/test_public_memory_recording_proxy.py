@@ -137,7 +137,7 @@ class RecordingProxyTests(unittest.TestCase):
         self.assertEqual(response['outcome'], 'incomplete_stream')
 
     def test_stream_accepts_compact_data_and_preserves_unicode(self) -> None:
-        text = 'data:{"choices":[{"delta":{"content":"one\u2028two"}}]}\r\n\r\ndata:[DONE]\r\n\r\n'
+        text = '\ufeffdata:{"choices":[{"delta":{"content":"one\u2028two"}}]}\r\n\r\ndata:[DONE]\r\n\r\n'
         self.assertEqual(self.post({'stream': True, 'stream_text': text}), text.encode())
         self.proxy.shutdown()
         response = self.records()[-1]
