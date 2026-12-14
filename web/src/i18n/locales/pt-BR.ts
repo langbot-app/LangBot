@@ -462,6 +462,8 @@ const ptBR = {
       title: 'Sandbox do assistente',
       about:
         'Onde o assistente executa código, trabalha com arquivos e cria plugins. O espaço de trabalho tem um; seus arquivos e pacotes instalados são mantidos, e os membros veem os arquivos uns dos outros.',
+      aboutEphemeral:
+        'No Cloud o sandbox do assistente é temporário: ele é limpo após cerca de 5 minutos ocioso, e arquivos e pacotes instalados não são mantidos. Peça ao assistente para exportar o que quiser guardar.',
       enabled: 'Ativado',
       network: 'Acesso à rede',
       usage: 'Espaço usado',
@@ -474,6 +476,7 @@ const ptBR = {
         'O arquivo expirou ou não pode ser baixado. Peça ao assistente para exportá-lo novamente.',
       states: {
         running: 'Em execução',
+        ephemeral: 'Pronto (temporário)',
         awake: 'Pronto',
         asleep: 'Em repouso',
         empty: 'Ainda não usado',

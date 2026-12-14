@@ -442,6 +442,8 @@ const viVN = {
       title: 'Sandbox của trợ lý',
       about:
         'Nơi trợ lý chạy mã, xử lý tệp và tạo plugin. Mỗi không gian làm việc có một sandbox; tệp và gói được giữ lại, thành viên thấy tệp của nhau.',
+      aboutEphemeral:
+        'Trên Cloud, sandbox của trợ lý là tạm thời: sẽ bị xóa sau khoảng 5 phút không dùng, tệp và gói đã cài không được giữ lại. Hãy nhờ trợ lý xuất ra tệp những gì bạn muốn giữ.',
       enabled: 'Bật',
       network: 'Truy cập mạng',
       usage: 'Dung lượng đã dùng',
@@ -453,6 +455,7 @@ const viVN = {
       fileGone: 'Tệp đã hết hạn hoặc không tải được. Hãy nhờ trợ lý xuất lại.',
       states: {
         running: 'Đang chạy',
+        ephemeral: 'Sẵn sàng (tạm thời)',
         awake: 'Sẵn sàng',
         asleep: 'Đang ngủ',
         empty: 'Chưa dùng',

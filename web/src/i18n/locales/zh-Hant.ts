@@ -418,6 +418,8 @@ const zhHant = {
       title: '助手沙盒',
       about:
         '助手在這裡執行程式碼、處理檔案、寫外掛。整個工作區共用一個，檔案和裝過的相依套件會一直保留，成員之間看得到彼此的檔案。',
+      aboutEphemeral:
+        '雲端的助手沙盒是臨時的：閒置約 5 分鐘後會清空，裡面的檔案和裝過的依賴不會保留。需要留下的結果，請讓助手匯出成檔案。',
       enabled: '啟用',
       network: '允許連網',
       usage: '已用空間',
@@ -429,6 +431,7 @@ const zhHant = {
       fileGone: '檔案已過期或無法下載，可以讓助手重新匯出。',
       states: {
         running: '執行中',
+        ephemeral: '可用（臨時）',
         awake: '就緒',
         asleep: '休眠',
         empty: '未使用',
