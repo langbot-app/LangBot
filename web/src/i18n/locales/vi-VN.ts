@@ -640,6 +640,15 @@ const viVN = {
       'Quyền truy cập vào mô hình đã chọn bị từ chối. Vui lòng kiểm tra quyền hoặc chuyển đổi mô hình và thử lại.',
     modelQuotaExceeded:
       'Mô hình đã chọn không đủ hạn mức. Nạp thêm tín dụng hoặc đổi mô hình và thử lại.',
+    quotaTitle: 'Không đủ tín dụng',
+    quotaLangBotModels:
+      'Tín dụng LangBot Models đã hết trước khi yêu cầu này hoàn tất. Nạp thêm để tiếp tục, hoặc chuyển sang mô hình của riêng bạn.',
+    quotaLangBotModelsMember:
+      'Tín dụng LangBot Models đã hết trước khi yêu cầu này hoàn tất. Tín dụng được tính vào tài khoản LangBot của chủ sở hữu không gian làm việc. Hãy nhờ chủ sở hữu nạp thêm, hoặc chuyển sang mô hình khác.',
+    quotaOwnModel:
+      'Nhà cung cấp của mô hình đã chọn báo không đủ hạn mức. Hãy kiểm tra số dư với nhà cung cấp đó, hoặc chuyển sang mô hình khác.',
+    quotaTopUp: 'Nạp thêm',
+    quotaModelSettings: 'Cài đặt mô hình',
     modelRequestFailed:
       'Yêu cầu tới mô hình đã chọn thất bại. Kiểm tra dịch vụ hoặc đổi mô hình và thử lại.',
     error:

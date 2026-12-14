@@ -667,6 +667,15 @@ const ptBR = {
       'O acesso ao modelo selecionado foi negado. Verifique as permissões ou troque de modelo e tente novamente.',
     modelQuotaExceeded:
       'O modelo selecionado não tem cota suficiente para esta solicitação. Adicione créditos ou troque de modelo e tente novamente.',
+    quotaTitle: 'Créditos insuficientes',
+    quotaLangBotModels:
+      'Seus créditos do LangBot Models acabaram antes de concluir esta solicitação. Recarregue para continuar ou troque para um modelo seu.',
+    quotaLangBotModelsMember:
+      'Os créditos do LangBot Models acabaram antes de concluir esta solicitação. Eles são cobrados da conta LangBot do proprietário do workspace. Peça ao proprietário para recarregar ou troque para outro modelo.',
+    quotaOwnModel:
+      'O provedor do modelo selecionado informou cota insuficiente. Verifique o saldo com esse provedor ou troque para outro modelo.',
+    quotaTopUp: 'Recarregar',
+    quotaModelSettings: 'Configurações de modelos',
     modelRequestFailed:
       'A solicitação ao modelo selecionado falhou. Verifique o serviço do modelo ou troque de modelo e tente novamente.',
     error:

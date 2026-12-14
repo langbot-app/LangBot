@@ -654,6 +654,15 @@ const esES = {
       'Se ha denegado el acceso al modelo seleccionado. Comprueba los permisos o cambia de modelo e inténtalo de nuevo.',
     modelQuotaExceeded:
       'El modelo seleccionado no tiene cuota suficiente. Añade saldo o cambia de modelo e inténtalo de nuevo.',
+    quotaTitle: 'Créditos insuficientes',
+    quotaLangBotModels:
+      'Tus créditos de LangBot Models se agotaron antes de completar esta solicitud. Recarga para continuar o cambia a un modelo propio.',
+    quotaLangBotModelsMember:
+      'Los créditos de LangBot Models se agotaron antes de completar esta solicitud. Se cobran a la cuenta de LangBot del propietario del espacio de trabajo. Pide al propietario que recargue o cambia a otro modelo.',
+    quotaOwnModel:
+      'El proveedor del modelo seleccionado informó de cuota insuficiente. Comprueba el saldo con ese proveedor o cambia a otro modelo.',
+    quotaTopUp: 'Recargar',
+    quotaModelSettings: 'Ajustes de modelos',
     modelRequestFailed:
       'Falló la solicitud al modelo seleccionado. Revisa el servicio o cambia de modelo e inténtalo de nuevo.',
     error:
