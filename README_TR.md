@@ -60,6 +60,10 @@ macOS veya Windows kullanıyorsanız [masaüstü uygulamasını](https://langbot
 
 Masaüstü uygulaması yalnızca bilgisayarınız açıkken çalışır. Botun sürekli çevrimiçi kalması gerekiyorsa yukarıdaki LangBot Cloud'u kullanın veya aşağıdaki seçeneklerle bir sunucuya kurun.
 
+<p align="center">
+<img src="res/langbot-desktop.png" alt="LangBot Desktop başlatıcısı ve LangBot hızlı başlangıç penceresi" width="720"/>
+</p>
+
 ### Tek Satırda Kendi Sunucunuza Kurulum
 
 macOS / Linux:

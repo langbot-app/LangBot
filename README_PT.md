@@ -61,6 +61,10 @@ No macOS ou no Windows, recomendamos o [app para desktop](https://langbot.app/en
 
 O app para desktop só roda enquanto o computador está ligado. Se o bot precisa ficar online o tempo todo, use o LangBot Cloud (acima) ou implante em um servidor com as opções abaixo.
 
+<p align="center">
+<img src="res/langbot-desktop.png" alt="Launcher do LangBot Desktop ao lado da janela de início rápido do LangBot" width="720"/>
+</p>
+
 ### Auto-hospedagem com um comando
 
 macOS / Linux:

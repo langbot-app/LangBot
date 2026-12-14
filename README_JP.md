@@ -61,6 +61,10 @@ macOS や Windows をお使いなら、[デスクトップ版](https://langbot.a
 
 デスクトップ版は、このパソコンの電源が入っている間だけ動きます。ボットを常時オンラインにしたい場合は、上のオンライン版を使うか、下の方法でサーバーにデプロイしてください。
 
+<p align="center">
+<img src="res/langbot-desktop.png" alt="LangBot デスクトップ版のランチャーと LangBot のクイックスタート画面" width="720"/>
+</p>
+
 ### 1 行のコマンドでセルフホスト
 
 macOS / Linux:

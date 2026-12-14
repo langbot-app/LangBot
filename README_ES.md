@@ -61,6 +61,10 @@ Si usas macOS o Windows, te recomendamos la [app de escritorio](https://langbot.
 
 La app de escritorio solo funciona mientras tu ordenador está encendido. Si el bot tiene que estar en línea todo el día, usa LangBot Cloud (arriba) o despliégalo en un servidor con las opciones de abajo.
 
+<p align="center">
+<img src="res/langbot-desktop.png" alt="Lanzador de LangBot Desktop junto a la ventana de inicio rápido de LangBot" width="720"/>
+</p>
+
 ### Instalación propia con un comando
 
 macOS / Linux:
