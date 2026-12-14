@@ -146,7 +146,9 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_UPDATE,
         )
         async def update_sandbox(request_context: RequestContext):
-            return await workspace_operation('workspace.sandbox.update', request_context, await quart.request.get_json())
+            return await workspace_operation(
+                'workspace.sandbox.update', request_context, await quart.request.get_json()
+            )
 
         @self.route(
             '/current/sandbox',

@@ -9,6 +9,7 @@ from collections import OrderedDict, deque
 from typing import Any
 
 import httpx
+from cryptography.fernet import InvalidToken
 import sqlalchemy
 from pydantic import Field
 from typing_extensions import TypedDict
@@ -124,6 +125,11 @@ async def _search(ap, context, payload, *, cached):
     provider = settings['provider']
     gateway = await _gateway(ap, context) if provider == 'space' else None
     _limit(workspace, 'search', SEARCHES_PER_MINUTE)
+    if provider == 'deepseek':
+        try:
+            key = search_settings.cipher(ap, workspace).decrypt(settings['api_key'].encode()).decode()
+        except InvalidToken:
+            _fail('web_search_invalid_key', 'Re-enter the DeepSeek search API key in Workspace settings', 401)
     index = (workspace, provider, settings['api_key'], payload.query, payload.count)
     entry = _searches.get(index)
     if cached and entry and time.monotonic() - entry[0] < CACHE_SECONDS:
@@ -132,7 +138,6 @@ async def _search(ap, context, payload, *, cached):
     if gateway:
         result = await _space_search(*gateway, payload)
     else:
-        key = search_settings.cipher(ap, workspace).decrypt(settings['api_key'].encode()).decode()
         result = await _deepseek_search(key, payload)
     if cached:
         _searches[index] = time.monotonic(), result
