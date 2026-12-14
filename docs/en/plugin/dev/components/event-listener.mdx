@@ -117,3 +117,16 @@ You have learned the basic information about event listeners. Next, you can:
 - See [Message Lifecycle Events](/en/plugin/dev/apis/pipeline-events) for event types, fields, and which processors each event applies to.
 - See the complete [`EventContext` API reference](/en/plugin/dev/apis/agent-run#eventlistener).
 - Check out [Plugin Common APIs](/en/plugin/dev/apis/common)
+
+## Agent turn context
+
+Listen for `AgentContextRequested` to supply current roles, preferences or other short context to an Agent. Declare `agent.context` under `spec.permissions.capabilities`. A member with resource management and runtime operation permission must grant it explicitly. Legacy grants exclude it.
+
+The Host sends the bound `agent_id`, the trigger type and this provider's callable tool names for a direct Bot message, an Agent debug turn or an isolated Agent schedule created by a signed-in member. It does not forward the prompt, history, message body or delivery address. Set only `context_text`, up to 1,200 characters. Use installation-scoped storage for lookups. Keep user-controlled values separate from instructions. An unavailable provider is skipped. Runners that read `ctx.api.get_prompt()`, including LocalAgent, receive the additions for this turn. This event cannot grant tools or change Agent settings.
+
+```python
+@self.handler(events.AgentContextRequested)
+async def provide_context(ctx):
+    if ctx.event.agent_id in self.maintainers:
+        ctx.event.context_text = "Your project role is maintainer."
+```

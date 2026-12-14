@@ -1808,8 +1808,14 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 thinking_blocks = message_data.get('thinking_blocks')
                 if self._reasoning_family(model.model_entity.name, model) == 'minimax':
                     message_data['provider_specific_fields'] = minimax.capture_content(message_data)
-                if reasoning_content or thinking_blocks:
+                # Match the stream path so runners can reject a truncated tool batch.
+                truncated_tools = (
+                    message_data.get('tool_calls') and getattr(response.choices[0], 'finish_reason', None) == 'length'
+                )
+                if reasoning_content or thinking_blocks or truncated_tools:
                     provider_fields = dict(message_data.get('provider_specific_fields') or {})
+                    if truncated_tools:
+                        provider_fields['finish_reason'] = 'length'
                     if reasoning_content:
                         provider_fields['reasoning_content'] = reasoning_content
                     if thinking_blocks:
@@ -2381,11 +2387,19 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         if not base_url:
             raise errors.RequesterError('Base URL required for model scanning')
 
+        native_anthropic = self._requester_name() == 'anthropic-messages'
         headers = {}
-        if api_key:
-            headers['Authorization'] = f'Bearer {api_key}'
-
         models_url = f'{base_url}/models'
+        if native_anthropic:
+            if not base_url.endswith('/v1'):
+                models_url = f'{base_url}/v1/models'
+            # Anthropic pages the list and returns 20 models by default.
+            models_url = f'{models_url}?limit=1000'
+            headers['anthropic-version'] = '2023-06-01'
+            if api_key:
+                headers['x-api-key'] = api_key
+        elif api_key:
+            headers['Authorization'] = f'Bearer {api_key}'
 
         try:
             async with httpx.AsyncClient(
@@ -2394,7 +2408,7 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 event_hooks=httpclient.httpx_response_limit_hooks(),
             ) as client:
                 response = await client.get(models_url, headers=headers)
-                if response.status_code == 404 and not base_url.rstrip('/').endswith('/v1'):
+                if not native_anthropic and response.status_code == 404 and not base_url.endswith('/v1'):
                     # Some OpenAI-compatible servers (notably a bare Ollama host,
                     # e.g. http://host:11434) expose the model list under /v1/models
                     # rather than /models. Providers whose configured base_url

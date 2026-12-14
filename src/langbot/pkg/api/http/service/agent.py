@@ -346,12 +346,11 @@ class AgentService:
             event_types=[event_type],
             runner_id=runner_id,
             runner_config=runner_config,
-            resource_policy=ResourcePolicyProjector.from_runner_config(
+            max_concurrent_runs=config.get('max_concurrent_runs', 0),
+            resource_policy=ResourcePolicyProjector.from_agent_config(
+                config,
                 runner_config,
                 allowed_platform_tool_names=resolve_agent_platform_tool_names(config, event_type),
-                allowed_host_tool_names=config.get('allowed_tools'),
-                override_runner_tools='allowed_tools' in config,
-                allowed_workspace_operations=config.get('allowed_workspace_operations'),
             ),
             state_policy=StatePolicy(
                 state_scopes=['conversation', 'actor', 'subject', 'runner'],
@@ -395,6 +394,7 @@ class AgentService:
                 'run.completed',
                 'run.failed',
                 'processor.log',
+                'run.progress',
             }:
                 return
             visible_result = copy.deepcopy(
@@ -583,6 +583,8 @@ class AgentService:
 
         if 'config' in update_data and isinstance(update_data['config'], dict):
             new_config = update_data['config']
+            if 'allowed_skills' not in new_config and 'allowed_skills' in old_config:
+                new_config['allowed_skills'] = old_config['allowed_skills']
             if 'allowed_workspace_operations' in new_config:
                 new_ops = new_config['allowed_workspace_operations']
                 new_config['allowed_workspace_operations'] = validate_operation_preferences(
@@ -860,6 +862,11 @@ class AgentService:
             return command_runs.binding_id(processor_id)
         return None
 
+    def _visible_run(self, run):
+        orchestrator = getattr(self.ap, 'agent_run_orchestrator', None)
+        concurrency = getattr(orchestrator, 'concurrency', None)
+        return concurrency.visible_run(run) if concurrency is not None else run
+
     async def get_processor_runs(self, context, processor_id, *, before_id=None):
         """Read only this Workspace's Agent or plugin processor runs."""
         from ....agent.runner.run_ledger_store import RunLedgerStore
@@ -874,6 +881,7 @@ class AgentService:
             **({'binding_id': binding_id} if binding_id else {'agent_id': processor_id}),
             before_id=before_id,
         )
+        items = [self._visible_run(item) for item in items]
         return {'items': items, 'next_cursor': cursor, 'has_more': has_more, 'total': total}
 
     async def get_processor_run_events(self, context, processor_id, run_id, *, after_sequence=None):
@@ -905,7 +913,7 @@ class AgentService:
             after_sequence=after_sequence,
             limit=100,
         )
-        return {'run': run, 'items': items, 'next_cursor': next_cursor, 'has_more': has_more}
+        return {'run': self._visible_run(run), 'items': items, 'next_cursor': next_cursor, 'has_more': has_more}
 
     async def _get_agent_rows(self, context: TenantContext) -> list[persistence_agent.Agent]:
         result = await self.ap.persistence_mgr.execute_async(

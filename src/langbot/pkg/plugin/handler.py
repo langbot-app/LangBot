@@ -61,9 +61,11 @@ from ..agent.runner.config_resolver import RunnerConfigResolver
 from ..agent.runner import config_schema
 from ..agent.runner.platform_tools import execute_platform_tool, resolve_platform_api_call
 from ..pipeline.pool import get_query_execution_context
+from ..schedule.spi import RecursionGuard
 
 
 from . import agent_pull_actions, runner_actions, agent_state_actions
+from .config_coercion import coerce_plugin_config
 from .agent_run_support import (
     _validate_agent_run_session,
 )
@@ -119,6 +121,31 @@ DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 180.0
 # Core waits slightly longer than the Runtime so that the Runtime's own timeout
 # (and its error message) surfaces first instead of a bare Core-side timeout.
 TOOL_CALL_TIMEOUT_MARGIN_SECONDS = 10.0
+# A single history request can issue at most eleven sequential tokenizer calls.
+MAX_TOKEN_HISTORY_MESSAGES = 1024
+
+
+async def _count_history_suffix(
+    messages: list[provider_message.Message], budget: int, count: typing.Callable
+) -> dict[str, int | None]:
+    """Match the Runner's whole-suffix search without splitting tool results from their call."""
+    if any(isinstance(m.content, list) and any(part.type != 'text' for part in m.content) for m in messages):
+        raise ValueError('History counting requires text-only messages')
+    starts = [i for i, message in enumerate(messages) if message.role != 'tool']
+    lo, hi = 0, len(starts)
+    selected = len(messages)
+    tokens = None
+    while budget > 0 and lo < hi:
+        mid = (lo + hi) // 2
+        start = starts[mid]
+        # A requester may mutate its inputs. Each probe must see the original history.
+        measured = await count(copy.deepcopy(messages[start:]), [])
+        if measured <= budget:
+            selected, tokens = start, measured
+            hi = mid
+        else:
+            lo = mid + 1
+    return {'history_start': selected, 'tokens': tokens}
 
 
 def _tool_call_timeout_seconds(ap: Any) -> float:
@@ -1292,7 +1319,11 @@ class RuntimeConnectionHandler(handler.Handler):
             if setting is not None:
                 data['enabled'] = setting.enabled
                 data['priority'] = setting.priority
-                data['plugin_config'] = setting.config
+                install_info = setting.install_info if isinstance(setting.install_info, dict) else {}
+                # Coerce on read so a plugin sees ints/bools even when an older
+                # WebUI save left numeric and boolean fields as strings. The
+                # stored row is not rewritten here.
+                data['plugin_config'] = coerce_plugin_config(setting.config, install_info.get('_manifest'))
                 data['install_source'] = setting.install_source
                 data['install_info'] = setting.install_info
                 data['installation_uuid'] = setting.installation_uuid
@@ -1446,7 +1477,7 @@ class RuntimeConnectionHandler(handler.Handler):
             return handler.ActionResponse.success(
                 data={
                     'version': constants.semantic_version,
-                    'api_features': ['llm.reasoning_level'],
+                    'api_features': ['llm.reasoning_level', 'llm.count_tokens_with_suffix', 'llm.history_budget'],
                 },
             )
 
@@ -1681,8 +1712,14 @@ class RuntimeConnectionHandler(handler.Handler):
             """Count model input tokens.
 
             For Runner calls: requires run_id and validates model_uuid against session.resources.models.
-            For regular plugin calls: no run_id, unrestricted access (backward compatibility).
+            Regular plugin calls can only count the full request.
             """
+            from ..api.application.contracts import ApplicationAPIError, ApplicationAPIException
+
+            def denied(message: str) -> ApplicationAPIException:
+                # Runners may estimate on tokenizer failures, never on a denied grant.
+                return ApplicationAPIException(ApplicationAPIError('permission_denied', message, 403))
+
             action_context, _ = await self._require_plugin_action_context()
             llm_model_uuid = data['llm_model_uuid']
             messages = data['messages']
@@ -1690,6 +1727,22 @@ class RuntimeConnectionHandler(handler.Handler):
             extra_args = data.get('extra_args', {})
             run_id = data.get('run_id')
             caller_plugin_identity = data.get('caller_plugin_identity')
+            suffix = data.get('suffix')
+            history_budget = data.get('history_budget')
+            if history_budget is not None:
+                if not run_id:
+                    raise denied('Counting history requires a run_id')
+                if suffix is not None or funcs or extra_args:
+                    return handler.ActionResponse.error(
+                        message='History counting does not accept suffix, funcs or extra_args'
+                    )
+                if len(messages) > MAX_TOKEN_HISTORY_MESSAGES:
+                    return handler.ActionResponse.error(message='History exceeds the message limit')
+            if suffix is not None:
+                if not run_id:
+                    raise denied('Counting a suffix requires a run_id')
+                if suffix['start'] > len(messages):
+                    return handler.ActionResponse.error(message='Suffix start exceeds the message count')
 
             session = None
             if run_id:
@@ -1703,7 +1756,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     workspace_uuid=action_context.workspace_uuid,
                 )
                 if error:
-                    return error
+                    raise denied(error.message)
 
             try:
                 llm_model = await self.ap.model_mgr.get_model_by_uuid(
@@ -1716,7 +1769,7 @@ class RuntimeConnectionHandler(handler.Handler):
                 )
 
             if getattr(llm_model.model_entity, 'workspace_uuid', None) not in (None, action_context.workspace_uuid):
-                return handler.ActionResponse.error(message='LLM model belongs to another Workspace')
+                raise denied('LLM model belongs to another Workspace')
             # Token counting preserves the requested input representation without
             # validating whether a generation reasoning level is supported.
             if data.get('reasoning_level') is not None:
@@ -1732,23 +1785,34 @@ class RuntimeConnectionHandler(handler.Handler):
             if not callable(count_tokens_method):
                 return handler.ActionResponse.error(message='LLM provider does not support token counting')
 
+            async def count(items, tools) -> int:
+                args = copy.deepcopy(extra_args) if suffix is not None else dict(extra_args)
+                value = await count_tokens_method(model=llm_model, messages=items, funcs=tools, extra_args=args)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ValueError('LLM provider returned an invalid token count')
+                return value
+
             try:
+                if history_budget is not None:
+                    result = await _count_history_suffix(messages_obj, history_budget, count)
+                    return handler.ActionResponse.success(data=result)
+
                 from ..platform.image_urls import refresh_model_images
 
                 query = _resolve_action_query(data, session, self.ap, action_context)
                 messages_obj = await refresh_model_images(
                     self.ap, self._execution_context(action_context), query, messages_obj
                 )
-                tokens = await count_tokens_method(
-                    model=llm_model,
-                    messages=messages_obj,
-                    funcs=funcs_obj,
-                    extra_args=extra_args,
-                )
+                if suffix is None:
+                    return handler.ActionResponse.success(data={'tokens': await count(messages_obj, funcs_obj)})
+
+                # The previous usage already covers tools. An oversized suffix triggers
+                # compaction, so the full count would be discarded in that case.
+                suffix_tokens = await count(copy.deepcopy(messages_obj[suffix['start'] :]), [])
+                tokens = await count(messages_obj, funcs_obj) if suffix_tokens <= suffix['max_tokens'] else None
+                return handler.ActionResponse.success(data={'suffix_tokens': suffix_tokens, 'tokens': tokens})
             except Exception as exc:
                 return handler.ActionResponse.error(message=f'Token counting failed: {exc}')
-
-            return handler.ActionResponse.success(data={'tokens': tokens})
 
         @self.action(PluginToRuntimeAction.INVOKE_LLM)
         async def invoke_llm(data: dict[str, Any]) -> handler.ActionResponse:
@@ -2725,7 +2789,8 @@ class RuntimeConnectionHandler(handler.Handler):
                         message.model_dump(mode='json') if hasattr(message, 'model_dump') else message
                         for message in messages
                     ]
-                    + system_context,
+                    + system_context
+                    + (session.get('prompt_extensions') or []),
                 }
             )
 
@@ -2805,22 +2870,15 @@ class RuntimeConnectionHandler(handler.Handler):
             operation_id = data['operation_id']
             if operation_id not in context.allowed_operation_ids:
                 fail('permission_denied', 'Workspace operation has not been granted', denied_operations=[operation_id])
-            if operation_id.startswith('artifact.') and data.get('run_id'):
+            # A model can only use the operations frozen for its run. Plugin-owned
+            # calls still use installation grants, except run-bound artifacts and schedules.
+            if data.get('model_selected') or (
+                data.get('run_id') and operation_id.startswith(('artifact.', 'schedule.'))
+            ):
+                if not data.get('run_id'):
+                    fail('permission_denied', 'A model-selected operation requires an active run')
                 session, error = await _validate_agent_run_session(
-                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Artifact'
-                )
-                if error:
-                    return error
-                frozen = {item['id'] for item in session['authorization'].get('workspace_operations', [])}
-                if operation_id not in frozen:
-                    fail(
-                        'permission_denied',
-                        'Workspace operation has not been granted',
-                        denied_operations=[operation_id],
-                    )
-            if operation_id.startswith('schedule.') and data.get('run_id'):
-                session, error = await _validate_agent_run_session(
-                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Scheduled task'
+                    data['run_id'], data.get('caller_plugin_identity'), self.ap, 'Workspace operation'
                 )
                 if error:
                     return error
@@ -2831,11 +2889,10 @@ class RuntimeConnectionHandler(handler.Handler):
                         'Workspace operation has not been granted for this agent run',
                         denied_operations=[operation_id],
                     )
+            if operation_id.startswith('schedule.') and data.get('run_id'):
                 origin = data.get('origin_schedule_task_uuid')
                 if origin:
-                    from importlib import import_module
-
-                    guard = import_module('langbot.pkg.schedule.spi').RecursionGuard(max_depth=2)
+                    guard = RecursionGuard(max_depth=2)
                     arguments = data.get('arguments') or {}
                     target = arguments.get('schedule_uuid') or arguments.get('task_uuid')
                     guard.check(
@@ -2858,6 +2915,16 @@ class RuntimeConnectionHandler(handler.Handler):
             yield
         finally:
             self._outbound_installation_context.reset(token)
+
+    def has_installation_binding(self, binding: InstallationBinding, *, plugin_author: str, plugin_name: str) -> bool:
+        """Check the inbound fence without publishing a new binding."""
+        registered = self._installation_bindings.get(binding.installation_uuid)
+        return (
+            registered is not None
+            and registered[0] == binding
+            and registered[1].plugin_author == plugin_author
+            and registered[1].plugin_name == plugin_name
+        )
 
     def register_installation_binding(
         self,

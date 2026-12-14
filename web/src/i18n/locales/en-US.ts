@@ -130,6 +130,13 @@ const enUS = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box is disabled',
+    enableHint:
+      'To use Box, ask the instance administrator to set box.enabled to true in data/config.yaml and restart LangBot.',
+    noneDetected: 'No execution environments detected',
+    runtimeHint:
+      'Box is enabled. Check that Box Runtime is running and connected to LangBot, then try again.',
+    cloudHint: 'Try again later or contact your platform administrator.',
     available: 'Available',
     activeBadge: 'Active',
     selectTitle: 'Choose execution environment',
@@ -194,6 +201,22 @@ const enUS = {
     current: 'Currently active: {{backend}}',
     unsaved: 'Unsaved',
     configureE2b: 'Configure E2B',
+    e2bModes: {
+      platformCheckHint:
+        'Checks connectivity only. No sandbox is created and no credits are charged.',
+      title: 'E2B Credential Source',
+      platformTitle: 'LangBot Official Sandbox',
+      platformDesc:
+        'Managed CubeSandbox billed per second from Workspace credits.',
+      customTitle: 'Custom E2B (BYO)',
+      customDesc:
+        'Use your own E2B / CubeSandbox endpoint and key; no credits billed.',
+      platformSummary:
+        'Default spec: {{cpus}} vCPU / {{gib}} GiB · Rate: {{perSec}} credits/s ({{perHour}} credits/hr)',
+      platformPolicy:
+        'Minimum charge: {{minSeconds}}s on initial window · Minimum balance: {{minBalance}} credits',
+      billingRulesLink: 'View sandbox billing rules',
+    },
     apiUrl: 'API URL',
     sandboxUrl: 'Sandbox URL',
     template: 'Template',
@@ -1364,6 +1387,10 @@ const enUS = {
     spaceLoginProcessingDescription:
       'Please wait while we complete your login...',
     spaceLoginSuccessDescription: 'Redirecting to LangBot...',
+    desktopHandoffTitle: 'Signed in to LangBot Desktop',
+    desktopHandoffDescription:
+      'You can close this page and return to LangBot Desktop.',
+    desktopLauncherOpening: 'Opening LangBot...',
     spaceLoginError: 'Login Failed',
     spaceLoginNoCode: 'Missing authorization code',
     backToLogin: 'Back to Login',
@@ -2671,6 +2698,8 @@ const enUS = {
     layout: {
       platformTools: 'Platform tools',
       hostTools: 'Plugin & MCP tools',
+      skillActivationHint:
+        'Enable the activate tool so the Agent can read the instructions for selected skills.',
       toolsSheetDescription: 'Takes effect after you save the Agent.',
     },
     apiToolsSelectAll: 'Select all',
@@ -2683,6 +2712,8 @@ const enUS = {
       autoRefreshLabel: 'Auto refresh',
       autoRefreshOff: 'Auto refresh: off',
       autoRefreshEvery: 'Refresh every {{seconds}} s',
+      runnerDiagnostics:
+        '{{runner}} capabilities and grants · {{missing}} selected resources unavailable',
       runStatus: 'Run status',
       toolCalls: 'Tool calls',
       delivery: 'Message delivery',
@@ -2937,9 +2968,18 @@ const enUS = {
     basicInfoDescription: 'Set the name, icon and description',
     runnerSettings: 'Runner',
     advanced: 'Advanced',
+    instructionsTitle: 'Preset instructions',
+    instructionsPreview: 'Preview',
+    instructionsPlaceholder:
+      'Describe this Agent’s role, goals and response format. Markdown is supported.',
+    instructionsEmpty: 'Nothing to preview yet.',
     eventsAndTools: 'Events & tools',
     eventsAndToolsDescription: 'Set trigger events and available tools.',
     bindableEvents: 'Event scope',
+    concurrencyTitle: 'Concurrent runs',
+    concurrencyHint:
+      'Choose how many tasks this Agent can handle at once (1–64). New tasks wait in a queue when the limit is reached. Set 0 for no limit.',
+    concurrencyQueued: 'Waiting in queue',
     bindableEventsDescription:
       'Add an event to automatically provide its tools to the Agent.',
     configuredEvents: 'Added events',
@@ -5169,6 +5209,7 @@ const enUS = {
       ok: 'Succeeded',
       denied: 'Denied',
       error: 'Failed',
+      unknown: 'Outcome unknown',
     },
     actions: {
       content_publish: 'Share content to Space',

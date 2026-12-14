@@ -52,6 +52,7 @@ export default function App() {
   const elapsed = useElapsed(opStartedAt, busy);
   const error = actionError ?? status?.last_error ?? null;
   const [view, setView] = useState<'main' | 'settings'>('main');
+  const login = useDesktopLogin();
 
   // The tray's "Runtime settings" item asks the panel to switch views.
   useEffect(() => {
@@ -240,6 +241,36 @@ export default function App() {
             </div>
             <LogPanel lines={opLog} fileTail />
           </Card>
+        )}
+
+        {login?.phase === 'waiting' && (
+          <section className="rounded-xl border border-primary/30 bg-primary/5 p-3.5">
+            <div className="flex items-start gap-2">
+              <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">{t.loginWaitingTitle}</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t.loginWaitingBody}</p>
+                <button
+                  type="button"
+                  className="mt-2 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => call('cancel_login')}
+                >
+                  {t.cancel}
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+        {login?.phase === 'failed' && login.error && (
+          <section className="rounded-xl border border-destructive/30 bg-destructive/5 p-3.5">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-destructive">{t.loginFailedTitle}</p>
+                <p className="mt-1 text-xs leading-relaxed break-words text-foreground/80">{login.error}</p>
+              </div>
+            </div>
+          </section>
         )}
 
         {error && !busy && (
@@ -498,4 +529,18 @@ function FooterLink({ children, onClick }: { children: ReactNode; onClick: () =>
       {children}
     </button>
   );
+}
+
+type LoginEvent = { phase: 'waiting' | 'done' | 'failed' | 'cancelled'; error: string | null };
+
+/** Browser sign-in progress reported by the launcher (`desktop-login`). */
+function useDesktopLogin(): LoginEvent | null {
+  const [state, setState] = useState<LoginEvent | null>(null);
+  useEffect(() => {
+    const off = listen<LoginEvent>('desktop-login', (event) => setState(event.payload));
+    return () => {
+      off.then((f) => f());
+    };
+  }, []);
+  return state;
 }

@@ -149,6 +149,10 @@ const th: Dict = {
   logsFolder: 'โฟลเดอร์บันทึก',
   dataFolder: 'โฟลเดอร์ข้อมูล',
   errorTitle: 'เกิดข้อผิดพลาด',
+  loginWaitingTitle: 'ลงชื่อเข้าใช้บัญชี LangBot ให้เสร็จในเบราว์เซอร์',
+  loginWaitingBody: 'เปิดหน้าลงชื่อเข้าใช้ในเบราว์เซอร์แล้ว หน้าต่าง LangBot จะเปิดเมื่อเสร็จ',
+  loginFailedTitle: 'ลงชื่อเข้าใช้บัญชี LangBot ไม่สำเร็จ',
+  cancel: 'ยกเลิก',
   retry: 'ลองอีกครั้ง',
   cloudTitle: 'ต้องการให้บอทออนไลน์ 24/7?',
   cloudBody:

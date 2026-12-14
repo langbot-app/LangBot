@@ -53,6 +53,10 @@ export default {
   capability: {
     langbot_info: { label: 'LangBot 版本', description: '读取 LangBot 版本' },
     bot_read: { label: '读取机器人', description: '列出机器人并读取详情' },
+    agent_context: {
+      label: '补充智能体上下文',
+      description: '在本轮对话中补充智能体的系统上下文，不授予额外工具权限。',
+    },
     bot_message_send: {
       label: '发送机器人消息',
       description: '通过工作区机器人发送消息',

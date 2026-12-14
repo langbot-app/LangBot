@@ -1,7 +1,7 @@
 import json
 from collections import Counter
 import sqlite3
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,7 +10,7 @@ import httpx
 import pytest
 import yaml
 
-from tests.e2e import test_runner_plugin_runtime as runtime
+from tests.e2e.utils import runner_runtime as runtime
 from tools.base.http_bot import signed_headers
 
 
@@ -22,15 +22,52 @@ def test_command_telemetry_at_local_receiver(tmp_path, enabled):
 
 @pytest.mark.e2e
 def test_builtin_permissions_at_local_receiver(tmp_path):
-    _run_at_local_receiver(tmp_path, True, permission_matrix=_check_builtin_permissions)
+    _run_at_local_receiver(tmp_path, True, scenario=_check_builtin_permissions)
 
 
 @pytest.mark.e2e
 def test_plugin_permissions_at_local_receiver(tmp_path):
-    _run_at_local_receiver(tmp_path, True, permission_matrix=_check_plugin_permissions)
+    _run_at_local_receiver(tmp_path, True, scenario=_check_plugin_permissions)
 
 
-def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
+@pytest.mark.e2e
+def test_heartbeat_refreshes_live_resources_at_local_receiver(tmp_path):
+    _run_at_local_receiver(tmp_path, True, scenario=_check_live_resources)
+
+
+def _check_live_resources(client, token, bot, received):
+    def wait_for_snapshot(bot_count):
+        deadline = time.monotonic() + 75
+        while time.monotonic() < deadline:
+            for payload in received:
+                if payload.get('event_type') == 'instance_heartbeat' and payload['features']['bot_count'] == bot_count:
+                    return payload
+            time.sleep(0.25)
+        pytest.fail(f'No heartbeat for {bot_count} bots')
+
+    first = wait_for_snapshot(1)
+    headers = {'Authorization': f'Bearer {token}'}
+    name = 'private-resource-added-after-startup'
+    pipeline = client.post('/api/v1/pipelines', headers=headers, json={'name': name}).json()
+    assert pipeline['code'] == 0, pipeline
+    created = client.post(
+        '/api/v1/platform/bots',
+        headers=headers,
+        json={'adapter': 'http_bot', 'name': name, 'enable': True, 'adapter_config': {'inbound_secret': 'qa-only'}},
+    ).json()
+    assert created['code'] == 0, created
+    second = wait_for_snapshot(2)
+    assert first['workspace_uuid'] == second['workspace_uuid'] != ''
+    assert first['workspace_create_ts'] == second['workspace_create_ts']
+    before, after = first['features'], second['features']
+    assert before['pipeline_count'] >= 0 and after['pipeline_count'] == before['pipeline_count'] + 1
+    assert before['adapters'] and before['adapters'] == after['adapters']
+    assert before['database'] == after['database'] == 'sqlite'
+    for private_value in (name, bot, created['data']['uuid'], 'qa-only'):
+        assert private_value not in json.dumps(second)
+
+
+def _run_at_local_receiver(tmp_path, enabled, *, scenario=None):
     received = []
 
     class Receiver(BaseHTTPRequestHandler):
@@ -45,11 +82,11 @@ def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
             self.wfile.write(reply)
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Receiver) as receiver, ExitStack() as services:
-        port = runtime._free_port()
+        port = runtime.free_port()
         if enabled:
-            ports = runtime.runner_runtime_ports.__wrapped__()
-            config = runtime.runner_e2e_config_path.__wrapped__(tmp_path, port, ports)
-            services.enter_context(contextmanager(runtime.runner_runtime_process.__wrapped__)(tmp_path, ports))
+            ports = runtime.runtime_ports()
+            config = runtime.write_runner_config(tmp_path, port, ports)
+            services.enter_context(runtime.start_plugin_runtime(tmp_path, ports))
         else:
             config = runtime.create_minimal_config(tmp_path, port)
             runtime.create_test_directories(tmp_path)
@@ -73,7 +110,7 @@ def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
         try:
             assert proc.start()
             with httpx.Client(base_url=f'http://127.0.0.1:{port}', trust_env=False, timeout=30) as client:
-                token = runtime._init_and_auth(client)
+                token = runtime.init_and_auth(client)
                 created = client.post(
                     '/api/v1/platform/bots',
                     headers={'Authorization': f'Bearer {token}'},
@@ -86,10 +123,10 @@ def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
                 ).json()
                 assert created['code'] == 0, created
                 bot = created['data']['uuid']
-                if permission_matrix:
-                    if permission_matrix is _check_plugin_permissions:
-                        runtime._ensure_qa_plugin(client, token, tmp_path / 'agent-runner-qa.zip')
-                    permission_matrix(client, token, bot, received)
+                if scenario:
+                    if scenario is _check_plugin_permissions:
+                        runtime.ensure_qa_plugin(client, token, tmp_path / 'agent-runner-qa.zip')
+                    scenario(client, token, bot, received)
                     return
                 for command in ('/whoami', '/status'):
                     body = json.dumps(
@@ -102,7 +139,7 @@ def _run_at_local_receiver(tmp_path, enabled, *, permission_matrix=None):
                     assert bool(reply['data']['message']) == (command == '/whoami')
                 if enabled:
                     _check_route_access_policy(client, token, bot, tmp_path)
-                    runtime._ensure_qa_plugin(client, token, tmp_path / 'agent-runner-qa.zip')
+                    runtime.ensure_qa_plugin(client, token, tmp_path / 'agent-runner-qa.zip')
                     agent_events, completed_events = _check_agent_ingress(client, token, bot, tmp_path)
                     hook_events, command_hooks = _check_hook_intercepts(client, token, bot, tmp_path)
                 else:

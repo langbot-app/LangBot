@@ -46,6 +46,7 @@ from langbot_plugin.runtime.io.handler import (
 )
 from langbot_plugin.runtime.bounded_executor import (
     configure_bounded_default_executor_from_env,
+    run_blocking_with_backpressure,
 )
 from langbot_plugin.utils.log import configure_process_logging, install_loop_logging
 
@@ -409,6 +410,9 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.INIT.value,
             LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT.value,
             LangBotToBoxAction.REVOKE_SANDBOX_ADMISSION_GRANT.value,
+            LangBotToBoxAction.PEEK_USAGE_RECORDS.value,
+            LangBotToBoxAction.ACK_USAGE_RECORDS.value,
+            LangBotToBoxAction.FINALIZE_USAGE.value,
             LangBotToBoxAction.SHUTDOWN.value,
         }
     )
@@ -467,6 +471,11 @@ class BoxServerHandler(Handler):
         self.actions[CommonAction.FILE_CHUNK.value] = authenticated_file_chunk
         self._register_actions()
         self._wrap_tenant_actions_with_generation_fence()
+
+    def _record_action_failure(self, action_name: str, exc: BaseException) -> None:
+        counts = getattr(self._runtime, "event_counts", None)
+        if counts is not None:
+            counts.add(f"action_failed.{action_name}.{type(exc).__name__}")
 
     def _wrap_tenant_actions_with_generation_fence(self) -> None:
         for action, action_handler in tuple(self.actions.items()):
@@ -1020,6 +1029,36 @@ class BoxServerHandler(Handler):
             result = await self._runtime.revoke_sandbox_admission_grant(revocation)
             return ActionResponse.success(result)
 
+        @self.action(LangBotToBoxAction.FINALIZE_USAGE)
+        async def finalize_usage(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            await self._runtime.finalize_usage()
+            return ActionResponse.success({})
+
+        @self.action(LangBotToBoxAction.PEEK_USAGE_RECORDS)
+        async def peek_usage_records(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            limit = int(data.get("limit", 200))
+            records = await run_blocking_with_backpressure(
+                self._runtime.peek_usage_records,
+                limit=limit,
+                offset=int(data.get("offset", 0)),
+            )
+            return ActionResponse.success({"records": records})
+
+        @self.action(LangBotToBoxAction.ACK_USAGE_RECORDS)
+        async def ack_usage_records(data: dict[str, Any]) -> ActionResponse:
+            self._require_host_control()
+            raw_ids = data.get("event_ids") or []
+            if not isinstance(raw_ids, list):
+                return ActionResponse.error(
+                    "BoxValidationError: event_ids must be a list"
+                )
+            acked = await run_blocking_with_backpressure(
+                self._runtime.ack_usage_records, [str(item) for item in raw_ids]
+            )
+            return ActionResponse.success({"acked": acked})
+
         @self.action(LangBotToBoxAction.INIT)
         async def init(data: dict[str, Any]) -> ActionResponse:
             self._require_host_control()
@@ -1051,6 +1090,7 @@ class BoxServerHandler(Handler):
                 else BOX_FILE_CHUNK_LENGTH
             )
             self._runtime.init(config)
+            storage_feature = getattr(self._runtime, "workspace_storage_feature", None)
             self._configure_box_file_chunks(
                 large_chunks,
                 max_chunk_bytes=negotiated_max,
@@ -1063,9 +1103,8 @@ class BoxServerHandler(Handler):
                     "directory_archive": True,
                     "artifact_cache_preflight": True,
                     **(
-                        {"juicefs_workspace": True}
-                        if getattr(self._runtime, "workspace_storage", None)
-                        == "juicefs"
+                        {storage_feature: True}
+                        if isinstance(storage_feature, str)
                         else {}
                     ),
                     **(
@@ -1321,6 +1360,10 @@ async def handle_readyz(request: web.Request) -> web.Response:
     runtime: BoxRuntime = request.app[_APP_RUNTIME_KEY]
     readiness = dict(await runtime.get_readiness())
     readiness["resources"] = _runtime_resource_stats(runtime)
+    try:
+        readiness["facts"] = await runtime.get_runtime_facts()
+    except Exception as exc:  # facts are diagnostic and never decide readiness
+        readiness["facts"] = {"error": type(exc).__name__}
     return web.json_response(
         readiness,
         status=200 if readiness.get("ready") else 503,

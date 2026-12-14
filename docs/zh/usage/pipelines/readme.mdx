@@ -36,6 +36,8 @@ AI 能力主要分为两个部分，选择运行器和配置运行器参数。
 - 接入 Dify 的详细步骤可以[参考教程](/zh/usage/pipelines/dify.html)。
 - 接入 n8n 的详细步骤可以[参考教程](/zh/usage/pipelines/n8n.html)。
 
+在个人独享的机器上，可按 [Codex Agent 运行器说明](https://github.com/langbot-app/LangBot/blob/master/plugins/Runner/codex-agent/readme/README_zh_Hans.md) 开启桌面私聊模式。获准用户可以访问工作目录以外的本机项目，请保留私聊白名单。通过 `/sessions` 搜索、`/resume 1` 选择会话，再用 `/codex model` 查看该会话的设置。
+
 ### 群聊上下文
 
 「运行方式」中的**群聊上下文**决定群聊里的对话记忆怎样划分：
@@ -68,6 +70,15 @@ AI 能力主要分为两个部分，选择运行器和配置运行器参数。
 您可以[通过插件自定义任何变量](/zh/plugin/dev/apis/common.html#%E8%AE%BE%E7%BD%AE%E8%AF%B7%E6%B1%82%E5%8F%98%E9%87%8F)。
 
 ![Dify 工作流开始节点配置](/images/zh/workshop/dify-service-api/dify_workflow_var.png)
+
+### 为 Agent 设置预设指令
+
+在「处理器」中打开 Agent，选择支持提示词的运行器。在「预设指令」中写明角色、工作方式和输出要求。点击「预览」检查 Markdown 排版，确认后保存 Agent。只针对本次任务的要求可以写在任务说明里。
+
+- **LocalAgent** 使用已有提示词中的系统消息，保留示例对话。可以选择主模型和备用模型，支持推理等级的模型会显示相应选项。
+- **Codex Agent** 在新会话开始时应用会话指令，恢复已有会话时沿用原指令。可以填写模型名，留空时使用 Codex 的默认模型。可用的思考预算取决于模型。
+
+设置项由运行器提供。如果外部平台托管的 Agent 没有指令输入框，请到对应平台设置。
 
 ### 提示词库
 

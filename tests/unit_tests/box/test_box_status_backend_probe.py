@@ -12,7 +12,7 @@ from langbot_plugin.skill_store import SkillStore
 
 from langbot.pkg.box import settings
 from langbot.pkg.box.service import BoxService
-from tests.unit_tests.box.test_box_service import _CONTEXT, FakeBackend, _InProcessBoxRuntimeClient, make_app
+from tests.utils.box import BOX_CONTEXT as _CONTEXT, FakeBackend, InProcessBoxRuntimeClient, make_app
 
 
 def status_service(monkeypatch, selected, backend, *, cloud_managed=False):
@@ -138,7 +138,7 @@ async def test_default_multi_backend_runtime_never_probes_unused_nsjail_for_dock
     runtime = BoxRuntime(logger=logger, backends=[docker, nsjail], session_ttl_sec=0, data_dir=tmp_path / 'identity')
     runtime._box_config = {'backend': 'docker'}
 
-    class RuntimeClient(_InProcessBoxRuntimeClient):
+    class RuntimeClient(InProcessBoxRuntimeClient):
         async def get_backends(self, *, refresh=False, **options):
             return await self._runtime.get_backends(refresh=refresh)
 

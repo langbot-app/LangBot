@@ -40,6 +40,15 @@ def can_run(permission, is_admin: bool):
     return permission == 'everyone' or (permission == 'admins' and is_admin)
 
 
+def command_allowed(settings, owner: str, name: str, is_admin: bool) -> bool:
+    """Check the selected owner only. Delegated built-ins retain both permission checks."""
+    if not owner or any(name in names for names in BUILTIN_GROUPS.values()):
+        builtin = builtin_settings(settings, name)
+        if builtin['enabled'] and not can_run(builtin['permission'], is_admin):
+            return False
+    return not owner or can_run(settings.get('plugin_permissions', {}).get(f'{owner}/{name}', 'everyone'), is_admin)
+
+
 def normalize_permissions(settings):
     def invalid():
         return ValueError(t('Invalid command permission settings'))

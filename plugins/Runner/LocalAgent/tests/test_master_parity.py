@@ -118,6 +118,13 @@ async def test_reasoning_config_preserved_through_fallback_and_committed_tool_ro
     results = [result async for result in runner.run(ctx)]
     assert results[-1].type.value == "run.completed"
     assert [call["llm_model_uuid"] for call in calls] == ["primary", "fallback", "fallback"]
+    counts = [call.kwargs for call in api.count_tokens.await_args_list]
+    assert [(c["llm_model_uuid"], c["reasoning_level"]) for c in counts] == [
+        ("primary", "high"),
+        ("fallback", "low"),
+        ("fallback", "low"),
+    ]
+    assert [c["funcs"] for c in counts] == [call["funcs"] for call in calls]
     assert ctx.config == original
     assert [call["reasoning_level"] for call in calls] == ["high", "low", "low"]
     assert all(not call.get("extra_args") for call in calls)  # No vendor-specific arguments.
@@ -367,3 +374,68 @@ async def test_explicitly_empty_host_prompt_does_not_resurrect_static_prompt():
     runner.get_run_api = lambda context: api
     assert [result async for result in runner.run(ctx)][-1].type.value == "run.completed"
     assert all("REMOVED BY HOST" not in str(m.content) for m in api.invoke_llm.call_args.kwargs["messages"])
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("primary_empty", [False, True])
+async def test_fallback_budgets_first_attempt_with_its_window_and_tool_support(streaming, primary_empty):
+    from langbot_plugin.api.entities.builtin.provider.message import MessageChunk
+    from langbot_plugin.api.entities.builtin.runner.resources import ToolResource
+
+    models = [ModelResource(model_id=name) for name in ("large", "small", "last")]
+    tools = [ToolResource(tool_name="echo")]
+    api = FakeRunnerAPIProxy(models=models, tools=tools)
+    ctx = make_context(
+        config={
+            "model": {"primary": "large", "fallbacks": ["small", "last"], "reasoning": {"small": "low"}},
+            "context-reserve-tokens": 40,
+            "context-summary-tokens": 0,
+        },
+        runtime_metadata={
+            "model_context_window_tokens": 8192,
+            "model_contexts": {"small": {"context_window_tokens": 220, "supports_tools": False}},
+        },
+        history_available=True,
+        resources=AgentResources(models=models, tools=tools),
+        delivery_supports_streaming=streaming,
+    )
+    api.history_page.return_value = {"items": [{"role": "assistant", "content": "history " * 500}]}
+    attempts = []
+
+    def answer(llm_model_uuid, messages, **kwargs):
+        attempts.append((llm_model_uuid, messages))
+        if llm_model_uuid == "large":
+            if primary_empty:
+                return ""
+            raise RuntimeError("primary unavailable")
+        if llm_model_uuid == "small":
+            raise RuntimeError("small unavailable")
+        return "fallback answer"
+
+    async def invoke(**kwargs):
+        return Message(role="assistant", content=answer(**kwargs))
+
+    async def stream(**kwargs):
+        yield MessageChunk(
+            role="assistant",
+            content=answer(**kwargs),
+            is_final=True,
+            provider_specific_fields={"finish_reason": "stop"},
+        )
+
+    api.invoke_llm.side_effect = invoke
+    api.invoke_llm_stream = stream
+    runner = DefaultRunner()
+    runner.get_run_api = lambda context: api
+    results = [item async for item in runner.run(ctx)]
+    assert results[-1].type == "run.completed"
+    assert [name for name, _ in attempts] == ["large", "small", "last"]
+    assert attempts[2][1] == attempts[0][1]
+    api.history_page.assert_awaited_once()
+    assert len(attempts[0][1]) == 2
+    assert [m.content for m in attempts[1][1]] == ["test input"]
+    counts = [call.kwargs for call in api.count_tokens.await_args_list]
+    assert [tool.name for tool in counts[0]["funcs"]] == ["echo"]
+    small = [c for c in counts if c["llm_model_uuid"] == "small"]
+    assert any(c["messages"] == attempts[1][1] for c in small)
+    assert all(c["reasoning_level"] == "low" and not c["funcs"] for c in small)

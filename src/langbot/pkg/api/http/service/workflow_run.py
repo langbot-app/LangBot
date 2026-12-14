@@ -9,6 +9,7 @@ from ..authz import Permission, require_permission
 from ..context import ExecutionContext, RequestContext
 from ...application.workflow_operations import depth
 from ....workflow.entities import MessageContext
+from ....workflow.receipts import plain_text
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.triggers import derive_triggers, parse_command_args, upgrade_graph
 from .workflow import WorkflowExecutionFailedError, keep_secrets
@@ -217,10 +218,6 @@ def _test_history(history):
         for item in history
         if isinstance(item, dict)
     ]
-
-
-def plain_text(chain):
-    return ''.join(part.text for part in chain if isinstance(part, Plain))
 
 
 def _command_args(triggers, message, start=None):

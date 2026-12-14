@@ -46,7 +46,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 Runner では、実行に紐づいたプロキシを `ctx.api.workspace` として受け取ります。メソッドも、認可に使われるインストールの許可も同じです。違いは、LangBot が各呼び出しを現在の実行に記録する点です。
 
-実行を開始した Agent やチャットが、モデルに見せるワークスペース操作を絞り込んでいる場合があります。その選択は `ctx.resources.workspace_operations` で渡されます。ワークスペース操作をツールとしてモデルに提供する Runner は、この中の操作だけを提供し、リストが空なら何も提供しないでください。LangBot 組み込みの LocalAgent もそのように動作します。
+汎用 Runner では `workspace_operations: ['*']` でプラグイン向けの公開操作をすべて選択肢にできます。まず **プラグイン権限** で `bot.list` や `skill.create` などを許可し、Agent またはチャットで必要な操作を選択します。モデルには `ctx.resources.workspace_operations` の操作だけを公開してください。空なら何も公開しません。独自のブリッジでは `await ctx.api.workspace.call_selected(operation_id, arguments)` を使うと、Core が実行時の選択と現在のインストール権限を再確認します。
 
 ## 戻り値とエラー
 
@@ -70,6 +70,8 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | `application_error` | 操作は実行されましたが失敗しました。理由は `message` にあります。 |
 
 メンバーは宣言された権限の一部だけを許可することもあるため、権限不足は想定内の結果です。コマンドや実行全体を失敗させるのではなく、何が足りないかを説明してください。
+
+エージェントの定期タスクの実行が終了すると、`schedule.runs` から `agent_run_id` を取得できる場合があります。別途 `agent.runs.events` の権限を取得し、エージェント ID を `processor_id`、この値を `run_id` としてイベントを参照します。過去の履歴やエージェントが起動しなかった実行では、この値が空の場合があります。 実行中またはリンクのない履歴は、別途 `agent.runs.list` の権限を取得し、同じエージェントの `event_id`（`schedule:<スケジュール実行 UUID>`）の完全一致で検索できます。時刻だけでは実行を特定できません。
 
 ## 宣言する操作の選び方
 
@@ -399,3 +401,9 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 `workspace.language.get` は `{"language": "zh_Hans", "supported_languages": [...]}` を返します。`language` はワークスペース設定のメッセージ言語（既定は `en_US`）で、メンバー個人の WebUI 言語とは無関係です。プラグインと Agent はこれを使って返信や生成内容をローカライズできます。言語の変更は引き続きメンバーのみが行えます。
 
 会話のプッシュリンク：`bot.push_webhook.list` はワークスペースアシスタント専用で、認証情報を含まないメタデータのみを返します。作成・更新・ローテーション・テスト・削除は管理操作であり、プラグインには許可されません。
+
+## スケジュールで使うツールを選ぶ
+
+ログインしたメンバーが新規作成した独立 Agent スケジュールは、Agent の `allowed_tools` で明示的に選び、Runner に許可したツールのみを利用できます。空でない `requested_tools`（最大 32 件）でさらに絞り込めます。全ツール設定、API キーによる作成、従来のタスクや作成元が不明なタスクに自動付与はありません。プラグインのタスクは同じインストールのコールバックを明示的に要求し、Agent 側の選択も必要です。
+
+ツールは `session.host_trigger` で実際の会話 `bot_message`、メンバーの定期実行 `member_schedule`、その他の独立実行 `schedule` を判別します。`scheduled_agent_id`、`schedule_task_uuid`、`schedule_run_uuid`、`schedule_occurrence_key` は Host が提供した場合のみ利用してください。再試行では発生キーを保持します。不明なフィールドは権限を与えません。

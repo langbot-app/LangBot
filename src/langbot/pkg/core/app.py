@@ -63,6 +63,7 @@ from ..notification import email as email_notification_module
 from ..alerts import service as alert_service_module
 from ..cloud import bootstrap as cloud_bootstrap_module
 from ..cloud import launch as cloud_launch_module
+from ..cloud import sandbox_config as cloud_sandbox_config_module
 from ..cloud import support_admin as cloud_support_admin_module
 from ..cloud import directory_projection as cloud_directory_projection_module
 from ..cloud import entitlements as cloud_entitlements_module
@@ -71,6 +72,7 @@ from ..api.http.context import ExecutionContext, PrincipalContext, PrincipalType
 from ..api.application import ApplicationAPI
 
 if TYPE_CHECKING:
+    from ..telemetry.heartbeat import HeartbeatSource
     from ..workflow.scheduler import WorkflowScheduler
     from ..agent.runner import RunnerRegistry, AgentRunOrchestrator, RunnerDefaultConfigService
     from .startup_timing import StartupTimer
@@ -174,6 +176,8 @@ class Application:
     deployment_admission: cloud_bootstrap_module.DeploymentAdmissionGuard = None
     directory_projection_service: cloud_directory_projection_module.DirectoryProjectionService | None = None
     cloud_model_catalog_service: cloud_model_catalog_module.CloudModelCatalogSyncService | None = None
+    cloud_sandbox_config_service: cloud_sandbox_config_module.CloudSandboxConfigSyncService | None = None
+    cloud_usage_reporter: cloud_sandbox_config_module.CloudUsageReporter | None = None
     manifest_refresh_service: cloud_bootstrap_module.CloudManifestRefreshService | None = None
 
     entitlement_resolver: cloud_entitlements_module.EntitlementResolver | None = None
@@ -259,6 +263,30 @@ class Application:
         self._stopping = False
         self._shutdown_task: asyncio.Task | None = None
         self.event_loop_monitor = event_loop_monitor.EventLoopLagMonitor()
+
+    def heartbeat_source(self) -> HeartbeatSource:
+        """Wire the heartbeat after boot, once the plugin and skill managers exist."""
+        from ..telemetry import usage
+        from .heartbeat import RuntimeHeartbeatSource
+
+        def set_default_workspace(workspace_uuid: str) -> None:
+            self._telemetry_default_workspace = workspace_uuid
+
+        return RuntimeHeartbeatSource(
+            config=self.instance_config,
+            persistence=self.persistence_mgr,
+            workspaces=self.workspace_service,
+            platform=self.platform_mgr,
+            pipelines=self.pipeline_mgr,
+            plugins=self.plugin_connector,
+            tools=self.tool_mgr,
+            rag=self.rag_mgr,
+            skills=self.skill_mgr,
+            box=self.box_service,
+            alerts=self.alert_service,
+            enabled=lambda: usage.enabled(self),
+            set_default_workspace=set_default_workspace,
+        )
 
     def get_runtime_resource_stats(self) -> dict[str, object]:
         """Return aggregate O(1) counters for liveness and soak validation."""
@@ -408,9 +436,8 @@ class Application:
             self.logger.warning(f'Projecting workflow schedules failed: {type(exc).__name__}: {exc}')
 
     async def run(self):
-        from ..persistence.session_summary_backfill import initialize_application_summaries
-
-        await initialize_application_summaries(self)
+        for binding in await self.workspace_service.list_active_execution_bindings():
+            await self.monitoring_service.initialize_session_summaries(binding.workspace_uuid)
         if self.startup_timer is not None:
             self.startup_timer.lap('session_summaries')
         self.event_loop_monitor.start()
@@ -436,6 +463,12 @@ class Application:
                 self.task_mgr.create_task(
                     self.cloud_model_catalog_service.run(),
                     name='cloud-model-catalog-sync',
+                    scopes=[core_entities.LifecycleControlScope.APPLICATION],
+                )
+            if self.cloud_sandbox_config_service is not None:
+                self.task_mgr.create_task(
+                    self.cloud_sandbox_config_service.run(),
+                    name='cloud-sandbox-config-sync',
                     scopes=[core_entities.LifecycleControlScope.APPLICATION],
                 )
             if self.manifest_refresh_service is not None:
@@ -503,7 +536,9 @@ class Application:
                 from ..telemetry import heartbeat as telemetry_heartbeat
 
                 self.task_mgr.create_task(
-                    telemetry_heartbeat.heartbeat_loop(self),
+                    telemetry_heartbeat.heartbeat_loop(
+                        self.heartbeat_source(), send=self.telemetry.send, logger=self.logger
+                    ),
                     name='telemetry-heartbeat',
                     scopes=[core_entities.LifecycleControlScope.APPLICATION],
                 )
@@ -669,6 +704,14 @@ class Application:
                                             f'Workflow run cleanup failed for Workspace {context.workspace_uuid}: {exc}'
                                         )
                                 if 'assistant_sandbox' in due:
+                                    try:
+                                        from ..box.agent_retention import cleanup_idle_agent_directories
+
+                                        await cleanup_idle_agent_directories(self.box_service, context)
+                                    except Exception as exc:
+                                        self.logger.warning(
+                                            f'Agent workspace cleanup failed for Workspace {context.workspace_uuid}: {type(exc).__name__}'
+                                        )
                                     try:
                                         if await self.box_service.assistant.cleanup_idle(context):
                                             self.logger.info(

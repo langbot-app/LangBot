@@ -696,7 +696,7 @@ async def test_exec_timeout(backend, mock_e2b_module):
 
     # Mock timeout error
     mock_e2b_module.commands.run = mock.AsyncMock(
-        side_effect=Exception("Command timed out after 30 seconds")
+        side_effect=TimeoutError("deadline exceeded")
     )
 
     session = BoxSessionInfo(
@@ -715,6 +715,85 @@ async def test_exec_timeout(backend, mock_e2b_module):
     assert result.status == BoxExecutionStatus.TIMED_OUT
     assert result.exit_code is None
     assert "timed out" in result.stderr.lower()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("exit_code", [7, 137])
+async def test_exit_keeps_code_and_output_without_logging_contents(
+    backend, mock_e2b_module, caplog, exit_code
+):
+    import hashlib
+
+    from e2b import CommandExitException
+
+    spec = BoxSpec(session_id="s", cmd="private-command", timeout_sec=23)
+    session = backend._session_info(spec, "private-sandbox")
+    session.session_generation = "private-generation"
+    mock_e2b_module.commands.run.side_effect = CommandExitException(
+        stdout="private-output",
+        stderr="private timeout message",
+        exit_code=exit_code,
+        error=None,
+    )
+    with caplog.at_level(logging.INFO):
+        result = await backend.exec(session, spec)
+    assert result.status == BoxExecutionStatus.COMPLETED and not result.ok
+    assert result.exit_code == exit_code
+    assert result.stderr == "private timeout message"
+    assert result.stdout == "private-output"
+    assert f"outcome=nonzero_exit exit_code={exit_code}" in caplog.text
+    assert "timeout_sec=23" in caplog.text
+    assert (
+        f"sandbox_ref={hashlib.sha256(b'private-sandbox').hexdigest()[:16]}"
+        in caplog.text
+    )
+    assert (
+        f"session_ref={hashlib.sha256(b'private-generation').hexdigest()[:16]}"
+        in caplog.text
+    )
+    assert "private" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_transport_timeout_does_not_trigger_command_reset(
+    backend, mock_e2b_module
+):
+    import httpx
+
+    spec = BoxSpec(session_id="s", cmd="true")
+    session = backend._session_info(spec, "sandbox")
+    mock_e2b_module.commands.run.side_effect = httpx.ConnectTimeout("connect timeout")
+    with pytest.raises(BoxError, match="E2B command execution failed"):
+        await backend.exec(session, spec)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "kind",
+    ["TimeoutException", "SandboxUnreachableException", "SandboxNotRunningException"],
+)
+async def test_exec_distinguishes_provider_timeout_subclasses(
+    backend, mock_e2b_module, kind
+):
+    import e2b
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    if not hasattr(e2b, kind):
+        pytest.skip("E2B SDK predates this exception")
+    backend.connection_config = E2BConnectionConfig(api_key="test")
+    spec = BoxSpec(session_id="s", cmd="true")
+    session = backend._session_info(spec, "sandbox")
+    mock_e2b_module.commands.run.side_effect = getattr(e2b, kind)(
+        "private timeout message"
+    )
+    if kind == "TimeoutException":
+        assert (
+            await backend.exec(session, spec)
+        ).status == BoxExecutionStatus.TIMED_OUT
+    else:
+        with pytest.raises(BoxError, match=kind) as caught:
+            await backend.exec(session, spec)
+        assert "private" not in str(caught.value)
 
 
 @pytest.mark.anyio
@@ -1575,6 +1654,10 @@ def test_workspace_template_overrides_task_image():
     [
         ("ready", True, "ready", None),
         ("building", False, "not_ready", "template_not_ready"),
+        ("cube_ready", True, "ready", None),
+        ("cube_pending", False, "not_ready", "template_not_ready"),
+        ("missing_status", False, "failed", "template_query_failed"),
+        ("builds_first", False, "not_ready", "template_not_ready"),
         ("disabled", True, "unsupported", None),
         ("not_found", False, "not_found", "template_not_found"),
         ("forbidden", True, "unsupported", None),
@@ -1608,8 +1691,19 @@ async def test_lightweight_template_check_never_creates(
                 403, json={"message": "private-key provider diagnostic"}
             )
         if request.url.path.startswith("/templates/aliases/"):
+            if case.startswith("cube_"):
+                return httpx.Response(400, json={"message": "invalid alias"})
             return httpx.Response(
                 200, json={"templateID": "resolved-id", "public": False}
+            )
+        if case in ("cube_ready", "cube_pending"):
+            status = "READY" if case == "cube_ready" else "PENDING"
+            return httpx.Response(200, json={"templateID": "chosen", "status": status})
+        if case == "missing_status":
+            return httpx.Response(200, json={"templateID": "resolved-id"})
+        if case == "builds_first":
+            return httpx.Response(
+                200, json={"status": "READY", "builds": [{"status": "building"}]}
             )
         if case == "forbidden_template":
             return httpx.Response(
@@ -1640,7 +1734,9 @@ async def test_lightweight_template_check_never_creates(
     assert paths[0] == "/templates/aliases/chosen"
     if case != "forbidden":
         assert paths[-1] == (
-            "/templates/chosen" if case == "disabled" else "/templates/resolved-id"
+            "/templates/chosen"
+            if case == "disabled" or case.startswith("cube_")
+            else "/templates/resolved-id"
         )
 
 

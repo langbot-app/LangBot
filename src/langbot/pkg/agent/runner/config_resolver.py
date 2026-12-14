@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import typing
 
+from ...i18n import t
 from .id import parse_runner_id
+from .concurrency import MAX_CONCURRENT_RUNS
 
 
 HOST_SECURITY_BOOLEAN_FIELDS = (
@@ -40,6 +42,18 @@ class RunnerConfigResolver:
         runner_configs = config.get('runner_config')
         if not isinstance(runner_configs, dict):
             raise ValueError("Agent config field 'runner_config' must be an object")
+
+        limit = config.get('max_concurrent_runs', 0)
+        if type(limit) is not int or not 0 <= limit <= MAX_CONCURRENT_RUNS:
+            raise ValueError(
+                t('Agent max_concurrent_runs must be an integer from 0 to {maximum}.', maximum=MAX_CONCURRENT_RUNS)
+            )
+
+        skills = config.get('allowed_skills')
+        if skills is not None and (
+            not isinstance(skills, list) or any(not isinstance(name, str) or not name.strip() for name in skills)
+        ):
+            raise ValueError("Agent config field 'allowed_skills' must be a list of skill names or null")
 
         for configured_runner_id, runner_config in runner_configs.items():
             if not isinstance(configured_runner_id, str) or not configured_runner_id:

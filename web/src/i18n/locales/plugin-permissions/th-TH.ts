@@ -56,6 +56,10 @@ export default {
       description: 'อ่านเวอร์ชัน LangBot',
     },
     bot_read: { label: 'อ่านบอท', description: 'แสดงรายการบอทและรายละเอียด' },
+    agent_context: {
+      label: 'บริบทของเอเจนต์',
+      description: 'เพิ่มบริบทระบบสำหรับรอบนี้โดยไม่ให้สิทธิ์เครื่องมือเพิ่ม',
+    },
     bot_message_send: {
       label: 'ส่งข้อความบอท',
       description: 'ส่งข้อความผ่านบอทในพื้นที่ทำงาน',

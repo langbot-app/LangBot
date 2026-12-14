@@ -1198,7 +1198,7 @@ async def test_orchestrator_unregisters_session_after_event_log_failure(clean_ag
 
 @pytest.mark.asyncio
 async def test_unconsumed_steering_audit_does_not_persist_pinned_context(clean_agent_state):
-    """Dropped steering audits retain routing metadata but never execution-only context."""
+    """Requeued steering audits retain routing metadata but never execution-only context."""
     from langbot.pkg.agent.runner.event_log_store import EventLogStore
 
     class BlockingPluginConnector(FakePluginConnector):
@@ -1281,17 +1281,17 @@ async def test_unconsumed_steering_audit_does_not_persist_pinned_context(clean_a
         conversation_id=steering_query.session.using_conversation.uuid,
         limit=10,
     )
-    dropped = next(event for event in event_logs if event['event_type'] == 'steering.dropped')
+    requeued = next(event for event in event_logs if event['event_type'] == 'steering.requeued')
     queued = next(
         event
         for event in event_logs
         if event['event_type'] == 'message.received'
-        and event.get('metadata', {}).get('steering', {}).get('status') == 'dropped'
+        and event.get('metadata', {}).get('steering', {}).get('status') == 'queued'
     )
 
-    assert dropped['input_summary'] == 'Unconsumed steering input dropped'
-    assert dropped['input_json'] is None
-    assert dropped['metadata']['steering']['original_event_id'] == queued['event_id']
+    assert requeued['input_summary'] == 'Pending steering input requeued'
+    assert requeued['input_json'] is None
+    assert requeued['metadata']['steering']['original_event_id'] == queued['event_id']
     assert pinned_context not in str(event_logs)
 
 
@@ -1300,20 +1300,24 @@ async def test_unconsumed_steering_audit_does_not_persist_pinned_context(clean_a
     ('waiting', 'supports_steering', 'target_run_id', 'expected'),
     [
         ({'run-1'}, True, 'run-1', True),
-        (set(), True, 'run-1', False),
+        (set(), True, 'run-1', True),
         ({'run-1'}, False, 'run-1', False),
         ({'run-1'}, True, None, False),
     ],
 )
-async def test_platform_event_steering_requires_waiting_run_and_matching_binding(
+async def test_platform_event_steering_selects_waiting_or_active_run_with_matching_binding(
     waiting,
     supports_steering,
     target_run_id,
     expected,
 ):
+    from langbot_plugin.api.entities.builtin.runner.input import AgentInput
+
     event = types.SimpleNamespace(
         event_type='message.received',
         event_id='event-1',
+        source='host_adapter',
+        input=AgentInput(text='follow up'),
         conversation_id='person-user-1',
         bot_id='bot-1',
         workspace_id='workspace-test',
@@ -1335,7 +1339,9 @@ async def test_platform_event_steering_requires_waiting_run_and_matching_binding
         journal=journal,
         ap=types.SimpleNamespace(logger=FakeLogger()),
     )
-    orchestrator._enqueue_steering = lambda *args: AgentRunOrchestrator._enqueue_steering(orchestrator, *args)
+    orchestrator._enqueue_steering = lambda *args, **kw: AgentRunOrchestrator._enqueue_steering(
+        orchestrator, *args, **kw
+    )
 
     claimed = await AgentRunOrchestrator.try_claim_steering_from_event(
         orchestrator,
@@ -1345,15 +1351,15 @@ async def test_platform_event_steering_requires_waiting_run_and_matching_binding
     )
 
     assert claimed is expected
-    if waiting and supports_steering:
-        sessions.find_steering_target.assert_awaited_once_with(
+    if supports_steering:
+        sessions.find_steering_target.assert_awaited_with(
             conversation_id='person-user-1',
             runner_id=RUNNER_ID,
             bot_id='bot-1',
             workspace_id='workspace-test',
             thread_id=None,
             binding_id='binding-1',
-            eligible_run_ids=waiting,
+            **({'eligible_run_ids': waiting} if waiting and target_run_id else {}),
         )
     else:
         sessions.find_steering_target.assert_not_awaited()
@@ -2244,11 +2250,16 @@ async def test_synthetic_event_query_exposes_trusted_workspace_to_tools(clean_ag
     query = make_query()
     plan = orchestrator.query_bridge.build_plan(query)
     context = get_query_execution_context(query)
+    created = []
     outputs = [
         item
-        async for item in orchestrator.run(plan.event, plan.binding, adapter_context={'_execution_context': context})
+        async for item in orchestrator.run(
+            plan.event, plan.binding, adapter_context={'_execution_context': context, '_on_run_created': created.append}
+        )
     ]
     assert outputs == []
+    assert created == [plugin.contexts[0]['run_id']]
+    assert '_on_run_created' not in plugin.contexts[0]['adapter']
     synthetic = plugin.sessions_during_run[0]['execution_query']
     assert synthetic.workspace_uuid == context.workspace_uuid
     assert synthetic.instance_uuid == context.instance_uuid
@@ -2502,3 +2513,471 @@ async def test_activity_is_chat_only_even_with_legacy_agent_context(
     obsolete_sender.assert_not_awaited()
     if processor_type == 'agent':
         query.adapter.reply_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_runner_timeout_result_finalizes_run_as_timeout_before_host_deadline(clean_agent_state, monkeypatch):
+    from langbot.pkg.agent.runner import orchestrator as orchestrator_mod
+
+    recorded = []
+    monkeypatch.setattr(orchestrator_mod, 'record_execution', lambda *args, **kwargs: recorded.append(kwargs))
+
+    db_engine = clean_agent_state
+    usage = {'prompt_tokens': 12, 'completion_tokens': 4, 'total_tokens': 16}
+    plugin_connector = FakePluginConnector(
+        results=[
+            {
+                'type': 'run.failed',
+                'data': {
+                    'code': 'runner.timeout',
+                    'error': 'Action call_tool call timed out',
+                    'retryable': True,
+                },
+                'usage': usage,
+            }
+        ]
+    )
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 30
+
+    with pytest.raises(RunnerExecutionError) as exc_info:
+        [message async for message in orchestrator.run_from_query(query)]
+
+    assert exc_info.value.error_code == 'runner.timeout'
+    assert exc_info.value.retryable is True
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'timeout'
+    assert run['status_reason'] == 'Action call_tool call timed out'
+    assert run['usage'] == usage
+    assert recorded and recorded[-1]['outcome'] == 'timeout'
+
+
+@pytest.mark.asyncio
+async def test_invoker_timeout_exception_finalizes_run_as_timeout_before_host_deadline(clean_agent_state, monkeypatch):
+    from langbot.pkg.agent.runner import orchestrator as orchestrator_mod
+    from langbot_plugin.entities.io.errors import ActionCallTimeoutError
+
+    recorded = []
+    monkeypatch.setattr(orchestrator_mod, 'record_execution', lambda *args, **kwargs: recorded.append(kwargs))
+
+    db_engine = clean_agent_state
+    plugin_connector = FakePluginConnector(error=ActionCallTimeoutError('call_tool timed out'))
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 30
+
+    with pytest.raises(RunnerExecutionError) as exc_info:
+        [message async for message in orchestrator.run_from_query(query)]
+
+    assert exc_info.value.error_code == 'runner.timeout'
+    assert exc_info.value.retryable is True
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'timeout'
+    assert recorded and recorded[-1]['outcome'] == 'timeout'
+
+
+@pytest.mark.asyncio
+async def test_concurrent_cancel_before_finalize_keeps_cancelled_telemetry_outcome(clean_agent_state, monkeypatch):
+    from langbot.pkg.agent.runner import orchestrator as orchestrator_mod
+    from langbot_plugin.entities.io.errors import ActionCallTimeoutError
+
+    recorded = []
+    monkeypatch.setattr(orchestrator_mod, 'record_execution', lambda *args, **kwargs: recorded.append(kwargs))
+
+    db_engine = clean_agent_state
+    plugin_connector = SelfFinalizingPluginConnector(
+        db_engine,
+        'cancelled',
+        error=ActionCallTimeoutError('call_tool timed out'),
+    )
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 30
+
+    with pytest.raises(RunnerExecutionError) as exc_info:
+        [message async for message in orchestrator.run_from_query(query)]
+
+    assert exc_info.value.error_code == 'runner.timeout'
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'cancelled'
+    assert recorded and recorded[-1]['outcome'] == 'cancelled'
+
+
+@pytest.mark.asyncio
+async def test_timeout_event_with_failing_observer_preserves_timeout_status_reason(clean_agent_state):
+    db_engine = clean_agent_state
+    plugin_connector = FakePluginConnector(
+        results=[
+            {
+                'type': 'run.failed',
+                'data': {
+                    'code': 'runner.timeout',
+                    'error': 'Action call_tool call timed out',
+                    'retryable': True,
+                },
+            }
+        ]
+    )
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    plan = orchestrator.query_bridge.build_plan(query)
+
+    async def failing_observer(_result_dict):
+        raise RuntimeError('observer broke after run.failed')
+
+    with pytest.raises(RuntimeError, match='observer broke after run.failed'):
+        [
+            item
+            async for item in orchestrator.run(
+                plan.event,
+                plan.binding,
+                bound_plugins=plan.bound_plugins,
+                adapter_context={'_execution_context': TEST_CONTEXT, '_result_observer': failing_observer},
+            )
+        ]
+
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'timeout'
+    assert run['status_reason'] == 'Action call_tool call timed out'
+
+
+@pytest.mark.asyncio
+async def test_persistence_timeout_after_concurrent_cancel_still_raises_runner_timeout(clean_agent_state, monkeypatch):
+    import time
+    from langbot.pkg.agent.runner import orchestrator as orchestrator_mod
+    from langbot.pkg.persistence.dialect import PersistenceWriteTimeoutError
+
+    recorded = []
+    monkeypatch.setattr(orchestrator_mod, 'record_execution', lambda *args, **kwargs: recorded.append(kwargs))
+
+    db_engine = clean_agent_state
+    plugin_connector = SelfFinalizingPluginConnector(
+        db_engine,
+        'cancelled',
+        results=[{'type': 'message.delta', 'data': {'chunk': {'role': 'assistant', 'content': 'hi'}}}],
+    )
+    orchestrator = AgentRunOrchestrator(FakeApplication(plugin_connector, db_engine), FakeRegistry(make_descriptor()))
+    query = make_query()
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['timeout'] = 5
+
+    async def timeout_on_append(*args, **kwargs):
+        plugin_connector.contexts[0]['runtime']['deadline_at'] = time.time() - 1
+        raise PersistenceWriteTimeoutError('write timed out')
+
+    monkeypatch.setattr(orchestrator.journal, 'append_run_result', timeout_on_append)
+
+    with pytest.raises(RunnerExecutionError) as exc_info:
+        [message async for message in orchestrator.run_from_query(query)]
+
+    assert exc_info.value.error_code == 'runner.timeout'
+    assert exc_info.value.retryable is True
+    run = await RunLedgerStore(db_engine).get_run(plugin_connector.contexts[0]['run_id'])
+    assert run['status'] == 'cancelled'
+    assert recorded and recorded[-1]['outcome'] == 'cancelled'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('selected,visible', [(None, ['demo', 'hidden']), ([], []), (['demo', 'removed'], ['demo'])])
+async def test_direct_agent_grants_and_diagnostics_share_the_same_snapshot(clean_agent_state, selected, visible):
+    from langbot.pkg.platform.botmgr import RuntimeBot
+    from langbot.pkg.provider.tools.loaders.skill import get_visible_skills
+
+    descriptor = make_descriptor()
+    descriptor.capabilities.streaming = False
+    descriptor.capabilities.interactions = True
+    descriptor.permissions.interactions = ['request']
+    plugin = FakePluginConnector(results=[{'type': 'run.completed', 'data': {'finish_reason': 'stop'}}])
+    app = FakeApplication(plugin, clean_agent_state)
+    orchestrator = AgentRunOrchestrator(app, FakeRegistry(descriptor))
+    event = orchestrator.query_bridge.build_plan(make_query()).event
+    event.delivery.supports_streaming = True
+    binding = RuntimeBot._agent_product_to_binding(
+        {
+            'uuid': 'agent-a',
+            'kind': 'agent',
+            'config': {
+                'runner': {'id': RUNNER_ID},
+                'runner_config': {RUNNER_ID: {'api-key': 'never-include'}},
+                'allowed_tools': [],
+                'allowed_skills': selected,
+            },
+        },
+        {'id': 'route'},
+        event.event_type,
+        event.bot_id,
+    )
+    async for _ in orchestrator.run(event, binding, adapter_context={'_execution_context': TEST_CONTEXT}):
+        pass
+    ctx = plugin.contexts[0]
+    assert ctx['delivery']['supports_streaming'] is False
+    assert ctx['context']['available_apis']['interactions'] is True
+    assert [item['skill_name'] for item in ctx['resources']['skills']] == visible
+    assert sorted(get_visible_skills(app, plugin.sessions_during_run[0]['execution_query'])) == visible
+    recorded = await RunLedgerStore(clean_agent_state).get_run(ctx['run_id'])
+    summary = recorded['metadata']['runner_diagnostics']
+    assert summary == ctx['metadata']['runner_diagnostics']
+    assert summary['interaction'] == 'text_fallback'
+    assert summary['granted']['skills'] == len(visible)
+    assert summary['skill_activation'] is False
+    assert summary['unavailable'].get('skills', 0) == (1 if selected else 0)
+    assert 'never-include' not in str(summary)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('granted', [['plugin_tools'], ['knowledge.read', 'sandbox', 'storage.plugin']])
+async def test_run_snapshot_and_diagnostics_respect_partial_installation_grants(clean_agent_state, granted):
+    plugin = FakePluginConnector(results=[{'type': 'run.completed', 'data': {'finish_reason': 'stop'}}])
+    app = FakeApplication(plugin, clean_agent_state)
+    installation = types.SimpleNamespace(
+        permission_declaration={'capabilities': ['plugin_tools', 'knowledge.read', 'sandbox', 'storage.plugin']},
+        permission_grants={'capabilities': granted},
+    )
+    plugin.require_workspace_context = AsyncMock()
+    plugin._setting_for_plugin = AsyncMock(return_value=(TEST_CONTEXT, installation))
+    orchestrator = AgentRunOrchestrator(app, FakeRegistry(make_descriptor()))
+    async for _ in orchestrator.run_from_query(make_query()):
+        pass
+    ctx = plugin.contexts[0]
+    summary = ctx['metadata']['runner_diagnostics']
+    for kind, permission in (
+        ('tools', 'plugin_tools'),
+        ('knowledge_bases', 'knowledge.read'),
+        ('skills', 'sandbox'),
+    ):
+        assert bool(ctx['resources'][kind]) == (permission in granted)
+        assert summary['granted'][kind] == int(permission in granted)
+        assert summary['unavailable'].get(kind, 0) == int(permission not in granted)
+    assert ctx['resources']['models'] == []
+    assert ctx['context']['available_apis']['box'] == ('sandbox' in granted)
+    assert ctx['context']['available_apis']['storage'] == ('storage.plugin' in granted)
+
+
+def session_query():
+    query = make_query()
+    query.pipeline_config['ai']['runner_config'][RUNNER_ID]['owners'] = {'bot_001': 'user_001'}
+    query.message_chain = platform_message.MessageChain([platform_message.Plain(text='continue')])
+    query.message_event.message_chain = query.message_chain
+    query.user_message = provider_message.Message(role='user', content='continue')
+    return query
+
+
+def session_orchestrator(engine, connector):
+    descriptor = make_descriptor()
+    descriptor.capabilities.steering = True
+    descriptor.raw_manifest = {
+        'metadata': {
+            'session_controls': {
+                'owners_config': 'owners',
+                'commands': {
+                    name: {'en_US': name} for name in ['sessions', 'current', 'resume', 'effort', 'fast', 'new']
+                },
+            }
+        }
+    }
+    ap = FakeApplication(connector, engine)
+    ap.agent_run_orchestrator = AgentRunOrchestrator(ap, FakeRegistry(descriptor))
+    return ap.agent_run_orchestrator, descriptor
+
+
+@pytest.mark.asyncio
+async def test_private_commands_and_normal_turn_share_one_persisted_selection(clean_agent_state):
+    from langbot_plugin.api.definition.components.runner import Runner, RunnerContext
+    from langbot.pkg.command.runner_sessions import CommandRunner
+
+    connector = FakePluginConnector()
+    host, descriptor = session_orchestrator(clean_agent_state, connector)
+    observed = []
+
+    class ExampleRunner(Runner):
+        async def manage_session(self, ctx, request):
+            state = ctx.state.conversation
+            selected = state.get('selected', 'A')
+            observed.append((request.operation, selected))
+            assert ctx.actor.actor_id == 'user_001'
+            assert ctx.conversation.bot_id == 'bot_001'
+            assert not ctx.input.to_text() and not ctx.context.available_apis.state
+            if request.operation == 'sessions':
+                return dict(text='A, B', changes={'page': ['A', 'B']})
+            if request.operation == 'resume':
+                target = state['page'][int(request.argument) - 1]
+                return dict(text=target, changes={'selected': target, 'previous': selected})
+            if request.operation == 'describe':
+                return dict(
+                    settings={
+                        'effort': dict(current='medium', allowed=['high', 'medium'], scope='session', writable=True),
+                        'fast': dict(current='off', allowed=['on', 'off'], scope='account', writable=False),
+                        'model': dict(current='x', allowed=['x', 'y'], scope='session', writable=True),
+                    }
+                )
+            assert request.operation == 'effort' and request.argument == 'high'
+            return dict(text=f'{selected} high')
+
+    runner = ExampleRunner()
+    runner.bind_runtime(plugin_runtime_handler=Mock())
+
+    async def run_runner(*, context, **kwargs):
+        if 'session_control' in context:
+            ctx = RunnerContext.model_validate(context)
+            async with contextlib.aclosing(runner.invoke(ctx)) as stream:
+                async for item in stream:
+                    yield item.model_dump(mode='json')
+            return
+        assert context['runtime']['metadata']['managed_session'] is True
+        assert not context['context']['available_apis']['steering_pull']
+        yield {
+            'type': 'message.completed',
+            'data': {
+                'message': {'role': 'assistant', 'content': context['state']['conversation'].get('selected', 'A')}
+            },
+        }
+
+    connector.run_runner = run_runner
+    query = session_query()
+    host.ap.message_policy_mgr = types.SimpleNamespace(bind_query=AsyncMock())
+    host.ap.sess_mgr = types.SimpleNamespace(
+        get_session=AsyncMock(return_value=query.session), get_conversation=AsyncMock()
+    )
+    pipeline = types.SimpleNamespace(pipeline_entity=types.SimpleNamespace(config=query.pipeline_config))
+    route = CommandRunner(descriptor, query.pipeline_config['ai']['runner_config'][RUNNER_ID], pipeline)
+    bot = types.SimpleNamespace(ap=host.ap, execution_context=TEST_CONTEXT)
+
+    async def command(text):
+        event = types.SimpleNamespace(_entry_query=session_query())
+        cmd = types.SimpleNamespace(command=text.split()[0], command_text=text)
+        return await route.execute(bot, event, None, cmd)
+
+    assert await command('sessions') == 'A, B'
+    assert await command('resume 2') == 'B'
+    reset_persistent_state_store()
+    assert await command('effort high') == 'B high'
+    assert observed == [('sessions', 'A'), ('resume', 'A'), ('describe', 'B'), ('effort', 'B')]
+    assert 'off' in await command('fast on')
+    assert 'medium' in await command('effort unsupported')
+    assert observed[4:] == [('describe', 'B'), ('describe', 'B')]
+    # A provider may report more capabilities than the binding exposes.
+    event = types.SimpleNamespace(_entry_query=session_query())
+    assert set((await route.invoke(bot, event, None, 'describe')).settings) == {'effort', 'fast'}
+    with pytest.raises(ValueError, match='scope'):
+        await route.invoke(bot, event, None, 'model', 'y')
+    assert observed[6:] == [('describe', 'B')]
+    assert [m.content async for m in host.run_from_query(session_query())] == ['B']
+    other = session_query()
+    other.session.using_conversation = types.SimpleNamespace(uuid='different', create_time=FakeConversation.create_time)
+    assert [m.content async for m in host.run_from_query(other)] == ['A']
+
+
+@pytest.mark.asyncio
+async def test_private_busy_followup_and_switch_are_rejected_without_steering(clean_agent_state):
+    from langbot.pkg.agent.runner import session_controls
+
+    connector = FakePluginConnector(results=[{'type': 'run.completed', 'data': {}}], delay=60)
+    host, descriptor = session_orchestrator(clean_agent_state, connector)
+
+    async def run():
+        return [m async for m in host.run_from_query(session_query())]
+
+    task = asyncio.create_task(run())
+    try:
+        await asyncio.wait_for(connector.delay_entered.wait(), timeout=5)
+        other = session_query()
+        send = AsyncMock()
+        other._message_policy = types.SimpleNamespace(send_command_reply=send)
+        assert await host.try_claim_steering_from_query(other)
+        send.assert_awaited_once()
+        assert send.await_args.kwargs['handled_by'] == 'runner:busy'
+        plan = host.query_bridge.build_plan(other)
+        with pytest.raises(session_controls.SessionBusy):
+            await session_controls.session_operation(
+                host, TEST_CONTEXT, plan.event, plan.binding, descriptor, 'resume', '2'
+            )
+        assert [m.content for m in await run()] == [session_controls.busy_text()]
+        assert len(connector.calls) == 1
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert not host.session_admission.active
+    assert not await host.try_claim_steering_from_query(session_query())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['owner', 'workspace', 'actor', 'group', 'state', 'attachment', 'command'])
+async def test_private_controls_check_scope_before_invoking_runner(clean_agent_state, case):
+    from langbot.pkg.agent.runner import session_controls
+
+    connector = FakePluginConnector()
+    host, descriptor = session_orchestrator(clean_agent_state, connector)
+    plan = host.query_bridge.build_plan(make_query() if case == 'attachment' else session_query())
+    event, binding = plan.event, plan.binding
+    if case == 'owner':
+        binding.runner_config['owners'] = 'invalid'
+    elif case == 'workspace':
+        event.workspace_id = 'other'
+    elif case == 'actor':
+        event.actor.actor_id = 'stranger'
+    elif case == 'group':
+        event.legacy_identity.session_id = 'group_user_001'
+    elif case == 'state':
+        binding.state_policy.enable_state = False
+    with pytest.raises(ValueError, match='scope'):
+        await session_controls.session_operation(
+            host, TEST_CONTEXT, event, binding, descriptor, 'back' if case == 'command' else 'sessions'
+        )
+    assert not connector.calls
+
+
+@pytest.mark.asyncio
+async def test_session_patch_validation_cannot_commit_partial_selection(clean_agent_state, monkeypatch):
+    from langbot.pkg.agent.runner.persistent_state_store import get_persistent_state_store
+
+    host, descriptor = session_orchestrator(clean_agent_state, FakePluginConnector())
+    plan = host.query_bridge.build_plan(session_query())
+    store = get_persistent_state_store(clean_agent_state)
+    args = (plan.event, plan.binding, descriptor)
+    assert (await store.apply_patch_from_event(*args, 'conversation', {'selected': 'A'}))[0]
+    assert not (await store.apply_patch_from_event(*args, 'conversation', {'selected': 'B', '': 'invalid'}))[0]
+    assert (await store.build_snapshot_from_event(*args))['conversation']['selected'] == 'A'
+
+    upsert = store._upsert_state_row
+
+    async def interrupted(conn, values):
+        if values['state_key'] == 'previous':
+            raise RuntimeError('interrupted write')
+        await upsert(conn, values)
+
+    monkeypatch.setattr(store, '_upsert_state_row', interrupted)
+    with pytest.raises(RuntimeError, match='interrupted write'):
+        await store.apply_patch_from_event(*args, 'conversation', {'selected': 'B', 'previous': 'A'})
+    assert (await store.build_snapshot_from_event(*args))['conversation']['selected'] == 'A'
+
+
+@pytest.mark.parametrize('failure', ['wrong_run', 'failed', 'read_mutation', 'non_terminal'])
+async def test_invalid_session_reply_cannot_replace_selection(clean_agent_state, failure):
+    from langbot.pkg.agent.runner import session_controls
+
+    connector = FakePluginConnector()
+    host, descriptor = session_orchestrator(clean_agent_state, connector)
+    plan = host.query_bridge.build_plan(session_query())
+
+    async def malformed(*, context, **kwargs):
+        yield {
+            'run_id': 'different' if failure == 'wrong_run' else context['run_id'],
+            'type': {'failed': 'run.failed', 'non_terminal': 'message.completed'}.get(failure, 'run.completed'),
+            'data': {'session_control': {'changes': {'selected': 'incorrect'}}},
+        }
+
+    connector.run_runner = malformed
+    with pytest.raises(ValueError):
+        await session_controls.session_operation(
+            host,
+            TEST_CONTEXT,
+            plan.event,
+            plan.binding,
+            descriptor,
+            'current' if failure == 'read_mutation' else 'resume',
+        )
+    assert not host.session_admission.active
+    snapshot = await host.context_builder.build_context_from_event(
+        execution_context=TEST_CONTEXT, event=plan.event, binding=plan.binding, descriptor=descriptor, resources={}
+    )
+    assert 'selected' not in snapshot['state']['conversation']

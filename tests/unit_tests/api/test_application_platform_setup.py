@@ -104,6 +104,46 @@ async def test_task_admission_error_is_preserved_as_domain_status(ap):
     assert 'Too many active' in str(exc.value)
 
 
+@pytest.mark.asyncio
+async def test_weixin_login_traces_upstream_status_changes_without_credentials(ap, monkeypatch):
+    """The phone can stop a login while polling keeps answering; only the status name shows where."""
+    import langbot.libs.openclaw_weixin_api.client as weixin_client
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def login(self, *, on_qrcode, on_status, **_kwargs):
+            on_qrcode('data:qr', 'https://qr.test/secret-qr')
+            await asyncio.sleep(0.6)  # the real client long-polls here; start returns the QR meanwhile
+            for upstream in ('wait', 'wait', 'scaned', 'need_verifycode', 'need_verifycode'):
+                on_status(upstream)
+            raise RuntimeError('QR code login failed: max retries exceeded')
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(weixin_client, 'OpenClawWeixinClient', FakeClient)
+    ap.logger = Mock()
+    service = get_credential_setup(ap)
+
+    started = await service.weixin_start(context())
+    store = inspect.getclosurevars(service.weixin_status).nonlocals['_weixin_login_sessions']
+    await store[started['session_id']]['task']
+    result = await service.weixin_status(started['session_id'], context())
+
+    assert result['status'] == 'expired'
+    lines = [call.args[0] % call.args[1:] for call in ap.logger.info.call_args_list]
+    prefix = f'WeChat QR login {started["session_id"][:8]}: '
+    assert [line.removeprefix(prefix).rsplit(' after ', 1)[0] for line in lines] == [
+        'upstream status wait',
+        'upstream status scaned',
+        'upstream status need_verifycode',
+        'ended expired (last upstream status need_verifycode)',
+    ]
+    assert not any('secret-qr' in line or 'data:qr' in line for line in lines)
+
+
 _CASES = [
     ('lark', '_create_app_sessions', {'app_id': 'id', 'app_secret': 'secret'}),
     (

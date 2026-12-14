@@ -88,21 +88,19 @@ Recent PDF parser metadata includes fields such as:
 
 ## Observability Page
 
-GeneralParsers includes a lightweight WebUI Page named **Parser Observability**.
-It shows in-memory parser telemetry for recent parse activity:
+Open **Parser Observability** in the WebUI and select **Refresh** after a document
+import. The counters cover all parses since the last reset. They show parse
+failures, duration, output size, file types and vision usage. A failed vision
+task can occur within an otherwise successful parse.
 
-- total parses, failures, average/max duration, extracted text characters, sections, and vision tasks
-- extension distribution so parser format coverage is easy to inspect
-- vision counters for OCR/image-description usage and failures
-- recent parse events with file name, MIME type, duration, output size, media flags, and status
-- recent parser errors for quick debugging
+**Recent parses** and **Recent errors** each retain up to 80 records. Search
+either list by filename, format or error message. Select **Details** to see the
+recorded error, timing, media flags and vision counts. The page stores only
+operational metadata. File contents and extracted text stay out of the history.
 
-The page intentionally records only operational metadata. It does not store file
-bytes or extracted text.
-
-The Page backend exposes `/snapshot` and `/clear` through the LangBot Page API.
-The UI includes `en_US` and `zh_Hans` i18n assets under
-`components/pages/i18n/`.
+Statistics live in memory for the current plugin installation. Restarting the
+worker or confirming **Clear data** resets the counters and both histories.
+Knowledge base documents are unaffected.
 
 ## Development
 
@@ -114,6 +112,10 @@ cp .env.example .env
 Configure `DEBUG_RUNTIME_WS_URL` and `PLUGIN_DEBUG_KEY` in `.env`, then launch with your IDE debugger.
 
 ### Testing
+
+The Page uses `/snapshot` and `/clear` through the Page SDK. After editing
+`components/pages/i18n/`, run `python3 plugins/scripts/sync_page_i18n.py` from
+the repository root to embed the translations for sandboxed Blob pages.
 
 ```bash
 python3 -m compileall -q main.py components tests

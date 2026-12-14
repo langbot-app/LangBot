@@ -639,6 +639,53 @@ class TestGetPluginSettings:
             'artifact_digest': 'a' * 64,
         }
 
+    @pytest.mark.asyncio
+    async def test_coerces_string_scalars_from_stored_manifest_without_rewriting_the_row(self, app):
+        """Load-time coercion fixes plugin reads before the next save."""
+
+        runtime_handler = make_handler(app)
+        setting = SimpleNamespace(
+            enabled=True,
+            priority=0,
+            config={
+                'max_messages': '500',
+                'auto_summary_enabled': 'false',
+                'language': 'zh_Hans',
+            },
+            install_source='local',
+            install_info={
+                '_manifest': {
+                    'spec': {
+                        'config': [
+                            {'name': 'max_messages', 'type': 'int'},
+                            {'name': 'auto_summary_enabled', 'type': 'bool'},
+                            {'name': 'language', 'type': 'select'},
+                        ]
+                    }
+                }
+            },
+            installation_uuid='00000000-0000-4000-8000-000000000001',
+            runtime_revision=1,
+            artifact_digest='a' * 64,
+        )
+        app.persistence_mgr.execute_async.return_value = make_result(setting)
+
+        response = await runtime_handler.actions[RuntimeToLangBotAction.GET_PLUGIN_SETTINGS.value](
+            {
+                'plugin_author': 'test-author',
+                'plugin_name': 'test-plugin',
+            }
+        )
+
+        assert response.code == 0
+        plugin_config = response.data['plugin_config']
+        assert plugin_config['max_messages'] == 500
+        assert plugin_config['auto_summary_enabled'] is False
+        assert plugin_config['language'] == 'zh_Hans'
+        assert 600 > plugin_config['max_messages']
+        assert setting.config['max_messages'] == '500'
+        assert setting.config['auto_summary_enabled'] == 'false'
+
 
 class TestGetConfigFile:
     """Plugin config files remain bound to the trusted runtime placement."""
@@ -1157,10 +1204,8 @@ class TestAgentRunProxyActions:
         assert response.data['usage'] == usage
         assert model_requester.LLM_USAGE_QUERY_VARIABLE not in query.variables
 
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize('reasoning_level', [None, 'minimal'])
-    async def test_count_tokens_validates_run_authorization_and_calls_provider(self, app, reasoning_level):
-        """COUNT_TOKENS is run-scoped and forwards messages/tools to the model requester."""
+    @pytest.fixture
+    async def count_tokens_run(self, app):
         from langbot.pkg.agent.runner.session_registry import get_session_registry
 
         run_id = 'run_proxy_count_tokens'
@@ -1180,7 +1225,28 @@ class TestAgentRunProxyActions:
             ),
         )
 
-        requester = SimpleNamespace(count_tokens=AsyncMock(return_value=37))
+        try:
+            yield run_id
+        finally:
+            await registry.unregister(run_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'reasoning_level, suffix, expected',
+        [
+            (None, None, {'tokens': 37}),
+            ('minimal', None, {'tokens': 37}),
+            ('minimal', {'start': 1, 'max_tokens': 3}, {'suffix_tokens': 3, 'tokens': 37}),
+            ('minimal', {'start': 1, 'max_tokens': 2}, {'suffix_tokens': 3, 'tokens': None}),
+            (None, {'start': 2, 'max_tokens': 4}, {'suffix_tokens': 3, 'tokens': 37}),
+            (None, {'start': 0, 'max_tokens': 0}, {'suffix_tokens': 3, 'tokens': None}),
+        ],
+    )
+    async def test_count_tokens_validates_run_authorization_and_calls_provider(
+        self, app, count_tokens_run, reasoning_level, suffix, expected
+    ):
+        """An anchored count charges tools only on the full request and only if the suffix fits."""
+        requester = SimpleNamespace(count_tokens=AsyncMock(side_effect=[3, 37] if suffix else [37]))
         model = SimpleNamespace(
             model_entity=SimpleNamespace(abilities=[], extra_args={'temperature': 0.2}),
             provider=SimpleNamespace(requester=requester),
@@ -1188,44 +1254,250 @@ class TestAgentRunProxyActions:
         app.model_mgr.get_model_by_uuid.return_value = model
         runtime_handler = make_handler(app)
 
-        try:
-            response = await runtime_handler.actions[PluginToRuntimeAction.COUNT_TOKENS.value](
-                {
-                    'run_id': run_id,
-                    'caller_plugin_identity': 'test/runner',
-                    'llm_model_uuid': 'llm_count_001',
-                    'messages': [{'role': 'user', 'content': 'hello'}],
-                    'funcs': [
-                        {
-                            'name': 'search',
-                            'human_desc': 'Search',
-                            'description': 'Search',
-                            'parameters': {'type': 'object'},
-                        }
-                    ],
-                    'extra_args': {'temperature': 0.7},
-                    'reasoning_level': reasoning_level,
-                }
-            )
-        finally:
-            await registry.unregister(run_id)
+        response = await runtime_handler.actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [{'role': 'user', 'content': 'hello'}, {'role': 'assistant', 'content': 'world'}],
+                'funcs': [
+                    {
+                        'name': 'search',
+                        'human_desc': 'Search',
+                        'description': 'Search',
+                        'parameters': {'type': 'object'},
+                    }
+                ],
+                'extra_args': {'temperature': 0.7},
+                'reasoning_level': reasoning_level,
+                **({'suffix': suffix} if suffix else {}),
+            }
+        )
 
         assert response.code == 0
-        assert response.data == {'tokens': 37}
-        requester.count_tokens.assert_awaited_once()
-        kwargs = requester.count_tokens.await_args.kwargs
+        assert response.data == expected
+        calls = [call.kwargs for call in requester.count_tokens.await_args_list]
+        assert len(calls) == int(suffix is not None) + int(expected['tokens'] is not None)
+        counted_model = calls[0]['model']
         if reasoning_level is None:
-            assert kwargs['model'] is model
+            assert counted_model is model
         else:
-            assert kwargs['model'] is not model
-            assert kwargs['model'].reasoning_config_override == {'level': reasoning_level}
+            assert counted_model is not model
+            assert counted_model.reasoning_config_override == {'level': reasoning_level}
             assert not hasattr(model, 'reasoning_config_override')
-        assert kwargs['messages'][0].content == 'hello'
-        assert [tool.name for tool in kwargs['funcs']] == ['search']
-        assert kwargs['extra_args'] == {'temperature': 0.7}
+        for kwargs in calls:
+            assert kwargs['model'] is counted_model
+            assert kwargs['extra_args'] == {'temperature': 0.7}
+        if suffix:
+            assert [m.content for m in calls[0]['messages']] == ['hello', 'world'][suffix['start'] :]
+            assert calls[0]['funcs'] == []
+        if expected['tokens'] is not None:
+            assert [m.content for m in calls[-1]['messages']] == ['hello', 'world']
+            assert [tool.name for tool in calls[-1]['funcs']] == ['search']
 
     @pytest.mark.asyncio
-    async def test_count_tokens_rejects_model_without_operation(self, app):
+    async def test_suffix_requester_mutations_do_not_change_full_count(self, app, count_tokens_run):
+        async def measure(*, messages, extra_args, **kwargs):
+            text = messages[-1].content[0].text
+            factor = extra_args['settings']['factor']
+            messages[-1].content[0].text = ''
+            extra_args['settings']['factor'] = 0
+            return len(messages) * len(text) * factor
+
+        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
+            model_entity=SimpleNamespace(), provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=measure))
+        )
+        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [
+                    {'role': 'assistant', 'content': 'old'},
+                    {'role': 'user', 'content': [{'type': 'text', 'text': 'new'}]},
+                ],
+                'extra_args': {'settings': {'factor': 2}},
+                'suffix': {'start': 1, 'max_tokens': 6},
+            }
+        )
+        assert response.code == 0
+        assert response.data == {'suffix_tokens': 6, 'tokens': 12}
+
+    @pytest.mark.asyncio
+    async def test_count_tokens_distinguishes_workspace_denial_from_tokenizer_failure(self, app, count_tokens_run):
+        count = AsyncMock(side_effect=RuntimeError('tokenizer offline'))
+        entity = SimpleNamespace(workspace_uuid='workspace-b')
+        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
+            model_entity=entity, provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count))
+        )
+        action = make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value]
+        payload = {
+            'run_id': count_tokens_run,
+            'caller_plugin_identity': 'test/runner',
+            'llm_model_uuid': 'llm_count_001',
+            'messages': [{'role': 'user', 'content': 'hello'}],
+        }
+        denied = await action(payload)
+        assert denied.code != 0 and denied.data['code'] == 'permission_denied'
+        assert denied.message == 'LLM model belongs to another Workspace'
+        count.assert_not_awaited()
+
+        entity.workspace_uuid = 'workspace-a'
+        failed = await action(payload)
+        assert failed.code != 0 and failed.data['code'] == 'application_error'
+        assert 'tokenizer offline' in failed.message
+        count.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'suffix',
+        [
+            None,
+            {},
+            {'start': 0},
+            {'start': 2, 'max_tokens': 5},
+            {'start': -1, 'max_tokens': 5},
+            {'start': 0, 'max_tokens': -1},
+            {'start': True, 'max_tokens': 5},
+            {'start': 0, 'max_tokens': False},
+            {'start': '0', 'max_tokens': 5},
+            {'start': 0, 'max_tokens': 1.0},
+            {'start': 0, 'max_tokens': 5, 'extra': True},
+        ],
+    )
+    async def test_count_tokens_rejects_invalid_suffix(self, app, count_tokens_run, suffix):
+        count = make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value]
+        response = await count(
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [{'role': 'user', 'content': 'hello'}],
+                'suffix': suffix,
+            }
+        )
+        assert response.code != 0
+        app.model_mgr.get_model_by_uuid.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'budget, start, tokens, probe_lengths',
+        [
+            (17, 0, 17, [3, 4]),
+            (13, 1, 13, [3, 4]),
+            (9, 3, 5, [3, 1]),  # Keeping the last two messages would orphan a tool result.
+            (4, 4, None, [3, 1]),
+            (0, 4, None, []),
+        ],
+    )
+    async def test_count_tokens_history_search(self, app, count_tokens_run, budget, start, tokens, probe_lengths):
+        probes = []
+
+        async def count(*, model, messages, funcs, extra_args):
+            assert model.reasoning_config_override == {'level': 'minimal'}
+            assert not funcs and not extra_args
+            assert messages[-1].content[0].text == 'latest'
+            probes.append(len(messages))
+            # A requester that normalizes inputs in place must not affect the next probe.
+            messages[-1].content[0].text = 'changed'
+            extra_args['changed'] = True
+            return 1 + 4 * len(messages)
+
+        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
+            model_entity=SimpleNamespace(), provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count))
+        )
+        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [
+                    {'role': 'user', 'content': 'old'},
+                    {
+                        'role': 'assistant',
+                        'tool_calls': [
+                            {'type': 'function', 'id': 'a', 'function': {'name': 'echo', 'arguments': '{}'}}
+                        ],
+                    },
+                    {'role': 'tool', 'tool_call_id': 'a', 'content': 'result'},
+                    {'role': 'user', 'content': [{'type': 'text', 'text': 'latest'}]},
+                ],
+                'reasoning_level': 'minimal',
+                'history_budget': budget,
+            }
+        )
+        assert response.code == 0
+        assert response.data == {'history_start': start, 'tokens': tokens}
+        assert probes == probe_lengths
+        app.model_mgr.get_model_by_uuid.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'fields',
+        [
+            {'history_budget': None},
+            {'history_budget': True},
+            {'history_budget': -1},
+            {'history_budget': '5'},
+            {'history_budget': 1.0},
+            {'suffix': {'start': 0, 'max_tokens': 5}},
+            {'funcs': [{'name': 'search'}]},
+            {'extra_args': {'messages': []}},
+            {'messages': [{'role': 'user', 'content': 'a'}] * 1025},
+        ],
+    )
+    async def test_count_tokens_invalid_history_mode(self, app, count_tokens_run, fields):
+        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [],
+                'history_budget': 5,
+                **fields,
+            }
+        )
+        assert response.code != 0
+        app.model_mgr.get_model_by_uuid.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_count_tokens_history_rejects_media_before_refresh(self, app, count_tokens_run, monkeypatch):
+        refresh, count = AsyncMock(), AsyncMock()
+        monkeypatch.setattr('langbot.pkg.platform.image_urls.refresh_model_images', refresh)
+        app.model_mgr.get_model_by_uuid.return_value = SimpleNamespace(
+            model_entity=SimpleNamespace(), provider=SimpleNamespace(requester=SimpleNamespace(count_tokens=count))
+        )
+        response = await make_handler(app).actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {
+                'run_id': count_tokens_run,
+                'caller_plugin_identity': 'test/runner',
+                'llm_model_uuid': 'llm_count_001',
+                'messages': [{'role': 'user', 'content': [{'type': 'image_base64', 'image_base64': 'aA=='}]}],
+                'history_budget': 5,
+            }
+        )
+        assert response.code != 0 and 'text-only' in response.message
+        refresh.assert_not_awaited()
+        count.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('options', [{'suffix': {'start': 0, 'max_tokens': 5}}, {'history_budget': 5}])
+    async def test_count_tokens_optional_modes_require_a_run(self, app, options):
+        actions = make_handler(app).actions
+        version = await actions[PluginToRuntimeAction.GET_LANGBOT_VERSION.value]({})
+        assert 'llm.count_tokens_with_suffix' in version.data['api_features']
+        assert 'llm.history_budget' in version.data['api_features']
+        response = await actions[PluginToRuntimeAction.COUNT_TOKENS.value](
+            {'llm_model_uuid': 'llm_count_001', 'messages': [], **options}
+        )
+        assert response.code != 0
+        assert response.data['code'] == 'permission_denied'
+        assert 'run_id' in response.message
+        app.model_mgr.get_model_by_uuid.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('options', [{}, {'suffix': {'start': 0, 'max_tokens': 5}}, {'history_budget': 5}])
+    async def test_count_tokens_rejects_model_without_operation(self, app, options):
         """COUNT_TOKENS requires the explicit model operation in the run snapshot."""
         from langbot.pkg.agent.runner.session_registry import get_session_registry
 
@@ -1251,12 +1523,14 @@ class TestAgentRunProxyActions:
                     'caller_plugin_identity': 'test/runner',
                     'llm_model_uuid': 'llm_count_002',
                     'messages': [{'role': 'user', 'content': 'hello'}],
+                    **options,
                 }
             )
         finally:
             await registry.unregister(run_id)
 
         assert response.code != 0
+        assert response.data['code'] == 'permission_denied'
         assert 'operation count_tokens' in response.message
         app.model_mgr.get_model_by_uuid.assert_not_awaited()
 
@@ -1837,11 +2111,12 @@ class TestAgentRunProxyActions:
                     'parameters': {'command': 'pwd'},
                 }
             )
+            assert getattr(query, '_agent_run_session')['run_id'] == run_id
         finally:
             await registry.unregister(run_id)
 
         assert response.code == 0
-        assert getattr(query, '_agent_run_session')['run_id'] == run_id
+        assert getattr(query, '_agent_run_session', None) is None
         app.tool_mgr.execute_func_call.assert_awaited_once_with(
             name='exec',
             parameters={'command': 'pwd'},

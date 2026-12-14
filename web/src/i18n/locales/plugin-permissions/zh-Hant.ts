@@ -53,6 +53,10 @@ export default {
   capability: {
     langbot_info: { label: 'LangBot 版本', description: '讀取 LangBot 版本' },
     bot_read: { label: '讀取機器人', description: '列出機器人並讀取詳情' },
+    agent_context: {
+      label: '補充智慧體上下文',
+      description: '在本輪對話中補充智慧體的系統上下文，不授予額外工具權限。',
+    },
     bot_message_send: {
       label: '傳送機器人訊息',
       description: '透過工作區機器人傳送訊息',

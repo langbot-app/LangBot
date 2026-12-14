@@ -15,6 +15,10 @@ on:
         description: 'Also require the credentialed Dify Cloud check for a manual run'
         type: boolean
         default: false
+      extended_load:
+        description: 'Add sustained pressure and recovery to both database workloads'
+        type: boolean
+        default: false
       workload:
         description: 'Run all three lanes (mixed, contracts, faults), or a single lane (both aliases all)'
         type: choice
@@ -42,9 +46,11 @@ concurrency:
 
 jobs:
   core-matrix:
-    name: Full Core compatibility and regression
+    name: Core compatibility and regression
     if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
     uses: ./.github/workflows/run-tests.yml
+    with:
+      nightly_matrix: ${{ github.event_name == 'schedule' }}
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
@@ -54,9 +60,11 @@ jobs:
     uses: ./.github/workflows/nightly-hypothesis.yml
 
   sdk-matrix:
-    name: Full SDK compatibility
+    name: SDK compatibility
     if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
     uses: ./.github/workflows/sdk-tests.yml
+    with:
+      nightly_matrix: ${{ github.event_name == 'schedule' }}
 
   sdk-box:
     name: Real SDK Docker Box acceptance
@@ -82,6 +90,21 @@ jobs:
     name: Scheduled tasks E2E and soak
     if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
     uses: ./.github/workflows/scheduled-tasks-e2e-soak.yml
+    with:
+      frontend_covers_schedules: true
+      soak_seconds: '600'
+
+  workflow-stack:
+    name: Workflow full stack
+    if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
+    uses: ./.github/workflows/workflow-e2e.yml
+    with:
+      stack_only: true
+
+  remote-runner-files:
+    name: Remote Runner file exchange
+    if: github.event_name == 'schedule' || inputs.validation_scope == 'full'
+    uses: ./.github/workflows/remote-runner-files.yml
 
   frontend:
     name: Full WebUI and browser regression
@@ -144,6 +167,7 @@ jobs:
         id: execute
         env:
           LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+          EXTENDED_LOAD: ${{ github.event_name == 'schedule' || inputs.extended_load }}
         run: |
           case "$WORKLOAD" in
             all|both|mixed|contracts|faults) ;;
@@ -155,9 +179,13 @@ jobs:
           if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then
             mkdir -p .qa/daily/mixed
             printf 'mixed\n' > .qa/daily/mixed/daily-workload.txt
+            load_args=()
+            if [[ "$EXTENDED_LOAD" == true ]]; then
+              load_args+=(--load-profile tools/profiles/nightly-pressure.json --budget-seconds 2400)
+            fi
             set +e
             uv run --no-sync python -m tools.runners.regression_ci \
-              --suite endurance --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/mixed/run
+              --suite endurance "${load_args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/mixed/run
             mixed_rc=$?
             set -e
             if (( mixed_rc == 0 )); then
@@ -745,6 +773,7 @@ jobs:
         id: execute
         env:
           LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
+          EXTENDED_LOAD: ${{ github.event_name == 'schedule' || inputs.extended_load }}
         run: |
           lanes=(mixed state)
           mkdir -p .qa/daily-pg
@@ -753,9 +782,13 @@ jobs:
 
           mkdir -p .qa/daily-pg/mixed
           printf 'mixed\n' > .qa/daily-pg/mixed/daily-workload.txt
+          load_args=()
+          if [[ "$EXTENDED_LOAD" == true ]]; then
+            load_args+=(--load-profile tools/profiles/nightly-pressure.json --budget-seconds 2400)
+          fi
           set +e
           uv run --no-sync python -m tools.runners.regression_ci \
-            --suite endurance \
+            --suite endurance "${load_args[@]}" \
             --database-url "postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_MIXED_DB}" \
             --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily-pg/mixed/run
           mixed_rc=$?
@@ -1295,6 +1328,8 @@ jobs:
       - dependency-contracts
       - migrations
       - scheduled-tasks
+      - workflow-stack
+      - remote-runner-files
       - frontend
       - packaging
       - plugin-runner
@@ -1325,7 +1360,8 @@ jobs:
           full_matrix = os.environ['FULL_MATRIX'] == 'true'
           live_dify = os.environ['LIVE_DIFY'] == 'true'
           matrix = {'core-matrix', 'nightly-hypothesis', 'sdk-matrix', 'sdk-box', 'lint', 'dependency-contracts',
-                    'migrations', 'scheduled-tasks', 'frontend', 'packaging', 'plugin-runner',
+                    'migrations', 'scheduled-tasks', 'workflow-stack', 'remote-runner-files',
+                    'frontend', 'packaging', 'plugin-runner',
                     'plugin-knowledgeengine', 'plugin-misc', 'plugin-catalog'}
           required = {
               'endurance',

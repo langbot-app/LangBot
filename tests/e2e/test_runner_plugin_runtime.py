@@ -6,652 +6,39 @@ loads a deterministic Runner plugin through the real SDK Plugin Runtime.
 
 from __future__ import annotations
 
-import shutil
+import contextlib
 import json
 import os
 import signal
-import socket
-import contextlib
 import sqlite3
 import subprocess
 import sys
-import tempfile
-import textwrap
 import time
-from pathlib import Path
 
-import httpx
 import pytest
 
-from tests.e2e.utils.config_factory import create_minimal_config, create_test_directories
-from tests.e2e.utils.process_manager import LangBotProcess, find_project_root
+from tests.e2e.utils.http_bot import send_bot_text
+from tests.e2e.utils.process_manager import find_project_root
+from tests.e2e.utils.runner_runtime import (
+    QA_RUNNER_ID,
+    create_boundary_pipeline,
+    free_port,
+    init_and_auth,
+    install_plugin,
+    wait_for_runner,
+)
 
 pytestmark = pytest.mark.e2e
 
 
-QA_RUNNER_ID = 'plugin:e2e/agent-runner-qa/default'
-
-
-@pytest.fixture(scope='session')
-def runner_e2e_port():
-    """Port for the Runner plugin-runtime E2E process."""
-    return _free_port()
-
-
-@pytest.fixture(scope='session')
-def runner_e2e_tmpdir():
-    """Create temporary directory for Runner E2E testing."""
-    root = find_project_root() / '.qa' / 'lang54'
-    root.mkdir(parents=True, exist_ok=True)
-    tmpdir = Path(tempfile.mkdtemp(prefix='runner-runtime-', dir=root))
-    yield tmpdir
-    if not os.environ.get('LANGBOT_KEEP_RUNNER_E2E'):
-        shutil.rmtree(tmpdir, ignore_errors=True)
-
-
-def _write_qa_runner_plugin(plugin_root: Path) -> None:
-    """Write a deterministic Runner plugin used by this E2E."""
-    runner_dir = plugin_root / 'components' / 'runner'
-    runner_dir.mkdir(parents=True, exist_ok=True)
-    (plugin_root / 'assets').mkdir(parents=True, exist_ok=True)
-    (plugin_root / 'assets' / 'icon.svg').write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>',
-        encoding='utf-8',
-    )
-    (plugin_root / 'manifest.yaml').write_text(
-        textwrap.dedent(
-            """
-            apiVersion: langbot/v1
-            kind: Plugin
-            metadata:
-              author: e2e
-              name: agent-runner-qa
-              version: 0.1.0
-              label:
-                en_US: Runner QA
-                zh_Hans: Runner QA
-              description:
-                en_US: Deterministic Runner E2E probe.
-                zh_Hans: 确定性的 Runner E2E 探针。
-              icon: assets/icon.svg
-            spec:
-              version: 0.1.0
-              config: []
-              components:
-                Runner:
-                  fromDirs:
-                    - path: components/runner/
-                Tool:
-                  fromDirs:
-                    - path: components/tools/
-                Command:
-                  fromDirs:
-                    - path: components/commands/
-                    - path: components/identity/
-                EventListener:
-                  fromDirs:
-                    - path: components/event_listener/
-              pages: []
-            execution:
-              python:
-                path: main.py
-                attr: RunnerQAPlugin
-            """
-        ).strip()
-        + '\n',
-        encoding='utf-8',
-    )
-    (plugin_root / 'main.py').write_text(
-        textwrap.dedent(
-            """
-            from __future__ import annotations
-
-            from langbot_plugin.api.definition.plugin import BasePlugin
-
-
-            class RunnerQAPlugin(BasePlugin):
-                async def initialize(self) -> None:
-                    pass
-            """
-        ).strip()
-        + '\n',
-        encoding='utf-8',
-    )
-    (runner_dir / 'default.yaml').write_text(
-        textwrap.dedent(
-            """
-            apiVersion: langbot/v1
-            kind: Runner
-            metadata:
-              name: default
-              label:
-                en_US: QA Echo Runner
-                zh_Hans: QA Echo Runner
-              description:
-                en_US: Echoes input and exercises run-scoped state APIs.
-                zh_Hans: 回显输入并验证运行级状态 API。
-            spec:
-              usages: [agent]
-              config:
-                - name: prefix
-                  type: string
-                  label:
-                    en_US: Echo prefix
-                    zh_Hans: 回显前缀
-                  default: 'e2e echo'
-                  required: false
-              capabilities:
-                streaming: false
-                tool_calling: true
-              permissions:
-                tools: [detail, call]
-            execution:
-              python:
-                path: default.py
-                attr: DefaultRunner
-            """
-        ).strip()
-        + '\n',
-        encoding='utf-8',
-    )
-    (runner_dir / 'default.py').write_text(
-        textwrap.dedent(
-            """
-            from __future__ import annotations
-
-            from typing import AsyncGenerator
-            import json
-            import logging
-            from pathlib import Path
-
-            from langbot_plugin.api.definition.components.runner.runner import Runner
-            from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
-            from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
-            from langbot_plugin.api.entities.builtin.provider.message import Message
-
-
-            class DefaultRunner(Runner):
-                async def run(self, ctx: RunnerContext) -> AsyncGenerator[RunnerResult, None]:
-                    text = ctx.input.to_text()
-                    if ctx.event.event_type == 'group.member_joined':
-                        await ctx.call_tool('event_reply', {'text': 'Welcome to the group'})
-                        yield RunnerResult.run_completed(ctx.run_id, finish_reason='stop')
-                        return
-                    if text == 'error-policy-probe':
-                        yield RunnerResult.run_failed(ctx.run_id, 'QA runner failure at http://internal.invalid/api token=qa-private-value\\nTraceback (most recent call last): QA diagnostic')
-                        return
-                    if text == 'stream-policy-probe':
-                        self.plugin.stream_rewrite_attempted = False
-                        await ctx.call_tool('platform_send_message', {'target_type': 'group', 'target_id': 'qa-notifications', 'text': 'proactive text'})
-                        async with ctx.reply_stream() as stream:
-                            await stream.update('first')
-                            await stream.update('first and last')
-                        assert self.plugin.stream_rewrite_attempted
-                        yield RunnerResult.run_completed(ctx.run_id, finish_reason='stop')
-                        return
-                    if text == 'hello from orchestrator e2e':
-                        logging.getLogger(__name__).warning('Runner trace probe')
-                    content = f'{ctx.config.get("prefix", "e2e echo")}: {text}'
-                    self.plugin.runner_inputs = getattr(self.plugin, 'runner_inputs', []) + [text]
-                    if text == 'lifecycle-counts':
-                        content = json.dumps({'received': self.plugin.received, 'ran': self.plugin.runner_inputs})
-                    if text.startswith('boundary probe'):
-                        tools = await ctx.get_available_tools()
-                        names = [item['name'] for item in tools]
-                        tool_name = next((name for name in names if 'qa_boundary_tool' in name), 'qa_boundary_tool')
-                        try:
-                            result = await ctx.call_tool(tool_name, {})
-                            denied = 'QA_TOOL_EXECUTED' not in json.dumps(result)
-                        except Exception as exc:
-                            result = str(exc)
-                            denied = True
-                        content = json.dumps({
-                            'tool_result': str(result),
-                            'tool_names': names,
-                            'tool_denied': denied,
-                            'listener_hits': getattr(self.plugin, 'boundary_listener_hits', 0),
-                        })
-                    yield RunnerResult.message_completed(
-                        ctx.run_id,
-                        Message(role='assistant', content=content),
-                    )
-                    yield RunnerResult.state_updated(
-                        ctx.run_id,
-                        'e2e.echo_count',
-                        {'count': 1},
-                        scope='conversation',
-                    )
-                    yield RunnerResult.run_completed(ctx.run_id, finish_reason='stop')
-            """
-        ).strip()
-        + '\n',
-        encoding='utf-8',
-    )
-
-    import yaml
-
-    components = {
-        'tools': (
-            'Tool',
-            'qa_boundary_tool',
-            'BoundaryTool',
-            {'parameters': {}, 'llm_prompt': 'QA boundary tool'},
-            """
-            from langbot_plugin.api.definition.components.tool.tool import Tool
-
-            class BoundaryTool(Tool):
-                async def call(self, params, session, query_id):
-                    return {'result': 'QA_TOOL_EXECUTED'}
-        """,
-        ),
-        'commands': (
-            'Command',
-            'qa_boundary_command',
-            'BoundaryCommand',
-            {},
-            """
-            from langbot_plugin.api.definition.components.command.command import Command
-            from langbot_plugin.api.entities.builtin.command.context import CommandReturn
-            from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
-
-            class BoundaryCommand(Command):
-                async def initialize(self):
-                    await super().initialize()
-                    @self.subcommand('')
-                    async def handle(self, ctx):
-                        yield CommandReturn(text='QA_COMMAND_EXECUTED')
-                    @self.subcommand('query-probe')
-                    async def probe(self, ctx):
-                        await ctx.reply(MessageChain([Plain(text='command:' + await ctx.get_bot_uuid())]))
-                        yield CommandReturn()
-        """,
-        ),
-        'identity': (
-            'Command',
-            'whoami',
-            'IdentityCommand',
-            {'config': [{'name': 'identity', 'type': 'string', 'default': 'default', 'label': {'en_US': 'Identity'}}]},
-            """
-            from langbot_plugin.api.definition.components.command.command import Command
-            from langbot_plugin.api.entities.builtin.command.context import CommandReturn
-
-            class IdentityCommand(Command):
-                async def initialize(self):
-                    await super().initialize()
-                    @self.subcommand('')
-                    async def handle(self, ctx):
-                        yield CommandReturn(text='plugin:' + ctx.config['identity'])
-            """,
-        ),
-        'event_listener': (
-            'EventListener',
-            'boundary',
-            'BoundaryListener',
-            {},
-            """
-            from pathlib import Path
-            from langbot_plugin.api.definition.components.common.event_listener import EventListener
-            from langbot_plugin.api.entities import events
-            from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
-
-            class BoundaryListener(EventListener):
-                async def initialize(self):
-                    await super().initialize()
-                    self.plugin.received = []
-                    hook_calls = {}
-                    async def trace_hook(ctx):
-                        text = str(ctx.event.message_chain)
-                        if not text.startswith('trace-hook:'):
-                            return
-                        calls = hook_calls.setdefault(text, [])
-                        calls.append(ctx.event.event_name)
-                        if text.endswith(':' + ctx.event.event_name):
-                            await ctx.reply(MessageChain([Plain(text=' > '.join(calls))]))
-                            ctx.prevent_default()
-                    @self.handler(events.PersonMessageReceived)
-                    async def person(ctx):
-                        self.plugin.received.append(str(ctx.event.message_chain))
-                        await trace_hook(ctx)
-                    async def command(ctx):
-                        if ctx.event.params == ['hook-probe', ctx.event.launcher_type]:
-                            count = self.plugin.received.count(ctx.event.text_message)
-                            ctx.event.reply_message_chain = MessageChain([Plain(text=f'{ctx.event.event_name}:{count}')])
-                            ctx.prevent_default()
-                    self.handler(events.PersonCommandSent)(command)
-                    self.handler(events.GroupCommandSent)(command)
-                    @self.handler(events.PersonNormalMessageReceived)
-                    async def handle(ctx):
-                        await trace_hook(ctx)
-                        self.plugin.boundary_listener_hits = getattr(self.plugin, 'boundary_listener_hits', 0) + 1
-                        if 'agent-probe intercept' in ctx.event.text_message:
-                            ctx.event.reply_message_chain = MessageChain([Plain(text='handled before agent')])
-                            ctx.prevent_default()
-                        elif 'agent-probe replace-input' in ctx.event.text_message:
-                            ctx.event.user_message_alter = 'updated input'
-                    self.handler(events.GroupNormalMessageReceived)(trace_hook)
-                    @self.handler(events.NormalMessageResponded)
-                    async def responded(ctx):
-                        if ctx.event.response_text == 'first and last':
-                            ctx.event.reply_message_chain = MessageChain([Plain(text='replacement from observer')])
-                            ctx.prevent_default()
-                            self.plugin.stream_rewrite_attempted = True
-                        if ctx.event.response_text == 'e2e echo: agent-probe replace-output':
-                            ctx.event.reply_message_chain = MessageChain([Plain(text='updated output')])
-                    @self.handler(events.GroupMessageReceived)
-                    async def group(ctx):
-                        self.plugin.received.append(str(ctx.event.message_chain))
-                        await trace_hook(ctx)
-                        if 'group-probe' in str(ctx.event.message_chain):
-                            await ctx.reply(MessageChain([Plain(text='group:' + await ctx.get_bot_uuid())]))
-                            ctx.prevent_default()
-        """,
-        ),
-    }
-    for directory, (kind, name, attr, spec, source) in components.items():
-        target = plugin_root / 'components' / directory
-        target.mkdir(parents=True, exist_ok=True)
-        (target / f'{name}.yaml').write_text(
-            yaml.safe_dump(
-                {
-                    'apiVersion': 'v1',
-                    'kind': kind,
-                    'metadata': {'name': name, 'label': {'en_US': name}, 'description': {'en_US': name}},
-                    'spec': spec,
-                    'execution': {'python': {'path': f'{name}.py', 'attr': attr}},
-                }
-            ),
-            encoding='utf-8',
-        )
-        (target / f'{name}.py').write_text(textwrap.dedent(source), encoding='utf-8')
-
-    processor_dir = runner_dir
-    (processor_dir / 'welcome.yaml').write_text(
-        textwrap.dedent("""
-        apiVersion: langbot/v1
-        kind: Runner
-        metadata:
-          name: welcome
-          label: {en_US: Welcome processor, zh_Hans: Welcome processor}
-        spec:
-          usages: [event]
-          events: [group.member_joined, message.received]
-          config:
-            - name: greeting
-              type: string
-              required: true
-              label: {en_US: Greeting, zh_Hans: Greeting}
-              default: Hello
-          capabilities: {tool_calling: true}
-          permissions:
-            tools: [detail, call]
-        execution:
-          python: {path: welcome.py, attr: WelcomeProcessor}
-    """)
-    )
-    (processor_dir / 'welcome.py').write_text(
-        textwrap.dedent("""
-        from langbot_plugin.api.definition.components.runner import Runner, RunnerContext
-        from langbot_plugin.api.entities.builtin.platform.events import MemberJoinedEvent, MessageReceivedEvent
-
-        class WelcomeProcessor(Runner):
-            async def initialize(self):
-                @self.handler(MessageReceivedEvent)
-                async def message(ctx: RunnerContext):
-                    await self.plugin.call_tool('event_reply', {'text': ctx.config['greeting']})
-
-                @self.handler(MemberJoinedEvent)
-                async def handle(ctx: RunnerContext):
-                    await ctx.log('Handling ' + str(ctx.platform_event.member.id))
-                    tools = await ctx.get_available_tools()
-                    assert any(tool['name'] == 'event_reply' for tool in tools)
-                    result = await self.plugin.call_tool('event_reply', {'text': ctx.config['greeting'] + ', ' + (ctx.platform_event.member.nickname or str(ctx.platform_event.member.id))})
-                    await ctx.log('Reply simulated: ' + str(result.get('mock')))
-    """)
-    )
-
-
-def _free_port() -> int:
-    """Reserve a currently-free localhost TCP port for this E2E process."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(('127.0.0.1', 0))
-        return int(sock.getsockname()[1])
-
-
-@pytest.fixture(scope='session')
-def runner_runtime_ports():
-    """Control/debug ports for the standalone plugin runtime."""
-    control_port = _free_port()
-    debug_port = _free_port()
-    while debug_port == control_port:
-        debug_port = _free_port()
-    return control_port, debug_port
-
-
-@pytest.fixture(scope='session')
-def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports):
-    """Create a plugin-enabled config and deterministic Runner fixture."""
-    config_path = create_minimal_config(runner_e2e_tmpdir, port=runner_e2e_port)
-    create_test_directories(runner_e2e_tmpdir)
-
-    import yaml
-
-    with open(config_path, encoding='utf-8') as f:
-        config = yaml.safe_load(f)
-    config['api']['global_api_key'] = 'e2e-agent-runner-key'
-    runtime_control_port, _runtime_debug_port = runner_runtime_ports
-    config['plugin']['enable'] = True
-    config['plugin']['runtime_ws_url'] = f'ws://127.0.0.1:{runtime_control_port}/control/ws'
-    config['plugin']['enable_marketplace'] = False
-    config['box']['enabled'] = False
-    config['system']['jwt']['secret'] = 'e2e-agent-runner-secret-key'
-    adapters = find_project_root() / 'src' / 'langbot' / 'pkg' / 'platform' / 'sources'
-    config['system']['disabled_adapters'] = [
-        yaml.safe_load(path.read_text(encoding='utf-8'))['metadata']['name']
-        for path in sorted(adapters.glob('*.yaml'))
-        if path.stem not in {'websocket', 'http_bot', 'lark'}
-    ]
-    with open(config_path, 'w', encoding='utf-8') as f:
-        yaml.safe_dump(config, f, default_flow_style=False)
-
-    plugin_source = runner_e2e_tmpdir / 'agent-runner-qa-package'
-    _write_qa_runner_plugin(plugin_source)
-    shutil.make_archive(
-        str(runner_e2e_tmpdir / 'agent-runner-qa'),
-        'zip',
-        root_dir=plugin_source,
-    )
-    return config_path
-
-
-@pytest.fixture(scope='session')
-def runner_runtime_process(runner_e2e_tmpdir, runner_runtime_ports):
-    """Start the real SDK plugin runtime over WebSocket."""
-    control_port, debug_port = runner_runtime_ports
-    stdout_path = runner_e2e_tmpdir / 'plugin-runtime.stdout.log'
-    stderr_path = runner_e2e_tmpdir / 'plugin-runtime.stderr.log'
-    stdout_file = open(stdout_path, 'wb')
-    stderr_file = open(stderr_path, 'wb')
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            '-m',
-            'langbot_plugin.cli.__init__',
-            'rt',
-            '--ws-control-port',
-            str(control_port),
-            '--ws-debug-port',
-            str(debug_port),
-        ],
-        cwd=runner_e2e_tmpdir,
-        stdout=stdout_file,
-        stderr=stderr_file,
-        start_new_session=True,
-    )
-    try:
-        yield proc
-    finally:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-        except ProcessLookupError:
-            pass
-        stdout_file.close()
-        stderr_file.close()
-
-
-@pytest.fixture(scope='session')
-def runner_langbot_process(
-    runner_e2e_config_path,
-    runner_e2e_port,
-    runner_e2e_tmpdir,
-    runner_runtime_process,
-):
-    """Start real LangBot with plugin runtime enabled."""
-    project_root = find_project_root()
-    proc = LangBotProcess(
-        project_root=project_root,
-        work_dir=runner_e2e_tmpdir,
-        port=runner_e2e_port,
-        timeout=360,
-        debug=False,
-        collect_coverage=False,
-        cli_args=['--standalone-runtime'],
-    )
-
-    success = proc.start()
-    if not success:
-        stdout, stderr = proc.get_logs()
-        pytest.fail(f'LangBot failed to start with Runner plugin runtime:\nstdout: {stdout}\nstderr: {stderr}')
-
-    yield proc
-
-    proc.stop()
-
-
-@pytest.fixture
-def runner_client(runner_e2e_port, runner_langbot_process):
-    """HTTP client for the Runner E2E backend."""
-    with httpx.Client(
-        base_url=f'http://127.0.0.1:{runner_e2e_port}',
-        timeout=90.0,
-        trust_env=False,
-    ) as client:
-        yield client
-
-
-def _init_and_auth(client: httpx.Client) -> str:
-    """Initialize the test admin user and return a bearer token."""
-    credentials = {'user': 'admin@langbot.test', 'password': 'admin'}
-    init_resp = client.post('/api/v1/user/init', json=credentials)
-    assert init_resp.status_code == 200
-    assert init_resp.json()['code'] in [0, 1]
-
-    auth_resp = client.post('/api/v1/user/auth', json=credentials)
-    assert auth_resp.status_code == 200
-    payload = auth_resp.json()
-    assert payload['code'] == 0
-    return payload['data']['token']
-
-
-def _install_qa_plugin(client: httpx.Client, token: str, package_path: Path, runner_id=QA_RUNNER_ID) -> None:
-    """Install the QA Runner through the same asynchronous local-upload API as the UI."""
-    headers = {'Authorization': f'Bearer {token}'}
-    with package_path.open('rb') as package_file:
-        response = client.post(
-            '/api/v1/plugins/install/local',
-            headers=headers,
-            files={'file': ('agent-runner-qa.zip', package_file, 'application/zip')},
-        )
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    assert payload['code'] == 0, payload
-    task_id = payload['data']['task_id']
-
-    deadline = time.time() + 90
-    while time.time() < deadline:
-        task_response = client.get(f'/api/v1/system/tasks/{task_id}', headers=headers)
-        assert task_response.status_code == 200, task_response.text
-        task_payload = task_response.json()
-        assert task_payload['code'] == 0, task_payload
-        task = task_payload['data']
-        if task['runtime']['done']:
-            assert task['runtime']['exception'] is None, task
-            metadata = task['task_context']['metadata']
-            if metadata.get('pending_permission_confirmation'):
-                # A fresh installation stays disabled until an account confirms it.
-                _confirm_qa_plugin_permissions(client, token, runner_id)
-                return
-            assert metadata['progress_percent'] == 100
-            return
-        time.sleep(1)
-    raise AssertionError(f'Plugin installation task {task_id} did not complete')
-
-
-def _confirm_qa_plugin_permissions(client: httpx.Client, token: str, runner_id=QA_RUNNER_ID) -> None:
-    """Grant every declared permission, as the WebUI grant dialog does."""
-    author, name = runner_id.removeprefix('plugin:').split('/')[:2]
-    path = f'/api/v1/plugins/{author}/{name}/permissions'
-    headers = {'Authorization': f'Bearer {token}'}
-    response = client.get(path, headers=headers)
-    assert response.status_code == 200, response.text
-    state = response.json()['data']
-    grants = {
-        category: [item['id'] for item in state['permissions'] if item['category'] == category]
-        for category in ('workspace_operations', 'capabilities')
-    }
-    response = client.put(path, headers=headers, json={**grants, 'confirm': True})
-    assert response.status_code == 200, response.text
-    assert response.json()['code'] == 0, response.text
-
-
-def _wait_for_qa_runner(client: httpx.Client, token: str, timeout: float = 60, runner_id=QA_RUNNER_ID) -> set[str]:
-    """Return the latest Runner option set, waiting for the QA Runner when needed."""
-    deadline = time.time() + timeout
-    option_names: set[str] = set()
-    while time.time() < deadline:
-        response = client.get(
-            '/api/v1/pipelines/_/metadata',
-            headers={'Authorization': f'Bearer {token}'},
-        )
-        assert response.status_code == 200, response.text
-        data = response.json()
-        assert data['code'] == 0, data
-        metadata_groups = data['data']['configs']
-        ai_metadata = next(group for group in metadata_groups if group.get('name') == 'ai')
-        runner_stage = next(stage for stage in ai_metadata['stages'] if stage['name'] == 'runner')
-        runner_select = next(item for item in runner_stage['config'] if item['name'] == 'id')
-        # Metadata can precede Runtime reconnection after a Core restart.
-        option_names = {option['name'] for option in runner_select.get('options', [])}
-        if runner_id in option_names:
-            break
-        time.sleep(1)
-    return option_names
-
-
-def _ensure_qa_plugin(client: httpx.Client, token: str, package_path: Path) -> None:
-    if QA_RUNNER_ID in _wait_for_qa_runner(client, token, timeout=2):
-        return
-    _install_qa_plugin(client, token, package_path)
-    # Confirmed installations start asynchronously; callers need the Runner.
-    assert QA_RUNNER_ID in _wait_for_qa_runner(client, token)
-
-
 def test_plugin_runtime_discovers_runner(
-    runner_client,
+    qa_runner,
     runner_langbot_process,
     runner_e2e_tmpdir,
 ):
     """Pipeline metadata should include the real runtime-discovered QA runner."""
-    token = _init_and_auth(runner_client)
-    _ensure_qa_plugin(
-        runner_client,
-        token,
-        runner_e2e_tmpdir / 'agent-runner-qa.zip',
-    )
-    option_names = _wait_for_qa_runner(runner_client, token)
+    runner_client, token = qa_runner
+    option_names = wait_for_runner(runner_client, token)
     if QA_RUNNER_ID in option_names:
         return
 
@@ -666,19 +53,9 @@ def test_plugin_runtime_discovers_runner(
     )
 
 
-def test_host_orchestrator_runs_runner_and_records_ledger(
-    runner_client,
-    runner_langbot_process,
-    runner_e2e_tmpdir,
-):
+def test_host_orchestrator_runs_runner_and_records_ledger(qa_runner, runner_e2e_tmpdir):
     """Create/configure/debug an Agent through HTTP and persist Runner side effects."""
-    del runner_langbot_process
-    token = _init_and_auth(runner_client)
-    _ensure_qa_plugin(
-        runner_client,
-        token,
-        runner_e2e_tmpdir / 'agent-runner-qa.zip',
-    )
+    runner_client, token = qa_runner
     headers = {'Authorization': f'Bearer {token}'}
     create_response = runner_client.post(
         '/api/v1/agents',
@@ -767,12 +144,8 @@ def test_host_orchestrator_runs_runner_and_records_ledger(
         conn.close()
 
 
-def test_http_bot_plugin_lifecycle(runner_client, runner_e2e_tmpdir):
-    from tools.base.http_bot import signed_headers
-
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+def test_http_bot_plugin_lifecycle(qa_runner):
+    client, token = qa_runner
     headers = {'Authorization': f'Bearer {token}'}
 
     def data(response):
@@ -792,7 +165,7 @@ def test_http_bot_plugin_lifecycle(runner_client, runner_e2e_tmpdir):
             },
         )
     )['uuid']
-    pipeline = _create_boundary_pipeline(client, token)
+    pipeline = create_boundary_pipeline(client, token)
     enabled = {'plugins': {'enable_all': False, 'plugins': [{'author': 'e2e', 'name': 'agent-runner-qa'}]}}
 
     def route(target, uuid, text, priority, policy):
@@ -831,16 +204,7 @@ def test_http_bot_plugin_lifecycle(runner_client, runner_e2e_tmpdir):
     )['uuid']
 
     def send(text, kind='person'):
-        body = json.dumps(
-            {'session_id': 'lifecycle', 'session_type': kind, 'message': [{'type': 'Plain', 'text': text}]}
-        ).encode()
-        reply = data(
-            client.post(
-                f'/bots/{bot}/sync',
-                content=body,
-                headers=signed_headers(body, 'qa-sign'),
-            )
-        )
+        reply = send_bot_text(client, bot, text, session_id='lifecycle', session_type=kind)
         return [item['text'] for item in reply['message'] if item.get('type') == 'Plain']
 
     assert send('/qa_boundary_command query-probe') == ['command:' + bot]
@@ -891,13 +255,9 @@ def test_http_bot_plugin_lifecycle(runner_client, runner_e2e_tmpdir):
 
 
 @pytest.mark.parametrize('kind', ['person', 'group'])
-def test_aggregated_messages_reach_plugin_separately(runner_client, runner_e2e_tmpdir, kind):
-    from tools.base.http_bot import signed_headers
-
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
-    pipeline = _create_boundary_pipeline(client, token)
+def test_aggregated_messages_reach_plugin_separately(qa_runner, kind):
+    client, token = qa_runner
+    pipeline = create_boundary_pipeline(client, token)
     response = client.post(
         '/api/v1/platform/bots',
         headers={'Authorization': f'Bearer {token}'},
@@ -922,14 +282,7 @@ def test_aggregated_messages_reach_plugin_separately(runner_client, runner_e2e_t
     bot = response['data']['uuid']
 
     def send(text, sync=False, session=kind):
-        body = json.dumps(
-            {'session_type': kind, 'session_id': session, 'message': [{'type': 'Plain', 'text': text}]}
-        ).encode()
-        reply = client.post(
-            f'/bots/{bot}' + ('/sync' if sync else ''), headers=signed_headers(body, 'qa-sign'), content=body
-        ).json()
-        assert reply['code'] == 0, reply
-        return reply['data']
+        return send_bot_text(client, bot, text, session_id=session, session_type=kind, sync=sync)
 
     first, second = [f'{kind}-aggregate-{i}' for i in (1, 2)]
     send(first)
@@ -950,13 +303,10 @@ def test_aggregated_messages_reach_plugin_separately(runner_client, runner_e2e_t
     assert not any('qa_boundary_command' in text and first in text for text in counts['ran'])
 
 
-def test_missing_agent_route_reports_failure(runner_client, runner_e2e_tmpdir):
+def test_missing_agent_route_reports_failure(qa_runner, runner_e2e_tmpdir):
     from uuid import uuid4
-    from tools.base.http_bot import signed_headers
 
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+    client, token = qa_runner
     headers = {'Authorization': 'Bearer ' + token}
 
     def create(path, payload):
@@ -990,15 +340,7 @@ def test_missing_agent_route_reports_failure(runner_client, runner_e2e_tmpdir):
             assert database.execute('UPDATE agents SET uuid=? WHERE uuid=?', (stale, agent)).rowcount == 1
         try:
             for kind in ('person', 'group'):
-                body = json.dumps(
-                    {
-                        'session_type': kind,
-                        'session_id': 'missing',
-                        'message': [{'type': 'Plain', 'text': 'missing ' + kind}],
-                    }
-                ).encode()
-                reply = client.post('/bots/' + bot, content=body, headers=signed_headers(body, 'qa-sign'))
-                assert reply.status_code == 202
+                send_bot_text(client, bot, 'missing ' + kind, session_id='missing', session_type=kind, sync=False)
                 deadline = time.monotonic() + 15
                 while True:
                     row = database.execute(
@@ -1020,7 +362,7 @@ def test_missing_agent_route_reports_failure(runner_client, runner_e2e_tmpdir):
 
 @pytest.mark.parametrize('resource', ['readme', 'logs'])
 def test_missing_plugin_resource_returns_404(runner_client, resource):
-    headers = {'Authorization': f'Bearer {_init_and_auth(runner_client)}'}
+    headers = {'Authorization': f'Bearer {init_and_auth(runner_client)}'}
     response = runner_client.get(f'/api/v1/plugins/e2e/missing-plugin/{resource}', headers=headers)
     assert response.status_code == 404, response.text
     assert response.json()['code'] == 'resource_not_found'
@@ -1028,7 +370,7 @@ def test_missing_plugin_resource_returns_404(runner_client, resource):
 
 def test_legacy_chat_config_http(runner_client):
     client = runner_client
-    headers = {'Authorization': f'Bearer {_init_and_auth(client)}'}
+    headers = {'Authorization': f'Bearer {init_and_auth(client)}'}
     legacy = {'config': {'trigger': {}, 'safety': {}}}
 
     def request(method, path, **kwargs):
@@ -1046,10 +388,8 @@ def test_legacy_chat_config_http(runner_client):
         assert not legacy['config'].keys() & request('GET', '/' + ident)['pipeline']['config'].keys()
 
 
-def test_upgrade_assistant_actions(runner_client, runner_e2e_tmpdir):
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+def test_upgrade_assistant_actions(qa_runner, runner_e2e_tmpdir):
+    client, token = qa_runner
     headers = {'Authorization': f'Bearer {token}'}
     prefix = '/api/v1/platform/bots'
     checks = prefix + '/_/upgrade-checks'
@@ -1067,7 +407,7 @@ def test_upgrade_assistant_actions(runner_client, runner_e2e_tmpdir):
     )
     (package,) = package_dir.iterdir()
     plugin = 'langbot-team/EssentialCommands'
-    _install_qa_plugin(client, token, package, runner_id=plugin)
+    install_plugin(client, token, package, runner_id=plugin)
     pipeline = request('POST', '/api/v1/pipelines', json={'name': 'Upgrade assistant'})['uuid']
     bot = request(
         'POST',
@@ -1165,9 +505,9 @@ def test_upgrade_assistant_actions(runner_client, runner_e2e_tmpdir):
     assert stored['message_policy']['output']['misc']['at-sender'] is True
 
 
-def test_http_bot_builtin_commands(runner_client, runner_e2e_tmpdir):
+def test_http_bot_builtin_commands(runner_client):
     client = runner_client
-    token = _init_and_auth(client)
+    token = init_and_auth(client)
     headers = {'Authorization': f'Bearer {token}'}
 
     def data(response):
@@ -1254,14 +594,11 @@ def test_http_bot_builtin_commands(runner_client, runner_e2e_tmpdir):
 
 
 @pytest.mark.parametrize('kind', ['person', 'group'])
-def test_agent_stream_policy_callbacks(runner_client, runner_e2e_tmpdir, kind):
+def test_agent_stream_policy_callbacks(qa_runner, kind):
     from datetime import datetime
-    from tools.base.http_bot import signed_headers
     from tools.cases.lifecycle import CallbackReceiver
 
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+    client, token = qa_runner
     headers = {'Authorization': f'Bearer {token}'}
 
     def create(path, payload):
@@ -1305,17 +642,16 @@ def test_agent_stream_policy_callbacks(runner_client, runner_e2e_tmpdir, kind):
                 'event_bindings': [{'event_pattern': 'message.received', 'target_type': 'agent', 'target_uuid': agent}],
             },
         )
-        body = json.dumps(
-            {
-                'session_type': kind,
-                'session_id': 'stream',
-                'sender': {'id': 'user'},
-                'message': [{'type': 'Plain', 'text': 'stream-policy-probe'}],
-            }
-        ).encode()
-        reply = client.post('/bots/' + bot, content=body, headers=signed_headers(body, 'qa-sign')).json()
-        assert reply['code'] == 0, reply
-        records = receiver.wait_final(reply['data']['accepted_message_id'], 30)
+        receipt = send_bot_text(
+            client,
+            bot,
+            'stream-policy-probe',
+            session_id='stream',
+            session_type=kind,
+            sender={'id': 'user'},
+            sync=False,
+        )
+        records = receiver.wait_final(receipt['accepted_message_id'], 30)
         chunks = [record['payload'] for record in records if record['status'] == 200]
         sent = receiver.wait_final('', 10)[-1]['payload']
         assert sent['session_id'] == 'qa-notifications' and not sent['stream']
@@ -1340,13 +676,9 @@ def test_agent_stream_policy_callbacks(runner_client, runner_e2e_tmpdir, kind):
             time.sleep(0.1)
 
 
-def test_chat_runner_failure_policy(runner_client, runner_e2e_tmpdir):
-    from tools.base.http_bot import signed_headers
-
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
-    chat = _create_boundary_pipeline(client, token)
+def test_chat_runner_failure_policy(qa_runner, runner_e2e_tmpdir):
+    client, token = qa_runner
+    chat = create_boundary_pipeline(client, token)
     for mode in ('show-hint', 'show-error', 'hide'):
         created = client.post(
             '/api/v1/platform/bots',
@@ -1370,15 +702,11 @@ def test_chat_runner_failure_policy(runner_client, runner_e2e_tmpdir):
         assert created['code'] == 0, created
         bot = created['data']['uuid']
         for kind in ('person', 'group'):
-            body = json.dumps(
-                {'session_type': kind, 'session_id': mode, 'message': [{'type': 'Plain', 'text': 'error-policy-probe'}]}
-            ).encode()
-            reply = client.post(f'/bots/{bot}/sync', headers=signed_headers(body, 'qa-sign'), content=body).json()
-            assert reply['code'] == 0, reply
-            parts = reply['data']['message']
+            reply = send_bot_text(client, bot, 'error-policy-probe', session_id=mode, session_type=kind)
+            parts = reply['message']
             if mode == 'hide':
                 assert not parts, parts
-                ingress = f'platform:{bot}:{reply["data"]["reply_to"]}'
+                ingress = f'platform:{bot}:{reply["reply_to"]}'
                 with contextlib.closing(sqlite3.connect(runner_e2e_tmpdir / 'data/langbot.db')) as db:
                     (run_id,) = db.execute(
                         "SELECT run_id FROM agent_run WHERE bot_id=? AND json_extract(metadata_json,'$.ingress_event_id')=?",
@@ -1402,10 +730,8 @@ def test_chat_runner_failure_policy(runner_client, runner_e2e_tmpdir):
                 assert [part['text'] for part in parts] == ['Custom QA hint'], parts
 
 
-def test_http_agent_message_policy(runner_client, runner_e2e_tmpdir):
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+def test_http_agent_message_policy(qa_runner):
+    client, token = qa_runner
     headers = {'Authorization': f'Bearer {token}'}
 
     def data(response):
@@ -1460,12 +786,8 @@ def test_http_agent_message_policy(runner_client, runner_e2e_tmpdir):
 
 
 @pytest.mark.parametrize('kind', ['person', 'group'])
-def test_subscription_replies_after_primary_denial(runner_client, runner_e2e_tmpdir, kind):
-    from tools.base.http_bot import signed_headers
-
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+def test_subscription_replies_after_primary_denial(qa_runner, runner_e2e_tmpdir, kind):
+    client, token = qa_runner
     headers = {'Authorization': f'Bearer {token}'}
 
     def create(path, payload):
@@ -1510,17 +832,8 @@ def test_subscription_replies_after_primary_denial(runner_client, runner_e2e_tmp
         ('skip: probe', 'ignored', 'message_policy'),
         ('/status', 'completed', 'command_permission_denied'),
     ]:
-        body = json.dumps(
-            {
-                'session_id': kind,
-                'session_type': kind,
-                'sender': {'id': 'tester'},
-                'message': [{'type': 'Plain', 'text': text}],
-            }
-        ).encode()
-        result = client.post(f'/bots/{bot}/sync', content=body, headers=signed_headers(body, 'qa-sign')).json()
-        assert result['code'] == 0, result
-        parts = result['data']['message']
+        reply = send_bot_text(client, bot, text, session_id=kind, session_type=kind, sender={'id': 'tester'})
+        parts = reply['message']
         assert [part['type'] for part in parts] == (['At', 'Plain'] if kind == 'group' else ['Plain'])
         assert parts[-1]['text'] == 'subscriber reply'
         with contextlib.closing(sqlite3.connect(runner_e2e_tmpdir / 'data/langbot.db')) as database:
@@ -1539,10 +852,9 @@ def test_subscription_replies_after_primary_denial(runner_client, runner_e2e_tmp
 @pytest.mark.parametrize('kind', ['person', 'group'])
 def test_command_rate_limit_window(runner_client, runner_e2e_tmpdir, kind):
     from concurrent.futures import ThreadPoolExecutor
-    from tools.base.http_bot import signed_headers
 
     client = runner_client
-    headers = {'Authorization': 'Bearer ' + _init_and_auth(client)}
+    headers = {'Authorization': 'Bearer ' + init_and_auth(client)}
     window = 8
     result = client.post(
         '/api/v1/platform/bots',
@@ -1564,11 +876,7 @@ def test_command_rate_limit_window(runner_client, runner_e2e_tmpdir, kind):
     bot = result['data']['uuid']
 
     def send(index):
-        body = json.dumps(
-            {'session_type': kind, 'session_id': 'rate', 'message': [{'type': 'Plain', 'text': f'/whoami {index}'}]}
-        ).encode()
-        reply = client.post('/bots/' + bot, content=body, headers=signed_headers(body, 'qa-sign'))
-        assert reply.status_code == 202, reply.text
+        send_bot_text(client, bot, f'/whoami {index}', session_id='rate', session_type=kind, sync=False)
 
     def routes(count):
         end = time.monotonic() + 12
@@ -1597,13 +905,11 @@ def test_command_rate_limit_window(runner_client, runner_e2e_tmpdir, kind):
     assert routes(4)[-1]['status'] == 'delivered'
 
 
-def test_command_processor_collision_and_instance_parameters(runner_client, runner_e2e_tmpdir):
+def test_command_processor_collision_and_instance_parameters(qa_runner, runner_e2e_tmpdir):
     from tools.base.http_bot import signed_headers
 
-    client = runner_client
-    token = _init_and_auth(client)
+    client, token = qa_runner
     headers = {'Authorization': f'Bearer {token}'}
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
     plugin = 'e2e/agent-runner-qa'
 
     def data(response):
@@ -1689,19 +995,16 @@ def test_command_processor_collision_and_instance_parameters(runner_client, runn
 
 
 def test_event_processor_real_runtime_logs_actions_and_instance_isolation(
-    runner_client,
-    runner_e2e_tmpdir,
+    qa_runner,
 ):
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+    client, token = qa_runner
     headers = {'Authorization': f'Bearer {token}'}
     metadata_response = client.get('/api/v1/agents/_/metadata', headers=headers).json()
     assert metadata_response['code'] == 0, metadata_response
     metadata = metadata_response['data']
     ref = 'plugin:e2e/agent-runner-qa/welcome'
     assert any(item['id'] == ref for item in metadata['event_processors']), metadata
-    assert ref not in _wait_for_qa_runner(client, token)
+    assert ref not in wait_for_runner(client, token)
     created = []
     for name in ('First', 'Second'):
         response = client.post(
@@ -1748,29 +1051,10 @@ def test_event_processor_real_runtime_logs_actions_and_instance_isolation(
     assert client.get(f'/api/v1/agents/{created[1]}/runs', headers=headers).json()['data']['items'] == []
 
 
-def _create_boundary_pipeline(client, token):
-    headers = {'Authorization': f'Bearer {token}'}
-    created = client.post(
-        '/api/v1/pipelines', headers=headers, json={'name': 'Runner boundary QA', 'description': ''}
-    ).json()
-    assert created['code'] == 0, created
-    pipeline_id = created['data']['uuid']
-    config = client.get(f'/api/v1/pipelines/{pipeline_id}', headers=headers).json()['data']['pipeline']['config']
-    config['ai']['runner'] = {'id': QA_RUNNER_ID, 'expire-time': 0}
-    config['ai']['runner_config'] = {QA_RUNNER_ID: {'prefix': 'e2e echo', 'hidden': {'keep': [None, False, '  raw  ']}}}
-    saved = client.put(f'/api/v1/pipelines/{pipeline_id}', headers=headers, json={'config': config}).json()
-    assert saved['code'] == 0, saved
-    return pipeline_id
-
-
-def test_chat_normal_hook_execution_owner(runner_client, runner_e2e_tmpdir):
-    from tools.base.http_bot import signed_headers
-
-    client = runner_client
-    token = _init_and_auth(client)
+def test_chat_normal_hook_execution_owner(qa_runner, runner_e2e_tmpdir):
+    client, token = qa_runner
     headers = {'Authorization': 'Bearer ' + token}
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
-    chat = _create_boundary_pipeline(client, token)
+    chat = create_boundary_pipeline(client, token)
     response = client.post(
         '/api/v1/platform/bots',
         headers=headers,
@@ -1794,14 +1078,10 @@ def test_chat_normal_hook_execution_owner(runner_client, runner_e2e_tmpdir):
         for intercepted in (True, False):
             normal = kind.title() + 'NormalMessageReceived'
             text = 'trace-hook:chat:' + normal if intercepted else 'ordinary ' + kind
-            body = json.dumps(
-                {'session_type': kind, 'session_id': 'chat-hooks', 'message': [{'type': 'Plain', 'text': text}]}
-            ).encode()
-            reply = client.post(f'/bots/{bot}/sync', content=body, headers=signed_headers(body, 'qa-sign')).json()
-            assert reply['code'] == 0, reply
+            reply = send_bot_text(client, bot, text, session_id='chat-hooks', session_type=kind)
             expected = kind.title() + 'MessageReceived > ' + normal if intercepted else 'e2e echo: ' + text
-            assert reply['data']['message'] == [{'type': 'Plain', 'text': expected}], reply
-            event_id = f'platform:{bot}:{reply["data"]["reply_to"]}'
+            assert reply['message'] == [{'type': 'Plain', 'text': expected}], reply
+            event_id = f'platform:{bot}:{reply["reply_to"]}'
             with contextlib.closing(sqlite3.connect(runner_e2e_tmpdir / 'data/langbot.db')) as db:
                 (message_id,) = db.execute(
                     "SELECT id FROM monitoring_messages WHERE event_id=? AND bot_id=? AND role='user'", (event_id, bot)
@@ -1828,15 +1108,11 @@ def test_chat_normal_hook_execution_owner(runner_client, runner_e2e_tmpdir):
             ), row
 
 
-def test_dashboard_chat_uses_neutral_policy(runner_client, runner_e2e_tmpdir):
+def test_dashboard_chat_uses_neutral_policy(qa_runner, runner_e2e_tmpdir):
     from websockets.sync.client import connect
 
-    from tools.base.http_bot import signed_headers
-
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
-    pipeline = _create_boundary_pipeline(client, token)
+    client, token = qa_runner
+    pipeline = create_boundary_pipeline(client, token)
     created = client.post(
         '/api/v1/platform/bots',
         headers={'Authorization': f'Bearer {token}'},
@@ -1868,15 +1144,11 @@ def test_dashboard_chat_uses_neutral_policy(runner_client, runner_e2e_tmpdir):
                 assert json.loads(dashboard.recv(timeout=10))['type'] == 'connected'
                 for text in [f'ignored: {kind}', f'normal {kind}']:
                     chain = [{'type': 'Plain', 'text': text}]
-                    body = json.dumps({'session_type': kind, 'session_id': 'policy', 'message': chain}).encode()
-                    reply = client.post(
-                        f'/bots/{bot}/sync', headers=signed_headers(body, 'qa-sign'), content=body
-                    ).json()
-                    assert reply['code'] == 0, reply
-                    parts = reply['data']['message']
+                    reply = send_bot_text(client, bot, text, session_id='policy', session_type=kind)
+                    parts = reply['message']
                     row = db.execute(
                         'SELECT metadata_json FROM event_log WHERE bot_id=? AND event_id=?',
-                        (bot, f'platform:{bot}:{reply["data"]["reply_to"]}'),
+                        (bot, f'platform:{bot}:{reply["reply_to"]}'),
                     ).fetchone()
                     metadata = json.loads(row[0])
                     if text.startswith('ignored:'):
@@ -1902,21 +1174,19 @@ def test_dashboard_chat_uses_neutral_policy(runner_client, runner_e2e_tmpdir):
                     assert frame['data']['message_chain'] == [{'type': 'Plain', 'text': f'e2e echo: {text}'}], frame
 
 
-def test_onebot_native_quote(runner_client, runner_e2e_tmpdir):
+def test_onebot_native_quote(qa_runner, runner_e2e_tmpdir):
     from websockets.sync.client import connect
 
     from tests.unit_tests.platform.onebot_mock import OneBotMock
 
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+    client, token = qa_runner
 
     def create(path, payload):
         result = client.post('/api/v1/' + path, headers={'Authorization': 'Bearer ' + token}, json=payload).json()
         assert result['code'] == 0, result
         return result['data']['uuid']
 
-    chat = _create_boundary_pipeline(client, token)
+    chat = create_boundary_pipeline(client, token)
     agent = create(
         'agents',
         {
@@ -2000,13 +1270,11 @@ def test_onebot_native_quote(runner_client, runner_e2e_tmpdir):
                         assert ({'kind': 'quote'} in actions) == quote, row
 
 
-def test_onebot_policy_only_applies_to_messages(runner_client, runner_e2e_tmpdir):
+def test_onebot_policy_only_applies_to_messages(qa_runner, runner_e2e_tmpdir):
     from websockets.sync.client import connect
     from tests.unit_tests.platform.onebot_mock import OneBotMock
 
-    client = runner_client
-    token = _init_and_auth(client)
-    _ensure_qa_plugin(client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
+    client, token = qa_runner
 
     def create(path, payload):
         result = client.post('/api/v1/' + path, headers={'Authorization': 'Bearer ' + token}, json=payload).json()
@@ -2124,10 +1392,9 @@ def _pipeline_failure_diagnostics(directory, pipeline_id):
     return diagnostic
 
 
-def test_mixed_plugin_runner_does_not_authorize_extensions(runner_client, runner_e2e_tmpdir):
-    token = _init_and_auth(runner_client)
-    _ensure_qa_plugin(runner_client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
-    pipeline_id = _create_boundary_pipeline(runner_client, token)
+def test_mixed_plugin_runner_does_not_authorize_extensions(qa_runner, runner_e2e_tmpdir):
+    runner_client, token = qa_runner
+    pipeline_id = create_boundary_pipeline(runner_client, token)
     headers = {'Authorization': f'Bearer {token}'}
 
     def run(text):
@@ -2167,10 +1434,9 @@ def test_mixed_plugin_runner_does_not_authorize_extensions(runner_client, runner
     assert run('/qa_boundary_command') == 'e2e echo: /qa_boundary_command'
 
 
-def test_chromium_pipeline_save_copy_execute_real_runtime(runner_client, runner_e2e_tmpdir):
-    token = _init_and_auth(runner_client)
-    _ensure_qa_plugin(runner_client, token, runner_e2e_tmpdir / 'agent-runner-qa.zip')
-    pipeline_id = _create_boundary_pipeline(runner_client, token)
+def test_chromium_pipeline_save_copy_execute_real_runtime(qa_runner, runner_e2e_tmpdir):
+    runner_client, token = qa_runner
+    pipeline_id = create_boundary_pipeline(runner_client, token)
     headers = {'Authorization': f'Bearer {token}'}
     response = runner_client.put(
         f'/api/v1/pipelines/{pipeline_id}/extensions',
@@ -2189,7 +1455,7 @@ def test_chromium_pipeline_save_copy_execute_real_runtime(runner_client, runner_
     env.update(
         {
             'LANGBOT_RUNNER_API_URL': str(runner_client.base_url).rstrip('/'),
-            'LANGBOT_RUNNER_WEB_PORT': str(_free_port()),
+            'LANGBOT_RUNNER_WEB_PORT': str(free_port()),
             'LANGBOT_RUNNER_TOKEN': token,
             'LANGBOT_RUNNER_PIPELINE_ID': pipeline_id,
             'LANGBOT_RUNNER_BROWSER_OUTPUT': str(runner_e2e_tmpdir / 'browser-results'),

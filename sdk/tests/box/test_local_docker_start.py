@@ -1,0 +1,138 @@
+"""Exercise Runtime and Docker startup with a real directory and simulated CLI replies."""
+
+from contextlib import asynccontextmanager
+import logging
+from unittest.mock import AsyncMock
+
+import pytest
+
+from langbot_plugin.box.backend import DockerBackend, _CommandResult
+from langbot_plugin.box.errors import BoxError
+from langbot_plugin.box.runtime import BoxRuntime
+
+from .test_durable_workspace import context, spec, stop
+
+
+LOG = logging.getLogger(__name__)
+AGENT = "agent-" + "e" * 26
+
+
+@asynccontextmanager
+async def docker_runtime(tmp_path, monkeypatch, run):
+    monkeypatch.delenv("LANGBOT_BOX_CONFIG", raising=False)
+    backend = DockerBackend(LOG)
+    monkeypatch.setattr(backend, "is_available", AsyncMock(return_value=True))
+    monkeypatch.setattr(backend, "_run_command", run)
+    rt = BoxRuntime(
+        LOG, backends=[backend], instance_id="test-box", data_dir=tmp_path / "data"
+    )
+    rt.init({"backend": "docker"})
+    await rt.initialize()
+    try:
+        yield rt
+    finally:
+        await stop(rt)
+
+
+@pytest.mark.parametrize("startup", ["lost", "timeout"])
+async def test_unconfirmed_docker_writer_blocks_owner_until_recovery(
+    tmp_path, monkeypatch, startup
+):
+    ctx = context()
+    req = spec(ctx, AGENT, durable_workspace=AGENT, durable_turn_id="1" * 32)
+    other = spec(
+        ctx, AGENT + "-limits-new", durable_workspace=AGENT, durable_turn_id="2" * 32
+    )
+    launches = []
+    live = set()
+
+    async def run(args, **kwargs):
+        if args[1] == "run":
+            name = args[args.index("--name") + 1]
+            launches.append(name)
+            live.add(name)
+            if len(launches) == 1:
+                assert marker.read_text().strip() == name
+                if startup == "lost":
+                    raise BoxError("lost reply")
+                return _CommandResult(-1, "", "", timed_out=True)
+        elif args[1] == "rm":
+            if args[-1] == launches[0]:
+                return _CommandResult(-1, "", "", timed_out=True)
+            live.discard(args[-1])
+        return _CommandResult(0, "", "")
+
+    async with docker_runtime(tmp_path, monkeypatch, run) as rt:
+        path = rt._durable_path(ctx, AGENT)
+        marker = path.with_suffix(".docker-start")
+        with pytest.raises(BoxError, match="lost reply|timed out"):
+            await rt.create_session(req, ctx)
+        assert (await rt.get_capacity(ctx))["used"] == 1
+        assert marker.read_text().strip() == launches[0]
+        for retry in (req, other):
+            with pytest.raises(BoxError, match="fenced"):
+                await rt.create_session(retry, ctx)
+        with pytest.raises(BoxError, match="fenced"):
+            await rt.delete_durable_workspace(other, ctx, only_if_asleep=True)
+        assert len(launches) == len(live) == 1
+        # Another owner can still start and stop normally.
+        peer = spec(ctx)
+        await rt.create_session(peer, ctx)
+        await rt.delete_session(peer.session_id)
+        assert live == {launches[0]}
+
+    async with docker_runtime(tmp_path, monkeypatch, run) as rt:
+        with pytest.raises(BoxError, match="fenced"):
+            await rt.create_session(other, ctx)
+        assert len(launches) == 2
+        # Simulate the operator verifying that the recorded writer has stopped.
+        live.remove(marker.read_text().strip())
+        marker.unlink()
+        await rt.create_session(other, ctx)
+        assert len(live) == 1 and not marker.exists()
+    assert not live
+
+
+@pytest.mark.parametrize("failure", ["removed", "rejected", "cleanup_error", "no_cli"])
+async def test_local_start_retry_requires_confirmed_cleanup(
+    tmp_path, monkeypatch, failure
+):
+    ctx = context()
+    req = spec(ctx)
+    launches = []
+
+    async def run(args, **kwargs):
+        if args[1] == "run":
+            launches.append(args[args.index("--name") + 1])
+            if len(launches) == 1:
+                if failure == "no_cli":
+                    raise FileNotFoundError("docker missing")
+                if failure == "rejected":
+                    return _CommandResult(125, "", "unknown image")
+                raise BoxError("original start error")
+        elif args[1] == "rm" and len(launches) == 1:
+            if failure == "no_cli":
+                raise FileNotFoundError("docker missing")
+            if failure == "rejected":
+                return _CommandResult(1, "", "no such container")
+            if failure == "cleanup_error":
+                raise OSError("daemon unavailable")
+        return _CommandResult(0, "", "")
+
+    async with docker_runtime(tmp_path, monkeypatch, run) as rt:
+        marker = rt._durable_path(ctx, "assistant").with_suffix(".docker-start")
+        with pytest.raises(
+            FileNotFoundError if failure == "no_cli" else BoxError,
+            match="original start error|unknown image|docker missing",
+        ):
+            await rt.create_session(req, ctx)
+        if failure == "cleanup_error":
+            assert marker.read_text().strip() == launches[0]
+            with pytest.raises(BoxError, match="fenced"):
+                await rt.create_session(req, ctx)
+            assert len(launches) == 1
+        else:
+            assert not marker.exists()
+            assert (await rt.get_capacity(ctx))["used"] == 0
+            await rt.create_session(req, ctx)
+            assert len(launches) == 2 and not marker.exists()

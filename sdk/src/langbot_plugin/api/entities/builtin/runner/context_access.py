@@ -70,6 +70,9 @@ class ContextAPICapabilities(pydantic.BaseModel):
     storage: bool = False
     """Whether storage API is available."""
 
+    interactions: bool = False
+    """Whether the binding permits interaction requests. Delivery depends on the target."""
+
     steering_pull: bool = False
     """Whether run-scoped steering/follow-up pull API is available."""
 

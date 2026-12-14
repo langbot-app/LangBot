@@ -1,12 +1,12 @@
-"""Enforce the declarative 27-module runtime dependency graph for src/langbot/pkg/.
+"""Enforce the declarative runtime dependency graph for src/langbot/pkg/.
 
 Inspired by Tach / architectural fitness functions, this zero-dependency static gate:
 1. Requires every top-level package under ``src/langbot/pkg/`` to be explicitly declared in
    ``scripts/gates/module_graph.json``.
 2. Enforces layer direction: ``depends_on`` may only declare same-layer or downward
    dependencies; historical upward edges live in shrink-only ``legacy_upward_depends_on``.
-3. Rejects any runtime cross-package import (outside ``if TYPE_CHECKING:`` and frozen
-   Alembic migrations) not permitted by ``depends_on`` or ``legacy_upward_depends_on``,
+3. Checks imports and literal ``importlib.import_module`` or ``__import__`` calls (outside ``if TYPE_CHECKING:``
+   and frozen Alembic migrations) against ``depends_on`` and ``legacy_upward_depends_on``,
    and fails automatically if any ``legacy_upward_depends_on`` edge becomes unused so debt
    only shrinks.
 4. Enforces ``private_submodules`` ("Hide internals"): external modules cannot import
@@ -18,6 +18,8 @@ Inspired by Tach / architectural fitness functions, this zero-dependency static 
    edge (hard invariant: ``refactor_admitted=true`` requires ``coverage_tier="sufficient"``
    and ``mutation_status="verified"``) and supports ``--check-refactor-admission`` to verify
    that removed legacy upward edges were admitted on the base baseline.
+7. In opted-in packages, restrict service lookups to the files and attributes
+   declared under ``application_service_access``, even when no import is involved.
 """
 
 from __future__ import annotations
@@ -25,7 +27,9 @@ from __future__ import annotations
 import argparse
 import ast
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
+from importlib.util import resolve_name
 import json
 from pathlib import Path
 import subprocess
@@ -61,6 +65,11 @@ def _parse_graph(raw: object, source_label: str) -> dict:
             raise ValueError(f'Module {name!r} spec must be an object')
         if layers and spec.get('layer') not in layers:
             raise ValueError(f'Module {name!r} has unknown layer {spec.get("layer")!r}')
+        access = spec.get('application_service_access', {})
+        if not isinstance(access, dict) or any(
+            not isinstance(names, list) or not all(isinstance(item, str) for item in names) for names in access.values()
+        ):
+            raise ValueError(f'Module {name!r} application_service_access must map file paths to service names')
         for field in ('depends_on', 'legacy_upward_depends_on'):
             deps = spec.get(field, [])
             if not isinstance(deps, list):
@@ -353,6 +362,34 @@ def discover_packages(root: Path) -> set[str]:
     return {entry.name for entry in pkg_root.iterdir() if entry.is_dir() and not entry.name.startswith(('__', '.'))}
 
 
+def _service_lookups(tree: ast.AST) -> Iterator[tuple[int, str]]:
+    """Check member names independently of the receiver, including aliases of the app."""
+
+    def attribute_dict(expr):
+        return (isinstance(expr, ast.Attribute) and expr.attr == '__dict__') or (
+            isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == 'vars'
+        )
+
+    for node in ast.walk(tree):
+        name = None
+        if isinstance(node, ast.Attribute):
+            name = node.attr
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if (
+                node.func.id in {'getattr', 'hasattr'}
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+            ):
+                name = node.args[1].value
+        elif isinstance(node, ast.Subscript) and attribute_dict(node.value) and isinstance(node.slice, ast.Constant):
+            name = node.slice.value
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'get':
+            if attribute_dict(node.func.value) and node.args and isinstance(node.args[0], ast.Constant):
+                name = node.args[0].value
+        if isinstance(name, str) and name.endswith(('_mgr', '_service', '_connector')):
+            yield node.lineno, name
+
+
 def _collect_type_checking_nodes(tree: ast.AST) -> set[int]:
     guarded: set[int] = set()
     for node in ast.walk(tree):
@@ -387,6 +424,53 @@ def _resolve_import_targets(rel_path: str, node: ast.Import | ast.ImportFrom) ->
     for alias in node.names:
         targets.append(f'{full_mod}.{alias.name}' if full_mod else alias.name)
     return targets or ([full_mod] if full_mod else [])
+
+
+def _runtime_imports(rel_path: str, tree: ast.AST) -> Iterator[tuple[int, list[str]]]:
+    guarded = _collect_type_checking_nodes(tree)
+    loaders = set()
+    for node in ast.walk(tree):
+        if id(node) in guarded or not isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        yield node.lineno, _resolve_import_targets(rel_path, node)
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == 'importlib':
+                    loaders.add(f'{alias.asname or alias.name}.import_module')
+                elif alias.name.startswith('importlib.') and not alias.asname:
+                    loaders.add('importlib.import_module')
+        elif node.level == 0 and node.module == 'importlib':
+            loaders.update(alias.asname or alias.name for alias in node.names if alias.name == 'import_module')
+
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or id(call) in guarded:
+            continue
+        builtin = isinstance(call.func, ast.Name) and call.func.id == '__import__'
+        if not builtin and (not loaders or ast.unparse(call.func) not in loaders):
+            continue
+        keywords = {arg.arg: arg.value for arg in call.keywords}
+        name = call.args[0] if call.args else keywords.get('name')
+        if not isinstance(name, ast.Constant) or not isinstance(name.value, str):
+            continue
+        target = name.value
+        if builtin:
+            # A relative __import__ also depends on the caller's globals.
+            level = call.args[4] if len(call.args) > 4 else keywords.get('level')
+            if level is not None and not (isinstance(level, ast.Constant) and level.value == 0):
+                continue
+        if target.startswith('.'):
+            package = call.args[1] if len(call.args) > 1 else keywords.get('package')
+            if isinstance(package, ast.Name) and package.id == '__package__':
+                base = '.'.join(Path(rel_path).parts[1:-1])
+            elif isinstance(package, ast.Constant) and isinstance(package.value, str):
+                base = package.value
+            else:
+                continue
+            try:
+                target = resolve_name(target, base)
+            except ImportError:
+                continue
+        yield call.lineno, [target]
 
 
 def check_repo(
@@ -499,13 +583,25 @@ def check_repo(
             with tokenize.open(path) as handle:
                 source = handle.read()
             tree = ast.parse(source, filename=rel_path)
-            tc_nodes = _collect_type_checking_nodes(tree)
 
-            for node in ast.walk(tree):
-                if id(node) in tc_nodes or not isinstance(node, (ast.Import, ast.ImportFrom)):
-                    continue
+            access = modules[src_mod].get('application_service_access')
+            if access is not None:
+                allowed_services = access.get('/'.join(parts[4:]), [])
+                for line, name in _service_lookups(tree):
+                    if name not in allowed_services:
+                        violations.append(
+                            GraphViolation(
+                                path=rel_path,
+                                line=line,
+                                code='IMPLICIT_SERVICE_DEPENDENCY',
+                                detail=f'`{src_mod}` looks up `{name}` outside its declared boundary',
+                                guidance='inject a narrow interface from Core instead of looking up application services',
+                            )
+                        )
+
+            for line, targets in _runtime_imports(rel_path, tree):
                 seen_on_stmt: set[tuple[str, str | None]] = set()
-                for target in _resolve_import_targets(rel_path, node):
+                for target in targets:
                     if not target.startswith('langbot.pkg.'):
                         continue
                     segments = target.split('.')
@@ -538,7 +634,7 @@ def check_repo(
                         violations.append(
                             GraphViolation(
                                 path=rel_path,
-                                line=node.lineno,
+                                line=line,
                                 code='FORBIDDEN_MODULE_EDGE',
                                 detail=(
                                     f'`langbot.pkg.{src_mod}` ({src_layer}) must not depend at runtime '
@@ -554,7 +650,7 @@ def check_repo(
                         violations.append(
                             GraphViolation(
                                 path=rel_path,
-                                line=node.lineno,
+                                line=line,
                                 code='PRIVATE_SUBMODULE_IMPORT',
                                 detail=(
                                     f'`langbot.pkg.{src_mod}` imported hidden internal submodule '

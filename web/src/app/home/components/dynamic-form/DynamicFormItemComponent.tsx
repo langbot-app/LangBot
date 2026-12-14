@@ -5,7 +5,9 @@ import {
   IDynamicFormItemSchema,
   IFileConfig,
 } from '@/app/infra/entities/form/dynamic';
+import { parseDynamicFormItemType } from './DynamicFormItemConfig';
 import StructuredFieldEditor from './StructuredFieldEditor';
+import InstructionEditor from './InstructionEditor';
 import PresetSelect from './PresetSelect';
 import { isSimplePrompt } from './StructuredFieldValue';
 import { Input } from '@/components/ui/input';
@@ -157,6 +159,10 @@ export default function DynamicFormItemComponent({
   compactModelSelector?: boolean;
   selectedModelLabel?: string;
 }) {
+  // Manifest aliases such as `int` / `bool` must render as number/switch
+  // controls. Otherwise this component falls through to a text input and the
+  // saved value is a string.
+  config = { ...config, type: parseDynamicFormItemType(config.type) };
   const [llmModels, setLlmModels] = useState<LLMModel[]>([]);
   const [embeddingModels, setEmbeddingModels] = useState<EmbeddingModel[]>([]);
   const [rerankModels, setRerankModels] = useState<RerankModel[]>([]);
@@ -511,6 +517,18 @@ export default function DynamicFormItemComponent({
       );
 
     case DynamicFormItemType.TEXT:
+      if (
+        systemContext?.edit_instructions &&
+        config.name === 'session-prompt'
+      ) {
+        return (
+          <InstructionEditor
+            value={field.value ?? ''}
+            onChange={field.onChange}
+            onBlur={field.onBlur}
+          />
+        );
+      }
       return (
         <Textarea
           {...field}
@@ -2044,8 +2062,23 @@ export default function DynamicFormItemComponent({
               onChange={(messages) => field.onChange(messages)}
             />
           )}
-          {promptItems.map(
-            (item: { role: string; content: string }, index: number) => (
+          {promptItems.map((item, index) => {
+            if (index === 0 && systemContext?.edit_instructions) {
+              return (
+                <InstructionEditor
+                  key={index}
+                  value={item.content}
+                  onChange={(content) =>
+                    field.onChange([
+                      { ...item, content },
+                      ...promptItems.slice(1),
+                    ])
+                  }
+                  onBlur={field.onBlur}
+                />
+              );
+            }
+            return (
               <div
                 key={index}
                 className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center"
@@ -2104,8 +2137,8 @@ export default function DynamicFormItemComponent({
                   </button>
                 )}
               </div>
-            ),
-          )}
+            );
+          })}
           <Button
             type="button"
             variant="outline"

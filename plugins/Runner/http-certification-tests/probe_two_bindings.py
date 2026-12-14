@@ -1,4 +1,4 @@
-"""Operational two-binding probe against real SDK 0.7.4 Worker, local upstream fixtures.
+"""Operational two-binding probe against the installed SDK Worker, local upstream fixtures.
 
 Not a certificate: runs source directories, injects an observer/controlled vendor
 transport via sitecustomize, has no Cloud placement or live upstream acceptance.
@@ -16,6 +16,7 @@ import textwrap
 
 from aiohttp import web
 from langbot_plugin.api.entities.builtin.runner import (
+    ActorContext,
     AgentEventContext,
     AgentInput,
     AgentResources,
@@ -27,6 +28,7 @@ from langbot_plugin.api.entities.builtin.runner import (
 )
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction, RuntimeToPluginAction
 from langbot_plugin.entities.io.context import InstallationBinding
+from packaging.requirements import Requirement
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NAMES = ["dify", "n8n"]
@@ -37,6 +39,7 @@ def ctx(name, config):
         run_id=f"run-{name}",
         trigger=AgentTrigger(type="message.received"),
         event=AgentEventContext(event_id="fixture-event", event_type="message.received", source="fixture"),
+        actor=ActorContext(actor_type="user", actor_id="fixture-sender"),
         input=AgentInput(text="FIXTURE_OK"),
         delivery=DeliveryContext(surface="test", supports_streaming=True),
         resources=AgentResources(),
@@ -287,11 +290,14 @@ async def probe(name, out):
 
 
 async def main():
-    assert importlib.metadata.version("langbot-plugin") == "0.7.4"
+    sdk_version = importlib.metadata.version("langbot-plugin")
     out = pathlib.Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     failures = []
     for name in NAMES:
+        requirements = (ROOT / f"{name}-agent" / "requirements.txt").read_text().splitlines()
+        sdk = next(Requirement(line) for line in requirements if line.startswith("langbot-plugin"))
+        assert sdk_version in sdk.specifier, f"{name} requires {sdk}, found {sdk_version}"
         await probe(name, out)
         if not json.loads((out / (name + ".json")).read_text())["passed"]:
             failures.append(name)

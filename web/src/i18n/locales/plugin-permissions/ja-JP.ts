@@ -59,6 +59,11 @@ export default {
       label: 'ボットの読み取り',
       description: 'ボット一覧と詳細を取得',
     },
+    agent_context: {
+      label: 'エージェントのコンテキスト',
+      description:
+        'このターンのシステム情報を追加します。ツール権限は付与されません。',
+    },
     bot_message_send: {
       label: 'ボットメッセージ送信',
       description: 'ワークスペースのボットでメッセージを送信',

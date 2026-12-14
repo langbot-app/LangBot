@@ -268,7 +268,7 @@ storage:
         endpoint_url: ''
         access_key_id: ''
         secret_access_key: ''
-        region: 'us-east-1'
+        region: 'us-east-1'  # Region for bucket access and creation.
         bucket: 'langbot-storage'
         # boto3 is synchronous; bound the number of operations delegated to
         # worker threads so an S3 slowdown cannot saturate the process.

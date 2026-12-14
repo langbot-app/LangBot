@@ -8,6 +8,7 @@ import pytest
 
 from langbot_plugin.api.definition.components.runner import Runner, RunnerContext
 from langbot_plugin.api.entities.builtin.platform import events, entities, message
+from langbot_plugin.api.entities.builtin.runner.event import ConversationContext
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
 
 
@@ -149,6 +150,20 @@ def test_all_builtin_eba_types_deserialize(event_class):
         }
     )
     assert type(event) is event_class
+
+
+def test_message_thread_is_metadata_not_a_runner_scope():
+    ctx = run_context(
+        run_id="threaded",
+        event=SimpleNamespace(
+            data={"type": "message.received", "chat_id": "chat", "thread_id": "t1"}
+        ),
+    )
+    ctx.conversation = ConversationContext(conversation_id="chat", thread_id="scope")
+    restored = RunnerContext.model_validate_json(ctx.model_dump_json())
+    assert restored.platform_event.thread_id == "t1"
+    assert restored.platform_event.chat_id == "chat"
+    assert restored.conversation.thread_id == "scope"
 
 
 def test_remote_event_cannot_supply_host_only_original():
@@ -311,3 +326,82 @@ async def test_cross_run_result_is_rejected_and_context_is_released():
         await anext(component.invoke(ctx))
     with pytest.raises(RuntimeError, match="not active"):
         _ = ctx.api
+
+
+async def test_session_control_is_optional_typed_and_never_sent_to_run():
+    from langbot_plugin.api.entities.builtin.runner.session_controls import (
+        SessionRequest,
+    )
+
+    runner = processor()
+    runner.run = AsyncMock()
+    ctx = context()
+    ctx.session_control = SessionRequest(operation="resume", argument="2")
+    with pytest.raises(NotImplementedError):
+        _ = [result async for result in runner.invoke(ctx)]
+    runner.run.assert_not_called()
+    ctx = context()
+    ctx.session_control = SessionRequest(operation="current")
+    runner.manage_session = AsyncMock(return_value={"text": "Project A"})
+    frames = [result async for result in runner.invoke(ctx)]
+    runner.manage_session.assert_awaited_once_with(ctx, ctx.session_control)
+    assert [r.type for r in frames] == ["run.completed"]
+    assert frames[0].data["session_control"]["text"] == "Project A"
+    runner.run.assert_not_called()
+
+
+async def test_session_discovery_cannot_change_selection():
+    from langbot_plugin.api.entities.builtin.runner.session_controls import (
+        SessionRequest,
+    )
+
+    runner = processor()
+    ctx = context()
+    ctx.session_control = SessionRequest(operation="describe")
+    runner.manage_session = AsyncMock(return_value={"changes": {"selected": "B"}})
+    with pytest.raises(ValueError, match="read-only"):
+        _ = [result async for result in runner.invoke(ctx)]
+
+
+def test_session_schema_rejects_untrusted_identity_and_account_writes():
+    from langbot_plugin.api.entities.builtin.runner.session_controls import (
+        SessionRequest,
+        SessionSetting,
+    )
+
+    with pytest.raises(ValueError):
+        SessionRequest.model_validate({"operation": "resume", "actor": "owner"})
+    with pytest.raises(ValueError):
+        SessionRequest.model_validate({"operation": "execute"})
+    with pytest.raises(ValueError, match="read-only"):
+        SessionSetting(
+            current="off", allowed=["off", "on"], scope="account", writable=True
+        )
+    assert not SessionSetting(
+        current=None, allowed=[], scope="account", writable=False
+    ).writable
+
+
+def test_session_setting_keys_are_shared_by_commands_and_descriptions():
+    from typing import get_args
+
+    from langbot_plugin.api.entities.builtin.runner import (
+        SESSION_SETTING_KEYS,
+        SessionControls,
+        SessionReply,
+        SessionRequest,
+        SessionSettingKey,
+    )
+
+    assert SESSION_SETTING_KEYS == get_args(SessionSettingKey)
+    commands = {key: {"en_US": key} for key in SESSION_SETTING_KEYS}
+    controls = SessionControls(owners_config="owners", commands=commands)
+    for key in controls.commands:
+        assert SessionRequest(operation=key).operation == key
+    setting = dict(current=None, allowed=[], scope="session", writable=False)
+    reply = SessionReply.model_validate(
+        {"settings": {k: setting for k in SESSION_SETTING_KEYS}}
+    )
+    assert reply.settings.keys() == controls.commands.keys()
+    with pytest.raises(ValueError):
+        SessionReply.model_validate({"settings": {"models": setting}})

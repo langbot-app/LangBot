@@ -62,11 +62,11 @@ class LocalAgentBox:
         self._prepare_lock = asyncio.Lock()
         self._prepared = False
 
-    def install_tool(self, assembly):
+    def install_tool(self, tools, executor):
         from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 
         description = "Export selected absolute sandbox file paths. Validates all files, accepts attachments, then cleans up selected files. Required for file delivery."
-        assembly.tools.append(
+        tools.append(
             LLMTool(
                 name="export_box_files",
                 human_desc=description,
@@ -82,8 +82,8 @@ class LocalAgentBox:
                 func=self.export_files,
             )
         )
-        assembly.tool_executor.allowed_tools.add("export_box_files")
-        assembly.tool_executor.local_tools["export_box_files"] = self.export_files
+        executor.allowed_tools.add("export_box_files")
+        executor.local_tools["export_box_files"] = self.export_files
 
     async def export_files(self, paths):
         # Parallel tool calls share this run's delivery state.
@@ -134,11 +134,10 @@ class LocalAgentBox:
                 self._delivered.update(ids)
             return {"status": "accepted", "items": [item.model_dump() for item in files]}
 
-    def needed(self):
-        tools = {t.tool_name for t in self.api.get_allowed_tools()}
+    def needed(self, allowed_tools: set[str]) -> bool:
         return (
             self.ctx.config.get("box-enabled", True)
-            and bool(tools.intersection(SANDBOX_TOOLS))
+            and not SANDBOX_TOOLS.isdisjoint(allowed_tools)
             and self.ctx.context.available_apis.box
         )
 

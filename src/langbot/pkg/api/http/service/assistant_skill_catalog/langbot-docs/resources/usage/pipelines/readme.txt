@@ -16,6 +16,7 @@ The runner defines how to schedule the large model to process messages. The defa
 You can also choose to use external Agent platforms such as `Dify`, `n8n` (https://n8n.io/). In this case, the models, prompts, tools, and other resources used will be provided by the Agent platform.
 - For detailed steps on connecting to Dify, you can refer to the tutorial.
 - For detailed steps on connecting to n8n, you can refer to the tutorial.
+On a dedicated machine, the Codex Agent runner (https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent#private-desktop-threads) can let a trusted owner search and resume local threads from a private chat. The optional desktop mode grants access to projects outside the configured workspace. Keep the private-chat allowlist enabled. Use `/sessions`, `/resume 1` and `/codex model` to select a thread and inspect its settings.
 
 ### Group chat context
 **Group chat context** under Runner decides how conversation memory is split in group chats:
@@ -38,6 +39,12 @@ When using external Agent platforms, LangBot explicitly passes the following par
 - `sender_name`: Sender name
 You can customize any variable through plugins.
 
+### Set instructions for an Agent
+Open an Agent under **Processors** and choose a Runner that supports prompts. In **Preset instructions**, describe its role, working style and expected output. Use **Preview** to check Markdown, then save the Agent. A task brief can add requirements for one run.
+- **LocalAgent** uses the system message in the existing prompt. Example messages stay in the prompt. Choose a primary model, optional fallback models and a reasoning level where the model supports it.
+- **Codex Agent** applies the session prompt when a new session starts. A resumed session keeps its original instructions. Enter a model name or leave it blank for the Codex default. Thinking budget options depend on the model.
+Available fields depend on the Runner. For a managed external Agent, edit instructions in its own platform if the Runner provides no instruction field.
+
 ### Prompt library
 With the built-in Agent, the **Prompt** field has two buttons:
 - **Prompt library** opens a dialog to search reviewed prompts shared on LangBot Space. Chats show Chat prompts by default and Agents show Agent prompts; you can switch to the other kind. Choose **Replace current prompt** or **Append to current prompt**, then save.
@@ -51,3 +58,8 @@ Please refer to the descriptions in the configuration form.
 
 ## Deleting a Chat
 A Chat that a bot's event binding still points to cannot be deleted; the error lists the bots that use it. Point those bindings at another Chat or Agent first, then delete it. The same applies to Agents.
+
+## Activity visualization
+Open a Chat, expand **More settings → Reply content**, and enable **Activity visualization**. LangBot sends a short progress notice before each Host tool call or knowledge retrieval. Either notification category can be disabled without affecting execution. Disabling both turns off the master switch; turning it on enables both. **Show invocation source** optionally includes the plugin or service name and retains its selection while the master switch is off.
+Leave custom tool and knowledge hints blank to use the Workspace message language. Tool hints accept `{tools}`; knowledge hints accept `{name}`. Notices follow the bot's @sender and quote settings and do not enter model conversation history. WeCom progress updates keep the response stream open until the final answer. External agent operations are visible only when they call LangBot Host APIs.
+Activity visualization is available only on **Chats**. Standalone Agents and workflow Agent steps do not send these notices; old Agent activity settings are ignored. Execution traces remain available.

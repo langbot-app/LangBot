@@ -9,6 +9,7 @@ from langbot_plugin.api.entities.builtin.runner.manifest import (
     RunnerManifest,
 )
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
+from langbot_plugin.api.entities.builtin.runner.session_controls import SessionControls
 from langbot_plugin.entities.io.actions.enums import RuntimeToPluginAction
 from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 from langbot_plugin.runtime.plugin import container as runtime_plugin_container
@@ -210,6 +211,27 @@ class RunnerRuntimeService:
                 raise ValueError(
                     "Event usage requires an explicit spec.events declaration"
                 )
+            checkpoint = spec.get("resume_checkpoint")
+            if checkpoint is not None and (
+                spec.get("resume") is not True or checkpoint != "committed_events"
+            ):
+                raise ValueError(
+                    "resume_checkpoint requires resume: true and committed_events"
+                )
+            if spec.get("resume_questions") is True and (
+                checkpoint != "committed_events"
+                or (spec.get("capabilities") or {}).get("interactions") is not True
+                or "request"
+                not in (spec.get("permissions") or {}).get("interactions", [])
+            ):
+                raise ValueError(
+                    "resume_questions requires committed checkpoints and interaction access"
+                )
+            controls = {}
+            if "session_controls" in spec:
+                controls["session_controls"] = SessionControls.model_validate(
+                    spec["session_controls"]
+                ).model_dump(mode="json")
             runner_manifest = RunnerManifest(
                 id=runner_id,
                 component_kind=component.manifest.kind,
@@ -227,7 +249,10 @@ class RunnerRuntimeService:
                     "plugin_author": plugin.manifest.metadata.author,
                     "plugin_name": plugin.manifest.metadata.name,
                     "runner_name": runner_name,
+                    **controls,
                     "supports_resume": spec.get("resume", False) is True,
+                    **({"resume_checkpoint": checkpoint} if checkpoint else {}),
+                    "resume_questions": spec.get("resume_questions") is True,
                 },
             )
         except Exception as exc:

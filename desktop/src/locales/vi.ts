@@ -149,6 +149,10 @@ const vi: Dict = {
   logsFolder: 'Thư mục nhật ký',
   dataFolder: 'Thư mục dữ liệu',
   errorTitle: 'Đã xảy ra lỗi',
+  loginWaitingTitle: 'Hoàn tất đăng nhập tài khoản LangBot trong trình duyệt',
+  loginWaitingBody: 'Trang đăng nhập đã mở trong trình duyệt. Cửa sổ LangBot sẽ mở khi bạn hoàn tất.',
+  loginFailedTitle: 'Đăng nhập tài khoản LangBot thất bại',
+  cancel: 'Hủy',
   retry: 'Thử lại',
   cloudTitle: 'Cần bot trực tuyến 24/7?',
   cloudBody:

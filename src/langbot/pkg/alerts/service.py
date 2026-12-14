@@ -524,6 +524,17 @@ class AlertService:
 
     # ---------------------------------------------------------------- settings
 
+    async def record_heartbeat_state(self, workspace_uuid: str) -> None:
+        """Report only the effective switch and channel, never notification targets."""
+        settings = await self._settings(workspace_uuid)
+        usage.inc(
+            self.ap,
+            workspace_uuid,
+            'alert.state',
+            enabled='yes' if self.enabled() and settings['enabled'] else 'no',
+            channel=settings['email_channel'],
+        )
+
     async def _settings(self, workspace_uuid: str, *, refresh: bool = False) -> dict:
         cached = self._settings_cache.get(workspace_uuid)
         if cached is not None and not refresh and time.monotonic() - cached[1] < SETTINGS_CACHE_SECONDS:

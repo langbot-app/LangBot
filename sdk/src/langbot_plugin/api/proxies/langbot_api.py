@@ -38,6 +38,7 @@ class LangBotAPIProxy:
     """The proxy for langbot API."""
 
     plugin_runtime_handler: Handler
+    _api_features: frozenset[str] | None = None
 
     def __init__(self, plugin_runtime_handler: Handler):
         self.plugin_runtime_handler = plugin_runtime_handler
@@ -78,21 +79,24 @@ class LangBotAPIProxy:
             self._schedules_proxy = ScheduledTasksProxy(self.workspace)
         return self._schedules_proxy
 
+    async def _host_features(self, timeout: float = 15.0) -> frozenset[str]:
+        if self._api_features is None:
+            info = await self.plugin_runtime_handler.call_action(
+                PluginToRuntimeAction.GET_LANGBOT_VERSION, {}, timeout
+            )
+            self._api_features = frozenset(info.get("api_features", []))
+        return self._api_features
+
     async def _reasoning_payload(self, level: ReasoningLevel | None) -> dict[str, Any]:
         """Keep legacy calls unchanged and reject unsupported explicit options."""
         if level is None:
             return {}
         if level not in get_args(ReasoningLevel):
             raise ValueError("Unsupported reasoning level")
-        if not getattr(self, "_supports_reasoning_level", False):
-            info = await self.plugin_runtime_handler.call_action(
-                PluginToRuntimeAction.GET_LANGBOT_VERSION, {}
+        if "llm.reasoning_level" not in await self._host_features():
+            raise RuntimeError(
+                "This LangBot Host does not support reasoning_level; upgrade LangBot or omit the parameter."
             )
-            if "llm.reasoning_level" not in info.get("api_features", []):
-                raise RuntimeError(
-                    "This LangBot Host does not support reasoning_level; upgrade LangBot or omit the parameter."
-                )
-            self._supports_reasoning_level = True
         return {"reasoning_level": level}
 
     @run_scoped

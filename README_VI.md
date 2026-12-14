@@ -5,12 +5,12 @@
 
 <div align="center">
 
-<a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 <h3>AI agent làm việc ngay trong khung chat</h3>
 <h4>Đưa trợ lý AI vào Slack, Discord, Telegram, WeChat, QQ, Lark và các ứng dụng chat khác để chăm sóc cộng đồng, gánh bớt việc lặt vặt cho nhóm và trả lời câu hỏi của khách hàng. Mã nguồn mở: tự cài đặt hoặc dùng trực tuyến.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / Tiếng Việt
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / Tiếng Việt / [Türkçe](README_TR.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -120,6 +120,7 @@ Các adapter sau do cộng đồng duy trì và không nằm trong phạm vi ki�
 - **Matrix** (có thể bắc cầu sang Signal, WhatsApp và nhiều nền tảng khác)
 - **Mattermost**
 - **Satori**
+- **WhatsApp** (Business Cloud API)
 
 Chi tiết theo từng nền tảng xem tại [Tính năng theo nền tảng](https://langbot.app/docs/en/insight/platform-features).
 

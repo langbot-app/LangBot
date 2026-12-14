@@ -6,42 +6,26 @@ unmount policy. Only the files/ directory is exposed to the sandbox.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
 import stat
-import sys
 import time
+import weakref
 
 from .errors import BoxSessionConflictError, BoxValidationError
-from .tenancy import box_namespace
-
-
-def durable_owner(context, name: str) -> str:
-    return hashlib.sha256(f"{box_namespace(context)}:{name}".encode()).hexdigest()[:40]
+from .workspace_storage import (
+    MountedWorkspace,
+    durable_owner as durable_owner,
+    workspace_provider,
+)
 
 
 def storage_provider(config: dict) -> str:
-    settings = config.get("workspace_storage", {})
-    if not isinstance(settings, dict) or settings.keys() - {"provider"}:
-        raise ValueError("box.workspace_storage accepts only provider")
-    provider = settings.get("provider", "local")
-    if provider not in ("local", "juicefs"):
-        raise ValueError("box.workspace_storage.provider must be local or juicefs")
-    if provider == "juicefs":
-        if not sys.platform.startswith("linux"):
-            raise ValueError("JuiceFS workspaces require a Linux Box Runtime")
-        if (config.get("admission") or {}).get("required") or config.get("backend") in (
-            "e2b",
-            "host",
-        ):
-            raise ValueError("JuiceFS workspaces require self-hosted Docker or nsjail")
-        if config.get("assistant_workspace_checkpoints"):
-            raise ValueError(
-                "JuiceFS workspaces cannot also use assistant workspace checkpoints"
-            )
-    return provider
+    """Compatibility entry point for existing configuration checks."""
+    provider = workspace_provider(config)
+    provider.validate_runtime(config)
+    return provider.provider
 
 
 def _check_mount(root: Path) -> int:
@@ -112,7 +96,55 @@ def _counters(path: Path) -> tuple[int, int, int, int]:
     )
 
 
-class JuiceFSWorkspace:
+def _check_generation(root: Path, generation: int, *, claim: bool) -> None:
+    # Look up the current name in the private mount root. An old client
+    # may cache the inode at a fixed path even after another client renames it.
+    prefix = ".langbot-generation-"
+    records = [name for name in os.listdir(root) if name.startswith(prefix)]
+    if (
+        len(records) > 1
+        or (records and not records[0][len(prefix) :].isascii())
+        or (records and not records[0][len(prefix) :].isdigit())
+    ):
+        raise BoxValidationError("Invalid JuiceFS placement record")
+    previous = int(records[0][len(prefix) :]) if records else -1
+    if previous > generation:
+        raise BoxSessionConflictError("JuiceFS workspace belongs to a newer placement")
+    if claim and previous < generation:
+        target = root / f"{prefix}{generation}"
+        if records:
+            (root / records[0]).rename(target)
+        else:
+            target.touch(exist_ok=False)
+
+
+class JuiceFSWorkspace(MountedWorkspace):
+    provider = "juicefs"
+    label = "JuiceFS"
+    feature = "juicefs_workspace"
+
+    @classmethod
+    def automatic(cls) -> bool:
+        option = os.getenv("LANGBOT_BOX_JUICEFS_AUTO", "0")
+        if option not in ("0", "1"):
+            raise BoxValidationError("LANGBOT_BOX_JUICEFS_AUTO must be 0 or 1")
+        return option == "1"
+
+    @classmethod
+    def features(cls) -> list[str]:
+        return super().features() + (["juicefs_auto_mount"] if cls.automatic() else [])
+
+    @classmethod
+    def from_mount(cls, owner: str, generation: int) -> JuiceFSWorkspace:
+        root = Path(os.environ.get("LANGBOT_BOX_JUICEFS_ROOT", ""))
+        if not root.is_absolute() or any(c in str(root) for c in ":,"):
+            raise BoxValidationError(
+                "Set LANGBOT_BOX_JUICEFS_ROOT to an absolute Runtime path without commas or colons"
+            )
+        if cls.automatic():
+            return AutomaticJuiceFSWorkspace(root, owner, generation)
+        return cls(root, owner, generation)
+
     def __init__(self, parent: Path, owner: str, generation: int):
         self.root = parent / owner
         self.files = self.root / "files"
@@ -142,29 +174,6 @@ class JuiceFSWorkspace:
             os.close(fd)
             raise
 
-    def _check_generation(self, *, claim: bool) -> None:
-        # Look up the current name in the private mount root. An old client
-        # may cache the inode at a fixed path even after another client renames it.
-        prefix = ".langbot-generation-"
-        records = [name for name in os.listdir(self.root) if name.startswith(prefix)]
-        if (
-            len(records) > 1
-            or (records and not records[0][len(prefix) :].isascii())
-            or (records and not records[0][len(prefix) :].isdigit())
-        ):
-            raise BoxValidationError("Invalid JuiceFS placement record")
-        previous = int(records[0][len(prefix) :]) if records else -1
-        if previous > self.generation:
-            raise BoxSessionConflictError(
-                "JuiceFS workspace belongs to a newer placement"
-            )
-        if claim and previous < self.generation:
-            target = self.root / f"{prefix}{self.generation}"
-            if records:
-                (self.root / records[0]).rename(target)
-            else:
-                target.touch(exist_ok=False)
-
     def acquire(self, quota_mb: int, max_entries: int) -> tuple[str, int, int]:
         import fcntl
 
@@ -176,7 +185,7 @@ class JuiceFSWorkspace:
                 raise BoxSessionConflictError(
                     "JuiceFS workspace already has an active writer"
                 ) from exc
-            self._check_generation(claim=False)
+            _check_generation(self.root, self.generation, claim=False)
             self._check_limits(self.root, quota_mb, max_entries)
             # A daemon-owned container can outlive the process holding flock.
             # A crash or an unconfirmed start must block even a higher placement.
@@ -207,7 +216,7 @@ class JuiceFSWorkspace:
                     if time.monotonic() >= deadline:
                         raise
                     time.sleep(0.1)
-            self._check_generation(claim=True)
+            _check_generation(self.root, self.generation, claim=True)
             return self.identity
         except OSError as exc:
             raise BoxValidationError(
@@ -244,11 +253,11 @@ class JuiceFSWorkspace:
         except OSError as exc:
             raise BoxValidationError("JuiceFS workspace is unavailable") from exc
 
-    def describe(self) -> dict:
+    def describe(self, max_entries: int = 0) -> dict:
         try:
             fd = self._open_owner()
             try:
-                self._check_generation(claim=False)
+                _check_generation(self.root, self.generation, claim=False)
                 try:
                     info = self.files.lstat()
                 except FileNotFoundError:
@@ -287,3 +296,72 @@ class JuiceFSWorkspace:
             if self._lock_fd is not None:
                 fd, self._lock_fd = self._lock_fd, None
                 os.close(fd)
+
+
+class AutomaticJuiceFSWorkspace(JuiceFSWorkspace):
+    """Manage one node's mount while the normal volume claim protects the remote owner."""
+
+    _release_lock: weakref.finalize | None = None
+    _attached = False
+    _created_here = False
+    _manager = None
+
+    def _mount_manager(self):
+        from .juicefs_mount import JuiceFSMountManager
+
+        if self._manager is None:
+            self._manager = JuiceFSMountManager.from_env()
+            if self._manager.root != self.root.parent:
+                raise BoxValidationError("JuiceFS node mount directory changed")
+        return self._manager
+
+    def needs_reset(self) -> bool:
+        return self._mount_manager().exists(self.root.name)
+
+    def describe(self, max_entries: int = 0) -> dict:
+        # Polling a sleeping workspace must never mount it or refresh its idle time.
+        if not self._attached:
+            return {
+                "exists": self._mount_manager().has_files(
+                    self.root.name, generation=self.generation
+                )
+            }
+        return super().describe(max_entries)
+
+    def acquire(self, quota_mb: int, max_entries: int) -> tuple[str, int, int]:
+        import fcntl
+
+        manager = self._mount_manager()
+        owner = self.root.name
+        fd = os.open(
+            manager.root / f".{owner}.lock",
+            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+            0o600,
+        )
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            os.close(fd)
+            raise BoxSessionConflictError(
+                "JuiceFS mount is already in use on this node"
+            ) from exc
+        self._release_lock = weakref.finalize(self, os.close, fd)
+        self._created_here = not manager.is_mounted(owner)
+        manager.ensure(owner, quota_mb, max_entries)
+        self._attached = True
+        return super().acquire(quota_mb, max_entries)
+
+    def close(self, stopped: bool = True) -> None:
+        # A daemon-owned container may outlive the Runtime. Never detach an
+        # uncertain writer, even after a placement change or a lost start reply.
+        super().close(stopped)
+        if stopped and self._attached:
+            # Retain the node claim through a busy unmount and cleanup retry.
+            # The finalizer also covers failed starts without a session.
+            self._mount_manager().unmount(
+                self.root.name, created_here=self._created_here
+            )
+            self._attached = False
+        if self._release_lock is not None:
+            self._release_lock()
+            self._release_lock = None

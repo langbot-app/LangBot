@@ -85,6 +85,14 @@ Los metadatos recientes del analizador de PDF incluyen campos como:
 - `vision_scanned_pages_count` (recuento de páginas escaneadas por visión)
 - `vision_images_described_count` (recuento de imágenes descritas por visión)
 
+## Supervisión del análisis
+
+Tras importar documentos, abre **Parser Observability** en la WebUI y selecciona **Refresh** para ver el número de análisis, la duración, la tasa de fallos, los formatos y el uso de visión desde el último reinicio. El análisis puede completarse aunque falle una tarea de visión.
+
+Las listas de análisis recientes y errores guardan hasta 80 registros cada una. Busca por nombre de archivo, formato o mensaje de error y selecciona **Details** para ver el registro. El historial solo incluye metadatos operativos y excluye el contenido de los archivos y el texto extraído.
+
+Las estadísticas se guardan en memoria por instalación. Al reiniciar el proceso o confirmar **Clear data**, se restablecen los contadores y se vacían ambas listas sin afectar a los documentos de la base de conocimientos.
+
 ## Desarrollo
 
 ```bash

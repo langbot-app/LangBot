@@ -28,4 +28,5 @@ Only plugins installed from the plugin marketplace can be updated. The plugin de
 If an already installed plugin becomes incompatible after you upgrade LangBot, only a warning is displayed—the plugin will not be automatically disabled.
 
 ## Plugin Marketplace
+On Cloud plans with an inactivity limit, idle workspaces stop running plugins after the configured number of days. The installed list keeps each plugin, its configuration and its stored data. Restore it from that list to run it again; incoming messages do not restore plugins automatically.
 The plugin marketplace can be accessed from LangBot's internal `Plugin Management` page, or you can visit the standalone site LangBot Plugin Marketplace (https://space.langbot.app/market).

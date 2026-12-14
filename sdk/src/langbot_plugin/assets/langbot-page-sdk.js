@@ -37,6 +37,7 @@
 
   var _theme = 'light';
   var _language = 'en-US';
+  var _canNavigate = false;
   var _ready = false;
   var _readyCallbacks = [];
   var _themeCallbacks = [];
@@ -129,10 +130,12 @@
 
   // Listen for messages from the parent LangBot page
   window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) return;
     var data = event.data;
     if (!data || typeof data !== 'object') return;
 
     if (data.type === 'langbot:context') {
+      _canNavigate = data.resourceNavigation === true;
       var oldTheme = _theme;
       var oldLang = _language;
       _language = data.language || _language;
@@ -175,6 +178,19 @@
 
   // Public API
   window.langbot = {
+    /**
+     * Open a native configuration page from a user gesture.
+     * @param {'agent'|'workflow'|'schedules'} kind
+     * @param {string} [id] Resource UUID. Optional only for the schedules list.
+     * @param {string} [returnState] Up to 2048 characters, restored in langbot:context.
+     * @returns {boolean} Whether the request was sent to a supporting WebUI.
+     */
+    openResource: function (kind, id, returnState) {
+      if (!_canNavigate || !navigator.userActivation?.isActive) return false;
+      window.parent.postMessage({ type: 'langbot:open-resource', kind: kind, id: id, returnState: returnState }, '*');
+      return true;
+    },
+
     /** Current theme: 'light' or 'dark' */
     get theme() { return _theme; },
 

@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import time
+from uuid import uuid4
 
 from tools.base.observations import read_process_snapshot, read_system_snapshot
 from tools.capabilities.observability_contract import (
@@ -113,17 +114,18 @@ def supervise(command, output, budget, pids, env=None, *, service_logs=None):
             seen_action_paths.add(actions_path)
             action_paths.append(actions_path)
 
+    run_id = uuid4().hex if output.name == 'gate' else output.name
     trace_index = output / 'trace-index.json'
     write_trace_index(
         trace_index,
         [output / 'observations.jsonl', *action_paths],
-        run_id=output.name,
+        run_id=run_id,
         service_logs=service_logs,
         allow_corrupt=True,
     )
     write_manifest(
         output / 'run-manifest.json',
-        run_id=output.name,
+        run_id=run_id,
         expected_sources=['regression_gate'],
         observed_sources=observations.sources,
         artifacts=[

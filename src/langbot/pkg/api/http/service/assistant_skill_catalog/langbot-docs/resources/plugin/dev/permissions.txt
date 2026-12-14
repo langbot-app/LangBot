@@ -46,6 +46,7 @@ How you declare permissions decides which mode the installation runs in:
 New plugins should always declare permissions, even an empty set.
 
 ### Wildcards
+A general-purpose Runner can set `workspace_operations: ['*']` under the plugin's `spec.permissions`. Core lists every public, non-streaming operation available to plugins. Members choose specific operations, whole domains or the full list under **Plugin permissions**. Automatic confirmation adds no grants from this catalog. Upgrades preserve valid grants and leave new operations unchecked. Use `'*'` as the only entry. Plugin-only operations such as `schedule.self.*` still require an explicit declaration.
 A workspace operation entry may end in `.*` to request every operation under a prefix, for example `knowledge.*` or `model.llm.*`. LangBot expands the wildcard into concrete operation IDs when a member confirms the installation, and stores those IDs. If a later LangBot version adds operations under that prefix, they are not granted automatically; the installation asks for confirmation again.
 Some operations can never be granted to plugins: streaming operations, operations reserved for other callers (for example ones only a signed-in member may call), and operations not exposed through the API at all. Declaring one of them, or an unknown ID, makes the declaration invalid. The same applies to a wildcard whose prefix contains such an operation, so `bot.*`, `agent.*`, `pipeline.*`, `plugin.*` and `monitoring.*` are rejected; list those operations individually or use a narrower prefix.
 These wildcards are valid today:
@@ -59,6 +60,7 @@ Each capability unlocks a group of SDK methods. The member confirming it needs t
 | --- | --- | --- | --- |
 | `langbot.info` | `get_langbot_version` | `resource.view` | Read-only |
 | `bot.read` | `get_bots`, `get_bot_info` | `resource.view` | Read-only |
+| `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | Contribute short, per-turn Agent context. Explicit grant only. |
 | `bot.message.send` | `send_message` | `runtime.operate` | Sends messages to users and groups |
 | `bot.platform_api` | `call_platform_api` | `runtime.operate`, `resource.manage` | **Dangerous**: raw access to the IM platform |
 | `models.read` | `get_llm_models` | `resource.view` | Read-only |
@@ -77,8 +79,8 @@ Two notes on tools. When your plugin calls another plugin's tool, that tool runs
 Calls that act only on the event or run your plugin is currently handling need no capability. Replying to the triggering conversation, reading the current query's variables, or using the tools LangBot provides to a Runner are all authorized by that event or run, not by the installation. See Agent run API and Message lifecycle event API.
 
 ## Confirming an installation
-The following paths are started by the signed-in member and confirm every declared permission right after installing, so they never stop at **Needs approval**: the setup wizard (when automatic approval is checked), installing a Runner or event processor directly from an Agent or Chat form, installing a knowledge engine directly from a knowledge base form, and the Chat and knowledge base migrations. Automatic confirmation follows the same "who may confirm" rules below; if the member lacks a required permission, the install task fails and says why.
-On any other path, a newly installed or upgraded plugin that needs confirmation shows **Needs approval** in the plugin list and on its detail page, and stays disabled. A member opens **Plugin permissions** on the detail page, reviews the requested permissions, unchecks anything they do not want to grant, and selects **Grant**. Dangerous capabilities and the ability to send messages are highlighted in the confirmation dialog.
+LangBot confirms declared permissions automatically when a member selects automatic approval in the setup wizard, installs a plugin from an Agent, Chat or knowledge base form, or migrates a Chat or knowledge base. For the `['*']` catalog, automatic confirmation keeps valid existing grants and adds none. If the member lacks a required permission, the install task reports the reason.
+For manual confirmation, open **Plugin permissions** on the plugin detail page, select the permissions to grant and choose **Grant**. Operations marked `opt_in: true` start unchecked unless already granted. The confirmation dialog highlights dangerous capabilities and the ability to send messages.
 Who may confirm:
 - Only members signed in to the WebUI (and support administrators) can add grants. API keys, `lbctl`, processors, plugins and public bots cannot. An installation made through an API key or `lbctl` waits for a member to confirm it in the WebUI.
 - The member needs `resource.manage`, plus the permissions each grant requires: the capability ceilings in the table above, and each operation's own `permission` for workspace operations. Members with the developer role hold `resource.view`, `resource.manage` and `runtime.operate`, so they can grant every capability. That still does not let them grant operations above their role, such as member or API-key management.
@@ -125,3 +127,4 @@ The WebUI uses these endpoints, which you can also call with a member token:
 - `PUT /api/v1/plugins/{author}/{plugin_name}/permissions` takes `workspace_operations`, `capabilities` and `confirm`. With `confirm: false` the lists must be a subset of the current grants, so this form can only revoke. With `confirm: true` the full confirmation rules above apply.
 - Plugin list and detail responses include `permission_status` with `compatibility_mode` and `pending_confirmation`.
 The matching Application API operations are `plugin.permissions.get` and `plugin.permissions.update`. LangBot's MCP server exposes `get_plugin_permissions` and `revoke_plugin_permissions`; MCP clients authenticated with an API key cannot confirm new grants.
+Session push links: `bot.push_webhook.list` is assistant-only and returns metadata without credentials. Creating, updating, rotating, testing and deleting links are management actions, not plugin permissions.

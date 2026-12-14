@@ -670,12 +670,36 @@ The mixed mode uses the existing `endurance` profile and harness:
   establish concurrent execution. Event windows include transport and scheduling,
   and are not CPU timings.
 
-The configured phases total 570 seconds within the 900-second execution guard;
-service, image and plugin preparation precede that guard. The whole GitHub job
-retains its 45-minute timeout. Edit the existing `groups.json`/`endurance.json`
-profiles for prepared-stack load settings; the generic Suite also accepts
+Manual dispatch keeps the two phases above by default (570 seconds with a
+900-second execution guard). Scheduled runs and manual `extended_load=true`
+use [nightly-pressure.json](../profiles/nightly-pressure.json) on both databases.
+The initial phases stay comparable to previous runs. All four phases share
+the same deployment and conversation state within each database lane.
+
+| Phase | Duration | Target RPS | Workers | Groups | Cooldown |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| mixed-normal | 180 s | 2 | 8 | 8 | 30 s |
+| mixed-expanded | 300 s | 4 | 12 | 16 | 60 s |
+| mixed-pressure | 900 s | 6 | 20 | 24 | 90 s |
+| mixed-recovery | 180 s | 2 | 8 | 8 | 120 s |
+
+The four phases schedule 7,320 requests per database over 31 minutes including
+cooldown. Each mixed suite has a 2,400-second guard after preparation. The
+SQLite and PostgreSQL jobs run in parallel with independent 60-minute limits.
+The extra Box groups stop receiving traffic after pressure. Their 300-second
+idle timeout can expire during recovery. The 120-second final cooldown leaves
+time for the 30-second reaper cycle and cleanup before the final 30-second
+zero-queue check. The original eight groups continue to receive recovery turns.
+The verifier checks the set of groups at each expansion and contraction and
+requires continuous turn numbers in the original groups after pressure.
+It reconciles each phase with its requested load settings, elapsed time and
+receipt count. Missing phase evidence fails acceptance. Compare normal and recovery throughput,
+peak HTTP concurrency, schedule lag, per-case P95 and CPU per successful request.
+Always report the dispatched share of planned requests alongside successful RPS.
+
+Edit the existing `groups.json`/`endurance.json` profiles for prepared-stack
+load settings. The generic Suite also accepts
 `--groups`, `--members-per-group`, `--rps`, `--workers` and `--duration` overrides.
-The source CI entrypoint uses the committed endurance profile.
 
 `gate/mixed.json` records the independent mixed-workload verdict and observed
 counts. Each phase retains requests, group membership, HTTP overlap,
@@ -687,6 +711,15 @@ recorded service time; this does not require a three-way intersection. A sampled
 live Box session or container does not by itself prove busy execution. Business, health,
 resource and mixed-evidence failures still fail the job. Throughput/P95 remain
 observations on hosted runners; no performance threshold is calibrated or changed.
+
+The Daily mixed table compares phases side by side. Unsent requests never reached
+the server. Successful RPS includes drain time and each case P95 covers successes.
+Average Core CPU uses the change in process-tree CPU seconds between the first
+and last load samples divided by their elapsed time. Estimated CPU per success
+divides the same change by all phase successes, including CPU spent on failed
+requests and background work. Missing samples, counter rollback or a changed
+Core PID or start time yield `n/a`. Legacy samples cannot rule out a restart
+with a higher counter. Compare like workloads on comparable runners.
 
 The contracts and faults lanes each run `--suite scenarios` once under a
 300-second execution guard. Each runs the base cases and the groups for its lane:
@@ -707,9 +740,11 @@ API contracts, live Dify/n8n, Skill persistence, and upgrade and migration check
 have their own workflow inputs and evidence.
 
 Run the three lanes on a disposable Linux host with an idle Docker daemon.
+Omit the load profile and budget flags for the shorter manual mixed run.
 
 ```sh
 uv run --no-sync python -m tools.runners.regression_ci --suite endurance \
+  --load-profile tools/profiles/nightly-pressure.json --budget-seconds 2400 \
   --lbctl /path/to/lbctl --plugins plugins --output .qa/mixed-001
 
 uv run --no-sync python -m tools.runners.regression_ci --suite scenarios \

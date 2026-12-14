@@ -58,6 +58,26 @@ class AgentRunState(typing.TypedDict):
     runner: dict[str, typing.Any]
 
 
+class ModelContext(typing.TypedDict, total=False):
+    """Request budgeting hints, never grants."""
+
+    context_window_tokens: int
+    supports_tools: bool
+
+
+def model_context(entity: typing.Any) -> ModelContext:
+    hints: ModelContext = {}
+    window = getattr(entity, 'context_length', None)
+    if isinstance(window, str) and window.isdecimal():
+        window = int(window)
+    if isinstance(window, int) and not isinstance(window, bool) and window > 0:
+        hints['context_window_tokens'] = window
+    abilities = getattr(entity, 'abilities', None)
+    if isinstance(abilities, list):
+        hints['supports_tools'] = 'func_call' in abilities
+    return hints
+
+
 # Resource payload models matching sdk/src/langbot_plugin/api/entities/builtin/runner/resources.py.
 
 
@@ -68,6 +88,8 @@ class ModelResource(typing.TypedDict):
     model_type: str | None
     provider: str | None
     operations: list[str]
+    # Host-only snapshot taken during resource resolution, before installation filtering.
+    _context: typing.NotRequired[ModelContext]
 
 
 class ToolResource(typing.TypedDict):
@@ -166,6 +188,7 @@ class RunnerContextPayload(typing.TypedDict):
     context: dict[str, typing.Any]  # ContextAccess - REQUIRED for Protocol v1
     state: AgentRunState
     runtime: AgentRuntimeContext
+    session_control: typing.NotRequired[dict[str, typing.Any]]
     config: dict[str, typing.Any]  # Agent/runner config from ai.runner_config[runner_id]
     adapter: dict[str, typing.Any] | None  # Entry adapter context
     metadata: dict[str, typing.Any]  # Additional metadata
@@ -192,18 +215,6 @@ class RunnerContextBuilder:
         self.ap = ap
 
     @staticmethod
-    def _positive_int(value: typing.Any) -> int | None:
-        if isinstance(value, bool):
-            return None
-        if isinstance(value, int) and value > 0:
-            return value
-        if isinstance(value, str) and value.isdigit():
-            parsed_value = int(value)
-            if parsed_value > 0:
-                return parsed_value
-        return None
-
-    @staticmethod
     def _is_llm_model_resource(model_resource: ModelResource) -> bool:
         operations = model_resource.get('operations')
         if isinstance(operations, list) and operations:
@@ -213,10 +224,6 @@ class RunnerContextBuilder:
     async def _build_model_context_window_tokens(
         self, execution_context: ExecutionContext, resources: AgentResources
     ) -> int | None:
-        model_mgr = getattr(self.ap, 'model_mgr', None)
-        if model_mgr is None:
-            return None
-
         for model_resource in resources.get('models', []):
             if not self._is_llm_model_resource(model_resource):
                 continue
@@ -225,6 +232,13 @@ class RunnerContextBuilder:
             if not isinstance(model_uuid, str) or not model_uuid:
                 continue
 
+            if '_context' in model_resource:
+                return model_resource['_context'].get('context_window_tokens')
+
+            # Older callers may construct resources without resolved metadata.
+            model_mgr = getattr(self.ap, 'model_mgr', None)
+            if model_mgr is None:
+                return None
             try:
                 model = await model_mgr.get_model_by_uuid(execution_context, model_uuid)
             except Exception as exc:
@@ -233,9 +247,7 @@ class RunnerContextBuilder:
                     logger.debug(f'Failed to resolve model context window for {model_uuid}: {exc}')
                 continue
 
-            model_entity = getattr(model, 'model_entity', None)
-            context_length = self._positive_int(getattr(model_entity, 'context_length', None))
-            return context_length
+            return model_context(getattr(model, 'model_entity', None)).get('context_window_tokens')
 
         return None
 
@@ -378,6 +390,15 @@ class RunnerContextBuilder:
         state: AgentRunState = await persistent_state_store.build_snapshot_from_event(event, binding, descriptor)
 
         model_context_window_tokens = await self._build_model_context_window_tokens(execution_context, resources)
+        # Only project models still granted to this run. Keep the SDK resource shape unchanged.
+        model_contexts: dict[str, ModelContext] = {}
+        if resources.get('models'):
+            models = [item.copy() for item in resources['models']]
+            for item in models:
+                hints = item.pop('_context', None)
+                if hints and self._is_llm_model_resource(item):
+                    model_contexts[item['model_id']] = hints
+            resources = {**resources, 'models': models}
 
         # The Workspace time zone lets a Runner tell the user's local time;
         # metadata is a free-form dict, so older Runners ignore it.
@@ -388,6 +409,11 @@ class RunnerContextBuilder:
         except Exception:
             timezone_name = 'UTC'
 
+        streaming = (
+            descriptor.supports_streaming()
+            and binding.delivery_policy.enable_streaming
+            and event.delivery.supports_streaming
+        )
         # Build runtime context
         runtime: AgentRuntimeContext = {
             'langbot_version': self.ap.ver_mgr.get_current_version(),
@@ -396,8 +422,9 @@ class RunnerContextBuilder:
             'metadata': {
                 'bot_id': bot_id,
                 'workspace_id': event.workspace_id,
-                'streaming_supported': event.delivery.supports_streaming,
+                'streaming_supported': streaming,
                 'model_context_window_tokens': model_context_window_tokens,
+                'model_contexts': model_contexts,
                 'timezone': timezone_name,
             },
         }
@@ -416,7 +443,7 @@ class RunnerContextBuilder:
             'automatic_reply': binding.processor_type == 'pipeline',
             'surface': event.delivery.surface,
             'reply_target': event.delivery.reply_target,
-            'supports_streaming': event.delivery.supports_streaming,
+            'supports_streaming': streaming,
             'supports_edit': event.delivery.supports_edit,
             'supports_reaction': event.delivery.supports_reaction,
             'max_message_size': event.delivery.max_message_size,
@@ -495,8 +522,9 @@ class RunnerContextBuilder:
         history_search_enabled = 'search' in history_perms and conversation_id is not None
         event_get_enabled = 'get' in event_perms
         event_page_enabled = 'page' in event_perms and conversation_id is not None
-        steering_pull_enabled = (
-            bool(getattr(descriptor.capabilities, 'steering', False)) and conversation_id is not None
+        steering_pull_enabled = descriptor.supports_steering() and bool(conversation_id)
+        interactions_enabled = bool(
+            binding and binding.delivery_policy.enable_interactions and descriptor.supports_interactions()
         )
         run_get_enabled = True
         run_list_enabled = conversation_id is not None
@@ -504,7 +532,7 @@ class RunnerContextBuilder:
         run_cancel_enabled = True
         run_cancel_ack_enabled = True
         run_retry_enabled = True
-        run_resume_enabled = descriptor.raw_manifest.get('metadata', {}).get('supports_resume') is True
+        run_resume_enabled = descriptor.supports_resume()
         run_append_result_enabled = False
         run_finalize_enabled = False
         run_claim_enabled = False
@@ -568,6 +596,7 @@ class RunnerContextBuilder:
                 'event_page': event_page_enabled,
                 'state': state_enabled,
                 'storage': storage_enabled,
+                'interactions': interactions_enabled,
                 'steering_pull': steering_pull_enabled,
                 'steering_ack': steering_pull_enabled,
                 'run_get': run_get_enabled,

@@ -77,14 +77,35 @@ class WorkspaceOperationsProxy(WorkspaceDomains):
 
         Returns structured result from Core without raising business exceptions.
         """
+        return await self._call(operation_id, arguments, timeout=_timeout)
+
+    async def call_selected(
+        self, operation_id: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Call a model-selected operation with mandatory Host run-scope checks."""
+        if not self._run_id or not self._run_id.strip():
+            return {
+                "ok": False,
+                "error": {"code": "permission_denied", "message": "A run is required"},
+            }
+        return await self._call(operation_id, arguments, model_selected=True)
+
+    async def _call(
+        self,
+        operation_id: str,
+        arguments: dict[str, Any],
+        *,
+        timeout: float | None = None,
+        model_selected: bool = False,
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "operation_id": operation_id,
             "arguments": dict(arguments),
         }
         if self._run_id is not None:
             payload["run_id"] = self._run_id
-
-        timeout = _timeout if _timeout is not None else 180.0
+        if model_selected:
+            payload["model_selected"] = True
 
         try:
             options = (
@@ -95,7 +116,7 @@ class WorkspaceOperationsProxy(WorkspaceDomains):
             result = await self._handler.call_action(
                 PluginToRuntimeAction.CALL_APPLICATION_OPERATION,
                 payload,
-                timeout=timeout,
+                timeout=timeout if timeout is not None else 180.0,
                 **options,
             )
             if isinstance(result, dict):

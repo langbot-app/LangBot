@@ -99,6 +99,9 @@ def classify(paths):
             lanes.add('production_image')
         if under(path, '.github/workflows/', '.github/actions/') or _is_ci_tool(path):
             lanes |= ALL - {'production_image'}
+        elif path == 'scripts/probes/cloud_runtime_soak.py':
+            # This standalone probe has an explicit Core test target in tools/ci_core_tests.py.
+            lanes |= {'core', 'packaging'}
         elif under(path, 'tools/'):
             if path in E2E_TOOL_PATHS:
                 # Imported by tests/e2e/test_*.py; keep full E2E and LocalAgent lanes active.
@@ -141,8 +144,16 @@ def classify(paths):
             'scripts/build/stamp_build_revision.py',
         }:
             lanes |= {'compatibility', 'packaging', 'core_full', 'core', 'sdk', 'box', 'persistence'}
+            if under(path, 'examples/plugin-page-ui/'):
+                # The browser suite loads this example as a sandboxed plugin asset.
+                lanes.add('frontend')
         elif under(path, 'src/langbot/', 'tests/'):
             lanes.add('core')
+            if path in {
+                'src/langbot/pkg/command/runner_sessions.py',
+                'src/langbot/pkg/agent/runner/session_controls.py',
+            }:
+                lanes |= {'sdk', 'plugins', 'plugin_identity'}
             if under(
                 path,
                 'src/langbot/pkg/core/',
@@ -165,6 +176,8 @@ def classify(paths):
             if under(
                 path,
                 'src/langbot/pkg/persistence/',
+                'src/langbot/pkg/box/agent_retention.py',
+                'tests/unit_tests/box/test_agent_retention.py',
                 'src/langbot/pkg/storage/',
                 'src/langbot/pkg/entity/persistence/',
                 'tests/integration/persistence/',
@@ -198,10 +211,12 @@ def classify(paths):
                 lanes |= {'seekdb', 'sdk'}
             if under(
                 path,
+                'src/langbot/pkg/command/',
                 'src/langbot/pkg/plugin/',
                 'src/langbot/pkg/platform/',
                 'src/langbot/pkg/pipeline/',
                 'src/langbot/pkg/entity/',
+                'tests/unit_tests/command/',
                 'tests/unit_tests/plugin/',
                 'tests/unit_tests/platform/',
             ):

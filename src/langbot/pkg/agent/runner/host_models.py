@@ -8,6 +8,8 @@ from __future__ import annotations
 import typing
 import pydantic
 
+from .concurrency import MAX_CONCURRENT_RUNS
+
 from langbot_plugin.api.entities.builtin.runner.event import (
     ActorContext,
     SubjectContext,
@@ -250,6 +252,9 @@ class AgentBinding(pydantic.BaseModel):
 
     agent_id: str | None = None
     """Host-side Agent/config identifier for this binding."""
+
+    max_concurrent_runs: int = pydantic.Field(default=0, ge=0, le=MAX_CONCURRENT_RUNS, strict=True)
+    """Per-Agent invocation cap on this Core. Zero preserves unlimited concurrency."""
 
     processor_type: typing.Literal['agent', 'pipeline', 'event_processor'] = 'agent'
     """Product processor kind selected for this binding."""

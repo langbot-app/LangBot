@@ -20,18 +20,13 @@ Page 组件允许插件在 LangBot 的 WebUI 侧边栏中注册自定义的可�
 lbp comp Page
 ```
 
-根据提示输入页面名称后，会在 `components/pages/` 目录下生成页面文件：
+以 `dashboard` 为例，CLI 会生成以下文件。只开发界面时，修改 HTML 即可。即使页面不调用后端 API，也请保留 Runtime 启动时会加载的 Python 类。
 
-```bash
-├── components
-│   └── pages
-│       └── dashboard
-│           ├── dashboard.yaml   # 页面清单
-│           ├── dashboard.py     # 页面后端处理程序
-│           ├── index.html       # 页面入口
-│           └── i18n             # 翻译文件（可选）
-│               ├── en_US.json
-│               └── zh_Hans.json
+```text
+components/pages/
+├── dashboard.yaml   # 页面清单
+├── dashboard.py     # 页面后端处理程序
+└── dashboard.html   # 页面入口
 ```
 
 同时，`manifest.yaml` 中会添加组件发现配置：
@@ -42,7 +37,6 @@ spec:
     Page:
       fromDirs:
       - path: components/pages/
-        maxDepth: 2
 ```
 
 ## 清单文件：页面
@@ -56,7 +50,7 @@ metadata:
     en_US: Dashboard  # 页面显示名称，显示在 WebUI 侧边栏，支持多语言
     zh_Hans: 仪表盘
 spec:
-  path: index.html  # HTML 入口文件，相对于该 YAML 所在目录的路径
+  path: dashboard.html  # HTML 入口文件，相对于该 YAML 所在目录的路径
 execution:
   python:
     path: dashboard.py  # 页面后端处理程序
@@ -103,37 +97,71 @@ class DashboardPage(Page):
 
 ## 前端页面开发
 
-在 HTML 文件中引入 Page SDK，即可与插件后端通信：
+Page SDK 负责与插件后端通信，并同步 WebUI 的明暗主题。按需引入 Page UI 样式表后，纯 HTML 就能使用 LangBot 样式。下面的仪表盘会加载条目总数，也支持手动刷新。
 
 ```html
 <!DOCTYPE html>
-<html>
+<html lang="zh-Hans">
 <head>
   <meta charset="UTF-8">
-  <style>
-    body {
-      background: var(--langbot-bg, #ffffff);
-      color: var(--langbot-text, #0a0a0a);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      padding: 24px;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>仪表盘</title>
+  <link rel="stylesheet" href="/api/v1/plugins/_sdk/page-ui.css">
 </head>
-<body>
-  <h1 data-i18n="title">Dashboard</h1>
-  <p id="stats"></p>
+<body class="lb-page">
+  <main class="lb-card lb-stack">
+    <h1 class="lb-title" data-i18n="title">仪表盘</h1>
+    <div class="lb-row">
+      <button class="lb-button lb-primary" id="refresh" type="button" disabled>刷新</button>
+      <span id="stats" role="status"></span>
+    </div>
+  </main>
 
   <script src="/api/v1/plugins/_sdk/page-sdk.js"></script>
   <script>
-    langbot.onReady(async function(ctx) {
-      // 调用后端 API
-      var data = await langbot.api('/stats', null, 'GET');
-      document.getElementById('stats').textContent = 'Total: ' + data.total;
+    const button = document.getElementById('refresh');
+    const stats = document.getElementById('stats');
+    async function refresh() {
+      button.disabled = true;
+      stats.className = 'lb-loading';
+      stats.textContent = '加载中…';
+      try {
+        const data = await langbot.api('/stats', null, 'GET');
+        stats.className = 'lb-badge lb-success';
+        stats.textContent = '共 ' + data.total + ' 条';
+      } catch {
+        stats.className = 'lb-badge lb-danger';
+        stats.textContent = '无法加载条目总数';
+      } finally {
+        button.disabled = false;
+      }
+    }
+    langbot.onReady(() => {
+      button.addEventListener('click', refresh);
+      refresh();
     });
   </script>
 </body>
 </html>
 ```
+
+### Page UI
+
+请保留示例中的两个固定路径。WebUI 加载沙箱页面时会将它们改写为 API 服务器上的地址。未引入 `<link>` 的页面仍使用自己的样式，原有六个 `--langbot-*` 变量保持不变。旧版宿主可能没有这份样式表，建议使用带可见标签的原生控件。
+
+| 元素 | 类名与用法 |
+|------|------------|
+| 布局 | 在 `<body>` 上添加 `lb-page` 应用页面默认样式。`lb-stack` 纵向排列，`lb-row` 横向排列并自动换行。 |
+| 卡片 | 使用 `lb-card`，标题用 `lb-title`，辅助说明用 `lb-muted`。 |
+| 按钮 | 单独使用 `lb-button`，或搭配 `lb-primary`、`lb-danger`。用 `disabled` 禁止点击。 |
+| 表单 | 标签用 `lb-field`，输入框和多行文本框用 `lb-input`，下拉框用 `lb-select`。开关用带标签的 `<input class="lb-switch" type="checkbox" role="switch">`。 |
+| 状态 | 在 `lb-badge` 上添加 `lb-success`、`lb-warning` 或 `lb-danger`。空结果用 `lb-empty`，加载时用 `lb-loading`，并加上 `role="status"` 和说明文字。 |
+| 对话框 | 给 `<dialog class="lb-dialog">` 设置可访问名称，用 `showModal()` 打开，用 `<form method="dialog">` 内的按钮关闭。 |
+| 选项卡 | 在 `tablist` 上添加 `lb-tabs`，在各个 `tab` 上添加 `lb-tab`。插件脚本负责键盘导航、焦点管理、更新 `aria-selected` 和隐藏未选中的面板。 |
+
+样式表使用 `langbot` 层。要兼容旧版宿主，可在引入样式表之前声明 `@layer page-defaults, langbot;`，将备用控件样式放进 `@layer page-defaults { … }`。这样宿主提供的样式会优先应用。看板、时间轴等页面专用布局可以写在层外。
+
+对话框和选项卡的交互实现见[完整 HTML 示例](https://github.com/langbot-app/LangBot/blob/master/examples/plugin-page-ui/index.html)。
 
 ### Page SDK API
 
@@ -236,6 +264,10 @@ await langbot.api('/entries', { id: '...' }, 'DELETE');
 
 完整示例代码请参考 [FAQManager 插件](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/FAQManager)。
 
+**打开宿主资源。** 在真实点击事件中调用 `langbot.openResource('agent', uuid, returnState)`、`langbot.openResource('workflow', uuid, returnState)` 或 `langbot.openResource('schedules')`。定时任务也可传入任务 UUID。仅支持这些固定目标。WebUI 保留当前工作区，负责页面路由和资源访问检查。返回值为 `true` 只表示已发送导航请求。返回 `false` 时保留页面并提示用户从宿主菜单打开。浏览器后退时可从 `langbot:context` 的 `pageReturnState` 恢复筛选和滚动位置。可选状态为不超过 2048 字符的非敏感字符串，保存在宿主页面内存中，刷新后可能丢失。
+
+页面可以向父窗口发送类型为 `langbot:page-view`、带有 `view` 字段的消息，为任务或步骤生成书签。WebUI 会在 `langbot:context` 消息的 `pageView` 字段中返回当前值，浏览器前进或后退时也会更新。只允许最多 90 个英文字母、数字、下划线或连字符，传空字符串即可清除。请仅使用非敏感标识，校验消息来自父窗口和当前视图是否有效，禁止仅凭链接触发执行。旧版宿主忽略该消息。
+
 ## 一个安装，多份用法
 
 同一个 Page 会被**多次页面请求**调用（同一安装下的不同请求、不同工作区）：
@@ -249,7 +281,7 @@ await langbot.api('/entries', { id: '...' }, 'DELETE');
 
 ## 注意事项
 
-- 页面运行在 `sandbox="allow-scripts allow-forms"` 的 iframe 中，不能弹窗或导航父页面
+- 页面运行在 `sandbox="allow-scripts allow-forms"` 的 iframe 中，不能打开新窗口或导航父页面
 - 认证 Page 必须把租户数据放在 installation-scoped Host 存储中；`self.plugin` 是进程级共享对象，不能保存租户条目。上面的存储 helper 名仅为示意，请使用当前组件可用的 SDK Host 存储 API。
 - 使用 `PageResponse.ok()` 和 `PageResponse.fail()` 构造响应，确保格式一致
 - Page SDK 的 `<script>` 标签必须放在使用 `langbot` 对象的代码之前

@@ -125,6 +125,13 @@ const zhHans = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box 未启用',
+    enableHint:
+      '如需使用 Box，请联系实例管理员将 data/config.yaml 中的 box.enabled 设为 true，并重启 LangBot。',
+    noneDetected: '未检测到执行环境',
+    runtimeHint:
+      'Box 已启用。请确认 Box 运行时已启动并连接到 LangBot，然后重新检测。',
+    cloudHint: '请稍后重新检测，或联系平台管理员。',
     available: '可用',
     activeBadge: '使用中',
     selectTitle: '选择执行环境',
@@ -185,6 +192,19 @@ const zhHans = {
     current: '当前生效：{{backend}}',
     unsaved: '未保存',
     configureE2b: '配置 E2B',
+    e2bModes: {
+      platformCheckHint: '仅检查连通性，不创建沙箱，也不扣积分。',
+      title: 'E2B 来源模式',
+      platformTitle: 'LangBot 官方云沙箱',
+      platformDesc: '平台托管 CubeSandbox，免填密钥，按秒扣除工作区积分。',
+      customTitle: '自有 E2B（BYO）',
+      customDesc: '使用自有 E2B / CubeSandbox 地址与密钥，不消耗平台积分。',
+      platformSummary:
+        '默认规格：{{cpus}} 核 / {{gib}} GiB · 费率：{{perSec}} 积分/秒（{{perHour}} 积分/小时）',
+      platformPolicy:
+        '首次启动最低计费 {{minSeconds}} 秒（续计按实际秒数） · 最低启动余额 {{minBalance}} 积分',
+      billingRulesLink: '查看沙箱计费规则',
+    },
     apiUrl: 'API 地址',
     sandboxUrl: '沙盒服务地址',
     template: '模板',
@@ -1292,6 +1312,9 @@ const zhHans = {
     spaceLoginProcessing: '正在通过 LangBot 账号登录',
     spaceLoginProcessingDescription: '请稍候，正在完成登录...',
     spaceLoginSuccessDescription: '正在跳转到 LangBot...',
+    desktopHandoffTitle: '已在 LangBot Desktop 中登录',
+    desktopHandoffDescription: '可以关闭此页面，回到 LangBot Desktop 继续。',
+    desktopLauncherOpening: '正在打开 LangBot...',
     spaceLoginError: '登录失败',
     spaceLoginNoCode: '缺少授权码',
     backToLogin: '返回登录',
@@ -2521,6 +2544,8 @@ const zhHans = {
     layout: {
       platformTools: '平台工具',
       hostTools: '插件与 MCP 工具',
+      skillActivationHint:
+        '还需勾选 activate 工具，Agent 才能读取所选技能的使用说明。',
       toolsSheetDescription: '保存 Agent 后生效。',
     },
     apiToolsSelectAll: '全选',
@@ -2533,6 +2558,8 @@ const zhHans = {
       autoRefreshLabel: '定时刷新',
       autoRefreshOff: '定时刷新：关闭',
       autoRefreshEvery: '每 {{seconds}} 秒刷新',
+      runnerDiagnostics:
+        '{{runner}} 运行能力与授权 · {{missing}} 项所选资源不可用',
       runStatus: '执行状态',
       toolCalls: '工具调用',
       delivery: '消息发送',
@@ -2766,9 +2793,18 @@ const zhHans = {
     basicInfoDescription: '设置名称、图标和描述',
     runnerSettings: '运行器',
     advanced: '高级',
+    instructionsTitle: '预设指令',
+    instructionsPreview: '预览',
+    instructionsPlaceholder:
+      '写下这个 Agent 的职责、目标和输出要求，支持 Markdown。',
+    instructionsEmpty: '还没有可预览的内容。',
     eventsAndTools: '事件与工具',
     eventsAndToolsDescription: '设置触发范围和可用工具。',
     bindableEvents: '事件范围',
+    concurrencyTitle: '同时运行上限',
+    concurrencyHint:
+      '设置这个 Agent 最多能同时处理多少个任务（1–64）。达到上限后，新任务会排队等待。设为 0 表示不限制。',
+    concurrencyQueued: '正在排队中',
     bindableEventsDescription: '添加事件后，对应工具会自动提供给 Agent。',
     configuredEvents: '已添加事件',
     configuredEventsCount: '共 {{count}} 项',
@@ -4894,6 +4930,7 @@ const zhHans = {
       ok: '成功',
       denied: '被拒绝',
       error: '失败',
+      unknown: '结果未知',
     },
     actions: {
       content_publish: '分享内容到 Space',

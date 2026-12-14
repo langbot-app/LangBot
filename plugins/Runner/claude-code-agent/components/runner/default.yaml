@@ -10,6 +10,8 @@ metadata:
     zh_Hans: 将 Claude Code CLI 作为 LangBot 运行器运行。
 spec:
   resume: true
+  resume_checkpoint: committed_events
+  resume_questions: true
   usages: [agent]
   config:
     - name: location

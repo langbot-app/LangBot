@@ -20,18 +20,13 @@ Run the following command in the plugin directory:
 lbp comp Page
 ```
 
-After entering the page name, the CLI will generate page files under `components/pages/`:
+The CLI generates these files for a Page named `dashboard`. You can edit just the HTML. The Runtime loads the generated Python class even if the page makes no API calls.
 
-```bash
-├── components
-│   └── pages
-│       └── dashboard
-│           ├── dashboard.yaml   # Page manifest
-│           ├── dashboard.py     # Backend handler
-│           ├── index.html       # Page entry point
-│           └── i18n             # Translation files (optional)
-│               ├── en_US.json
-│               └── zh_Hans.json
+```text
+components/pages/
+├── dashboard.yaml   # Page manifest
+├── dashboard.py     # Backend handler
+└── dashboard.html   # HTML entry point
 ```
 
 The plugin's `manifest.yaml` will also be updated with the component discovery config:
@@ -42,7 +37,6 @@ spec:
     Page:
       fromDirs:
       - path: components/pages/
-        maxDepth: 2
 ```
 
 ## Manifest File: Page
@@ -56,7 +50,7 @@ metadata:
     en_US: Dashboard  # Display name shown in the WebUI sidebar, supports i18n
     zh_Hans: 仪表盘
 spec:
-  path: index.html  # HTML entry file, relative to this YAML file's directory
+  path: dashboard.html  # HTML entry file, relative to this YAML file's directory
 execution:
   python:
     path: dashboard.py  # Backend handler file
@@ -103,37 +97,71 @@ class DashboardPage(Page):
 
 ## Frontend Page Development
 
-Include the Page SDK in your HTML file to communicate with the plugin backend:
+The Page SDK connects your HTML to the plugin backend and synchronizes the WebUI theme. To use LangBot styles in plain HTML, add the optional Page UI stylesheet. This dashboard loads the entry count and lets the user refresh it.
 
 ```html
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <style>
-    body {
-      background: var(--langbot-bg, #ffffff);
-      color: var(--langbot-text, #0a0a0a);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      padding: 24px;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard</title>
+  <link rel="stylesheet" href="/api/v1/plugins/_sdk/page-ui.css">
 </head>
-<body>
-  <h1 data-i18n="title">Dashboard</h1>
-  <p id="stats"></p>
+<body class="lb-page">
+  <main class="lb-card lb-stack">
+    <h1 class="lb-title" data-i18n="title">Dashboard</h1>
+    <div class="lb-row">
+      <button class="lb-button lb-primary" id="refresh" type="button" disabled>Refresh</button>
+      <span id="stats" role="status"></span>
+    </div>
+  </main>
 
   <script src="/api/v1/plugins/_sdk/page-sdk.js"></script>
   <script>
-    langbot.onReady(async function(ctx) {
-      // Call the backend API
-      var data = await langbot.api('/stats', null, 'GET');
-      document.getElementById('stats').textContent = 'Total: ' + data.total;
+    const button = document.getElementById('refresh');
+    const stats = document.getElementById('stats');
+    async function refresh() {
+      button.disabled = true;
+      stats.className = 'lb-loading';
+      stats.textContent = 'Loading…';
+      try {
+        const data = await langbot.api('/stats', null, 'GET');
+        stats.className = 'lb-badge lb-success';
+        stats.textContent = 'Total: ' + data.total;
+      } catch {
+        stats.className = 'lb-badge lb-danger';
+        stats.textContent = 'Could not load the total';
+      } finally {
+        button.disabled = false;
+      }
+    }
+    langbot.onReady(() => {
+      button.addEventListener('click', refresh);
+      refresh();
     });
   </script>
 </body>
 </html>
 ```
+
+### Page UI
+
+Keep both paths exactly as shown. WebUI rewrites them to the API host when loading the sandboxed page. Pages without the `<link>` keep their own styles and all six `--langbot-*` variables. Older hosts may lack the stylesheet, so use native controls with visible labels.
+
+| Element | Classes and behavior |
+|---------|----------------------|
+| Layout | Use `lb-page` on `<body>` for page defaults, `lb-stack` for a column and `lb-row` for a wrapping row. |
+| Card | Use `lb-card` with `lb-title` for a heading and `lb-muted` for supporting text. |
+| Button | Use `lb-button` alone or add `lb-primary` or `lb-danger`. Set `disabled` to prevent clicks. |
+| Form | Use `lb-field` on a label, `lb-input` on an input or textarea, and `lb-select` on a select. For a switch, label an `<input class="lb-switch" type="checkbox" role="switch">`. |
+| Status | Add `lb-success`, `lb-warning` or `lb-danger` to `lb-badge`. Use `lb-empty` for empty results and `lb-loading` with `role="status"` and descriptive text while loading. |
+| Dialog | Call `showModal()` on a named `<dialog class="lb-dialog">` and close it with a button in a `<form method="dialog">`. |
+| Tabs | Use `lb-tabs` on the `tablist` and `lb-tab` on each `tab`. Your script handles keyboard navigation, focus, `aria-selected` and hiding inactive panels. |
+
+The stylesheet uses the `langbot` cascade layer. For a fallback that only takes effect on older hosts, declare `@layer page-defaults, langbot;` before the stylesheet link and place your fallback rules in `@layer page-defaults { … }`. Keep layout rules specific to your page outside those layers.
+
+See the [complete HTML example](https://github.com/langbot-app/LangBot/blob/master/examples/plugin-page-ui/index.html) for the dialog and tab interactions.
 
 ### Page SDK API
 
@@ -235,6 +263,10 @@ await langbot.api('/entries', { id: '...' }, 'DELETE');
 ```
 
 Full example code is available at [FAQManager plugin](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/FAQManager).
+
+**Opening Host resources.** In a user click handler call `langbot.openResource('agent', uuid, returnState)`, `langbot.openResource('workflow', uuid, returnState)` or `langbot.openResource('schedules')`. Schedules also accept an optional task UUID. The WebUI owns navigation to these fixed targets and checks access in the current Workspace. A return value of `true` only means the request was sent. On `false`, keep the Page open and offer directions to the Host menu. When navigating back, restore filters and scroll position from `pageReturnState` in `langbot:context`. The optional state is a non-sensitive string of up to 2,048 characters held in memory. It can disappear on reload.
+
+To bookmark a task or step, a Page can post a message of type `langbot:page-view` with a `view` field to its parent. The WebUI returns that value as `pageView` in the `langbot:context` message, including after browser navigation. The optional value is at most 90 ASCII letters, digits, underscores or hyphens. An empty string clears it. Use a non-sensitive identifier, validate the parent and the view, and never treat navigation as permission to execute an action. Older hosts ignore this message.
 
 ## One installation, many usages
 

@@ -129,6 +129,14 @@ const ruRU = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box отключён',
+    enableHint:
+      'Чтобы использовать Box, попросите администратора экземпляра задать для box.enabled значение true в data/config.yaml и перезапустить LangBot.',
+    noneDetected: 'Среды выполнения не обнаружены',
+    runtimeHint:
+      'Box включён. Убедитесь, что Box Runtime запущен и подключён к LangBot, затем повторите проверку.',
+    cloudHint:
+      'Повторите проверку позже или обратитесь к администратору платформы.',
     available: 'Доступно',
     activeBadge: 'Активно',
     selectTitle: 'Выбор среды выполнения',
@@ -192,6 +200,21 @@ const ruRU = {
     current: 'Активно: {{backend}}',
     unsaved: 'Не сохранено',
     configureE2b: 'Настроить E2B',
+    e2bModes: {
+      platformCheckHint:
+        'Проверяется только подключение. Песочница не создаётся, кредиты не списываются.',
+      title: 'Источник учетных данных E2B',
+      platformTitle: 'Официальная песочница LangBot',
+      platformDesc: 'Управляемый CubeSandbox с посекундным списанием кредитов.',
+      customTitle: 'Свой E2B (BYO)',
+      customDesc:
+        'Используйте собственный URL и ключ E2B без списания кредитов.',
+      platformSummary:
+        'Базовая конфигурация: {{cpus}} vCPU / {{gib}} GiB · Тариф: {{perSec}} кред./с ({{perHour}} кред./ч)',
+      platformPolicy:
+        'Минимум при запуске: {{minSeconds}} с · Мин. баланс: {{minBalance}} кредитов',
+      billingRulesLink: 'Правила тарификации песочницы',
+    },
     apiUrl: 'URL API',
     sandboxUrl: 'URL песочницы',
     template: 'Шаблон',
@@ -1373,6 +1396,10 @@ const ruRU = {
     spaceLoginProcessingDescription:
       'Пожалуйста, подождите, пока мы завершим вход...',
     spaceLoginSuccessDescription: 'Перенаправление в LangBot...',
+    desktopHandoffTitle: 'Вход в LangBot Desktop выполнен',
+    desktopHandoffDescription:
+      'Можно закрыть эту страницу и вернуться в LangBot Desktop.',
+    desktopLauncherOpening: 'Открываем LangBot...',
     spaceLoginError: 'Ошибка входа',
     spaceLoginNoCode: 'Отсутствует код авторизации',
     backToLogin: 'Вернуться к входу',
@@ -2693,6 +2720,8 @@ const ruRU = {
     layout: {
       platformTools: 'Инструменты платформы',
       hostTools: 'Инструменты плагинов и MCP',
+      skillActivationHint:
+        'Включите инструмент activate, чтобы агент мог прочитать инструкции выбранных навыков.',
       toolsSheetDescription: 'Вступит в силу после сохранения Agent.',
     },
     apiToolsSelectAll: 'Выбрать все',
@@ -2705,6 +2734,8 @@ const ruRU = {
       autoRefreshLabel: 'Автообновление',
       autoRefreshOff: 'Автообновление: выкл.',
       autoRefreshEvery: 'Обновлять каждые {{seconds}} с',
+      runnerDiagnostics:
+        'Возможности и разрешения {{runner}} · недоступно выбранных ресурсов {{missing}}',
       runStatus: 'Статус выполнения',
       toolCalls: 'Вызовы инструментов',
       delivery: 'Отправка сообщений',
@@ -2962,10 +2993,19 @@ const ruRU = {
     basicInfoDescription: 'Задайте имя, иконку и описание',
     runnerSettings: 'Runner',
     advanced: 'Дополнительно',
+    instructionsTitle: 'Инструкции агента',
+    instructionsPreview: 'Просмотр',
+    instructionsPlaceholder:
+      'Опишите роль, цели и формат ответа агента. Поддерживается Markdown.',
+    instructionsEmpty: 'Нет текста для просмотра.',
     eventsAndTools: 'События и инструменты',
     eventsAndToolsDescription:
       'Задайте события запуска и доступные инструменты.',
     bindableEvents: 'Диапазон привязываемых событий',
+    concurrencyTitle: 'Одновременные запуски',
+    concurrencyHint:
+      'Укажите, сколько задач агент может выполнять одновременно (1–64). При достижении лимита новые задачи встают в очередь. Укажите 0, чтобы снять ограничение.',
+    concurrencyQueued: 'Ожидание в очереди',
     bindableEventsDescription:
       'Ограничьте, какие маршруты событий бота могут выбирать этот Agent. Обычно достаточно значения по умолчанию.',
     configuredEvents: 'Добавленные события',
@@ -5205,6 +5245,7 @@ const ruRU = {
       ok: 'Успех',
       denied: 'Отказано',
       error: 'Ошибка',
+      unknown: 'Результат неизвестен',
     },
     actions: {
       content_publish: 'Публикация в Space',

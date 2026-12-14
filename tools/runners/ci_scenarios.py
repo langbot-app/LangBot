@@ -2,10 +2,11 @@
 
 import json
 
-from tools.base.common import number, require
+from tools.base.common import REFERENCE, number, require
 from tools.base.env import ROOT
-from tools.cases.local import DEFAULT_GROUPS
+from tools.cases.local import DEFAULT_GROUPS, modules
 from tools.capabilities.plugins import PLUGIN_IDS
+from tools.capabilities.coverage import load_catalog
 from tools.runners.suite_engine import validate
 
 SUITE_BUDGETS = {
@@ -40,6 +41,79 @@ def scenario_groups(args):
         if 'plugins' in groups and not {'misc/EssentialCommands', 'misc/FAQManager'} <= set(args.extra_plugins):
             groups.remove('plugins')
     return groups
+
+
+def case_inventory(profile):
+    """Describe the cases actually enabled by this profile, including optional groups."""
+    groups = {
+        case: group
+        for group, module in modules().items()
+        if group in profile.get('scenario_groups', [])
+        for case in module.CASE_NAMES
+    }
+    obligations = {}
+    for contract in load_catalog()['contracts']:
+        for binding in contract['bindings']:
+            if binding['profile'] == profile['coverage_suite']:
+                obligations.setdefault(binding['case'], []).append(contract['id'])
+    for case in profile['cases']:
+        group = groups[case['scenario']] if 'scenario' in case else 'base'
+        entry = dict(name=case['name'], stage=case.get('stage', 'execution'), group=group, selectable=True)
+        entry['contracts'] = obligations.get(case['name'], [])
+        if group == 'plugins':
+            entry.update(
+                selectable=False,
+                reason='Plugin checks require the shared chat Bot or installed FAQManager. Run --suite scenarios --scenario-groups plugins '
+                '--plugins plugins --extra-plugins misc/EssentialCommands misc/FAQManager without --case.',
+            )
+        else:
+            entry['resources'] = _case_resources(profile, case, group)
+        yield entry
+
+
+def select_case(profile, name):
+    """Narrow a fresh smoke/scenarios profile before any services or resources are created."""
+    matches = [entry for entry in case_inventory(profile) if entry['name'] == name]
+    if not matches and name.startswith('plugins.'):
+        raise ValueError(
+            'Use --suite scenarios --scenario-groups plugins --plugins plugins '
+            '--extra-plugins misc/EssentialCommands misc/FAQManager without --case.'
+        )
+    if not matches:
+        from tools.runners.restart_checks import restart_profile
+
+        if any(case['name'] == name for case in restart_profile(profile)['cases']):
+            raise ValueError('Run --suite scenarios --scenario-groups faults --restart-services without --case.')
+    if len(matches) != 1:
+        raise ValueError(f'Expected one enabled case named {name!r}. Check --list-cases and --scenario-groups.')
+    entry = matches[0]
+    if not entry['selectable']:
+        raise ValueError(entry['reason'])
+    case = next(case for case in profile['cases'] if case['name'] == name)
+    profile['resources'] = [item for item in profile['resources'] if item['id'] in entry['resources']]
+    profile['cases'] = [case]
+    profile['vars']['selected_case'] = name
+    validate(profile)
+
+
+def _case_resources(profile, case, group):
+    resources = profile['resources']
+    needed = set(REFERENCE.findall(json.dumps(case)))
+    if group == 'faults':
+        # Fault handlers pick their primary, fallback and recovery models in Python.
+        needed.update(item['id'] for item in resources if item.get('type') == 'llm')
+    elif group == 'lifecycle':
+        needed.add('chat_pipeline')
+    elif group == 'resources':
+        # Resource handlers access shared fixtures directly, including peer data for isolation checks.
+        needed.update(item['id'] for item in resources if item['kind'] != 'bot')
+    if case.get('stage') == 'retrieval':
+        needed.update(item['id'] for item in resources if item['kind'] == 'knowledge-base')
+    # Suite validation requires references to point backwards. Keep creation order and all turns.
+    for item in reversed(resources):
+        if item['id'] in needed:
+            needed.update(REFERENCE.findall(json.dumps(item)))
+    return [item['id'] for item in resources if item['id'] in needed]
 
 
 def suite_profile(name, run_id, groups=(), api_seed=1, load_settings=None, *, api_fixed_only=False, fuzz_seed=20261201):

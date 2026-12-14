@@ -71,7 +71,13 @@ def terminal_run_outcome(event_type, data):
     if status == 'cancelled':
         return status, data.get('reason') or 'runner_cancelled'
     if status == 'failed':
-        return ('cancelled' if data.get('code') == 'cancelled' else status), data.get('error') or data.get('code')
+        raw_code = data.get('code')
+        code = raw_code.strip() if isinstance(raw_code, str) else raw_code
+        if code == 'cancelled':
+            status = 'cancelled'
+        elif code == 'runner.timeout':
+            status = 'timeout'
+        return status, data.get('error') or (code or None)
     return None, None
 
 

@@ -129,6 +129,14 @@ const esES = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box está desactivado',
+    enableHint:
+      'Para usar Box, pide al administrador de la instancia que establezca box.enabled en true en data/config.yaml y reinicie LangBot.',
+    noneDetected: 'No se detectaron entornos de ejecución',
+    runtimeHint:
+      'Box está activado. Comprueba que Box Runtime esté en ejecución y conectado a LangBot y vuelve a intentarlo.',
+    cloudHint:
+      'Inténtalo más tarde o contacta con el administrador de la plataforma.',
     available: 'Disponible',
     activeBadge: 'Activo',
     selectTitle: 'Seleccionar entorno de ejecución',
@@ -193,6 +201,22 @@ const esES = {
     current: 'Activo: {{backend}}',
     unsaved: 'Sin guardar',
     configureE2b: 'Configurar E2B',
+    e2bModes: {
+      platformCheckHint:
+        'Solo comprueba la conexión. No se crea ningún sandbox ni se descuentan créditos.',
+      title: 'Origen de credenciales E2B',
+      platformTitle: 'Sandbox oficial de LangBot',
+      platformDesc:
+        'CubeSandbox administrado con facturación por segundo con créditos.',
+      customTitle: 'E2B propio (BYO)',
+      customDesc:
+        'Usa tu propio endpoint y clave E2B; sin consumo de créditos.',
+      platformSummary:
+        'Especificación base: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
+      platformPolicy:
+        'Mínimo inicial: {{minSeconds}}s · Saldo mínimo: {{minBalance}} créditos',
+      billingRulesLink: 'Ver reglas de facturación del sandbox',
+    },
     apiUrl: 'URL de API',
     sandboxUrl: 'URL del sandbox',
     template: 'Plantilla',
@@ -1387,6 +1411,10 @@ const esES = {
     spaceLoginProcessingDescription:
       'Por favor espera mientras completamos tu inicio de sesión...',
     spaceLoginSuccessDescription: 'Redirigiendo a LangBot...',
+    desktopHandoffTitle: 'Sesión iniciada en LangBot Desktop',
+    desktopHandoffDescription:
+      'Puedes cerrar esta página y volver a LangBot Desktop.',
+    desktopLauncherOpening: 'Abriendo LangBot...',
     spaceLoginError: 'Error de inicio de sesión',
     spaceLoginNoCode: 'Falta el código de autorización',
     backToLogin: 'Volver al inicio de sesión',
@@ -2708,6 +2736,8 @@ const esES = {
     layout: {
       platformTools: 'Herramientas de plataforma',
       hostTools: 'Herramientas de plugins y MCP',
+      skillActivationHint:
+        'Activa la herramienta activate para que el agente pueda leer las instrucciones de las habilidades seleccionadas.',
       toolsSheetDescription: 'Se aplica al guardar el Agent.',
     },
     apiToolsSelectAll: 'Seleccionar todo',
@@ -2720,6 +2750,8 @@ const esES = {
       autoRefreshLabel: 'Actualización automática',
       autoRefreshOff: 'Actualización: desactivada',
       autoRefreshEvery: 'Actualizar cada {{seconds}} s',
+      runnerDiagnostics:
+        'Capacidades y permisos de {{runner}} · {{missing}} recursos seleccionados no disponibles',
       runStatus: 'Estado de ejecución',
       toolCalls: 'Llamadas a herramientas',
       delivery: 'Envío de mensajes',
@@ -2979,10 +3011,19 @@ const esES = {
     basicInfoDescription: 'Establece el nombre, icono y descripción',
     runnerSettings: 'Runner',
     advanced: 'Avanzado',
+    instructionsTitle: 'Instrucciones del agente',
+    instructionsPreview: 'Vista previa',
+    instructionsPlaceholder:
+      'Describe la función, los objetivos y el formato de respuesta del agente. Puedes usar Markdown.',
+    instructionsEmpty: 'Aún no hay contenido para mostrar.',
     eventsAndTools: 'Eventos y herramientas',
     eventsAndToolsDescription:
       'Define los eventos de activación y las herramientas disponibles.',
     bindableEvents: 'Rango de eventos vinculables',
+    concurrencyTitle: 'Ejecuciones simultáneas',
+    concurrencyHint:
+      'Elige cuántas tareas puede procesar este agente a la vez (1–64). Al alcanzar el límite, las tareas nuevas esperan en la cola. Usa 0 para no establecer ningún límite.',
+    concurrencyQueued: 'Esperando en cola',
     bindableEventsDescription:
       'Limita qué rutas de eventos del bot pueden seleccionar este Agent. El valor predeterminado sirve para la mayoría de los casos.',
     configuredEvents: 'Eventos añadidos',
@@ -5257,6 +5298,7 @@ const esES = {
       ok: 'Correcto',
       denied: 'Denegado',
       error: 'Fallido',
+      unknown: 'Resultado desconocido',
     },
     actions: {
       content_publish: 'Compartir contenido en Space',

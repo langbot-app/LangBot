@@ -15,7 +15,7 @@ def _write(path: Path, value: str) -> None:
     path.write_text(value, encoding='utf-8')
 
 
-def _process_stat(pid: int, *, user_ticks: int, system_ticks: int) -> str:
+def _process_stat(pid: int, *, user_ticks: int, system_ticks: int, start_ticks: int) -> str:
     fields = [
         'S',
         '0',
@@ -36,7 +36,7 @@ def _process_stat(pid: int, *, user_ticks: int, system_ticks: int) -> str:
         '0',
         '0',
         '0',
-        '0',
+        str(start_ticks),
     ]
     return f'{pid} (worker with spaces) ' + ' '.join(fields)
 
@@ -148,9 +148,9 @@ def test_read_cgroup_snapshot_reads_v2_pressure_and_limits(tmp_path: Path) -> No
 
 
 def test_read_process_snapshot_aggregates_descendants(tmp_path: Path) -> None:
-    for pid, rss_kib, threads, user_ticks, system_ticks in (
-        (100, 1000, 2, 100, 50),
-        (200, 500, 1, 20, 10),
+    for pid, rss_kib, threads, user_ticks, system_ticks, start_ticks in (
+        (100, 1000, 2, 100, 50, 1234),
+        (200, 500, 1, 20, 10, 5678),
     ):
         process_root = tmp_path / str(pid)
         _write(
@@ -163,6 +163,7 @@ def test_read_process_snapshot_aggregates_descendants(tmp_path: Path) -> None:
                 pid,
                 user_ticks=user_ticks,
                 system_ticks=system_ticks,
+                start_ticks=start_ticks,
             ),
         )
         (process_root / 'fd').mkdir()
@@ -175,6 +176,8 @@ def test_read_process_snapshot_aggregates_descendants(tmp_path: Path) -> None:
     metrics = soak.read_process_snapshot(100, proc_root=tmp_path, clock_ticks=100)
 
     assert metrics == {
+        'pid': 100,
+        'start_ticks': 1234,
         'rss_bytes': 1500 * 1024,
         'cpu_seconds': 1.8,
         'threads': 3,

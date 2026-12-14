@@ -130,6 +130,7 @@ export default function AgentDebugPanel({
   );
   const [mockOptionsText, setMockOptionsText] = useState('{}');
   const [running, setRunning] = useState(false);
+  const [queued, setQueued] = useState(false);
   const [entries, setEntries] = useState<DebugEntry[]>([]);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const sessionIdRef = useRef(createDebugSessionId(agentId));
@@ -266,6 +267,10 @@ export default function AgentDebugPanel({
         },
         (event) => {
           if (controller.signal.aborted) return;
+          if (event.type === 'run.progress') {
+            setQueued(event.data.stage === 'agent_queued');
+            return;
+          }
           setEntries((current) => {
             const existing = current.find((entry) => entry.id === outputId);
             if (existing)
@@ -376,6 +381,7 @@ export default function AgentDebugPanel({
     } finally {
       if (requestRef.current === controller) {
         requestRef.current = null;
+        setQueued(false);
         setRunning(false);
         onRunFinished?.();
       }
@@ -626,6 +632,14 @@ export default function AgentDebugPanel({
         </div>
         {supportedEventPatterns.length > 0 && (
           <div className="shrink-0 px-3 pb-3">
+            {queued && (
+              <p
+                role="status"
+                className="mb-2 text-center text-sm text-muted-foreground"
+              >
+                {t('agents.concurrencyQueued')}
+              </p>
+            )}
             <Button
               type="button"
               className="w-full"

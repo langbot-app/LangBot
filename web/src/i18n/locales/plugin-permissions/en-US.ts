@@ -59,6 +59,11 @@ export default {
       label: 'Read bots',
       description: 'List bots and read bot details',
     },
+    agent_context: {
+      label: 'Agent context',
+      description:
+        'Add a short, per-turn system context for an Agent. Does not grant tool access.',
+    },
     bot_message_send: {
       label: 'Send bot messages',
       description: 'Send messages through Workspace bots',

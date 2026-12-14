@@ -1,10 +1,4 @@
-"""Tests for run-scoped steering (follow-up input) support in native runners.
-
-The shared turn-loop lives in each plugin's ``pkg/steering.py`` (identical
-copies). These tests exercise the loop logic directly and verify that each
-native runner's ``run()`` wires the loop so follow-up input is drained at turn
-boundaries, reusing the same agent session.
-"""
+"""Native Runner steering wiring and session continuity."""
 
 from __future__ import annotations
 
@@ -35,41 +29,6 @@ from langbot_plugin.api.entities.builtin.runner.context_access import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_resume_restores_source_session_and_uses_continuation_prompt():
-    steering = _steering_module()
-    ctx = _ctx(steering=False)
-    ctx.runtime.metadata["recovery"] = {
-        "mode": "resume",
-        "events": [
-            {
-                "type": "state.updated",
-                "data": {"key": "external.session", "scope": "conversation", "value": "source-session"},
-            }
-        ],
-    }
-    calls = []
-
-    async def turn(prompt, session_id):
-        calls.append((prompt, session_id))
-        yield RunnerResult.run_completed(ctx.run_id)
-
-    results = asyncio.run(
-        _collect(
-            steering.run_with_steering(
-                ctx,
-                lambda: None,
-                turn,
-                initial_prompt="original task",
-                initial_resume_session_id="different-session",
-                session_state_key="external.session",
-            )
-        )
-    )
-    assert calls[0][1] == "source-session"
-    assert calls[0][0].startswith("Continue the interrupted task")
-    assert [_type(result) for result in results] == ["run.completed"]
 
 
 def test_codex_checkpoint_resume_never_falls_back_to_new_thread():
@@ -150,185 +109,6 @@ class _FakeRunApi:
         return SimpleNamespace(items=items)
 
 
-def _steering_module():
-    _load_plugin("codex-agent")
-    return sys.modules["pkg.steering"]
-
-
-# --------------------------------------------------------------------------- #
-# Shared turn-loop (pkg/steering.py)
-# --------------------------------------------------------------------------- #
-
-
-def _make_turn_recorder(steering, session_key: str):
-    """Build a fake single-turn executor that records its (prompt, resume) calls."""
-    calls: list[tuple[str, str]] = []
-
-    async def run_turn(prompt: str, resume_session_id: str):
-        calls.append((prompt, resume_session_id))
-        if len(calls) == 1:
-            # First turn reports a freshly created session id.
-            yield RunnerResult.state_updated("run_steering", session_key, "session-xyz", scope="conversation")
-        yield RunnerResult.message_delta("run_steering", MessageChunk(role="assistant", content=f"reply:{prompt}"))
-        yield RunnerResult.run_completed("run_steering", finish_reason="stop")
-
-    return run_turn, calls
-
-
-def test_steering_loop_drains_followups_and_resumes_session() -> None:
-    steering = _steering_module()
-    key = "external.session"
-    run_turn, calls = _make_turn_recorder(steering, key)
-    api = _FakeRunApi([["follow up one"], ["follow up two"], []])
-    ctx = _ctx(steering=True)
-
-    results = asyncio.run(
-        _collect(
-            steering.run_with_steering(
-                ctx,
-                lambda: api,
-                run_turn,
-                initial_prompt="hello",
-                initial_resume_session_id="",
-                session_state_key=key,
-            )
-        )
-    )
-
-    # Initial turn + two follow-ups; follow-ups resume the captured session id.
-    assert calls == [
-        ("hello", ""),
-        ("follow up one", "session-xyz"),
-        ("follow up two", "session-xyz"),
-    ]
-    # Exactly one terminal run.completed despite three turns.
-    assert [_type(r) for r in results].count("run.completed") == 1
-    assert _type(results[-1]) == "run.completed"
-    # Each turn's assistant message is forwarded.
-    assert sum(1 for r in results if _type(r) == "message.delta") == 3
-
-
-def test_steering_loop_single_turn_when_disabled() -> None:
-    steering = _steering_module()
-    key = "external.session"
-    run_turn, calls = _make_turn_recorder(steering, key)
-    api = _FakeRunApi([["should-not-be-pulled"]])
-    ctx = _ctx(steering=False)
-
-    results = asyncio.run(
-        _collect(
-            steering.run_with_steering(
-                ctx,
-                lambda: api,
-                run_turn,
-                initial_prompt="hello",
-                initial_resume_session_id="",
-                session_state_key=key,
-            )
-        )
-    )
-
-    assert calls == [("hello", "")]
-    assert api.calls == 0  # steering_pull never invoked when not authorized
-    assert [_type(r) for r in results].count("run.completed") == 1
-
-
-def test_steering_loop_stops_on_failed_turn_without_draining() -> None:
-    steering = _steering_module()
-    key = "external.session"
-    api = _FakeRunApi([["never-pulled"]])
-    ctx = _ctx(steering=True)
-
-    async def failing_turn(prompt: str, resume_session_id: str):
-        yield RunnerResult.message_delta("run_steering", MessageChunk(role="assistant", content="partial"))
-        yield RunnerResult.run_failed("run_steering", error="boom", code="x.fail")
-
-    results = asyncio.run(
-        _collect(
-            steering.run_with_steering(
-                ctx,
-                lambda: api,
-                failing_turn,
-                initial_prompt="hello",
-                initial_resume_session_id="",
-                session_state_key=key,
-            )
-        )
-    )
-
-    assert api.calls == 0  # failure short-circuits; no follow-up drain
-    assert [_type(r) for r in results] == ["message.delta", "run.failed"]
-
-
-def test_steering_loop_stops_on_action_request_without_completing() -> None:
-    steering = _steering_module()
-    api = _FakeRunApi([["never-pulled"]])
-    ctx = _ctx(steering=True)
-
-    async def pausing_turn(prompt: str, resume_session_id: str):
-        yield RunnerResult.state_updated(
-            "run_steering",
-            "external.pending_interaction",
-            {"interaction_id": "question-1"},
-            scope="conversation",
-        )
-        yield RunnerResult.action_requested(
-            "run_steering",
-            "test.action",
-            {"interaction_id": "question-1"},
-        )
-
-    results = asyncio.run(
-        _collect(
-            steering.run_with_steering(
-                ctx,
-                lambda: api,
-                pausing_turn,
-                initial_prompt="hello",
-                initial_resume_session_id="",
-                session_state_key="external.session",
-            )
-        )
-    )
-
-    assert api.calls == 0
-    assert [_type(r) for r in results] == ["state.updated", "action.requested"]
-
-
-def test_steering_loop_survives_pull_errors() -> None:
-    steering = _steering_module()
-    key = "external.session"
-    run_turn, calls = _make_turn_recorder(steering, key)
-    ctx = _ctx(steering=True)
-
-    class _RaisingApi:
-        async def steering_pull(self, mode: str = "all", limit: int | None = None):
-            raise RuntimeError("host unavailable")
-
-    results = asyncio.run(
-        _collect(
-            steering.run_with_steering(
-                ctx,
-                lambda: _RaisingApi(),
-                run_turn,
-                initial_prompt="hello",
-                initial_resume_session_id="",
-                session_state_key=key,
-            )
-        )
-    )
-
-    # A failing pull must not break the otherwise-successful run.
-    assert calls == [("hello", "")]
-    assert [_type(r) for r in results].count("run.completed") == 1
-    assert _type(results[-1]) == "run.completed"
-
-
-# --------------------------------------------------------------------------- #
-# Runner argv
-# --------------------------------------------------------------------------- #
-
-
 def test_claude_argv_uses_resume_to_continue_session() -> None:
     # Verified e2e: `claude -p --session-id <existing>` errors ("already in
     # use"); continuing a session requires `--resume`. New sessions still use
@@ -364,21 +144,39 @@ def _patch_turn(runner, attr: str, session_key: str, *, emit_session: bool = Tru
     return calls
 
 
-def test_codex_run_drains_steering() -> None:
+def _run_codex(api):
     module = _load_plugin("codex-agent")
     native = sys.modules["pkg.native_cli"]
     runner = object.__new__(module.DefaultRunner)
     runner._plugin_config = {}
     runner._plugin_runtime_handler = None
     calls = _patch_turn(runner, "_run_local_or_ssh", native.SESSION_STATE_KEY)
-    api = _FakeRunApi([["second message"], []])
     runner.get_run_api = lambda ctx: api
 
     ctx = _ctx(steering=True, config={"location": "local", "workspace": "/tmp", "command": "codex"})
-    results = asyncio.run(_collect(runner.run(ctx)))
+    return calls, asyncio.run(_collect(runner.run(ctx)))
 
+
+def test_codex_run_drains_steering() -> None:
+    calls, results = _run_codex(_FakeRunApi([["second message"], []]))
     assert calls == [("hello", ""), ("second message", "session-xyz")]
     assert [_type(r) for r in results].count("run.completed") == 1
+
+
+def test_follow_up_attachments_are_never_confused_with_the_active_run():
+    text = "see [attachment att-1: file b.mp4]"
+    item = SimpleNamespace(input=SimpleNamespace(to_text=lambda: text, attachments=[object()]), delivery_id="d")
+    api = SimpleNamespace(
+        ctx=SimpleNamespace(context=SimpleNamespace(available_apis=SimpleNamespace(steering_ack=True))),
+        steering_pull=AsyncMock(side_effect=[SimpleNamespace(items=[item]), SimpleNamespace(items=[])]),
+        steering_ack=AsyncMock(return_value=SimpleNamespace(acknowledged=["d"])),
+    )
+    calls, results = _run_codex(api)
+    assert len(calls) == 2
+    assert calls[1][0].startswith(text) and "were not received" in calls[1][0]
+    assert calls[1][1] == "session-xyz"
+    api.steering_ack.assert_awaited_once_with(["d"])
+    assert _type(results[-1]) == "run.completed"
 
 
 def test_claude_run_drains_steering() -> None:

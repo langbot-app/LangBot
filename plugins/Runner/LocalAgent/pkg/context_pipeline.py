@@ -10,10 +10,11 @@ import re
 import time
 import typing
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, FunctionCall, Message, ToolCall
 from langbot_plugin.api.entities.builtin.runner import RunnerContext
+from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.api.proxies.runner.common import PermissionDeniedError
 
 from pkg.config import get_knowledge_base_ids, get_rerank_config, get_retrieval_top_k
@@ -27,6 +28,7 @@ from pkg.messages import (
     build_schedule_instruction,
     build_skills_system_message,
     build_user_message,
+    copy_message,
     get_effective_prompt_config,
 )
 from pkg.rag import RagChunk, format_rag_chunks, prune_redundant_memory_records, retrieve_rag_chunks
@@ -39,8 +41,6 @@ DEFAULT_CONTEXT_SUMMARY_TOKENS = 8_000
 RAG_CONTEXT_MAX_INPUT_FRACTION = 4
 HOST_TOKEN_COUNT_TIMEOUT = 5.0
 
-ESTIMATED_ATTACHMENT_CHARS = 4800
-ESTIMATED_ATTACHMENT_TOKENS = 1600
 ESTIMATED_CHARS_PER_TOKEN = 4
 SUMMARY_REFERENCE_LIMIT = 40
 SUMMARY_OPEN_TAG = "<conversation_summary>"
@@ -146,14 +146,14 @@ class ContextBudget:
     history_fetch_limit: int = DEFAULT_HISTORY_FETCH_LIMIT
 
     @classmethod
-    def from_context(cls, ctx: RunnerContext) -> "ContextBudget":
+    def from_context(cls, ctx: RunnerContext, model: dict | None = None) -> "ContextBudget":
         config = ctx.config if isinstance(ctx.config, dict) else {}
         runtime = getattr(ctx, "runtime", None)
         metadata = getattr(runtime, "metadata", {}) if runtime is not None else {}
         if not isinstance(metadata, dict):
             metadata = {}
 
-        host_window_tokens = _runtime_context_window_tokens(metadata)
+        host_window_tokens = _runtime_context_window_tokens(model or {}) or _runtime_context_window_tokens(metadata)
         host_max_output_tokens = _runtime_max_output_tokens(metadata)
         config_window_tokens = _config_token_value(
             config,
@@ -248,6 +248,20 @@ class ContextAssembly:
     frame: "ContextFrame | None" = None
     diagnostics: "ContextDiagnostics | None" = None
 
+    async def count_token_breakdown(self, counter: ContextTokenCounter) -> ContextDiagnostics:
+        """Use the run's counter for optional section counts, keeping the full-input budget intact."""
+        if self.frame is None or self.diagnostics is None:
+            raise ValueError("Section counts require an assembled context frame and diagnostics")
+        count = getattr(counter, "count_slice", counter.count)
+        return replace(
+            self.diagnostics,
+            prompt_tokens=await count(self.frame.prompt),
+            summary_tokens=await count(self.frame.summaries),
+            history_tokens=await count(self.frame.history),
+            rag_tokens=await count(self.frame.rag),
+            current_tokens=await count(self.frame.current),
+        )
+
 
 @dataclass(frozen=True)
 class ContextFrame:
@@ -266,15 +280,15 @@ class ContextFrame:
 
 @dataclass(frozen=True)
 class ContextDiagnostics:
-    """Token diagnostics for the rendered context."""
+    """Section counts stay unset during runtime assembly until explicitly requested."""
 
     tokens_before: int
     tokens_after: int
-    prompt_tokens: int
-    summary_tokens: int
-    history_tokens: int
-    rag_tokens: int
-    current_tokens: int
+    prompt_tokens: int | None = None
+    summary_tokens: int | None = None
+    history_tokens: int | None = None
+    rag_tokens: int | None = None
+    current_tokens: int | None = None
     compacted_message_count: int = 0
 
 
@@ -409,12 +423,12 @@ class HostContextTokenCounter:
     ):
         self.api = api
         self.model_id = model_id
-        self.tools = tools or []
+        self.tools = list(tools or [])
         self.reasoning_level = reasoning_level
-        self._counts: dict[tuple[str, str, bytes], int] = {}
+        self._counts: dict[tuple[str, str, bool, bytes], int] = {}
         self.using_estimate = False
 
-    def _estimate(self, messages: list[Message]) -> int:
+    def _estimate(self, messages: list[Message], funcs: list) -> int:
         # URLs and base64 lengths do not bound image, audio, or document tokens.
         if any(
             isinstance(message.content, list) and any(part.type != "text" for part in message.content)
@@ -423,22 +437,118 @@ class HostContextTokenCounter:
             raise ContextTokenCounterRequiredError(
                 "Cannot safely estimate media tokens while Host counting is unavailable"
             )
-        tools = [tool.model_dump(mode="json") if hasattr(tool, "model_dump") else tool for tool in self.tools]
+        tools = [tool.model_dump(mode="json") if hasattr(tool, "model_dump") else tool for tool in funcs]
         payload = {"messages": [message.model_dump(mode="json") for message in messages], "tools": tools}
         # A byte per token overestimates byte-based text tokenizers; include the
         # serialized tool schemas and generous message/tool framing allowances.
         return len(json.dumps(payload, ensure_ascii=True).encode("utf-8")) + 64 * (len(messages) + 1) + 256 * len(tools)
 
     async def count(self, messages: list[Message]) -> int:
+        """Count a complete request with this model's fixed set of tools."""
+        return await self._count(messages, self.tools)
+
+    async def count_slice(self, messages: list[Message]) -> int:
+        """A section or usage suffix does not own another set of tool schemas."""
+        return await self._count(messages, [])
+
+    def _key(self, messages: list[Message], funcs: list) -> tuple[str, str, bool, bytes]:
+        payload = json.dumps([message.model_dump(mode="json") for message in messages], sort_keys=True)
+        return self.model_id, self.reasoning_level, bool(funcs), hashlib.sha256(payload.encode()).digest()
+
+    def _remember(self, key: tuple[str, str, bool, bytes], tokens: int) -> int:
+        if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
+            raise ContextTokenCounterRequiredError("Host count_tokens returned an invalid token count")
+        if len(self._counts) >= 32:
+            self._counts.pop(next(iter(self._counts)))
+        self._counts[key] = tokens
+        return tokens
+
+    def _use_estimates(self, exc: Exception) -> None:
+        if isinstance(exc, AgentAPIException):
+            # Some Hosts send only a code, so the SDK preserves it under response_data.
+            response = exc.error.details.get("response_data")
+            remote = response.get("code") if isinstance(response, dict) else None
+            terminal = ("permission_denied", "invalid_authentication", "deadline_exceeded")
+            if exc.error.code in terminal or remote in terminal:
+                raise exc
+        self.using_estimate = True
+        self._counts.clear()
+        logger.warning(
+            "Host token counting failed (%s); using conservative local estimates for this run", type(exc).__name__
+        )
+
+    async def find_history_suffix(self, history: list[Message], budget: int) -> int | None:
+        """Ask the Host to search once. Older SDKs and Hosts keep the local search."""
+        search = getattr(self.api, "find_history_suffix", None)
+        if self.using_estimate or not callable(search):
+            return None
+        timeout = HOST_TOKEN_COUNT_TIMEOUT * len(history).bit_length()
+        try:
+            result = await asyncio.wait_for(
+                search(
+                    llm_model_uuid=self.model_id,
+                    messages=history,
+                    max_tokens=budget,
+                    reasoning_level=self.reasoning_level,
+                    timeout=timeout,
+                ),
+                timeout=timeout,
+            )
+            if result is None:
+                return None
+            start, tokens = result
+            if tokens is not None:
+                self._remember(self._key(history[start:], []), tokens)
+            return start
+        except PermissionDeniedError:
+            raise
+        except Exception as exc:
+            self._use_estimates(exc)
+            return None
+
+    async def count_suffix(self, messages: list[Message], start: int, remaining: int) -> int:
+        """Prefetch the full check only when the usage suffix fits the remaining budget."""
+        suffix = messages[start:]
+        paired = getattr(self.api, "count_tokens_with_suffix", None)
+        if self.using_estimate or not callable(paired) or remaining < 0 or (start == 0 and not self.tools):
+            return await self.count_slice(suffix)
+        key = self._key(suffix, [])
+        if key in self._counts:
+            return self._counts[key]
+        full_key = self._key(messages, self.tools)
+        if full_key in self._counts:
+            return await self.count_slice(suffix)
+        try:
+            tokens, full = await asyncio.wait_for(
+                paired(
+                    llm_model_uuid=self.model_id,
+                    messages=messages,
+                    funcs=self.tools,
+                    reasoning_level=self.reasoning_level,
+                    suffix_start=start,
+                    max_suffix_tokens=remaining,
+                ),
+                # Both tokenizations run serially, including on a legacy Host.
+                timeout=2 * HOST_TOKEN_COUNT_TIMEOUT,
+            )
+            if full is not None:
+                self._remember(full_key, full)
+            return self._remember(key, tokens)
+        except PermissionDeniedError:
+            raise
+        except Exception as exc:
+            self._use_estimates(exc)
+            return self._estimate(suffix, [])
+
+    async def _count(self, messages: list[Message], funcs: list) -> int:
         if self.using_estimate:
-            return self._estimate(messages)
+            return self._estimate(messages, funcs)
         count_tokens = getattr(self.api, "count_tokens", None)
         if not callable(count_tokens):
             raise ContextTokenCounterRequiredError(
                 "Host count_tokens API is required for local-agent context budgeting"
             )
-        payload = json.dumps([message.model_dump(mode="json") for message in messages], sort_keys=True)
-        key = (self.model_id, self.reasoning_level, hashlib.sha256(payload.encode()).digest())
+        key = self._key(messages, funcs)
         if key in self._counts:
             return self._counts[key]
         try:
@@ -446,27 +556,17 @@ class HostContextTokenCounter:
                 count_tokens(
                     llm_model_uuid=self.model_id,
                     messages=messages,
-                    funcs=[],
+                    funcs=funcs,
                     reasoning_level=self.reasoning_level,
                 ),
                 timeout=HOST_TOKEN_COUNT_TIMEOUT,
             )
-            if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
-                raise ContextTokenCounterRequiredError("Host count_tokens returned an invalid token count")
+            return self._remember(key, tokens)
         except PermissionDeniedError:
             raise
         except Exception as exc:
-            self.using_estimate = True
-            self._counts.clear()
-            logger.warning(
-                "Host token counting failed (%s); using conservative local estimates for this run", type(exc).__name__
-            )
-            return self._estimate(messages)
-        # This counter belongs to one run; retain only a bounded set of input digests.
-        if len(self._counts) >= 32:
-            self._counts.pop(next(iter(self._counts)))
-        self._counts[key] = tokens
-        return tokens
+            self._use_estimates(exc)
+            return self._estimate(messages, funcs)
 
 
 class ContextAssembler:
@@ -489,6 +589,14 @@ class ContextAssembler:
         self.workspace_manager = workspace_manager
 
     async def assemble(self) -> ContextAssembly:
+        frame = await self.load_frame()
+        compactor = ContextCompactor(self.budget, self.summarizer, token_counter=self.token_counter)
+        assembly = await compactor.compact_frame_async(frame)
+        await self.store_checkpoint(assembly)
+        return assembly
+
+    async def load_frame(self) -> ContextFrame:
+        """Fetch once per run. Every model candidate budgets this same input."""
         user_text = self.ctx.input.to_text()
         rag_chunks = await self._retrieve_rag_chunks(user_text)
         rag_message = build_rag_context_message(format_rag_chunks(rag_chunks))
@@ -578,23 +686,11 @@ class ContextAssembler:
             if started:
                 raise ValueError("Resume checkpoint contains an unfinished tool call")
 
-        assembly = await ContextCompactor(
-            self.budget,
-            summarizer=self.summarizer,
-            token_counter=self.token_counter,
-        ).compact_async(
-            prompt_messages=prompt_messages,
-            history_messages=checkpoint_messages + history_messages,
-            rag_messages=rag_messages,
-            current_messages=current_messages,
-            rag_chunks=rag_chunks,
+        self._checkpoint = checkpoint
+        self._cursors = checkpoint_cursors + history_cursors
+        return _initial_frame(
+            prompt_messages, checkpoint_messages + history_messages, current_messages, rag_messages, rag_chunks
         )
-        await self._store_compaction_checkpoint(
-            assembly,
-            checkpoint=checkpoint,
-            compaction_cursors=checkpoint_cursors + history_cursors,
-        )
-        return assembly
 
     async def _get_prompt_config(self) -> list[dict[str, typing.Any]]:
         available_apis = getattr(getattr(self.ctx, "context", None), "available_apis", None)
@@ -732,20 +828,14 @@ class ContextAssembler:
             return []
         return [Message(role="system", content=checkpoint.summary)]
 
-    async def _store_compaction_checkpoint(
-        self,
-        assembly: ContextAssembly,
-        *,
-        checkpoint: CompactionCheckpoint | None,
-        compaction_cursors: list[str | None],
-    ) -> None:
+    async def store_checkpoint(self, assembly: ContextAssembly) -> None:
         if not self._state_api_available() or not assembly.compacted or assembly.summary_message is None:
             return
 
         compacted_count = assembly.diagnostics.compacted_message_count if assembly.diagnostics else 0
-        covered_cursor = _last_non_empty(compaction_cursors[:compacted_count])
-        if covered_cursor is None and checkpoint is not None:
-            covered_cursor = checkpoint.covers_until
+        covered_cursor = _last_non_empty(self._cursors[:compacted_count])
+        if covered_cursor is None and self._checkpoint is not None:
+            covered_cursor = self._checkpoint.covers_until
         if covered_cursor is None:
             return
 
@@ -783,112 +873,8 @@ class ContextCompactor:
         self.usage_anchor = usage_anchor
         self.token_counter = token_counter
 
-    def compact_messages(self, messages: list[Message]) -> ContextAssembly:
-        """Compact an already-assembled runtime message list.
-
-        Initial assembly knows prompt/history/current boundaries. Follow-up turns
-        only have the loop's flat model context, so preserve leading prompt-like
-        messages plus the current turn tail, and compact older runtime messages
-        between them.
-        """
-        messages = sanitize_provider_messages(messages)
-        prompt_messages, existing_summaries, runtime_messages = _split_leading_prompt_messages(messages)
-        history_messages, current_messages = _split_runtime_history_and_current(runtime_messages)
-        return self.compact(
-            prompt_messages=prompt_messages,
-            history_messages=existing_summaries + history_messages,
-            current_messages=current_messages,
-        )
-
-    async def compact_messages_async(self, messages: list[Message]) -> ContextAssembly:
-        self._require_token_counter()
-        messages = sanitize_provider_messages(messages)
-        prompt_messages, existing_summaries, runtime_messages = _split_leading_prompt_messages(messages)
-        history_messages, current_messages = _split_runtime_history_and_current(runtime_messages)
-        return await self.compact_async(
-            prompt_messages=prompt_messages,
-            history_messages=existing_summaries + history_messages,
-            current_messages=current_messages,
-        )
-
-    def compact(
-        self,
-        *,
-        prompt_messages: list[Message],
-        history_messages: list[Message],
-        current_messages: list[Message],
-        rag_messages: list[Message] | None = None,
-        rag_chunks: list[RagChunk] | None = None,
-    ) -> ContextAssembly:
-        prompt = sanitize_provider_messages(prompt_messages)
-        prompt, prompt_summaries = _partition_summary_messages(prompt)
-        history = sanitize_provider_messages(prompt_summaries + history_messages)
-        rag = sanitize_provider_messages(rag_messages or [])
-        current = sanitize_provider_messages(current_messages)
-        original_messages = prompt + history + rag + current
-        tokens_before = estimate_messages_tokens_with_anchor(original_messages, self.usage_anchor)
-
-        if not self.budget.enabled or tokens_before <= self.budget.input_tokens:
-            return self._build_assembly(
-                prompt=prompt,
-                summaries=[],
-                history=history,
-                rag=rag,
-                current=current,
-                rag_chunks=rag_chunks or [],
-                compacted=False,
-                tokens_before=tokens_before,
-                compacted_message_count=0,
-            )
-
-        rag = self._fit_rag_before_history_budget(prompt=prompt, history=history, rag=rag, current=current)
-        history_budget = max(self.budget.input_tokens - estimate_messages_tokens(prompt + rag + current), 0)
-        if not history:
-            return self._build_assembly(
-                prompt=prompt,
-                summaries=[],
-                history=[],
-                rag=rag,
-                current=current,
-                rag_chunks=rag_chunks or [],
-                compacted=False,
-                tokens_before=tokens_before,
-                compacted_message_count=0,
-            )
-        if history_budget <= 0:
-            summary_message = self._build_summary_message(history, self.budget.summary_tokens)
-            return self._build_assembly(
-                prompt=prompt,
-                summaries=[summary_message] if summary_message is not None else [],
-                history=[],
-                rag=rag,
-                current=current,
-                rag_chunks=rag_chunks or [],
-                compacted=True,
-                tokens_before=tokens_before,
-                summary_message=summary_message,
-                compacted_message_count=len(history),
-            )
-
-        summary_budget = self._summary_budget(history_budget)
-        recent_budget = max(history_budget - summary_budget, 0)
-        first_kept_index = self._select_first_kept_index(history, recent_budget)
-
-        omitted = history[:first_kept_index]
-        recent = history[first_kept_index:]
-        summary_message = self._build_summary_message(omitted, summary_budget)
-        return self._build_assembly(
-            prompt=prompt,
-            summaries=[summary_message] if summary_message is not None else [],
-            history=recent,
-            rag=rag,
-            current=current,
-            rag_chunks=rag_chunks or [],
-            compacted=bool(omitted),
-            tokens_before=tokens_before,
-            summary_message=summary_message,
-            compacted_message_count=len(omitted),
-        )
+    async def compact_messages_async(self, messages: list[Message], *, retain_frame: bool = True) -> ContextAssembly:
+        return await self.compact_frame_async(_runtime_frame(messages), retain_frame=retain_frame)
 
     async def compact_async(
         self,
@@ -899,209 +885,93 @@ class ContextCompactor:
         rag_messages: list[Message] | None = None,
         rag_chunks: list[RagChunk] | None = None,
     ) -> ContextAssembly:
-        self._require_token_counter()
-        prompt = sanitize_provider_messages(prompt_messages)
-        prompt, prompt_summaries = _partition_summary_messages(prompt)
-        history = sanitize_provider_messages(prompt_summaries + history_messages)
-        rag = sanitize_provider_messages(rag_messages or [])
-        current = sanitize_provider_messages(current_messages)
-        original_messages = prompt + history + rag + current
-        tokens_before = await self._count_messages_async(original_messages, allow_usage_anchor=True)
+        frame = _initial_frame(prompt_messages, history_messages, current_messages, rag_messages, rag_chunks)
+        return await self.compact_frame_async(frame)
 
+    async def compact_frame_async(self, frame: ContextFrame, *, retain_frame: bool = True) -> ContextAssembly:
+        messages = frame.to_messages()
+        tokens_before = await self._count_request_async(messages, allow_usage_anchor=True)
+        omitted_count = 0
         if not self.budget.enabled or tokens_before <= self.budget.input_tokens:
-            return await self._build_assembly_async(
-                prompt=prompt,
-                summaries=[],
-                history=history,
-                rag=rag,
-                current=current,
-                rag_chunks=rag_chunks or [],
-                compacted=False,
-                tokens_before=tokens_before,
-                compacted_message_count=0,
-            )
+            # An anchored estimate still needs the full provider count before accepting the frame.
+            tokens_after = await self._count_request_async(messages) if self.usage_anchor is not None else tokens_before
+            if not self.budget.enabled or tokens_after <= self.budget.input_tokens:
+                return ContextAssembly(
+                    messages=_copy_messages(messages) if retain_frame else messages,
+                    compacted=False,
+                    tokens_before=tokens_before,
+                    tokens_after=tokens_after,
+                    frame=frame if retain_frame else None,
+                    diagnostics=ContextDiagnostics(tokens_before=tokens_before, tokens_after=tokens_after),
+                )
+        else:
+            frame, omitted_count = await self._summarize_frame_async(frame)
 
-        rag = await self._fit_rag_before_history_budget_async(prompt=prompt, history=history, rag=rag, current=current)
-        history_budget = max(self.budget.input_tokens - await self._count_messages_async(prompt + rag + current), 0)
+        return await self._build_assembly_async(frame, tokens_before, omitted_count, retain_frame)
+
+    async def _summarize_frame_async(self, frame: ContextFrame) -> tuple[ContextFrame, int]:
+        prompt, history, current = frame.prompt, frame.history, frame.current
+        rag = await self._fit_rag_before_history_budget_async(
+            prompt=prompt, history=history, rag=frame.rag, current=current
+        )
         if not history:
-            return await self._build_assembly_async(
-                prompt=prompt,
-                summaries=[],
-                history=[],
-                rag=rag,
-                current=current,
-                rag_chunks=rag_chunks or [],
-                compacted=False,
-                tokens_before=tokens_before,
-                compacted_message_count=0,
-            )
+            return replace(frame, rag=rag), 0
+
+        history_budget = self.budget.input_tokens - await self._count_request_async(prompt + rag + current)
         if history_budget <= 0:
-            summary_message = await self._build_summary_message_async(history, self.budget.summary_tokens)
-            return await self._build_assembly_async(
-                prompt=prompt,
-                summaries=[summary_message] if summary_message is not None else [],
-                history=[],
-                rag=rag,
-                current=current,
-                rag_chunks=rag_chunks or [],
-                compacted=True,
-                tokens_before=tokens_before,
-                summary_message=summary_message,
-                compacted_message_count=len(history),
-            )
+            summary_budget = self.budget.summary_tokens
+            first_kept_index = len(history)
+        else:
+            summary_budget = self._summary_budget(history_budget)
+            first_kept_index = await self._select_first_kept_index_async(history, history_budget - summary_budget)
 
-        summary_budget = self._summary_budget(history_budget)
-        recent_budget = max(history_budget - summary_budget, 0)
-        first_kept_index = await self._select_first_kept_index_async(history, recent_budget)
-
-        omitted = history[:first_kept_index]
-        recent = history[first_kept_index:]
-        summary_message = await self._build_summary_message_async(omitted, summary_budget)
-        return await self._build_assembly_async(
-            prompt=prompt,
-            summaries=[summary_message] if summary_message is not None else [],
-            history=recent,
-            rag=rag,
-            current=current,
-            rag_chunks=rag_chunks or [],
-            compacted=bool(omitted),
-            tokens_before=tokens_before,
-            summary_message=summary_message,
-            compacted_message_count=len(omitted),
-        )
-
-    def _build_assembly(
-        self,
-        *,
-        prompt: list[Message],
-        summaries: list[Message],
-        history: list[Message],
-        rag: list[Message],
-        current: list[Message],
-        rag_chunks: list[RagChunk],
-        compacted: bool,
-        tokens_before: int,
-        summary_message: Message | None = None,
-        compacted_message_count: int,
-    ) -> ContextAssembly:
-        prompt, summaries, history, rag, current = self._fit_frame_to_budget(
-            prompt=prompt,
-            summaries=summaries,
-            history=history,
-            rag=rag,
-            current=current,
-        )
-        frame = ContextFrame(
-            prompt=_copy_messages(prompt),
-            summaries=_copy_messages(summaries),
-            history=_copy_messages(history),
-            rag=_copy_messages(rag),
-            current=_copy_messages(current),
-            rag_chunks=list(rag_chunks),
-        )
-        messages = sanitize_provider_messages(frame.to_messages())
-        tokens_after = estimate_messages_tokens(messages)
-        diagnostics = ContextDiagnostics(
-            tokens_before=tokens_before,
-            tokens_after=tokens_after,
-            prompt_tokens=estimate_messages_tokens(frame.prompt),
-            summary_tokens=estimate_messages_tokens(frame.summaries),
-            history_tokens=estimate_messages_tokens(frame.history),
-            rag_tokens=estimate_messages_tokens(frame.rag),
-            current_tokens=estimate_messages_tokens(frame.current),
-            compacted_message_count=compacted_message_count,
-        )
-
-        return ContextAssembly(
-            messages=messages,
-            compacted=compacted,
-            tokens_before=tokens_before,
-            tokens_after=tokens_after,
-            summary_message=summary_message,
-            frame=frame,
-            diagnostics=diagnostics,
-        )
+        summary = await self._build_summary_message_async(history[:first_kept_index], summary_budget)
+        trimmed = replace(frame, rag=rag, history=history[first_kept_index:], summaries=[summary] if summary else [])
+        return trimmed, first_kept_index
 
     async def _build_assembly_async(
         self,
-        *,
-        prompt: list[Message],
-        summaries: list[Message],
-        history: list[Message],
-        rag: list[Message],
-        current: list[Message],
-        rag_chunks: list[RagChunk],
-        compacted: bool,
+        frame: ContextFrame,
         tokens_before: int,
-        summary_message: Message | None = None,
         compacted_message_count: int,
+        retain_frame: bool,
     ) -> ContextAssembly:
-        prompt, summaries, history, rag, current = await self._fit_frame_to_budget_async(
-            prompt=prompt,
-            summaries=summaries,
-            history=history,
-            rag=rag,
-            current=current,
-        )
-        frame = ContextFrame(
-            prompt=_copy_messages(prompt),
-            summaries=_copy_messages(summaries),
-            history=_copy_messages(history),
-            rag=_copy_messages(rag),
-            current=_copy_messages(current),
-            rag_chunks=list(rag_chunks),
-        )
+        # The checkpoint stores the complete summary even when rendering requires truncation.
+        summary_message = frame.summaries[0] if frame.summaries else None
+        fitted = await self._fit_frame_to_budget_async(frame)
+        current = fitted.current
+        # Text can be shortened. Silently dropping an attachment or an executed
+        # tool's receipt would change the task or invite a repeated side effect.
+        if _media_parts(frame.current) != _media_parts(current):
+            raise ContextTokenCounterRequiredError(
+                "Attachment content was removed by context budgeting. Use a smaller attachment or text/page range."
+            )
+        if [m.tool_call_id for m in frame.current if m.role == "tool"] != [
+            m.tool_call_id for m in current if m.role == "tool"
+        ]:
+            raise ContextTokenCounterRequiredError("Context budget cannot fit all current tool results")
+        if frame.current and not current:
+            raise ContextTokenCounterRequiredError("Model input exceeds the budget for the current turn")
+        frame = replace(fitted, summaries=_copy_messages(fitted.summaries))
         messages = sanitize_provider_messages(frame.to_messages())
-        tokens_after = await self._count_messages_async(messages)
-        if (
-            getattr(self.token_counter, "using_estimate", False)
-            and self.budget.enabled
-            and tokens_after > self.budget.input_tokens
-        ):
-            raise ContextTokenCounterRequiredError("Conservative token estimate exceeds the available context budget")
+        tokens_after = await self._count_request_async(messages)
+        if self.budget.enabled and tokens_after > self.budget.input_tokens:
+            raise ContextTokenCounterRequiredError("Model input exceeds the available context budget")
         diagnostics = ContextDiagnostics(
             tokens_before=tokens_before,
             tokens_after=tokens_after,
-            prompt_tokens=await self._count_messages_async(frame.prompt),
-            summary_tokens=await self._count_messages_async(frame.summaries),
-            history_tokens=await self._count_messages_async(frame.history),
-            rag_tokens=await self._count_messages_async(frame.rag),
-            current_tokens=await self._count_messages_async(frame.current),
             compacted_message_count=compacted_message_count,
         )
 
         return ContextAssembly(
             messages=messages,
-            compacted=compacted,
+            compacted=bool(compacted_message_count),
             tokens_before=tokens_before,
             tokens_after=tokens_after,
             summary_message=summary_message,
-            frame=frame,
+            frame=frame if retain_frame else None,
             diagnostics=diagnostics,
         )
-
-    def _fit_rag_before_history_budget(
-        self,
-        *,
-        prompt: list[Message],
-        history: list[Message],
-        rag: list[Message],
-        current: list[Message],
-    ) -> list[Message]:
-        if not self.budget.enabled or not rag:
-            return rag
-
-        available_after_fixed = self.budget.input_tokens - estimate_messages_tokens(prompt + current)
-        if available_after_fixed <= 0:
-            return []
-
-        if not history:
-            return _fit_messages_to_budget(rag, available_after_fixed, keep_tail=False)
-
-        history_reserve = min(self.budget.keep_recent_tokens, max(1, available_after_fixed // 2))
-        rag_budget = max(available_after_fixed - history_reserve, 0)
-        rag_budget = min(rag_budget, max(1, self.budget.input_tokens // RAG_CONTEXT_MAX_INPUT_FRACTION))
-        return _fit_messages_to_budget(rag, rag_budget, keep_tail=False)
 
     async def _fit_rag_before_history_budget_async(
         self,
@@ -1114,7 +984,7 @@ class ContextCompactor:
         if not self.budget.enabled or not rag:
             return rag
 
-        available_after_fixed = self.budget.input_tokens - await self._count_messages_async(prompt + current)
+        available_after_fixed = self.budget.input_tokens - await self._count_request_async(prompt + current)
         if available_after_fixed <= 0:
             return []
 
@@ -1126,199 +996,52 @@ class ContextCompactor:
         rag_budget = min(rag_budget, max(1, self.budget.input_tokens // RAG_CONTEXT_MAX_INPUT_FRACTION))
         return await self._fit_messages_to_budget_async(rag, rag_budget, keep_tail=False)
 
-    def _fit_frame_to_budget(
-        self,
-        *,
-        prompt: list[Message],
-        summaries: list[Message],
-        history: list[Message],
-        rag: list[Message],
-        current: list[Message],
-    ) -> tuple[list[Message], list[Message], list[Message], list[Message], list[Message]]:
-        if not self.budget.enabled:
-            return prompt, summaries, history, rag, current
+    async def _fit_frame_to_budget_async(self, frame: ContextFrame) -> ContextFrame:
+        budget = self.budget.input_tokens
+        if not self.budget.enabled or await self._count_request_async(frame.to_messages()) <= budget:
+            return frame
 
-        input_budget = self.budget.input_tokens
-        if estimate_messages_tokens(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
+        # Trim lower-priority sections first. Recount the assembled request because
+        # provider framing and tool schemas are not additive across sections.
+        for name, keep_tail in (("rag", False), ("summaries", False), ("history", True), ("prompt", True)):
+            section = getattr(frame, name)
+            if not section:
+                continue
+            without = replace(frame, **{name: []})
+            remaining = budget - await self._count_request_async(without.to_messages())
+            fitted = await self._fit_messages_to_budget_async(section, remaining, keep_tail=keep_tail)
+            frame = replace(frame, **{name: fitted})
+            if await self._count_request_async(frame.to_messages()) <= budget:
+                return frame
 
-        rag = _fit_messages_to_budget(
-            rag,
-            input_budget - estimate_messages_tokens(prompt + summaries + history + current),
-            keep_tail=False,
-        )
-        if estimate_messages_tokens(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
+        frame = await self._preserve_current_with_async_budget(frame, budget)
+        if await self._count_request_async(frame.to_messages()) <= budget:
+            return frame
 
-        summaries = _fit_messages_to_budget(
-            summaries,
-            input_budget - estimate_messages_tokens(prompt + history + rag + current),
-            keep_tail=False,
-        )
-        if estimate_messages_tokens(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
+        fixed = await self._count_request_async(replace(frame, current=[]).to_messages())
+        current = await self._fit_messages_to_budget_async(frame.current, budget - fixed, keep_tail=True)
+        return replace(frame, current=current)
 
-        history = _fit_messages_to_budget(
-            history,
-            input_budget - estimate_messages_tokens(prompt + summaries + rag + current),
-            keep_tail=True,
-        )
-        if estimate_messages_tokens(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
-
-        prompt = _fit_messages_to_budget(
-            prompt,
-            input_budget - estimate_messages_tokens(summaries + history + rag + current),
-            keep_tail=True,
-        )
-        if estimate_messages_tokens(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
-
-        prompt, summaries, history, rag, current = self._preserve_current_with_sync_budget(
-            prompt=prompt,
-            summaries=summaries,
-            history=history,
-            rag=rag,
-            current=current,
-            input_budget=input_budget,
-        )
-        if estimate_messages_tokens(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
-
-        current = _fit_messages_to_budget(
-            current,
-            input_budget - estimate_messages_tokens(prompt + summaries + history + rag),
-            keep_tail=True,
-        )
-        return prompt, summaries, history, rag, current
-
-    async def _fit_frame_to_budget_async(
-        self,
-        *,
-        prompt: list[Message],
-        summaries: list[Message],
-        history: list[Message],
-        rag: list[Message],
-        current: list[Message],
-    ) -> tuple[list[Message], list[Message], list[Message], list[Message], list[Message]]:
-        if not self.budget.enabled:
-            return prompt, summaries, history, rag, current
-
-        input_budget = self.budget.input_tokens
-        if await self._count_messages_async(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
-
-        rag = await self._fit_messages_to_budget_async(
-            rag,
-            input_budget - await self._count_messages_async(prompt + summaries + history + current),
-            keep_tail=False,
-        )
-        if await self._count_messages_async(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
-
-        summaries = await self._fit_messages_to_budget_async(
-            summaries,
-            input_budget - await self._count_messages_async(prompt + history + rag + current),
-            keep_tail=False,
-        )
-        if await self._count_messages_async(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
-
-        history = await self._fit_messages_to_budget_async(
-            history,
-            input_budget - await self._count_messages_async(prompt + summaries + rag + current),
-            keep_tail=True,
-        )
-        if await self._count_messages_async(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
-
-        prompt = await self._fit_messages_to_budget_async(
-            prompt,
-            input_budget - await self._count_messages_async(summaries + history + rag + current),
-            keep_tail=True,
-        )
-        if await self._count_messages_async(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
-
-        prompt, summaries, history, rag, current = await self._preserve_current_with_async_budget(
-            prompt=prompt,
-            summaries=summaries,
-            history=history,
-            rag=rag,
-            current=current,
-            input_budget=input_budget,
-        )
-        if await self._count_messages_async(prompt + summaries + history + rag + current) <= input_budget:
-            return prompt, summaries, history, rag, current
-
-        current = await self._fit_messages_to_budget_async(
-            current,
-            input_budget - await self._count_messages_async(prompt + summaries + history + rag),
-            keep_tail=True,
-        )
-        return prompt, summaries, history, rag, current
-
-    def _preserve_current_with_sync_budget(
-        self,
-        *,
-        prompt: list[Message],
-        summaries: list[Message],
-        history: list[Message],
-        rag: list[Message],
-        current: list[Message],
-        input_budget: int,
-    ) -> tuple[list[Message], list[Message], list[Message], list[Message], list[Message]]:
-        if not current or input_budget <= 0:
-            return prompt, summaries, history, rag, current
-
-        current = _fit_messages_to_budget(current, input_budget, keep_tail=True)
+    async def _preserve_current_with_async_budget(self, frame: ContextFrame, budget: int) -> ContextFrame:
+        if not frame.current or budget <= 0:
+            return frame
+        current = await self._fit_messages_to_budget_async(frame.current, budget, keep_tail=True)
+        fitted = ContextFrame(current=current, rag_chunks=frame.rag_chunks)
         if not current:
-            return [], [], [], [], []
+            return fitted
 
-        fixed_current_tokens = estimate_messages_tokens(current)
-        remaining = max(input_budget - fixed_current_tokens, 0)
+        remaining = budget - await self._count_request_async(current)
         if remaining <= 0:
-            return [], [], [], [], current
+            return fitted
 
-        prompt = _fit_messages_to_budget(prompt, remaining, keep_tail=True)
-        remaining = max(remaining - estimate_messages_tokens(prompt), 0)
-        summaries = _fit_messages_to_budget(summaries, remaining, keep_tail=False)
-        remaining = max(remaining - estimate_messages_tokens(summaries), 0)
-        history = _fit_messages_to_budget(history, remaining, keep_tail=True)
-        remaining = max(remaining - estimate_messages_tokens(history), 0)
-        rag = _fit_messages_to_budget(rag, remaining, keep_tail=False)
-        return prompt, summaries, history, rag, current
-
-    async def _preserve_current_with_async_budget(
-        self,
-        *,
-        prompt: list[Message],
-        summaries: list[Message],
-        history: list[Message],
-        rag: list[Message],
-        current: list[Message],
-        input_budget: int,
-    ) -> tuple[list[Message], list[Message], list[Message], list[Message], list[Message]]:
-        if not current or input_budget <= 0:
-            return prompt, summaries, history, rag, current
-
-        current = await self._fit_messages_to_budget_async(current, input_budget, keep_tail=True)
-        if not current:
-            return [], [], [], [], []
-
-        fixed_current_tokens = await self._count_messages_async(current)
-        remaining = max(input_budget - fixed_current_tokens, 0)
-        if remaining <= 0:
-            return [], [], [], [], current
-
-        prompt = await self._fit_messages_to_budget_async(prompt, remaining, keep_tail=True)
-        remaining = max(remaining - await self._count_messages_async(prompt), 0)
-        summaries = await self._fit_messages_to_budget_async(summaries, remaining, keep_tail=False)
-        remaining = max(remaining - await self._count_messages_async(summaries), 0)
-        history = await self._fit_messages_to_budget_async(history, remaining, keep_tail=True)
-        remaining = max(remaining - await self._count_messages_async(history), 0)
-        rag = await self._fit_messages_to_budget_async(rag, remaining, keep_tail=False)
-        return prompt, summaries, history, rag, current
+        prompt = await self._fit_messages_to_budget_async(frame.prompt, remaining, keep_tail=True)
+        remaining = max(remaining - await self._count_slice(prompt), 0)
+        summaries = await self._fit_messages_to_budget_async(frame.summaries, remaining, keep_tail=False)
+        remaining = max(remaining - await self._count_slice(summaries), 0)
+        history = await self._fit_messages_to_budget_async(frame.history, remaining, keep_tail=True)
+        remaining = max(remaining - await self._count_slice(history), 0)
+        rag = await self._fit_messages_to_budget_async(frame.rag, remaining, keep_tail=False)
+        return replace(fitted, prompt=prompt, summaries=summaries, history=history, rag=rag)
 
     def _summary_budget(self, history_budget: int) -> int:
         if self.budget.summary_tokens <= 0:
@@ -1329,39 +1052,26 @@ class ContextCompactor:
             return min(self.budget.summary_tokens, max(20, history_budget // 3))
         return 0
 
-    def _select_first_kept_index(self, history: list[Message], recent_budget: int) -> int:
-        if recent_budget <= 0:
-            return len(history)
-
-        total = 0
-        first_kept_index = len(history)
-        for index in range(len(history) - 1, -1, -1):
-            message_tokens = estimate_message_tokens(history[index])
-            if first_kept_index < len(history) and total + message_tokens > recent_budget:
-                break
-            if first_kept_index == len(history) and message_tokens > recent_budget:
-                break
-            total += message_tokens
-            first_kept_index = index
-
-        return _move_cut_before_tool_result(history, first_kept_index)
-
     async def _select_first_kept_index_async(self, history: list[Message], recent_budget: int) -> int:
         if recent_budget <= 0:
             return len(history)
 
-        total = 0
-        first_kept_index = len(history)
-        for index in range(len(history) - 1, -1, -1):
-            message_tokens = await self._count_messages_async([history[index]])
-            if first_kept_index < len(history) and total + message_tokens > recent_budget:
-                break
-            if first_kept_index == len(history) and message_tokens > recent_budget:
-                break
-            total += message_tokens
-            first_kept_index = index
-
-        return _move_cut_before_tool_result(history, first_kept_index)
+        # Count whole suffixes, so provider framing is paid once and a cut
+        # never leaves an orphaned tool result. The final request is checked again.
+        starts = [i for i, message in enumerate(history) if message.role != "tool"]
+        search = getattr(self.token_counter, "find_history_suffix", None)
+        if len(starts) > 1 and callable(search):
+            start = await search(history, recent_budget)
+            if start is not None:
+                return start
+        lo, hi = 0, len(starts)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if await self._count_slice(history[starts[mid] :]) <= recent_budget:
+                hi = mid
+            else:
+                lo = mid + 1
+        return starts[lo] if lo < len(starts) else len(history)
 
     def _require_token_counter(self) -> None:
         if self.token_counter is None:
@@ -1369,13 +1079,21 @@ class ContextCompactor:
                 "Host count_tokens API is required for local-agent context budgeting"
             )
 
-    async def _count_messages_async(self, messages: list[Message], *, allow_usage_anchor: bool = False) -> int:
+    async def _count_request_async(self, messages: list[Message], *, allow_usage_anchor: bool = False) -> int:
         self._require_token_counter()
         if allow_usage_anchor and self.usage_anchor is not None:
             anchor = self.usage_anchor
             if 0 <= anchor.message_count <= len(messages) and anchor.total_tokens > 0:
-                return anchor.total_tokens + await self._count_messages_async(messages[anchor.message_count :])
+                count_suffix = getattr(self.token_counter, "count_suffix", None)
+                if callable(count_suffix) and self.budget.enabled:
+                    remaining = self.budget.input_tokens - anchor.total_tokens
+                    return anchor.total_tokens + await count_suffix(messages, anchor.message_count, remaining)
+                return anchor.total_tokens + await self._count_slice(messages[anchor.message_count :])
         return await self.token_counter.count(messages)
+
+    async def _count_slice(self, messages: list[Message]) -> int:
+        count = getattr(self.token_counter, "count_slice", self.token_counter.count)
+        return await count(messages)
 
     async def _fit_messages_to_budget_async(
         self,
@@ -1387,127 +1105,67 @@ class ContextCompactor:
         if max_tokens <= 0 or not messages:
             return []
 
-        copied = _copy_messages(messages)
-        if await self._count_messages_async(copied) <= max_tokens:
-            return copied
+        if await self._count_slice(messages) <= max_tokens:
+            return _copy_messages(messages)
 
-        selected: list[Message] = []
-        used_tokens = 0
+        if not keep_tail:
+            return await self._fit_prefix(messages, max_tokens)
 
-        if keep_tail:
-            end = len(copied)
-            while end > 0:
-                start = _tail_unit_start(copied, end)
-                unit = copied[start:end]
-                unit_tokens = await self._count_messages_async(unit)
-                remaining = max_tokens - used_tokens
-                if remaining <= 0:
+        # Advance the boundary first, then copy the retained suffix once.
+        remaining = max_tokens
+        end = len(messages)
+        while end > 0 and remaining > 0:
+            start = _tail_unit_start(messages, end)
+            unit = messages[start:end]
+            tokens = await self._count_slice(unit)
+            if tokens > remaining:
+                if end < len(messages):
                     break
-                if unit_tokens <= remaining:
-                    selected[0:0] = _copy_messages(unit)
-                    used_tokens += unit_tokens
-                    end = start
-                    continue
-                if not selected:
-                    truncated = await self._fit_unit_to_budget_async(unit, remaining, keep_tail=True)
-                    selected[0:0] = truncated
-                break
-            return selected
+                # Only the newest unit can be shortened. A multi-message unit
+                # starts with an assistant tool call, which must stay intact.
+                if len(unit) == 1:
+                    message = await self._truncate_message_to_tokens_async(unit[0], remaining)
+                    return [message] if message is not None else []
+                call_tokens = await self._count_slice(unit[:1])
+                if call_tokens > remaining:
+                    return []
+                results = await self._fit_prefix(unit[1:], remaining - call_tokens)
+                return [copy_message(unit[0]), *results]
+            remaining -= tokens
+            end = start
+        return _copy_messages(messages[end:])
 
-        for message in copied:
-            remaining = max_tokens - used_tokens
+    async def _fit_prefix(self, messages: list[Message], remaining: int) -> list[Message]:
+        selected: list[Message] = []
+        for message in messages:
             if remaining <= 0:
                 break
-            message_tokens = await self._count_messages_async([message])
-            if message_tokens <= remaining:
-                selected.append(message.model_copy(deep=True))
-                used_tokens += message_tokens
-                continue
-            truncated = await self._truncate_message_to_tokens_async(message, remaining)
-            if truncated is not None:
-                selected.append(truncated)
-            break
-
-        return selected
-
-    async def _fit_unit_to_budget_async(
-        self,
-        unit: list[Message],
-        max_tokens: int,
-        *,
-        keep_tail: bool,
-    ) -> list[Message]:
-        if max_tokens <= 0 or not unit:
-            return []
-        if len(unit) == 1:
-            message = await self._truncate_message_to_tokens_async(unit[0], max_tokens)
-            return [message] if message is not None else []
-
-        if unit[0].role == "assistant" and unit[0].tool_calls:
-            assistant_tokens = await self._count_messages_async([unit[0]])
-            if assistant_tokens > max_tokens:
-                return []
-            selected = [unit[0].model_copy(deep=True)]
-            used_tokens = assistant_tokens
-            for message in unit[1:]:
-                remaining = max_tokens - used_tokens
-                if remaining <= 0:
-                    break
-                message_tokens = await self._count_messages_async([message])
-                if message_tokens <= remaining:
-                    selected.append(message.model_copy(deep=True))
-                    used_tokens += message_tokens
-                    continue
+            tokens = await self._count_slice([message])
+            if tokens > remaining:
                 truncated = await self._truncate_message_to_tokens_async(message, remaining)
                 if truncated is not None:
                     selected.append(truncated)
                 break
-            return selected
-
-        selected: list[Message] = []
-        used_tokens = 0
-        iterable = reversed(unit) if keep_tail else iter(unit)
-        for message in iterable:
-            remaining = max_tokens - used_tokens
-            if remaining <= 0:
-                break
-            message_tokens = await self._count_messages_async([message])
-            if message_tokens <= remaining:
-                if keep_tail:
-                    selected.insert(0, message.model_copy(deep=True))
-                else:
-                    selected.append(message.model_copy(deep=True))
-                used_tokens += message_tokens
-                continue
-            truncated = await self._truncate_message_to_tokens_async(message, remaining)
-            if truncated is not None:
-                if keep_tail:
-                    selected.insert(0, truncated)
-                else:
-                    selected.append(truncated)
-            break
+            selected.append(copy_message(message))
+            remaining -= tokens
         return selected
 
     async def _truncate_message_to_tokens_async(self, message: Message, max_tokens: int) -> Message | None:
         if max_tokens <= 0:
             return None
-        if await self._count_messages_async([message]) <= max_tokens:
-            return message.model_copy(deep=True)
+        if await self._count_slice([message]) <= max_tokens:
+            return copy_message(message)
 
-        copied = message.model_copy(deep=True)
+        copied = copy_message(message)
         content = copied.content
         copied.content = ""
-        fixed_tokens = await self._count_messages_async([copied])
+        fixed_tokens = await self._count_slice([copied])
         available_tokens = max_tokens - fixed_tokens
         if available_tokens <= 0:
             return None
 
         if isinstance(content, str):
-            copied.content = await self._truncate_text_to_tokens_async(
-                content,
-                available_tokens,
-                message_template=copied,
-            )
+            copied.content = await self._truncate_text_to_tokens_async(copied, content, max_tokens)
             return copied if _message_has_model_content(copied) or copied.role == "tool" else None
 
         if isinstance(content, list):
@@ -1522,12 +1180,10 @@ class ContextCompactor:
                     fitted_item = item.model_copy(deep=True)
                     probe = copied.model_copy(deep=True)
                     probe.content = [fitted_item]
-                    item_tokens = await self._count_messages_async([probe]) - fixed_tokens
+                    item_tokens = await self._count_slice([probe]) - fixed_tokens
                     if item_tokens > remaining:
-                        fitted_item.text = await self._truncate_content_item_text_async(
-                            copied,
-                            item,
-                            fixed_tokens + remaining,
+                        fitted_item.text = await self._truncate_text_to_tokens_async(
+                            copied, item.text, fixed_tokens + remaining, item=item
                         )
                         if not fitted_item.text:
                             break
@@ -1538,7 +1194,7 @@ class ContextCompactor:
                 elif isinstance(item_type, str) and item_type.startswith(("image", "file")):
                     probe = copied.model_copy(deep=True)
                     probe.content = [item]
-                    item_tokens = await self._count_messages_async([probe]) - fixed_tokens
+                    item_tokens = await self._count_slice([probe]) - fixed_tokens
                     if item_tokens > remaining:
                         continue
                     fitted_content.append(item.model_copy(deep=True))
@@ -1549,77 +1205,20 @@ class ContextCompactor:
         return None
 
     async def _truncate_text_to_tokens_async(
-        self,
-        text: str,
-        max_tokens: int,
-        message_template: Message | None = None,
+        self, message: Message, text: str, max_tokens: int, *, item: ContentElement | None = None
     ) -> str:
-        if max_tokens <= 0:
-            return ""
-
-        def probe_message(content: str) -> Message:
-            if message_template is None:
-                return Message(role="user", content=content)
-            copied = message_template.model_copy(deep=True)
-            copied.content = content
-            return copied
-
-        empty_tokens = await self._count_messages_async([probe_message("")])
-        target_total = max_tokens + empty_tokens
-        if await self._count_messages_async([probe_message(text)]) <= target_total:
-            return text
-
-        low = 0
-        high = len(text)
+        # The caller already measured the full text and found it too large.
+        low, high = 0, len(text)
         while low < high:
             mid = (low + high + 1) // 2
-            if await self._count_messages_async([probe_message(text[:mid])]) <= target_total:
+            prefix = text[:mid]
+            content = prefix if item is None else [item.model_copy(update={"text": prefix})]
+            probe = message.model_copy(update={"content": content})
+            if await self._count_slice([probe]) <= max_tokens:
                 low = mid
             else:
                 high = mid - 1
         return text[:low]
-
-    async def _truncate_content_item_text_async(
-        self,
-        message_template: Message,
-        item: typing.Any,
-        max_total_tokens: int,
-    ) -> str:
-        if max_total_tokens <= 0 or not getattr(item, "text", None):
-            return ""
-
-        def probe_message(content: str) -> Message:
-            probe_item = item.model_copy(deep=True)
-            probe_item.text = content
-            probe = message_template.model_copy(deep=True)
-            probe.content = [probe_item]
-            return probe
-
-        if await self._count_messages_async([probe_message(item.text)]) <= max_total_tokens:
-            return item.text
-
-        low = 0
-        high = len(item.text)
-        while low < high:
-            mid = (low + high + 1) // 2
-            if await self._count_messages_async([probe_message(item.text[:mid])]) <= max_total_tokens:
-                low = mid
-            else:
-                high = mid - 1
-        return item.text[:low]
-
-    def _build_summary_message(self, omitted: list[Message], summary_budget: int) -> Message | None:
-        if not omitted or summary_budget <= 0:
-            return None
-
-        summary = _attach_summary_references(
-            summarize_messages(omitted, summary_budget),
-            omitted,
-            summary_budget,
-        )
-        if not summary:
-            return None
-        return Message(role="system", content=summary)
 
     async def _build_summary_message_async(self, omitted: list[Message], summary_budget: int) -> Message | None:
         if not omitted or summary_budget <= 0:
@@ -1694,12 +1293,7 @@ def sanitize_provider_messages(messages: list[Message]) -> list[Message]:
 
 
 def summarize_messages(messages: list[Message], max_tokens: int) -> str:
-    """Create a deterministic compacted-history summary.
-
-    This is intentionally not a model call yet. It provides the same structural
-    shape as Pi compaction, while future iterations can replace the summary
-    generator with an LLM + host state checkpoint.
-    """
+    """Build the deterministic fallback when model summarization is unavailable."""
     if max_tokens <= 0:
         return ""
 
@@ -1732,48 +1326,6 @@ def summarize_messages(messages: list[Message], max_tokens: int) -> str:
         entries=entries,
     )
     return summary.render(max_tokens)
-
-
-def estimate_messages_tokens(messages: list[Message]) -> int:
-    return sum(estimate_message_tokens(message) for message in messages)
-
-
-def estimate_messages_tokens_with_anchor(messages: list[Message], anchor: ContextUsageAnchor | None) -> int:
-    if anchor is None or anchor.message_count < 0 or anchor.total_tokens <= 0 or anchor.message_count > len(messages):
-        return estimate_messages_tokens(messages)
-    return anchor.total_tokens + estimate_messages_tokens(messages[anchor.message_count :])
-
-
-def estimate_message_chars(message: Message) -> int:
-    chars = len(message.role) + 8
-    chars += _content_chars(message.content)
-    if message.name:
-        chars += len(message.name)
-    if message.tool_call_id:
-        chars += len(message.tool_call_id)
-    if message.tool_calls:
-        for tool_call in message.tool_calls:
-            chars += len(tool_call.id) + len(tool_call.type)
-            if tool_call.function:
-                chars += len(tool_call.function.name) + len(tool_call.function.arguments)
-    return chars
-
-
-def estimate_message_tokens(message: Message) -> int:
-    tokens = _chars_to_tokens(len(message.role) + 8)
-    tokens += _content_tokens(message.content)
-    if message.name:
-        tokens += estimate_text_tokens(message.name)
-    if message.tool_call_id:
-        tokens += estimate_text_tokens(message.tool_call_id)
-    if message.tool_calls:
-        for tool_call in message.tool_calls:
-            tokens += estimate_text_tokens(tool_call.id)
-            tokens += estimate_text_tokens(tool_call.type)
-            if tool_call.function:
-                tokens += estimate_text_tokens(tool_call.function.name)
-                tokens += estimate_text_tokens(tool_call.function.arguments)
-    return tokens
 
 
 def estimate_text_tokens(text: str) -> int:
@@ -1859,11 +1411,11 @@ def _last_non_empty(values: list[str | None]) -> str | None:
 
 
 def _copy_messages(messages: list[Message]) -> list[Message]:
-    return [message.model_copy(deep=True) for message in messages]
+    return [copy_message(message) for message in messages]
 
 
 def _sanitize_message(message: Message) -> Message | None:
-    copied = message.model_copy(deep=True)
+    copied = copy_message(message)
     copied.content = _sanitize_content(copied.content)
     if copied.tool_calls:
         copied.tool_calls = [
@@ -1916,34 +1468,43 @@ def _message_has_model_content(message: Message) -> bool:
     return False
 
 
-def _split_leading_prompt_messages(messages: list[Message]) -> tuple[list[Message], list[Message], list[Message]]:
-    prompt_messages: list[Message] = []
-    summary_messages: list[Message] = []
-    first_history_index = 0
-    for index, message in enumerate(messages):
-        if _is_conversation_summary_message(message):
-            summary_messages.append(message)
-            first_history_index = index + 1
-            continue
-        if message.role not in {"system", "developer"}:
-            first_history_index = index
-            break
-        prompt_messages.append(message)
-    else:
-        first_history_index = len(messages)
+def _media_parts(messages: list[Message]) -> list[ContentElement]:
+    return [
+        part
+        for message in messages
+        if isinstance(message.content, list)
+        for part in message.content
+        if part.type.startswith(("image", "file"))
+    ]
 
-    return (
-        _copy_messages(prompt_messages),
-        _copy_messages(summary_messages),
-        _copy_messages(messages[first_history_index:]),
+
+def _initial_frame(
+    prompt_messages: list[Message],
+    history_messages: list[Message],
+    current_messages: list[Message],
+    rag_messages: list[Message] | None,
+    rag_chunks: list[RagChunk] | None,
+) -> ContextFrame:
+    prompt, summaries = _partition_summary_messages(sanitize_provider_messages(prompt_messages))
+    return ContextFrame(
+        prompt=prompt,
+        history=summaries + sanitize_provider_messages(history_messages),
+        current=sanitize_provider_messages(current_messages),
+        rag=sanitize_provider_messages(rag_messages or []),
+        rag_chunks=list(rag_chunks or []),
     )
 
 
-def _split_runtime_history_and_current(messages: list[Message]) -> tuple[list[Message], list[Message]]:
-    current_start = _current_turn_tail_start(messages)
-    if current_start >= len(messages):
-        return _copy_messages(messages), []
-    return _copy_messages(messages[:current_start]), _copy_messages(messages[current_start:])
+def _runtime_frame(messages: list[Message]) -> ContextFrame:
+    # Sanitize once before slicing. This owns the messages and keeps tool calls paired with their results.
+    messages = sanitize_provider_messages(messages)
+    start = 0
+    while start < len(messages) and messages[start].role in {"system", "developer"}:
+        start += 1
+    prompt, summaries = _partition_summary_messages(messages[:start])
+    runtime = messages[start:]
+    current_start = _current_turn_tail_start(runtime)
+    return ContextFrame(prompt=prompt, history=summaries + runtime[:current_start], current=runtime[current_start:])
 
 
 def _current_turn_tail_start(messages: list[Message]) -> int:
@@ -1980,57 +1541,6 @@ def _tool_turn_tail_start(messages: list[Message]) -> int | None:
     return None
 
 
-def _content_chars(content: typing.Any) -> int:
-    if isinstance(content, str):
-        return len(content)
-    if isinstance(content, list):
-        chars = 0
-        for item in content:
-            if item.type == "text" and item.text:
-                chars += len(item.text)
-            elif item.type.startswith(("image", "file")):
-                chars += _attachment_tokens(item) * ESTIMATED_CHARS_PER_TOKEN
-        return chars
-    return 0
-
-
-def _content_tokens(content: typing.Any) -> int:
-    if isinstance(content, str):
-        return estimate_text_tokens(content)
-    if isinstance(content, list):
-        tokens = 0
-        for item in content:
-            if item.type == "text" and item.text:
-                tokens += estimate_text_tokens(item.text)
-            elif item.type.startswith(("image", "file")):
-                tokens += _attachment_tokens(item)
-        return tokens
-    return 0
-
-
-def _attachment_tokens(item: typing.Any) -> int:
-    payload_chars = 0
-    for attr in ("image_base64", "file_base64"):
-        value = getattr(item, attr, None)
-        if isinstance(value, str):
-            payload_chars += len(value)
-
-    descriptor_tokens = 0
-    for attr in ("image_url", "file_url", "file_name"):
-        value = getattr(item, attr, None)
-        if isinstance(value, str):
-            descriptor_tokens += estimate_text_tokens(value)
-
-    payload_tokens = _chars_to_tokens(payload_chars)
-    return max(ESTIMATED_ATTACHMENT_TOKENS, payload_tokens, descriptor_tokens)
-
-
-def _move_cut_before_tool_result(history: list[Message], first_kept_index: int) -> int:
-    while first_kept_index > 0 and first_kept_index < len(history) and history[first_kept_index].role == "tool":
-        first_kept_index -= 1
-    return first_kept_index
-
-
 def _partition_summary_messages(messages: list[Message]) -> tuple[list[Message], list[Message]]:
     prompts: list[Message] = []
     summaries: list[Message] = []
@@ -2039,7 +1549,7 @@ def _partition_summary_messages(messages: list[Message]) -> tuple[list[Message],
             summaries.append(message)
         else:
             prompts.append(message)
-    return _copy_messages(prompts), _copy_messages(summaries)
+    return prompts, summaries
 
 
 def _is_conversation_summary_message(message: Message) -> bool:
@@ -2290,107 +1800,6 @@ def _truncate_text_to_tokens(text: str, max_tokens: int) -> str:
     return text[:low]
 
 
-def _fit_messages_to_budget(messages: list[Message], max_tokens: int, *, keep_tail: bool) -> list[Message]:
-    if max_tokens <= 0 or not messages:
-        return []
-
-    copied = _copy_messages(messages)
-    if estimate_messages_tokens(copied) <= max_tokens:
-        return copied
-
-    selected: list[Message] = []
-    used_tokens = 0
-
-    if keep_tail:
-        end = len(copied)
-        while end > 0:
-            start = _tail_unit_start(copied, end)
-            unit = copied[start:end]
-            unit_tokens = estimate_messages_tokens(unit)
-            remaining = max_tokens - used_tokens
-            if remaining <= 0:
-                break
-            if unit_tokens <= remaining:
-                selected[0:0] = _copy_messages(unit)
-                used_tokens += unit_tokens
-                end = start
-                continue
-            if not selected:
-                truncated = _fit_unit_to_budget(unit, remaining, keep_tail=True)
-                selected[0:0] = truncated
-            break
-        return selected
-
-    for message in copied:
-        remaining = max_tokens - used_tokens
-        if remaining <= 0:
-            break
-        message_tokens = estimate_message_tokens(message)
-        if message_tokens <= remaining:
-            selected.append(message.model_copy(deep=True))
-            used_tokens += message_tokens
-            continue
-        truncated = _truncate_message_to_tokens(message, remaining)
-        if truncated is not None:
-            selected.append(truncated)
-        break
-
-    return selected
-
-
-def _fit_unit_to_budget(unit: list[Message], max_tokens: int, *, keep_tail: bool) -> list[Message]:
-    if max_tokens <= 0 or not unit:
-        return []
-    if len(unit) == 1:
-        message = _truncate_message_to_tokens(unit[0], max_tokens)
-        return [message] if message is not None else []
-
-    if unit[0].role == "assistant" and unit[0].tool_calls:
-        assistant_tokens = estimate_message_tokens(unit[0])
-        if assistant_tokens > max_tokens:
-            return []
-        selected = [unit[0].model_copy(deep=True)]
-        used_tokens = assistant_tokens
-        for message in unit[1:]:
-            remaining = max_tokens - used_tokens
-            if remaining <= 0:
-                break
-            message_tokens = estimate_message_tokens(message)
-            if message_tokens <= remaining:
-                selected.append(message.model_copy(deep=True))
-                used_tokens += message_tokens
-                continue
-            truncated = _truncate_message_to_tokens(message, remaining)
-            if truncated is not None:
-                selected.append(truncated)
-            break
-        return selected
-
-    selected: list[Message] = []
-    used_tokens = 0
-    iterable = reversed(unit) if keep_tail else iter(unit)
-    for message in iterable:
-        remaining = max_tokens - used_tokens
-        if remaining <= 0:
-            break
-        message_tokens = estimate_message_tokens(message)
-        if message_tokens <= remaining:
-            if keep_tail:
-                selected.insert(0, message.model_copy(deep=True))
-            else:
-                selected.append(message.model_copy(deep=True))
-            used_tokens += message_tokens
-            continue
-        truncated = _truncate_message_to_tokens(message, remaining)
-        if truncated is not None:
-            if keep_tail:
-                selected.insert(0, truncated)
-            else:
-                selected.append(truncated)
-        break
-    return selected
-
-
 def _tail_unit_start(messages: list[Message], end: int) -> int:
     index = end - 1
     while index > 0 and messages[index].role == "tool":
@@ -2398,68 +1807,6 @@ def _tail_unit_start(messages: list[Message], end: int) -> int:
     if index >= 0 and messages[index].role == "assistant" and messages[index].tool_calls:
         return index
     return end - 1
-
-
-def _truncate_message_to_tokens(message: Message, max_tokens: int) -> Message | None:
-    if max_tokens <= 0:
-        return None
-    if estimate_message_tokens(message) <= max_tokens:
-        return message.model_copy(deep=True)
-
-    copied = message.model_copy(deep=True)
-    content = copied.content
-    copied.content = ""
-    fixed_tokens = estimate_message_tokens(copied)
-    available_tokens = max_tokens - fixed_tokens
-    if available_tokens <= 0:
-        return None
-
-    if isinstance(content, str):
-        copied.content = _truncate_text_to_tokens(content, available_tokens)
-        return copied if _message_has_model_content(copied) or copied.role == "tool" else None
-
-    if isinstance(content, list):
-        fitted_content = []
-        used_tokens = 0
-        for item in content:
-            remaining = available_tokens - used_tokens
-            if remaining <= 0:
-                break
-            item_type = getattr(item, "type", "")
-            if item_type == "text" and getattr(item, "text", None):
-                item_tokens = estimate_text_tokens(item.text)
-                fitted_item = item.model_copy(deep=True)
-                if item_tokens > remaining:
-                    fitted_item.text = _truncate_text_to_tokens(item.text, remaining)
-                    if not fitted_item.text:
-                        break
-                    fitted_content.append(fitted_item)
-                    break
-                fitted_content.append(fitted_item)
-                used_tokens += item_tokens
-            elif isinstance(item_type, str) and item_type.startswith(("image", "file")):
-                item_tokens = _attachment_tokens(item)
-                if item_tokens > remaining:
-                    continue
-                fitted_content.append(item.model_copy(deep=True))
-                used_tokens += item_tokens
-        copied.content = fitted_content
-        return copied if _message_has_model_content(copied) or copied.role == "tool" else None
-
-    return None
-
-
-def _truncate_text(text: str, max_chars: int) -> str:
-    if max_chars <= 0:
-        return ""
-    if len(text) <= max_chars:
-        return text
-    if max_chars <= 32:
-        return text[:max_chars]
-
-    omitted = len(text) - max_chars
-    suffix = f"\n[... {omitted} characters compacted]"
-    return text[: max_chars - len(suffix)] + suffix
 
 
 def _runtime_context_window_tokens(metadata: dict[str, typing.Any]) -> int | None:

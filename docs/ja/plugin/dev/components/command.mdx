@@ -53,6 +53,33 @@ execution:
     attr: Info  # コマンドハンドラクラス名、info.pyのクラス名と一致
 ```
 
+## 選択した Runner 専用のコマンド
+
+このプラグインの `default` Runner を使用するチャットや Agent でのみ `/sessions` を有効にするには、同じプラグインに Command コンポーネントを追加します。`spec.runner` に Runner コンポーネントのローカル名を指定し、処理を `sessions.py` に記述します。
+
+```yaml
+apiVersion: v1
+kind: Command
+metadata:
+  name: sessions
+  label: { en_US: Sessions, zh_Hans: 会话, ja_JP: セッション }
+  description: { en_US: List sessions, zh_Hans: 查看会话, ja_JP: セッション一覧 }
+spec:
+  runner: default
+execution:
+  python:
+    path: sessions.py
+    attr: Sessions
+```
+
+`/sessions` と次のターンで同じセッション選択を共有する場合は、[Runner のセッション管理](/ja/plugin/dev/components/runner)を使います。同じ Runner で両方の方法を使って同名のコマンドを宣言すると登録に失敗します。
+
+Core はメッセージごとにルートと有効なプラグインを確認します。別のプラグインの `default` Runner に切り替えると、このコマンドは照合対象にも `/help` にも含まれません。ルートがない場合、Runner が利用できない場合、指定が不正な場合も同様です。このフィールドを省略すると通常のプラグインコマンドとして動作します。
+
+ボットのプレフィックス、システムコマンドの優先順位、プラグインの順序、送信者の権限が適用されます。管理者専用にするには `plugin_permissions["author/plugin/sessions"]` を `admins` に設定します。Runner の指定によって権限が追加されることはありません。ボット共通のプラットフォームメニューには登録されません。Core は通常の Command ハンドラーに `ExecuteContext` を渡し、プラグインがセッションの保存と処理を担当します。
+
+旧バージョンの Core はこのフィールドを無視し、プラグインが有効なすべてのルートでコマンドを実行できる場合があります。機密性の高い操作を提供する前に Core の対応を確認してください。
+
 ## コマンドの一致と適用
 
 - コマンドは `message.received` にのみ適用され、「プレフィックス + 登録済みコマンド名」で**ルートのルールより先に**照合されます。一致したコマンドはそのまま実行され、チャット、Agent、プラグイン処理には渡されません。

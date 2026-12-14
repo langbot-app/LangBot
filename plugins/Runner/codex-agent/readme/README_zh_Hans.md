@@ -2,6 +2,10 @@
 
 Codex Agent 通过 Codex app-server JSON-RPC 协议把 Codex CLI 接入 LangBot 运行器。它支持本机、SSH 和用户侧 daemon 三种运行位置，并通过受控 MCP 配置向 Codex 提供当前运行授权的 LangBot 工具与资源。
 
+## 定时任务
+
+收到 Core 调度器发出的 `schedule.triggered` 事件时，运行器把任务及其来源作为本轮用户级数据传入，不增加工具或权限。内部任务只要求返回交付结果。仅在调度器允许静默时，才会提示模型可返回 `[NO_REPLY]`。无人值守运行前，请确认执行账号和工作目录。本地线程管理仅限已授权的私聊，不接受定时事件。
+
 ## 运行器 ID
 
 `plugin:langbot-team/CodexAgent/default`
@@ -46,6 +50,8 @@ Codex Agent 通过 Codex app-server JSON-RPC 协议把 Codex CLI 接入 LangBot 
 | `timeout` | 运行超时秒数 |
 | `streaming` | 是否输出流式增量 |
 | `reuse-session` | 是否恢复 Codex thread |
+| `desktop-owners-json` | 机器人 UUID 到可信私聊用户 ID 的映射，默认留空 |
+| `desktop-queue` | 允许消息转交给持有会话的客户端，默认关闭 |
 | `approval-policy` | Codex 原生命令和文件修改的审批策略 |
 | `sandbox-mode` | Codex 沙箱模式 |
 | `knowledge-bases` | 允许当前 runner 检索的 LangBot 知识库 |
@@ -87,3 +93,15 @@ uv run --no-sync ruff check .
 
 
 > Shared runtime / daemon upgrade: [required setup and safety contract](../README.md#shared-worker-candidate--daemon-upgrade). Shared 模式必须配置独立强 token 和端口；默认本地工作目录为 `/data/workspace`。请同时升级 daemon.py 与完整 pkg 目录；旧客户端不兼容。
+
+## 私聊接续本机会话
+
+仅适用于单人独享的本机部署。每个获准的账号都能访问本机用户的历史项目，包括工作目录之外的会话。请保留机器人私聊白名单，关闭消息聚合，逐条发送指令。
+
+选择本地运行器，保持会话复用，模型留空，思考深度、沙箱和审批策略设为 `inherit`，关闭 LangBot 资源并清空附加 MCP 服务。在高级配置的 `desktop-owners-json` 中填入机器人 UUID 和对应私聊用户 ID，例如 `{"bot-uuid":"sender-id"}`。留空时关闭此功能。启用后直接使用已登录的 `CODEX_HOME`，需要支持会话列表、轮次、排队和设置接口的 CLI。
+
+- `/sessions 关键词 --page 2` 按标题和目录查询，`/resume 2` 选择最近一页的第 2 条。编号有效期 30 分钟，也可指定完整会话 ID。
+- `/current` 查看当前会话，`/back` 返回，`/codex new` 让下一条消息开启新会话。
+- `/models` 列出模型，`/codex model` 查看设置，`/codex model 模型名` 切换。用 `/effort high`、`/fast on` 或 `/fast off` 调整。Fast 可能消耗更多额度。内置命令优先，冲突时请加 `/codex` 前缀。
+
+各私聊分别保存选中的会话。同一会话的设置在各端共享。可选开启 `desktop-queue`，让已打开空闲会话的客户端接收普通消息。执行权限和审批由该客户端决定。设置变更不能排队。若投递状态未知，请先检查原会话，避免重复执行。更换使用人前请清空账号配置并新建 LangBot 会话。

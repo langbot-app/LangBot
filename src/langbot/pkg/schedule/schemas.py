@@ -37,6 +37,9 @@ class AgentActionSpec(BaseModel):
     type: Literal['agent']
     agent_uuid: str = Field(min_length=1, max_length=255)
     prompt_template: str = Field(min_length=1, max_length=100_000)
+    requested_tools: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=list, max_length=32
+    )
     conversation_mode: Literal['isolated', 'target_session'] = 'isolated'
     artifact_ids: list[str] = Field(default_factory=list)
     response_delivery: ResponseDelivery = Field(default_factory=ResponseDelivery)
@@ -130,6 +133,22 @@ class WorkflowActionSpec(BaseModel):
     start_step_id: str | None = Field(default=None, min_length=1, max_length=255)
     bot_uuid: str | None = Field(default=None, max_length=255)
     targets: list[dict] = Field(default_factory=list)
+    input_text: str | None = Field(default=None, min_length=1, max_length=100_000)
+    expected_updated_at: str | None = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode='after')
+    def _isolated_message(self):
+        if self.input_text is not None:
+            if (
+                not self.input_text.strip()
+                or self.bot_uuid is not None
+                or self.targets
+                or self.start_step_id is not None
+            ):
+                raise ValueError('Workflow input needs a non-empty message and an isolated message start')
+        elif self.expected_updated_at is not None:
+            raise ValueError('expected_updated_at requires input_text')
+        return self
 
 
 class PluginHandlerActionSpec(BaseModel):

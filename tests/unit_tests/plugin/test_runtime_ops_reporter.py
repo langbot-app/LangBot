@@ -142,9 +142,7 @@ class TestSampleAssembly:
     def test_build_payload_matches_contract(self):
         desired = {
             'inst-dedicated': make_desired_state('ws-1', PluginExecutionMode.DEDICATED),
-            'inst-shared-off': make_desired_state(
-                'ws-2', PluginExecutionMode.SHARED_CERTIFIED, enabled=False
-            ),
+            'inst-shared-off': make_desired_state('ws-2', PluginExecutionMode.SHARED_CERTIFIED, enabled=False),
             'inst-shared-on': make_desired_state('ws-3', PluginExecutionMode.SHARED_CERTIFIED),
         }
         failures = {
@@ -341,3 +339,86 @@ def test_payload_never_contains_a_control_token(monkeypatch):
 
     assert 'runtime-control-secret' not in serialized
     assert 'space-control-plane-secret' not in serialized
+
+
+def _box_service(summary: dict, readiness_url: str | None = 'http://box:5410/readyz') -> SimpleNamespace:
+    return SimpleNamespace(runtime_ops_summary=lambda: dict(summary), runtime_readiness_url=lambda: readiness_url)
+
+
+class TestBoxSection:
+    @pytest.mark.asyncio
+    async def test_sample_carries_core_view_and_box_readiness(self):
+        app = make_app()
+        app.box_service = _box_service({'enabled': True, 'available': True})
+        reporter = RuntimeOpsReporter(app)
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            if request.url.path == '/readyz':
+                return httpx.Response(503, json={'ready': False, 'facts': {'sessions': {'total': 2}}})
+            return httpx.Response(200, json={'live': True})
+
+        reporter._client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        await reporter._collect_and_send()
+
+        assert [r.url.host for r in requests if r.url.path == '/readyz'] == ['box']
+        payload = json.loads(requests[-1].content)
+        assert payload['box']['core'] == {'enabled': True, 'available': True}
+        assert payload['box']['probe']['status_code'] == 503
+        assert payload['box']['readiness']['facts']['sessions']['total'] == 2
+        await reporter.stop()
+
+    @pytest.mark.asyncio
+    async def test_disabled_box_is_reported_without_probe(self):
+        app = make_app()
+        app.box_service = _box_service({'enabled': False, 'available': False})
+        reporter = RuntimeOpsReporter(app)
+        requests = []
+
+        def respond(request):
+            requests.append(request)
+            return httpx.Response(200, json={})
+
+        reporter._client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        await reporter._collect_and_send()
+
+        assert all(r.url.path != '/readyz' for r in requests)
+        assert json.loads(requests[-1].content)['box'] == {'core': {'enabled': False, 'available': False}}
+        await reporter.stop()
+
+    @pytest.mark.asyncio
+    async def test_probe_failure_never_blocks_the_sample(self):
+        app = make_app()
+        app.box_service = _box_service({'enabled': True, 'available': False})
+        reporter = RuntimeOpsReporter(app)
+        posted = []
+
+        def respond(request):
+            if request.url.path == '/readyz':
+                raise httpx.ConnectError('refused')
+            if request.method == 'POST':
+                posted.append(request)
+            return httpx.Response(200, json={})
+
+        reporter._client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        await reporter._collect_and_send()
+
+        box = json.loads(posted[-1].content)['box']
+        assert 'refused' in box['probe']['error']
+        assert 'readiness' not in box
+        await reporter.stop()
+
+
+def test_sample_carries_tombstone_summary(monkeypatch):
+    from langbot.pkg.plugin import tombstone
+
+    app = make_app()
+    app.instance_config.data['plugin']['tombstone'] = {'enabled': True, 'dry_run': False, 'idle_days': 3}
+    monkeypatch.setitem(tombstone._STATS, 'last_sweep', {'workspaces_scanned': 10, 'tombstoned_installations': 4})
+    payload = RuntimeOpsReporter(app).build_payload({})
+
+    summary = payload['core']['tombstone']
+    assert summary['enabled'] is True and summary['dry_run'] is False
+    assert summary['idle_days_source'] == 'entitlement'
+    assert summary['last_sweep']['tombstoned_installations'] == 4

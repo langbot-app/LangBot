@@ -21,7 +21,7 @@ jobs:
   playwright-smoke:
     name: Playwright Smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: web
@@ -60,7 +60,30 @@ jobs:
       - name: Playwright browser checks against Vite dev server
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         # This suite uses test-only source fixtures that are not in the production bundle.
-        run: pnpm test:e2e
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: frontend-junit.xml
+        run: pnpm test:e2e --reporter=github,list,junit
+      - name: Require scheduled task browser evidence
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
+        run: |
+          # Only the schedule spec is mandatory without skips in the full browser report.
+          python3 - <<'PY_SCHEDULES'
+          from xml.etree import ElementTree as ET
+
+          report = ET.parse('frontend-junit.xml')
+          schedules = ET.Element('testsuites')
+          # Playwright names the file relative to testDir and emits one suite per project.
+          for suite in report.iter('testsuite'):
+              name = suite.get('name', '').replace('\\', '/')
+              if name != 'schedules.spec.ts' and not ('/' + name).endswith('/tests/e2e/schedules.spec.ts'):
+                  continue
+              cases = suite.findall('testcase')
+              if not cases or len(cases) != int(suite.attrib['tests']):
+                  raise SystemExit('Incomplete schedules.spec.ts browser evidence')
+              schedules.append(suite)
+          ET.ElementTree(schedules).write('schedules-junit.xml', encoding='utf-8')
+          PY_SCHEDULES
+          python3 ../tools/verify_junit.py schedules-junit.xml
       - name: Production bundle (daily and manual)
         if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' }}
         run: pnpm build
@@ -71,4 +94,6 @@ jobs:
           path: |
             web/playwright-report
             web/test-results
-          if-no-files-found: ignore
+            web/frontend-junit.xml
+            web/schedules-junit.xml
+          if-no-files-found: error

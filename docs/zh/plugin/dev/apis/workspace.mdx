@@ -46,7 +46,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 运行器通过 `ctx.api.workspace` 拿到与本次运行绑定的代理。它提供相同的方法，也由相同的安装授权控制；区别在于 LangBot 会把每次调用记录到当前运行下。
 
-发起本次运行的 Agent 或聊天，可能限定了模型应当看到哪些工作区操作，这个选择通过 `ctx.resources.workspace_operations` 传入。如果运行器要把工作区操作作为工具提供给模型，应当只提供这些操作；列表为空时，一个都不要提供。LangBot 内置的 LocalAgent 就是这样做的。
+通用 Runner 可用 `workspace_operations: ['*']` 让用户从完整的公开插件目录中选择。先在「插件权限」中授权，例如 `bot.list` 和 `skill.create`，再在 Agent 或聊天中勾选需要的操作。模型只能看到 `ctx.resources.workspace_operations` 中的交集，空列表表示没有可用操作。自建工具桥用 `await ctx.api.workspace.call_selected(operation_id, arguments)` 调用，Core 会再次校验本轮选择和当前安装授权。
 
 ## 返回结果与错误
 
@@ -70,6 +70,8 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 | `application_error` | 操作已执行但失败，`message` 中说明原因。 |
 
 权限不足是预料之中的情况，因为成员可能只授予插件所声明权限的一部分。遇到时应说明缺少什么，而不是让整个命令或运行失败。
+
+定时 Agent 任务的一次执行结束后，`schedule.runs` 可返回 `agent_run_id`。插件另获 `agent.runs.events` 授权后，可用 Agent ID 作为 `processor_id`、该字段作为 `run_id` 查询事件。旧记录或未启动 Agent 的执行可能没有关联 ID。 对于正在执行或缺少关联的历史记录，可另行申请 `agent.runs.list`，在同一 Agent 的运行列表中精确匹配 `event_id`（`schedule:<定时执行 UUID>`）。仅凭时间无法确定对应关系。
 
 ## 选择要声明的操作
 
@@ -399,3 +401,9 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 `workspace.language.get` 返回 `{"language": "zh_Hans", "supported_languages": [...]}`。`language` 是工作区设置中的消息语言（默认 `en_US`），与成员个人的 WebUI 语言无关。插件和 Agent 可据此本地化回复与生成内容；修改语言仍只能由成员操作。
 
 会话推送链接：`bot.push_webhook.list` 仅向工作区助手提供不含凭据的元数据。创建、修改、轮换、测试和删除属于管理操作，不是可授予插件的权限。
+
+## 在智能体定时任务中选择工具
+
+登录成员新建的独立 Agent 定时任务仅能使用 Agent 在 `allowed_tools` 中明确勾选且 Runner 已获授权的工具。提供非空 `requested_tools`（最多 32 个）可以进一步缩小范围。「全部工具」不会自动授予定时调用权限。使用 API Key 创建的任务、历史任务及来源不明的任务不继承成员权限。插件创建的任务只能申请同一安装的回调工具，且仍需 Agent 明确勾选。
+
+工具可通过 `session.host_trigger` 区分实时会话 `bot_message`、成员定时任务 `member_schedule` 和其他独立调度 `schedule`。Core 提供的 `scheduled_agent_id`、`schedule_task_uuid`、`schedule_run_uuid` 和 `schedule_occurrence_key` 分别标识执行者、任务、执行和触发批次。重试沿用同一批次。缺失字段按来源不明处理，这些标识本身不授予权限。

@@ -172,6 +172,36 @@ test('pending installations keep grants and preselect every grantable permission
   );
 });
 
+test('catalog operations keep previous grants and require an explicit choice for additions', () => {
+  const operation = {
+    category: 'workspace_operations',
+    grantable: true,
+    opt_in: true,
+  };
+  const pending = {
+    ...state,
+    pending_confirmation: true,
+    permissions: [
+      { ...operation, id: 'bot.list', granted: true },
+      { ...operation, id: 'agent.create', granted: false },
+      { ...operation, id: 'bot.delete', granted: false },
+      {
+        id: 'sandbox',
+        category: 'capabilities',
+        grantable: true,
+        granted: false,
+      },
+    ],
+  };
+  const selection = initialPermissionSelection(pending);
+  assert.deepEqual([...selection], ['bot.list', 'sandbox']);
+  selection.add('agent.create');
+  assert.deepEqual(
+    permissionGrantRequest(pending, selection, true).workspace_operations,
+    ['bot.list', 'agent.create'],
+  );
+});
+
 test('all eight permission dictionaries expose matching translation keys', () => {
   const localeDirectory = new URL(
     '../../src/i18n/locales/plugin-permissions/',

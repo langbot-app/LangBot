@@ -53,6 +53,33 @@ execution:
     attr: Info  # 命令处理程序的类名，与 info.py 中的类名一致
 ```
 
+## 为指定运行器声明命令
+
+如果希望只有使用本插件 `default` 运行器的聊天或智能体才能匹配 `/sessions`，可以在同一插件中添加命令组件，将 `spec.runner` 设为运行器组件的本地名称。处理逻辑写在 `sessions.py` 中。
+
+```yaml
+apiVersion: v1
+kind: Command
+metadata:
+  name: sessions
+  label: { en_US: Sessions, zh_Hans: 会话, ja_JP: セッション }
+  description: { en_US: List sessions, zh_Hans: 查看会话, ja_JP: セッション一覧 }
+spec:
+  runner: default
+execution:
+  python:
+    path: sessions.py
+    attr: Sessions
+```
+
+若希望 `/sessions` 和运行器下一轮对话共享会话选择，请使用[运行器会话管理](/zh/plugin/dev/components/runner)。在同一运行器中用两种方式重复声明同名命令会导致注册失败。
+
+Core 逐条消息检查所选路由和已启用的插件。即使其他插件也有名为 `default` 的运行器，切换到它后，这条命令也不会参与匹配或出现在 `/help` 里。路由缺失、运行器不可用或声明无效时同样如此。省略该字段即可保留普通插件命令的行为。
+
+命令沿用机器人的前缀、系统命令优先级、插件顺序和发送者权限。敏感操作可将 `plugin_permissions["author/plugin/sessions"]` 设为 `admins`。指定运行器不会授予额外权限。此类命令不加入机器人全局平台菜单。命中后，Core 将 `ExecuteContext` 交给标准命令处理函数，会话存储和业务逻辑由插件负责。
+
+旧版 Core 会忽略这个字段，可能在所有启用了该插件的路由中匹配此命令。发布包含敏感操作的插件前，请确保部署的 Core 支持该字段。
+
 ## 命令如何匹配与生效
 
 - 只对 `message.received` 生效，按「前缀 + 已注册的命令名」匹配，**先于路由规则**；命中后直接执行命令，不交给聊天、Agent 或插件处理器。

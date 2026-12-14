@@ -36,7 +36,12 @@ def chain(text):
 
 @pytest.mark.parametrize('name', OMNI_NAMES)
 def test_omni_config_contains_mainline_options_and_help(name):
-    legacy = yaml.safe_load((PLATFORM / 'sources' / f'{name}.yaml').read_text())['spec']
+    legacy_path = PLATFORM / 'sources' / f'{name}.yaml'
+    if not legacy_path.exists():
+        # A platform that only ever existed as an Omni adapter has no frozen legacy
+        # source to stay compatible with; pkg/platform/sources/ is closed to new adapters.
+        pytest.skip('Omni-only adapter: there is no legacy manifest to stay compatible with')
+    legacy = yaml.safe_load(legacy_path.read_text())['spec']
     omni = yaml.safe_load((PLATFORM / 'adapters' / name / 'manifest.yaml').read_text())['spec']
     retired = {'lark': {'bot_name'}, 'aiocqhttp': {'host', 'port'}}.get(name, set())
     if name == 'aiocqhttp':
