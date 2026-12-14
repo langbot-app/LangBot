@@ -447,6 +447,12 @@ class BoxRuntime:
         self.event_loop_monitor = EventLoopLagMonitor()
         self.started_at = dt.datetime.now(dt.timezone.utc)
         self.event_counts = BoundedCounter()
+        # Shared by every backend instance, including the per-session E2B
+        # backends created for Workspace or platform connection configs.
+        self.backend_event_counts = BoundedCounter()
+        for candidate in self.backends:
+            if hasattr(candidate, "event_counts"):
+                candidate.event_counts = self.backend_event_counts
         self._refresh_admission_policy()
 
     def _create_e2b_backend(self, logger: logging.Logger) -> "E2BSandboxBackend | None":
@@ -2962,7 +2968,6 @@ done
         grant_expiries = [grant.expires_at for grant in self._admission_grants.values()]
         policy = self._admission_policy
         backend = self._backend
-        backend_counts = getattr(backend, "event_counts", None)
         return {
             "sdk_version": __version__,
             "started_at": self.started_at.isoformat(),
@@ -3015,11 +3020,7 @@ done
             },
             "usage_outbox": {"pending": outbox_pending, "error": outbox_error},
             "counters": self.event_counts.snapshot(),
-            "backend_counters": (
-                backend_counts.snapshot()
-                if isinstance(backend_counts, BoundedCounter)
-                else {}
-            ),
+            "backend_counters": self.backend_event_counts.snapshot(),
         }
 
     async def get_readiness(self, *, force: bool = False) -> dict:
@@ -4040,6 +4041,7 @@ done
 
                 backend = E2BSandboxBackend(self.logger, connection_config=e2b_config)
                 backend.instance_id = self.instance_id
+                backend.event_counts = self.backend_event_counts
                 await backend.initialize()
                 return backend
             async with self._backend_lock:
