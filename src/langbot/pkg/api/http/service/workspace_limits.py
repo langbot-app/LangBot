@@ -40,3 +40,36 @@ async def workspace_limits(ap, workspace_uuid: str, *, minimum_revision: int = 0
         raise EntitlementUnavailableError('Workspace entitlement resolver is unavailable')
     snapshot = await resolver.resolve(workspace_uuid, minimum_revision=minimum_revision)
     return entitlement_limitation(snapshot)
+
+
+async def _processor_count(service, context, kind: str) -> int:
+    rows = await (service.get_pipelines(context) if kind == 'pipeline' else service.get_workflows(context))
+    return len(rows)
+
+
+async def ensure_processor_capacity(ap, context, workspace_uuid: str, kind: str, service) -> None:
+    """Raise ``ValueError`` when one more pipeline or workflow exceeds the quota.
+
+    ``service`` is the calling Pipeline/Workflow service, which counts its own
+    kind. Cloud plans sell a single processor quota (``pipelines.max``) that
+    covers pipelines and workflows together, so both kinds count against it.
+    Self-hosted instances keep separate ``max_pipelines`` and ``max_workflows``.
+    """
+
+    limitation = await workspace_limits(ap, workspace_uuid)
+    if getattr(getattr(ap, 'deployment', None), 'mode', None) == 'cloud':
+        limit = limitation.get('max_pipelines', -1)
+        if limit < 0:
+            return
+        other_kind = 'workflow' if kind == 'pipeline' else 'pipeline'
+        other = getattr(ap, f'{other_kind}_service', None)
+        if other is None:
+            raise RuntimeError(f'{other_kind} service is unavailable for the processor quota')
+        count = await _processor_count(service, context, kind) + await _processor_count(other, context, other_kind)
+        if count >= limit:
+            raise ValueError(f'Maximum number of processors ({limit}) reached')
+        return
+
+    limit = limitation.get('max_pipelines' if kind == 'pipeline' else 'max_workflows', -1)
+    if limit >= 0 and await _processor_count(service, context, kind) >= limit:
+        raise ValueError(f'Maximum number of {kind}s ({limit}) reached')

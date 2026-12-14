@@ -55,6 +55,23 @@ const zhHant = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: '獨立環境',
+      description: '需要獨享的執行環境？可以在 LangBot Space 訂閱獨立環境。',
+      isolated: '獨享 LangBot 執行個體，資料庫和儲存空間與其他工作區隔離',
+      publicUrl: '附帶公網存取位址，24×7 不間斷處理訊息',
+      business: '適合正式業務和長期穩定運作',
+      cta: '查看獨立環境方案',
+    },
+    sandboxHelp:
+      'Agent 和工作區助手可以在沙箱中執行程式碼、處理檔案。每個沙箱 1 vCPU / 512 MiB，依實際執行秒數扣除點數，暫停期間不計費；接入自有 E2B 時不消耗平台點數。',
+    sandboxScopeCustom:
+      '可以在聊天應用中設定沙箱重用範圍，例如每個會話一個沙箱。',
+    sandboxScopeGlobal: '工作區內所有 Agent 和助手共用一個沙箱。',
+    sandboxLabel: '雲端沙箱',
+    sandboxNone: '不含平台雲端沙箱',
+    sandbox: '雲端沙箱 · 最多同時執行 {{count}} 個',
+    annualSave: '-17%',
     subscriptionUnavailable: '暫不可訂閱',
     subscriptionUnavailableHint:
       '此方案暫不接受新訂閱，請選擇其他方案。既有訂閱和已簽約的自動續費不受影響。',
@@ -108,9 +125,10 @@ const zhHant = {
     retention: '訊息記錄保留 {{count}} 天',
     retentionLabel: '訊息記錄保留時間',
     retentionHelp: '超過保留時間的訊息記錄會自動清理。',
-    credits: '每月贈送 {{count}} 模型積分',
-    creditsLabel: '每月贈送積分',
-    creditsHelp: '每個訂閱月自動發放，年付方案同樣按月發放。',
+    credits: '每月贈送 {{count}} 點數',
+    creditsLabel: '點數',
+    creditsHelp:
+      '每個訂閱月自動發放，年繳方案同樣按月發放。點數可用於 LangBot Models 模型呼叫、聯網搜尋和平台雲端沙箱。用完後可以在 LangBot Space 儲值，模型也可以改用自行接入的供應商。',
     platforms: '支援主流平台',
     excludedPlatforms: '不支援：{{platforms}}',
     allPlatforms: '支援目前所有可用平台',
@@ -1570,7 +1588,7 @@ const zhHant = {
     },
     langbotModels: 'LangBot 模型',
     spaceTrialTooltip:
-      '免費試用積分已就緒！使用 LangBot 帳號登入即可零設定使用雲端模型。',
+      '免費試用點數已就緒！透過 LangBot 帳號登入即可零設定使用雲端模型，點數也可用於聯網搜尋。',
     unlockModels: '登入以使用',
     editProvider: '編輯供應商',
     addProvider: '新增供應商',
@@ -4021,10 +4039,10 @@ const zhHant = {
     adminAccountNote: '您在此處初始化使用的帳號將作為管理員帳號',
     register: '註冊',
     initWithSpace: '透過 LangBot 帳號初始化',
-    spaceRecommended: '推薦：使用官方提供的穩定模型 API 和雲服務',
+    spaceRecommended: '推薦：使用官方模型 API、聯網搜尋等雲端服務',
     spaceInfoTip1: 'Space 提供統一的帳戶鑑權服務，不會上傳您的任何敏感資訊。',
     spaceInfoTip2:
-      '使用 LangBot 帳號登入可使用 LangBot Models 等雲服務，您將會獲得一定的免費模型調用額度幫助您快速起步。',
+      '使用 LangBot 帳號登入後，可以用點數呼叫 LangBot Models 和聯網搜尋，並獲得一定的免費點數協助你快速起步。',
     spaceInfoTip3:
       '登入方式不會影響其他功能，您在任何情況下都可以配置使用其他來源的模型。',
     registerLocal: '註冊本地帳號',
@@ -4109,7 +4127,8 @@ const zhHant = {
     spaceStatus: 'LangBot 帳號',
     spaceBound: '已綁定',
     spaceNotBound: '未綁定',
-    spaceBoundDescription: '已綁定 LangBot 帳號，可使用官方模型 API 和雲服務',
+    spaceBoundDescription:
+      '已綁定 LangBot 帳號，可使用官方模型 API、聯網搜尋等雲端服務',
     bindSpace: '綁定 LangBot 帳號',
     bindSpaceDescription: '綁定後可使用官方模型 API 和雲服務',
     bindSpaceButton: '綁定',

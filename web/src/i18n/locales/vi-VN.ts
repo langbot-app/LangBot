@@ -57,6 +57,26 @@ const viVN = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: 'Môi trường riêng',
+      description:
+        'Cần môi trường của riêng bạn? Đăng ký môi trường riêng trên LangBot Space.',
+      isolated:
+        'Phiên bản LangBot riêng, cơ sở dữ liệu và lưu trữ tách biệt với không gian khác',
+      publicUrl: 'Có URL công khai riêng, xử lý tin nhắn 24/7',
+      business: 'Phù hợp cho vận hành chính thức và lâu dài',
+      cta: 'Xem gói môi trường riêng',
+    },
+    sandboxHelp:
+      'Agent và trợ lý có thể chạy mã và xử lý tệp trong sandbox. Mỗi sandbox có 1 vCPU / 512 MiB, trừ tín dụng theo số giây chạy thực tế; thời gian tạm dừng không tính phí. Dùng E2B của riêng bạn sẽ không tốn tín dụng nền tảng.',
+    sandboxScopeCustom:
+      'Có thể đặt phạm vi dùng lại sandbox trong từng ứng dụng chat, ví dụ mỗi cuộc trò chuyện một sandbox.',
+    sandboxScopeGlobal:
+      'Mọi Agent và trợ lý trong không gian làm việc dùng chung một sandbox.',
+    sandboxLabel: 'Sandbox đám mây',
+    sandboxNone: 'Không có sandbox đám mây của nền tảng',
+    sandbox: 'Sandbox đám mây · tối đa {{count}} chạy cùng lúc',
+    annualSave: '-17%',
     subscriptionUnavailable: 'Chưa thể đăng ký',
     subscriptionUnavailableHint:
       'Gói này hiện không nhận đăng ký mới. Vui lòng chọn gói khác. Đăng ký hiện có và gia hạn tự động không bị ảnh hưởng.',
@@ -111,9 +131,10 @@ const viVN = {
     retention: 'Lịch sử tin nhắn · {{count}} ngày',
     retentionLabel: 'Thời gian lưu tin nhắn',
     retentionHelp: 'Tin nhắn được tự động xóa sau thời gian này.',
-    credits: '{{count}} tín dụng mô hình mỗi tháng',
-    creditsLabel: 'Tín dụng hàng tháng',
-    creditsHelp: 'Tín dụng được cấp mỗi tháng đăng ký, kể cả gói năm.',
+    credits: '{{count}} tín dụng mỗi tháng',
+    creditsLabel: 'Tín dụng',
+    creditsHelp:
+      'Cấp vào mỗi tháng đăng ký, kể cả gói năm. Tín dụng dùng cho LangBot Models, tìm kiếm web và sandbox đám mây của nền tảng. Khi hết, hãy nạp thêm trên LangBot Space hoặc chuyển sang nhà cung cấp mô hình của bạn.',
     platforms: 'Hỗ trợ nền tảng phổ biến',
     excludedPlatforms: 'Không hỗ trợ: {{platforms}}',
     allPlatforms: 'Tất cả nền tảng hiện có',
@@ -1659,7 +1680,7 @@ const viVN = {
     },
     langbotModels: 'Mô hình LangBot',
     spaceTrialTooltip:
-      'Có tín dụng dùng thử miễn phí! Đăng nhập bằng tài khoản LangBot để truy cập mô hình đám mây không cần cấu hình.',
+      'Tín dụng dùng thử miễn phí đã sẵn sàng! Đăng nhập bằng tài khoản LangBot để dùng mô hình đám mây mà không cần cấu hình. Tín dụng cũng dùng được cho tìm kiếm web.',
     unlockModels: 'Đăng nhập để sử dụng',
     editProvider: 'Chỉnh sửa nhà cung cấp',
     addProvider: 'Thêm nhà cung cấp',
@@ -4251,11 +4272,11 @@ const viVN = {
     register: 'Đăng ký',
     initWithSpace: 'Khởi tạo bằng tài khoản LangBot',
     spaceRecommended:
-      'Khuyến nghị: Sử dụng API mô hình ổn định chính thức và dịch vụ đám mây',
+      'Khuyên dùng: API mô hình chính thức, tìm kiếm web và các dịch vụ đám mây khác',
     spaceInfoTip1:
       'Space cung cấp dịch vụ xác thực tài khoản thống nhất mà không tải lên bất kỳ thông tin nhạy cảm nào của bạn.',
     spaceInfoTip2:
-      'Đăng nhập bằng tài khoản LangBot cho phép bạn truy cập Mô hình LangBot và các dịch vụ đám mây khác, bao gồm tín dụng gọi mô hình miễn phí để giúp bạn bắt đầu nhanh chóng.',
+      'Đăng nhập bằng tài khoản LangBot để dùng tín dụng cho LangBot Models và tìm kiếm web, kèm tín dụng miễn phí để bắt đầu.',
     spaceInfoTip3:
       'Phương thức đăng nhập của bạn không ảnh hưởng đến các tính năng khác. Bạn có thể cấu hình và sử dụng mô hình từ các nguồn khác bất cứ lúc nào.',
     registerLocal: 'Đăng ký tài khoản cục bộ',
@@ -4345,7 +4366,7 @@ const viVN = {
     spaceBound: 'Đã liên kết',
     spaceNotBound: 'Chưa liên kết',
     spaceBoundDescription:
-      'Tài khoản LangBot đã liên kết, có thể sử dụng API mô hình chính thức và dịch vụ đám mây',
+      'Đã liên kết tài khoản LangBot. Có thể dùng API mô hình chính thức, tìm kiếm web và các dịch vụ đám mây khác',
     bindSpace: 'Liên kết tài khoản LangBot',
     bindSpaceDescription:
       'Liên kết để sử dụng API mô hình chính thức và dịch vụ đám mây',
