@@ -178,7 +178,12 @@ jobs:
           else
             next="${current%.*}.$(( ${current##*.} + 1 ))"
           fi
+          # Its own name, identifier and home (LANGBOT_DESKTOP_TEST_HOME below),
+          # so the kit installs next to a real LangBot Desktop instead of
+          # replacing it: separate app, settings, single-instance lock and instance.
           jq -n --arg pubkey "$(cat "$RUNNER_TEMP/updater-test.key.pub")" '{
+            productName: "LangBotUpdateTest",
+            identifier: "app.langbot.desktop.updatetest",
             bundle: {createUpdaterArtifacts: true},
             plugins: {updater: {
               pubkey: $pubkey,
@@ -193,6 +198,7 @@ jobs:
       - name: Build A (installed first)
         env:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updater-test
+          LANGBOT_DESKTOP_TEST_HOME: .langbot-update-test
         run: |
           set -euo pipefail
           export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/updater-test.key")"
@@ -207,6 +213,7 @@ jobs:
       - name: Build B (the update)
         env:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updater-test
+          LANGBOT_DESKTOP_TEST_HOME: .langbot-update-test
         run: |
           set -euo pipefail
           export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/updater-test.key")"
@@ -225,6 +232,9 @@ jobs:
           cat > kit/README.txt <<EOF
           LangBot Desktop in-app update test kit (${{ matrix.platform }})
           Built from ${{ github.sha }}. Test builds only: they use a throwaway signing key and a local manifest.
+          The test app is separate from a real LangBot Desktop: it installs as "LangBotUpdateTest"
+          (identifier app.langbot.desktop.updatetest) and keeps its LangBot under ~/.langbot-update-test
+          (LANGBOT_HOME overrides that). An installed LangBot Desktop is not replaced and can keep running.
 
           A-install-first-*   version $CURRENT_VERSION. Checks http://127.0.0.1:8765/updater.json for updates.
           B-update-*          version $NEXT_VERSION, the signed update package.

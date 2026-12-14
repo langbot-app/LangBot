@@ -693,6 +693,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn run() {
+    // The update test kit is built with its own home, so a test build never
+    // manages the instance of a real install on the same machine. lbctl
+    // inherits the variable.
+    if let Some(name) = option_env!("LANGBOT_DESKTOP_TEST_HOME").filter(|name| !name.is_empty()) {
+        if std::env::var_os("LANGBOT_HOME").filter(|v| !v.is_empty()).is_none() {
+            if let Some(home) = dirs::home_dir() {
+                std::env::set_var("LANGBOT_HOME", home.join(name));
+            }
+        }
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_shell::init())
