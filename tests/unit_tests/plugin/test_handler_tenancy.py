@@ -570,3 +570,63 @@ async def test_event_batch_cancels_remote_dispatch_and_cleans_waiters(failure):
         await task
     assert runtime_handler.resp_waiters == {}
     assert runtime_handler.resp_queues == {}
+
+
+@pytest.mark.asyncio
+async def test_passage_reads_recheck_query_workspace_and_pipeline_knowledge_scope():
+    host, app, binding = make_handler()
+    query = SimpleNamespace(
+        instance_uuid=binding.instance_uuid,
+        workspace_uuid=binding.workspace_uuid,
+        placement_generation=binding.placement_generation,
+        variables={'_knowledge_base_uuids': ['kb']},
+    )
+    app.query_pool = SimpleNamespace(get_query=AsyncMock(return_value=query))
+    kb = SimpleNamespace(read_passages=AsyncMock(return_value={'document_id': 'doc', 'items': [], 'next_offset': None}))
+    app.rag_mgr = SimpleNamespace(get_knowledge_base_by_uuid=AsyncMock(return_value=kb))
+    args = dict(query_id=7, query_uuid='opaque', kb_id='kb', chunk_id='chunk')
+
+    async def read(**change):
+        return await invoke_with_context(host, binding, PluginToRuntimeAction.READ_KNOWLEDGE_BASE, {**args, **change})
+
+    ok = await read()
+    assert ok.code == 0 and ok.data['document_id'] == 'doc'
+    app.query_pool.get_query.assert_awaited_with(binding.workspace_uuid, 'opaque')
+    denied = await read(kb_id='other')
+    assert denied.code != 0 and 'items' not in denied.data
+    query.placement_generation += 1
+    assert (await read()).code != 0
+    query.placement_generation -= 1
+    assert kb.read_passages.await_count == 1
+
+    for extra in [
+        {'document_id': 'doc'},
+        {'window': 4},
+        {'window': -1},
+        {'window': True},
+        {'limit': 2000},
+        {'chunk_id': None},
+        {'text_offset': 100},
+    ]:
+        assert (await read(**extra)).code != 0
+    assert kb.read_passages.await_count == 1
+
+    async def revoke_during_read(*args, **kwargs):
+        query.variables['_knowledge_base_uuids'] = []
+        return {'document_id': 'doc', 'items': [{'text': 'revoked'}], 'next_offset': None}
+
+    kb.read_passages.side_effect = revoke_during_read
+    revoked = await read()
+    assert revoked.code != 0 and 'items' not in revoked.data
+    assert kb.read_passages.await_count == 2
+
+    query.variables['_knowledge_base_uuids'] = ['kb']
+
+    async def remove_capability(*args, **kwargs):
+        app.test_plugin_installation.permission_grants = {'capabilities': [], 'workspace_operations': []}
+        return {'document_id': 'doc', 'items': [{'text': 'revoked'}], 'next_offset': None}
+
+    kb.read_passages.side_effect = remove_capability
+    assert (await read()).code != 0
+    assert (await read()).code != 0
+    assert kb.read_passages.await_count == 3

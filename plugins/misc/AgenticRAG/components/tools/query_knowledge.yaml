@@ -6,8 +6,8 @@ metadata:
     en_US: QueryKnowledge
     zh_Hans: 知识库查询
   description:
-    en_US: 'Query knowledge bases configured for the current pipeline. Supports listing available KBs and retrieving documents.'
-    zh_Hans: '查询当前 pipeline 配置的知识库，支持列出可用知识库和检索文档。'
+    en_US: 'Query knowledge bases configured for the current pipeline. List, search and read indexed passages.'
+    zh_Hans: '查询当前 pipeline 配置的知识库，支持列库、检索和阅读文档片段。'
 spec:
   parameters:
     type: object
@@ -17,7 +17,8 @@ spec:
         enum:
           - list
           - query
-        description: 'Action to perform: "list" to list available knowledge bases, "query" to search a specific knowledge base.'
+          - read
+        description: 'List available knowledge bases, search selected bases, or read indexed passages from one selected base.'
       kb_id:
         type: string
         description: 'Single knowledge base UUID to query. Prefer this field when querying exactly one knowledge base. Do not send an empty kb_ids together with it.'
@@ -32,6 +33,30 @@ spec:
       top_k:
         type: integer
         description: 'Maximum number of merged results to return. Optional, default is 5. Only used when action is "query".'
+      chunk_id:
+        type: string
+        description: 'For read, the exact id of a query hit. Use this or document_id.'
+      document_id:
+        type: string
+        description: 'For read, metadata.document_id or metadata.file_id of a hit. Use this or chunk_id.'
+      window:
+        type: integer
+        minimum: 0
+        maximum: 3
+        description: 'Adjacent source passages on each side of a chunk_id (default 1).'
+      offset:
+        type: integer
+        minimum: 0
+        description: 'Page offset for document_id (default 0). Follow the returned next_offset until null.'
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 10
+        description: 'Passages per document page (default 5).'
+      text_offset:
+        type: integer
+        minimum: 0
+        description: 'For a clipped passage, read its chunk_id with window 0 and the returned next_text_offset.'
     required:
       - action
   llm_prompt: |
@@ -47,7 +72,8 @@ spec:
     1. First call with action="list" to see available knowledge bases and their descriptions.
     2. Choose the most relevant knowledge base based on its name and description.
     3. Call with action="query". Use kb_id when querying one knowledge base. Use kb_ids only when querying multiple knowledge bases in parallel.
-    4. Always provide a clear query_text. If results are insufficient, try rephrasing the query or searching different knowledge bases.
+    4. When a hit needs more context, call action="read" with that hit's knowledge base and chunk_id (result.id). To read a document in order, use document_id (result.metadata.document_id or result.metadata.file_id) and follow next_offset. Only use identifiers returned by the tool. Legacy and external engines may support query only.
+    5. Always provide a clear query_text for search. If results are insufficient, try rephrasing the query or searching different knowledge bases.
 
     Tips:
     - Always list knowledge bases first to know what's available.
