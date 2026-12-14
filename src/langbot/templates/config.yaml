@@ -423,10 +423,10 @@ mcp:
     # Bound instance-wide MCP startup and shutdown bursts. Supports
     # MCP__LIFECYCLE_CONCURRENCY and is clamped to a maximum of 128.
     lifecycle_concurrency: 16
-    stdio:
-        # Independent gate for local stdio MCP transports. Cloud v2 sets
-        # MCP__STDIO__ENABLED=false even when Box Runtime is available.
-        enabled: true
+    # Stdio MCP defaults off for box.backend=opensandbox and on otherwise.
+    # Cloud v2 requires an explicit false. HTTP and SSE are independent.
+    # stdio:
+    #     enabled: false
 monitoring:
     query_limits:
         # Maximum records materialized by one paginated monitoring request.

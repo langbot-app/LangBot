@@ -182,7 +182,9 @@ box:
     retention_days: 30
 ```
 
-`allow_writable_rootfs` only applies to OpenSandbox. Existing `network_extended` configurations still work. Requests requiring a read-only root or workspace fail closed. Workspace quotas are checked before and after commands. Set PID limits on the server. Managed stdio MCP, Cloud billing and live session migration between providers are unsupported.
+`allow_writable_rootfs` only applies to OpenSandbox. Existing `network_extended` configurations still work. Requests requiring a read-only root or workspace fail closed. Workspace quotas are checked before and after commands. Set PID limits on the server. Cloud billing and live session migration between providers are unsupported.
+
+With `box.backend: opensandbox`, stdio MCP defaults to off. If an earlier configuration explicitly sets `mcp.stdio.enabled: true`, change it to `false` or set `MCP__STDIO__ENABLED=false`. Enabling this instance switch does not add managed process support to OpenSandbox. HTTP and SSE MCP servers and the local Core-to-Box stdio channel are unaffected.
 
 ### Persistence and recovery
 

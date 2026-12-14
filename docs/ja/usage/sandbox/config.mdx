@@ -162,7 +162,9 @@ box:
     retention_days: 30
 ```
 
-`allow_writable_rootfs` は OpenSandbox にだけ適用されます。既存の `network_extended` も使用できます。読み取り専用のルートやワークスペースを要求すると拒否されます。容量はコマンドの実行前後に確認し、プロセス数はサーバー側で制限します。stdio MCP、Cloud 管理の課金、稼働中セッションのサービス間移行は未対応です。
+`allow_writable_rootfs` は OpenSandbox にだけ適用されます。既存の `network_extended` も使用できます。読み取り専用のルートやワークスペースを要求すると拒否されます。容量はコマンドの実行前後に確認し、プロセス数はサーバー側で制限します。Cloud 管理の課金、稼働中セッションのサービス間移行は未対応です。
+
+`box.backend: opensandbox` では、stdio MCP はデフォルトで無効です。以前の設定に `mcp.stdio.enabled: true` が残っている場合は `false` に変更するか、`MCP__STDIO__ENABLED=false` を設定してください。インスタンスで明示的に有効にしても、OpenSandbox は stdio プロセスを管理できません。HTTP と SSE の MCP および Core とローカル Box 間の stdio 通信には影響しません。
 
 ### 永続化と復元
 

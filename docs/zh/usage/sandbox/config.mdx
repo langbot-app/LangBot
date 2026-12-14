@@ -182,7 +182,9 @@ box:
     retention_days: 30
 ```
 
-`allow_writable_rootfs` 只允许 OpenSandbox 使用可写的根文件系统，其他后端不变。已有的 `network_extended` 仍可使用。需要只读根文件系统或只读工作区的请求会被拒绝。工作区容量限制在命令前后检查，进程数由服务端限制。暂不支持 stdio MCP、Cloud 托管计费和跨服务商迁移运行中的会话。
+`allow_writable_rootfs` 只允许 OpenSandbox 使用可写的根文件系统，其他后端不变。已有的 `network_extended` 仍可使用。需要只读根文件系统或只读工作区的请求会被拒绝。工作区容量限制在命令前后检查，进程数由服务端限制。暂不支持 Cloud 托管计费和跨服务商迁移运行中的会话。
+
+选择 `box.backend: opensandbox` 时，实例默认关闭 stdio MCP。旧配置如已写入 `mcp.stdio.enabled: true`，请改成 `false`，或设置 `MCP__STDIO__ENABLED=false`。即使实例显式打开该开关，OpenSandbox 也不能托管 stdio 进程。HTTP 和 SSE MCP 以及 Core 启动本地 Box 的 stdio 通道均不受影响。
 
 ### 持久化和恢复
 
