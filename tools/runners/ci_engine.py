@@ -647,6 +647,18 @@ def _run_stack(args):
     if database_url is not None:
         env['LANGBOT_REGRESSION_DATABASE_URL'] = database_url
 
+    # Do not inherit a developer's output path into the isolated service stack.
+    env.pop('LANGBOT_PERF_DIR', None)
+    env.pop('LANGBOT_PERF_WORKER_DIR', None)
+    if getattr(args, 'perf_trace', False):
+        env['LANGBOT_PERF_DIR'] = str(root / 'perf' / 'spans')
+        # Only bundled source fixtures may opt into development worker output.
+        if (
+            args.plugins is not None
+            and args.plugins.resolve() == (ROOT / 'plugins').resolve()
+            and not args.extra_plugins
+        ):
+            env['LANGBOT_PERF_WORKER_DIR'] = str(root / 'perf' / 'workers')
     owned = OwnedProcesses(root, private, env, stop_timeout=15 if collect_coverage else 5)
 
     run_error = None
@@ -689,6 +701,14 @@ def _run_stack(args):
                 from tools.capabilities.fuzz_oracle import finish_evidence
 
                 finish_evidence(root, args.fuzz_seed, result)
+            if getattr(args, 'perf_trace', False):
+                from tools.capabilities.performance import report
+
+                try:
+                    report(root)
+                except Exception as exc:
+                    # Supplemental diagnostics must not replace the original gate result.
+                    print(f'Performance report incomplete ({type(exc).__name__})', file=sys.stderr)
 
 
 def _save_verdict(args, result):

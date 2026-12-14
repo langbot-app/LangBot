@@ -40,6 +40,8 @@ from langbot_plugin.box.models import (
 )
 from langbot_plugin.box.runtime import BoxRuntime, _compute_extra_mounts_key
 from langbot_plugin.entities.io.context import ActionContext
+from langbot_plugin.utils import perf
+from langbot_plugin.utils.log import log_scope
 
 _UTC = dt.timezone.utc
 _CTX = ActionContext(
@@ -769,6 +771,50 @@ async def test_execute_creates_session_and_runs(logger):
     assert len(runtime._sessions) == 1
 
 
+@pytest.fixture
+def box_timings(monkeypatch):
+    rows = []
+    monkeypatch.setattr(perf, "_directory", "memory-only")
+    monkeypatch.setattr(perf, "_every", 1)
+    monkeypatch.setattr(perf, "_submit", rows.append)
+    with log_scope("private-trace"):
+        yield rows
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "status,exit_code,outcome",
+    [
+        (BoxExecutionStatus.COMPLETED, 0, "ok"),
+        (BoxExecutionStatus.COMPLETED, 1, "error"),
+        (BoxExecutionStatus.TIMED_OUT, None, "timeout"),
+    ],
+)
+async def test_execution_timings_exclude_payloads(
+    logger, status, exit_code, outcome, box_timings
+):
+    backend = FakeBackend(logger)
+    backend.exec_status = status
+    backend.exec_exit_code = exit_code
+    with mock.patch("os.getenv", return_value=""):
+        runtime = BoxRuntime(logger, backends=[backend])
+    with perf.span("box.execute"):
+        result = await runtime.execute(
+            _make_spec("private-session", cmd="private command"), action_context=_CTX
+        )
+    assert result.status == status
+    assert [r["name"] for r in box_timings] == [
+        "box.session",
+        "box.lock_wait",
+        "box.backend",
+        "box.execute",
+    ]
+    parent = box_timings[-1]
+    assert all(r["parent_span_id"] == parent["span_id"] for r in box_timings[:-1])
+    assert box_timings[2]["outcome"] == outcome
+    assert "private" not in json.dumps(box_timings)
+
+
 @pytest.mark.anyio
 async def test_execute_updates_last_used_at(logger):
     backend = FakeBackend(logger)
@@ -1100,7 +1146,7 @@ async def test_execute_cancel_clears_active_counter(logger):
 
 
 @pytest.mark.anyio
-async def test_cancelling_queued_execute_preserves_running_session(logger):
+async def test_cancelling_queued_execute_preserves_running_session(logger, box_timings):
     backend = FakeBackend(logger)
     started = asyncio.Event()
     release = asyncio.Event()
@@ -1127,6 +1173,8 @@ async def test_cancelling_queued_execute_preserves_running_session(logger):
     queued.cancel()
     with pytest.raises(asyncio.CancelledError):
         await queued
+    assert box_timings[-1]["name"] == "box.lock_wait"
+    assert box_timings[-1]["outcome"] == "cancelled"
     assert runtime._sessions["shared"] is old_session
     assert not old_session.closing
     assert runtime._active_exec_counts["shared"] == 1

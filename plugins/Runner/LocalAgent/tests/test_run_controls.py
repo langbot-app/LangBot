@@ -12,6 +12,27 @@ from tests.test_runner import make_context
 
 
 @pytest.mark.asyncio
+async def test_poll_timeout_is_visible_without_cancelling_run(monkeypatch):
+    from pkg import perf
+
+    class SlowLedger:
+        async def run_get(self, run_id):
+            await asyncio.Future()
+
+    async def timeout(pending, **kwargs):
+        return set(), pending
+
+    rows = []
+    monkeypatch.setattr(asyncio, "wait", timeout)
+    monkeypatch.setattr(perf, "record", lambda name, start, **kw: rows.append((name, kw["outcome"])))
+    ctx = make_context()
+    ctx.context.available_apis.run_get = True
+    checker = RunInterruptChecker(SlowLedger(), ctx)
+    assert not await checker.is_cancelled(force=True)
+    assert rows == [("agent.cancel_timeout", "timeout")]
+
+
+@pytest.mark.asyncio
 async def test_slow_ledger_does_not_delay_chunks_or_deadline():
     calls = 0
 

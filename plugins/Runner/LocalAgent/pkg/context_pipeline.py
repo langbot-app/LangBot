@@ -17,6 +17,7 @@ from langbot_plugin.api.entities.builtin.runner import RunnerContext
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.api.proxies.runner.common import PermissionDeniedError
 
+from pkg import perf
 from pkg.config import get_knowledge_base_ids, get_rerank_config, get_retrieval_top_k
 from pkg.messages import (
     REMINDER_RULE,
@@ -596,9 +597,10 @@ class ContextAssembler:
         return assembly
 
     async def _load_history(self):
-        checkpoint = await self._load_compaction_checkpoint()
-        messages, cursors = await self._get_history_messages(checkpoint)
-        return checkpoint, messages, cursors
+        with perf.span("agent.history"):
+            checkpoint = await self._load_compaction_checkpoint()
+            messages, cursors = await self._get_history_messages(checkpoint)
+            return checkpoint, messages, cursors
 
     async def load_frame(self) -> ContextFrame:
         """Fetch once per run. Every model candidate budgets this same input."""
@@ -710,36 +712,38 @@ class ContextAssembler:
         )
 
     async def _get_prompt_config(self) -> list[dict[str, typing.Any]]:
-        available_apis = getattr(getattr(self.ctx, "context", None), "available_apis", None)
-        prompt_get = getattr(available_apis, "prompt_get", None)
-        if bool(prompt_get) or (prompt_get is None and hasattr(self.api, "get_prompt")):
-            try:
-                prompt = await self.api.get_prompt()
-                if isinstance(prompt, list):
-                    # An empty effective prompt is an intentional Host override.
-                    return prompt
-            except Exception:
-                logger.debug("Host prompt_get failed; falling back to static prompt", exc_info=True)
-        return get_effective_prompt_config(self.ctx)
+        with perf.span("agent.prompt"):
+            available_apis = getattr(getattr(self.ctx, "context", None), "available_apis", None)
+            prompt_get = getattr(available_apis, "prompt_get", None)
+            if bool(prompt_get) or (prompt_get is None and hasattr(self.api, "get_prompt")):
+                try:
+                    prompt = await self.api.get_prompt()
+                    if isinstance(prompt, list):
+                        # An empty effective prompt is an intentional Host override.
+                        return prompt
+                except Exception:
+                    logger.debug("Host prompt_get failed; falling back to static prompt", exc_info=True)
+            return get_effective_prompt_config(self.ctx)
 
     async def _retrieve_rag_chunks(self, user_text: str) -> list[RagChunk]:
-        allowed_kb_ids = set(kb.kb_id for kb in self.api.get_allowed_knowledge_bases())
-        # TODO(agentic-rag): when AgenticRAG disables naive retrieval, Host should
-        # pass no configured KBs here, or expose an explicit retrieval mode that
-        # tells this runner to skip automatic RAG and rely on the query tool.
-        kb_ids = get_knowledge_base_ids(self.ctx.config, allowed_kb_ids)
-        if not kb_ids or not user_text:
-            return []
+        with perf.span("agent.retrieval"):
+            allowed_kb_ids = set(kb.kb_id for kb in self.api.get_allowed_knowledge_bases())
+            # TODO(agentic-rag): when AgenticRAG disables naive retrieval, Host should
+            # pass no configured KBs here, or expose an explicit retrieval mode that
+            # tells this runner to skip automatic RAG and rely on the query tool.
+            kb_ids = get_knowledge_base_ids(self.ctx.config, allowed_kb_ids)
+            if not kb_ids or not user_text:
+                return []
 
-        rerank_model_id, rerank_top_k = get_rerank_config(self.ctx.config)
-        return await retrieve_rag_chunks(
-            api=self.api,
-            kb_ids=kb_ids,
-            query_text=user_text,
-            top_k=get_retrieval_top_k(self.ctx.config),
-            rerank_model_id=rerank_model_id,
-            rerank_top_k=rerank_top_k,
-        )
+            rerank_model_id, rerank_top_k = get_rerank_config(self.ctx.config)
+            return await retrieve_rag_chunks(
+                api=self.api,
+                kb_ids=kb_ids,
+                query_text=user_text,
+                top_k=get_retrieval_top_k(self.ctx.config),
+                rerank_model_id=rerank_model_id,
+                rerank_top_k=rerank_top_k,
+            )
 
     async def _get_history_messages(
         self,

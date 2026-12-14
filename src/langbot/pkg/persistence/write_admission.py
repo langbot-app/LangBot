@@ -16,6 +16,8 @@ from sqlalchemy.pool import NullPool, StaticPool
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from ..utils import perf
+
 
 class _WriterQueue(asyncio.Lock):
     owner: asyncio.Task | None = None
@@ -23,7 +25,8 @@ class _WriterQueue(asyncio.Lock):
     async def acquire(self):
         if self.owner is asyncio.current_task():
             raise RuntimeError('A queued SQLite writer cannot open an independent write transaction in the same task')
-        await super().acquire()
+        with perf.span('db.write_queue'):
+            await super().acquire()
         self.owner = asyncio.current_task()
         return True
 
@@ -102,7 +105,18 @@ def timed_summary(method):
 
 
 async def commit_write(transaction):
-    await transaction.commit()
+    # The connection can be checked in during commit. Keep its full hold
+    # interval and this overlapping interval attached to the same parent.
+    started = perf.start()
+    try:
+        await transaction.commit()
+    except BaseException as exc:
+        if started:
+            outcome = 'cancelled' if isinstance(exc, asyncio.CancelledError) else 'error'
+            perf.record('db.commit', started, outcome=outcome)
+        raise
+    if started:
+        perf.record('db.commit', started)
     sample = _owned_sample()
     if sample is not None:
         first = sample.first.pop(sample.committing, None)

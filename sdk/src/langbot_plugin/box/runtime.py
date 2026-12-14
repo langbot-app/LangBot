@@ -29,6 +29,7 @@ from langbot_plugin.runtime.bounded_executor import (
     run_blocking_with_backpressure,
     run_blocking_cleanup,
 )
+from langbot_plugin.utils import perf
 
 from .backend import BaseSandboxBackend, CLISandboxBackend, DockerBackend
 from .artifact_cache import ArtifactCache
@@ -1678,11 +1679,12 @@ done
         artifact_owner: str | None,
     ) -> BoxExecutionResult:
         execute_started = time.perf_counter()
-        session = await self._get_or_create_session(
-            spec,
-            track_active_exec=True,
-            action_context=action_context,
-        )
+        with perf.span("box.session", operation="execute"):
+            session = await self._get_or_create_session(
+                spec,
+                track_active_exec=True,
+                action_context=action_context,
+            )
         session_acquire_ms = (time.perf_counter() - execute_started) * 1000
         spec = spec.model_copy(update={"host_path": session.info.host_path})
 
@@ -1693,9 +1695,13 @@ done
         lock_wait_started = runtime_started
         lock_wait_ms = 0.0
         backend_exec_ms = 0.0
+        lock_start = perf.start()
         try:
             async with session.lock:
                 lock_wait_ms = (time.perf_counter() - lock_wait_started) * 1000
+                if lock_start:
+                    perf.record("box.lock_wait", lock_start)
+                    lock_start = 0
                 if session.closing:
                     raise BoxSessionNotFoundError(
                         f"session {spec.session_id} is being deleted"
@@ -1720,8 +1726,21 @@ done
                         session, spec, "before execution"
                     )
                     backend_started = time.perf_counter()
-                    result = await session.backend.exec(session.info, spec)
+                    backend_start = perf.start()
+                    try:
+                        result = await session.backend.exec(session.info, spec)
+                    except asyncio.CancelledError:
+                        perf.record("box.backend", backend_start, outcome="cancelled")
+                        raise
+                    except Exception:
+                        perf.record("box.backend", backend_start, outcome="error")
+                        raise
                     backend_exec_ms = (time.perf_counter() - backend_started) * 1000
+                    if backend_start:
+                        outcome = "ok" if result.ok else "error"
+                        if result.status == BoxExecutionStatus.TIMED_OUT:
+                            outcome = "timeout"
+                        perf.record("box.backend", backend_start, outcome=outcome)
                     try:
                         await self._enforce_network_workspace_quota(
                             session, spec, "after execution"
@@ -1755,6 +1774,10 @@ done
                 f"runtime_ms={(time.perf_counter() - runtime_started) * 1000:.3f}"
             )
             return result
+        except asyncio.CancelledError:
+            if lock_start:
+                perf.record("box.lock_wait", lock_start, outcome="cancelled")
+            raise
         finally:
             async with self._lock:
                 if self._sessions.get(spec.session_id) is session:
@@ -2249,9 +2272,10 @@ done
             digests,
             owner,
         ):
-            session = await self._get_or_create_session(
-                resolved, action_context=action_context, register_turn=True
-            )
+            with perf.span("box.session", operation="create"):
+                session = await self._get_or_create_session(
+                    resolved, action_context=action_context, register_turn=True
+                )
             async with session.lock:
                 if session.closing:
                     raise BoxSessionNotFoundError(

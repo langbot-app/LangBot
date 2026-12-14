@@ -23,6 +23,7 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerResult,
 )
 
+from pkg import perf
 from pkg.agent_core import AgentLoop, AgentLoopEvent, AgentLoopEventType
 from pkg.config import get_run_timeout_seconds
 from pkg.model_calling import is_deadline_exceeded_error
@@ -97,26 +98,31 @@ class RunInterruptChecker:
                             return self._cancelled.is_set()
                 if self._cancelled.is_set():
                     return True
-                return await self._poll()
+                with perf.span("agent.cancel_poll", run_id=self.ctx.run_id, operation="watcher"):
+                    return await self._poll()
         async with self._check_lock:
             if self._cancelled.is_set():
                 return True
             # A fresh boundary must not wait for an older background snapshot.
-            return await self._poll()
+            with perf.span("agent.cancel_poll", run_id=self.ctx.run_id, operation="boundary"):
+                return await self._poll()
 
     async def _poll(self) -> bool:
+        started = perf.start()
         request = asyncio.ensure_future(self.api.run_get(self.ctx.run_id))
         try:
             # wait_for can swallow cancellation when the RPC completes at
             # the same instant on Python 3.11. Keep task ownership explicit.
             done, _ = await asyncio.wait({request}, timeout=1.0)
             if not done:
+                perf.record("agent.cancel_timeout", started, run_id=self.ctx.run_id, outcome="timeout")
                 return self._cancelled.is_set()
             run = request.result()
             self._check_generation += 1
             if _run_cancel_requested(run):
                 self._cancelled.set()
         except Exception:
+            perf.record("agent.cancel_failure", started, run_id=self.ctx.run_id, outcome="error")
             logger.debug("Failed to check AgentRun cancellation state", exc_info=True)
         finally:
             if not request.done():
@@ -203,7 +209,8 @@ class DefaultRunner(Runner):
                     raise RunCancelledError(CANCELLED_ERROR)
 
                 assembler = AgentRunAssembler(api, ctx)
-                loop = await checker.wait_for(assembler.assemble(), deadline=deadline)
+                with perf.span("agent.assemble", run_id=ctx.run_id):
+                    loop = await checker.wait_for(assembler.assemble(), deadline=deadline)
                 if await checker.is_cancelled(force=True):
                     raise RunCancelledError(CANCELLED_ERROR)
 

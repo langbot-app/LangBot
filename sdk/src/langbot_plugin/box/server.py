@@ -48,6 +48,7 @@ from langbot_plugin.runtime.bounded_executor import (
     configure_bounded_default_executor_from_env,
     run_blocking_with_backpressure,
 )
+from langbot_plugin.utils import perf
 from langbot_plugin.utils.log import configure_process_logging, install_loop_logging
 
 from .actions import LangBotToBoxAction
@@ -644,10 +645,11 @@ class BoxServerHandler(Handler):
                         )
                     validate_ms = (time.perf_counter() - started) * 1000
                     runtime_started = time.perf_counter()
-                    result = await self._runtime.execute(
-                        spec,
-                        action_context=context,
-                    )
+                    with perf.span("box.execute"):
+                        result = await self._runtime.execute(
+                            spec,
+                            action_context=context,
+                        )
                     runtime_ms = (time.perf_counter() - runtime_started) * 1000
                 except BoxArtifactNotPreparedError as exc:
                     return ActionResponse.error(f"BoxArtifactNotPreparedError: {exc}")

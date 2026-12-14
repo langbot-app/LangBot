@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing
 
 from ...core import app
+from ...utils import perf
 from ...api.http.context import ExecutionContext
 from .descriptor import RunnerDescriptor
 from .context_builder import (
@@ -59,6 +60,7 @@ class AgentResourceBuilder:
         _, setting = await lookup(descriptor.plugin_author, descriptor.plugin_name, require_enabled=True)
         return setting
 
+    @perf.timed('runner.resources')
     async def build_resources_from_binding(
         self,
         execution_context: ExecutionContext,
