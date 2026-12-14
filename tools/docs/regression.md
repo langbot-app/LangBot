@@ -633,6 +633,12 @@ inspect its retained ownership journal before cleanup. CI tears down its own
 service processes and owned sandboxes afterward.
 
 The workflow always creates its two checks on PRs and cancels superseded runs.
+A PR that only changes files the stack never reads (`docs/`, `dev-docs/`, root
+Markdown, `res/`, `desktop/`, `examples/`, most of `skills/`) skips `Regression tools`
+and `Core runtime smoke`; `affects_smoke` in
+`.github/actions/classify-test-changes/classify.py` holds the list. `Core smoke (60s)`
+then passes only if both jobs were skipped by that selection, and fails on any
+other skip. Pushes and manual runs never skip.
 The existing required check names remain `Regression tools` and `Core smoke (60s)`.
 `Daily Endurance` is independent and is not required for merging. Longer load and
 soak tests use the existing Suite and Job entry points with separately calibrated

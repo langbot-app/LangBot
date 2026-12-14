@@ -103,6 +103,24 @@ UNTESTED_ROOT_FILES = {
 # harness (skills/). Core, SDK and plugin suites do not read them; the one
 # skills/ fixture used by tools/profiles runs in Core Smoke on every PR.
 UNTESTED_PREFIXES = ('res/', 'desktop/', 'skills/')
+# Core Smoke starts Core, the Runtime, plugins and a Box from the checkout. These
+# locations are not read by that stack or by the regression-tool tests.
+SMOKE_UNAFFECTED_PREFIXES = ('docs/', 'dev-docs/', 'res/', 'desktop/', 'examples/', '.github/ISSUE_TEMPLATE/')
+# tools/profiles load this parser fixture in the smoke suite.
+SMOKE_SKILL_FIXTURES = 'skills/skills/langbot-testing/fixtures/'
+
+
+def affects_smoke(paths):
+    """Return whether any path can change the result of Core Smoke."""
+    for path in paths:
+        if path in UNTESTED_ROOT_FILES or under(path, *SMOKE_UNAFFECTED_PREFIXES):
+            continue
+        if '/' not in path and (path.endswith('.md') or path in {'LICENSE', 'CLAUDE.md'}):
+            continue
+        if under(path, 'skills/') and not under(path, SMOKE_SKILL_FIXTURES):
+            continue
+        return True
+    return False
 
 
 def _is_ci_tool(path):
@@ -303,6 +321,8 @@ def diff(base, event='', pr_head=''):
 def main():
     event = os.environ['EVENT_NAME']
     paths = []
+    # Only a complete pull-request diff may skip the smoke; pushes and manual runs always keep it.
+    smoke = True
     if event in {'pull_request', 'push'}:
         try:
             paths = diff(os.environ.get('BASE_SHA', ''), event=event, pr_head=os.environ.get('PR_HEAD_SHA', ''))
@@ -311,18 +331,21 @@ def main():
             lanes = ALL
         else:
             lanes = classify(paths)
+            smoke = event != 'pull_request' or affects_smoke(paths)
     else:
         lanes = ALL
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
         print('changed_paths=' + json.dumps(paths, ensure_ascii=True), file=output)
         for lane in LANES:
             print(f'{lane}={str(lane in lanes).lower()}', file=output)
+        print(f'smoke={str(smoke).lower()}', file=output)
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with open(summary, 'a', encoding='utf-8') as output:
             print('### Regression selection\n', file=output)
             print(f'Compared {len(paths)} paths. Selected: {", ".join(sorted(lanes)) or "none"}.', file=output)
             print(f'Not selected: {", ".join(sorted(ALL - lanes)) or "none"}.', file=output)
+            print(f'Core Smoke: {"run" if smoke else "not affected by these paths"}.', file=output)
 
 
 if __name__ == '__main__':

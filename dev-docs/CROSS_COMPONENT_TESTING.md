@@ -38,7 +38,8 @@ difference between detected changes, skips and inconclusive runs.
 ## CI tiers and evidence
 
 [Core Smoke](../.github/workflows/core-smoke.yml) still runs on every PR and on
-protected-branch pushes. Its `Regression tools` and `Core smoke (60s)` check
+protected-branch pushes; a PR limited to documentation and other files the stack
+never reads skips its tool tests and runtime smoke. Its `Regression tools` and `Core smoke (60s)` check
 names are unchanged, as is `CLAAssistant`. The smoke uses real Core, the
 installed Runtime and plugins, Runner and the configured Docker Box/file
 delivery path. The required smoke also waits for the selected P0 gates below. A
