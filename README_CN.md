@@ -66,6 +66,10 @@
 
 桌面版只在这台电脑开机时运行。机器人需要全天在线的话，用上面的在线版，或者按下面的方式部署到服务器。
 
+<p align="center">
+<img src="res/langbot-desktop.png" alt="LangBot 桌面版启动器和 LangBot 快速开始窗口" width="720"/>
+</p>
+
 ### 一行命令自部署
 
 macOS / Linux:

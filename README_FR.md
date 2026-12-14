@@ -61,6 +61,10 @@ Sous macOS ou Windows, nous recommandons l'[application de bureau](https://langb
 
 L'application de bureau ne tourne que lorsque votre ordinateur est allumé. Pour un bot en ligne en permanence, utilisez LangBot Cloud (ci-dessus) ou déployez sur un serveur avec les options ci-dessous.
 
+<p align="center">
+<img src="res/langbot-desktop.png" alt="Lanceur LangBot Desktop à côté de la fenêtre de démarrage rapide de LangBot" width="720"/>
+</p>
+
 ### Auto-hébergement en une commande
 
 macOS / Linux:

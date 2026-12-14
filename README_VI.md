@@ -61,6 +61,10 @@ Nếu bạn dùng macOS hoặc Windows, chúng tôi khuyên dùng [ứng dụng 
 
 Ứng dụng máy tính chỉ chạy khi máy của bạn đang bật. Nếu bot cần trực tuyến suốt ngày đêm, hãy dùng LangBot Cloud ở trên hoặc triển khai lên máy chủ theo các cách bên dưới.
 
+<p align="center">
+<img src="res/langbot-desktop.png" alt="Trình khởi chạy LangBot Desktop bên cạnh cửa sổ bắt đầu nhanh của LangBot" width="720"/>
+</p>
+
 ### Tự cài đặt bằng một lệnh
 
 macOS / Linux:

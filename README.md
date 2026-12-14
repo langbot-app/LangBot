@@ -60,6 +60,10 @@ On macOS or Windows, we recommend the [desktop app](https://langbot.app/en/deskt
 
 The desktop app only runs while your computer is on. For a bot that stays online around the clock, use LangBot Cloud above or deploy to a server with the options below.
 
+<p align="center">
+<img src="res/langbot-desktop.png" alt="LangBot Desktop launcher next to the LangBot quick start window" width="720"/>
+</p>
+
 ### One-Line Self-Hosting
 
 macOS / Linux:

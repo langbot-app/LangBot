@@ -61,6 +61,10 @@ macOS나 Windows를 쓴다면 [데스크톱 앱](https://langbot.app/en/desktop)
 
 데스크톱 앱은 컴퓨터가 켜져 있는 동안에만 실행됩니다. 봇이 항상 온라인이어야 한다면 위의 LangBot Cloud를 쓰거나 아래 방법으로 서버에 배포하세요.
 
+<p align="center">
+<img src="res/langbot-desktop.png" alt="LangBot 데스크톱 런처와 LangBot 빠른 시작 창" width="720"/>
+</p>
+
 ### 명령 한 줄로 직접 설치
 
 macOS / Linux:
