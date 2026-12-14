@@ -2980,6 +2980,11 @@ const enUS = {
     concurrencyHint:
       'Choose how many tasks this Agent can handle at once (1–64). New tasks wait in a queue when the limit is reached. Set 0 for no limit.',
     concurrencyQueued: 'Waiting in queue',
+    knowledgeEdits: 'Document access',
+    knowledgeReadOnly: 'Read only',
+    knowledgeEditable: 'Can edit',
+    knowledgeEditsHint:
+      'In trusted chats, allow this Agent to create documents and edit passages. Changes publish immediately without approval.',
     bindableEventsDescription:
       'Add an event to automatically provide its tools to the Agent.',
     configuredEvents: 'Added events',

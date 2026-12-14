@@ -49,6 +49,8 @@ _MANAGED = _ServicePolicy(secret_permission=Permission.RESOURCE_MANAGE)
 _MANAGED_RESOURCE = replace(_MANAGED, adapt_result=_require_resource)
 _MEMBER = _ServicePolicy(principals=frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY}))
 _MEMBER_RESOURCE = replace(_MEMBER, adapt_result=_require_resource)
+_DOCUMENT_EDITOR = _ServicePolicy(principals=_MEMBER.principals | {PrincipalType.PROCESSOR})
+_DOCUMENT_READER = replace(_DOCUMENT_EDITOR, adapt_result=_require_resource)
 _PLUGIN = _ServicePolicy(principals=frozenset({PrincipalType.PLUGIN}), authorization_order='permission_first')
 _PLUGIN_RESOURCE = replace(_PLUGIN, adapt_result=_require_resource)
 
@@ -720,7 +722,7 @@ _BINDINGS = (
         'create_document',
         'RESOURCE_MANAGE',
         True,
-        _MEMBER,
+        _DOCUMENT_EDITOR,
     ),
     (
         'knowledge.document.get',
@@ -730,7 +732,7 @@ _BINDINGS = (
         'read_document',
         'RESOURCE_VIEW',
         False,
-        _MEMBER_RESOURCE,
+        _DOCUMENT_READER,
     ),
     (
         'knowledge.document.save',
@@ -741,6 +743,16 @@ _BINDINGS = (
         'RESOURCE_MANAGE',
         True,
         _MEMBER,
+    ),
+    (
+        'knowledge.document.edit',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'edit_document',
+        'RESOURCE_MANAGE',
+        True,
+        _DOCUMENT_EDITOR,
     ),
     (
         'knowledge.document.versions',

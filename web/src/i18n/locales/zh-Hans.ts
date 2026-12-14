@@ -2805,6 +2805,11 @@ const zhHans = {
     concurrencyHint:
       '设置这个 Agent 最多能同时处理多少个任务（1–64）。达到上限后，新任务会排队等待。设为 0 表示不限制。',
     concurrencyQueued: '正在排队中',
+    knowledgeEdits: '文档权限',
+    knowledgeReadOnly: '只读',
+    knowledgeEditable: '可编辑',
+    knowledgeEditsHint:
+      '设为可编辑后，聊天触发此 Agent 时可新建文档、修改段落。更改无需审批，立即生效。请仅在可信聊天中启用。',
     bindableEventsDescription: '添加事件后，对应工具会自动提供给 Agent。',
     configuredEvents: '已添加事件',
     configuredEventsCount: '共 {{count}} 项',

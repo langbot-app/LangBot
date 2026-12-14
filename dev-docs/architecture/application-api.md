@@ -206,6 +206,12 @@ search. The same installation grants apply. Core reads passages from the
 business database, combines keyword and vector ranks for hybrid search, and
 keeps pre-migration collections on their original backend.
 
+### Editing LangRAG documents
+
+The Workspace assistant and MCP use the catalog operations for listing files, reading the current or a past revision, creating documents and replacing one unique passage. The assistant asks for approval on writes. Account and API key clients can use the operation endpoint directly, including full saves and version restores. `knowledge.document.edit` requires the exact old text and the expected version. Both the read and the final publication check the version.
+
+A chat Agent gets the Host tool `knowledge` only on an incoming platform message. Its owner selects `config.editable_knowledge_base_uuids` from the active Runner's `knowledge-bases`. The Host intersects that list with resolved resources and checks the Runner's tool permissions and installation's `knowledge.read` grant. The tool uses the existing Runner tool protocol. The run snapshot and current Agent config must both authorize the target. A tool call builds a processor context scoped to one of `knowledge.file.list`, `knowledge.document.get`, `knowledge.document.create` and `knowledge.document.edit`. The tool cannot publish a full replacement, restore a version, delete a file or change index settings. Existing independently granted Workspace operations retain their own scopes.
+
 ### Workflow runs
 
 A running workflow is the third trusted caller, next to an installation and a run: `WorkflowExecutionContext`, built by

@@ -3024,6 +3024,11 @@ const esES = {
     concurrencyHint:
       'Elige cuántas tareas puede procesar este agente a la vez (1–64). Al alcanzar el límite, las tareas nuevas esperan en la cola. Usa 0 para no establecer ningún límite.',
     concurrencyQueued: 'Esperando en cola',
+    knowledgeEdits: 'Acceso a documentos',
+    knowledgeReadOnly: 'Solo lectura',
+    knowledgeEditable: 'Puede editar',
+    knowledgeEditsHint:
+      'El agente puede crear documentos y editar pasajes en los chats que lo activan. Los cambios se publican sin aprobación. Úsalo solo en chats de confianza.',
     bindableEventsDescription:
       'Limita qué rutas de eventos del bot pueden seleccionar este Agent. El valor predeterminado sirve para la mayoría de los casos.',
     configuredEvents: 'Eventos añadidos',

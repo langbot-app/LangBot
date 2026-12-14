@@ -2961,6 +2961,11 @@ const viVN = {
     concurrencyHint:
       'Đặt số tác vụ tối đa mà tác nhân này có thể xử lý cùng lúc (1–64). Khi đạt giới hạn, tác vụ mới sẽ chờ trong hàng đợi. Đặt 0 để không giới hạn.',
     concurrencyQueued: 'Đang chờ trong hàng đợi',
+    knowledgeEdits: 'Quyền truy cập tài liệu',
+    knowledgeReadOnly: 'Chỉ đọc',
+    knowledgeEditable: 'Có thể sửa',
+    knowledgeEditsHint:
+      'Khi được phép chỉnh sửa, Agent có thể tạo tài liệu và sửa đoạn văn mà không cần phê duyệt. Thay đổi có hiệu lực ngay. Chỉ bật cho cuộc trò chuyện đáng tin cậy.',
     bindableEventsDescription:
       'Giới hạn những tuyến sự kiện bot có thể chọn Agent này. Mặc định phù hợp với hầu hết trường hợp.',
     configuredEvents: 'Sự kiện đã thêm',

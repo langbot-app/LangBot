@@ -2990,6 +2990,11 @@ const jaJP = {
     concurrencyHint:
       'このエージェントが同時に処理できるタスク数（1～64）を設定します。上限に達すると新しいタスクは順番待ちになります。0 は無制限です。',
     concurrencyQueued: 'キューで待機中',
+    knowledgeEdits: '文書の権限',
+    knowledgeReadOnly: '読み取り専用',
+    knowledgeEditable: '編集可',
+    knowledgeEditsHint:
+      '編集を許可すると、チャットからこの Agent が文書を作成し、段落を編集できます。承認なしで即時公開されるため、信頼できるチャットでのみ有効にしてください。',
     bindableEventsDescription:
       'この Agent を選択できるボットイベントルートの範囲を制限します。通常は既定値のままで問題ありません。',
     configuredEvents: '追加済みのイベント',

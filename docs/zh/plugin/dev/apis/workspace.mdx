@@ -153,7 +153,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 ### 知识库 (`knowledge`)
 
-创建 LangRAG 知识库时，省略嵌入模型即可使用默认的全文检索。文件列表会返回每个文件的 `uuid` 和导入状态。需要传入 `file_id` 时使用该文件的 `uuid`。
+创建 LangRAG 知识库时，省略嵌入模型即可使用默认的全文检索。文件列表会返回每个文件的 `uuid` 和导入状态。需要传入 `file_id` 时使用该文件的 `uuid`。列出文件或检索内容的权限不包含文档编辑权限。
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
 | --- | --- | --- | --- |

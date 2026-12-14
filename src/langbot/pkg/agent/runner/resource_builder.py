@@ -91,7 +91,7 @@ class AgentResourceBuilder:
             and binding.delivery_policy.enable_interactions
             and descriptor.supports_interactions()
         )
-        platform_operations = (
+        host_tool_operations = (
             [operation for operation in ('detail', 'call') if operation in set(manifest_perms.tools)]
             if runner_uses_host_tools
             else []
@@ -102,7 +102,7 @@ class AgentResourceBuilder:
                 execution_context,
                 event,
                 selected_platform_tools,
-                platform_operations,
+                host_tool_operations,
                 platform_interaction_enabled,
             )
         else:
@@ -132,6 +132,12 @@ class AgentResourceBuilder:
             descriptor,
             runner_config,
         )
+        if resource_policy.editable_knowledge_base_uuids and runner_uses_host_tools:
+            from .knowledge_tools import TOOL_NAME, document_tool
+
+            document = document_tool(binding, event, knowledge_bases, host_tool_operations)
+            if document and not any(tool['tool_name'] == TOOL_NAME for tool in tools):
+                tools.append(document)
         if getattr(self.ap, 'skill_mgr', None) is not None:
             await self.ap.skill_mgr.reload_skills(execution_context)
         skills = self._build_skills_from_binding(
@@ -166,6 +172,8 @@ class AgentResourceBuilder:
         grants = set(effective_grants(self.ap, setting)['capabilities'])
 
         def allowed(tool: ToolResource) -> bool:
+            if tool['tool_type'] == 'knowledge':
+                return 'knowledge.read' in grants
             if tool['tool_type'] == 'platform':
                 definition = PLATFORM_TOOLS_BY_NAME.get(tool['tool_name'])
                 if not definition:

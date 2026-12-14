@@ -311,6 +311,11 @@ def _marketplace_summary(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def _catalog_summary(operation_id: str, resource: Any) -> Any:
+    if operation_id == 'knowledge.file.list' and isinstance(resource, list):
+        fields = ('uuid', 'display_name', 'file_name', 'status', 'document_version')
+        return [{key: item[key] for key in fields if key in item} for item in resource]
+    if operation_id == 'knowledge.document.create' and isinstance(resource, dict):
+        return {key: resource[key] for key in ('file_id', 'version', 'created_at') if key in resource}
     if operation_id in ('model.llm.list', 'model.embedding.list') and isinstance(resource, list):
         from .workflow_builder import callable_model
 
@@ -447,10 +452,14 @@ async def workspace_call(
             resource = _catalog_summary(operation_id, resource)
         res['result'] = resource
         resource_id = resource.get('uuid') if isinstance(resource, dict) else resource
+        if operation_id in {'knowledge.document.create', 'knowledge.document.edit'}:
+            resource_id = (arguments or {}).get('kb_uuid')
         paths = {
             'agent.create': 'agents',
             'bot.create': 'bots',
             'knowledge.base.create': 'knowledge',
+            'knowledge.document.create': 'knowledge',
+            'knowledge.document.edit': 'knowledge',
             'pipeline.create': 'pipelines',
             'pipeline.configure_local_agent': 'pipelines',
         }
@@ -458,6 +467,18 @@ async def workspace_call(
             res['url'] = f'/home/{paths[operation_id]}?id={resource_id}'
     serialized = json.dumps(res, ensure_ascii=False, default=str)
     if len(serialized) > 16000:
+        if res.get('ok') and operation_id in {'knowledge.document.get', 'knowledge.document.version'}:
+            # Preserve the version guard without presenting an incomplete body as editable Markdown.
+            document = res['result']
+            next_offset = ((arguments or {}).get('offset') or 0) + 2000
+            return {
+                **res,
+                'result': {key: value for key, value in document.items() if key not in {'markdown', 'next_offset'}},
+                'truncated': True,
+                'preview': document['markdown'][:2000],
+                'hint': 'Partial document. Only edit a unique passage verified in the current version. '
+                f'Continue with offset {next_offset}, then follow next_offset. Check the version on each page.',
+            }
         return {
             'ok': res['ok'],
             'truncated': True,

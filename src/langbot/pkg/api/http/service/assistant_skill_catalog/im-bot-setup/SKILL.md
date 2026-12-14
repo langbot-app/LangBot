@@ -52,8 +52,9 @@ needs a real id and there must be a recommended default.
 - Read `knowledge.engine.creation_schema` and `knowledge.engine.retrieval_schema`, then create the base
   with `knowledge.base.create`. LangRAG defaults to full-text search. Look up `model.embedding.list`
   when the selected engine or requested vector search needs an embedding model.
-- Attach it with `pipeline.configure_local_agent` (`knowledge_base_uuids`) and give the user its link
-  to upload documents: an empty base cannot answer from their content.
+- Attach the base for retrieval with `pipeline.configure_local_agent` (`knowledge_base_uuids`).
+  If the user supplied material for a LangRAG document, follow the `knowledge-editing` Skill.
+  Otherwise give the user the knowledge base link for uploads.
 
 ## 5. Plugins
 

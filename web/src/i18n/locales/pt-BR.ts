@@ -3042,6 +3042,11 @@ const ptBR = {
     concurrencyHint:
       'Escolha quantas tarefas este Agente pode processar ao mesmo tempo (1–64). Novas tarefas aguardam em uma fila quando o limite é atingido. Use 0 para não ter limite.',
     concurrencyQueued: 'Aguardando na fila',
+    knowledgeEdits: 'Acesso a documentos',
+    knowledgeReadOnly: 'Somente leitura',
+    knowledgeEditable: 'Pode editar',
+    knowledgeEditsHint:
+      'Em chats confiáveis, permite que este Agente crie documentos e edite trechos. As alterações são publicadas imediatamente sem aprovação.',
     bindableEventsDescription:
       'Adicione um evento para fornecer automaticamente suas ferramentas ao Agente.',
     configuredEvents: 'Eventos adicionados',
