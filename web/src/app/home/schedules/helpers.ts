@@ -7,6 +7,7 @@ import type {
   ScheduleType,
 } from '@/app/infra/entities/schedule';
 
+import { uiLocale } from '@/i18n/locale';
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
 /** How the editor asks "when": what people say, mapped to cron/interval/once. */
@@ -511,7 +512,7 @@ export function formatDateTime(
   const date = serverDate(value);
   return !date
     ? value
-    : date.toLocaleString(undefined, {
+    : date.toLocaleString(uiLocale(), {
         ...(timeZone ? { timeZone } : {}),
         year: 'numeric',
         month: 'numeric',
@@ -542,7 +543,7 @@ export function scheduleDescription(
       return `Every ${seconds}s`;
     }
     return task.run_at
-      ? `Once · ${serverDate(task.run_at)?.toLocaleString()}`
+      ? `Once · ${serverDate(task.run_at)?.toLocaleString(uiLocale())}`
       : 'Once';
   }
   if (task.schedule_type === 'interval') {

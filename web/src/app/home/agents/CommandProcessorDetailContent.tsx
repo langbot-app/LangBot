@@ -37,6 +37,7 @@ import {
   processorRunDuration,
 } from './components/processor-run-timing';
 
+import { uiLocale } from '@/i18n/locale';
 type CommandParameters = Record<string, Record<string, unknown>>;
 
 function initialCommandConfig(agent: Agent): CommandParameters {
@@ -294,7 +295,9 @@ export default function CommandProcessorDetailContent({
                       {runInputText(selected)}
                     </code>
                     <p className="text-xs text-muted-foreground">
-                      {new Date(selected.created_at * 1000).toLocaleString()}
+                      {new Date(selected.created_at * 1000).toLocaleString(
+                        uiLocale(),
+                      )}
                       {' · '}
                       {t(
                         selected.metadata.source === 'debug'

@@ -44,6 +44,7 @@ import {
   SettingsGroup,
 } from '@/app/home/components/settings-dialog/panel-layout';
 
+import { uiLocale } from '@/i18n/locale';
 interface OperationTracePanelProps {
   active: boolean;
 }
@@ -261,12 +262,12 @@ function formatTimestamp(value: string | null): string {
     date.getFullYear() === now.getFullYear() &&
     date.getMonth() === now.getMonth() &&
     date.getDate() === now.getDate();
-  const time = date.toLocaleTimeString([], {
+  const time = date.toLocaleTimeString(uiLocale(), {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
   });
-  return sameDay ? time : `${date.toLocaleDateString()} ${time}`;
+  return sameDay ? time : `${date.toLocaleDateString(uiLocale())} ${time}`;
 }
 
 /**

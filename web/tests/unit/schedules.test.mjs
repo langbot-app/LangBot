@@ -16,7 +16,12 @@ const {
   serverDate,
   sessionTarget,
   targetsForDisplay,
-} = loadTs(new URL('../../src/app/home/schedules/helpers.ts', import.meta.url));
+} = loadTs(
+  new URL('../../src/app/home/schedules/helpers.ts', import.meta.url),
+  {
+    '@/i18n/locale': { uiLocale: () => 'en-US' },
+  },
+);
 
 // A translator that shows the key and its options, enough to check wiring.
 const t = (key, options) =>
@@ -442,6 +447,7 @@ test('editing a workflow task only sends non-definition fields', () => {
 
 const helpers = loadTs(
   new URL('../../src/app/home/schedules/helpers.ts', import.meta.url),
+  { '@/i18n/locale': { uiLocale: () => 'en-US' } },
 );
 
 test('one-time schedules use the wall clock of their own time zone', () => {

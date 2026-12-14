@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { MessageDetails } from '../types/monitoring';
 
+import { uiLocale } from '@/i18n/locale';
 interface MessageDetailsCardProps {
   details: MessageDetails;
 }
@@ -100,7 +101,7 @@ export function MessageDetailsCard({ details }: MessageDetailsCardProps) {
                 {t('monitoring.llmCalls.totalTokens')}
               </div>
               <div className="text-lg font-semibold text-blue-900 dark:text-blue-100">
-                {details.llmStats.totalTokens.toLocaleString()}
+                {details.llmStats.totalTokens.toLocaleString(uiLocale())}
               </div>
             </div>
             <div className="bg-green-50 dark:bg-green-900/30 rounded p-2">
@@ -148,15 +149,15 @@ export function MessageDetailsCard({ details }: MessageDetailsCardProps) {
                 <div className="grid grid-cols-3 gap-2 text-xs text-muted-foreground">
                   <div>
                     <span className="text-muted-foreground">In:</span>{' '}
-                    {call.tokens.input.toLocaleString()}
+                    {call.tokens.input.toLocaleString(uiLocale())}
                   </div>
                   <div>
                     <span className="text-muted-foreground">Out:</span>{' '}
-                    {call.tokens.output.toLocaleString()}
+                    {call.tokens.output.toLocaleString(uiLocale())}
                   </div>
                   <div>
                     <span className="text-muted-foreground">Total:</span>{' '}
-                    {call.tokens.total.toLocaleString()}
+                    {call.tokens.total.toLocaleString(uiLocale())}
                   </div>
                 </div>
                 {call.errorMessage && (
