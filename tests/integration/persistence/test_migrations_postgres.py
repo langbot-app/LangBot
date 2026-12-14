@@ -950,6 +950,15 @@ class TestPostgreSQLTenantRuntime:
                 async with scope:
                     await manager.execute_async(sa.select(sa.literal(1)))
             assert scopes == [(workspace_uuid, None), (other, None), ('', 'published'), (workspace_uuid, None)]
+
+            service = WorkspaceService(SimpleNamespace(persistence_mgr=manager), instance_uuid=instance_uuid)
+            before = writes
+            bindings = await asyncio.gather(*(service.get_execution_binding(workspace_uuid) for _ in range(20)))
+            assert all(binding.workspace_uuid == workspace_uuid for binding in bindings)
+            assert writes == before + 1
+            assert scopes[-1] == (workspace_uuid, None)
+            await service.get_execution_binding(workspace_uuid)
+            assert writes == before + 2
         finally:
             await _dispose_manager(manager)
 
