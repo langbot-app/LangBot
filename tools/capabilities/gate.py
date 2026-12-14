@@ -63,7 +63,17 @@ def supervise(command, output, budget, pids, env=None, *, service_logs=None):
     elapsed = time.monotonic() - started
     (output / 'resources.jsonl').write_text(''.join(json.dumps(sample) + '\n' for sample in samples))
     summary_path = output / 'suite' / 'summary.json'
-    summary = json.loads(summary_path.read_text()) if summary_path.exists() else {}
+    # An interrupted suite may leave a partial write. Still reconcile actions and persist the gate evidence.
+    summary_error = None
+    try:
+        summary = json.loads(summary_path.read_text(encoding='utf-8'))
+        if not isinstance(summary, dict):
+            raise ValueError('expected a JSON object')
+    except FileNotFoundError:
+        summary = {}
+    except (OSError, ValueError) as exc:
+        summary = {}
+        summary_error = f'Invalid suite/summary.json: {exc}'
     result = {
         'passed': process.returncode == 0
         and summary.get('passed') is True
@@ -86,6 +96,8 @@ def supervise(command, output, budget, pids, env=None, *, service_logs=None):
             for name in pids
         },
     }
+    if summary_error:
+        result['infrastructure_error'] = summary_error
     (output / 'gate.json').write_text(json.dumps(result, indent=2) + '\n')
     interrupted_reason = None
     if timed_out:
