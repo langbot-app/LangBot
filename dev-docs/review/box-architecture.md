@@ -271,7 +271,9 @@ Session 生命周期:
 - 兼容性检查：比较核心 spec 字段，`image` 字段对不支持自定义镜像的 backend（nsjail/E2B）会跳过
 - Cloud 使用 `box.admission.required_backend` 选择严格就绪检查，Core 只接受 `grant_enforced` Runtime。每次执行从同一份工作区配置决定准入与 E2B 连接。Free 工作区缺少自有凭据时，Runtime 仅对有准入记录的工作区写撤销记录。控制面明确撤销时始终写入记录。
 - Cloud 工作区自有（BYO）E2B 沙箱沿用实例 Box profile 的网络与资源默认值（`default` 可联网）。Core 与 Runtime 都以「携带工作区 `e2b_config`」判定 BYO。平台托管沙箱仍强制断网并使用 admission 资源上限。
-- Cloud 的逻辑会话 ID 固定为 `global`。更换 E2B 凭据后重新获取 Box 会替换原会话。已绑定的执行继续受原会话 generation 约束。
+- Cloud 使用权益 `sandbox.units.max` 和 `sandbox.scope.custom`。旧快照按 1 单位、固定 `global`；启用自定义范围后保留 Runner 的复用键，并在 Runtime 加工作区与 placement 命名空间。助手使用同一供应来源，固定范围时共用 `global`，否则使用独立的临时 `assistant` 会话。
+- 平台沙盒按 CPU 与内存两个维度分别向上取整，取较大值（1 vCPU / 512 MiB 为一单位）。暂停的沙盒和 BYO 不占运行单位。`box.admission.max_sessions`（默认 16）限制每个工作区的会话总数。`box.limits.max_units` 默认沿用 `max_sessions`。
+- `box.limits` 中 `workspace_queue_length`、`queue_wait_sec`、`create_concurrency` 默认分别为 20、60 秒、8。创建前预留资源，等待不打开计费窗口。provider 连续失败 `provider_failure_threshold` 次（默认 3）后停止新建 `provider_cooldown_sec` 秒（默认 10）。结果不确定的创建在供应侧清理确认前不能重发。
 
 **Backend 选择 (`_select_backend`)**: 优先级
 1. 显式 `box.backend` 配置（`docker` / `nsjail` / `e2b`）

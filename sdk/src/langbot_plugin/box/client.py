@@ -186,6 +186,8 @@ def _translate_action_error(exc: Exception) -> BoxError:
         BoxManagedProcessConflictError,
         BoxManagedProcessNotFoundError,
         BoxCapacityExceededError,
+        BoxQueueFullError,
+        BoxQueueTimeoutError,
         BoxReadinessError,
         BoxSessionConflictError,
         BoxSessionNotFoundError,
@@ -199,6 +201,8 @@ def _translate_action_error(exc: Exception) -> BoxError:
     ):
         return BoxArtifactNotPreparedError(msg)
     _ERROR_PREFIX_MAP: list[tuple[str, type[BoxError]]] = [
+        ("BoxQueueFullError:", BoxQueueFullError),
+        ("BoxQueueTimeoutError:", BoxQueueTimeoutError),
         ("BoxAdmissionError:", BoxAdmissionError),
         ("BoxReadinessError:", BoxReadinessError),
         ("BoxCapacityExceededError:", BoxCapacityExceededError),
@@ -705,7 +709,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             # Backend session startup may run a full sandbox/container create
             # path. The Docker backend itself allows up to 30s, so the RPC
             # client must wait longer than the backend's own operation limit.
-            timeout=60.0,
+            timeout=180.0,
             action_context=action_context,
         )
 

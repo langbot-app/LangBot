@@ -566,11 +566,6 @@ class BoxServerHandler(Handler):
 
     def _session_id(self, logical_session_id: str) -> str:
         context = self._action_context()
-        if self._runtime.admission_required:
-            canonical_id = self._runtime.admission_policy.logical_session_id
-            if str(logical_session_id or "").strip() != canonical_id:
-                raise BoxAdmissionError("Managed sandbox session_id is runtime-owned")
-            logical_session_id = canonical_id
         return namespace_session_id(context, logical_session_id)
 
     def _workspace_sessions(self) -> list[dict]:

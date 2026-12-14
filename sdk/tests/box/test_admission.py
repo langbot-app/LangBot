@@ -160,6 +160,82 @@ def _runtime(
 
 
 @pytest.mark.anyio
+async def test_managed_fifo_bound_cancel_timeout_and_workspace_rotation(tmp_path):
+    from langbot_plugin.box.errors import BoxQueueFullError, BoxQueueTimeoutError
+
+    runtime, _ = _runtime(tmp_path)
+    contexts = [_context(workspace=name) for name in ("one", "two")]
+    for context in contexts:
+        grant = _grant(context, max_sessions=16).model_copy(
+            update={"custom_scope": True, "max_units": 8}
+        )
+        await runtime.upsert_sandbox_admission_grant(grant)
+    runtime.create_limit = 1
+    runtime.queue_length = 2
+    order = []
+
+    async def reserve(name, context, hold=None):
+        sid = namespace_session_id(context, name)
+        await runtime._reserve_managed_start(
+            BoxSpec(session_id=sid, credential_source="platform"), context
+        )
+        order.append(name)
+        try:
+            if hold:
+                await hold.wait()
+        finally:
+            runtime._creating_session_tasks.pop(sid)
+            runtime._release_workspace_slot_locked(
+                (context.instance_uuid, context.workspace_uuid), sid
+            )
+
+    gate = asyncio.Event()
+    holder = asyncio.create_task(reserve("holder", contexts[1], gate))
+    await asyncio.sleep(0)
+    first, second, third = [
+        asyncio.create_task(reserve(name, contexts[index]))
+        for name, index in [("first", 0), ("second", 0), ("third", 1)]
+    ]
+    await asyncio.sleep(0)
+    with pytest.raises(BoxQueueFullError):
+        await reserve("rejected", contexts[0])
+    gate.set()
+    await asyncio.gather(holder, first, second, third)
+    assert order == ["holder", "first", "third", "second"]
+    runtime.queue_timeout = 0.1
+    runtime.max_units = 0
+    cancelled = asyncio.create_task(reserve("cancelled", contexts[0]))
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    with pytest.raises(BoxQueueTimeoutError):
+        await reserve("expired", contexts[0])
+    assert runtime._global_queue.facts()["length"] == 0
+    assert runtime._global_queue.facts()["timeout"] == 1
+    await runtime.shutdown()
+
+
+@pytest.mark.anyio
+async def test_scoped_workspace_session_reuse_is_namespaced(tmp_path):
+    runtime, _ = _runtime(tmp_path)
+    for workspace in ("left", "right"):
+        ctx = _context(workspace=workspace)
+        grant = _grant(ctx, max_sessions=2).model_copy(update={"custom_scope": True})
+        await runtime.upsert_sandbox_admission_grant(grant)
+        first = await runtime.create_session(
+            BoxSpec(session_id="chat"), action_context=ctx
+        )
+        assert first["session_id"] == namespace_session_id(ctx, "chat")
+        again = await runtime.create_session(
+            BoxSpec(session_id="chat"), action_context=ctx
+        )
+        assert first["session_generation"] == again["session_generation"]
+    assert len(runtime._sessions) == 2
+    await runtime.shutdown()
+
+
+@pytest.mark.anyio
 async def test_managed_rejects_caller_extra_mounts_and_host_path(tmp_path):
     runtime, backend = _runtime(tmp_path)
     context = _context()

@@ -492,6 +492,12 @@ box:
         endpoint: ''  # External Box Runtime base URL, e.g. 'ws://127.0.0.1:5410'. Leave empty for local auto-managed runtime.
     limits:
         max_sessions: 64
+        # max_units defaults to max_sessions when omitted.
+        workspace_queue_length: 20
+        queue_wait_sec: 60
+        create_concurrency: 8
+        provider_failure_threshold: 3
+        provider_cooldown_sec: 10
         max_managed_processes: 64
         max_completed_processes: 256
         # Box Runtime scans a private Workspace before and after quota-enforced
@@ -517,7 +523,7 @@ box:
         required: false
         logical_session_id: 'global'
         required_backend: 'nsjail'
-        max_sessions: 1
+        max_sessions: 16
         max_managed_processes: 0
         max_grant_ttl_sec: 300
         max_timeout_sec: 120

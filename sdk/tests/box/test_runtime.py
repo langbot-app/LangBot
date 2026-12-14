@@ -2330,3 +2330,51 @@ def test_bounded_counter_caps_distinct_keys():
         counter.add(key)
 
     assert counter.snapshot() == {"a": 2, "b": 1, "other": 2}
+
+
+@pytest.mark.anyio
+async def test_runtime_facts_count_running_platform_units(logger, tmp_path):
+    runtime = BoxRuntime(logger, backends=[FakeBackend(logger)], data_dir=tmp_path)
+    try:
+        for name, source, cpu, memory in [
+            ("standard", "platform", 1, 512),
+            ("cpu", "platform", 1.5, 512),
+            ("memory", "platform", 1, 1025),
+            ("paused", "platform", 2, 1024),
+            ("byo", "workspace", 4, 2048),
+        ]:
+            await runtime.create_session(_make_spec(name), action_context=_CTX)
+            info = runtime._sessions[name].info
+            info.credential_source, info.cpus, info.memory_mb = source, cpu, memory
+        runtime._paused_session_ids.add("paused")
+        facts = await runtime.get_runtime_facts()
+        assert facts["sessions"]["platform_units_used"] == 6
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.anyio
+async def test_runtime_facts_collect_counters_from_every_backend_instance(
+    logger, tmp_path
+):
+    from langbot_plugin.box.e2b_backend import E2BSandboxBackend
+    from langbot_plugin.box.facts import BoundedCounter
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    default = FakeBackend(logger)
+    default.event_counts = BoundedCounter()
+    with mock.patch("os.getenv", return_value=""):
+        runtime = BoxRuntime(logger, backends=[default], data_dir=tmp_path / "box")
+    assert default.event_counts is runtime.backend_event_counts
+
+    # Cloud sessions run on a backend built for the session's connection config.
+    with mock.patch.object(E2BSandboxBackend, "initialize", mock.AsyncMock()):
+        per_session = await runtime._get_backend(
+            "e2b", e2b_config=E2BConnectionConfig(api_key="k")
+        )
+    assert per_session is not default
+    per_session.event_counts.add("command.success")
+    default.event_counts.add("resume.connected")
+
+    facts = await runtime.get_runtime_facts()
+    assert facts["backend_counters"] == {"command.success": 1, "resume.connected": 1}

@@ -22,7 +22,6 @@ from aiohttp import WSCloseCode, web
 from langbot_plugin.box import server
 from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.errors import (
-    BoxAdmissionError,
     BoxArtifactNotPreparedError,
     BoxManagedProcessConflictError,
     BoxManagedProcessNotFoundError,
@@ -753,20 +752,21 @@ async def test_get_session(handler, mock_runtime):
     mock_runtime.get_session.assert_called_once_with(_physical_session_id("abc"))
 
 
-async def test_grant_enforced_session_lookup_rejects_non_global_id(
+async def test_grant_enforced_session_lookup_namespaces_custom_id(
     handler, mock_runtime
 ):
     mock_runtime.admission_required = True
     mock_runtime.admission_policy = SimpleNamespace(logical_session_id="global")
     mock_runtime.require_sandbox_admission = mock.AsyncMock()
 
-    with pytest.raises(BoxAdmissionError, match="session_id is runtime-owned"):
-        await _invoke(
-            handler,
-            LangBotToBoxAction.GET_SESSION,
-            {"session_id": "caller-controlled"},
-        )
-    mock_runtime.get_session.assert_not_called()
+    mock_runtime.get_session.return_value = {
+        "session_id": _physical_session_id("custom")
+    }
+    response = await _invoke(
+        handler, LangBotToBoxAction.GET_SESSION, {"session_id": "custom"}
+    )
+    assert response.data["session_id"] == "custom"
+    mock_runtime.get_session.assert_called_once_with(_physical_session_id("custom"))
 
 
 async def test_get_sessions_wraps_list(handler, mock_runtime):

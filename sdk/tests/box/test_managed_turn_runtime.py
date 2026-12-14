@@ -472,6 +472,7 @@ async def test_inflight_resume_reserves_capacity_and_rechecks_authority(cloud, r
             await asyncio.wait_for(wait_for_fence(), timeout=2)
         else:
             with pytest.raises(BoxCapacityExceededError):
+                runtime.queue_timeout = 0.15
                 await asyncio.wait_for(
                     runtime.create_session(cloud.spec, peer), timeout=2
                 )
