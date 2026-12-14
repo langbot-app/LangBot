@@ -12,7 +12,8 @@ export type Phase =
   | 'upgrading'
   | 'restarting'
   | 'configuring'
-  | 'migrating';
+  | 'migrating'
+  | 'updating_app';
 
 export interface Status {
   phase: Phase;
@@ -31,9 +32,10 @@ interface LogEvent {
 }
 
 const MAX_LOG_LINES = 300;
-/** Phases of `lbctl install` (native): prerequisites, uv, Python, packages,
- * service, health. */
-const INSTALL_PHASES = 6;
+/** ✓ lines lbctl prints per operation, one per step and always in the same
+ * order. install (native): prerequisites, uv, Python, packages, service,
+ * health. upgrade (native): see UPGRADE_STAGE_ENDS in Updates.tsx. */
+const STEP_LINES: Record<string, number> = { install: 6, upgrade: 13 };
 
 /** Status polling plus the live lbctl step log of the current operation. */
 export function useDesktop() {
@@ -76,16 +78,17 @@ export function useDesktop() {
           if (pkg === 'started') setDownloads((d) => ({ ...d, started: d.started + 1 }));
           if (pkg === 'done') setDownloads((d) => ({ ...d, done: d.done + 1 }));
         }
-        // lbctl install prints one ✓/✗ line per phase, always in the same
-        // order, and localizes the titles; count lines instead of matching
-        // titles so every UI language works. Later lines of the same
-        // operation (autostart, start) are past the six phases and ignored.
-        if (event.payload.op === 'install' && match) {
-          const index = Math.min(stepCount.current, INSTALL_PHASES - 1);
+        // lbctl prints one ✓/✗ line per step, always in the same order, and
+        // localizes the titles; count lines instead of matching titles so
+        // every UI language works. Later lines of the same operation (after
+        // install: autostart, start) are past the known steps and ignored.
+        const lines = STEP_LINES[event.payload.op];
+        if (lines && match) {
+          const index = Math.min(stepCount.current, lines - 1);
           if (match[1] === '✓') {
-            stepCount.current = Math.min(INSTALL_PHASES, stepCount.current + 1);
+            stepCount.current = Math.min(lines, stepCount.current + 1);
             setDoneSteps(stepCount.current);
-          } else if (stepCount.current < INSTALL_PHASES) {
+          } else if (stepCount.current < lines) {
             setFailedStep(index);
           }
         }
