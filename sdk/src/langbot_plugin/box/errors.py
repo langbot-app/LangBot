@@ -37,6 +37,14 @@ class BoxCapacityExceededError(BoxError):
     """Raised when a configured runtime capacity limit is reached."""
 
 
+class BoxQueueFullError(BoxCapacityExceededError):
+    """The sandbox admission queue has no free slots."""
+
+
+class BoxQueueTimeoutError(BoxCapacityExceededError):
+    """The sandbox admission wait budget expired."""
+
+
 class BoxSessionConflictError(BoxError):
     """Raised when an existing session cannot satisfy a new request."""
 

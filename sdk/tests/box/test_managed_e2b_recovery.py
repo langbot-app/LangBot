@@ -275,6 +275,7 @@ async def test_lost_create_reply_recovers_by_unique_marker(tmp_path, monkeypatch
     monkeypatch.setattr(e2b.AsyncSandbox, "create", lose_reply)
     # Simulate process death before the failed request can initiate recovery.
     monkeypatch.setattr(runtime._e2b_recovery, "retry", lambda: None)
+    runtime.queue_timeout = 0.1
     with pytest.raises(BoxError):
         await _create(runtime, _context())
     assert (await runtime.get_capacity(_context()))["used"] == 1
@@ -291,7 +292,7 @@ async def test_lost_create_reply_recovers_by_unique_marker(tmp_path, monkeypatch
 async def test_recovery_retries_without_exposing_or_reusing_a_slot(
     tmp_path, monkeypatch, caplog
 ):
-    from langbot_plugin.box.errors import BoxAdmissionError
+    from langbot_plugin.box.errors import BoxQueueTimeoutError
 
     provider = _Provider(monkeypatch)
     first = await _start(tmp_path, platform=True)
@@ -308,7 +309,8 @@ async def test_recovery_retries_without_exposing_or_reusing_a_slot(
         assert "platform-test-key" not in caplog.text
         await restarted.upsert_sandbox_admission_grant(_grant(ctx))
         assert (await restarted.get_capacity(ctx))["used"] == 1
-        with pytest.raises(BoxAdmissionError, match="limit reached"):
+        restarted.queue_timeout = 0.15
+        with pytest.raises(BoxQueueTimeoutError):
             await _create(restarted, ctx)
         # Unrelated work can proceed even if this account is unavailable.
         other = _context(workspace="other")
@@ -398,6 +400,7 @@ async def test_unknown_create_never_guesses_between_multiple_ids(tmp_path, monke
 
     monkeypatch.setattr(e2b.AsyncSandbox, "create", ambiguous)
     monkeypatch.setattr(first._e2b_recovery, "retry", lambda: None)
+    first.queue_timeout = 0.15
     with pytest.raises(BoxError):
         await _create(first, _context())
     await _stop(first, crash=True)

@@ -36,6 +36,8 @@ from ..api.http.service.tenant import TenantContext, require_workspace_uuid
 from langbot_plugin.box.errors import (
     BoxAdmissionError,
     BoxError,
+    BoxQueueFullError,
+    BoxQueueTimeoutError,
     BoxRuntimeUnavailableError,
     BoxSessionNotFoundError,
     BoxValidationError,
@@ -49,6 +51,7 @@ from langbot_plugin.box.models import (
     BoxManagedProcessSpec,
     BoxProfile,
     BoxSpec,
+    SandboxAdmissionGrant,
 )
 
 _INT_ADAPTER = pydantic.TypeAdapter(int)
@@ -546,7 +549,7 @@ class BoxService:
         selection: WorkspaceSandboxSelection | None = None,
         *,
         may_create: bool = False,
-    ) -> None:
+    ) -> SandboxAdmissionGrant | None:
         if not self._available or self._closing:
             raise BoxRuntimeUnavailableError(
                 'Box runtime is not available. Configure an available Box backend before using Box features.'
@@ -567,7 +570,15 @@ class BoxService:
                     raise BoxAdmissionError('Cloud sandbox balance is unavailable')
                 if credits < selection.platform_config.min_balance_credits:
                     raise BoxAdmissionError('Insufficient credits to start cloud sandbox')
-            await self._admission.require(execution_context, credential_source=selection.credential_source)
+            return await self._admission.require(execution_context, credential_source=selection.credential_source)
+
+    async def custom_session_scope(self, context: TenantContext) -> bool:
+        execution = await self._validated_execution_context(context)
+        grant = await self._require_validated_workspace_sandbox(execution)
+        return bool(grant and grant.custom_scope)
+
+    async def assistant_session_name(self, context: TenantContext) -> str:
+        return 'assistant' if await self.custom_session_scope(context) else 'global'
 
     async def is_workspace_sandbox_available(self, context: TenantContext) -> bool:
         """Return tenant-specific availability for UI and tool discovery.
@@ -798,8 +809,6 @@ class BoxService:
             )
 
         submitted_session_id = str(payload.get('session_id', '') or '').strip()
-        if submitted_session_id and submitted_session_id != policy.logical_session_id:
-            raise BoxAdmissionError('Managed sandbox session_id is runtime-owned')
         byo = workspace_credentials and policy.required_backend == 'e2b'
         submitted_network = str(getattr(payload.get('network'), 'value', payload.get('network', 'off')) or 'off')
         if submitted_network != 'off' and not byo:
@@ -813,7 +822,7 @@ class BoxService:
             raise BoxValidationError('timeout_sec must be an integer')
         payload.update(
             {
-                'session_id': policy.logical_session_id,
+                'session_id': submitted_session_id or policy.logical_session_id,
                 'host_path': None,
                 'mount_path': '/workspace',
                 'extra_mounts': [],
@@ -988,6 +997,10 @@ class BoxService:
             await self._validated_execution_context(execution_context)
         except BoxError as exc:
             self._record_error(exc, query)
+            if isinstance(exc, (BoxQueueFullError, BoxQueueTimeoutError)):
+                from ..i18n import t
+
+                raise type(exc)(t('Sandbox is busy; try again later.')) from exc
             raise
         post_ms = (time.perf_counter() - post_started) * 1000
         self.ap.logger.info(
@@ -2238,7 +2251,6 @@ class BoxService:
             else:
                 payload['credential_source'] = 'local'
         if self._cloud_managed:
-            payload['session_id'] = self._admission_policy.logical_session_id
             return payload
 
         if selection.limits.get('config'):
@@ -2279,7 +2291,12 @@ class BoxService:
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')
         spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
-        return await self.client.create_session(spec, action_context=self._action_context(execution_context))
+        try:
+            return await self.client.create_session(spec, action_context=self._action_context(execution_context))
+        except (BoxQueueFullError, BoxQueueTimeoutError) as exc:
+            from ..i18n import t
+
+            raise type(exc)(t('Sandbox is busy; try again later.')) from exc
 
     async def start_managed_process(
         self,

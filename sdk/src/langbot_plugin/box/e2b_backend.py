@@ -23,7 +23,13 @@ from ..runtime.bounded_executor import run_blocking_with_backpressure
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
 from .errors import BoxError, BoxSessionNotFoundError, BoxValidationError
 from .facts import BoundedCounter
-from .e2b_recovery import E2BCreateRejected, MANAGED_OWNER, managed_sandbox_states
+from .e2b_recovery import (
+    E2BCreateBusy,
+    E2BCreateRejected,
+    E2BCreateUnconfirmed,
+    MANAGED_OWNER,
+    managed_sandbox_states,
+)
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -797,6 +803,16 @@ class E2BSandboxBackend(BaseSandboxBackend):
             # A rejected credential cannot list sandboxes either. Enqueuing
             # it would permanently occupy this workspace's only slot.
             rejected = (400, 401, 403, 404, 405, 422, 429)
+            if MANAGED_OWNER in metadata:
+                status = self._provider_status(exc)
+                if status == 429 or isinstance(
+                    exc, (httpx.ConnectError, httpx.ConnectTimeout)
+                ):
+                    raise E2BCreateBusy(message) from None
+                if (status is not None and 500 <= status <= 599) or isinstance(
+                    exc, (httpx.TransportError, ConnectionError, TimeoutError)
+                ):
+                    raise E2BCreateUnconfirmed(message) from None
             if MANAGED_OWNER in metadata and self._provider_status(exc) in rejected:
                 raise E2BCreateRejected(message) from None
             raise BoxError(message) from None

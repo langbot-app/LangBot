@@ -36,6 +36,14 @@ class E2BCreateRejected(BoxError):
     """The provider refused the request before allocating a sandbox."""
 
 
+class E2BCreateBusy(E2BCreateRejected):
+    """Creation can safely be attempted again."""
+
+
+class E2BCreateUnconfirmed(BoxError):
+    owner: str
+
+
 @dataclass
 class _Receipt:
     owner: str
@@ -215,11 +223,15 @@ class ManagedE2BRecovery:
             await run_blocking_with_backpressure(self._save, receipt)
         except E2BCreateRejected as exc:
             await self.forget(receipt.owner)
+            if isinstance(exc, E2BCreateBusy):
+                raise
             raise BoxError(str(exc)) from None
-        except BaseException:
+        except BaseException as exc:
             self._pending[receipt.owner] = receipt.scope
             self._slots[receipt.scope] += 1
             self.retry()
+            if isinstance(exc, E2BCreateUnconfirmed):
+                exc.owner = receipt.owner
             raise
         return info, receipt.owner
 
@@ -251,6 +263,9 @@ class ManagedE2BRecovery:
             return
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._drain())
+
+    def pending_owner(self, owner: str) -> bool:
+        return owner in self._pending
 
     async def stop(self) -> None:
         if self._worker is not None:
