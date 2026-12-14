@@ -41,6 +41,7 @@ TELEGRAM_LOCALES = {
     'ru_RU': 'ru',
     'vi_VN': 'vi',
     'th_TH': 'th',
+    'pt_BR': 'pt',
 }
 DISCORD_LOCALES = {
     'en_US': 'en-US',
@@ -51,6 +52,7 @@ DISCORD_LOCALES = {
     'ru_RU': 'ru',
     'vi_VN': 'vi',
     'th_TH': 'th',
+    'pt_BR': 'pt-BR',
 }
 
 

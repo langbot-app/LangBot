@@ -203,7 +203,7 @@ MARKETPLACE_README_CHARS = 10_000
 class MarketplaceReadmeInput(Input):
     author: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,64}$')
     plugin_name: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,64}$')
-    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN'] = 'en_US'
+    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN', 'pt_BR'] = 'en_US'
     start: int = Field(default=0, ge=0, description='Where to continue: next_start of the previous call.')
 
 

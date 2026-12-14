@@ -28,6 +28,7 @@ stages:
           ru_RU: Контекст групповых чатов
           th_TH: บริบทแชทกลุ่ม
           vi_VN: Ngữ cảnh trò chuyện nhóm
+          pt_BR: Contexto de chats em grupo
         description:
           en_US: >-
             How the conversation context is kept in group chats. "Separate for
@@ -61,6 +62,12 @@ stages:
             thành viên" cho mỗi thành viên một lịch sử hội thoại riêng; "Dùng
             chung cho cả nhóm" dùng một cuộc hội thoại cho cả nhóm. Không ảnh
             hưởng đến trò chuyện riêng.
+          pt_BR: >-
+            Como o contexto da conversa é mantido em chats em grupo. "Separado
+            para cada membro" dá a cada membro seu próprio histórico de conversa,
+            então os membros não veem o contexto uns dos outros. "Compartilhado
+            pelo grupo" mantém uma única conversa para o grupo todo. Chats
+            privados não são afetados.
         type: select
         required: true
         default: member
@@ -75,6 +82,7 @@ stages:
               ru_RU: Отдельно для каждого участника
               th_TH: แยกตามสมาชิก
               vi_VN: Riêng cho từng thành viên
+              pt_BR: Separado para cada membro
           - name: group
             label:
               en_US: Shared by the group
@@ -85,6 +93,7 @@ stages:
               ru_RU: Общий для группы
               th_TH: ใช้ร่วมกันทั้งกลุ่ม
               vi_VN: Dùng chung cho cả nhóm
+              pt_BR: Compartilhado pelo grupo
       - name: expire-time
         label:
           en_US: Conversation expire time (seconds)

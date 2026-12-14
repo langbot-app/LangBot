@@ -79,6 +79,7 @@ async def test_mcp_server_exposes_bot_event_route_tools():
         'ru_RU',
         'th_TH',
         'vi_VN',
+        'pt_BR',
     }
 
 

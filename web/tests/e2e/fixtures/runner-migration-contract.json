@@ -5592,7 +5592,8 @@
               "es_ES": "Contexto de chats grupales",
               "ru_RU": "Контекст групповых чатов",
               "th_TH": "บริบทแชทกลุ่ม",
-              "vi_VN": "Ngữ cảnh trò chuyện nhóm"
+              "vi_VN": "Ngữ cảnh trò chuyện nhóm",
+              "pt_BR": "Contexto de chats em grupo"
             },
             "description": {
               "en_US": "How the conversation context is kept in group chats. \"Separate for each member\" gives every member their own conversation history, so members do not see each other's context. \"Shared by the group\" keeps one conversation for the whole group. Private chats are not affected.",
@@ -5602,7 +5603,8 @@
               "es_ES": "Cómo se guarda el contexto de la conversación en los chats grupales. \"Independiente por miembro\" da a cada miembro su propio historial; \"Compartido por el grupo\" usa una sola conversación para todo el grupo. Los chats privados no se ven afectados.",
               "ru_RU": "Как хранится контекст беседы в групповых чатах. «Отдельно для каждого участника» — у каждого участника своя история диалога. «Общий для группы» — одна беседа на всю группу. Личные чаты не затрагиваются.",
               "th_TH": "วิธีเก็บบริบทการสนทนาในแชทกลุ่ม \"แยกตามสมาชิก\" ให้สมาชิกแต่ละคนมีประวัติการสนทนาของตัวเอง \"ใช้ร่วมกันทั้งกลุ่ม\" ใช้การสนทนาเดียวทั้งกลุ่ม ไม่มีผลกับแชทส่วนตัว",
-              "vi_VN": "Cách lưu ngữ cảnh hội thoại trong trò chuyện nhóm. \"Riêng cho từng thành viên\" cho mỗi thành viên một lịch sử hội thoại riêng; \"Dùng chung cho cả nhóm\" dùng một cuộc hội thoại cho cả nhóm. Không ảnh hưởng đến trò chuyện riêng."
+              "vi_VN": "Cách lưu ngữ cảnh hội thoại trong trò chuyện nhóm. \"Riêng cho từng thành viên\" cho mỗi thành viên một lịch sử hội thoại riêng; \"Dùng chung cho cả nhóm\" dùng một cuộc hội thoại cho cả nhóm. Không ảnh hưởng đến trò chuyện riêng.",
+              "pt_BR": "Como o contexto da conversa é mantido em chats em grupo. \"Separado para cada membro\" dá a cada membro seu próprio histórico de conversa, então os membros não veem o contexto uns dos outros. \"Compartilhado pelo grupo\" mantém uma única conversa para o grupo todo. Chats privados não são afetados."
             },
             "type": "select",
             "required": true,
@@ -5618,7 +5620,8 @@
                   "es_ES": "Independiente por miembro",
                   "ru_RU": "Отдельно для каждого участника",
                   "th_TH": "แยกตามสมาชิก",
-                  "vi_VN": "Riêng cho từng thành viên"
+                  "vi_VN": "Riêng cho từng thành viên",
+                  "pt_BR": "Separado para cada membro"
                 }
               },
               {
@@ -5631,7 +5634,8 @@
                   "es_ES": "Compartido por el grupo",
                   "ru_RU": "Общий для группы",
                   "th_TH": "ใช้ร่วมกันทั้งกลุ่ม",
-                  "vi_VN": "Dùng chung cho cả nhóm"
+                  "vi_VN": "Dùng chung cho cả nhóm",
+                  "pt_BR": "Compartilhado pelo grupo"
                 }
               }
             ]

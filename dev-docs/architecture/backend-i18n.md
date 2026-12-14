@@ -3,7 +3,7 @@
 Workspace settings expose one **Workspace language**, independent of each member's
 WebUI language. It selects LangBot-owned API business errors, model error prefixes,
 Pipeline default notices and international platform replies. Supported locales are
-`en_US`, `zh_Hans`, `zh_Hant`, `ja_JP`, `es_ES`, `ru_RU`, `th_TH` and `vi_VN`.
+`en_US`, `zh_Hans`, `zh_Hant`, `ja_JP`, `es_ES`, `ru_RU`, `th_TH`, `vi_VN` and `pt_BR`.
 Workspaces without a setting default to English. Existing custom messages and
 historical records are not rewritten.
 
@@ -70,7 +70,7 @@ steps; debug and event execution records remain available. Feishu/Lark streaming
 notices reuse the reply card; final answer content replaces progress text.
 
 Use `pkg.i18n.t()` with a stable English template and named parameters. Add the
-same key and placeholders to all eight JSON catalogs. The catalog parity test
+same key and placeholders to all nine JSON catalogs. The catalog parity test
 checks completeness and formatting. `pipeline_notice()` handles configurable
 notices. Exact aliases at the API response boundary cover legacy business wording;
 do not add substring replacement of arbitrary error text.

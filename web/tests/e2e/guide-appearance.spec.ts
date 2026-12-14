@@ -80,6 +80,7 @@ for (const [language, label] of [
   ['ja-JP', '使い方ガイド'],
   ['es-ES', 'Guía de uso'],
   ['ru-RU', 'Руководство'],
+  ['pt-BR', 'Guia do usuário'],
   ['th-TH', 'คำแนะนำการใช้งาน'],
   ['vi-VN', 'Hướng dẫn sử dụng'],
 ]) {
