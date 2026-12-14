@@ -1,0 +1,63 @@
+tests/integration/persistence/test_sqlite_concurrency.py
+  s_323d7cd3ce097a::t_acfbbd16624257 56
+  s_323d7cd3ce097a::t_82e5d804e99923 1,9,16-21,25-27,34-55,57-59
+  s_323d7cd3ce097a::t_1a71b0f5974729 14-15,22-24,28-33,60-63
+dev-docs/review/sqlite-write-admission.md
+  s_323d7cd3ce097a::t_bef1688d78a8f4 3,5-7,45
+tests/integration/persistence/test_migrations_postgres.py
+  s_323d7cd3ce097a::t_da90f68a6fda25 258-281
+src/langbot/pkg/persistence/write_admission.py
+  s_323d7cd3ce097a::t_743913fead24c5 35-40,141-147
+src/langbot/templates/config.yaml
+  s_323d7cd3ce097a::t_743913fead24c5 194,196
+  s_323d7cd3ce097a::t_fc927bfffa10f4 195
+tests/unit_tests/persistence/test_postgresql_database.py
+  s_323d7cd3ce097a::t_4b998d9efb8841 13-24
+tests/e2e/test_artifact_lifecycle_soak.py
+  s_323d7cd3ce097a::t_743913fead24c5 1730
+src/langbot/pkg/persistence/databases/sqlite.py
+  s_323d7cd3ce097a::t_743913fead24c5 54-56
+  s_323d7cd3ce097a::t_fc927bfffa10f4 57
+src/langbot/pkg/persistence/databases/postgresql.py
+  s_323d7cd3ce097a::t_da90f68a6fda25 141
+  s_323d7cd3ce097a::t_5e3fba3d823fc5 18-29,148,151-152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8bb8318a5ecea9e67be3f1074f85d18bc72b1cae",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_126976af8a1beb": 12,
+    "t_1577bf6435b762": 12,
+    "t_1a71b0f5974729": 12,
+    "t_256d33f7d14720": 12,
+    "t_3e9a03fb28e856": 12,
+    "t_4a7e4bac64c8d6": 12,
+    "t_4b998d9efb8841": 12,
+    "t_4d3101b34fb60e": 12,
+    "t_5c760009cfeb0f": 12,
+    "t_5e3fba3d823fc5": 12,
+    "t_6c02f43e6075df": 12,
+    "t_743913fead24c5": 12,
+    "t_75029237be5050": 12,
+    "t_77de557da78717": 12,
+    "t_82e5d804e99923": 12,
+    "t_acfbbd16624257": 12,
+    "t_bd5e832d8a285d": 12,
+    "t_bef1688d78a8f4": 12,
+    "t_da90f68a6fda25": 12,
+    "t_ef416ab23e38ef": 12,
+    "t_fc927bfffa10f4": 12
+  }
+}
