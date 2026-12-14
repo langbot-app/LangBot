@@ -125,7 +125,10 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
         .timeout(Duration::from_secs(20))
         .configure_client(|client| client.connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(60)));
     // Same network path as lbctl, uv and LangBot (Settings → System proxy).
-    match settings::updater_proxy(app) {
+    // A manifest served from this machine (the update test kit) is never
+    // reachable through a proxy.
+    let path = if local_endpoints(app) { settings::NetworkPath::Direct } else { settings::updater_proxy(app) };
+    match path {
         settings::NetworkPath::Direct => builder = builder.no_proxy(),
         settings::NetworkPath::Proxy(url) => {
             if let Ok(url) = url.parse() {
@@ -135,6 +138,31 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
         settings::NetworkPath::Default => {}
     }
     builder.build().map_err(|e| e.to_string())
+}
+
+/// Whether every configured manifest endpoint is on this machine.
+fn local_endpoints(app: &AppHandle) -> bool {
+    let endpoints: Vec<&str> = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|updater| updater.get("endpoints"))
+        .and_then(|endpoints| endpoints.as_array())
+        .map(|endpoints| endpoints.iter().filter_map(|e| e.as_str()).collect())
+        .unwrap_or_default();
+    !endpoints.is_empty() && endpoints.iter().all(|endpoint| is_loopback_url(endpoint))
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else { return false };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let host = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host_port.split(':').next().unwrap_or_default(),
+    };
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 async fn check_app(app: &AppHandle) -> Result<Option<Update>, String> {
@@ -354,6 +382,20 @@ pub fn install_app_update(app: &AppHandle) -> Result<(), String> {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let started = Instant::now();
+        emit_progress(&app, "downloading", &update.version, 0, None, None);
+        // Read the manifest again: the release may have been corrected or
+        // superseded since the last check, and a retry after a failed
+        // signature check must not reuse the signature that failed. When the
+        // manifest cannot be read, the update already found is tried as is.
+        let update = match check_app(&app).await {
+            Ok(Some(fresh)) => {
+                let state = app.state::<UpdateState>();
+                state.info.lock().unwrap().app.latest = Some(fresh.version.clone());
+                *state.pending.lock().unwrap() = Some(fresh.clone());
+                fresh
+            }
+            _ => update,
+        };
         // Returns only on failure: success ends in a restart.
         if let Err(message) = run_install(&app, &update).await {
             clear_pending(&app);
@@ -491,6 +533,16 @@ fn relaunch(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_manifest_urls() {
+        assert!(is_loopback_url("http://127.0.0.1:8765/updater.json"));
+        assert!(is_loopback_url("http://localhost/updater.json"));
+        assert!(is_loopback_url("http://[::1]:8765/updater.json"));
+        assert!(!is_loopback_url("https://download.langbot.app/desktop/updater.json"));
+        assert!(!is_loopback_url("https://127.0.0.1.example.com/updater.json"));
+        assert!(!is_loopback_url("updater.json"));
+    }
 
     #[test]
     fn release_tags_compare_numerically() {

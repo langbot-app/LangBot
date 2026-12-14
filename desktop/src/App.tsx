@@ -22,7 +22,7 @@ import { lbctlLanguage, t, useLanguage, useTheme } from './i18n';
 import Settings from './Settings';
 import MigrateDialog, { useOtherInstances } from './MigrateDialog';
 import { Card, LiveDetail, PrimaryButton, Step } from './ui';
-import { AppUpdateCard, DOWNLOAD_PAGE, UpdateBanners, UpdatedNotice, UpgradeSteps, useUpdates } from './Updates';
+import { AppUpdateCard, downloadPage, UpdateBanners, UpdatedNotice, UpgradeSteps, useUpdates } from './Updates';
 import { formatBytes, useCoreLogLine, useDesktop, useDownloadProgress, useElapsed, type Phase } from './useDesktop';
 
 const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting', 'configuring', 'migrating', 'updating_app'];
@@ -56,7 +56,7 @@ export default function App() {
   const updates = useUpdates();
   // A launcher update in flight (not a failed one) blocks other operations.
   const appUpdating = !!updates.progress && !updates.progress.failed;
-  const openDownloadPage = () => call('open_link', { url: DOWNLOAD_PAGE });
+  const openDownloadPage = () => call('open_link', { url: downloadPage() });
   const upgradeCore = () => {
     setView('main');
     run('upgrade');

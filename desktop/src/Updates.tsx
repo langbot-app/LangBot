@@ -2,11 +2,16 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { AlertCircle, ArrowUpCircle, CheckCircle2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { t } from './i18n';
+import { getLanguage, t } from './i18n';
 import { Card, LiveDetail, ProgressBar, Step, type StepState } from './ui';
 import { formatBytes } from './useDesktop';
 
-export const DOWNLOAD_PAGE = 'https://langbot.app/desktop';
+/** The download page in the UI language; the site has no page without a locale. */
+export function downloadPage(): string {
+  const language = getLanguage();
+  const locale = language.startsWith('zh') ? 'zh' : language === 'ja' ? 'ja' : 'en';
+  return `https://langbot.app/${locale}/desktop`;
+}
 
 export interface UpdatesInfo {
   app: {
