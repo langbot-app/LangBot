@@ -86,7 +86,7 @@ Conditions offer the comparisons that fit:
 - Yes/no values are simply "is yes" or "is no", numbers compare by size, and lists by what or how much they hold.
 - Values with few possibilities, such as the chat type or a category, are picked from a list.
 - Dragging a variable onto a condition replaces what it compares, and the comparison follows.
-A yes/no inserted into text reads as "Yes" or "No" in the Workspace's message language. HTTP requests and bot actions still receive `true` or `false`.
+A yes/no inserted into text reads as "Yes" or "No" in the Workspace's message language. HTTP requests and bot actions still receive `true` or `false`. Conditions and boolean conversions recognize these localized answers, including “Sim” and “Não” in Brazilian Portuguese.
 
 ## Example: one reply for group and private chats
 1. After **Message received**, add a **Condition** and choose "Is group chat" is yes.
