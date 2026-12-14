@@ -12,10 +12,31 @@ def test_version_comparison_respects_major_boundary_and_patch_segments():
     manager = version.VersionManager(SimpleNamespace())
 
     assert manager._is_newer('4.11.10', '4.11.9') is True
+    assert manager._is_newer('v4.12.4', 'v4.12.3.dev0') is True
     assert manager._is_newer('5.0.0', '4.99.99') is False
     assert manager._is_newer('4.11.9', '4.11.9') is False
     assert manager._is_newer('4.11.10.1', '4.11.9.0') is True
     assert manager._is_newer('', '4.11.9') is False
+
+
+@pytest.mark.parametrize(
+    'release, installed',
+    [
+        ('v4.12.2', 'v4.12.3.dev0'),
+        ('v4.11.9', 'v4.11.10'),
+        ('4.9.10', '4.10.0'),
+        ('4.11.9.3', '4.11.10.1'),
+        ('4.11', '4.11.9'),
+        ('v4.latest.0', 'v4.12.2'),
+    ],
+)
+@pytest.mark.asyncio
+async def test_startup_ignores_older_or_invalid_releases(monkeypatch, release, installed):
+    manager = version.VersionManager(SimpleNamespace())
+    monkeypatch.setattr(manager, 'get_current_version', lambda: installed)
+    monkeypatch.setattr(manager, 'get_release_list', AsyncMock(return_value=[{'tag_name': release}]))
+
+    assert await manager.show_version_update() is None
 
 
 @pytest.mark.asyncio
