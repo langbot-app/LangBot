@@ -4,9 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from langbot_plugin.api.definition.abstract.platform.event_logger import AbstractEventLogger
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.http.service.monitoring import MonitoringService
+from langbot.pkg.platform.adapters.qwpad import QWPadAdapter
 
 
 class _MonitoringMessageRow:
@@ -22,6 +24,25 @@ class _MonitoringMessageRow:
     def __getitem__(self, index: int) -> str:
         assert index == 0
         return self.id
+
+
+@pytest.mark.asyncio
+async def test_session_contact_names_are_limited_to_unnamed_sessions_for_the_requested_bot():
+    adapter = QWPadAdapter({'access_token': 'wxa_synthetic'}, AsyncMock(spec=AbstractEventLogger))
+    adapter._client.contact_names = AsyncMock(return_value={'123': '测试昵称'})
+    runtime = SimpleNamespace(adapter=adapter)
+    platform_mgr = SimpleNamespace(get_bot_by_uuid=AsyncMock(return_value=runtime))
+    service = MonitoringService(SimpleNamespace(platform_mgr=platform_mgr))
+    context = ExecutionContext(instance_uuid='instance', workspace_uuid='workspace', placement_generation=1)
+    rows = [
+        {'bot_id': 'bot-a', 'platform': 'person', 'user_id': '123', 'user_name': '123'},
+        {'bot_id': 'bot-a', 'platform': 'group', 'user_id': '456', 'user_name': 'Existing name'},
+        {'bot_id': 'bot-b', 'platform': 'person', 'user_id': '789', 'user_name': None},
+    ]
+    assert await service.session_contact_names(context, 'bot-a', rows) == {'123': '测试昵称'}
+    assert rows[0]['user_name'] == '123'
+    adapter._client.contact_names.assert_awaited_once_with(['123'])
+    platform_mgr.get_bot_by_uuid.assert_awaited_once_with(context, 'bot-a')
 
 
 @pytest.mark.asyncio

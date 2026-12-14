@@ -409,14 +409,12 @@ class MonitoringRouterGroup(group.RouterGroup):
                 offset=offset,
             )
 
-            return self.success(
-                data={
-                    'sessions': sessions,
-                    'total': total,
-                    'limit': limit,
-                    'offset': offset,
-                }
-            )
+            data = {'sessions': sessions, 'total': total, 'limit': limit, 'offset': offset}
+            if len(bot_ids) == 1 and quart.request.args.get('includeContactNames') == 'true':
+                data['contact_names'] = await self.ap.monitoring_service.session_contact_names(
+                    request_context, bot_ids[0], sessions
+                )
+            return self.success(data=data)
 
         @self.route(
             '/errors',

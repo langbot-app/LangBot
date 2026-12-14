@@ -25,6 +25,8 @@ import QrCodeLoginDialog, {
   QrLoginPlatform,
 } from '@/app/home/components/qrcode-login/QrCodeLoginDialog';
 import SlackSetupDialog from '@/app/home/components/qrcode-login/SlackSetupDialog';
+import QWPadLoginDialog from '@/app/home/components/qrcode-login/QWPadLoginDialog';
+import QWPadAccountPanel from '@/app/home/components/qrcode-login/QWPadAccountPanel';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { extractI18nObject } from '@/i18n/I18nProvider';
@@ -762,7 +764,7 @@ function DynamicFormFieldList({
   // State for QR code login dialog
   const [qrDialogOpen, setQrDialogOpen] = useState(false);
   const [qrDialogPlatform, setQrDialogPlatform] = useState<
-    QrLoginPlatform | 'slack'
+    QrLoginPlatform | 'slack' | 'qwpad'
   >('feishu');
 
   return (
@@ -780,6 +782,15 @@ function DynamicFormFieldList({
               setFormValue(key, value);
           }}
         />
+      ) : qrDialogPlatform === 'qwpad' ? (
+        qrDialogOpen && (
+          <QWPadLoginDialog
+            initialToken={String(form.getValues('access_token') ?? '')}
+            apiUrl={String(form.getValues('api_url') ?? '')}
+            onClose={() => setQrDialogOpen(false)}
+            onSuccess={(token) => setFormValue('access_token', token)}
+          />
+        )
       ) : (
         <QrCodeLoginDialog
           open={qrDialogOpen}
@@ -979,8 +990,8 @@ function DynamicFormFieldList({
                 onClick={() => {
                   if (!isEditing) {
                     setQrDialogPlatform(
-                      (config.login_platform as QrLoginPlatform | 'slack') ||
-                        'feishu',
+                      (config.login_platform as
+                        QrLoginPlatform | 'slack' | 'qwpad') || 'feishu',
                     );
                     setQrDialogOpen(true);
                   }
@@ -1012,8 +1023,8 @@ function DynamicFormFieldList({
                   onClick={(e) => {
                     e.stopPropagation();
                     setQrDialogPlatform(
-                      (config.login_platform as QrLoginPlatform | 'slack') ||
-                        'feishu',
+                      (config.login_platform as
+                        QrLoginPlatform | 'slack' | 'qwpad') || 'feishu',
                     );
                     setQrDialogOpen(true);
                   }}
@@ -1022,6 +1033,11 @@ function DynamicFormFieldList({
                   {t('common.start')}
                 </Button>
               </div>
+              {config.login_platform === 'qwpad' && (
+                <QWPadAccountPanel
+                  active={!qrDialogOpen || qrDialogPlatform !== 'qwpad'}
+                />
+              )}
             </FormItem>
           );
         }

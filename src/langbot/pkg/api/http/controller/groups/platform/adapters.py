@@ -30,8 +30,24 @@ from langbot.pkg.platform.credential_setup import (
 class AdaptersRouterGroup(group.RouterGroup):
     async def initialize(self) -> None:
         from ....service.slack_setup import get_slack_setup, SlackSetupError
+        from langbot.pkg.platform.adapters.qwpad.login import LoginError, QWPadLogin
 
         slack_setup = get_slack_setup(self.ap)
+        qwpad_login = QWPadLogin()
+
+        @self.route('/qwpad/login/<action>', methods=['POST'], permission=Permission.RESOURCE_MANAGE)
+        async def qwpad_login_action(action: str, request_context: RequestContext):
+            await require_workspace_platform(self.ap, request_context.workspace_uuid, 'qwpad')
+            if self.ap.platform_mgr.get_available_adapter_info_by_name('qwpad') is None:
+                return self.http_status(404, 'adapter_unavailable', 'QWPad adapter is unavailable')
+            data = await group.require_json_object()
+            try:
+                result = await qwpad_login.execute(action, data, request_context)
+            except LoginError as exc:
+                return self.http_status(400, exc.code, str(exc))
+            response = await quart.make_response(self.success(data=result))
+            response.headers['Cache-Control'] = 'no-store'
+            return response
 
         @self.route(
             '/slack/setup',

@@ -1,0 +1,27 @@
+---
+title: "WeCom Employee · QWPad"
+description: "Connect a signed-in WeCom employee to LangBot through QWPad for private and group text chats."
+---
+
+## Prepare a WeCom employee account
+
+Create a QWPad `wxa_` business token for an employee account you are authorized to use. Configure one employee token per LangBot bot. [QWPad console](https://qwpad.com/)
+
+## Configure LangBot
+
+1. Select **WeCom Employee · QWPad** in the quick-start wizard or under **Bots → Create bot**.
+2. Open **Sign in to WeCom** in the bot configuration and enter the employee's `wxa_` token to get a QR code for Pad. Under **Sign-in network**, choose a direct connection or configure an HTTP or SOCKS5 proxy. After the account is online, select **Use this account** to fill in the form.
+3. Bind a handler, configure direct and group trigger rules, and enable the bot. Test with a private message and a group mention.
+
+Check the employee identity and live status below the sign-in control. If live status is unavailable, LangBot shows the linked account details that QWPad can still provide.
+
+Session monitoring uses contact nicknames. LangBot asks QWPad for contact details when a message has no nickname and displays the user ID if the details are unavailable.
+
+The LangBot server connects to QWPad over HTTPS using long polling. It needs outbound access to the API and requires no public callback. The adapter skips messages sent before startup and resumes at its in-memory cursor after a reconnect. Preserve all digits in employee IDs and room IDs.
+
+## Supported features and troubleshooting
+
+- Supports private and group text, structured group mentions, outgoing mentions, and quoted text replies when an original message identifier is available.
+- Incoming images are downloaded for vision-capable models. LangBot tries QWPad voice transcription first and passes available audio to LangBot speech recognition if transcription fails.
+- Replies support text. Outbound media and inbound video and files are pending.
+- If QWPad rejects the token, check its validity and employee binding. Sign in again from bot configuration if the session goes offline. For a custom API address, sign in at the corresponding QWPad console and enter the employee token in LangBot.
