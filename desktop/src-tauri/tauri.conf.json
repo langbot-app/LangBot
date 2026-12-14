@@ -67,6 +67,7 @@
         "https://download.langbot.app/desktop/updater.json",
         "https://github.com/langbot-app/langbot-desktop/releases/latest/download/updater.json"
       ],
+      "requireSignedVersion": true,
       "windows": {
         "installMode": "passive"
       }

@@ -54,6 +54,8 @@ Builds made with `tauri dev` or without a bundle never offer an in-place launche
 
 Update packages are signed with a Tauri updater key (minisign; unrelated to OS code signing). The public key is in `tauri.conf.json`; the private key and its password are the `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets of `langbot-app/langbot-desktop`. Losing the private key means installed apps can no longer update themselves and users must reinstall by hand, so keep a backup.
 
+`tauri build` records the app version in each signature, and `plugins.updater.requireSignedVersion` makes the app reject a package whose signed version differs from the one the manifest announces. A tampered manifest therefore cannot pass an older signed release off as a new version.
+
 `bundle.createUpdaterArtifacts` is off in `tauri.conf.json`, so local builds and this repository's CI need no key. The release workflow in `langbot-app/langbot-desktop` turns it on (`--config '{"bundle":{"createUpdaterArtifacts":true}}'`), which adds `LangBot.app.tar.gz` + `.sig` on macOS and a `.sig` for the NSIS installer on Windows, and publishes `updater.json` (version, per-platform URL and signature). The download mirror republishes it with mirror URLs.
 
 ## System proxy
