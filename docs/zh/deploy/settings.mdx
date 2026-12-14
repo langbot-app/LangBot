@@ -154,8 +154,8 @@ database:
         database: 'postgres'
         # 连接按需建立。两项都省略时，开源版默认保留最多 20 条连接，无额外连接。Cloud 默认各 10 条。
         # 只设置一项时，另一项默认为 10。要减少开源版空闲连接数，可取消以下两行注释。
-        # pool_size: 10
-        # max_overflow: 10
+        # pool_size: 10     # 最多保留 10 条连接
+        # max_overflow: 10  # 高峰时最多额外打开 10 条连接
         pool_timeout_seconds: 30
         pool_recycle_seconds: 1800
         statement_timeout_ms: 60000

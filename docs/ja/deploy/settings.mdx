@@ -154,8 +154,8 @@ database:
         database: 'postgres'
         # 接続は必要に応じて開きます。両方を省略した場合、OSS は 20 + 0、Cloud は 10 + 10 です。
         # 片方だけ指定すると、もう一方は 10 です。OSS の待機接続を減らすには次の 2 行を有効にします。
-        # pool_size: 10
-        # max_overflow: 10
+        # pool_size: 10     # 最大 10 接続をプールに保持します
+        # max_overflow: 10  # 混雑時に最大 10 接続を追加します
         pool_timeout_seconds: 30
         pool_recycle_seconds: 1800
         statement_timeout_ms: 60000
