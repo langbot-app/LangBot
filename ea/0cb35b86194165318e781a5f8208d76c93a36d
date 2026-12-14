@@ -1,0 +1,22 @@
+tests/unit_tests/platform/test_proactive.py
+  s_323d7cd3ce097a::t_f90609e5e2013f 4,11,50-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ea0cb35b86194165318e781a5f8208d76c93a36d",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_f90609e5e2013f": 22
+  }
+}
