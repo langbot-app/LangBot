@@ -296,6 +296,7 @@ const FINE_POINTER = '(pointer: fine)';
 
 const QR_PLATFORMS = new Set<string>([
   'qqofficial',
+  'zalo',
   'feishu',
   'dingtalk',
   'weixin',

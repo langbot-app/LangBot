@@ -1,0 +1,3 @@
+ADAPTER_NAME = 'zalo-omni'
+TEXT_LIMIT = 2000
+POLL_SECONDS = 30

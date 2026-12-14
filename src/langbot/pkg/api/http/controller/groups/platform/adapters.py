@@ -9,6 +9,7 @@ from langbot.pkg.api.http.context import RequestContext
 from langbot.pkg.cloud.plan_policy import workspace_entitlement, platform_feature_names, require_workspace_platform
 from langbot.pkg.utils import importutil
 
+from .....application import ApplicationAPIException
 from ... import group
 
 from langbot.pkg.platform.credential_setup import (
@@ -311,3 +312,24 @@ class AdaptersRouterGroup(group.RouterGroup):
                 return self.success(data=result)
             except CredentialSetupError as exc:
                 return self.http_status(exc.status_code, -1, str(exc))
+
+        async def zalo_setup(action: str, context: RequestContext, **params):
+            try:
+                result = await self.ap.application_api.execute(f'platform.setup.zalo.{action}', context, params)
+            except ApplicationAPIException as exc:
+                return self.http_status(exc.error.status_code, -1, exc.error.message)
+            response = self.success(data=result)
+            response.headers['Cache-Control'] = 'no-store'
+            return response
+
+        @self.route('/zalo/login', methods=['POST'], permission=Permission.RESOURCE_MANAGE)
+        async def zalo_start(request_context: RequestContext):
+            return await zalo_setup('start', request_context)
+
+        @self.route('/zalo/login/status/<session_id>', methods=['GET'], permission=Permission.RESOURCE_MANAGE)
+        async def zalo_status(session_id: str, request_context: RequestContext):
+            return await zalo_setup('status', request_context, session_id=session_id)
+
+        @self.route('/zalo/login/<session_id>', methods=['DELETE'], permission=Permission.RESOURCE_MANAGE)
+        async def zalo_cancel(session_id: str, request_context: RequestContext):
+            return await zalo_setup('cancel', request_context, session_id=session_id)

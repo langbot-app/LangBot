@@ -5800,6 +5800,16 @@ const esES = {
     robotNameNote:
       'El nombre del robot no puede obtenerse automáticamente. Introdúcelo manualmente.',
   },
+  zalo: {
+    connect: 'Conectar bot privado de Zalo',
+    connecting: 'Conectando con Zalo…',
+    scanQRCode:
+      'Escanea con Zalo y confirma en tu teléfono. Solo tú podrás hablar con este bot.',
+    waitingForScan: 'Esperando el escaneo',
+    success: 'Token del bot rellenado',
+    failed: 'No se pudo conectar con Zalo',
+    retry: 'Reintentar',
+  },
   qqofficial: {
     createBinding: 'Vinculación QR con un clic para el bot oficial de QQ',
     scanQRCode:

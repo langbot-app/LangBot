@@ -201,3 +201,10 @@ test('subscription management links use the production environment', () => {
     workspace: 'w',
   });
 });
+
+test('Cloud plans can disable Zalo by family or adapter ID', () => {
+  const isZalo = (platform) => platform.name === 'zalo';
+  assert.equal(supportedPlanPlatforms().filter(isZalo).length, 1);
+  for (const name of ['zalo', 'zalo-eba', 'zalo-omni'])
+    assert.equal(supportedPlanPlatforms([name]).some(isZalo), false);
+});

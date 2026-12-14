@@ -5380,6 +5380,15 @@ const zhHans = {
     retry: '重试',
     robotNameNote: '机器人名称无法自动获取，请手动填写。',
   },
+  zalo: {
+    connect: '连接 Zalo 私人机器人',
+    connecting: '正在连接 Zalo…',
+    scanQRCode: '请使用 Zalo 扫码并在手机上确认。该机器人仅供扫码本人私聊。',
+    waitingForScan: '等待扫码',
+    success: '已自动填入机器人令牌',
+    failed: '连接 Zalo 失败',
+    retry: '重试',
+  },
   qqofficial: {
     createBinding: '一键扫码绑定 QQ 机器人',
     scanQRCode: '请使用手机 QQ 扫描以下二维码，在「QQ 机器人助手」中授权绑定',
