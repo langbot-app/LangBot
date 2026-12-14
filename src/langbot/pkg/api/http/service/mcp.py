@@ -14,7 +14,7 @@ from ....entity.persistence import mcp as persistence_mcp
 from ....entity.persistence import plugin as persistence_plugin
 from ....provider.tools.loaders.mcp import MCPSessionStatus, RuntimeMCPSession
 from ....provider.tools.loaders.mcp_policy import require_stdio_mcp_enabled
-from ....workspace.errors import WorkspaceNotFoundError
+from ....workspace.errors import ExtensionLimitReachedError, WorkspaceNotFoundError
 from ..context import ExecutionContext
 from .secrets import is_url_key, redact_url_secrets, restore_url_secret_placeholders
 from .tenant import TenantContext, require_workspace_uuid, scope_statement
@@ -257,7 +257,7 @@ class MCPService:
                 .where(persistence_plugin.PluginSetting.workspace_uuid == workspace_uuid)
             )
             if (mcp_count_result.scalar() or 0) + (plugin_count_result.scalar() or 0) >= max_extensions:
-                raise ValueError(
+                raise ExtensionLimitReachedError(
                     t('Maximum number of {resource} ({limit}) reached', resource=t('extensions'), limit=max_extensions)
                 )
 
