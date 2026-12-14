@@ -2343,19 +2343,13 @@ class RuntimeConnectionHandler(handler.Handler):
 
         @self.action(PluginToRuntimeAction.VECTOR_UPSERT)
         async def vector_upsert(data: dict[str, Any]) -> handler.ActionResponse:
-            action_context, _ = await self._require_plugin_action_context()
+            action_context, identity = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
             collection_id = data['collection_id']
-            vectors = data['vectors']
+            vectors = data.get('vectors')
             ids = data['ids']
             metadata = data.get('metadata')
             documents = data.get('documents')
-            if len(vectors) != len(ids):
-                return handler.ActionResponse.error(message='vectors and ids must have same length')
-            if metadata and len(metadata) != len(vectors):
-                return handler.ActionResponse.error(message='metadata must match vectors length')
-            if documents and len(documents) != len(vectors):
-                return handler.ActionResponse.error(message='documents must match vectors length')
             try:
                 await self.ap.rag_runtime_service.vector_upsert(
                     execution_context,
@@ -2364,6 +2358,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     ids,
                     metadata,
                     documents,
+                    plugin_id=f'{identity.plugin_author}/{identity.plugin_name}',
                 )
                 return handler.ActionResponse.success(data={})
             except Exception as e:
@@ -2378,7 +2373,7 @@ class RuntimeConnectionHandler(handler.Handler):
             action_context, _ = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
             collection_id = data['collection_id']
-            query_vector = data['query_vector']
+            query_vector = data.get('query_vector', [])
             top_k = data['top_k']
             filters = data.get('filters')
             search_type = data.get('search_type', 'vector')
@@ -2405,7 +2400,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
         @self.action(PluginToRuntimeAction.VECTOR_DELETE)
         async def vector_delete(data: dict[str, Any]) -> handler.ActionResponse:
-            action_context, _ = await self._require_plugin_action_context()
+            action_context, identity = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
             collection_id = data['collection_id']
             file_ids = data.get('file_ids')
@@ -2416,6 +2411,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     collection_id,
                     file_ids,
                     filters,
+                    plugin_id=f'{identity.plugin_author}/{identity.plugin_name}',
                 )
                 return handler.ActionResponse.success(data={'count': count})
             except Exception as e:

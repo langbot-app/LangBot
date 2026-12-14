@@ -440,3 +440,142 @@ async def test_fresh_metadata_then_migration_is_idempotent(database):
         assert 'engine_document_id' in await conn.run_sync(
             lambda sync: {col['name'] for col in sa.inspect(sync).get_columns('knowledge_base_files')}
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'start',
+    [
+        '0070_backfill_plugin_inbound',
+        '0071_operation_log_unknown',
+        '0072_knowledge_full_text',
+    ],
+)
+async def test_plugin_and_knowledge_heads_preserve_existing_retrieval(database, start):
+    await create_schema(database)
+    async with database.begin() as conn:
+        await conn.execute(sa.text('ALTER TABLE workspaces DROP COLUMN plugin_activity_observed_since'))
+        await conn.execute(sa.text('ALTER TABLE knowledge_bases DROP COLUMN retrieval_mode'))
+        await conn.execute(
+            sa.update(KnowledgeBase)
+            .where(KnowledgeBase.uuid == 'kb-a')
+            .values(
+                creation_settings={'embedding_model_uuid': 'existing'}, retrieval_settings={'search_type': 'vector'}
+            )
+        )
+    await run_alembic_stamp(database, '0068_session_push_webhooks')
+    await run_alembic_upgrade(database, start)
+    has_knowledge = start == '0072_knowledge_full_text'
+    if has_knowledge:
+        async with database.begin() as conn:
+            await conn.execute(
+                sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-b').values(retrieval_mode='full_text')
+            )
+
+    for _ in range(2):
+        await run_alembic_upgrade(database)
+        assert await get_alembic_current(database) == current_head()
+    async with database.connect() as conn:
+        kb = (await conn.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a'))).mappings().one()
+        assert kb['retrieval_mode'] == 'legacy' and kb['collection_id'] == 'kb-a'
+        assert kb['creation_settings'] == {'embedding_model_uuid': 'existing'}
+        assert kb['retrieval_settings'] == {'search_type': 'vector'}
+        mode = await conn.scalar(sa.select(KnowledgeBase.retrieval_mode).where(KnowledgeBase.uuid == 'kb-b'))
+        assert mode == ('full_text' if has_knowledge else 'legacy')
+        assert await conn.scalar(sa.select(Workspace.plugin_activity_observed_since)) is not None
+
+
+@pytest.mark.asyncio
+async def test_text_chunks_follow_document_identity_and_knowledge_base(database):
+    from langbot.pkg.rag.service.text_store import TextStore
+
+    await create_schema(database)
+    async with database.begin() as conn:
+        await conn.execute(sa.text('ALTER TABLE knowledge_bases DROP COLUMN retrieval_mode'))
+    await run_alembic_stamp(database, '0071_operation_log_unknown')
+    await run_alembic_upgrade(database, '0072_knowledge_full_text')
+    await run_alembic_downgrade(database, '0071_operation_log_unknown')
+    async with database.connect() as conn:
+        assert set(await conn.scalars(sa.select(KnowledgeBase.collection_id))) == {'kb-a', 'kb-b', 'kb-other'}
+        assert 'retrieval_mode' not in await conn.run_sync(
+            lambda sync: {col['name'] for col in sa.inspect(sync).get_columns('knowledge_bases')}
+        )
+    await run_alembic_upgrade(database, '0072_knowledge_full_text')
+    async with database.begin() as conn:
+        assert (await conn.execute(sa.select(KnowledgeBase.retrieval_mode))).scalars().all() == ['legacy'] * 3
+        await conn.execute(sa.update(KnowledgeBase).values(retrieval_mode='full_text'))
+
+    ap = SimpleNamespace()
+    ap.persistence_mgr = PersistenceManager(ap)
+    ap.persistence_mgr.db = SimpleNamespace(get_engine=lambda: database)
+    store = TextStore(ap)
+    other = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-b', placement_generation=5)
+    docs = ['# 设备手册\n备用钥匙在蓝色柜子中。', '南站发车时间是七点。']
+    attrs = [{'file_id': 'doc', 'chunk_index': index, 'text': text} for index, text in enumerate(docs)]
+    attrs[0]['_langbot_knowledge_base_uuid'] = 'kb-other'
+    await store.upsert(CONTEXT, 'kb-a', ['c1', 'c2'], docs, attrs)
+    await store.upsert(CONTEXT, 'kb-other', ['c1'], ['蓝色柜子另一个知识库'])
+    await store.upsert(other, 'kb-b', ['c1'], ['蓝色柜子另一个工作空间'])
+    hits = await store.search(CONTEXT, 'kb-a', '蓝色柜子在哪？', 5)
+    assert [(hit['id'], hit['metadata']['text']) for hit in hits] == [('c1', docs[0])]
+    assert hits[0]['metadata']['_langbot_knowledge_base_uuid'] == 'kb-a'
+    assert await store.search(other, 'kb-a', '蓝色柜子', 5) == []
+    assert await store.search(CONTEXT, 'kb-a', '""" * + ()', 5) == []
+    assert await store.get_by_ids(CONTEXT, 'kb-a', ['c1'], {'file_id': 'unknown'}) == {}
+    filters = {'$and': [{'file_id': 'doc'}, {'chunk_index': {'$in': [1]}}]}
+    items, count = await store.list_chunks(CONTEXT, 'kb-a', filters)
+    assert count == 1 and items == [
+        {'id': 'c2', 'document': docs[1], 'metadata': {**attrs[1], '_langbot_knowledge_base_uuid': 'kb-a'}}
+    ]
+    await store.upsert(CONTEXT, 'kb-a', ['c1'], ['新口令 apricot'], [{'file_id': 'doc', 'text': 'Parent'}])
+    assert await store.search(CONTEXT, 'kb-a', '蓝色柜子', 5) == []
+    assert (await store.search(CONTEXT, 'kb-a', 'apricot', 1))[0]['metadata']['text'] == 'Parent'
+    assert await store.delete(CONTEXT, 'kb-a', filters={'file_id': {'$nin': []}}) == 0
+    assert await store.delete(CONTEXT, 'kb-a', filters=filters) == 1
+    assert await store.delete(CONTEXT, 'kb-a', file_ids=['doc']) == 1
+    assert await store.search(CONTEXT, 'kb-a', 'apricot', 1) == []
+    assert (await store.list_chunks(other, 'kb-b'))[1] == 1
+    async with database.begin() as conn:
+        await conn.execute(sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(deleting=True))
+        await conn.execute(sa.delete(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-other'))
+    with pytest.raises(WorkspaceNotFoundError):
+        await store.upsert(CONTEXT, 'kb-a', ['late'], ['Late write'])
+    assert await store.search(CONTEXT, 'kb-other', '柜子', 1) == []
+
+
+@pytest.mark.asyncio
+async def test_host_hybrid_hydrates_chroma_hits_and_preserves_legacy_storage(runtime, database, tmp_path):
+    """Use real business database and Chroma indexes with deliberately conflicting rankings."""
+    from langbot.pkg.rag.service.runtime import RAGRuntimeService
+    from langbot.pkg.vector.mgr import VectorDBManager
+    from langbot.pkg.vector.vdbs.chroma import ChromaVectorDatabase
+
+    await run_alembic_stamp(database, '0071_operation_log_unknown')
+    await run_alembic_upgrade(database, '0072_knowledge_full_text')
+    ap = runtime.ap
+    ap.instance_config = SimpleNamespace(data={'vdb': {'use': 'chroma'}})
+    manager = ap.vector_db_mgr = VectorDBManager(ap)
+    manager.vector_db = ChromaVectorDatabase(ap, base_path=tmp_path / 'chroma')
+    service = RAGRuntimeService(ap)
+    await ap.persistence_mgr.execute_async(
+        sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(retrieval_mode='hybrid')
+    )
+    try:
+        docs = ['# 星港列车时刻表', '陶瓷寄存柜']
+        meta = [{'file_id': 'train', 'text': docs[0]}, {'file_id': 'locker', 'text': docs[1]}]
+        await service.vector_upsert(CONTEXT, 'kb-a', [[1.0, 0.0], [0.0, 1.0]], ['d_0', 'e_0'], meta, docs)
+        stored, total = await manager.list_by_filter(CONTEXT, 'kb-a')
+        assert total == 2 and all(not item['document'] and 'text' not in item['metadata'] for item in stored)
+        hit = (await service.vector_search(CONTEXT, 'kb-a', [0.0, 1.0], 1))[0]
+        assert hit['id'] == 'e_0' and hit['metadata']['_langbot_knowledge_base_uuid'] == 'kb-a'
+        hits = await service.vector_search(CONTEXT, 'kb-a', [0.0, 1.0], 1, search_type='hybrid', query_text='星港')
+        assert hits[0]['id'] == 'd_0' and hits[0]['metadata']['text'] == docs[0]
+        assert hits[0]['metadata']['_langbot_knowledge_base_uuid'] == 'kb-a'
+        assert await service.vector_delete(CONTEXT, 'kb-a', file_ids=['train']) == 1
+        assert (await service.vector_list(CONTEXT, 'kb-a'))[1] == 1
+        assert (await manager.list_by_filter(CONTEXT, 'kb-a'))[1] == 1
+        await service.vector_upsert(CONTEXT, 'kb-other', [[1.0, 0.0]], ['old'], meta[:1], docs[:1])
+        assert (await service.vector_search(CONTEXT, 'kb-other', [1.0, 0.0], 1))[0]['metadata']['text'] == docs[0]
+        assert (await service.text_store.list_chunks(CONTEXT, 'kb-other'))[1] == 0
+    finally:
+        await manager.shutdown()

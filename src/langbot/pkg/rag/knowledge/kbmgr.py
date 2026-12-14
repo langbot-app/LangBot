@@ -23,6 +23,7 @@ from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFo
 from langbot.pkg.telemetry import usage
 
 from .base import KnowledgeBaseInterface
+from .settings import effective_retrieval_settings, retrieval_mode
 
 
 _MAX_ZIP_ARCHIVE_ENTRIES = 1024
@@ -83,9 +84,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
             await run_in_workspace_uow(self.ap, execution_context.workspace_uuid, reconcile)
 
-    async def _assert_execution_context(self, execution_context: ExecutionContext) -> None:
-        """Reject stale or cross-Workspace runtime access."""
-
+    def _assert_runtime_scope(self, execution_context: ExecutionContext) -> None:
         if not isinstance(execution_context, ExecutionContext):
             raise WorkspaceRequiredError('ExecutionContext is required for knowledge runtime access')
         if (
@@ -96,6 +95,11 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             raise WorkspaceNotFoundError('Knowledge base not found')
         if self.knowledge_base_entity.workspace_uuid != execution_context.workspace_uuid:
             raise WorkspaceNotFoundError('Knowledge base not found')
+
+    async def _assert_execution_context(self, execution_context: ExecutionContext) -> None:
+        """Reject stale or cross-Workspace runtime access."""
+
+        self._assert_runtime_scope(execution_context)
         binding = await self.ap.workspace_service.get_execution_binding(
             execution_context.workspace_uuid,
             expected_generation=execution_context.placement_generation,
@@ -639,10 +643,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         query: str,
         settings: dict | None = None,
     ) -> list[rag_context.RetrievalResultEntry]:
-        await self._assert_execution_context(execution_context)
         # Merge stored retrieval_settings with per-request overrides
         stored = self.knowledge_base_entity.retrieval_settings or {}
-        merged = {**stored, **(settings or {})}
+        merged = effective_retrieval_settings(self.knowledge_base_entity.retrieval_mode, {**stored, **(settings or {})})
         if 'top_k' not in merged:
             merged['top_k'] = 5  # fallback default
 
@@ -765,12 +768,17 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 f'RAG plugin {plugin_id} is not installed; purging Host vectors for KB '
                 f'{self.knowledge_base_entity.uuid} without plugin cleanup'
             )
+            if self.knowledge_base_entity.retrieval_mode == 'full_text':
+                return
             vector_db_mgr = getattr(self.ap, 'vector_db_mgr', None)
             if vector_db_mgr is not None:
                 await vector_db_mgr.delete_collection(execution_context, self.knowledge_base_entity.uuid)
+            return
         except Exception as e:
             self.ap.logger.error('Failed to notify plugin %s on KB delete (%s)', plugin_id, type(e).__name__)
             raise
+        if self.knowledge_base_entity.retrieval_mode in ('vector', 'hybrid'):
+            await self.ap.vector_db_mgr.delete_collection(execution_context, self.get_uuid())
 
     async def _ingest_document(
         self,
@@ -823,7 +831,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             ValueError: If no RAG plugin is configured for this KB.
             Exception: If the plugin retrieval call fails.
         """
-        await self._assert_execution_context(execution_context)
+        self._assert_runtime_scope(execution_context)
         kb = self.knowledge_base_entity
         plugin_id = kb.knowledge_engine_plugin_id
         if not plugin_id:
@@ -1026,6 +1034,9 @@ class RAGManager:
     def _enrich_kb_dict(self, kb_dict: dict, engine_map: dict) -> None:
         """Helper to inject engine info into KB dict."""
         plugin_id = kb_dict.get('knowledge_engine_plugin_id')
+        mode = kb_dict.get('retrieval_mode')
+        if mode in ('full_text', 'vector', 'hybrid'):
+            kb_dict['retrieval_settings'] = effective_retrieval_settings(mode, kb_dict.get('retrieval_settings') or {})
 
         # Default fallback structure — name must be I18nObject for frontend compatibility
         fallback_name = self._to_i18n_name(plugin_id or 'Internal (Legacy)')
@@ -1058,6 +1069,7 @@ class RAGManager:
         retrieval_settings: dict | None = None,
         description: str = '',
         initialize: bool = True,
+        emoji: str = '📚',
     ) -> persistence_rag.KnowledgeBase:
         """Create a new knowledge base using a RAG plugin."""
         execution_context = await self._to_execution_context(context)
@@ -1078,11 +1090,16 @@ class RAGManager:
         # Use UUID as collection ID by default for isolation
         collection_id = kb_uuid
 
+        mode = retrieval_mode(
+            self.ap, knowledge_engine_plugin_id, creation_settings, retrieval_settings or {}, initialize=initialize
+        )
         kb_data = {
             'uuid': kb_uuid,
+            'retrieval_mode': mode,
             'workspace_uuid': execution_context.workspace_uuid,
             'name': name,
             'description': description,
+            'emoji': emoji,
             'knowledge_engine_plugin_id': knowledge_engine_plugin_id,
             'collection_id': collection_id,
             'creation_settings': creation_settings,

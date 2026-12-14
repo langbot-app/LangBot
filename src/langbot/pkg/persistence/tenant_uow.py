@@ -13,6 +13,7 @@ import typing
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 import sqlalchemy.orm as sqlalchemy_orm
+from sqlalchemy.dialects.postgresql import TSVECTOR, websearch_to_tsquery
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoNothing as PostgreSQLOnConflictDoNothing
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoUpdate as PostgreSQLOnConflictDoUpdate
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoNothing as SQLiteOnConflictDoNothing
@@ -86,6 +87,8 @@ TENANT_TABLE_COLUMNS: dict[str, str] = {
     'knowledge_bases': 'workspace_uuid',
     'knowledge_base_files': 'workspace_uuid',
     'knowledge_base_chunks': 'workspace_uuid',
+    'knowledge_documents': 'workspace_uuid',
+    'knowledge_text_chunks': 'workspace_uuid',
     'webhooks': 'workspace_uuid',
     'session_push_webhooks': 'workspace_uuid',
     'monitoring_messages': 'workspace_uuid',
@@ -267,9 +270,10 @@ _ALLOWED_SCOPED_BUILTIN_FUNCTION_TYPES = {
     'max': sqlalchemy.sql.functions.max,
     'now': sqlalchemy.sql.functions.now,
     'sum': sqlalchemy.sql.functions.sum,
+    'websearch_to_tsquery': websearch_to_tsquery,
 }
 _ALLOWED_SCOPED_GENERIC_FUNCTIONS = frozenset(
-    {'date_trunc', 'length', 'nullif', 'row_number', 'strftime', 'substr', 'trim'}
+    {'date_trunc', 'length', 'nullif', 'row_number', 'strftime', 'substr', 'trim', 'ts_rank'}
 )
 _ALLOWED_SCOPED_CUSTOM_OPERATORS = frozenset({'<=>'})
 _ALLOWED_SCOPED_STATEMENT_TYPES = (
@@ -616,7 +620,14 @@ def _validate_scoped_statement_call(args: tuple[typing.Any, ...], kwargs: dict[s
             if not (
                 isinstance(element, sqlalchemy.sql.elements.BinaryExpression)
                 and operator_attribute == 'operator'
-                and operator_name in _ALLOWED_SCOPED_CUSTOM_OPERATORS
+                and (
+                    operator_name in _ALLOWED_SCOPED_CUSTOM_OPERATORS
+                    or (
+                        operator_name == '@@'
+                        and type(element.left.type) is TSVECTOR
+                        and type(element.right) is websearch_to_tsquery
+                    )
+                )
             ):
                 raise ScopedSessionTransactionError(
                     f'TenantUnitOfWork does not allow custom SQL operator {operator_name!r}'

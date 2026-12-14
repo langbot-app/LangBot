@@ -753,6 +753,7 @@ export interface KnowledgeBase {
   emoji?: string;
   // New unified fields
   knowledge_engine_plugin_id?: string;
+  retrieval_mode?: 'legacy' | 'full_text' | 'vector' | 'hybrid';
   creation_settings?: Record<string, unknown>;
   retrieval_settings?: Record<string, unknown>;
   initialized?: boolean;

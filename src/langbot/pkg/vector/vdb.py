@@ -35,6 +35,32 @@ def remember_bounded_set(cache: MutableSet[str], key: str, limit: int) -> None:
         cache.pop()
 
 
+# RRF smoothing constant (standard value from the literature)
+_RRF_K = 60
+
+
+def rrf_fuse(result_lists: list[list[str]], k: int, weights: list[float] | None = None) -> list[tuple[str, float]]:
+    """Reciprocal Rank Fusion over multiple ranked ID lists.
+
+    Returns a list of (doc_id, rrf_score) sorted by descending score,
+    truncated to *k* entries.
+
+    Args:
+        result_lists: Ranked ID lists from different search methods.
+        k: Number of results to return.
+        weights: Per-list weights.  ``None`` means equal weight (1.0 each).
+    """
+    if weights is None:
+        weights = [1.0] * len(result_lists)
+    scores: dict[str, float] = {}
+    for list_idx, ranked_ids in enumerate(result_lists):
+        w = weights[list_idx]
+        for rank, doc_id in enumerate(ranked_ids):
+            scores[doc_id] = scores.get(doc_id, 0.0) + w / (_RRF_K + rank + 1)
+    sorted_results = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+    return sorted_results[:k]
+
+
 class SearchType(str, enum.Enum):
     """Supported search types for vector databases."""
 
@@ -44,6 +70,11 @@ class SearchType(str, enum.Enum):
 
 
 class VectorDatabase(abc.ABC):
+    async def collection_has_records(self, collection: str) -> bool | None:
+        """Probe a historical physical handle without creating it. None means no named collection."""
+        # Backends addressed solely by workspace and KB (pgvector) have no physical name to recover.
+        return None
+
     async def close(self) -> None:
         """Release backend clients and in-process caches."""
 

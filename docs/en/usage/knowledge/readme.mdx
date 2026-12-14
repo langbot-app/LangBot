@@ -9,20 +9,25 @@ Knowledge bases are powered by Knowledge Engine plugins, with different Knowledg
 
 ## Creating a Knowledge Base
 
-On the knowledge base page, click the `Create Knowledge Base` button:
+This example uses LangRAG, which defaults to full-text search.
 
-1. Fill in the knowledge base name
-2. Select a Knowledge Engine (provided by installed plugins)
-3. Fill in the relevant parameters based on the selected engine's configuration form (e.g., embedding model, chunk size, etc.)
-4. Click the `Create` button
+1. Enter a name, select **LangRAG** and leave **Enable vector search** off for full-text search.
+2. To change the index type, chunk size or overlap, expand **Retrieval tuning**. Click **Save**. These indexing settings become read-only. If an older engine asks you to initialize the base, confirm its settings.
+3. Upload a document. Once indexing finishes, you can search for keywords in the document. Chat still needs a language model.
 
-<Info>
-Different Knowledge Engines have different configuration parameters, depending on the engine's `creation_schema` definition. Some engines may require configuring an embedding model first. Please read [Configure Models](/en/usage/models/readme).
-</Info>
+After initialization, you can still adjust **Top K**, query rewriting and reranking under **Metadata → Retrieval tuning**.
+
+For semantic search, configure a vector database on the instance, then turn on **Enable vector search** and select an [embedding model](/en/usage/models/readme). The new knowledge base builds both indexes and defaults to hybrid search. Existing vector knowledge bases keep their original backend and index.
+
+On single-workspace upgrades, if both the original and workspace-specific collections contain data for a legacy knowledge base, LangRAG continues using the workspace collection and preserves the original collection.
 
 If the selected Knowledge Engine supports document upload (declares `DOC_INGESTION` capability), after creation go to the "Documents" tab of your knowledge base and upload documents. LangBot will automatically parse and index these in the background.
 
 LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks before using legacy encoding detection. This preserves punctuation and accented characters in UTF-8 files. Corrected decoding applies during ingestion, so affected documents already in an index require re-ingestion.
+
+### Keyword expansion and follow-up reads
+
+If users describe a problem in different words than your documents, open **Metadata → Retrieval tuning → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
 
 ## Using the Knowledge Base
 

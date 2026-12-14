@@ -1287,7 +1287,7 @@ class KnowledgeBaseDomain:
         self._workspace = workspace
 
     async def create(self, *, kb_data: dict[str, JSONValue]) -> OperationResult[str]:
-        'knowledge.base.create: Create and configure a new knowledge base. Specify vector engine, embedding model, and chunking strategy. Side effect: Allocates knowledge base storage.\nParameters (Python -> wire): kb_data -> kb_data.'
+        'knowledge.base.create: Provide kb_data.name and select kb_data.knowledge_engine_plugin_id from knowledge.engine.list. Check the engine creation and retrieval schemas. For LangRAG, omit the embedding model to use full-text search.\nParameters (Python -> wire): kb_data -> kb_data.'
         arguments: KnowledgeBaseCreateArguments = {'kb_data': kb_data}
         return cast(OperationResult[str], await self._workspace.call('knowledge.base.create', **arguments))
 

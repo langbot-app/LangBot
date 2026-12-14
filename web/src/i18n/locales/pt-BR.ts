@@ -4287,10 +4287,19 @@ const ptBR = {
     basicInfo: 'Informações básicas',
     basicInfoDescription:
       'Defina o nome, o ícone e a descrição da base de conhecimento',
+    vectorIndex: {
+      legacy:
+        'Esta base de conhecimento legada usa seu índice vetorial original. A busca está disponível. A edição e a leitura de trechos adjacentes estão indisponíveis.',
+    },
+    enableVectors: 'Ativar busca vetorial',
+    vectorRequirements:
+      'Requer um modelo de embedding e um banco de dados vetorial. Usa mais processamento e armazenamento. A busca híbrida é o padrão quando ativada.',
     engineSettings: 'Configurações do mecanismo',
     engineSettingsDescription:
       'Configuração do mecanismo de conhecimento selecionado',
-    engineSettingsReadonly: 'somente leitura no modo de edição',
+    retrievalTuning: 'Ajuste de recuperação',
+    indexSettings: 'Indexação de documentos',
+    engineSettingsReadonly: 'Somente leitura após a inicialização',
     engineSettingsInvalid:
       'Falha na validação das configurações do mecanismo. Verifique os campos obrigatórios',
     retrievalSettingsInvalid:
@@ -4306,6 +4315,9 @@ const ptBR = {
     noEnginesAvailable: 'Nenhum mecanismo de base de conhecimento disponível',
     installEngineHint:
       'Instale primeiro um plugin de "Mecanismo de conhecimento"',
+    createKnowledgeBaseSuccess: 'Base de conhecimento criada.',
+    knowledgeBaseDraftSaved:
+      'Rascunho salvo. Revise as configurações e salve novamente para concluir a configuração.',
     createKnowledgeBaseFailed: 'Falha ao criar a base de conhecimento: ',
     loadKnowledgeBaseFailed: 'Falha ao carregar a base de conhecimento: ',
     deleteKnowledgeBaseFailed: 'Falha ao excluir a base de conhecimento: ',

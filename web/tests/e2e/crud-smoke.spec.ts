@@ -351,19 +351,19 @@ test.describe('frontend CRUD smoke flows', () => {
     await expect(
       page.getByRole('heading', { name: /Support Knowledge/ }),
     ).toBeVisible();
-    await expect(page.locator('input[name="name"]')).toHaveCount(0);
+    await expect(page.locator('input[name="name"]')).toHaveValue(
+      'Support Knowledge',
+    );
     const engineSettings = page.locator('[data-slot="card"]').filter({
       has: page.getByText('Engine Settings', { exact: true }),
     });
     await expect(engineSettings.getByRole('combobox')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Edit basic information' }).click();
-    const kbInfoDialog = page.getByRole('dialog');
-    await kbInfoDialog.getByLabel('Name').fill('Support Knowledge Updated');
-    await kbInfoDialog
-      .getByLabel('Description')
+    await page.locator('input[name="name"]').fill('Support Knowledge Updated');
+    await page
+      .locator('input[name="description"]')
       .fill('Updated source material for support answers.');
-    await kbInfoDialog.getByRole('button', { name: 'Save' }).click();
+    await save(page);
     await expect(
       page.getByRole('heading', { name: /Support Knowledge Updated/ }),
     ).toBeVisible();

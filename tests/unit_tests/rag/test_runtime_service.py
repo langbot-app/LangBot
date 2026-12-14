@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager, nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -28,7 +29,7 @@ class _ScalarResult:
         return self.value
 
     def first(self):
-        return None if self.value is None else (self.value,)
+        return None if self.value is None else (self.value, 'legacy')
 
 
 def _app(*, kb_uuid='kb-a', file_exists=True):
@@ -39,7 +40,9 @@ def _app(*, kb_uuid='kb-a', file_exists=True):
         workspace_service=SimpleNamespace(
             get_execution_binding=AsyncMock(return_value=SimpleNamespace(instance_uuid='instance-a'))
         ),
-        persistence_mgr=SimpleNamespace(execute_async=AsyncMock(side_effect=persistence_results)),
+        persistence_mgr=SimpleNamespace(
+            tenant_uow=nullcontext, execute_async=AsyncMock(side_effect=persistence_results)
+        ),
         vector_db_mgr=SimpleNamespace(
             upsert=AsyncMock(),
             search=AsyncMock(return_value=[{'id': 'chunk-a'}]),
@@ -93,6 +96,31 @@ async def test_unknown_or_cross_workspace_collection_is_not_forwarded():
     with pytest.raises(WorkspaceNotFoundError):
         await service.vector_search(CONTEXT, 'kb-from-other-workspace', [0.1], 5)
     app.vector_db_mgr.search.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['full_text', 'legacy'])
+async def test_search_shares_read_transaction_but_releases_it_before_vector_io(mode):
+    app = _app()
+    service = RAGRuntimeService(app)
+    app.persistence_mgr.execute_async = AsyncMock(return_value=SimpleNamespace(first=lambda: ('kb-a', mode)))
+    service.text_store.search = AsyncMock(return_value=[{'id': 'text-hit'}])
+
+    @asynccontextmanager
+    async def lookup(workspace_uuid):
+        assert workspace_uuid == WORKSPACE_UUID
+        app.workspace_service.get_execution_binding.assert_not_awaited()
+        yield
+        app.workspace_service.get_execution_binding.assert_awaited_once()
+        app.persistence_mgr.execute_async.assert_awaited_once()
+        app.vector_db_mgr.search.assert_not_awaited()
+        if mode == 'full_text':
+            service.text_store.search.assert_awaited_once_with(CONTEXT, 'kb-a', 'query', 5, None)
+
+    app.persistence_mgr.tenant_uow = Mock(side_effect=lookup)
+    hits = await service.vector_search(CONTEXT, 'logical', [0.25], 5, query_text='query')
+    app.persistence_mgr.tenant_uow.assert_called_once()
+    assert hits == [{'id': 'text-hit' if mode == 'full_text' else 'chunk-a'}]
 
 
 @pytest.mark.asyncio

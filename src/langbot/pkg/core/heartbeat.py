@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -26,11 +27,18 @@ if TYPE_CHECKING:
     from ..workspace.service import WorkspaceService
 
 
-def _knowledge_engine_id(kb) -> str:
-    try:
-        return kb.get_knowledge_engine_plugin_id()[:64]
-    except Exception:
-        return ''
+_KB_MODES = ('full_text', 'vector', 'hybrid', 'legacy')
+
+
+def _count_knowledge(kb, features: dict, engines: set[str]) -> None:
+    """Use only loaded settings. Never emit arbitrary mode names or per-base details."""
+    with suppress(Exception):
+        if engine := kb.get_knowledge_engine_plugin_id()[:64]:
+            engines.add(engine)
+    with suppress(Exception):
+        mode = kb.knowledge_base_entity.retrieval_mode
+        if mode in _KB_MODES:
+            features[f'kb_{mode}_count'] += 1
 
 
 @dataclass(kw_only=True, slots=True, frozen=True)
@@ -84,7 +92,7 @@ class RuntimeHeartbeatSource:
         config = self.config.data if self.config else {}
         features = {
             'database': config.get('database', {}).get('use', 'sqlite'),
-            'vdb': config.get('vdb', {}).get('use', 'chroma'),
+            'vdb': (config.get('vdb') or {}).get('use') or 'none',
         }
         if self.box is not None:
             try:
@@ -105,6 +113,7 @@ class RuntimeHeartbeatSource:
                 'pipeline_count': 0,
                 'knowledge_base_count': 0,
                 'kb_file_count': -1,
+                **{f'kb_{mode}_count': 0 for mode in _KB_MODES},
                 'plugin_count': self.plugins.installation_count(ws),
                 'mcp_server_count': 0,
                 'skill_count': 0,
@@ -124,8 +133,7 @@ class RuntimeHeartbeatSource:
             ws = kb.execution_context.workspace_uuid
             if ws in counts:
                 counts[ws]['knowledge_base_count'] += 1
-                if engine := _knowledge_engine_id(kb):
-                    engines[ws].add(engine)
+                _count_knowledge(kb, counts[ws], engines[ws])
         for session in self.tools.mcp_tool_loader.sessions.values():
             ws = session.execution_context.workspace_uuid
             if ws in counts:
@@ -161,12 +169,13 @@ class RuntimeHeartbeatSource:
             except Exception:
                 pass
         try:
-            engines = {
-                engine
-                for kb in self.rag.knowledge_bases.values()
-                if kb.execution_context.workspace_uuid == workspace_uuid and (engine := _knowledge_engine_id(kb))
-            }
+            engines = set()
+            features.update({f'kb_{mode}_count': 0 for mode in _KB_MODES})
+            for kb in self.rag.knowledge_bases.values():
+                if kb.execution_context.workspace_uuid == workspace_uuid:
+                    _count_knowledge(kb, features, engines)
             features['kb_engines'] = sorted(engines)[:16]
         except Exception:
             features['kb_engines'] = []
+            features.update({f'kb_{mode}_count': -1 for mode in _KB_MODES})
         return features

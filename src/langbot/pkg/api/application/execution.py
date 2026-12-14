@@ -426,7 +426,7 @@ EXECUTION_OPERATIONS = (
             'ExecutionVectorUpsertInput',
             collection_id=(Text, ...),
             ids=(list[str], ...),
-            vectors=(list[list[float]], ...),
+            vectors=(list[list[float]] | None, None),
             documents=(list[str] | None, None),
             metadata=(list[Object] | None, None),
         ),
@@ -438,7 +438,7 @@ EXECUTION_OPERATIONS = (
         _input(
             'ExecutionVectorSearchInput',
             collection_id=(Text, ...),
-            query_vector=(list[float], ...),
+            query_vector=(list[float], []),
             top_k=(Positive, ...),
             filters=(Object | None, None),
             query_text=(str, ''),

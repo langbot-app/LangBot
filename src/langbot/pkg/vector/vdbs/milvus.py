@@ -207,6 +207,13 @@ class MilvusVectorDatabase(VectorDatabase):
         except Exception as e:
             self.ap.logger.warning(f"Could not verify/create index for collection '{collection}': {e}")
 
+    async def collection_has_records(self, collection: str) -> bool | None:
+        name = self._normalize_collection_name(collection)
+        if not await asyncio.to_thread(self.client.has_collection, collection_name=name):
+            return None
+        rows = await asyncio.to_thread(self.client.query, collection_name=name, limit=1, output_fields=['chunk_uuid'])
+        return bool(rows)
+
     async def get_or_create_collection(self, collection: str):
         """Get or create a Milvus collection (without vector size - will use default).
 
@@ -244,20 +251,15 @@ class MilvusVectorDatabase(VectorDatabase):
         # Prepare data in Milvus format
         data = []
         for i, vector_id in enumerate(ids):
+            metadata = metadatas[i] if metadatas and i < len(metadatas) else {}
+            # Milvus requires all three columns even when Core owns the passage.
             entry = {
                 'id': vector_id,
                 'vector': embeddings_list[i],
+                'text': metadata.get('text', ''),
+                'file_id': metadata.get('file_id', ''),
+                'chunk_uuid': metadata.get('uuid', ''),
             }
-            # Add metadata fields
-            if metadatas and i < len(metadatas):
-                metadata = metadatas[i]
-                # Add common metadata fields
-                if 'text' in metadata:
-                    entry['text'] = metadata['text']
-                if 'file_id' in metadata:
-                    entry['file_id'] = metadata['file_id']
-                if 'uuid' in metadata:
-                    entry['chunk_uuid'] = metadata['uuid']
             data.append(entry)
 
         # Insert data into Milvus
@@ -289,7 +291,9 @@ class MilvusVectorDatabase(VectorDatabase):
             Dictionary with search results in Chroma-compatible format
         """
         collection = self._normalize_collection_name(collection)
-        await self.get_or_create_collection(collection)
+        # Only writes create collections; a delayed query may follow a downgrade.
+        if not await asyncio.to_thread(self.client.has_collection, collection_name=collection):
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]]}
 
         # Perform search
         search_params = {'metric_type': 'COSINE', 'params': {}}

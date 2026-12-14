@@ -309,6 +309,12 @@ async def test_tool_and_rag_helpers_preserve_payload_contracts():
     ) == [{"index": 0, "relevance_score": 0.9}]
     await proxy.vector_upsert("c", [[0.1]], ["id"], documents=["doc"])
     assert await proxy.vector_search("c", [0.1], filters={"a": 1}) == [{"id": "1"}]
+    await proxy.vector_upsert("kb", None, ["chunk"], documents=["# Markdown"])
+    assert handler.calls[-1][1]["vectors"] is None
+    assert handler.calls[-1][1]["documents"] == ["# Markdown"]
+    await proxy.vector_search("kb", search_type="full_text", query_text="Markdown")
+    assert handler.calls[-1][1]["query_vector"] == []
+    assert handler.calls[-1][1]["search_type"] == "full_text"
     assert await proxy.vector_delete("c", file_ids=["f"]) == 2
     assert await proxy.vector_list("c") == {"items": [], "total": 0}
     assert await proxy.list_knowledge_bases() == []

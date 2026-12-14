@@ -21,8 +21,8 @@ class _ScalarResult:
     def __init__(self, value):
         self.value = value
 
-    def scalar_one_or_none(self):
-        return self.value
+    def first(self):
+        return None if self.value is None else (self.value, 'legacy')
 
 
 def _request(workspace='workspace-a'):
@@ -66,7 +66,7 @@ async def test_rag_runtime_requires_complete_execution_context(context):
 
 @pytest.mark.asyncio
 async def test_rag_runtime_rejects_missing_workspace_service():
-    service = RAGRuntimeService(SimpleNamespace())
+    service = RAGRuntimeService(SimpleNamespace(persistence_mgr=None))
 
     with pytest.raises(WorkspaceRequiredError, match='execution service is unavailable'):
         await service._validate_execution_context(CONTEXT)
@@ -78,7 +78,7 @@ async def test_rag_runtime_rejects_wrong_instance_before_database_lookup():
     service = RAGRuntimeService(app)
 
     with pytest.raises(WorkspaceRequiredError, match='another LangBot instance'):
-        await service._resolve_knowledge_base_uuid(CONTEXT, 'kb-a')
+        await service._resolve_knowledge_base(CONTEXT, 'kb-a')
 
     app.persistence_mgr.execute_async.assert_not_awaited()
 
@@ -89,7 +89,7 @@ async def test_rag_runtime_maps_unknown_collection_to_workspace_not_found():
     service = RAGRuntimeService(app)
 
     with pytest.raises(WorkspaceNotFoundError, match='Knowledge base not found'):
-        await service._resolve_knowledge_base_uuid(CONTEXT, 'missing')
+        await service._resolve_knowledge_base(CONTEXT, 'missing')
 
 
 @pytest.mark.asyncio
@@ -98,7 +98,7 @@ async def test_rag_runtime_rejects_empty_collection_id(collection_id):
     service = RAGRuntimeService(_runtime_app())
 
     with pytest.raises(WorkspaceNotFoundError, match='Knowledge base not found'):
-        await service._resolve_knowledge_base_uuid(CONTEXT, collection_id)
+        await service._resolve_knowledge_base(CONTEXT, collection_id)
 
     service.ap.persistence_mgr.execute_async.assert_not_awaited()
 

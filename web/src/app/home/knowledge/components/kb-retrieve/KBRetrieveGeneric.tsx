@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 
 interface KBRetrieveGenericProps {
   kbId: string;
+  showDistance?: boolean;
   retrieveFunction: (
     kbId: string,
     query: string,
@@ -24,10 +25,12 @@ export default function KBRetrieveGeneric({
   kbId,
   retrieveFunction,
   getResultTitle,
+  showDistance = true,
 }: KBRetrieveGenericProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<RetrieveResult[]>([]);
+  const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const handleRetrieve = async () => {
@@ -36,8 +39,10 @@ export default function KBRetrieveGeneric({
     setLoading(true);
     try {
       setResults([]);
+      setSearched(false);
       const response = await retrieveFunction(kbId, query);
       setResults(response.results);
+      setSearched(true);
     } catch (error) {
       console.error('Retrieve failed:', error);
       toast.error(t('knowledge.retrieveError') + (error as CustomApiError).msg);
@@ -84,7 +89,7 @@ export default function KBRetrieveGeneric({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t('knowledge.queryPlaceholder')}
-          onKeyPress={(e) => e.key === 'Enter' && handleRetrieve()}
+          onKeyDown={(e) => e.key === 'Enter' && handleRetrieve()}
         />
         <Button onClick={handleRetrieve} disabled={loading || !query.trim()}>
           {t('knowledge.query')}
@@ -92,7 +97,7 @@ export default function KBRetrieveGeneric({
       </div>
 
       <div className="space-y-3">
-        {results.length === 0 && !loading && (
+        {searched && results.length === 0 && !loading && (
           <p className="text-muted-foreground">{t('knowledge.noResults')}</p>
         )}
 
@@ -104,10 +109,11 @@ export default function KBRetrieveGeneric({
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm font-medium flex justify-between items-center">
                   <span>{getTitle(result)}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {t('knowledge.distance')}:{' '}
-                    {(result.distance ?? 0).toFixed(4)}
-                  </span>
+                  {showDistance && Number.isFinite(result.distance) && (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {t('knowledge.distance')}: {result.distance.toFixed(4)}
+                    </span>
+                  )}
                 </CardTitle>
               </CardHeader>
               <CardContent>

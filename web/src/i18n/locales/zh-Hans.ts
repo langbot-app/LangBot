@@ -3962,9 +3962,18 @@ const zhHans = {
     cannotChangeKnowledgeEngine: '知识库创建后不可修改知识引擎',
     basicInfo: '基础信息',
     basicInfoDescription: '设置知识库名称、图标和描述',
+    vectorIndex: {
+      legacy:
+        '此旧版知识库沿用原有向量索引。支持检索，暂不支持编辑正文或按段追读。',
+    },
+    enableVectors: '启用向量检索',
+    vectorRequirements:
+      '需要嵌入模型和向量库，会增加计算和存储开销。启用后默认使用混合检索。',
     engineSettings: '引擎设置',
     engineSettingsDescription: '所选知识引擎的配置',
-    engineSettingsReadonly: '编辑模式下不可修改',
+    retrievalTuning: '检索调优',
+    indexSettings: '文档索引',
+    engineSettingsReadonly: '初始化后只读',
     engineSettingsInvalid: '引擎设置中存在无效项，请检查必填字段',
     retrievalSettingsInvalid: '检索设置中存在无效项，请检查必填字段',
     retrievalSettings: '检索设置',
@@ -3975,6 +3984,8 @@ const zhHans = {
     deleteKbHint: '删除后，此知识库中的所有文档和数据将被永久移除。',
     noEnginesAvailable: '没有可用的知识库引擎',
     installEngineHint: '请先安装「知识引擎」插件',
+    createKnowledgeBaseSuccess: '知识库已创建。',
+    knowledgeBaseDraftSaved: '草稿已保存。确认设置后，再次保存即可使用知识库。',
     createKnowledgeBaseFailed: '知识库创建失败：',
     loadKnowledgeBaseFailed: '知识库加载失败：',
     deleteKnowledgeBaseFailed: '知识库删除失败：',

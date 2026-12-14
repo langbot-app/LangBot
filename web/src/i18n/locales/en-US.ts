@@ -4204,10 +4204,19 @@ const enUS = {
       'Knowledge engine cannot be changed after creation',
     basicInfo: 'Basic Information',
     basicInfoDescription: 'Set the knowledge base name, icon and description',
+    vectorIndex: {
+      legacy:
+        'This legacy knowledge base uses its original vector index. Search is available. Editing and reading adjacent passages are unavailable.',
+    },
+    enableVectors: 'Enable vector search',
+    vectorRequirements:
+      'Requires an embedding model and a vector database. Uses more compute and storage. Hybrid search is the default when enabled.',
     engineSettings: 'Engine Settings',
     engineSettingsDescription:
       'Configuration for the selected knowledge engine',
-    engineSettingsReadonly: 'read-only in edit mode',
+    retrievalTuning: 'Retrieval tuning',
+    indexSettings: 'Document indexing',
+    engineSettingsReadonly: 'Read-only after initialization',
     engineSettingsInvalid:
       'Engine settings validation failed, please check required fields',
     retrievalSettingsInvalid:
@@ -4222,6 +4231,9 @@ const enUS = {
       'Once deleted, all documents and data in this knowledge base will be permanently removed.',
     noEnginesAvailable: 'No knowledge base engines available',
     installEngineHint: 'Please install a "Knowledge Engine" plugin first',
+    createKnowledgeBaseSuccess: 'Knowledge base created.',
+    knowledgeBaseDraftSaved:
+      'Draft saved. Review the settings and save again to finish setup.',
     createKnowledgeBaseFailed: 'Failed to create knowledge base: ',
     loadKnowledgeBaseFailed: 'Failed to load knowledge base: ',
     deleteKnowledgeBaseFailed: 'Failed to delete knowledge base: ',

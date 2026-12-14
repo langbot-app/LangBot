@@ -43,7 +43,7 @@ LangRAG hiện ưu tiên đầu ra của trình phân tích cú pháp do LangBot
 3. LangRAG nhập trực tiếp kết quả có cấu trúc đó
 4. Nếu không có đầu ra của trình phân tích cú pháp, LangRAG sẽ quay trở lại trình phân tích cú pháp nội bộ của nó
 5. Chiến lược chỉ mục đã chọn xây dựng các đoạn/cặp Hỏi & Đáp
-6. LangBot Host tạo các phần nhúng và lưu trữ vectơ
+6. Host lưu văn bản và tạo chỉ mục toàn văn. Khi có mô hình embedding, Host cũng tạo và lưu vectơ.
 
 Điều này có nghĩa là LangRAG hoạt động tốt nhất khi được ghép nối với plugin trình phân tích cú pháp bên ngoài.
 
@@ -53,7 +53,7 @@ LangRAG hiện ưu tiên đầu ra của trình phân tích cú pháp do LangBot
 
 | Tham số | Mô tả | Mặc định |
 |----------|-------------|----------|
-|`nhúng_model_uuid`| Mô hình nhúng | Bắt buộc |
+| `embedding_model_uuid` | Mô hình embedding cho tìm kiếm vectơ | Để trống để tìm kiếm toàn văn |
 |`loại_chỉ mục`| Chiến lược chỉ mục:`chunk`,`parent_child`hoặc`qa`|`đoạn`|
 |`chunk_size`| Ký tự trên mỗi đoạn | 512 |
 |`chồng chéo`| Chồng chéo giữa các khối | 50 |
@@ -67,8 +67,8 @@ LangRAG hiện ưu tiên đầu ra của trình phân tích cú pháp do LangBot
 | Tham số | Mô tả | Mặc định |
 |----------|-------------|----------|
 |`top_k`| Số kết quả trả về | 5 |
-|`loại_tìm kiếm`| Chế độ tìm kiếm:`vector`,`full_text`hoặc`hybrid`|`vectơ`|
-|`truy vấn_rewrite`| Chiến lược viết lại:`off`,`hyde`,`multi_query`hoặc`step_back`|`tắt`|
+| `search_type` | Chế độ tìm kiếm (`full_text`, `hybrid`, `vector`, `auto`) | `full_text`, hoặc `hybrid` khi bật vectơ |
+|`query_rewrite`| Chiến lược viết lại:`off`,`keywords`, `hyde`,`multi_query`hoặc`step_back`|`tắt`|
 |`viết lại_llm_model_uuid`| LLM để viết lại truy vấn (khi bật tính năng viết lại) | - |
 |`cửa sổ bối cảnh`| Số khối liền kề để nối xung quanh mỗi lần truy cập | 0 |
 
@@ -80,6 +80,7 @@ LangRAG hiện ưu tiên đầu ra của trình phân tích cú pháp do LangBot
 
 ## Viết lại truy vấn
 
+- **keywords** — Chọn LLM viết lại truy vấn để thêm tối đa sáu từ đồng nghĩa hoặc thuật ngữ vào câu hỏi gốc, rồi tìm kiếm toàn văn hoặc kết hợp một lần. Nếu mô hình không khả dụng hoặc không trả về từ phù hợp, LangRAG dùng câu hỏi gốc.
 -**hyde**- Nhúng tài liệu giả định. Tạo câu trả lời giả định cho truy vấn, sau đó nhúng câu trả lời đó để truy xuất.
 -**multi_query**- Tạo 3 biến thể truy vấn, tìm kiếm với mỗi biến thể và hợp nhất các kết quả theo điểm.
 -**step_back**- Tạo câu hỏi và tìm kiếm trừu tượng hơn bằng cả truy vấn gốc và truy vấn trừu tượng.

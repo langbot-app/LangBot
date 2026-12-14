@@ -4271,10 +4271,19 @@ const esES = {
     basicInfo: 'Información básica',
     basicInfoDescription:
       'Establece el nombre, icono y descripción de la base de conocimiento',
+    vectorIndex: {
+      legacy:
+        'Esta base de conocimiento heredada utiliza su índice vectorial original. Permite buscar, pero no editar ni leer pasajes adyacentes.',
+    },
+    enableVectors: 'Activar la búsqueda vectorial',
+    vectorRequirements:
+      'Requiere un modelo de embeddings y una base de datos vectorial. Consume más recursos de cómputo y almacenamiento. Al activarla, se usa la búsqueda híbrida de forma predeterminada.',
     engineSettings: 'Configuración del motor',
     engineSettingsDescription:
       'Configuración del motor de conocimiento seleccionado',
-    engineSettingsReadonly: 'solo lectura en modo de edición',
+    retrievalTuning: 'Ajustes de recuperación',
+    indexSettings: 'Indexación de documentos',
+    engineSettingsReadonly: 'Solo lectura después de la inicialización',
     engineSettingsInvalid:
       'La configuración del motor no es válida, verifique los campos obligatorios',
     retrievalSettingsInvalid:
@@ -4290,6 +4299,9 @@ const esES = {
     noEnginesAvailable: 'No hay motores de base de conocimiento disponibles',
     installEngineHint:
       'Por favor, instala primero un plugin de "Motor de conocimiento"',
+    createKnowledgeBaseSuccess: 'Base de conocimiento creada.',
+    knowledgeBaseDraftSaved:
+      'Borrador guardado. Revisa la configuración y vuelve a guardar para finalizar.',
     createKnowledgeBaseFailed: 'Error al crear la base de conocimiento: ',
     loadKnowledgeBaseFailed: 'Error al cargar la base de conocimiento: ',
     deleteKnowledgeBaseFailed: 'Error al eliminar la base de conocimiento: ',

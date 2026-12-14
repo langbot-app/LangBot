@@ -1,7 +1,7 @@
 """Tests for Workspace-scoped RAG manager and runtime knowledge bases."""
 
 from __future__ import annotations
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 import dataclasses
 from types import SimpleNamespace
@@ -76,6 +76,7 @@ def _app():
                     'collection_id': row.collection_id,
                     'creation_settings': row.creation_settings,
                     'retrieval_settings': row.retrieval_settings,
+                    'retrieval_mode': row.retrieval_mode,
                     'initialized': row.initialized,
                 }
             ),
@@ -132,6 +133,33 @@ async def test_create_binds_workspace_and_uses_tuple_runtime_key():
         kb.uuid,
         {'model': 'embedding-a'},
     )
+
+
+@pytest.mark.asyncio
+async def test_langrag_storage_is_fixed_at_creation_and_honors_disabled_vectors():
+    app = _app()
+    app.vector_db_mgr = SimpleNamespace(enabled=False)
+    plugin_id = 'langbot-team/LangRAG'
+    app.plugin_connector.list_knowledge_engines.return_value = [{'plugin_id': plugin_id}]
+    manager = RAGManager(app)
+    kb = await manager.create_knowledge_base(CONTEXT_A, 'Text', plugin_id, {})
+    assert kb.retrieval_mode == 'full_text'
+    app.persistence_mgr.execute_async.return_value = _Result(first=kb)
+    runtime = await manager.get_knowledge_base_by_uuid(CONTEXT_A, kb.uuid)
+    app.plugin_connector.call_rag_retrieve.return_value = {'results': []}
+    await runtime.retrieve(CONTEXT_A, 'find me', {'search_type': 'vector'})
+    assert app.plugin_connector.call_rag_retrieve.await_args.args[1]['retrieval_settings']['search_type'] == 'full_text'
+    with pytest.raises(ValueError, match='Vector storage is disabled'):
+        await manager.create_knowledge_base(CONTEXT_A, 'Invalid', plugin_id, {'embedding_model_uuid': 'model'})
+    app.vector_db_mgr.enabled = True
+    kb = await manager.create_knowledge_base(CONTEXT_A, 'Both', plugin_id, {'embedding_model_uuid': 'model'})
+    assert kb.retrieval_mode == 'hybrid'
+    app.persistence_mgr.execute_async.return_value = _Result(first=kb)
+    details = await manager.get_knowledge_base_details(CONTEXT_A, kb.uuid)
+    assert details['retrieval_settings']['search_type'] == 'hybrid'
+    runtime = await manager.get_knowledge_base_by_uuid(CONTEXT_A, kb.uuid)
+    await runtime.retrieve(CONTEXT_A, 'find me')
+    assert app.plugin_connector.call_rag_retrieve.await_args.args[1]['retrieval_settings']['search_type'] == 'hybrid'
 
 
 @pytest.mark.asyncio
@@ -239,6 +267,29 @@ async def test_runtime_retrieve_fails_before_dispatch_on_generation_mismatch():
 
     connector._validate_execution_context.assert_awaited_once_with(CONTEXT_A)
     connector.handler.retrieve_knowledge.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_runtime_retrieval_checks_live_binding_once_per_dispatch():
+    from langbot.pkg.plugin.connector import PluginRuntimeConnector
+
+    app = _app()
+    app.instance_config = SimpleNamespace(data={})
+    connector = app.plugin_connector = PluginRuntimeConnector(app, AsyncMock())
+    connector.handler = Mock(installation_scope=Mock(return_value=nullcontext()))
+    connector.handler.retrieve_knowledge = AsyncMock(return_value={'results': []})
+    setting = SimpleNamespace(plugin_author='author', plugin_name='engine', enabled=True, install_info={})
+    connector._synchronize_workspace = AsyncMock(return_value=([setting], None))
+    runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
+
+    await runtime.retrieve(CONTEXT_A, 'query')
+    app.workspace_service.get_execution_binding.assert_awaited_once_with(
+        CONTEXT_A.workspace_uuid, expected_generation=CONTEXT_A.placement_generation
+    )
+    app.workspace_service.get_execution_binding.side_effect = WorkspaceNotFoundError('Workspace moved')
+    with pytest.raises(WorkspaceNotFoundError, match='Workspace moved'):
+        await runtime.retrieve(CONTEXT_A, 'query')
+    connector.handler.retrieve_knowledge.assert_awaited_once()
 
 
 @pytest.mark.asyncio

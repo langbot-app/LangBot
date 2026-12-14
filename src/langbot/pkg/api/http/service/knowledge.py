@@ -10,6 +10,7 @@ from ....api.http.context import ExecutionContext, RequestContext
 from ....core import app
 from ....entity.persistence import rag as persistence_rag
 from ....rag.errors import KnowledgeIngestionInProgressError
+from ....rag.knowledge.settings import retrieval_mode
 from ....workspace.errors import WorkspaceNotFoundError
 from .secrets import redact_secrets, restore_secret_placeholders
 from .tenant import TenantContext, require_workspace_uuid
@@ -111,6 +112,8 @@ class KnowledgeService:
             'retrieval_settings': retrieval_settings,
             'description': kb_data.get('description', ''),
         }
+        if 'emoji' in kb_data:
+            create_kwargs['emoji'] = kb_data['emoji']
         if defer_initialization:
             create_kwargs['initialize'] = False
         kb = await self.ap.rag_mgr.create_knowledge_base(context, **create_kwargs)
@@ -251,9 +254,11 @@ class KnowledgeService:
             filtered_data = {
                 'name': kb_data.get('name', current.get('name', 'Untitled')),
                 'description': kb_data.get('description', current.get('description', '')),
+                'emoji': kb_data.get('emoji', current.get('emoji')),
                 'creation_settings': creation_settings,
                 'retrieval_settings': retrieval_settings,
                 'initialized': True,
+                'retrieval_mode': retrieval_mode(self.ap, plugin_id, creation_settings, retrieval_settings),
             }
         else:
             filtered_data = {k: v for k, v in kb_data.items() if k in persistence_rag.KnowledgeBase.MUTABLE_FIELDS}
@@ -287,8 +292,10 @@ class KnowledgeService:
                     .values(
                         name=current.get('name', 'Untitled'),
                         description=current.get('description', ''),
+                        emoji=current.get('emoji'),
                         creation_settings=current.get('creation_settings', {}),
                         retrieval_settings=current.get('retrieval_settings', {}),
+                        retrieval_mode=current.get('retrieval_mode', 'legacy'),
                         initialized=False,
                     )
                     .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)

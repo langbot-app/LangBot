@@ -153,9 +153,11 @@ Request these one by one; `artifact.*` is rejected (see the top of this page). P
 
 ### Knowledge Base (`knowledge`)
 
+LangRAG defaults to full-text search when you omit the embedding model.
+
 | Operation | ID and method | Risk | Granting member needs |
 | --- | --- | --- | --- |
-| Create Knowledge Base<br/>Create a new knowledge base with storage and vector engine. | `knowledge.base.create`<br/>`workspace.knowledge.base.create()` | Write | `resource.manage` |
+| Create Knowledge Base<br/>Create a knowledge base. LangRAG defaults to full-text search. | `knowledge.base.create`<br/>`workspace.knowledge.base.create()` | Write | `resource.manage` |
 | Delete Knowledge Base<br/>Permanently delete a knowledge base and indexed documents. | `knowledge.base.delete`<br/>`workspace.knowledge.base.delete()` | High risk | `resource.manage` |
 | Get Knowledge Base<br/>Get configuration and indexing status of a knowledge base. | `knowledge.base.get`<br/>`workspace.knowledge.base.get()` | Read | `resource.view` |
 | List Knowledge Bases<br/>List all knowledge bases configured in the workspace. | `knowledge.base.list`<br/>`workspace.knowledge.base.list()` | Read | `resource.view` |

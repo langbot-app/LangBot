@@ -1327,7 +1327,7 @@ export class BackendClient extends BaseHttpClient {
 
   public updateKnowledgeBase(
     uuid: string,
-    base: KnowledgeBase,
+    base: Partial<KnowledgeBase>,
   ): Promise<{ uuid: string }> {
     return this.put(`/api/v1/knowledge/bases/${uuid}`, base);
   }

@@ -727,20 +727,19 @@ class LangBotAPIProxy:
     async def vector_upsert(
         self,
         collection_id: str,
-        vectors: list[list[float]],
+        vectors: list[list[float]] | None,
         ids: list[str],
         metadata: list[dict[str, Any]] | None = None,
         documents: list[str] | None = None,
     ) -> None:
-        """Upsert vectors to Host's vector store.
+        """Upsert chunks into a Host knowledge base.
 
         Args:
             collection_id: Target collection ID.
-            vectors: List of vectors.
+            vectors: Embeddings, or None for a text-only knowledge base.
             ids: List of unique IDs for vectors.
             metadata: Optional list of metadata dicts corresponding to vectors.
-            documents: Optional raw text documents. Required for full-text
-                and hybrid search in backends that support them.
+            documents: Chunk texts, required for Host-indexed knowledge bases.
         """
         data: dict[str, Any] = {
             "collection_id": collection_id,
@@ -760,7 +759,7 @@ class LangBotAPIProxy:
     async def vector_search(
         self,
         collection_id: str,
-        query_vector: list[float],
+        query_vector: list[float] | None = None,
         top_k: int = 5,
         filters: dict[str, Any] | None = None,
         search_type: str = "vector",
@@ -771,7 +770,7 @@ class LangBotAPIProxy:
 
         Args:
             collection_id: Target collection ID.
-            query_vector: Query vector for similarity search.
+            query_vector: Omit for full_text search with query_text.
             top_k: Number of results to return.
             filters: Optional metadata filters.
             search_type: One of 'vector', 'full_text', 'hybrid'.
@@ -786,7 +785,7 @@ class LangBotAPIProxy:
         """
         data = {
             "collection_id": collection_id,
-            "query_vector": query_vector,
+            "query_vector": query_vector or [],
             "top_k": top_k,
             "filters": filters,
             "search_type": search_type,

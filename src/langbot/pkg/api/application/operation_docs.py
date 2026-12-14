@@ -593,8 +593,8 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
     'knowledge.base.create': OperationDoc(
         domain='knowledge',
         label={'zh_Hans': '创建知识库', 'en_US': 'Create Knowledge Base'},
-        summary='Create a new knowledge base with storage and vector engine.',
-        description='Create and configure a new knowledge base. Specify vector engine, embedding model, and chunking strategy. Side effect: Allocates knowledge base storage.',
+        summary='Create a knowledge base. LangRAG defaults to full-text search.',
+        description='Provide kb_data.name and select kb_data.knowledge_engine_plugin_id from knowledge.engine.list. Check the engine creation and retrieval schemas. For LangRAG, omit the embedding model to use full-text search.',
         risk='write',
         exposure='all',
     ),

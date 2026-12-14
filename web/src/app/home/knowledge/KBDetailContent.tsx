@@ -30,10 +30,6 @@ import { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
 import { FileText, FolderOpen, Search, Trash2 } from 'lucide-react';
 import { useCurrentWorkspace } from '@/app/infra/http';
-import EntityBasicInfoDialog, {
-  EntityBasicInfoValues,
-} from '@/app/home/components/entity-basic-info/EntityBasicInfoDialog';
-import EntityTitleEditButton from '@/app/home/components/entity-basic-info/EntityTitleEditButton';
 
 export default function KBDetailContent({ id }: { id: string }) {
   const isCreateMode = id === 'new';
@@ -45,26 +41,26 @@ export default function KBDetailContent({ id }: { id: string }) {
   const { refreshKnowledgeBases, knowledgeBases, setDetailEntityName } =
     useSidebarData();
 
+  const [kbInfo, setKbInfo] = useState<KnowledgeBase | null>(null);
+
   // Set breadcrumb entity name
   useEffect(() => {
     if (isCreateMode) {
       setDetailEntityName(t('knowledge.createKnowledgeBase'));
     } else {
       const kb = knowledgeBases.find((k) => k.id === id);
-      setDetailEntityName(kb?.name ?? id);
+      setDetailEntityName(kbInfo?.name ?? kb?.name ?? id);
     }
     return () => setDetailEntityName(null);
-  }, [id, isCreateMode, knowledgeBases, setDetailEntityName, t]);
+  }, [id, isCreateMode, kbInfo?.name, knowledgeBases, setDetailEntityName, t]);
 
   const [activeTab, setActiveTab] = useState('metadata');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [showBasicInfoDialog, setShowBasicInfoDialog] = useState(false);
+  const [formSaving, setFormSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [kbInfo, setKbInfo] = useState<KnowledgeBase | null>(null);
   const [formDirty, setFormDirty] = useState(false);
   useUnsavedChanges(formDirty);
-  const [formVersion, setFormVersion] = useState(0);
 
   const loadKbInfo = useCallback(
     async (kbId: string) => {
@@ -112,34 +108,6 @@ export default function KBDetailContent({ id }: { id: string }) {
     loadKbInfo(id);
   }
 
-  async function handleBasicInfoSave(values: EntityBasicInfoValues) {
-    if (!kbInfo) return;
-
-    const updateData: KnowledgeBase = {
-      name: values.name,
-      description: values.description,
-      emoji: values.emoji || '📚',
-      knowledge_engine_plugin_id: kbInfo.knowledge_engine_plugin_id,
-      creation_settings: kbInfo.creation_settings,
-      retrieval_settings: kbInfo.retrieval_settings,
-    };
-
-    try {
-      await httpClient.updateKnowledgeBase(id, updateData);
-      setKbInfo({ ...kbInfo, ...updateData });
-      setDetailEntityName(values.name);
-      setFormDirty(false);
-      setFormVersion((version) => version + 1);
-      refreshKnowledgeBases();
-      toast.success(t('knowledge.updateKnowledgeBaseSuccess'));
-    } catch (err) {
-      toast.error(
-        t('knowledge.updateKnowledgeBaseFailed') + (err as CustomApiError).msg,
-      );
-      throw err;
-    }
-  }
-
   async function confirmDelete() {
     try {
       await httpClient.deleteKnowledgeBase(id);
@@ -165,8 +133,13 @@ export default function KBDetailContent({ id }: { id: string }) {
             {t('knowledge.createKnowledgeBase')}
           </h1>
           {canManage && (
-            <Button type="submit" form="kb-form" data-guide="knowledge-submit">
-              {t('common.save')}
+            <Button
+              type="submit"
+              form="kb-form"
+              disabled={formSaving}
+              data-guide="knowledge-submit"
+            >
+              {t(formSaving ? 'common.saving' : 'common.save')}
             </Button>
           )}
         </div>
@@ -178,6 +151,7 @@ export default function KBDetailContent({ id }: { id: string }) {
                 initKbId={undefined}
                 onNewKbCreated={handleNewKbCreated}
                 onKbUpdated={handleKbUpdated}
+                onSavingChange={setFormSaving}
                 guideEnabled={canManage}
               />
             </fieldset>
@@ -193,7 +167,10 @@ export default function KBDetailContent({ id }: { id: string }) {
     );
   if (!kbInfo) return <EntityLoadState />;
 
-  // ==================== Edit Mode ====================
+  const searchType =
+    kbInfo.retrieval_mode === 'full_text'
+      ? 'full_text'
+      : (kbInfo.retrieval_settings?.search_type ?? kbInfo.retrieval_mode);
   return (
     <>
       <div className="flex h-full flex-col">
@@ -205,17 +182,12 @@ export default function KBDetailContent({ id }: { id: string }) {
                 ? `${kbInfo.emoji || '📚'} ${kbInfo.name}`
                 : t('knowledge.editKnowledgeBase')}
             </h1>
-            {canManage && kbInfo && (
-              <EntityTitleEditButton
-                onClick={() => setShowBasicInfoDialog(true)}
-              />
-            )}
           </div>
           {canManage && (
             <Button
               type="submit"
               form="kb-form"
-              disabled={!formDirty}
+              disabled={!formDirty || formSaving}
               className={activeTab !== 'metadata' ? 'invisible' : ''}
               data-guide="knowledge-config-save"
             >
@@ -258,11 +230,12 @@ export default function KBDetailContent({ id }: { id: string }) {
             <div className="mx-auto max-w-3xl space-y-6 pb-8">
               <fieldset className="min-w-0" disabled={!canManage}>
                 <KBForm
-                  key={`${id}-${formVersion}`}
+                  key={id}
                   initKbId={id}
                   onNewKbCreated={handleNewKbCreated}
                   onKbUpdated={handleKbUpdated}
                   onDirtyChange={setFormDirty}
+                  onSavingChange={setFormSaving}
                   guideEnabled={canManage}
                 />
               </fieldset>
@@ -329,25 +302,14 @@ export default function KBDetailContent({ id }: { id: string }) {
               <KBRetrieveGeneric
                 kbId={id}
                 retrieveFunction={retrieveFunction}
+                showDistance={
+                  searchType !== 'full_text' && searchType !== 'hybrid'
+                }
               />
             </TabsContent>
           )}
         </Tabs>
       </div>
-
-      {kbInfo && (
-        <EntityBasicInfoDialog
-          open={showBasicInfoDialog}
-          onOpenChange={setShowBasicInfoDialog}
-          values={{
-            name: kbInfo.name,
-            description: kbInfo.description,
-            emoji: kbInfo.emoji,
-          }}
-          defaultEmoji="📚"
-          onSave={handleBasicInfoSave}
-        />
-      )}
 
       {/* Delete confirmation dialog */}
       <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>

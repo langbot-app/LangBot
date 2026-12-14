@@ -2293,14 +2293,22 @@
           "type": "array"
         },
         "vectors": {
-          "items": {
-            "items": {
-              "type": "number"
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
             },
-            "type": "array"
-          },
-          "title": "Vectors",
-          "type": "array"
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vectors"
         },
         "documents": {
           "anyOf": [
@@ -2338,8 +2346,7 @@
       },
       "required": [
         "collection_id",
-        "ids",
-        "vectors"
+        "ids"
       ],
       "title": "ExecutionVectorUpsertInput",
       "type": "object"
@@ -2375,6 +2382,7 @@
           "type": "string"
         },
         "query_vector": {
+          "default": [],
           "items": {
             "type": "number"
           },
@@ -2426,7 +2434,6 @@
       },
       "required": [
         "collection_id",
-        "query_vector",
         "top_k"
       ],
       "title": "ExecutionVectorSearchInput",

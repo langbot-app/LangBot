@@ -16,7 +16,7 @@ from langbot.pkg.api.http.service.provider import ModelProviderService
 from langbot.pkg.entity.persistence.model import EmbeddingModel, LLMModel, ModelProvider, RerankModel
 from langbot.pkg.entity.persistence.pipeline import LegacyPipeline
 from langbot.pkg.entity.persistence.rag import KnowledgeBase
-from langbot.pkg.rag.knowledge.kbmgr import RAGManager
+from langbot.pkg.rag.knowledge.kbmgr import RAGManager, RuntimeKnowledgeBase
 from tests.integration.api.test_application_foundation import context, foundation  # noqa: F401
 
 
@@ -237,6 +237,59 @@ async def test_knowledge_draft_crud_and_secret_projection_with_real_rag_manager(
     await api.execute('knowledge.base.delete', context(), {'kb_uuid': kb})
     async with engine.connect() as connection:
         assert (await connection.execute(sa.select(sa.func.count()).select_from(KnowledgeBase))).scalar_one() == 0
+
+
+@pytest.mark.asyncio
+async def test_knowledge_form_persists_metadata_during_create_initialize_and_update(resources, monkeypatch):
+    api, _, engine = resources
+    plugin_create = AsyncMock(side_effect=RuntimeError('initialization failed'))
+    monkeypatch.setattr(RuntimeKnowledgeBase, '_on_kb_create', plugin_create)
+    kb = await api.execute(
+        'knowledge.base.create',
+        context(),
+        {
+            'kb_data': {
+                'name': 'draft',
+                'emoji': '📋',
+                'knowledge_engine_plugin_id': 'test/engine',
+                'defer_initialization': True,
+            }
+        },
+    )
+
+    async def stored():
+        async with engine.connect() as connection:
+            row = (await connection.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == kb))).mappings().one()
+            return (
+                row['initialized'],
+                row['name'],
+                row['description'],
+                row['emoji'],
+                row['retrieval_settings'],
+            )
+
+    assert await stored() == (False, 'draft', '', '📋', {})
+    payload = {
+        'kb_uuid': kb,
+        'kb_data': {
+            'initialize_engine': True,
+            'emoji': '🚀',
+            'name': 'ready',
+            'description': 'first',
+            'retrieval_settings': {'top_k': 3},
+        },
+    }
+    with pytest.raises(ApplicationAPIException):
+        await api.execute('knowledge.base.update', context(), payload)
+    assert await stored() == (False, 'draft', '', '📋', {})
+    plugin_create.side_effect = None
+    await api.execute('knowledge.base.update', context(), payload)
+    assert await stored() == (True, 'ready', 'first', '🚀', {'top_k': 3})
+
+    await api.execute(
+        'knowledge.base.update', context(), {'kb_uuid': kb, 'kb_data': {'emoji': '🎨', 'description': 'second'}}
+    )
+    assert await stored() == (True, 'ready', 'second', '🎨', {'top_k': 3})
 
 
 @pytest.mark.asyncio

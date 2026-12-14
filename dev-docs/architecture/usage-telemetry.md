@@ -25,6 +25,10 @@
     "c": [["kb.file.ingest", {"engine":"langbot/rag-engine","parser":"builtin","ext":"pdf","outcome":"ok","err":"","dur":"<60s"}, 12]]
   },
   "kb_engines": ["author/name", ...],   // 当前已加载 KB 用到的引擎插件 ID，去重，最多 16 个
+  "kb_full_text_count": 4,              // 已加载且 retrieval_mode 为 full_text 的知识库数
+  "kb_vector_count": 2,                 // 已加载且 retrieval_mode 为 vector 的知识库数
+  "kb_hybrid_count": 1,                 // 已加载且 retrieval_mode 为 hybrid 的知识库数
+  "kb_legacy_count": 3,                 // 旧版知识库及使用 legacy 的第三方引擎
   "kb_file_count": 123,                 // 无法得到时为 -1（Cloud runtime 和其他资源计数一样给 -1）
   "deploy_source": "lbctl",             // 取环境变量 LANGBOT_DEPLOY_SOURCE，只接受 ^[a-z0-9_-]{1,32}$，否则省略
   "deploy_tool_version": "0.4.1",       // 取 LANGBOT_DEPLOY_TOOL_VERSION，只接受 ^[0-9A-Za-z.+_-]{1,32}$，否则省略
@@ -89,6 +93,8 @@
 | `schedule.circuit` | action | 连续失败导致熔断打开的次数 |
 | `schedule.manage` | op, action, cadence, by | op = create/update/pause/resume/archive/delete/trigger/cancel_run/self_upsert（插件更新自己的任务；新建计为 create）；cadence = once/interval/cron；by = webui/assistant/api/plugin/agent。聊天提醒不计入 |
 | `schedule.reminder` | op, cadence, by | 聊天提醒：op = create/cancel/pause/resume；cadence 只在 create 时有值，其余为 ""；by = agent（运行中的 Agent 工具）/command（`/remind`）/webui/assistant/api |
+
+知识库模式计数复用心跳对运行时注册表的一次遍历。仅统计已加载的知识库，不包含草稿。无法读取注册表时记为 -1，未知模式不生成新字段。Space 需先支持 `kb.document.write` 和以上四个资源计数，再发布对应 Core。
 
 以上新增指标（LANG-811）的观测点在 `api/http/service/workflow_usage.py` 和 `assistant_usage.py`，取值范围见 `telemetry/usage.py` 的 `METRIC_ENUMS`。名称、文本、参数、结果、资源 id 和错误消息一律不进入这些函数的输出，未知值归一为 `other`。**Space 必须先上线对应白名单，再发布 Core。**
 
