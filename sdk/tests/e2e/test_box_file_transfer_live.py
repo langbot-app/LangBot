@@ -574,12 +574,20 @@ async def test_opensandbox_project_survives_replacement_and_reset(live_network_b
             ),
             action_context=ctx,
         )
-        assert result.ok, result.stderr
+        assert result.ok, (
+            result.status,
+            result.exit_code,
+            result.duration_ms,
+            result.stderr,
+        )
         return result.stdout
 
+    # Provisioning pip under the 0.25 CPU limit can take most of a command's
+    # deadline. Keep setup and installation independently observable.
+    await run(first, "python3 -m venv .venv")
     await run(
         first,
-        "python3 -m venv .venv && .venv/bin/python -m pip install --no-index --no-cache-dir "
+        ".venv/bin/python -m pip install --no-index --no-cache-dir "
         "./box_fixture-1.0-py3-none-any.whl && rm *.whl && "
         "echo 'import box_fixture; print(box_fixture.answer)' > app.py && echo ephemeral >/tmp/box-ephemeral",
     )
