@@ -10,6 +10,7 @@ import {
   formatRunDuration,
 } from './processor-run-timing';
 
+import { uiLocale } from '@/i18n/locale';
 export default function ProcessorRunList({
   runs,
   selectedId,
@@ -45,7 +46,7 @@ export default function ProcessorRunList({
             variant="ghost"
             aria-pressed={selected}
             onClick={() => onSelect(run)}
-            aria-label={`${label} ${event} ${new Date(run.created_at * 1000).toLocaleString()}`}
+            aria-label={`${label} ${event} ${new Date(run.created_at * 1000).toLocaleString(uiLocale())}`}
             title={event}
             className="flex h-auto min-h-12 w-full justify-start gap-3 rounded-none border-b border-l-2 border-l-transparent p-4 text-left text-sm font-normal last:border-b-0 aria-pressed:border-l-primary aria-pressed:bg-primary/5"
           >
@@ -55,7 +56,7 @@ export default function ProcessorRunList({
                 className="block text-xs text-muted-foreground"
                 dateTime={new Date(run.created_at * 1000).toISOString()}
               >
-                {new Date(run.created_at * 1000).toLocaleString()}
+                {new Date(run.created_at * 1000).toLocaleString(uiLocale())}
               </time>
             </span>
             <span className="flex shrink-0 flex-col items-end gap-1">

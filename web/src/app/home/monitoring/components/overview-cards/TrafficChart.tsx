@@ -19,6 +19,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { MonitoringData } from '../../types/monitoring';
 
+import { uiLocale } from '@/i18n/locale';
 interface TrafficChartProps {
   traffic?: MonitoringData['traffic'];
   loading?: boolean;
@@ -84,13 +85,13 @@ export default function TrafficChart(props: TrafficChartProps) {
 }
 
 function TrafficChartContent({ traffic, loading }: TrafficChartProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const chartData = useMemo(
     () =>
       (traffic?.points ?? []).map((point) => ({
         ...point,
         time: point.timestamp.toLocaleString(
-          [],
+          uiLocale(),
           traffic?.bucket === 'day'
             ? { month: 'short', day: 'numeric' }
             : {
@@ -101,7 +102,9 @@ function TrafficChartContent({ traffic, loading }: TrafficChartProps) {
               },
         ),
       })),
-    [traffic],
+    // Labels are formatted in the UI language, so recompute on a switch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [traffic, i18n.language],
   );
 
   if (loading && !traffic) {

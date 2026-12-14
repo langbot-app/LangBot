@@ -49,6 +49,7 @@ import { resolveMonitoringWindow } from './utils/dateUtils';
 import { LoadingPage } from '@/components/ui/loading-spinner';
 import { useCurrentWorkspace } from '@/app/infra/http';
 
+import { uiLocale } from '@/i18n/locale';
 function MonitoringPageContent() {
   const { t } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
@@ -729,7 +730,7 @@ function MonitoringPageContent() {
                                   )}
                                 </div>
                                 <span className="ml-4 flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap">
-                                  {call.timestamp.toLocaleString()}
+                                  {call.timestamp.toLocaleString(uiLocale())}
                                   {target && (
                                     <ChevronRight className="h-4 w-4" />
                                   )}
@@ -886,7 +887,7 @@ function MonitoringPageContent() {
                                 {/* Timestamp */}
                                 <div className="flex flex-col items-end gap-2 ml-4">
                                   <span className="text-xs text-muted-foreground whitespace-nowrap">
-                                    {error.timestamp.toLocaleString()}
+                                    {error.timestamp.toLocaleString(uiLocale())}
                                   </span>
                                 </div>
                               </div>

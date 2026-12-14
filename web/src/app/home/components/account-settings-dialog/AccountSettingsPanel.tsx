@@ -38,6 +38,7 @@ import {
   SettingsGroup,
 } from '../settings-dialog/panel-layout';
 
+import { uiLocale } from '@/i18n/locale';
 interface AccountSettingsPanelProps {
   // True when this panel is the active section and the dialog is open.
   active: boolean;
@@ -403,15 +404,15 @@ export default function AccountSettingsPanel({
                         {[
                           pk.created_at &&
                             t('account.passkeyCreated', {
-                              date: new Date(
-                                pk.created_at,
-                              ).toLocaleDateString(),
+                              date: new Date(pk.created_at).toLocaleDateString(
+                                uiLocale(),
+                              ),
                             }),
                           pk.last_used_at &&
                             t('account.passkeyLastUsed', {
                               date: new Date(
                                 pk.last_used_at,
-                              ).toLocaleDateString(),
+                              ).toLocaleDateString(uiLocale()),
                             }),
                         ]
                           .filter(Boolean)
@@ -505,7 +506,7 @@ export default function AccountSettingsPanel({
                             t('account.totpLastUsed', {
                               date: new Date(
                                 row.last_used_at,
-                              ).toLocaleDateString(),
+                              ).toLocaleDateString(uiLocale()),
                             }),
                         ]
                           .filter(Boolean)

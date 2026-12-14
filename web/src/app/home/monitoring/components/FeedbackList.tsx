@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { TabState } from './TabState';
 
+import { uiLocale } from '@/i18n/locale';
 interface FeedbackListProps {
   feedback: FeedbackRecord[];
   loading?: boolean;
@@ -155,7 +156,7 @@ export function FeedbackList({
               {/* Timestamp */}
               <div className="flex flex-col items-end gap-2 ml-4">
                 <span className="text-xs text-muted-foreground whitespace-nowrap">
-                  {item.timestamp.toLocaleString()}
+                  {item.timestamp.toLocaleString(uiLocale())}
                 </span>
               </div>
             </div>

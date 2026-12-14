@@ -36,6 +36,7 @@ import {
 import PluginProcessorSettings from './components/PluginProcessorSettings';
 import DynamicFormComponent from '@/app/home/components/dynamic-form/DynamicFormComponent';
 
+import { uiLocale } from '@/i18n/locale';
 export default function PluginProcessorDetailContent({
   agent,
   id,
@@ -442,7 +443,9 @@ export default function PluginProcessorDetailContent({
                       {eventPatternLabel(selected.metadata.event_type ?? '', t)}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {new Date(selected.created_at * 1000).toLocaleString()}
+                      {new Date(selected.created_at * 1000).toLocaleString(
+                        uiLocale(),
+                      )}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">

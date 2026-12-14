@@ -43,6 +43,7 @@ import { revisionRows } from './plan-revisions';
 import { supportedPlanPlatforms } from './cloud-plan-platforms';
 import PlanRevisionStack from './PlanRevisionStack';
 
+import { uiLocale } from '@/i18n/locale';
 const SANDBOX_UNITS_KEY = 'sandbox.units.max';
 const SANDBOX_SCOPE_KEY = 'sandbox.scope.custom';
 
@@ -166,7 +167,7 @@ function Benefits({
                       <span>
                         {limit < 0
                           ? t('cloudPlans.unlimited')
-                          : limit.toLocaleString()}
+                          : limit.toLocaleString(uiLocale())}
                       </span>
                     </div>
                     {text(config?.quotas?.[key]?.tooltip) && (
