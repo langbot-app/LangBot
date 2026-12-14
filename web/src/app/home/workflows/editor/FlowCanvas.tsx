@@ -81,14 +81,27 @@ const SHOW_ALL_KEY = 'langbot_workflow_lines_all';
 
 function toNodes(graph: WorkflowGraph, current: Node[]): Node[] {
   const known = new Map(current.map((node) => [node.id, node]));
-  return graph.nodes.map((step) => ({
-    ...known.get(step.id),
-    id: step.id,
-    type: 'step',
-    data: {},
-    position: step.position ?? { x: 0, y: 0 },
-    deletable: !(step.type === 'start' && startsOf(graph).length === 1),
-  }));
+  const onlyStart = startsOf(graph).length === 1;
+  return graph.nodes.map((step) => {
+    const position = step.position ?? { x: 0, y: 0 };
+    const deletable = !(step.type === 'start' && onlyStart);
+    const previous = known.get(step.id);
+    if (
+      previous &&
+      previous.position.x === position.x &&
+      previous.position.y === position.y &&
+      previous.deletable === deletable
+    )
+      return previous;
+    return {
+      ...previous,
+      id: step.id,
+      type: 'step',
+      data: previous?.data ?? {},
+      position,
+      deletable,
+    };
+  });
 }
 
 /** Lower than this there is no room for the toolbar. */
@@ -400,16 +413,29 @@ function Canvas() {
     [select, setGraph, t],
   );
 
-  const colors = useMemo(
-    () =>
-      new Map(
-        graph.nodes.map((step) => [
-          step.id,
-          startColor(graph, upstreamStarts(graph, step.id)[0]?.id ?? ''),
-        ]),
-      ),
-    [graph],
-  );
+  const colors = useMemo(() => {
+    const byId = new Map(graph.nodes.map((step) => [step.id, step]));
+    const parents = new Map<string, string[]>();
+    for (const edge of graph.edges)
+      parents.set(edge.to, [...(parents.get(edge.to) ?? []), edge.from]);
+    const starts = new Map<string, Set<string>>();
+    const forNode = (id: string): Set<string> => {
+      const cached = starts.get(id);
+      if (cached) return cached;
+      const result = new Set<string>();
+      starts.set(id, result);
+      if (byId.get(id)?.type === 'start') result.add(id);
+      for (const parent of parents.get(id) ?? [])
+        for (const start of forNode(parent)) result.add(start);
+      return result;
+    };
+    return new Map(
+      graph.nodes.map((step) => [
+        step.id,
+        startColor(graph, [...forNode(step.id)][0] ?? ''),
+      ]),
+    );
+  }, [graph]);
 
   const cards = useMemo(
     () =>
