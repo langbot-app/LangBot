@@ -274,7 +274,7 @@ class DigestPlugin(BasePlugin):
 | `timeout_seconds` | 单次运行超时，10–3600 秒，默认 300 |
 | `retry_policy` | 例如 `{"max_attempts": 2}`，`max_attempts` 为 0–3，默认 0（不重试） |
 | `misfire_policy` | LangBot 停机错过触发时间后的处理：`skip`（默认，跳过）或 `fire_once`（补跑一次） |
-| `jitter_seconds` | 为 `cron` 任务加入的随机延迟上限，用于错开大量任务同时触发 |
+| `jitter_seconds` | 每个 cron 任务的固定延迟上限（秒）。每次运行都顺延相同的时间，运行频率不变。 |
 | `remaining_runs` | 剩余运行次数，用完后任务结束；不传表示不限 |
 
 注意事项：
