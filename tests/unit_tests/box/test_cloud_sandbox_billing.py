@@ -76,7 +76,7 @@ def _entitlement_snapshot(*, managed: bool = True, sessions: int = 1) -> Entitle
         not_before=1,
         expires_at=4_000_000_000,
         features={'managed_sandbox': managed},
-        limits={'managed_sandbox_sessions': sessions},
+        limits={'managed_sandbox_sessions': sessions, 'sandbox.units.max': 2},
     )
 
 

@@ -19,6 +19,7 @@ class AdmissionQueue:
         self.rotation = deque()
         self.counts = Counter()
         self.waits = deque(maxlen=512)
+        self.arrivals = {}
 
     def enter(self, key, ticket, limit):
         queue = self.waiters[key]
@@ -30,18 +31,19 @@ class AdmissionQueue:
         if not queue:
             self.rotation.append(key)
         queue.append(ticket)
+        self.arrivals[ticket] = time.monotonic()
         self.counts["enqueued"] += 1
 
-    def leave(self, key, ticket):
+    def leave(self, key, ticket, *, served=False):
         queue = self.waiters.get(key)
         if not queue or ticket not in queue:
             return
         queue.remove(ticket)
-        self.waits.append(time.monotonic() - ticket[0])
+        self.waits.append(time.monotonic() - self.arrivals.pop(ticket))
         if not queue:
             del self.waiters[key]
             self.rotation.remove(key)
-        elif self.rotation[0] == key:
+        elif served and self.rotation[0] == key:
             self.rotation.rotate(-1)
 
     def facts(self):

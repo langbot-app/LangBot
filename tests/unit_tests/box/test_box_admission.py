@@ -103,6 +103,15 @@ def test_cloud_admission_policy_requires_positive_workspace_quota():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('units', [4, 8])
+async def test_scoped_unit_entitlement_installs_numeric_grant(units):
+    snapshot = _snapshot().model_copy(update={'limits': {'sandbox.units.max': units, 'sandbox.scope.custom': 1}})
+    controller, _, _ = _controller(snapshot)
+    grant = await controller.require(_CONTEXT)
+    assert (grant.max_sessions, grant.max_units, grant.custom_scope) == (16, units, True)
+
+
+@pytest.mark.asyncio
 async def test_active_generic_entitlement_installs_short_lived_numeric_grant():
     controller, client, provider = _controller(_snapshot())
 

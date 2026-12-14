@@ -2264,7 +2264,11 @@ done
     def _managed_turn_session_locked(
         self, session_id: str, generation: str, turn_id: str, context: ActionContext
     ) -> _RuntimeSession | None:
-        self._require_admission_locked(context)
+        grant = self._require_admission_locked(context)
+        if not grant.custom_scope and session_id != namespace_session_id(
+            context, self.admission_policy.logical_session_id
+        ):
+            raise BoxAdmissionError("Managed sandbox session_id is runtime-owned")
         if not session_belongs_to_placement(context, session_id):
             raise BoxAdmissionError("Invalid managed turn placement")
         if (
@@ -3404,6 +3408,7 @@ done
         workspace, shared = self._workspace_queue, self._global_queue
         try:
             while True:
+                cleanup = None
                 async with self._lock:
                     grant = self._require_admission_locked(context)
                     if self._shutdown_in_progress:
@@ -3461,7 +3466,7 @@ done
                             if candidates and not any(
                                 sid in self._closing_session_tasks for sid in reserved
                             ):
-                                self._drop_session_locked(
+                                cleanup = self._drop_session_locked(
                                     min(
                                         candidates, key=lambda s: s.info.last_used_at
                                     ).info.session_id
@@ -3491,13 +3496,18 @@ done
                             self._creating_session_tasks[spec.session_id] = (
                                 asyncio.current_task()
                             )
+                            shared.leave(key, ticket, served=True)
                             return ticket[0] + self.queue_timeout
                     remaining = self.queue_timeout - (time.monotonic() - ticket[0])
                     if remaining <= 0:
                         layer.counts["timeout"] += 1
                         raise BoxQueueTimeoutError("Sandbox is busy; try again later")
-                    layer.enter(key, ticket, self.queue_length)
-                await asyncio.sleep(min(0.05, remaining))
+                    if cleanup is None:
+                        layer.enter(key, ticket, self.queue_length)
+                if cleanup is None:
+                    await asyncio.sleep(min(0.05, remaining))
+                else:
+                    await asyncio.wait({cleanup}, timeout=remaining)
         finally:
             workspace.leave(key, ticket)
             shared.leave(key, ticket)
@@ -4101,7 +4111,28 @@ done
                         async with self._lock:
                             if self.admission_required:
                                 try:
-                                    self._require_admission_locked(action_context)
+                                    grant = self._require_admission_locked(
+                                        action_context
+                                    )
+                                    if (
+                                        not grant.custom_scope
+                                        and spec.session_id
+                                        != namespace_session_id(
+                                            context,
+                                            self.admission_policy.logical_session_id,
+                                        )
+                                    ):
+                                        raise BoxAdmissionError(
+                                            "Sandbox scope changed; retry acquisition"
+                                        )
+                                    if (
+                                        platform_units(spec)
+                                        and self._units_used(workspace_key)
+                                        > grant.max_units
+                                    ):
+                                        raise BoxAdmissionError(
+                                            "Sandbox unit capacity changed; retry acquisition"
+                                        )
                                 except (BoxAdmissionError, BoxReadinessError) as exc:
                                     admission_error = exc
                             runtime_session.closing = (

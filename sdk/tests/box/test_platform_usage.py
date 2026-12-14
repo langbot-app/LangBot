@@ -53,6 +53,8 @@ async def provider(monkeypatch):
         if request.path.endswith("/connect") and state.get("missing_on_resume"):
             return web.json_response({"code": 404, "message": "gone"}, status=404)
         if request.method == "POST":
+            if "next_id" in state and request.path.removeprefix("/v2") == "/sandboxes":
+                sandbox["sandboxID"] = state.pop("next_id")
             if request.path.removeprefix("/v2") == "/sandboxes" and state.get(
                 "missing_on_resume"
             ):
@@ -213,7 +215,7 @@ async def test_usage_controls_require_authenticated_host(action):
         handler.validate_inbound_action_context(action.value, None)
 
 
-async def managed_runtime(tmp_path):
+async def managed_runtime(tmp_path, *, sessions=1, units=8, scoped=False):
     runtime = BoxRuntime(_LOG, data_dir=tmp_path)
     runtime.init(
         {"backend": "e2b", "admission": {"required": True, "required_backend": "e2b"}}
@@ -227,11 +229,46 @@ async def managed_runtime(tmp_path):
             execution_generation=1,
             entitlement_revision=1,
             expires_at=dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=180),
-            max_sessions=1,
+            max_sessions=sessions,
+            max_units=units,
+            custom_scope=scoped,
             max_managed_processes=0,
         )
     )
     return runtime
+
+
+async def test_scoped_sessions_meter_separately_and_reclaim_oldest_before_queue(
+    provider, tmp_path
+):
+    state, _, spec = provider
+    runtime = await managed_runtime(tmp_path, sessions=16, units=16, scoped=True)
+
+    async def create(name):
+        state["next_id"] = name
+        return (
+            await runtime.create_session(
+                spec.model_copy(update={"session_id": name}), _CONTEXT
+            )
+        )["session_id"]
+
+    try:
+        first = await create("first")
+        second = await create("second")
+        assert runtime._units_used() == 16
+        now = (
+            max(session.active_started_at for session in runtime._sessions.values())
+            + 61
+        )
+        await runtime.emit_active_usage_checkpoints(now=now)
+        records = runtime.peek_usage_records()
+        assert {row["session_id"] for row in records} == {first, second}
+        assert len({row["event_id"] for row in records}) == 2
+        third = await create("third")
+        assert set(runtime._sessions) == {second, third}
+        assert runtime._workspace_queue.facts()["enqueued"] == 0
+    finally:
+        await runtime.shutdown()
 
 
 @pytest.mark.parametrize(

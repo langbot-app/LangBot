@@ -451,7 +451,7 @@ async def test_nonempty_artifact_mounts_are_preserved(client, handler, method, a
 
 
 @pytest.mark.anyio
-async def test_create_session_uses_backend_startup_timeout(client, handler):
+async def test_create_session_allows_queue_and_backend_startup_timeout(client, handler):
     handler.call_action.return_value = {
         "session_id": "new-sess",
         "backend_name": "docker",
@@ -460,7 +460,7 @@ async def test_create_session_uses_backend_startup_timeout(client, handler):
 
     await client.create_session(spec)
 
-    assert handler.call_action.call_args.kwargs["timeout"] == 60.0
+    assert handler.call_action.call_args.kwargs["timeout"] == 180.0
 
 
 @pytest.mark.anyio
