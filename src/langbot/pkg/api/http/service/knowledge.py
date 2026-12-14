@@ -99,6 +99,12 @@ class KnowledgeService(KnowledgeDocumentService):
                 raise
         return state
 
+    @staticmethod
+    def _validate_retain_originals(value: object) -> bool:
+        if not isinstance(value, bool):
+            raise ValueError('retain_originals must be a boolean')
+        return value
+
     async def create_knowledge_base(
         self,
         context: RequestContext | ExecutionContext,
@@ -148,6 +154,8 @@ class KnowledgeService(KnowledgeDocumentService):
         }
         if 'emoji' in kb_data:
             create_kwargs['emoji'] = kb_data['emoji']
+        if 'retain_originals' in kb_data:
+            create_kwargs['retain_originals'] = self._validate_retain_originals(kb_data['retain_originals'])
         if defer_initialization:
             create_kwargs['initialize'] = False
         kb = await self.ap.rag_mgr.create_knowledge_base(context, **create_kwargs)
@@ -297,6 +305,8 @@ class KnowledgeService(KnowledgeDocumentService):
         else:
             filtered_data = {k: v for k, v in kb_data.items() if k in persistence_rag.KnowledgeBase.MUTABLE_FIELDS}
 
+        if 'retain_originals' in kb_data:
+            filtered_data['retain_originals'] = self._validate_retain_originals(kb_data['retain_originals'])
         if not filtered_data:
             return
 
@@ -334,6 +344,7 @@ class KnowledgeService(KnowledgeDocumentService):
                         creation_settings=current.get('creation_settings', {}),
                         retrieval_settings=current.get('retrieval_settings', {}),
                         retrieval_mode=current.get('retrieval_mode', 'legacy'),
+                        retain_originals=current.get('retain_originals', False),
                         initialized=False,
                     )
                     .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)
@@ -687,8 +698,11 @@ class KnowledgeService(KnowledgeDocumentService):
                         holder_id=file.uuid,
                     )
             file_ids = [file.uuid for file in files]
+            from langbot.pkg.rag.knowledge.document_images import release_images
+
             for offset in range(0, len(file_ids), 500):
                 file_id_batch = file_ids[offset : offset + 500]
+                await release_images(self.ap, context, file_id_batch)
                 await uow.execute(
                     sqlalchemy.delete(persistence_rag.Chunk)
                     .where(persistence_rag.Chunk.workspace_uuid == workspace_uuid)

@@ -27,13 +27,19 @@ To switch back to full-text search, turn vector search off and save. The backgro
 
 On single-workspace upgrades, if both the original and workspace-specific collections contain data for a legacy knowledge base, LangRAG continues using the workspace collection and preserves the original collection.
 
+### Keeping original uploads
+
+**Knowledge base settings → Keep original uploads** is off by default and works independently of vector search. New LangRAG knowledge bases can parse PDF, Word (`.docx`), Markdown and TXT files with full-text search alone. You can read and search the parsed text and view any images the parser extracted. After import, LangBot schedules the temporary upload for cleanup and hides the original preview.
+
+To preview a PDF in its original layout, turn the setting on and save before uploading. Changes apply only to future uploads. Turning it off keeps previously saved originals available. Legacy LangRAG bases keep their existing retrieval method.
+
 ## Reading documents
 
 Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer. The top-right icons open knowledge base settings or the retrieval test in a dialog while you read. Click outside the dialog, use its close button or press Esc to return to the same reading position.
 
 Managers can edit the library name, description, icon and retrieval settings together in **Knowledge base settings**. Use the **…** menu on a document row to rename or delete that document. Renaming keeps its file extension.
 
-LangBot keeps each successfully imported file from a ZIP as a separate original. Workspace members with knowledge base read access can view retained originals. Deleting a document closes access to its original through that document. For older files with only an index, browse the available passages or use the retrieval test.
+With **Keep original uploads** on, LangBot keeps each successfully imported file from a ZIP as a separate original. Workspace members with knowledge base read access can view retained originals. Deleting a document closes access to its original through that document. For older files with only an index, browse the available passages or use the retrieval test.
 
 LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks before using legacy encoding detection. This preserves punctuation and accented characters in UTF-8 files. Corrected decoding applies during ingestion, so affected documents already in an index require re-ingestion.
 
@@ -50,6 +56,12 @@ You can also correct the text extracted from an upload. After saving, full-text 
 ### Interrupted uploads
 
 Current LangRAG knowledge bases publish a document only after indexing succeeds. If processing fails or is interrupted, remove the entry from the document menu and upload the file again. Resolve interrupted uploads before changing the vector index. For legacy vector bases and external engines, ask an administrator to check the upstream task first.
+
+### How agents read illustrations
+
+Full-text search locates passages by text or caption. A vision model can then receive nearby local images. The agent shares the budget across matching documents, up to three images per request, each limited to 1,600 pixels on the longest edge and 512 KiB. Include keywords near each figure. Text inside the image is not indexed automatically.
+
+The built-in parser tries to extract embedded raster images by page from new PDF uploads. It supports up to 100 pages and 32 image resources, limited to 10 MiB each and 40 MiB total. If extraction is unsupported or exceeds these limits, text parsing continues. The model receives relevant passages and available images. Scanned pages, vector graphics and external image links may be unavailable.
 
 Choose **… → Version history** in the top right, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
 

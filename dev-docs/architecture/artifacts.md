@@ -149,7 +149,7 @@ pin, not a grant; deleting while any live business reference remains is refused.
 `knowledge.file.store_artifact(kb_uuid, artifact_id, parser_plugin_id=None)` is
 an account/API-key operation and HTTP `POST /api/v1/knowledge/bases/{kb_uuid}/files/artifact`;
 MCP exposes `add_knowledge_file_artifact`. It preserves the indexing task-ID
-response and binds a durable knowledge-file holder to already-authorized bytes.
+response and binds a knowledge-file holder to already-authorized bytes during import.
 It rejects Skill/run sources rather than weakening their original restrictions.
 KnowledgeEngine's legacy `get_knowledge_file_stream(storage_path)` resolves the
 opaque `artifact:<knowledge_file_uuid>` token only for the currently installed
@@ -157,6 +157,15 @@ engine assigned to that knowledge base, then uses the common holder read. A toke
 is not a filesystem path or independent permission. Deleting a file/base releases
 only its holder. Existing uploads and file IDs remain compatible; denied Artifact
 reads must not fall back to unscoped legacy storage access.
+
+LangRAG checks the knowledge base's `retain_originals` setting for each new upload,
+including legacy vector bases, Artifact imports and individual ZIP members.
+This setting defaults to false and is independent of vector indexing. On successful
+ingestion with retention off, Core releases the document's original-file holder
+and clears its `artifact_id`. Other holders and shared content remain intact.
+Temporary content follows normal cleanup. Core-managed LangRAG bases keep the
+parsed Markdown and its image references separately. Changing the setting leaves
+existing files untouched. Other engines keep their existing storage contracts.
 
 A Workspace reader can download a retained original through
 `GET /api/v1/knowledge/bases/{kb_uuid}/files/{file_id}/original` with

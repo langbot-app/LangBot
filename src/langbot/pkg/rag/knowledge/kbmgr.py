@@ -26,6 +26,7 @@ from langbot.pkg.telemetry import usage
 
 from .vector_index import VectorIndexConflict
 from .base import KnowledgeBaseInterface
+from . import document_images
 from .settings import LANGRAG_PLUGIN_ID, effective_retrieval_settings, retrieval_mode
 
 
@@ -144,6 +145,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         parser_plugin_id: str | None = None,
         file_size: int | None = None,
         source_context: RequestContext | None = None,
+        archive=None,
+        release_original: bool = False,
+        temporary_upload: bool = False,
     ):
         key = (execution_context.workspace_uuid, self.get_uuid(), file.uuid)
         current_task = asyncio.current_task()
@@ -220,6 +224,28 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 del file_bytes  # Ingestion only needs the parser result and the storage handle.
                 dispatched = False
 
+            # Extract images before releasing the upload. Only references enter Markdown.
+            images = set()
+            if source_context and self._supports_markdown_index():
+                markdown = None
+                if parsed_content is not None:
+                    markdown = parsed_content.get('text')
+                elif file.extension in {'md', 'markdown', 'txt'}:
+                    raw = (await self._read_artifact_file(execution_context, file))['content']
+                    markdown = document_images.markdown_with_images(raw, archive)
+                    del raw
+                elif file.extension == 'pdf':
+                    raw = (await self._read_artifact_file(execution_context, file))['content']
+                    pdf_text, images = await document_images.markdown_with_pdf_images(self.ap, source_context, raw)
+                    del raw
+                    if pdf_text is not None:
+                        parsed_content = document_images.pdf_content(pdf_text)
+                if isinstance(markdown, str):
+                    markdown, images = await document_images.prepare_images(
+                        self.ap, source_context, file.uuid, markdown, archive=archive
+                    )
+                    parsed_content = {**(parsed_content or {}), 'text': markdown}
+
             # From dispatch until a valid response, failure is an unknown outcome.
             dispatched = True
             result = await self._ingest_document(
@@ -254,6 +280,11 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             markdown = None
             if generation:
                 markdown = (result.get('metadata') or {}).get('markdown')
+                if parsed_content is not None and isinstance(parsed_content.get('text'), str):
+                    # This is also the authoritative source for image references.
+                    markdown = parsed_content['text']
+                if images and not isinstance(markdown, str):
+                    raise ValueError('Missing Markdown for the uploaded images')
 
             # A staged index, its complete Markdown, image holders and file status
             # must become visible in a single commit, including for blank documents.
@@ -270,6 +301,10 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     file.uuid,
                     'completed',
                     markdown=markdown,
+                    image_context=source_context,
+                    images=images,
+                    release_artifact_id=file.artifact_id if release_original else None,
+                    temporary_upload=temporary_upload,
                     engine_document_id=engine_document_id,
                     expected_statuses=('processing',),
                 ):
@@ -290,6 +325,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                         file.uuid,
                         status,
                         engine_document_id=engine_document_id,
+                        release_artifact_id=file.artifact_id if release_original and status == 'failed' else None,
+                        temporary_upload=temporary_upload,
                         expected_statuses=('pending', 'processing') if cancelled else ('processing',),
                     )
                     cleanup_upload = changed and status == 'failed'
@@ -328,12 +365,18 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         engine_document_id: str | None = None,
         expected_statuses: tuple[str, ...] | None = None,
         markdown: str | None = None,
+        image_context=None,
+        images=(),
+        release_artifact_id: str | None = None,
+        temporary_upload: bool = False,
     ) -> bool:
         """Commit one detached-task status/identity transition in its tenant UoW."""
 
         async def update() -> bool:
             await self._assert_execution_context(execution_context)
             values = {'status': status}
+            if release_artifact_id:
+                values['artifact_id'] = None
             if engine_document_id is not None:
                 values['engine_document_id'] = engine_document_id
             statement = (
@@ -350,7 +393,16 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             if changed and isinstance(markdown, str):
                 from .document_versions import record_initial_markdown
 
+                if images:
+                    await document_images.bind_images(self.ap, image_context, file_uuid, images)
                 await record_initial_markdown(self.ap, execution_context, self.get_uuid(), file_uuid, markdown)
+            if changed and release_artifact_id:
+                await self.ap.artifact_service.release_business(
+                    execution_context,
+                    release_artifact_id,
+                    holder_id=file_uuid,
+                    expire_upload=temporary_upload,
+                )
             if not changed and engine_document_id is not None:
                 # A different Host may already have recovered observation. Save
                 # the late identity without claiming that the attempt completed.
@@ -462,7 +514,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         task_id, _ = await self._store_artifact_metadata(context, metadata, parser_plugin_id)
         return task_id
 
-    async def _store_artifact_metadata(self, context, metadata, parser_plugin_id, *, upload_key=None):
+    async def _store_artifact_metadata(self, context, metadata, parser_plugin_id, *, upload_key=None, archive=None):
         execution_context = ExecutionContext.from_request(context)
         file_name = metadata['name']
         extension = os.path.splitext(file_name)[1].lstrip('.').lower()
@@ -485,6 +537,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             metadata['size'],
             source_context=context,
             upload_key=upload_key,
+            archive=archive,
         )
         return task_id, file_uuid
 
@@ -508,6 +561,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         file_size,
         source_context=None,
         upload_key=None,
+        archive=None,
     ):
         file_uuid = file_obj_data['uuid']
         file_id = file_obj_data['file_name']
@@ -525,8 +579,10 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     .where(persistence_rag.KnowledgeBase.deleting.is_(False))
                     .where(self._same_index_settings())
                     .values(deleting=False)
+                    .returning(persistence_rag.KnowledgeBase.retain_originals)
                 )
-                if admitted.rowcount != 1:
+                retain_originals = admitted.scalar_one_or_none()
+                if retain_originals is None:
                     if self._supports_markdown_index():
                         raise VectorIndexConflict(
                             'The knowledge base index is changing or being removed. Retry the upload.'
@@ -551,6 +607,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 parser_plugin_id=parser_plugin_id,
                 file_size=file_size,
                 source_context=source_context,
+                archive=archive,
+                release_original=not retain_originals and self.get_knowledge_engine_plugin_id() == LANGRAG_PLUGIN_ID,
+                temporary_upload=upload_key is not None,
             )
             try:
                 wrapper = self.ap.task_mgr.create_user_task(
@@ -628,6 +687,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         self._record_upload(execution_context, 'zip', len(zip_bytes))
 
         supported_extensions = {'txt', 'pdf', 'docx', 'md', 'markdown', 'html'}
+        image_extensions = (
+            {'png', 'jpg', 'jpeg', 'gif', 'webp'} if source_context and self._supports_markdown_index() else set()
+        )
         stored_file_tasks = []
 
         try:
@@ -637,6 +699,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     raise ValueError('ZIP archive contains too many entries')
 
                 supported_files: list[zipfile.ZipInfo] = []
+                image_files = {}
                 total_uncompressed_bytes = 0
                 for file_info in zip_ref.filelist:
                     # skip directories and hidden files
@@ -652,12 +715,14 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
                     _, file_ext = os.path.splitext(file_info.filename)
                     file_extension = file_ext.lstrip('.').lower()
-                    if file_extension not in supported_extensions:
+                    if file_extension not in supported_extensions and file_extension not in image_extensions:
                         self.ap.logger.debug(f'Skipping unsupported file in ZIP: {file_info.filename}')
                         continue
                     if file_info.flag_bits & 0x1:
                         raise ValueError('Encrypted ZIP entries are not supported')
                     if file_info.file_size > _MAX_ZIP_FILE_BYTES:
+                        if file_extension in image_extensions:
+                            raise document_images.ImageTooLarge('ZIP image exceeds 10 MiB.')
                         raise ValueError(f'ZIP document exceeds the file size limit: {file_info.filename}')
                     if (
                         file_info.file_size
@@ -667,10 +732,17 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     total_uncompressed_bytes += file_info.file_size
                     if total_uncompressed_bytes > _MAX_ZIP_UNCOMPRESSED_BYTES:
                         raise ValueError('ZIP documents exceed the uncompressed size limit')
+                    if file_extension in image_extensions:
+                        if normalized_name in image_files:
+                            raise ValueError('Duplicate image path in ZIP')
+                        image_files[normalized_name] = file_info
+                        continue
                     supported_files.append(file_info)
                     if len(supported_files) > _MAX_ZIP_DOCUMENTS:
                         raise ValueError('ZIP archive contains too many supported documents')
 
+                # Decompress bounded members once, never extract paths to disk.
+                images = {path: await asyncio.to_thread(zip_ref.read, info) for path, info in image_files.items()}
                 for file_info in supported_files:
                     try:
                         if source_context is not None:
@@ -686,6 +758,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                                 artifact,
                                 parser_plugin_id,
                                 upload_key=zip_file_id,
+                                archive=(file_info.filename.replace('\\', '/').strip('/'), images)
+                                if images and filename.lower().endswith(('.md', '.markdown'))
+                                else None,
                             )
                             stored_file_tasks.append(task_id)
                             continue
@@ -858,7 +933,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     'mime_type': 'text/markdown',
                 },
                 '',
-                parsed_content={'text': markdown},
+                parsed_content=document_images.pdf_content(markdown) if file.extension == 'pdf' else {'text': markdown},
             )
             if result.get('status') != 'completed' or result.get('document_id') != generation:
                 raise ValueError(result.get('error_message') or 'The knowledge engine could not build this revision')
@@ -982,6 +1057,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid):
             if incomplete:
                 await self._remove_incomplete_index(execution_context, file_id)
+            if self._supports_markdown_index():
+                await document_images.release_images(self.ap, execution_context, [file_id])
             if file.artifact_id:
                 await self.ap.artifact_service.release_business(
                     execution_context,
@@ -1406,6 +1483,7 @@ class RAGManager:
         description: str = '',
         initialize: bool = True,
         emoji: str = '📚',
+        retain_originals: bool = False,
     ) -> persistence_rag.KnowledgeBase:
         """Create a new knowledge base using a RAG plugin."""
         execution_context = await self._to_execution_context(context)
@@ -1432,6 +1510,7 @@ class RAGManager:
         kb_data = {
             'uuid': kb_uuid,
             'retrieval_mode': mode,
+            'retain_originals': retain_originals,
             'workspace_uuid': execution_context.workspace_uuid,
             'name': name,
             'description': description,

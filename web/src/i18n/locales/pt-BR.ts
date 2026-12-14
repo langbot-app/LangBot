@@ -4218,6 +4218,9 @@ const ptBR = {
     updateKnowledgeBaseSuccess: 'Base de conhecimento atualizada com sucesso',
     updateKnowledgeBaseFailed: 'Falha ao atualizar a base de conhecimento: ',
     editor: {
+      insertImage: 'Inserir imagem',
+      imageTotalLimit:
+        'Cada versão pode conter até 32 imagens totalizando no máximo 40 MiB.',
       justEdited: 'Editado agora',
       discard: 'Descartar alterações',
       leaveWarning:
@@ -4269,6 +4272,17 @@ const ptBR = {
       original: 'Arquivo original',
     },
     documentsTab: {
+      image: 'Imagem',
+      imageLimit:
+        'Cada imagem deve ter no máximo 10 MiB e 25 megapixels, sem nenhum lado acima de 32.768 pixels.',
+      invalidImage:
+        'Escolha uma imagem PNG, JPEG, WebP ou GIF válida e de quadro único.',
+      imageUnavailable: 'Imagem indisponível',
+      loadImage: 'Carregar imagem externa',
+      openExternalImage: 'Abrir imagem externa',
+      enlargeImage: 'Ampliar {{name}}',
+      fullImage: 'Mostrar tamanho real',
+      fitImage: 'Ajustar à tela',
       interrupted: 'Interrompido',
       cleanupHint:
         'O processamento foi interrompido. Remova esta entrada antes de enviar o arquivo original novamente.',
@@ -4377,6 +4391,9 @@ const ptBR = {
       partialSave:
         'Outras configurações foram salvas, mas a atualização do índice vetorial não foi iniciada.',
     },
+    retainOriginals: 'Manter arquivos originais',
+    retainOriginalsHint:
+      'Aplica-se a envios futuros e ativa visualizações de PDF. Desativar esta opção mantém os originais salvos anteriormente.',
     enableVectors: 'Ativar busca vetorial',
     vectorRequirements:
       'Requer um modelo de embedding e um banco de dados vetorial. Usa mais processamento e armazenamento. A busca híbrida é o padrão quando ativada.',

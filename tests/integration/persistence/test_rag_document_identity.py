@@ -459,6 +459,7 @@ async def test_fresh_metadata_then_migration_is_idempotent(database):
         '0073_knowledge_file_names',
         '0074_knowledge_file_versions',
         '0075_knowledge_vector_index',
+        '0076_knowledge_retain_originals',
     ],
 )
 async def test_plugin_and_knowledge_heads_preserve_existing_retrieval(database, start):
@@ -480,6 +481,7 @@ async def test_plugin_and_knowledge_heads_preserve_existing_retrieval(database, 
         '0073_knowledge_file_names',
         '0074_knowledge_file_versions',
         '0075_knowledge_vector_index',
+        '0076_knowledge_retain_originals',
     }
     if has_knowledge:
         async with database.begin() as conn:

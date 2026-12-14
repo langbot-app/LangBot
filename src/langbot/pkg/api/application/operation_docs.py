@@ -694,6 +694,22 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         risk='write',
         exposure='none',
     ),
+    'knowledge.image.create': OperationDoc(
+        domain='knowledge',
+        label={'zh_Hans': '上传文档图片', 'en_US': 'Upload a document image'},
+        summary='Validate a document image and store it temporarily.',
+        description='The image is retained when a document revision references it.',
+        risk='write',
+        exposure='none',
+    ),
+    'knowledge.image.get': OperationDoc(
+        domain='knowledge',
+        label={'zh_Hans': '读取文档图片', 'en_US': 'Read a document image'},
+        summary='Read a document image.',
+        description='Return an image in a readable document or a temporary image owned by the current author.',
+        risk='read',
+        exposure='none',
+    ),
     'knowledge.document.create': OperationDoc(
         domain='knowledge',
         label={'zh_Hans': '新建 Markdown 文档', 'en_US': 'Create a Markdown document'},

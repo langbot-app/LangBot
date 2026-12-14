@@ -15,6 +15,7 @@ import {
   Ellipsis,
   FileText,
   History,
+  ImagePlus,
   LoaderCircle,
   Pencil,
   TextCursorInput,
@@ -28,6 +29,11 @@ import { httpClient } from '@/app/infra/http/HttpClient';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -36,6 +42,7 @@ import {
 import DocumentCanvas, { type ReadingPosition } from './DocumentCanvas';
 import DocumentReader, { DocumentMarkdown } from './DocumentReader';
 import DocumentHistory from './DocumentHistory';
+import { KnowledgeImageProvider } from './KnowledgeImage';
 import type { MarkdownEditorHandle } from './MarkdownEditor';
 
 const MarkdownEditor = lazy(() => import('./MarkdownEditor'));
@@ -83,7 +90,7 @@ function readingSelection(article: HTMLElement) {
   let offset = 0;
   let from: number | undefined;
   for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-    if (node.parentElement?.closest('.kb-details')) continue;
+    if (node.parentElement?.closest('.kb-details,.kb-image')) continue;
     if (node === range.startContainer) from = offset + range.startOffset;
     if (node === range.endContainer) {
       if (from !== undefined) return { from, to: offset + range.endOffset };
@@ -189,7 +196,9 @@ export default function DocumentPanel({
   const focus = useRef<ReadingPoint | undefined>(undefined);
   const title = useRef<HTMLInputElement>(null);
   const editor = useRef<MarkdownEditorHandle>(null);
-  const busy = saving;
+  const picker = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const busy = saving || uploading;
   const focusAfterMenu = useRef(false);
   const options = useRef<HTMLButtonElement>(null);
   const historyOpener = useRef<HTMLButtonElement | null>(null);
@@ -299,7 +308,7 @@ export default function DocumentPanel({
       event.button !== 0 ||
       event.detail > 1 ||
       (event.target as Element).closest(
-        'a,button,input,textarea,select,img,.kb-title,.kb-details,[role=dialog]',
+        'a,button,input,textarea,select,img,.kb-image,.kb-title,.kb-details,[role=dialog]',
       )
     )
       return;
@@ -334,11 +343,78 @@ export default function DocumentPanel({
 
   function documentError(error: CustomApiError, fallback: string) {
     switch (error.code) {
+      case 'knowledge_invalid_image':
+        return t('knowledge.documentsTab.invalidImage');
+      case 'knowledge_image_too_large':
+        return t('knowledge.documentsTab.imageLimit');
+      case 'knowledge_image_budget':
+        return t('knowledge.editor.imageTotalLimit');
       case 'knowledge_document_conflict':
       case 409:
         return t('knowledge.editor.conflict');
       default:
         return error.msg || fallback;
+    }
+  }
+
+  async function insertImages(
+    files: File[],
+    point?: { left: number; top: number },
+  ) {
+    if (!editing || !editor.current || busy || !files.length) return;
+    if (files.some((file) => file.size > 10 * 1024 * 1024)) {
+      setError(t('knowledge.documentsTab.imageLimit'));
+      return;
+    }
+    if (
+      files.some(
+        (file) =>
+          !file.size ||
+          !(file.type
+            ? /^image\/(png|jpeg|gif|webp)$/i.test(file.type)
+            : /\.(jpe?g|png|gif|webp)$/i.test(file.name)),
+      )
+    ) {
+      setError(t('knowledge.documentsTab.invalidImage'));
+      return;
+    }
+    if (
+      files.length > 32 ||
+      files.reduce((sum, file) => sum + file.size, 0) > 40 * 1024 * 1024
+    ) {
+      setError(t('knowledge.editor.imageTotalLimit'));
+      return;
+    }
+    setUploading(true);
+    setError('');
+    try {
+      const images = [];
+      // Commit the whole selection in one edit so a failed upload changes no text.
+      for (const file of files) {
+        const { id } = await httpClient.uploadKnowledgeImage(
+          kbId,
+          file,
+          workspaceUuid,
+        );
+        if (!mounted.current) return;
+        images.push({
+          src: 'kb-image:' + id,
+          alt: file.name
+            .replace(/\.[^.]+$/, '')
+            .replace(/[\r\n]+/g, ' ')
+            .trim(),
+        });
+      }
+      editor.current?.insertImages(images, point);
+    } catch (error) {
+      setError(
+        documentError(
+          error as CustomApiError,
+          t('knowledge.documentsTab.uploadError'),
+        ),
+      );
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -389,7 +465,7 @@ export default function DocumentPanel({
     view === 'original'
       ? t(isMarkdown ? 'knowledge.editor.body' : 'knowledge.editor.parsedText')
       : t('knowledge.editor.original');
-  const canShowOriginal = canRead && canSwitchOriginal && !dirty;
+  const canShowOriginal = canRead && canSwitchOriginal && !dirty && !uploading;
   const sourceActive = editing && source;
   const actions = (
     <>
@@ -399,6 +475,35 @@ export default function DocumentPanel({
             defaultValue: file.status,
           })}
         </span>
+      )}
+      {editing && draft && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8 text-muted-foreground hover:text-foreground"
+              disabled={busy}
+              aria-label={t(
+                uploading
+                  ? 'knowledge.documentsTab.uploadingFile'
+                  : 'knowledge.editor.insertImage',
+              )}
+              aria-busy={uploading}
+              onClick={() => picker.current?.click()}
+            >
+              {uploading ? (
+                <LoaderCircle className="animate-spin" />
+              ) : (
+                <ImagePlus />
+              )}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            {t('knowledge.editor.insertImage')}
+          </TooltipContent>
+        </Tooltip>
       )}
       {editing && (!file || dirty || failed) && (
         <>
@@ -525,153 +630,199 @@ export default function DocumentPanel({
   const hasHeading = markdown && /^\s*#\s/.test(markdown);
   const titleText = file && !hasHeading && !sourceActive ? name : undefined;
   return (
-    <div
-      className="flex h-full min-w-0 flex-col"
-      onKeyDown={(event) => {
-        if (!editing || event.nativeEvent.isComposing) return;
-        if (
-          (event.ctrlKey || event.metaKey) &&
-          event.key.toLowerCase() === 's'
-        ) {
-          event.preventDefault();
-          void save();
-        }
-      }}
+    <KnowledgeImageProvider
+      kbId={kbId}
+      fileId={file?.uuid}
+      workspaceUuid={workspaceUuid}
     >
-      {actionsContainer && createPortal(actions, actionsContainer)}
-      {error && (
-        <p role="alert" className="px-4 py-2 text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {file && ['failed', 'interrupted'].includes(file.status) ? (
-        <div
-          role="alert"
-          className="m-auto max-w-sm px-6 pb-12 text-center text-sm leading-relaxed text-muted-foreground"
-        >
-          <p>
-            {file.status === 'interrupted'
-              ? t(
-                  canManage && supportsDocuments
-                    ? 'knowledge.documentsTab.cleanupHint'
-                    : 'knowledge.documentsTab.contactAdmin',
-                )
-              : t('knowledge.documentsTab.parseFailed')}
-          </p>
-          {file.status === 'interrupted' && canManage && supportsDocuments && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mt-3"
-              onClick={() => onDelete(file)}
-            >
-              {t('knowledge.documentsTab.cleanup')}
-            </Button>
-          )}
-        </div>
-      ) : file && ['pending', 'processing'].includes(file.status) ? (
-        <EntityLoadState />
-      ) : needsRead ? (
-        <EntityLoadState
-          error={failed}
-          onRetry={() => setRefresh((n) => n + 1)}
-        />
-      ) : (editing && draft) || (view === 'text' && current) ? (
-        <DocumentCanvas
-          positions={positions}
-          passage={editing ? undefined : passage}
-          documentId={id}
-          mode={sourceActive ? 'source' : 'text'}
-          onHistory={file && !editing ? openHistory : undefined}
-          title={titleText}
-          editedAt={
-            current?.created_at ??
-            (current?.version === 1 ? file?.created_at : undefined)
+      <div
+        className="flex h-full min-w-0 flex-col"
+        onPasteCapture={(event) => {
+          if (!editing || !event.clipboardData.files.length) return;
+          event.preventDefault();
+          event.stopPropagation();
+          void insertImages(Array.from(event.clipboardData.files));
+        }}
+        onDragOverCapture={(event) => {
+          if (!editing || !event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+        }}
+        onDropCapture={(event) => {
+          if (!editing || !event.dataTransfer.files.length) return;
+          event.preventDefault();
+          event.stopPropagation();
+          void insertImages(Array.from(event.dataTransfer.files), {
+            left: event.clientX,
+            top: event.clientY,
+          });
+        }}
+        onKeyDown={(event) => {
+          if (!editing || event.nativeEvent.isComposing) return;
+          if (
+            (event.ctrlKey || event.metaKey) &&
+            event.key.toLowerCase() === 's'
+          ) {
+            event.preventDefault();
+            void save();
           }
-          onClick={canClickEdit ? clickToEdit : undefined}
-        >
-          {!file && draft && (
-            <input
-              ref={title}
-              className="kb-title w-full min-w-0 bg-transparent outline-none placeholder:text-muted-foreground/60"
-              aria-label={t('knowledge.editor.title')}
-              placeholder={t('knowledge.editor.untitled')}
-              maxLength={252}
-              disabled={busy}
-              value={draft.name}
-              onChange={(e) => {
-                change({ ...draft, name: e.target.value });
-              }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  setFocusBody(true);
-                  editor.current?.focus();
-                } else if (e.key === 'Escape' && !dirty) leaveEdit();
-              }}
-            />
-          )}
-          {editing && draft ? (
-            <Suspense fallback={<EntityLoadState />}>
-              <MarkdownEditor
-                ref={editor}
-                value={draft.markdown}
-                source={source}
-                disabled={busy}
-                autoFocus={focusBody}
-                focusPoint={focus.current}
-                position={positions.get(id)}
-                onSourceChange={setSource}
-                onSourceRequiredChange={setSourceRequired}
-                onExit={() => {
-                  if (!dirty) leaveEdit();
-                }}
-                onChange={(markdown) => change({ ...draft, markdown, source })}
-              />
-            </Suspense>
-          ) : (
-            <DocumentMarkdown
-              text={current!.markdown}
-              files={files}
-              onSelect={onSelect}
-            />
-          )}
-        </DocumentCanvas>
-      ) : (
-        file && (
-          <DocumentReader
-            positions={positions}
-            onHistory={canRead ? openHistory : undefined}
-            file={file}
-            kbId={kbId}
-            files={files}
-            page={page}
-            workspaceUuid={workspaceUuid}
-            onSelect={onSelect}
-            onRetrieve={onRetrieve}
-            onEdit={canClickEdit ? clickToEdit : undefined}
+        }}
+      >
+        {actionsContainer && createPortal(actions, actionsContainer)}
+        {editing && (
+          <input
+            type="file"
+            ref={picker}
+            hidden
+            multiple
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              event.target.value = '';
+              void insertImages(files);
+            }}
           />
-        )
-      )}
-      {showHistory && file && (
-        <DocumentHistory
-          kbId={kbId}
-          fileId={id}
-          workspaceUuid={workspaceUuid}
-          canManage={canEdit}
-          onUnavailable={markUnavailable}
-          onClose={() => setShowHistory(false)}
-          onReturnFocus={() => {
-            const opener = historyOpener.current;
-            (opener?.isConnected ? opener : options.current)?.focus({
-              preventScroll: true,
-            });
-          }}
-          onRestore={(doc) => accept(doc, name, false)}
-        />
-      )}
-    </div>
+        )}
+        {error && (
+          <p role="alert" className="px-4 py-2 text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        {file && ['failed', 'interrupted'].includes(file.status) ? (
+          <div
+            role="alert"
+            className="m-auto max-w-sm px-6 pb-12 text-center text-sm leading-relaxed text-muted-foreground"
+          >
+            <p>
+              {file.status === 'interrupted'
+                ? t(
+                    canManage && supportsDocuments
+                      ? 'knowledge.documentsTab.cleanupHint'
+                      : 'knowledge.documentsTab.contactAdmin',
+                  )
+                : t('knowledge.documentsTab.parseFailed')}
+            </p>
+            {file.status === 'interrupted' &&
+              canManage &&
+              supportsDocuments && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => onDelete(file)}
+                >
+                  {t('knowledge.documentsTab.cleanup')}
+                </Button>
+              )}
+          </div>
+        ) : file && ['pending', 'processing'].includes(file.status) ? (
+          <EntityLoadState />
+        ) : needsRead ? (
+          <EntityLoadState
+            error={failed}
+            onRetry={() => setRefresh((n) => n + 1)}
+          />
+        ) : (editing && draft) || (view === 'text' && current) ? (
+          <DocumentCanvas
+            positions={positions}
+            passage={editing ? undefined : passage}
+            documentId={id}
+            mode={sourceActive ? 'source' : 'text'}
+            onHistory={file && !editing ? openHistory : undefined}
+            title={titleText}
+            editedAt={
+              current?.created_at ??
+              (current?.version === 1 ? file?.created_at : undefined)
+            }
+            onClick={canClickEdit ? clickToEdit : undefined}
+          >
+            {!file && draft && (
+              <input
+                ref={title}
+                className="kb-title w-full min-w-0 bg-transparent outline-none placeholder:text-muted-foreground/60"
+                aria-label={t('knowledge.editor.title')}
+                placeholder={t('knowledge.editor.untitled')}
+                maxLength={252}
+                disabled={busy}
+                value={draft.name}
+                onChange={(e) => {
+                  change({ ...draft, name: e.target.value });
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setFocusBody(true);
+                    editor.current?.focus();
+                  } else if (e.key === 'Escape' && !dirty) leaveEdit();
+                }}
+              />
+            )}
+            {editing && draft ? (
+              <Suspense fallback={<EntityLoadState />}>
+                <MarkdownEditor
+                  ref={editor}
+                  onPickImages={() => picker.current?.click()}
+                  value={draft.markdown}
+                  source={source}
+                  disabled={busy}
+                  autoFocus={focusBody}
+                  focusPoint={focus.current}
+                  position={positions.get(id)}
+                  onSourceChange={setSource}
+                  onSourceRequiredChange={setSourceRequired}
+                  onExit={() => {
+                    if (!dirty) leaveEdit();
+                  }}
+                  onChange={(markdown) =>
+                    change({ ...draft, markdown, source })
+                  }
+                />
+              </Suspense>
+            ) : (
+              <DocumentMarkdown
+                text={current!.markdown}
+                files={files}
+                onSelect={onSelect}
+              />
+            )}
+          </DocumentCanvas>
+        ) : (
+          file && (
+            <DocumentReader
+              positions={positions}
+              onHistory={canRead ? openHistory : undefined}
+              file={file}
+              kbId={kbId}
+              files={files}
+              page={page}
+              workspaceUuid={workspaceUuid}
+              onSelect={onSelect}
+              onRetrieve={onRetrieve}
+              onEdit={canClickEdit ? clickToEdit : undefined}
+            />
+          )
+        )}
+        {showHistory && file && (
+          <DocumentHistory
+            kbId={kbId}
+            fileId={id}
+            workspaceUuid={workspaceUuid}
+            canManage={canEdit}
+            onUnavailable={markUnavailable}
+            onClose={() => setShowHistory(false)}
+            onReturnFocus={() => {
+              const opener = historyOpener.current;
+              (opener?.isConnected ? opener : options.current)?.focus({
+                preventScroll: true,
+              });
+            }}
+            onRestore={(doc) => accept(doc, name, false)}
+          />
+        )}
+      </div>
+    </KnowledgeImageProvider>
   );
 }

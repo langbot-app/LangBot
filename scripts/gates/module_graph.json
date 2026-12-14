@@ -533,6 +533,7 @@
         "entity",
         "i18n",
         "persistence",
+        "storage",
         "telemetry",
         "vector",
         "workspace"
@@ -831,6 +832,7 @@
         "persistence",
         "pipeline",
         "provider",
+        "rag",
         "schedule",
         "storage",
         "telemetry",

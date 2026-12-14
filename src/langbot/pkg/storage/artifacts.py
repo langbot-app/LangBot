@@ -1007,7 +1007,7 @@ class ArtifactService:
                 business_holder=business_holder,
             )
             if business_holder is not None:
-                await self._require_business_file(uow, context, artifact_id, business_holder[1])
+                await self._require_business_file(uow, context, artifact_id, business_holder[1], business_holder[0])
             if row['size'] > max_bytes:
                 raise ArtifactError('artifact_too_large', 'Artifact exceeds the read size limit', 413)
             content_row = await self.content._row(uow, context.workspace_uuid, row['content_ref'])
@@ -1071,19 +1071,32 @@ class ArtifactService:
     @staticmethod
     def _business_holder(holder_type, holder_id):
         # Internal KB adapter only; arbitrary caller-selected reference kinds are never accepted.
-        if holder_type != 'knowledge_file' or not isinstance(holder_id, str) or not 1 <= len(holder_id) <= 255:
+        if (
+            holder_type not in {'knowledge_file', 'knowledge_image'}
+            or not isinstance(holder_id, str)
+            or not 1 <= len(holder_id) <= 255
+        ):
             raise ValueError('Invalid artifact reference')
         return holder_type, holder_id
 
-    async def _require_business_file(self, uow, context, artifact_id, holder_id):
-        from ..entity.persistence.rag import File
+    async def _require_business_file(self, uow, context, artifact_id, holder_id, holder_type):
+        from ..entity.persistence.rag import File, KnowledgeBase
 
         row = (
             await uow.execute(
-                sa.select(File.uuid).where(
+                sa.select(File.uuid)
+                .join(
+                    KnowledgeBase,
+                    sa.and_(KnowledgeBase.uuid == File.kb_id, KnowledgeBase.workspace_uuid == File.workspace_uuid),
+                )
+                .where(
                     File.workspace_uuid == context.workspace_uuid,
                     File.uuid == holder_id,
-                    File.artifact_id == artifact_id,
+                    # Only the original is a column on File. An image is authorized
+                    # by its own exact (artifact, file) pin checked by _row on read.
+                    File.artifact_id == artifact_id
+                    if holder_type == 'knowledge_file'
+                    else KnowledgeBase.deleting.is_(False),
                 )
             )
         ).first()
@@ -1113,7 +1126,7 @@ class ArtifactService:
             row = await self._row(uow, context, artifact_id, owner, lock=True, public=True)
             if row['source_version_id'] is not None or row['owner_type'] not in {'account', 'api_key'}:
                 raise PermissionDeniedError('Permission denied')
-            await self._require_business_file(uow, context, artifact_id, holder_id)
+            await self._require_business_file(uow, context, artifact_id, holder_id, holder_type)
             pin = dict(
                 workspace_uuid=context.workspace_uuid,
                 artifact_id=artifact_id,
@@ -1125,8 +1138,10 @@ class ArtifactService:
             await uow.execute(sa.update(Artifact).where(*self._scope(context, artifact_id)).values(expires_at=None))
             return self._public(await self._row(uow, context, artifact_id, owner, public=True))
 
-    async def release_business(self, context, artifact_id, *, holder_type='knowledge_file', holder_id):
-        """Detach exactly one authorized KB holder in its deletion transaction, never delete bytes.
+    async def release_business(
+        self, context, artifact_id, *, holder_type='knowledge_file', holder_id, expire_upload=False
+    ):
+        """Detach exactly one authorized KB holder in the caller's transaction.
 
         Only the trusted KB service may call this after destination authorization. File deletion
         may already have happened in the same UoW, so the former File row is not required here.
@@ -1144,10 +1159,15 @@ class ArtifactService:
                 )
             )
             if removed.rowcount and not await self._has_references(uow, context, artifact_id, durable_only=True):
+                # Only consumed, otherwise unreferenced uploads may expire immediately.
+                # An independently supplied artifact keeps its ordinary release grace period.
+                expire_now = expire_upload and not await self._has_references(uow, context, artifact_id)
                 await uow.execute(
                     sa.update(Artifact)
                     .where(*self._scope(context, artifact_id))
-                    .values(expires_at=_now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS))
+                    .values(
+                        expires_at=_now() if expire_now else _now() + dt.timedelta(seconds=DEFAULT_TTL_SECONDS),
+                    )
                 )
 
     async def read_business(
@@ -1161,7 +1181,7 @@ class ArtifactService:
         await self.content._validate(context)
         async with self.ap.persistence_mgr.tenant_uow(context.workspace_uuid) as uow:
             await self._row(uow, context, artifact_id, business_holder=holder)
-            await self._require_business_file(uow, context, artifact_id, holder_id)
+            await self._require_business_file(uow, context, artifact_id, holder_id, holder_type)
         return result
 
     def _references(self, context, artifact_id, *, durable_only=False):

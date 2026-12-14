@@ -3900,6 +3900,8 @@ const zhHant = {
     updateKnowledgeBaseSuccess: '知識庫更新成功',
     updateKnowledgeBaseFailed: '知識庫更新失敗：',
     editor: {
+      insertImage: '插入圖片',
+      imageTotalLimit: '每個版本最多 32 張圖片，合計不超過 40 MiB。',
       justEdited: '剛剛編輯',
       discard: '放棄變更',
       leaveWarning: '離開知識庫後，未儲存的新文件和修改都會遺失。',
@@ -3946,6 +3948,16 @@ const zhHant = {
       original: '原始檔',
     },
     documentsTab: {
+      image: '圖片',
+      imageLimit: '每張圖片最多 10 MiB、2500 萬像素，長邊不得超過 32768 像素。',
+      invalidImage:
+        '請選擇有效的單影格 PNG、JPEG、WebP 或 GIF 圖片，不支援動圖。',
+      imageUnavailable: '圖片無法顯示',
+      loadImage: '載入外部圖片',
+      openExternalImage: '開啟外部圖片',
+      enlargeImage: '放大檢視{{name}}',
+      fullImage: '檢視原始尺寸',
+      fitImage: '符合螢幕大小',
       interrupted: '已中斷',
       cleanupHint: '文件處理已中斷。請先清除此筆記錄，再重新上傳原始檔。',
       cleanup: '清除中斷記錄',
@@ -4033,6 +4045,9 @@ const zhHant = {
         '此舊版知識庫沿用原有向量索引。支援檢索，暫不支援編輯內文、逐段續讀或切換向量索引。',
       partialSave: '其他設定已儲存，向量索引更新尚未啟動。',
     },
+    retainOriginals: '保留上傳原檔',
+    retainOriginalsHint:
+      '只影響之後上傳的檔案。開啟後可預覽 PDF 原檔，關閉不會刪除已保留的原檔。',
     enableVectors: '啟用向量檢索',
     vectorRequirements:
       '需要嵌入模型和向量資料庫，會增加運算與儲存成本。啟用後預設使用混合檢索。',

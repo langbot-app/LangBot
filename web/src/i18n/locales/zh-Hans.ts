@@ -3905,6 +3905,8 @@ const zhHans = {
     updateKnowledgeBaseSuccess: '知识库更新成功',
     updateKnowledgeBaseFailed: '知识库更新失败：',
     editor: {
+      insertImage: '插入图片',
+      imageTotalLimit: '每个版本最多 32 张图片，合计不超过 40 MiB。',
       justEdited: '刚刚编辑',
       discard: '放弃更改',
       leaveWarning: '离开知识库后，未保存的新文档和修改都会丢失。',
@@ -3951,6 +3953,16 @@ const zhHans = {
       original: '原件',
     },
     documentsTab: {
+      image: '图片',
+      imageLimit: '每张图片最多 10 MiB、2500 万像素，长边不得超过 32768 像素。',
+      invalidImage:
+        '请选择有效的单帧 PNG、JPEG、WebP 或 GIF 图片，不支持动图。',
+      imageUnavailable: '图片无法显示',
+      loadImage: '加载外部图片',
+      openExternalImage: '打开外部图片',
+      enlargeImage: '放大查看{{name}}',
+      fullImage: '查看原始尺寸',
+      fitImage: '适应屏幕',
       interrupted: '已中断',
       cleanupHint: '文档处理已中断。请先清理这条记录，再重新上传原件。',
       cleanup: '清理中断记录',
@@ -4038,6 +4050,9 @@ const zhHans = {
         '此旧版知识库沿用原有向量索引。支持检索，暂不支持编辑正文、按段追读或切换向量索引。',
       partialSave: '其他设置已保存，向量索引更新未启动。',
     },
+    retainOriginals: '保留上传原件',
+    retainOriginalsHint:
+      '仅影响后续上传。开启后可预览 PDF 原件，关闭不会删除已保留的原件。',
     enableVectors: '启用向量检索',
     vectorRequirements:
       '需要嵌入模型和向量库，会增加计算和存储开销。启用后默认使用混合检索。',

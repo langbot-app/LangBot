@@ -4118,6 +4118,9 @@ const viVN = {
     updateKnowledgeBaseSuccess: 'Cập nhật cơ sở tri thức thành công',
     updateKnowledgeBaseFailed: 'Cập nhật cơ sở tri thức thất bại: ',
     editor: {
+      insertImage: 'Chèn hình ảnh',
+      imageTotalLimit:
+        'Mỗi phiên bản hỗ trợ tối đa 32 ảnh với tổng dung lượng không quá 40 MiB.',
       justEdited: 'Vừa chỉnh sửa',
       discard: 'Bỏ thay đổi',
       leaveWarning:
@@ -4166,6 +4169,17 @@ const viVN = {
       original: 'Tệp gốc',
     },
     documentsTab: {
+      image: 'Hình ảnh',
+      imageLimit:
+        'Mỗi ảnh không quá 10 MiB và 25 megapixel, cạnh dài nhất không quá 32.768 pixel.',
+      invalidImage:
+        'Hãy chọn ảnh tĩnh PNG, JPEG, WebP hoặc GIF hợp lệ. Không hỗ trợ ảnh động.',
+      imageUnavailable: 'Không thể hiển thị ảnh',
+      loadImage: 'Tải ảnh bên ngoài',
+      openExternalImage: 'Mở ảnh bên ngoài',
+      enlargeImage: 'Phóng to {{name}}',
+      fullImage: 'Xem kích thước gốc',
+      fitImage: 'Vừa màn hình',
       interrupted: 'Bị gián đoạn',
       cleanupHint:
         'Quá trình xử lý bị gián đoạn. Hãy xóa mục này trước khi tải lại tệp gốc.',
@@ -4266,6 +4280,9 @@ const viVN = {
       partialSave:
         'Đã lưu các cài đặt khác nhưng chưa bắt đầu cập nhật chỉ mục véc-tơ.',
     },
+    retainOriginals: 'Giữ bản gốc của tệp tải lên',
+    retainOriginalsHint:
+      'Áp dụng cho các tệp tải lên sau này và cho phép xem trước PDF. Khi tắt, các bản gốc đã lưu vẫn được giữ lại.',
     enableVectors: 'Bật tìm kiếm vectơ',
     vectorRequirements:
       'Cần mô hình embedding và cơ sở dữ liệu vectơ, đồng thời tốn thêm tài nguyên tính toán và dung lượng lưu trữ. Khi bật, chế độ mặc định là tìm kiếm kết hợp.',

@@ -100,6 +100,7 @@ test('LangRAG creates a full-text library in one save without loading embedding 
   await page.getByRole('spinbutton').last().fill('768');
   await tuning.click();
   expect(await save(page, 'POST')).toMatchObject({
+    retain_originals: false,
     creation_settings: { embedding_model_uuid: '', chunk_size: 768 },
     retrieval_settings: { search_type: 'full_text', top_k: 7 },
     defer_initialization: false,
@@ -166,6 +167,7 @@ test('turning off vector opt-in before creation clears the model and keeps tunin
 }) => {
   await page.goto('/home/knowledge?id=new');
   await page.locator('input[name="name"]').fill('Handbook');
+  await page.getByRole('switch', { name: 'Keep original uploads' }).click();
   const toggle = page.getByRole('switch', { name: 'Enable vector search' });
   await toggle.click();
   await page
@@ -181,6 +183,7 @@ test('turning off vector opt-in before creation clears the model and keeps tunin
     0,
   );
   expect(await save(page, 'POST')).toMatchObject({
+    retain_originals: true,
     creation_settings: { embedding_model_uuid: '', chunk_size: 360 },
     defer_initialization: false,
     retrieval_settings: { search_type: 'full_text' },
@@ -229,6 +232,7 @@ test('an initialized legacy base keeps its existing vector configuration', async
     name: 'Legacy',
     initialized: true,
     retrieval_mode: 'legacy',
+    retain_originals: true,
     knowledge_engine_plugin_id: engine.plugin_id,
     creation_settings: { embedding_model_uuid: 'model-1' },
     retrieval_settings: { top_k: 9, previous_setting: 'preserve' },
@@ -259,6 +263,10 @@ test('an initialized legacy base keeps its existing vector configuration', async
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
   ).toBeDisabled();
+  const originals = page.getByRole('switch', { name: 'Keep original uploads' });
+  await expect(originals).toBeChecked();
+  await originals.click();
+  expect(await save(page, 'PUT')).toEqual({ retain_originals: false });
   await page.locator('input[name=description]').fill('Revised description');
   expect(await save(page, 'PUT')).toEqual({
     description: 'Revised description',

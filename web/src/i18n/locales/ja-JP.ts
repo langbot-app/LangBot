@@ -4155,6 +4155,8 @@ const jaJP = {
     updateKnowledgeBaseSuccess: '知識ベースの更新に成功しました',
     updateKnowledgeBaseFailed: '知識ベースの更新に失敗しました：',
     editor: {
+      insertImage: '画像を挿入',
+      imageTotalLimit: '各バージョンにつき画像は 32 枚、合計 40 MiB までです。',
       justEdited: 'たった今編集',
       discard: '変更を破棄',
       leaveWarning:
@@ -4204,6 +4206,17 @@ const jaJP = {
       original: '元のファイル',
     },
     documentsTab: {
+      image: '画像',
+      imageLimit:
+        '画像は 1 枚あたり 10 MiB、2,500 万画素までです。長辺は 32,768 ピクセル以下にしてください。',
+      invalidImage:
+        '有効な静止画（PNG、JPEG、WebP、GIF）を選択してください。アニメーションには対応していません。',
+      imageUnavailable: '画像を表示できません',
+      loadImage: '外部画像を読み込む',
+      openExternalImage: '外部画像を開く',
+      enlargeImage: '{{name}}を拡大',
+      fullImage: '元のサイズで表示',
+      fitImage: '画面に合わせる',
       interrupted: '中断',
       cleanupHint:
         '処理が中断されました。この項目を削除してから、元のファイルを再度アップロードしてください。',
@@ -4311,6 +4324,9 @@ const jaJP = {
       partialSave:
         '他の設定は保存されましたが、ベクトルインデックスの更新は開始されませんでした。',
     },
+    retainOriginals: 'アップロードした原本を保存',
+    retainOriginalsHint:
+      '今後のアップロードに適用され、PDF の原本をプレビューできます。オフにしても保存済みの原本は削除されません。',
     enableVectors: 'ベクトル検索を有効にする',
     vectorRequirements:
       '埋め込みモデルとベクトルデータベースが必要で、計算量とストレージ使用量が増えます。有効にすると、既定でハイブリッド検索を使用します。',
