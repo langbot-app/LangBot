@@ -78,6 +78,22 @@ Host 会以 LangBot / Box Runtime 用户的权限直接执行命令，只能处�
 - [沙箱配置](./config) — 后端、安全预设、挂载、环境变量
 - [运行时与扩展关系](./runtime-relationships) — 沙箱、Skills、MCP、插件如何分工
 
+## 在 Agent 私聊中保留文件
+
+自托管 Docker 或 nsjail 部署可在 Core 的 `config.yaml` 中开启此功能，默认关闭。适用于机器人将私聊消息路由给 Agent、且 Agent 通过已安装的 Runner 使用 Box 的情况。群聊和其他运行方式保持原有行为。
+
+```yaml
+box:
+  agent_workspaces:
+    enabled: true
+    max_directories: 32
+    retention_days: 30
+```
+
+首次使用 Box 时分配目录。后续回合可以继续读写 `/workspace`，空闲沙盒释放后文件仍保留。目录按工作区、机器人、Agent 绑定、Runner 安装、发送者及会话隔离。私聊消息带有平台话题 ID 时，每个话题使用独立目录。没有话题 ID 的消息使用该私聊的主目录。更换绑定或重装 Runner 后可能使用新目录。`reuse_key` 不能用来选择其他目录。
+
+每个工作区默认最多 32 个目录（1–1024），达到上限后无法分配新目录。启用期间，系统每小时检查一次，清理默认 30 天未使用且已休眠的目录。`retention_days: 0` 关闭过期清理。后端或存储提供方不匹配的目录会保留。默认使用 `local`，容器部署请持久化 Box 数据目录。选用 JuiceFS 时必须开启下文的自动挂载。
+
 ## 助手沙盒
 
 工作区助手有一个专用沙盒，用来运行代码、处理文件、编写和构建插件。点助手面板顶部的盒子图标可以查看状态、占用和设置。
@@ -92,11 +108,15 @@ Host 会以 LangBot / Box Runtime 用户的权限直接执行命令，只能处�
 
 需要 Docker、nsjail 或 E2B，并使用 `box.file_transfer_mode: network` 和 `box.workspace_mode: private`（默认值）。`host` 后端没有隔离，助手不会使用；云端暂不支持。不可用时面板会说明原因。
 
-选择本地存储时，Docker 和 nsjail 的文件在 Box Runtime 工作目录的 `.langbot-durable-workspaces` 下，备份时请一并保留；容器部署要把这个目录挂载到持久卷。E2B 的文件在暂停的沙盒里。
+选择本地存储时，Docker 和 nsjail 的文件在 Box Runtime 数据目录的 `workspaces/.langbot-durable-workspaces` 下。备份时请一并保留，容器部署要把这个目录挂载到持久卷。E2B 的文件在暂停的沙盒里。
+
+如果 Docker 启动失败且无法确认容器已清理，Box 会保留同一目录下的 `<owner>.docker-start` 文件，暂停使用这个持久工作区。助手和私聊 Agent 都适用。管理员应先停止 Box Runtime，核对文件中记录的容器名和工作区归属。确认容器已移除、没有其他写入者后，仅删除对应的 `.docker-start` 文件，再启动 Box Runtime。无法确认时请保留该文件。
 
 ### 为助手选择 JuiceFS 存储
 
 如果工作区较大、换节点后通常只读取少量文件，可以在自托管 Linux 的 Docker 或 nsjail 上选择 JuiceFS。助手仍然读写 `/workspace`。普通 Agent 临时目录、附件导入和 Artifact 发布方式不变。Cloud 托管沙盒、E2B 和 Host 不支持此选项。
+
+以下为助手的手动挂载步骤（`LANGBOT_BOX_JUICEFS_AUTO=0`，默认值）。如需自动挂载，请跳过手动创建目录、标记和配额的步骤。
 
 1. 升级配套的 Core、SDK 和 Box Runtime。管理员可从 Core 数据库的 `workspaces` 表核对目标行，将 `instance_uuid` 和 `uuid` 分别填入 `INSTANCE_UUID` 和 `WORKSPACE_UUID`。用 Core 的实例 UUID 和工作区 UUID 在 SDK 环境中计算存储标识。这里的实例 UUID 来自 Core，与 Box Runtime 自身的 ID 不同。
 
@@ -125,6 +145,27 @@ box:
 **运行和恢复**。同一工作区只允许一个写入者。不要同时启用 `box.assistant_workspace_checkpoints`。挂载、归属或配额校验失败时，Box 会拒绝打开，不会另建本地目录。可先让助手写入测试文件，结束回合后再读回验证。重置和到期清理会删除远端工作文件。
 
 异常退出可能留下 `.langbot-active`。确认旧 Runtime、容器和其他写入进程都已停止，核对挂载和归属、备份文件后，才可移除该挂载根下的这个标记并重试。保留 `.langbot-owner` 和部署代次标记。
+
+### 自动挂载 JuiceFS
+
+仅限可信的部署管理员配置。升级配套的 Core、SDK 和 Box Runtime，在 Core 选择 `box.workspace_storage.provider: juicefs`，关闭助手检查点。自动挂载同时适用于助手和已开启持久目录的 Agent 私聊。
+
+使用 Docker 时，守护进程也必须能访问自动挂载下的 `files/`。若 Box 用户能够读写，但 Docker 绑定目录时报 `stat ... permission denied`，请核对守护进程与 FUSE 挂载的访问权限。
+
+1. 在每个 Box 节点为同一个专用卷准备常驻的根挂载（不带 `--subdir`），沿用上文的缓存和回写限制。Box 运行用户需要读取管理挂载、创建目录、设置配额和挂卸 FUSE 的权限。准备可用的 `/dev/fuse`、`fusermount3` 和 JuiceFS 客户端。
+2. 为 Box 用户创建独占的本地挂载目录，权限设为 `0700`。它与管理挂载须使用互不嵌套的真实绝对路径。只在 Box Runtime 服务环境中设置以下变量，按部署调整路径和地址。
+
+```sh
+LANGBOT_BOX_JUICEFS_AUTO=1
+LANGBOT_BOX_JUICEFS_ADMIN=/srv/juicefs/admin
+LANGBOT_BOX_JUICEFS_ROOT=/srv/box/mounts
+LANGBOT_BOX_JUICEFS_META_URL=postgres://box@db.example.org/juicefs
+LANGBOT_BOX_JUICEFS_BIN=/usr/local/bin/juicefs
+```
+
+元数据地址须指向同一卷。需要密码时，通过受保护的 `META_PASSWORD` 环境变量注入。不要在 URL 中写密码，也不要把管理挂载或凭据交给沙盒。重启 Core 和 Box，用两轮对话验证写入和读回。
+
+首次使用时，Box 创建独立目录、标记和原生配额，并挂载该目录。只有 `files/` 进入沙盒。会话安全释放后卸载，查看休眠状态不会重新挂载。重置或到期清理删除工作文件，保留所有者、自动管理和部署代次标记及配额。更改限额后需由管理员核对已有配额，容量和 inode 限额均须与 Box 要求一致。Box 不会接管手动目录，也不提供自动迁移或故障切换。
 
 ### 在另一个 Runtime 恢复助手工作区
 

@@ -46,6 +46,12 @@ class I18nString(pydantic.BaseModel):
     es_ES: typing.Optional[str] = None
     """Spanish"""
 
+    ru_RU: typing.Optional[str] = None
+    """Russian"""
+
+    pt_BR: typing.Optional[str] = None
+    """Brazilian Portuguese"""
+
     def to_dict(self) -> dict:
         """Convert to dictionary"""
         dic = {}
@@ -63,6 +69,10 @@ class I18nString(pydantic.BaseModel):
             dic["vi_VN"] = self.vi_VN
         if self.es_ES is not None:
             dic["es_ES"] = self.es_ES
+        if self.ru_RU is not None:
+            dic["ru_RU"] = self.ru_RU
+        if self.pt_BR is not None:
+            dic["pt_BR"] = self.pt_BR
         return dic
 
 

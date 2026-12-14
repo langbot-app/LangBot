@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import inspect
 import logging
@@ -17,6 +18,8 @@ from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.errors import (
     BoxError,
+    BoxQueueFullError,
+    BoxQueueTimeoutError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
 )
@@ -47,8 +50,24 @@ async def provider(monkeypatch):
             (request.method, await request.json() if request.method == "POST" else None)
         )
         if request.method == "GET" and request.path == "/v2/sandboxes":
+            if state.get("list_error"):
+                return web.Response(status=503)
             return web.json_response([])
+        if request.path.endswith("/connect") and state.get("missing_on_resume"):
+            return web.json_response({"code": 404, "message": "gone"}, status=404)
         if request.method == "POST":
+            if "next_id" in state and request.path.removeprefix("/v2") == "/sandboxes":
+                sandbox["sandboxID"] = state.pop("next_id")
+            if request.path.removeprefix("/v2") == "/sandboxes" and state.get(
+                "missing_on_resume"
+            ):
+                sandbox["sandboxID"] = "replacement"
+                state["state"] = "running"
+            # CubeSandbox omits endAt unless the client supplies a timeout.
+            if calls[-1][1].get("timeout") and not state.pop("omit_end_at", False):
+                state["endAt"] = "2026-01-01T01:00:00Z"
+            else:
+                state.pop("endAt", None)
             return web.json_response(sandbox, status=201)
         if request.method == "DELETE":
             state.update(state.pop("next_size", {}))
@@ -60,7 +79,6 @@ async def provider(monkeypatch):
                 **sandbox,
                 **state,
                 startedAt="2026-01-01T00:00:00Z",
-                endAt="2026-01-01T01:00:00Z",
                 diskSizeMB=1024,
                 pausedRetentionSeconds=None,
                 expiresAt=None,
@@ -135,7 +153,8 @@ async def test_usage_survives_restart_and_rpc_finalization(
 
 
 @pytest.mark.parametrize(
-    "field,value", [("cpuCount", 1), ("memoryMB", 2048), ("state", "gone")]
+    "field,value",
+    [("cpuCount", 1), ("memoryMB", 2048), ("state", "gone"), ("omit_end_at", True)],
 )
 async def test_unverified_size_is_retired_before_use(provider, tmp_path, field, value):
     state, calls, spec = provider
@@ -199,7 +218,7 @@ async def test_usage_controls_require_authenticated_host(action):
         handler.validate_inbound_action_context(action.value, None)
 
 
-async def managed_runtime(tmp_path):
+async def managed_runtime(tmp_path, *, sessions=1, units=8, scoped=False):
     runtime = BoxRuntime(_LOG, data_dir=tmp_path)
     runtime.init(
         {"backend": "e2b", "admission": {"required": True, "required_backend": "e2b"}}
@@ -213,11 +232,230 @@ async def managed_runtime(tmp_path):
             execution_generation=1,
             entitlement_revision=1,
             expires_at=dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=180),
-            max_sessions=1,
+            max_sessions=sessions,
+            max_units=units,
+            custom_scope=scoped,
             max_managed_processes=0,
         )
     )
     return runtime
+
+
+async def test_scoped_sessions_meter_separately_and_reclaim_oldest_before_queue(
+    provider, tmp_path
+):
+    state, _, spec = provider
+    runtime = await managed_runtime(tmp_path, sessions=16, units=16, scoped=True)
+
+    async def create(name):
+        state["next_id"] = name
+        return (
+            await runtime.create_session(
+                spec.model_copy(update={"session_id": name}), _CONTEXT
+            )
+        )["session_id"]
+
+    try:
+        first = await create("first")
+        second = await create("second")
+        assert runtime._units_used() == 16
+        now = (
+            max(session.active_started_at for session in runtime._sessions.values())
+            + 61
+        )
+        await runtime.emit_active_usage_checkpoints(now=now)
+        records = runtime.peek_usage_records()
+        assert {row["session_id"] for row in records} == {first, second}
+        assert len({row["event_id"] for row in records}) == 2
+        runtime._sessions[first].info.last_used_at -= dt.timedelta(
+            seconds=runtime.reclaim_idle_sec + 1
+        )
+        third = await create("third")
+        assert set(runtime._sessions) == {second, third}
+        assert runtime._workspace_queue.facts()["enqueued"] == 0
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.parametrize("resume_first", [True, False])
+async def test_resume_and_create_share_unit_queue(
+    provider, tmp_path, monkeypatch, resume_first
+):
+    state, _, spec = provider
+    runtime = await managed_runtime(tmp_path, sessions=16, units=8, scoped=True)
+
+    async def create(name):
+        return (
+            await runtime.create_session(
+                spec.model_copy(update={"session_id": name}), _CONTEXT
+            )
+        )["session_id"]
+
+    async def queued(length):
+        async def wait():
+            while runtime._workspace_queue.facts()["length"] != length:
+                await asyncio.sleep(0.005)
+
+        await asyncio.wait_for(wait(), timeout=2)
+
+    try:
+        paused_id = await create("paused")
+        paused = runtime._sessions[paused_id]
+        paused.managed_turns = set()
+        monkeypatch.setattr(paused.backend, "pause_managed_session", AsyncMock())
+        monkeypatch.setattr(paused.backend, "resume_managed_session", AsyncMock())
+        await runtime._pause_managed_session(paused)
+        state["next_id"] = "busy-sbx"
+        busy = await create("busy")
+        runtime.queue_timeout = 0.1
+        with pytest.raises(BoxQueueTimeoutError):
+            await create("paused")
+        assert busy in runtime._sessions
+        runtime.queue_timeout = 3
+        runtime.queue_length = 1
+        cancelled = asyncio.create_task(create("paused"))
+        await queued(1)
+        assert not paused.lock.locked()
+        with pytest.raises(BoxQueueFullError):
+            await create("paused")
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        await queued(0)
+        assert paused_id in runtime._paused_session_ids
+
+        runtime.queue_length = 2
+        first, second = ("paused", "new") if resume_first else ("new", "paused")
+        first_task = asyncio.create_task(create(first))
+        await queued(1)
+        second_task = asyncio.create_task(create(second))
+        await queued(2)
+        await runtime.delete_session(busy)
+        first_id = await first_task
+        assert not second_task.done()
+        await runtime.delete_session(first_id)
+        await second_task
+        assert runtime._units_used() == 8
+        paused.backend.resume_managed_session.assert_awaited_once()
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.parametrize(
+    "source,runtime_ttl,explicit,expected",
+    [
+        ("platform", 300, None, 450),
+        ("platform", 120, None, 270),
+        ("platform", 86400, None, 86400),
+        ("platform", 300, 87, 87),
+        ("workspace", 300, None, None),
+    ],
+)
+async def test_managed_create_timeout(
+    provider, tmp_path, source, runtime_ttl, explicit, expected
+):
+    _, calls, spec = provider
+    runtime = await managed_runtime(tmp_path)
+    runtime.session_ttl_sec = runtime_ttl
+    spec = spec.model_copy(
+        update={"idle_ttl_sec": explicit, "credential_source": source}
+    )
+    try:
+        created = await runtime.create_session(spec, _CONTEXT)
+        assert calls[0][1].get("timeout") == expected
+        session = runtime._sessions[created["session_id"]]
+        assert session.info._e2b_timeout_sec == expected
+        assert session.idle_ttl_sec == (
+            runtime_ttl if source == "platform" and explicit is None else explicit
+        )
+        assert spec.idle_ttl_sec == explicit
+    finally:
+        await runtime.shutdown()
+
+
+async def test_platform_reaper_owns_default_expiry(
+    provider, tmp_path, monkeypatch, caplog
+):
+    _, calls, spec = provider
+    runtime = await managed_runtime(tmp_path)
+    try:
+        created = await runtime.create_session(spec, _CONTEXT)
+        session = runtime._sessions[created["session_id"]]
+        session.managed_turns = set()
+        monkeypatch.setattr(session.backend, "pause_managed_session", AsyncMock())
+        await runtime._pause_managed_session(session)
+        before = runtime.peek_usage_records()
+        session.info.last_used_at -= dt.timedelta(seconds=280)
+        async with runtime._lock:
+            assert not await runtime._reap_expired_sessions_locked()
+        session.info.last_used_at -= dt.timedelta(seconds=21)
+        with caplog.at_level(logging.INFO):
+            async with runtime._lock:
+                jobs = await runtime._reap_expired_sessions_locked()
+        assert "box_e2b_idle_expiry sandbox_ref=" in caplog.text
+        assert "runtime_ttl_sec=300 provider_timeout_sec=450" in caplog.text
+        assert len(jobs) == 1
+        await runtime._wait_for_session_cleanups(jobs)
+        assert not runtime.get_sessions()
+        assert [method for method, _ in calls][-2:] == ["DELETE", "GET"]
+        assert runtime.peek_usage_records() == before
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.parametrize("case", ["unbound", "bound", "uncertain"])
+async def test_platform_resume_missing(provider, tmp_path, monkeypatch, caplog, case):
+    state, calls, spec = provider
+    runtime = await managed_runtime(tmp_path)
+    try:
+        first = await runtime.create_session(spec, _CONTEXT)
+        session = runtime._sessions[first["session_id"]]
+        session.managed_turns = set()
+        monkeypatch.setattr(session.backend, "pause_managed_session", AsyncMock())
+        await runtime._pause_managed_session(session)
+        before = runtime.peek_usage_records()
+        state.update(
+            state="gone", missing_on_resume=True, list_error=case == "uncertain"
+        )
+        with caplog.at_level(logging.INFO):
+            if case == "unbound":
+                second = await runtime.create_session(spec, _CONTEXT)
+                assert second["session_generation"] != first["session_generation"]
+                assert (
+                    runtime._sessions[first["session_id"]].info.backend_session_id
+                    == "replacement"
+                )
+                assert [method for method, _ in calls][-7:] == [
+                    "POST",
+                    "GET",
+                    "GET",
+                    "DELETE",
+                    "GET",
+                    "POST",
+                    "GET",
+                ]
+            else:
+                if case == "bound":
+                    spec = spec.model_copy(
+                        update={
+                            "expected_session_generation": first["session_generation"]
+                        }
+                    )
+                with pytest.raises(
+                    BoxSessionNotFoundError if case == "bound" else BoxError
+                ):
+                    await runtime.create_session(spec, _CONTEXT)
+                assert runtime._sessions[first["session_id"]] is session
+                assert sum(method == "POST" for method, _ in calls) == 2
+                assert not any(method == "DELETE" for method, _ in calls)
+        assert runtime.peek_usage_records() == before
+        events = [r.message for r in caplog.records if "box_e2b_resume " in r.message]
+        assert len(events) == 1 and "sandbox_ref=" in events[0]
+        assert "test-sbx" not in events[0] and "test-key" not in events[0]
+        assert ("outcome=confirmed_missing" in events[0]) == (case != "uncertain")
+    finally:
+        state.pop("list_error", None)
+        await runtime.shutdown()
 
 
 async def test_managed_pause_excludes_sleep_from_usage(provider, tmp_path, monkeypatch):

@@ -176,9 +176,13 @@ class HTTPController:
             asgi_app = self.mcp_mount.wrap(self.quart_app)
 
         from langbot_plugin.utils.log import log_scope
+        from ....utils import perf
 
         async def traced_app(scope, receive, send):
             with log_scope():
+                if scope['type'] == 'http' and perf.enabled():
+                    with perf.span('http.request'):
+                        return await asgi_app(scope, receive, send)
                 return await asgi_app(scope, receive, send)
 
         await hypercorn_serve(traced_app, config, shutdown_trigger=shutdown_trigger)
@@ -226,6 +230,15 @@ class HTTPController:
             response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
             response.headers['Pragma'] = 'no-cache'
             response.headers['Expires'] = '0'
+            return response
+
+        @self.quart_app.route('/llms.txt')
+        async def llms_txt():
+            from .llms_txt import render_for_app
+
+            response = quart.Response(render_for_app(self.ap), mimetype='text/plain')
+            response.headers['Cache-Control'] = 'no-cache'
+            response.headers['Access-Control-Allow-Origin'] = '*'
             return response
 
         @self.quart_app.route('/<path:path>')

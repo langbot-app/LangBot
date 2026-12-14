@@ -56,7 +56,105 @@ def daily_workload(root, profile, gate):
     return recorded or 'legacy'
 
 
-def daily_details(workload, budget, gate, suite, profile, mixed, coverage):
+def _valid_metric(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def _core_cpu_window(suite_dir, phase):
+    """Return sampled wall and CPU seconds only for one continuous load window."""
+    name = phase.get('name')
+    if not name or not isinstance(name, str) or Path(name).name != name or name == '..':
+        return None
+    first = last = None
+    count = 0
+    try:
+        with (suite_dir / name / 'resources.jsonl').open() as stream:
+            for count, line in enumerate(stream, 1):
+                row = json.loads(line)
+                if row['phase'] == 'cooldown':
+                    continue
+                if row['phase'] != 'load':
+                    return None
+                core = row['targets']['core']
+                elapsed, cpu = row['elapsed'], core['cpu_seconds']
+                if not _valid_metric(elapsed) or not _valid_metric(cpu):
+                    return None
+                # Archived runs predate process identity. Never mix tagged and untagged samples.
+                identity = None
+                if 'pid' in core or 'start_ticks' in core:
+                    identity = (core['pid'], core['start_ticks'])
+                    if not all(_valid_metric(value) for value in identity):
+                        return None
+                if last is not None:
+                    previous_time, previous_cpu, process = last
+                    if elapsed <= previous_time or cpu < previous_cpu or identity != process:
+                        return None
+                last = elapsed, cpu, identity
+                if first is None:
+                    first = last
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        return None
+    if first == last or count != phase.get('health_samples', count):
+        return None
+    start, initial_cpu, process = first
+    end, final_cpu, _ = last
+    return end - start, final_cpu - initial_cpu, process is None
+
+
+def _mixed_phase_metrics(suite_dir, phase):
+    def show(value, spec=''):
+        return format(value, spec) if _valid_metric(value) else 'n/a'
+
+    planned, sent, ok = phase.get('planned_requests'), phase.get('requests'), phase.get('successful_requests')
+    status = phase.get('status')
+    # The sender omits zero counts. Only infer them from a complete set of outcomes.
+    counted = isinstance(status, dict) and all(map(_valid_metric, status.values())) and sum(status.values()) == sent
+    unsent = planned - sent if _valid_metric(planned) and _valid_metric(sent) else None
+    window = _core_cpu_window(suite_dir, phase)
+    span, cpu, legacy = window or (None, None, False)
+    concurrency = phase.get('http_concurrency')
+    peak = concurrency.get('peak_in_flight') if isinstance(concurrency, dict) else None
+    metrics = {
+        'Planned': show(planned),
+        'Sent': show(sent),
+        'Unsent': show(unsent),
+        'Sent / planned': show(phase.get('delivery_ratio'), '.2%') if _valid_metric(planned) and planned else 'n/a',
+        'Successful': show(ok),
+        'Failed': show(status.get('failed', 0)) if counted else 'n/a',
+        'Unknown': show(status.get('unknown', 0)) if counted else 'n/a',
+        'Target RPS': show(phase.get('target_rps'), '.2f'),
+        'Successful RPS': show(phase.get('achieved_rps'), '.2f'),
+        'Peak HTTP requests in flight': show(peak),
+        'Schedule lag P95 (s)': show(phase.get('schedule_lag_p95_seconds'), '.2f'),
+        'Drain (s)': show(phase.get('drain_seconds'), '.2f'),
+        'Core sample span (s)': show(span, '.2f') + (' (legacy)' if legacy else ''),
+        'Avg Core CPU (cores)': show(cpu / span, '.2f') if window else 'n/a',
+        'Est. Core CPU (ms/success)': show(cpu * 1000 / ok, '.0f') if window and _valid_metric(ok) and ok else 'n/a',
+    }
+    cases = phase.get('cases')
+    if isinstance(cases, dict):
+        for name, case in cases.items():
+            p95 = case.get('p95_seconds') if isinstance(case, dict) else None
+            metrics[f'{name} success P95 (s)'] = show(p95, '.2f')
+    return metrics
+
+
+def _print_mixed_metrics(suite_dir, phases):
+    if not phases:
+        return
+    columns = [_mixed_phase_metrics(suite_dir, phase) for phase in phases]
+    print('| Observation | ' + ' | '.join(str(phase.get('name') or 'n/a') for phase in phases) + ' |')
+    print('|---|' + '---:|' * len(columns))
+    for label in dict.fromkeys(key for column in columns for key in column):
+        print(f'| {label} | ' + ' | '.join(column.get(label, 'n/a') for column in columns) + ' |')
+    print(
+        '\nBounded workers and serialized groups can leave requests unsent. '
+        'Core CPU covers the first to last load sample, including failed and background work. '
+        'Cost divides sampled CPU by all phase successes. Legacy samples lack process identity.\n'
+    )
+
+
+def daily_details(workload, budget, gate, suite, profile, mixed, coverage, suite_dir):
     print(f'Workload: `{workload}`. Configured execution guard: {budget:g} seconds.')
     if workload == 'mixed':
         print(
@@ -80,6 +178,7 @@ def daily_details(workload, budget, gate, suite, profile, mixed, coverage):
     else:
         print('Legacy scenarios use an 1800-second execution budget with 120 seconds for drain and 60 for cooldown.\n')
     if workload == 'mixed':
+        _print_mixed_metrics(suite_dir, suite.get('phases', []))
         print(f'Configured mixed-load phases: `{profile.get("phases", "not reported")}`.')
         print(
             f'Mixed evidence: {mixed.get("outcome", "missing")}; counts: `{mixed.get("counts", {})}`; '
@@ -249,7 +348,7 @@ def summarize(mode, root, sha=None, step_outcome=None):
     if sha:
         print(f'Core: `{sha}`.\n')
     if mode == 'daily':
-        daily_details(workload, budget, gate, suite, profile, mixed, coverage)
+        daily_details(workload, budget, gate, suite, profile, mixed, coverage, root / 'gate/suite')
         print(f'Plugin selection: `{manifest.get("selection", "not reported")}`.\n')
     elif mode == 'core-smoke':
         print(

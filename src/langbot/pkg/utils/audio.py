@@ -293,19 +293,20 @@ def estimate_audio_duration(data: bytes, format_hint: str = 'unknown') -> float:
         fmt = format_hint.lower().lstrip('.')
 
     if fmt == 'wav' and len(data) >= 44:
-        try:
-            byte_rate = int.from_bytes(data[28:32], byteorder='little')
-            if byte_rate > 0:
-                pos = 12
-                while pos + 8 <= len(data):
-                    chunk_id = data[pos : pos + 4]
-                    chunk_size = int.from_bytes(data[pos + 4 : pos + 8], byteorder='little')
-                    if chunk_id == b'data':
-                        return max(0.1, round(chunk_size / byte_rate, 2))
-                    pos += 8 + chunk_size
-                return max(0.1, round((len(data) - 44) / byte_rate, 2))
-        except Exception:
-            pass
+        byte_rate = 0
+        pos = 12
+        while pos + 8 <= len(data):
+            chunk_id = data[pos : pos + 4]
+            chunk_size = int.from_bytes(data[pos + 4 : pos + 8], byteorder='little')
+            pos += 8
+            if chunk_id == b'fmt ' and chunk_size >= 16 and pos + 16 <= len(data):
+                byte_rate = int.from_bytes(data[pos + 8 : pos + 12], byteorder='little')
+            elif chunk_id == b'data' and byte_rate > 0:
+                # ffmpeg writes 0xffffffff when the output pipe cannot seek back to fill the size.
+                payload_size = min(chunk_size, len(data) - pos)
+                return max(0.1, round(payload_size / byte_rate, 2))
+            # RIFF chunks are word-aligned. Padding is not counted in chunk_size.
+            pos += chunk_size + chunk_size % 2
 
     if fmt == 'mp3':
         offset = 0

@@ -10,6 +10,7 @@ import os
 import posixpath
 import re
 import shlex
+import time
 import uuid
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -20,8 +21,15 @@ import httpx
 from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
-from .errors import BoxError, BoxValidationError
-from .e2b_recovery import E2BCreateRejected, MANAGED_OWNER, managed_sandbox_states
+from .errors import BoxError, BoxSessionNotFoundError, BoxValidationError
+from .facts import BoundedCounter
+from .e2b_recovery import (
+    E2BCreateBusy,
+    E2BCreateRejected,
+    E2BCreateUnconfirmed,
+    MANAGED_OWNER,
+    managed_sandbox_states,
+)
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -193,6 +201,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         self._sandbox_url: str | None = None
         self._template: str | None = None
         self._config_from_langbot: dict = {}
+        self.event_counts = BoundedCounter()
 
     def configure(self, config: dict) -> None:
         """Apply configuration from LangBot config.yaml.
@@ -410,8 +419,12 @@ class E2BSandboxBackend(BaseSandboxBackend):
                     "template_validation": "unsupported",
                 }
             response.raise_for_status()
-            builds = response.json()["builds"]
-            ready = any(item.get("status") == "ready" for item in builds)
+            detail = response.json()
+            if "builds" in detail:
+                ready = any(item.get("status") == "ready" for item in detail["builds"])
+            else:
+                # CubeSandbox reports readiness directly on the template.
+                ready = detail["status"].strip().lower() == "ready"
             return {
                 "available": ready,
                 "reason": None if ready else "template_not_ready",
@@ -642,16 +655,51 @@ class E2BSandboxBackend(BaseSandboxBackend):
         """Reconnect the original VM without creating a replacement on error."""
         if not _check_e2b_available() or not session._e2b_managed_owner:
             raise BoxError("Managed E2B resume is unavailable")
+        from e2b.exceptions import SandboxNotFoundException
+
         sandbox_id = session.backend_session_id
         options = self._connection_kwargs(sandbox_id)
         if session._e2b_timeout_sec is not None:
             options["timeout"] = session._e2b_timeout_sec
+        idle = dt.datetime.now(dt.timezone.utc) - session.last_used_at
+        started = time.monotonic()
+        outcome = "cancelled"
         try:
             await self._connect_session(session, request_timeout=30, **options)
+            outcome = "connected"
         except Exception as exc:
+            outcome = type(exc).__name__
+            if (
+                isinstance(exc, SandboxNotFoundException)
+                and session.credential_source == "platform"
+                and not session.durable_workspace
+            ):
+                # A connect 404 alone can be transient. Require both an owner
+                # listing miss and a typed not-found from the detail request.
+                outcome = "unverified"
+                if not await self.is_session_alive(session):
+                    outcome = "confirmed_missing"
+                    raise BoxSessionNotFoundError(
+                        "Platform sandbox expired before resume"
+                    ) from None
+                outcome = "still_present"
             raise BoxError(
                 f"Cannot resume managed E2B sandbox ({type(exc).__name__})"
             ) from None
+        finally:
+            self.event_counts.add(f"resume.{outcome}")
+            self.logger.info(
+                "box_e2b_resume sandbox_ref=%s session_ref=%s outcome=%s "
+                "provider_timeout_sec=%s idle_sec=%.1f resume_ms=%.1f",
+                hashlib.sha256(sandbox_id.encode()).hexdigest()[:16],
+                hashlib.sha256(session.session_generation.encode()).hexdigest()[:16]
+                if session.session_generation
+                else None,
+                outcome,
+                session._e2b_timeout_sec,
+                max(0.0, idle.total_seconds()),
+                (time.monotonic() - started) * 1000,
+            )
 
     @staticmethod
     async def _connect_session(session: BoxSessionInfo, **options):
@@ -755,6 +803,16 @@ class E2BSandboxBackend(BaseSandboxBackend):
             # A rejected credential cannot list sandboxes either. Enqueuing
             # it would permanently occupy this workspace's only slot.
             rejected = (400, 401, 403, 404, 405, 422, 429)
+            if MANAGED_OWNER in metadata:
+                status = self._provider_status(exc)
+                if status == 429 or isinstance(
+                    exc, (httpx.ConnectError, httpx.ConnectTimeout)
+                ):
+                    raise E2BCreateBusy(message) from None
+                if (status is not None and 500 <= status <= 599) or isinstance(
+                    exc, (httpx.TransportError, ConnectionError, TimeoutError)
+                ):
+                    raise E2BCreateUnconfirmed(message) from None
             if MANAGED_OWNER in metadata and self._provider_status(exc) in rejected:
                 raise E2BCreateRejected(message) from None
             raise BoxError(message) from None
@@ -1042,15 +1100,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         workdir = _adapt_path_for_e2b(spec.workdir)
         command = _rewrite_command_paths_for_e2b(spec.cmd)
 
-        cmd_preview = spec.cmd.strip()
-        if len(cmd_preview) > 400:
-            cmd_preview = f"{cmd_preview[:397]}..."
-        self.logger.info(
-            f"LangBot Box backend exec: backend=e2b "
-            f"session_id={session.session_id} sandbox_id={session.backend_session_id} "
-            f"workdir={workdir} timeout_sec={spec.timeout_sec} "
-            f"env_keys={sorted(spec.env.keys())} cmd={cmd_preview}"
-        )
+        from e2b import CommandExitException, TimeoutException
 
         sandbox = None
         key = self._begin_active_operation(session, idle_timeout, spec.timeout_sec)
@@ -1075,27 +1125,53 @@ class E2BSandboxBackend(BaseSandboxBackend):
             if spec.env:
                 run_kwargs["envs"] = spec.env
 
+            command_started = time.monotonic()
+            outcome = "cancelled"
+            exit_code = None
             try:
-                result = await sandbox.commands.run(**run_kwargs)
+                try:
+                    result = await sandbox.commands.run(**run_kwargs)
+                except CommandExitException as exc:
+                    # Non-zero exits are completed processes, as on local backends.
+                    result = exc
+                exit_code = result.exit_code
+                outcome = "success" if exit_code == 0 else "nonzero_exit"
             except Exception as exc:
-                # Check if it's a timeout
-                duration_ms = int(
-                    (dt.datetime.now(dt.timezone.utc) - start).total_seconds() * 1000
-                )
-                error_msg = str(exc)
-                if "timeout" in error_msg.lower() or "timed out" in error_msg.lower():
+                # E2B also subclasses TimeoutException for unreachable and stopped
+                # sandboxes. Only a deadline should trigger the runtime's timeout reset.
+                if type(exc) is TimeoutException or isinstance(exc, TimeoutError):
+                    outcome = "timeout"
                     return BoxExecutionResult(
                         session_id=session.session_id,
                         backend_name=self.name,
                         status=BoxExecutionStatus.TIMED_OUT,
                         exit_code=None,
                         stdout="",
-                        stderr=f"Command timed out after {spec.timeout_sec} seconds.",
-                        duration_ms=duration_ms,
+                        stderr=f"Command timed out (limit: {spec.timeout_sec} seconds).",
+                        duration_ms=int(
+                            (dt.datetime.now(dt.timezone.utc) - start).total_seconds()
+                            * 1000
+                        ),
                     )
+                outcome = type(exc).__name__
                 raise BoxError(
                     f"E2B command execution failed: {self._safe_error(exc)}"
                 ) from None
+            finally:
+                sandbox_ref = hashlib.sha256(
+                    session.backend_session_id.encode()
+                ).hexdigest()[:16]
+                session_ref = (
+                    hashlib.sha256(session.session_generation.encode()).hexdigest()[:16]
+                    if session.session_generation
+                    else None
+                )
+                self.event_counts.add(f"command.{outcome}")
+                self.logger.info(
+                    f"box_e2b_command sandbox_ref={sandbox_ref} session_ref={session_ref} "
+                    f"timeout_sec={spec.timeout_sec} outcome={outcome} exit_code={exit_code} "
+                    f"command_ms={(time.monotonic() - command_started) * 1000:.1f}"
+                )
 
             await self._sync_mounts_from_e2b(sandbox, spec)
 

@@ -37,6 +37,21 @@ class ScheduledExecutionContext:
     action_spec: Mapping[str, Any] = field(default_factory=dict)
     task_name: str = ''
     timezone: str = 'UTC'
+    # Host-stamped creator. Never sourced from the action specification.
+    agent_creator: str | None = None
+
+    @property
+    def is_member_agent_task(self) -> bool:
+        return bool(
+            self.action_type == 'agent'
+            and (self.agent_creator or '').startswith('schedule:member:')
+            and self.agent_creator.removeprefix('schedule:member:')
+            and self.task_uuid
+            and self.run_uuid
+            and self.occurrence_key
+            and not self.trigger_depth
+            and self.trigger_source in {'schedule', 'retry', 'manual'}
+        )
 
 
 @dataclass(slots=True)

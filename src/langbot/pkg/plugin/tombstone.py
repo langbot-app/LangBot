@@ -10,6 +10,7 @@ from ..entity.persistence.operation_log import WorkspaceOperationLog
 from ..entity.persistence.plugin import PluginSetting as Setting
 from ..entity.persistence.workspace import Workspace
 from ..persistence.plugin_idle import NOTICE, RESTORED, active_at
+from ..workspace.errors import ExtensionLimitReachedError
 from ..persistence.workspace_metadata import (
     delete_workspace_metadata,
     get_workspace_metadata,
@@ -17,8 +18,59 @@ from ..persistence.workspace_metadata import (
 )
 
 
+SWEEP_INTERVAL_SECONDS = 3600
+
+# Process-lifetime aggregates for the Cloud runtime ops channel. They carry no
+# Workspace or plugin identifiers.
+_STATS: dict = {
+    'sweeps': 0,
+    'tombstoned_total': 0,
+    'restores': 0,
+    'restored_installations': 0,
+    'restore_rejected': 0,
+    'restore_failures': 0,
+    'last_restore_at': None,
+    'last_sweep': None,
+}
+
+
 def options(ap):
     return ap.instance_config.data.get('plugin', {}).get('tombstone', {})
+
+
+def _utc_iso() -> str:
+    return datetime.datetime.now(datetime.UTC).isoformat().replace('+00:00', 'Z')
+
+
+def stats_snapshot(ap) -> dict:
+    """Configuration and aggregate sweep/restore results since Core started."""
+
+    config = options(ap)
+    return {
+        'enabled': bool(config.get('enabled')),
+        'dry_run': bool(config.get('dry_run', True)),
+        'idle_days': config.get('idle_days', 3),
+        'idle_days_source': 'entitlement' if getattr(ap.deployment, 'mode', None) == 'cloud' else 'config',
+        'sweep_interval_seconds': SWEEP_INTERVAL_SECONDS,
+        **{key: (dict(value) if isinstance(value, dict) else value) for key, value in _STATS.items()},
+    }
+
+
+async def tombstoned_count(ap, scope) -> int:
+    async with ap.persistence_mgr.tenant_uow(scope) as uow:
+        return (
+            await uow.execute(
+                sa.select(sa.func.count())
+                .select_from(Setting)
+                .where(Setting.workspace_uuid == scope, Setting.tombstoned_at.is_not(None))
+            )
+        ).scalar_one()
+
+
+async def _sweep_and_count(ap, binding, *, dry_run):
+    execution = ap.plugin_connector._execution_from_binding(binding)
+    swept = await sweep_one(ap, execution, dry_run=dry_run)
+    return swept, await tombstoned_count(ap, execution.workspace_uuid)
 
 
 async def workspace_entitlement(ap, scope):
@@ -129,24 +181,28 @@ async def sweep_one(ap, execution, *, dry_run):
 async def sweep_loop(ap):
     while True:
         try:
+            started = datetime.datetime.now(datetime.UTC)
             bindings = await ap.workspace_service.list_active_execution_bindings()
             dry_run = options(ap).get('dry_run', True)
             workspaces = installations = failures = 0
+            tombstoned_now = workspaces_with_tombstones = 0
             for start in range(0, len(bindings), 4):
                 results = await asyncio.gather(
-                    *(
-                        sweep_one(ap, ap.plugin_connector._execution_from_binding(binding), dry_run=dry_run)
-                        for binding in bindings[start : start + 4]
-                    ),
+                    *(_sweep_and_count(ap, binding, dry_run=dry_run) for binding in bindings[start : start + 4]),
                     return_exceptions=True,
                 )
                 for result in results:
                     if isinstance(result, Exception):
                         failures += 1
                         ap.logger.warning('Plugin tombstone workspace scan failed: %s', result)
-                    elif result:
+                        continue
+                    swept, current = result
+                    if swept:
                         workspaces += 1
-                        installations += result
+                        installations += swept
+                    if current:
+                        workspaces_with_tombstones += 1
+                        tombstoned_now += current
             ap.logger.info(
                 'Plugin tombstone dry_run=%s workspaces=%d installations=%d failures=%d',
                 dry_run,
@@ -154,12 +210,41 @@ async def sweep_loop(ap):
                 installations,
                 failures,
             )
+            _STATS['sweeps'] += 1
+            if not dry_run:
+                _STATS['tombstoned_total'] += installations
+            _STATS['last_sweep'] = {
+                'started_at': started.isoformat().replace('+00:00', 'Z'),
+                'duration_ms': round((datetime.datetime.now(datetime.UTC) - started).total_seconds() * 1000),
+                'dry_run': bool(dry_run),
+                'workspaces_scanned': len(bindings),
+                'workspaces_hit': workspaces,
+                'installations': installations,
+                'failures': failures,
+                'tombstoned_installations': tombstoned_now,
+                'workspaces_with_tombstones': workspaces_with_tombstones,
+            }
         except Exception:
             ap.logger.exception('Plugin tombstone scan failed')
-        await asyncio.sleep(3600)
+        await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
 
 
 async def restore(ap, execution, target=None):
+    try:
+        restored = await _restore(ap, execution, target)
+    except ValueError:
+        _STATS['restore_rejected'] += 1
+        raise
+    except Exception:
+        _STATS['restore_failures'] += 1
+        raise
+    if restored:
+        _STATS['restores'] += 1
+        _STATS['restored_installations'] += restored
+        _STATS['last_restore_at'] = _utc_iso()
+
+
+async def _restore(ap, execution, target=None):
     scope = execution.workspace_uuid
     snapshot = await workspace_entitlement(ap, scope)
     limit = (
@@ -185,7 +270,7 @@ async def restore(ap, execution, target=None):
             )
         ).scalar_one()
         if limit >= 0 and sum(row.tombstoned_at is None for row in rows) + len(selected) + servers > limit:
-            raise ValueError(f'Maximum number of extensions ({limit}) reached')
+            raise ExtensionLimitReachedError(f'Maximum number of extensions ({limit}) reached')
         restoring = [
             (
                 row.installation_uuid,
@@ -203,7 +288,7 @@ async def restore(ap, execution, target=None):
             row.tombstoned_at = row.tombstone_reason = row.tombstone_idle_days = None
             row.runtime_revision += 1
         if not restoring:
-            return
+            return 0
         if not any(row.tombstoned_at for row in rows):
             await delete_workspace_metadata(uow, scope, [NOTICE])
     try:
@@ -238,3 +323,4 @@ async def restore(ap, execution, target=None):
         await upsert_workspace_metadata(
             uow, scope, RESTORED, datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
         )
+    return len(restoring)

@@ -58,7 +58,19 @@ Runner 的 `ctx.api.invoke_llm*` 同样接受 `extra_args`，并受当前运行�
 
 使用 LiteLLM 的模型调用 `count_tokens` 时，输入消息和工具的计数独立于生成阶段的思考能力校验。生成回复时仍会检查模型的 reasoning 能力和支持的档位；计数成功不代表生成参数有效。
 
-LiteLLM tokenizer 计数最多等待 4 秒。LocalAgent 等待 Host 计数最多 5 秒；计数异常、超时或结果无效时会记录告警，并在本轮剩余调用中使用保守的本地文本估算。估算包含序列化消息、工具定义和格式开销，因此可能更早压缩上下文。取消和权限拒绝仍会向上传递。媒体 token 无法由 URL 或 base64 长度安全估算；媒体计数不可用，或固定输入无法放入预算时，会停止本轮，避免发送低估的请求。
+Runner 专用的 `ctx.api.count_tokens_with_suffix` 可检查新增消息是否在预算内，沿用模型的 `count_tokens` 权限。
+
+```python
+suffix_tokens, full_tokens = await ctx.api.count_tokens_with_suffix(
+    model_uuid, messages, funcs=tools, suffix_start=2, max_suffix_tokens=512
+)
+```
+
+`suffix_start` 从 0 开始。上例先统计 `messages[2:]` 的 token 数，不传入 `funcs` 中的工具定义。若 `suffix_tokens` 超过 512，`full_tokens` 为 `None`，否则它是全部消息和工具定义的 token 总数。新 SDK 连接旧 Host 时会自动改为按需串行计数。旧 SDK 仍可使用 `count_tokens`。
+
+Runner 可用 `await ctx.api.find_history_suffix(model_uuid, messages, max_tokens=4096)` 查找预算内最长的 `messages[start:]`，工具调用和结果一起保留。它沿用 `count_tokens` 权限，返回起始下标和 token 数 `(start, tokens)`。预算为零或任何一组消息都放不下时返回 `(len(messages), None)`。旧 Host、含非文本内容或超过 1024 条消息时返回 `None`。此时或旧 SDK 缺少此方法时，调用方需自行查找。
+
+LiteLLM tokenizer 计数最多等待 4 秒。LocalAgent 等待 Host 单次计数最多 5 秒，合并两次计数最多 10 秒。对 `n` 条历史消息，Host 二分查找的总等待上限为 `5 * n.bit_length()` 秒，最多 11 步。所有等待均受运行截止时间限制。LocalAgent 仍会校验最终模型输入。计数异常、超时或结果无效时会记录告警，并在本轮剩余调用中使用保守的本地文本估算。估算包含序列化消息、工具定义和格式开销，因此可能更早压缩上下文。取消和权限拒绝仍会向上传递。媒体 token 无法由 URL 或 base64 长度安全估算；媒体计数不可用，或固定输入无法放入预算时，会停止本轮，避免发送低估的请求。
 
 已有的 `reasoning_level` 保持不变。需要数字预算时，通过 `extra_args.reasoning_config` 设置，省略 `level` 表示 `enabled`：
 

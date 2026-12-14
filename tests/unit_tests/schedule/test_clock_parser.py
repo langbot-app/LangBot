@@ -1,6 +1,7 @@
 import datetime as dt
 
 import pytest
+from hypothesis import example, given, strategies as st
 
 from langbot.pkg.schedule.clock import FakeClock
 from langbot.pkg.schedule.parser import parse_schedule, preview_next_runs
@@ -16,6 +17,54 @@ def test_fake_clock_can_separate_wall_and_monotonic_jumps():
 def test_cron_supports_names_and_posix_day_or_semantics():
     spec = parse_schedule({'schedule_type': 'cron', 'cron_expression': '0 9 1 * MON', 'timezone': 'UTC'})
     assert spec.next_run(dt.datetime(2026, 6, 2, 10)) == dt.datetime(2026, 6, 8, 9)
+
+
+@pytest.mark.parametrize(
+    ('weekdays', 'dates'),
+    [
+        ('SUN-SAT', range(13, 21)),
+        ('SUN-TUE', [13, 14, 15, 20]),
+        ('sun-sat/2', [13, 15, 17, 19, 20]),
+        ('SUN-2,FRI', [13, 14, 15, 18, 20]),
+        ('SUN-0', [13, 20]),
+        ('SUN-7', [13, 20]),
+        ('SUN-SUN', [13, 20]),
+        ('0-SUN', range(13, 21)),
+        ('MON-SUN', range(13, 21)),
+        ('FRI-SUN', [13, 18, 19, 20]),
+    ],
+)
+def test_cron_preview_across_two_sundays(weekdays, dates):
+    # December 13 and 20 are Sundays. Include both to catch missing or extra runs.
+    spec = parse_schedule('cron', cron_expression=f'0 9 * * {weekdays}')
+    runs = spec.preview_next_runs(len(dates), now=dt.datetime(2026, 12, 12, 10))
+    assert runs == [dt.datetime(2026, 12, day, 9) for day in dates]
+
+
+@pytest.mark.parametrize('weekdays', ['FRI-MON', '7-6', '5-0', '5--1', '8-0', 'SUN-8'])
+def test_cron_rejects_invalid_weekday_ranges(weekdays):
+    with pytest.raises(ValueError):
+        parse_schedule('cron', cron_expression=f'0 9 * * {weekdays}')
+
+
+@given(st.integers(0, 6), st.integers(1, 7), st.integers(1, 7), st.integers(0, 6))
+@example(0, 2, 1, 5)
+@example(0, 6, 2, 0)
+@example(5, 7, 2, 3)
+def test_weekday_range_steps_and_lists_match_calendar(first, last, step, extra):
+    names = ('SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN')
+    start, end = sorted((first, last))
+    selected = {day % 7 for day in range(start, end + 1, step)} | {extra}
+    sunday = dt.datetime(2026, 12, 13, 9)
+    fortnight = [sunday + dt.timedelta(days=i) for i in range(14)]
+    expected = [day for day in fortnight if day.isoweekday() % 7 in selected]
+    # SUN-7 denotes Sunday alone, whereas 0-7 covers the full week.
+    starts = [str(start)] if (start, end) == (0, 7) else [str(start), names[start].lower()]
+    for left in starts:
+        for right in (str(end), names[end]):
+            expression = f'0 9 * * {left}-{right}/{step},{names[extra]}'
+            spec = parse_schedule('cron', cron_expression=expression)
+            assert spec.preview_next_runs(len(expected), now=sunday - dt.timedelta(minutes=1)) == expected
 
 
 def test_interval_once_preview_and_validation():
@@ -69,3 +118,21 @@ def test_jitter_is_stable_and_independent_of_python_hash_seed():
         for _ in range(3)
     }
     assert len(values) == 1
+
+
+def test_cron_keeps_a_pending_jittered_run_and_advances_from_its_due_time():
+    spec = parse_schedule('cron', cron_expression='0 9 * * *', task_uuid='task-1', jitter_seconds=60)
+    morning = dt.datetime(2026, 1, 1, 9)
+    due = spec.next_run(morning - dt.timedelta(seconds=1))
+    assert morning < due < morning + dt.timedelta(minutes=1)
+    assert spec.next_run(due - dt.timedelta(microseconds=1)) == due
+    assert spec.next_run(due) == due + dt.timedelta(days=1)
+
+
+def test_jitter_longer_than_the_cron_period_does_not_skip_occurrences():
+    spec = parse_schedule('cron', cron_expression='* * * * *', task_uuid='every-minute', jitter_seconds=180)
+    start = dt.datetime(2026, 1, 1)
+    first, second, third = spec.preview_next_runs(3, now=start)
+    minute = dt.timedelta(minutes=1)
+    assert start < first <= start + minute
+    assert second - first == third - second == minute

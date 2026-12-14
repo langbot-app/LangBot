@@ -5,12 +5,12 @@
 
 <div align="center">
 
-<a href="https://hellogithub.com/repository/langbot-app/LangBot" target="_blank"><img src="https://abroad.hellogithub.com/v1/widgets/recommend.svg?rid=5ce8ae2aa4f74316bf393b57b952433c&claim_uid=gtmc6YWjMZkT21R" alt="Featured｜HelloGitHub" style="width: 250px; height: 54px;" width="250" height="54" /></a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 <h3>讓 AI 在對話裡幹活</h3>
 <h4>把 AI 助手接進微信、QQ、飛書、釘釘、Slack、Discord 等聊天軟體，幫你照看社群、分擔團隊雜事、回答客戶問題。開源，可以自己部署，也可以直接線上使用。</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / 繁體中文 / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md)
+[English](README.md) / [简体中文](README_CN.md) / 繁體中文 / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -55,6 +55,16 @@
 [cloud.langbot.app](https://cloud.langbot.app)
 
 不用寫程式，也不用自己買伺服器。免費版可以直接使用 LangBot Models，不需要自己準備模型 API Key，QQ 等平台掃碼就能綁定。
+
+### 桌面版（macOS / Windows）
+
+用 macOS 或 Windows 的話，推薦直接安裝[桌面版](https://langbot.app/zh/desktop)。下載安裝檔，點一下就能跑起 LangBot，不用安裝 Python 和 Docker，啟動、停止和升級都在啟動器裡操作。目前是 Beta 版。
+
+桌面版只在這台電腦開機時執行。機器人需要全天在線的話，用上面的線上版，或者按下面的方式部署到伺服器。
+
+<p align="center">
+<img src="res/langbot-desktop.png" alt="LangBot 桌面版啟動器和 LangBot 快速開始視窗" width="720"/>
+</p>
 
 ### 一行指令自行部署
 

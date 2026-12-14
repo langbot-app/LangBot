@@ -19,6 +19,7 @@ from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.entities.io.errors import ActionCallError
 
 from .actions import LangBotToBoxAction
+from .workspace_storage import workspace_provider
 from .errors import BoxError, BoxRuntimeCompatibilityError, BoxRuntimeUnavailableError
 from .models import (
     BoxArtifactDescriptor,
@@ -185,6 +186,8 @@ def _translate_action_error(exc: Exception) -> BoxError:
         BoxManagedProcessConflictError,
         BoxManagedProcessNotFoundError,
         BoxCapacityExceededError,
+        BoxQueueFullError,
+        BoxQueueTimeoutError,
         BoxReadinessError,
         BoxSessionConflictError,
         BoxSessionNotFoundError,
@@ -198,6 +201,8 @@ def _translate_action_error(exc: Exception) -> BoxError:
     ):
         return BoxArtifactNotPreparedError(msg)
     _ERROR_PREFIX_MAP: list[tuple[str, type[BoxError]]] = [
+        ("BoxQueueFullError:", BoxQueueFullError),
+        ("BoxQueueTimeoutError:", BoxQueueTimeoutError),
         ("BoxAdmissionError:", BoxAdmissionError),
         ("BoxReadinessError:", BoxReadinessError),
         ("BoxCapacityExceededError:", BoxCapacityExceededError),
@@ -370,7 +375,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "size": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 },
-                timeout=60.0,
+                timeout=120.0 if self._managed_turn_release else 60.0,
                 action_context=action_context,
             )
         except Exception as exc:
@@ -405,7 +410,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "file_key": file_key,
                     **({"directory_archive": True} if directory_archive else {}),
                 },
-                timeout=60.0,
+                timeout=120.0 if self._managed_turn_release else 60.0,
                 action_context=action_context,
             )
             content = await self.handler.read_local_file(
@@ -704,7 +709,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             # Backend session startup may run a full sandbox/container create
             # path. The Docker backend itself allows up to 30s, so the RPC
             # client must wait longer than the backend's own operation limit.
-            timeout=60.0,
+            timeout=180.0,
             action_context=action_context,
         )
 
@@ -786,6 +791,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
 
     async def init(self, config: dict) -> None:
         self._managed_turn_release = False
+        provider = workspace_provider(config)
         handler = self.handler
         prepare_chunks = getattr(handler, "_prepare_box_file_chunks", None)
         configure_chunks = getattr(self.handler, "_configure_box_file_chunks", None)
@@ -865,11 +871,9 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             raise BoxRuntimeCompatibilityError(
                 "Network workspaces require an updated Box Runtime"
             )
-        if (config.get("workspace_storage") or {}).get(
-            "provider"
-        ) == "juicefs" and result.get("juicefs_workspace") is not True:
+        if provider.feature and result.get(provider.feature) is not True:
             raise BoxRuntimeCompatibilityError(
-                "JuiceFS workspaces require an updated Box Runtime"
+                f"{provider.label} workspaces require an updated Box Runtime"
             )
         if self._handler is handler:
             self._managed_turn_release = result.get("managed_turn_release") is True
@@ -895,7 +899,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     else {}
                 ),
             },
-            timeout=45.0,
+            timeout=105.0 if self._managed_turn_release else 45.0,
             action_context=action_context,
         )
 

@@ -82,6 +82,8 @@ def _dump(row: Any) -> dict[str, Any]:
         data = {column.name: getattr(row, column.name) for column in row.__table__.columns}
     # The dispatch index is an internal scheduler concern and never part of a
     # tenant API response.
+    if str(data.get('created_by') or '').startswith('schedule:'):
+        data['created_by'] = None
     if 'action_spec_json' in data:
         data['action_spec'] = data.pop('action_spec_json')
     for key in (
@@ -311,6 +313,9 @@ class ScheduleService:
         values = _stored(self._schedule_values(data))
         self._pin_caller_plugin(context, values)
         await self._check_conversation(context, values)
+        if values['action_type'] == 'agent':
+            # Keep the trusted creator outside the client-controlled action.
+            values['created_by'] = self._agent_creator(context)
         row = await self.repository.create_task(workspace_uuid, values)
         await self._audit(workspace_uuid, 'create', _value(row, 'uuid'))
         schedule_usage.task_changed(self.ap, context, workspace_uuid, 'create', row)
@@ -320,6 +325,20 @@ class ScheduleService:
         from ....i18n.workspace import get_workspace_timezone
 
         return await get_workspace_timezone(self.ap, workspace_uuid)
+
+    @staticmethod
+    def _agent_creator(context: TenantContext) -> str | None:
+        """Only an authenticated member can grant an isolated run native Agent tools."""
+        if not isinstance(context, RequestContext):
+            return None
+        caller = context.principal
+        if caller.principal_type is PrincipalType.PLUGIN and caller.installation_uuid:
+            return f'schedule:plugin:{caller.installation_uuid}'
+        if caller.run_id or caller.processor_uuid:
+            return None
+        if caller.principal_type is PrincipalType.ACCOUNT and caller.account_uuid:
+            return f'schedule:member:{caller.account_uuid}'
+        return None
 
     @staticmethod
     def _instruction_author(context: TenantContext) -> str:
@@ -400,6 +419,12 @@ class ScheduleService:
         values = _stored(values)
         self._pin_caller_plugin(context, values)
         await self._check_conversation(context, values, _value(existing, 'action_spec_json'))
+        if _value(existing, 'action_type') == 'agent':
+            # A different principal must never rewrite a task and retain the
+            # member's authority. Editing a legacy task does not grant it tools.
+            creator = _value(existing, 'created_by')
+            if creator and creator.startswith('schedule:') and creator != self._agent_creator(context):
+                values['created_by'] = None
         if (
             any(
                 key in schedule_data
@@ -652,6 +677,10 @@ class ScheduleService:
         task = await self.repository.get_task(workspace_uuid, schedule_uuid)
         if task is None:
             return None
+        if str(_value(task, 'created_by') or '').startswith('schedule:member:') and not (
+            self._agent_creator(context) or ''
+        ).startswith('schedule:member:'):
+            raise PermissionError('A member must trigger a member-authored Agent schedule')
         occurrence_key = f'manual:{uuid.uuid4()}'
         trigger = getattr(self.repository, 'trigger_task', None)
         if callable(trigger):

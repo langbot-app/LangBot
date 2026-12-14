@@ -16,6 +16,8 @@ from sqlalchemy.pool import NullPool, StaticPool
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from ..utils import perf
+
 
 class _WriterQueue(asyncio.Lock):
     owner: asyncio.Task | None = None
@@ -23,7 +25,8 @@ class _WriterQueue(asyncio.Lock):
     async def acquire(self):
         if self.owner is asyncio.current_task():
             raise RuntimeError('A queued SQLite writer cannot open an independent write transaction in the same task')
-        await super().acquire()
+        with perf.span('db.write_queue'):
+            await super().acquire()
         self.owner = asyncio.current_task()
         return True
 
@@ -32,8 +35,12 @@ class _WriterQueue(asyncio.Lock):
         super().release()
 
 
-def enable_sqlite_write_queue(engine: AsyncEngine, *, monitoring=True) -> None:
-    engine.update_execution_options(langbot_sqlite_write_queue=_WriterQueue(), langbot_queue_monitoring=monitoring)
+def enable_sqlite_write_queue(engine: AsyncEngine, *, monitoring=True, separate_status=False) -> None:
+    engine.update_execution_options(
+        langbot_sqlite_write_queue=_WriterQueue(),
+        langbot_queue_monitoring=monitoring,
+        langbot_status_queue=_WriterQueue() if separate_status else None,
+    )
 
 
 @dataclass
@@ -98,7 +105,18 @@ def timed_summary(method):
 
 
 async def commit_write(transaction):
-    await transaction.commit()
+    # The connection can be checked in during commit. Keep its full hold
+    # interval and this overlapping interval attached to the same parent.
+    started = perf.start()
+    try:
+        await transaction.commit()
+    except BaseException as exc:
+        if started:
+            outcome = 'cancelled' if isinstance(exc, asyncio.CancelledError) else 'error'
+            perf.record('db.commit', started, outcome=outcome)
+        raise
+    if started:
+        perf.record('db.commit', started)
     sample = _owned_sample()
     if sample is not None:
         first = sample.first.pop(sample.committing, None)
@@ -134,6 +152,13 @@ def write_slot(engine: AsyncEngine, operation: str = 'ledger', *, reuse_owned: b
     queue = options.get('langbot_sqlite_write_queue')
     if operation.startswith('monitoring.') and not options.get('langbot_queue_monitoring'):
         queue = None
+    status_queue = options.get('langbot_status_queue')
+    if queue is not None and status_queue is not None:
+        # Keep the deadline-bound UPDATE out of the ledger backlog. A nested
+        # write must still see the slot the current task already owns.
+        task = asyncio.current_task()
+        if status_queue.owner is task or (operation == 'monitoring.update_message_status' and queue.owner is not task):
+            queue = status_queue
     if reuse_owned and queue is not None and queue.owner is asyncio.current_task():
         queue = None
     slot = queue or nullcontext()

@@ -59,12 +59,20 @@ class ChangeSelectionTests(unittest.TestCase):
         )
         outputs = dict(line.split('=', 1) for line in self.output.read_text().splitlines())
         paths = json.loads(outputs.pop('changed_paths'))
+        self.smoke = outputs.pop('smoke') == 'true'
         return {name for name, value in outputs.items() if value == 'true'}, paths
 
     def test_representative_changes_select_and_omit_expected_boundaries(self):
         cases = [
+            ('src/langbot/pkg/command/runner_sessions.py', {'core', 'sdk', 'plugins', 'plugin_identity'}, {'frontend'}),
+            (
+                'src/langbot/pkg/agent/runner/session_controls.py',
+                {'core', 'sdk', 'plugins', 'plugin_identity'},
+                {'frontend'},
+            ),
             ('docs/en/dev.mdx', {'docs'}, {'core', 'frontend', 'sdk', 'packaging', 'persistence'}),
             ('web/src/components/widget.tsx', {'frontend'}, {'core', 'sdk', 'persistence', 'packaging'}),
+            ('src/langbot/pkg/command/processor.py', {'core', 'plugin_identity', 'plugins'}, {'core_full', 'frontend'}),
             ('src/langbot/pkg/i18n/messages.py', {'core'}, {'core_full', 'frontend', 'sdk', 'persistence'}),
             (
                 'sdk/src/langbot_plugin/runtime/file.py',
@@ -146,6 +154,101 @@ class ChangeSelectionTests(unittest.TestCase):
                 if path.startswith(('plugins/', 'tools/')):
                     self.assertIn('packaging', lanes)
 
+    def test_untested_assets_and_standalone_workflows_do_not_select_test_lanes(self):
+        cases = [
+            ('res/langbot-desktop.png', set()),
+            ('res/announcement.json', set()),
+            ('desktop/src-tauri/tauri.conf.json', set()),
+            ('skills/skills/langbot-dev/SKILL.md', set()),
+            ('skills/scripts/e2e/login.mjs', set()),
+            ('examples/http-bot/server.py', set()),
+            ('examples/plugin-page-ui/index.html', {'frontend'}),
+            ('.mcp.json', set()),
+            ('.pre-commit-config.yaml', set()),
+            ('codecov.yml', set()),
+            ('context7.json', set()),
+            ('.github/dependabot.yml', set()),
+            ('.github/pull_request_template.md', set()),
+            ('.gitignore', {'packaging'}),
+            ('.github/workflows/cla.yml', {'workflows'}),
+            ('.github/workflows/build-desktop.yaml', {'workflows'}),
+            ('.github/workflows/publish-to-pypi.yml', {'workflows'}),
+        ]
+        for path, expected in cases:
+            with self.subTest(path=path):
+                self.git('reset', '--hard', self.base)
+                self.write(path)
+                self.commit()
+                lanes, changed = self.run_selector()
+                self.assertEqual(changed, [path])
+                self.assertEqual(lanes, expected)
+
+    def test_untested_assets_do_not_hide_code_changed_in_the_same_pr(self):
+        self.write('res/langbot-desktop.png')
+        self.write('src/langbot/pkg/persistence/mgr.py')
+        self.commit()
+        lanes, _ = self.run_selector()
+        self.assertTrue({'core', 'persistence', 'permissions'} <= lanes)
+
+    def test_standalone_workflows_exist_and_are_not_reused_or_classified(self):
+        namespace = runpy.run_path(str(CLASSIFIER))
+        reused = set()
+        for workflow in (ROOT / '.github/workflows').iterdir():
+            text = workflow.read_text(encoding='utf-8')
+            for line in text.splitlines():
+                if 'uses: ./.github/workflows/' in line:
+                    reused.add(line.split('uses: ./', 1)[1].split()[0])
+        for path in sorted(namespace['STANDALONE_WORKFLOWS']):
+            with self.subTest(path=path):
+                text = (ROOT / path).read_text(encoding='utf-8')
+                self.assertNotIn(path, reused)
+                self.assertNotIn('workflow_call', text)
+                self.assertNotIn('classify-test-changes', text)
+
+    def test_readme_assets_do_not_select_p0_acceptance(self):
+        select = runpy.run_path(str(ROOT / 'scripts/build/p0_acceptance_scope.py'))['select']
+        self.assertEqual(
+            select(['README.md', 'res/langbot-desktop.png']),
+            {'image': False, 'permissions': False, 'persistence': False},
+        )
+
+    def test_core_smoke_skips_only_pull_requests_that_cannot_affect_it(self):
+        cases = [
+            (['README.md', 'README_CN.md', 'res/langbot-desktop.png'], False),
+            (['docs/en/guide.mdx', 'dev-docs/review/note.md', 'LICENSE'], False),
+            (['desktop/src-tauri/tauri.conf.json', 'examples/http-bot/server.py'], False),
+            (['skills/skills/langbot-dev/SKILL.md', '.github/pull_request_template.md'], False),
+            (['skills/skills/langbot-testing/fixtures/rag/parser-golden.html'], True),
+            (['README.md', 'src/langbot/pkg/i18n/messages.py'], True),
+            (['web/src/components/widget.tsx'], True),
+            (['plugins/Runner/LocalAgent/README.md'], True),
+            (['tools/README.md'], True),
+            (['.github/workflows/cla.yml'], True),
+            (['.gitignore'], True),
+            (['newdir/module.py'], True),
+        ]
+        for paths, expected in cases:
+            with self.subTest(paths=paths):
+                self.git('reset', '--hard', self.base)
+                for path in paths:
+                    self.write(path)
+                self.commit()
+                self.run_selector()
+                self.assertEqual(self.smoke, expected)
+                self.run_selector('push')
+                self.assertTrue(self.smoke)
+        self.run_selector(base='f' * 40)
+        self.assertTrue(self.smoke)
+        for event in ('schedule', 'workflow_dispatch'):
+            self.run_selector(event)
+            self.assertTrue(self.smoke)
+
+    def test_unknown_locations_still_select_every_lane(self):
+        classify = runpy.run_path(str(CLASSIFIER))['classify']
+        for path in ('newdir/module.py', 'unknown.toml', '.github/new-config.yml'):
+            with self.subTest(path=path):
+                self.assertEqual(classify([path]), set(runpy.run_path(str(CLASSIFIER))['LANES']))
+
     def test_missing_base_fails_open_and_full_entries_do_not_use_event_diff(self):
         missing, paths = self.run_selector(base='f' * 40)
         self.assertEqual(paths, [])
@@ -157,6 +260,9 @@ class ChangeSelectionTests(unittest.TestCase):
     def test_tools_changes_select_by_actual_consumer(self):
         ci_tool_lanes = {'workflows', 'core_full', 'compatibility', 'packaging'}
         cases = [
+            ('tools/base/observations.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
+            ('scripts/probes/cloud_runtime_soak.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
+            ('scripts/probes/unmapped.py', {'core', 'core_full'}, set()),
             (
                 'tools/runners/regression_traffic.py',
                 {'core', 'packaging'},

@@ -352,3 +352,61 @@ async def test_schedules_run_inside_a_tenant_scope_on_cloud(tmp_path):
         assert not warnings
     finally:
         await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'bot_uuid': 'bot'},
+        {'targets': [{'id': 'x'}]},
+        {'start_step_id': 'step'},
+        {'input_text': '  '},
+        {'input_text': None, 'expected_updated_at': 'x'},
+    ],
+)
+async def test_isolated_message_does_not_accept_delivery_or_arbitrary_steps(extra):
+    service = SimpleNamespace(get_workflow=AsyncMock())
+    result = await WorkflowScheduledExecutor(SimpleNamespace(workflow_service=service)).execute(
+        _ctx({'type': 'workflow', 'workflow_uuid': 'wf-1', 'input_text': 'work', **extra})
+    )
+    assert result.status_reason == 'invalid_action_spec'
+    service.get_workflow.assert_not_called()
+
+
+async def test_workflow_message_validates_revision_start_and_returns_only_bounded_output():
+    import json
+    from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
+    from langbot.pkg.api.http.service.workflow import WorkflowExecutionFailedError
+    from langbot.pkg.workflow.runtime import WorkflowRuntime
+
+    data = {'type': 'workflow', 'workflow_uuid': 'wf-1', 'input_text': 'Draft', 'expected_updated_at': 'v1'}
+    node = {'type': 'start', 'id': 'start', 'config': {'type': 'message'}}
+    graph = {'nodes': [node], 'edges': [], 'settings': [{'key': 'private', 'value': 'redact-me', 'type': 'secret'}]}
+    flow = {'uuid': 'wf-1', 'is_enabled': True, 'updated_at': 'v1', 'graph': graph}
+    runtime = WorkflowRuntime(SimpleNamespace(), replies=[MessageChain([Plain(text='redact-me' + 'y' * 4100)])])
+    runtime.step_count = 1
+    runtime.step_summaries = [{'name': 'redact-me', 'type': 'start', 'state': 'completed'}]
+    service = SimpleNamespace(
+        get_workflow=AsyncMock(return_value=flow), execute_workflow=AsyncMock(return_value=('actual', runtime))
+    )
+    executor = WorkflowScheduledExecutor(SimpleNamespace(workflow_service=service))
+    changed = await executor.execute(_ctx({**data, 'expected_updated_at': 'v0'}))
+    assert changed.status_reason == 'workflow_changed'
+    node['config'] = {'type': 'webhook'}
+    rejected = await executor.execute(_ctx(data))
+    assert rejected.status_reason == 'workflow_message_start_required'
+    service.execute_workflow.assert_not_called()
+    node['config'] = {'type': 'message'}
+    response = await executor.execute(_ctx(data))
+    result = json.loads(response.result_summary)
+    assert result['truncated'] and len(result['output']) == 4000 and result['execution_uuid'] == 'actual'
+    assert 'redact-me' not in response.result_summary
+    call = service.execute_workflow.await_args.kwargs
+    assert call['start'] == 'start' and call['trigger_type'] == 'schedule'
+    assert call['message_context'].message_content == 'Draft' and call['session_id'] == 'schedule:task-1'
+    service.execute_workflow.side_effect = WorkflowExecutionFailedError('failed-id', 'redact-me')
+    failure = await executor.execute(_ctx(data))
+    assert failure.status == 'failed' and json.loads(failure.result_summary)['execution_uuid'] == 'failed-id'
+    assert 'redact-me' not in failure.result_summary
+    service.execute_workflow.side_effect = TimeoutError()
+    assert (await executor.execute(_ctx(data))).error_bucket == ErrorBucket.DELIVERY_UNKNOWN

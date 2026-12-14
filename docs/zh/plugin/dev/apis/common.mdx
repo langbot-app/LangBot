@@ -263,7 +263,7 @@ class DigestPlugin(BasePlugin):
 | 字段 | 说明 |
 | --- | --- |
 | `schedule_type` | 必填：`cron`、`interval` 或 `once` |
-| `cron_expression` | `cron` 类型必填，5 段标准 cron 表达式 |
+| `cron_expression` | `cron` 类型必填。使用五段式 cron 表达式，例如 `0 9 * * SUN-TUE` 表示每周日、周一和周二的 09:00 执行。 |
 | `interval_seconds` | `interval` 类型必填，至少 60 |
 | `run_at` | `once` 类型必填，ISO 8601 时间，必须晚于当前时间 |
 | `timezone` | IANA 时区名，例如 `Asia/Shanghai`；创建时不传则使用工作区时区 |
@@ -274,7 +274,7 @@ class DigestPlugin(BasePlugin):
 | `timeout_seconds` | 单次运行超时，10–3600 秒，默认 300 |
 | `retry_policy` | 例如 `{"max_attempts": 2}`，`max_attempts` 为 0–3，默认 0（不重试） |
 | `misfire_policy` | LangBot 停机错过触发时间后的处理：`skip`（默认，跳过）或 `fire_once`（补跑一次） |
-| `jitter_seconds` | 为 `cron` 任务加入的随机延迟上限，用于错开大量任务同时触发 |
+| `jitter_seconds` | 每个 cron 任务的固定延迟上限（秒）。每次运行都顺延相同的时间，运行频率不变。 |
 | `remaining_runs` | 剩余运行次数，用完后任务结束；不传表示不限 |
 
 注意事项：

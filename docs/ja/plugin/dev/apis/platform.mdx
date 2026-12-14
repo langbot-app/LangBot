@@ -34,6 +34,12 @@ if message_id is not None and message_id != "":
 
 同じボット、同じ会話のメッセージ ID を使ってください。`Quote` はシリアライズ時に参照メタデータを保持しますが、`str(message_chain)` にはテキストを追加しないため、コマンドやキーワードの照合に影響しません。
 
+### 受信メッセージのスレッド ID を取得する
+
+個人チャットでもグループチャットでも、`MessageReceivedEvent.thread_id` にはプラットフォームが提供するスレッド ID またはトピック ID が文字列で入ります。通常のメッセージや旧バージョンのイベントではこのフィールドを省略できます。既定値は `None` です。
+
+Slack では `thread_ts`、Lark では `thread_id` を使います。Telegram では `is_topic_message` が真の場合に限り `message_thread_id` を使います。このフィールドは受信メッセージの情報であり、`chat_id`、Runner のセッション範囲、送信や返信の動作は変わりません。
+
 ## プラットフォーム API の呼び出し
 
 ```python

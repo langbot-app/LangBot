@@ -344,7 +344,7 @@ class PersonalityCustomizer(EventListener):
 
 - **Exportación (perfiles L1):** Use `!memory export` para exportar los perfiles de sesión y hablante del ámbito actual como JSON. No exporta datos de otras sesiones o ámbitos.
 - **Importación (memoria episódica L2):** Cargue un archivo JSON a través de la interfaz de usuario de la base de conocimiento de LangBot para importar memorias episódicas de forma masiva.
-- **La memoria episódica L2 se puede examinar** a través de `!memory list [page]` y los episodios individuales se pueden eliminar a través de `!memory forget <id>`. La exportación masiva completa aún no está implementada.
+- Usa `!memory list [page]` para ver los episodios L2 por páginas y `!memory forget <id>` para eliminar uno. La consola de memoria permite exportarlos por estado.
 
 ## Preguntas técnicas clave
 
@@ -417,11 +417,9 @@ Eso puede llevar a una recuperación de memoria duplicada:
 
 Así que esto no es un fallo total, pero puede desperdiciar contexto y hacer que el prompt sea más ruidoso.
 
-### Q8. ¿Por qué no se admite aún la exportación L2?
+### Q8. ¿Cómo exporto los episodios L2?
 
-El SDK ahora proporciona una API `vector_list` para la enumeración paginada del contenido del almacén de vectores. Las memorias episódicas L2 se pueden examinar a través de `!memory list [page]` y eliminarse individualmente a través de `!memory forget <episode_id>` o la herramienta `forget`.
-
-La exportación masiva completa aún no está implementada, pero las piezas fundamentales están en su lugar.
+Elige el estado en la pestaña **Exportar** de la consola de memoria y exporta los episodios, o ejecuta `!memory export l2`. La exportación se limita al ámbito de la `user_key` actual.
 
 ### Q9. ¿LongTermMemory y AgenticRAG duplicarán la recuperación cuando ambos estén habilitados?
 
@@ -433,19 +431,18 @@ No, esa duplicación es exactamente lo que evita el diseño actual:
 
 ## Consola de Memoria
 
-Además del comando `!memory`, el plugin incluye una página web **Consola de Memoria** (registrada como el componente Page del plugin) para inspección visual y mantenimiento. Se comunica con el plugin a través de endpoints de página acotados al alcance y nunca sale del espacio de memoria seleccionado.
+Elige la base de conocimiento de memoria, el espacio y el hablante en la parte superior. La selección del hablante afecta a los perfiles y a la búsqueda semántica. La lista de episodios incluye a todos los hablantes del ámbito de `user_key`.
 
-La consola se organiza en una barra lateral de espacio más paneles con pestañas:
+Si no encuentras el espacio, despliega los detalles del ámbito. Introduce `bot_uuid`, `session_name` e `isolation` y pulsa **Derive** para calcular `scope_key` y `user_key`. También puedes editar los campos directamente.
 
-- **Barra lateral de espacio de memoria** —— elige un alcance conocido, o completa `bot_uuid` / `session_name` / `isolation` y haz clic en **Derive** para calcular el `scope_key` y el `user_key` correspondientes. Un área **Advanced / Raw** expone las claves internas.
-- **Perfiles** —— muestra el perfil de sesión y el perfil del hablante actual del alcance seleccionado.
-- **Episodios** —— lista (paginada) o busca semánticamente los episodios L2 del `user_key` actual, filtrados por estado del ciclo de vida; archiva, restaura o elimina episodios en línea. Cada acción de modificación escribe una entrada de auditoría acotada, igual que el comando `!memory` equivalente.
-- **Inyección** —— carga la **última instantánea de inyección de memoria** del alcance: si se inyectó algo en el último turno, cuántos bloques y caracteres, qué hablante, los perfiles usados y los episodios L2 recuperados automáticamente. Responde "¿qué recordó el bot en el último turno?" sin revisar los registros.
-- **Auditoría** —— navega (paginado) y exporta el registro de auditoría acotado.
-- **Exportar** —— exporta los perfiles L1 y los episodios L2 del alcance actual como JSON.
-- **Diagnóstico** —— **Run Health Check** ejecuta la misma sonda de aislamiento de metadatos que `!memory health` directamente desde la interfaz (configuración del KB, modelo de embedding y aislamiento del filtro `user_key` en search / list / delete), representada como tarjetas de estado rojas/ámbar/verdes. Nota: la consola no puede verificar que el KB esté adjunto a un pipeline específico; ejecuta `!memory health` dentro de un pipeline para confirmar esa parte.
+- **Episodios** se abre por defecto y carga la primera página de memorias L2. Filtra por estado, cambia de página o introduce una consulta para iniciar una búsqueda semántica. Puedes archivar, restaurar o eliminar episodios individuales. Un cuadro de diálogo pide confirmación antes de eliminar. Los cambios quedan registrados en la auditoría.
+- **Perfiles** muestra el perfil de la sesión y el del hablante seleccionado.
+- **Inyección** muestra los perfiles y los episodios L2 recuperados en la última inyección.
+- **Auditoría** permite consultar los cambios por páginas. **Export Audit** abre la pestaña **Exportar** con el registro en JSON.
+- **Exportar** genera un JSON con los perfiles L1 o los episodios L2 del ámbito actual.
+- **Diagnóstico** comprueba la base de conocimiento, el modelo de embeddings y el aislamiento por `user_key`. Ejecuta `!memory health` en el pipeline para verificar que la base esté vinculada. También puedes cotejar el resumen propuesto con las fuentes antes de aplicarlo o desbloquear la escritura tras verificar los registros afectados.
 
-La consola admite i18n (`en_US`, `zh_Hans`) y sigue el tema claro/oscuro de LangBot anfitrión.
+La consola está disponible en inglés y chino simplificado y adopta el tema claro u oscuro de LangBot.
 
 ## Componentes
 
@@ -453,7 +450,7 @@ La consola admite i18n (`en_US`, `zh_Hans`) y sigue el tema claro/oscuro de Lang
 - EventListener: [memory_injector.py](components/event_listener/memory_injector.py)
 - Herramientas: [remember.py](components/tools/remember.py), [recall_memory.py](components/tools/recall_memory.py), [update_profile.py](components/tools/update_profile.py), [forget.py](components/tools/forget.py)
 - Comando: [memory.py](components/commands/memory.py)
-- Page: [memory_console.py](components/pages/memory_console/memory_console.py), [index.html](components/pages/memory_console/index.html)
+- Page: [memory_console.py](../components/pages/memory_console/memory_console.py), [index.html](../components/pages/memory_console/index.html)
 
 ## Brechas actuales
 

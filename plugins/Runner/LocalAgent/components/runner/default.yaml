@@ -62,10 +62,11 @@ spec:
           shares one sandbox throughout the workspace. Available variables: {launcher_type}, {launcher_id},
           {sender_id}, {conversation_id}, {bot_id}, {query_id}, {run_id}, {event_id}, {event_type}, and public
           request variables. Only named variables are supported, not expressions or attribute access; unavailable
-          variables cause an error.'
+          variables cause an error. On the LangBot Cloud Free plan every chat shares one global sandbox regardless
+          of this setting.'
         zh_Hans: 选择沙箱文件和环境的共享方式。自定义模板使用 {变量名} 插值，如 {launcher_type}_{launcher_id}_{sender_id}；插值结果相同就复用同一个沙箱，{global}
           表示在工作区内全局共享。可用变量：{launcher_type}（会话类型）、{launcher_id}（会话 ID）、{sender_id}（用户 ID）、{conversation_id}（对话上下文
-          ID）、{bot_id}（机器人 ID）、{query_id}（请求 ID）、{run_id}（运行 ID）、{event_id}（事件 ID）、{event_type}（事件类型），也可引用公开请求变量。仅支持变量名，不支持运算或属性访问；变量不可用时会报错。
+          ID）、{bot_id}（机器人 ID）、{query_id}（请求 ID）、{run_id}（运行 ID）、{event_id}（事件 ID）、{event_type}（事件类型），也可引用公开请求变量。仅支持变量名，不支持运算或属性访问；变量不可用时会报错。LangBot Cloud 免费版上所有会话固定共用一个全局沙箱，此项不生效。
       type: select
       allow_custom: true
       required: true

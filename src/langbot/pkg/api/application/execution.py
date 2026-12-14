@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, TypeAda
 
 from .contracts import ApplicationAPIError, ApplicationAPIException, Input
 from .streaming import isolated_stream
+from ...utils import perf
 
 Text = Annotated[str, Field(min_length=1)]
 Positive = Annotated[int, Field(gt=0)]
@@ -197,6 +198,10 @@ ModelCall = _input(
     # Monitoring attribution only; see EventContext.origin_attribution.
     origin_query_uuid=(Text | None, None),
 )
+TokenSuffix = _input('ExecutionTokenSuffix', start=(Nonnegative, ...), max_tokens=(Nonnegative, ...))
+CountTokens = create_model(
+    'ExecutionCountTokensInput', __base__=ModelCall, suffix=(TokenSuffix, None), history_budget=(Nonnegative, None)
+)
 Retrieval = _input(
     'ExecutionRetrievalInput',
     kb_id=(Text, ...),
@@ -258,6 +263,11 @@ RuntimeOutput = _output('ExecutionRuntimeOutput', runtime_id=(str, ...))
 EventOutput = _output('ExecutionEventOutput', event_id=(str, ...))
 SuccessOutput = _output('ExecutionSuccessOutput', success=(bool, ...))
 ToolOutput = _output('ExecutionToolResultOutput', tool_response=(JsonValue, ...)) | ResultOutput
+TokensOutput = (
+    _output('ExecutionHistoryTokensOutput', history_start=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensWithSuffixOutput', suffix_tokens=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensOutput', tokens=(int, ...))
+)
 StreamOutput = _output('ExecutionModelChunkOutput', chunk=(Object, ...)) | _output(
     'ExecutionModelUsageOutput', usage=(Object, ...)
 )
@@ -338,7 +348,7 @@ EXECUTION_OPERATIONS = (
         True,
     ),
     ExecutionOperation('get_llm_models', Empty, _output('ExecutionModelsOutput', llm_models=(list[str], ...))),
-    ExecutionOperation('count_tokens', ModelCall, _output('ExecutionTokensOutput', tokens=(int, ...)), 'plugin_or_run'),
+    ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run'),
     ExecutionOperation(
         'invoke_llm', ModelCall, _output('ExecutionModelOutput', message=(Object, ...)), 'plugin_or_run', True
     ),
@@ -1000,7 +1010,8 @@ class ExecutionAPI:
                     await audit.enter_async_context(
                         audit_action(self.ap, context.binding, operation.action, side_effect=operation.side_effect)
                     )
-                    await authorize_action(self.ap, context.binding, operation.action, data)
+                    with perf.span('execution.authorize', run_id=context.run_id, operation=operation.action):
+                        await authorize_action(self.ap, context.binding, operation.action, data)
 
                 action_handler = getattr(handler, '_raw_actions', {}).get(
                     operation.action, handler.actions[operation.action]
@@ -1072,14 +1083,19 @@ class ExecutionAPI:
         if isinstance(context, WorkflowExecutionContext):
             return await self._invoke_workflow(operation_id, context, {} if payload is None else payload)
         try:
-            async with self._invocation(
-                operation_id, context, {} if payload is None else payload, streaming=False
-            ) as call:
-                operation, action, data = call
-                result = action(data)
-                if inspect.isawaitable(result):
-                    result = await result
-                return self._result(operation, result)
+            with perf.span(
+                'execution.invoke',
+                run_id=getattr(context, 'run_id', None),
+                operation=getattr(_BY_ID.get(operation_id), 'operation_id', 'unknown'),
+            ):
+                async with self._invocation(
+                    operation_id, context, {} if payload is None else payload, streaming=False
+                ) as call:
+                    operation, action, data = call
+                    result = action(data)
+                    if inspect.isawaitable(result):
+                        result = await result
+                    return self._result(operation, result)
         except ApplicationAPIException:
             raise
         except Exception:

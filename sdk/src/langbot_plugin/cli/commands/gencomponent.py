@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 
 import yaml
@@ -35,6 +36,16 @@ def generate_component_process(component_type: str) -> None:
         values = input_form_values(component_type_obj.form_fields)
 
     values = component_type_obj.input_post_process(values)  # type: ignore
+
+    # A Page may already have a hand-written handler alongside its HTML.
+    # Check every output before writing any part of the new scaffold.
+    if component_type_obj.type_name == "Page":
+        for template in component_type_obj.template_files:
+            path = os.path.join(
+                component_type_obj.target_dir, simple_render(template, **values)
+            )
+            if os.path.lexists(path):
+                raise SystemExit(f"{path}: {os.strerror(errno.EEXIST)}")
 
     if not os.path.exists("components"):
         os.makedirs("components")

@@ -58,7 +58,7 @@ _PREPARE = (
 class _SandboxTurn:
     id: str = dataclasses.field(default_factory=lambda: uuid.uuid4().hex)
     # Releases are keyed by generation so retries and later uses release exactly once.
-    receipts: dict[tuple[str, str], ActionContext] = dataclasses.field(default_factory=dict)
+    receipts: dict[tuple[str, str, bool], ActionContext] = dataclasses.field(default_factory=dict)
 
 
 _current_turn = contextvars.ContextVar('_assistant_sandbox_turn', default=None)
@@ -91,9 +91,10 @@ class AssistantSandbox:
             yield
         finally:
             _current_turn.reset(token)
-            for (session_id, generation), action in turn.receipts.items():
+            for (session_id, generation, managed), action in turn.receipts.items():
                 try:
-                    await self.box.client.finish_durable_turn(session_id, generation, turn.id, action)
+                    finish = self.box.client.finish_managed_turn if managed else self.box.client.finish_durable_turn
+                    await finish(session_id, generation, turn.id, action)
                 except Exception as exc:
                     # All user-visible work is complete. The Runtime still has its idle timeout.
                     self.ap.logger.warning('Could not put the assistant sandbox to sleep: %s', type(exc).__name__)
@@ -129,9 +130,10 @@ class AssistantSandbox:
         box = self.box
         if not box.enabled:
             return {**result, 'state': 'disabled'}
-        if box.managed_admission_required:
-            return {**result, 'state': 'unsupported'}
-        juicefs = self._uses_juicefs()
+        ephemeral = box.managed_admission_required
+        if ephemeral:
+            result['ephemeral'] = True
+        juicefs = not ephemeral and self._uses_juicefs()
         if juicefs and getattr(box.client, 'supports_juicefs_workspace', False) is not True:
             return {**result, 'state': 'outdated', 'reason': 'JuiceFS requires an updated Box SDK'}
         status = await box.get_status(context)
@@ -146,6 +148,10 @@ class AssistantSandbox:
             }
         if backend.get('name') == 'host':
             return {**result, 'state': 'unsafe'}
+        if ephemeral:
+            if 'managed_turn_release' in features:
+                result['supports_turn_release'] = True
+            return {**result, 'state': 'ready' if settings.enabled else 'off'}
         if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in features:
             return {**result, 'state': 'outdated'}
         self._storage_mismatch = not juicefs and 'juicefs_workspace' in features
@@ -171,7 +177,7 @@ class AssistantSandbox:
     async def describe(self, context) -> dict:
         """The state with what is kept and whether it is awake."""
         state = await self.state(context)
-        if state['state'] not in ('ready', 'off'):
+        if state.get('ephemeral') or state['state'] not in ('ready', 'off'):
             return state
         execution = await self.box.require_workspace_sandbox(context)
         kept = await self.box.client.get_durable_workspace(
@@ -245,6 +251,8 @@ class AssistantSandbox:
         return _get_box_config(self.ap).get('assistant_workspace_checkpoints') is True
 
     async def checkpoint(self, context, *, restore=False):
+        if self.box.managed_admission_required:
+            raise BoxValidationError('Temporary assistant sandboxes do not support checkpoints')
         if not self._checkpoints_enabled():
             raise BoxValidationError('Assistant workspace checkpoints are disabled')
         async with self._lock(context):
@@ -327,6 +335,8 @@ class AssistantSandbox:
         A sandbox that holds files but has no recorded use yet (kept from before
         uses were recorded) starts its period now.
         """
+        if self.box.managed_admission_required:
+            return False
         days = self.retention_days()
         if days <= 0 and not self._checkpoints_enabled():
             return False
@@ -358,6 +368,8 @@ class AssistantSandbox:
 
     async def reset(self, context) -> dict:
         """Delete everything in it."""
+        if self.box.managed_admission_required:
+            raise BoxValidationError('Temporary assistant sandboxes cannot be reset')
         state = await self.state(context)
         if state['state'] not in ('ready', 'off'):
             raise SandboxUnavailable(state['state'])
@@ -411,6 +423,8 @@ class AssistantSandbox:
     async def _payload(self, context) -> tuple[dict, dict]:
         settings = await self.settings(context)
         selection = await self.box.resolve_workspace_selection(context)
+        if self.box.managed_admission_required:
+            return {'session_id': await self.box.assistant_session_name(context), 'preserve_existing': True}, selection
         if self._uses_juicefs() and selection['backend'] not in _JUICEFS_BACKENDS:
             raise BoxValidationError(_JUICEFS_BACKEND_ERROR)
         payload = {
@@ -464,7 +478,7 @@ class AssistantSandbox:
             _sandbox_e2b_config=selection['e2b'],
             _sandbox_limits=selection.get('limits', {}),
         )
-        if self._checkpoints_enabled() and selection['backend'] in ('docker', 'nsjail'):
+        if not state.get('ephemeral') and self._checkpoints_enabled() and selection['backend'] in ('docker', 'nsjail'):
             from .checkpoints import WorkspaceCheckpoints
 
             _, head = await WorkspaceCheckpoints(self.ap).current(execution)
@@ -481,8 +495,10 @@ class AssistantSandbox:
                     await self._transfer_checkpoint(context, restore=True, expected_revision=head['revision'])
         service = RunnerBoxService(self.box)
         turn = _current_turn.get()
-        if turn is not None and state.get('supports_turn_release') and 'durable_turn_id' in BoxSpec.model_fields:
-            payload['durable_turn_id'] = turn.id
+        managed = bool(state.get('ephemeral'))
+        turn_field = 'managed_turn_id' if managed else 'durable_turn_id'
+        if turn is not None and state.get('supports_turn_release') and turn_field in BoxSpec.model_fields:
+            payload[turn_field] = turn.id
         item = await self.box.create_session(
             execution,
             payload,
@@ -491,14 +507,13 @@ class AssistantSandbox:
             selected_limits=selection.get('limits', {}),
             query=query,
         )
-        if turn is not None and item.get('durable_turn_tracked'):
-            turn.receipts[item['session_id'], item['session_generation']] = self.box._action_context(execution)
-        await service.bind(execution, query, run_id, item['session_id'], durable=ASSISTANT_WORKSPACE)
-        query._box_binding.spec.update(
-            durable_workspace=ASSISTANT_WORKSPACE,
-            workspace_quota_mb=item['workspace_quota_mb'],
-            env=dict(ENVIRONMENT),
-        )
+        if turn is not None and item.get('managed_turn_tracked' if managed else 'durable_turn_tracked'):
+            turn.receipts[item['session_id'], item['session_generation'], managed] = self.box._action_context(execution)
+        durable = payload.get('durable_workspace')
+        await service.bind(execution, query, run_id, item['session_id'], durable=durable)
+        if durable:
+            query._box_binding.spec.update(durable_workspace=durable, workspace_quota_mb=item['workspace_quota_mb'])
+        query._box_binding.spec['env'] = dict(ENVIRONMENT)
         return query
 
 

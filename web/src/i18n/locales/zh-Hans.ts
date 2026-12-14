@@ -55,6 +55,23 @@ const zhHans = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: '独立环境',
+      description: '需要独享的运行环境？可以在 LangBot Space 订阅独立环境。',
+      isolated: '独享 LangBot 实例，数据库和存储与其他工作区隔离',
+      publicUrl: '自带公网访问地址，24×7 不间断处理消息',
+      business: '适合正式业务和长期稳定运行',
+      cta: '查看独立环境方案',
+    },
+    sandboxHelp:
+      'Agent 和工作区助手可以在沙箱里运行代码、处理文件。每个沙箱 1 vCPU / 512 MiB，按实际运行秒数扣除积分，暂停期间不计费；接入自有 E2B 时不消耗平台积分。',
+    sandboxScopeCustom:
+      '可以在聊天应用里设置沙箱复用范围，例如每个会话一个沙箱。',
+    sandboxScopeGlobal: '工作区内所有 Agent 和助手共用一个沙箱。',
+    sandboxLabel: '云沙箱',
+    sandboxNone: '不含平台云沙箱',
+    sandbox: '云沙箱 · 最多同时运行 {{count}} 个',
+    annualSave: '-17%',
     subscriptionUnavailable: '暂不可订阅',
     subscriptionUnavailableHint:
       '此计划暂不接受新的订阅，请选择其他计划。已有订阅和已签约的自动续费不受影响。',
@@ -108,10 +125,10 @@ const zhHans = {
     retention: '消息记录保留 {{count}} 天',
     retentionLabel: '消息记录保留时长',
     retentionHelp: '超过保留时长的消息记录会自动清理。',
-    credits: '每月赠送 {{count}} 模型积分',
-    creditsLabel: '模型积分',
+    credits: '每月赠送 {{count}} 积分',
+    creditsLabel: '积分',
     creditsHelp:
-      '每个订阅月自动发放，年付计划同样按月发放。积分用尽后，仍可接入自行配置的模型供应商继续使用。',
+      '每个订阅月自动发放，年付计划同样按月发放。积分可用于 LangBot Models 模型调用、联网搜索和平台云沙箱。用完后可以在 LangBot Space 充值，模型也可以换成自己接入的供应商。',
     platforms: '支持主流平台',
     excludedPlatforms: '不支持：{{platforms}}',
     allPlatforms: '支持当前所有可用平台',
@@ -125,6 +142,13 @@ const zhHans = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box 未启用',
+    enableHint:
+      '如需使用 Box，请联系实例管理员将 data/config.yaml 中的 box.enabled 设为 true，并重启 LangBot。',
+    noneDetected: '未检测到执行环境',
+    runtimeHint:
+      'Box 已启用。请确认 Box 运行时已启动并连接到 LangBot，然后重新检测。',
+    cloudHint: '请稍后重新检测，或联系平台管理员。',
     available: '可用',
     activeBadge: '使用中',
     selectTitle: '选择执行环境',
@@ -437,6 +461,8 @@ const zhHans = {
       title: '助手沙盒',
       about:
         '助手在这里运行代码、处理文件、写插件。整个工作区共用一个，文件和装过的依赖会一直保留，成员之间看得到彼此的文件。',
+      aboutEphemeral:
+        '云端的助手沙盒是临时的：空闲约 5 分钟后会清空，里面的文件和装过的依赖不会保留。需要留下的结果，请让助手导出成文件。',
       enabled: '启用',
       network: '允许联网',
       usage: '已用空间',
@@ -448,6 +474,7 @@ const zhHans = {
       fileGone: '文件已过期或无法下载，可以让助手重新导出。',
       states: {
         running: '运行中',
+        ephemeral: '可用（临时）',
         awake: '就绪',
         asleep: '休眠',
         empty: '未使用',
@@ -626,6 +653,15 @@ const zhHans = {
       '所选模型的访问权限不足。请检查权限或切换模型后重试。',
     modelQuotaExceeded:
       '所选模型的额度不足以完成本次请求。请充值或切换模型后重试。',
+    quotaTitle: '积分不足',
+    quotaLangBotModels:
+      'LangBot Models 积分不足以完成本次请求。充值后可继续，也可以换成自己接入的模型。',
+    quotaLangBotModelsMember:
+      'LangBot Models 积分不足以完成本次请求。积分由工作区所有者的 LangBot 账号支付，请联系所有者充值，或切换到其他模型。',
+    quotaOwnModel:
+      '所选模型的服务商返回额度不足。请到该服务商处检查余额，或切换到其他模型。',
+    quotaTopUp: '充值',
+    quotaModelSettings: '模型设置',
     modelRequestFailed: '所选模型请求失败。请检查模型服务或切换模型后重试。',
     error:
       '本轮未完成。请先检查资源和操作结果，再发消息继续；系统不会自动重试变更。',
@@ -1582,7 +1618,7 @@ const zhHans = {
     },
     langbotModels: 'LangBot 模型',
     spaceTrialTooltip:
-      '免费试用积分已就绪！通过 LangBot 账号登录即可零配置使用云端模型。',
+      '免费试用积分已就绪！通过 LangBot 账号登录即可零配置使用云端模型，积分也可用于联网搜索。',
     unlockModels: '登录以使用',
     editProvider: '编辑供应商',
     addProvider: '添加供应商',
@@ -2811,9 +2847,18 @@ const zhHans = {
     basicInfoDescription: '设置名称、图标和描述',
     runnerSettings: '运行器',
     advanced: '高级',
+    instructionsTitle: '预设指令',
+    instructionsPreview: '预览',
+    instructionsPlaceholder:
+      '写下这个 Agent 的职责、目标和输出要求，支持 Markdown。',
+    instructionsEmpty: '还没有可预览的内容。',
     eventsAndTools: '事件与工具',
     eventsAndToolsDescription: '设置触发范围和可用工具。',
     bindableEvents: '事件范围',
+    concurrencyTitle: '同时运行上限',
+    concurrencyHint:
+      '设置这个 Agent 最多能同时处理多少个任务（1–64）。达到上限后，新任务会排队等待。设为 0 表示不限制。',
+    concurrencyQueued: '正在排队中',
     bindableEventsDescription: '添加事件后，对应工具会自动提供给 Agent。',
     configuredEvents: '已添加事件',
     configuredEventsCount: '共 {{count}} 项',
@@ -4023,10 +4068,10 @@ const zhHans = {
     adminAccountNote: '您在此处初始化使用的账号将作为管理员账号',
     register: '注册',
     initWithSpace: '通过 LangBot 账号初始化',
-    spaceRecommended: '推荐：使用官方提供的稳定模型 API 和云服务',
+    spaceRecommended: '推荐：使用官方模型 API、联网搜索等云服务',
     spaceInfoTip1: 'Space 提供统一的账户鉴权服务，不会上传您的任何敏感信息。',
     spaceInfoTip2:
-      '使用 LangBot 账号登录可使用 LangBot Models 等云服务，您将会获得一定的免费模型调用额度帮助您快速起步。',
+      '使用 LangBot 账号登录后，可以用积分调用 LangBot Models 和联网搜索，并获得一定的免费积分帮助你快速起步。',
     spaceInfoTip3:
       '登录方式不会影响其他功能，您在任何情况下都可以配置使用其他来源的模型。',
     registerLocal: '注册本地账号',
@@ -4111,7 +4156,8 @@ const zhHans = {
     spaceStatus: 'LangBot 账号',
     spaceBound: '已绑定',
     spaceNotBound: '未绑定',
-    spaceBoundDescription: '已绑定 LangBot 账号，可使用官方模型 API 和云服务',
+    spaceBoundDescription:
+      '已绑定 LangBot 账号，可使用官方模型 API、联网搜索等云服务',
     bindSpace: '绑定 LangBot 账号',
     bindSpaceDescription: '绑定后可使用官方模型 API 和云服务',
     bindSpaceButton: '绑定',
@@ -5388,6 +5434,15 @@ const zhHans = {
     connecting: '正在连接企业微信服务...',
     retry: '重试',
     robotNameNote: '机器人名称无法自动获取，请手动填写。',
+  },
+  zalo: {
+    connect: '连接 Zalo 私人机器人',
+    connecting: '正在连接 Zalo…',
+    scanQRCode: '请使用 Zalo 扫码并在手机上确认。该机器人仅供扫码本人私聊。',
+    waitingForScan: '等待扫码',
+    success: '已自动填入机器人令牌',
+    failed: '连接 Zalo 失败',
+    retry: '重试',
   },
   qqofficial: {
     createBinding: '一键扫码绑定 QQ 机器人',

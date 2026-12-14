@@ -5,12 +5,12 @@
 
 <div align="center">
 
-<a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 <h3>채팅 안에서 일하는 AI 에이전트</h3>
 <h4>Slack, Discord, Telegram, LINE, WeChat, QQ, Lark 등 채팅 앱에 AI 어시스턴트를 붙여 커뮤니티를 돌보고, 팀의 반복 업무를 덜고, 고객 질문에 답하게 하세요. 오픈소스이며 직접 설치하거나 온라인으로 바로 쓸 수 있습니다.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / 한국어 / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / 한국어 / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -54,6 +54,16 @@
 [cloud.langbot.app](https://cloud.langbot.app)
 
 코드를 쓸 필요도, 서버를 빌릴 필요도 없습니다. 무료 플랜에 LangBot Models가 포함되어 있어 모델 API 키가 따로 필요 없고, QQ 같은 플랫폼은 QR 코드만 스캔하면 연결됩니다.
+
+### 데스크톱 앱 (macOS / Windows)
+
+macOS나 Windows를 쓴다면 [데스크톱 앱](https://langbot.app/en/desktop)을 추천합니다. 설치 파일을 내려받아 실행하면 LangBot이 바로 실행됩니다. Python이나 Docker를 설치할 필요가 없고, 시작, 중지, 업그레이드는 런처에서 합니다. 지금은 베타 버전입니다.
+
+데스크톱 앱은 컴퓨터가 켜져 있는 동안에만 실행됩니다. 봇이 항상 온라인이어야 한다면 위의 LangBot Cloud를 쓰거나 아래 방법으로 서버에 배포하세요.
+
+<p align="center">
+<img src="res/langbot-desktop.png" alt="LangBot 데스크톱 런처와 LangBot 빠른 시작 창" width="720"/>
+</p>
 
 ### 명령 한 줄로 직접 설치
 

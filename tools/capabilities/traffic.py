@@ -241,7 +241,7 @@ def sample_containers(configured, data_root, run=subprocess.run, discover=owned_
             result = stats(current)
     observation['containers'] = [json.loads(line) for line in result.stdout.splitlines() if line]
     if result.returncode:
-        observation['container_error'] = result.stderr.strip()
+        observation['container_error'] = result.stderr.strip() or f'docker stats exited with code {result.returncode}'
     return observation
 
 

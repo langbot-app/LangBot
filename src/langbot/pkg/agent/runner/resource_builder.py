@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing
 
 from ...core import app
+from ...utils import perf
 from ...api.http.context import ExecutionContext
 from .descriptor import RunnerDescriptor
 from .context_builder import (
@@ -14,6 +15,7 @@ from .context_builder import (
     KnowledgeBaseResource,
     SkillResource,
     StorageResource,
+    model_context,
 )
 from . import config_schema
 from .host_models import AgentEventEnvelope, AgentBinding
@@ -58,6 +60,7 @@ class AgentResourceBuilder:
         _, setting = await lookup(descriptor.plugin_author, descriptor.plugin_name, require_enabled=True)
         return setting
 
+    @perf.timed('runner.resources')
     async def build_resources_from_binding(
         self,
         execution_context: ExecutionContext,
@@ -535,16 +538,15 @@ class AgentResourceBuilder:
                 model_uuid,
             )
             if model and model.model_entity:
-                models.append(
-                    {
-                        'model_id': model_uuid,
-                        'model_type': getattr(model.model_entity, 'model_type', None),
-                        'provider': getattr(model.provider_entity, 'name', None)
-                        if hasattr(model, 'provider_entity')
-                        else None,
-                        'operations': operations,
-                    }
-                )
+                resource: ModelResource = {
+                    'model_id': model_uuid,
+                    'model_type': getattr(model.model_entity, 'model_type', None),
+                    'provider': getattr(getattr(model, 'provider_entity', None), 'name', None),
+                    'operations': operations,
+                }
+                if hints := model_context(model.model_entity):
+                    resource['_context'] = hints
+                models.append(resource)
                 seen_model_ids.add(model_uuid)
         except Exception as e:
             self.ap.logger.warning(f'Failed to build LLM model resource {model_uuid}: {e}')

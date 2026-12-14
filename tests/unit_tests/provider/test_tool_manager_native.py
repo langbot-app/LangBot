@@ -520,6 +520,18 @@ async def test_path_escape_blocked():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('status, code', [('timed_out', None), ('completed', 7)])
+async def test_workspace_file_tools_keep_box_failure_details(status, code):
+    failure = {'ok': False, 'status': status, 'exit_code': code, 'stderr': 'diagnostic'}
+    box_service = SimpleNamespace(available=True, execute_tool=AsyncMock(return_value=failure))
+    loader = NativeToolLoader(SimpleNamespace(box_service=box_service, logger=Mock()))
+
+    result = await loader.invoke_tool('read', {'path': '/workspace/file.txt'}, _make_query())
+
+    assert result == {'ok': False, 'error': 'diagnostic', 'status': status, 'exit_code': code}
+
+
+@pytest.mark.asyncio
 async def test_workspace_file_operations_always_execute_via_box():
     box_service = SimpleNamespace(
         available=True,

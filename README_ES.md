@@ -5,12 +5,12 @@
 
 <div align="center">
 
-<a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 <h3>Agentes de IA que trabajan en tus chats</h3>
 <h4>Lleva asistentes de IA a Slack, Discord, Telegram, WeChat, QQ, Lark y otras apps de chat para cuidar tu comunidad, quitarle trabajo rutinario a tu equipo y responder preguntas de clientes. Código abierto: instálalo en tu servidor o úsalo en línea.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / Español / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / Español / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / [Türkçe](README_TR.md) / [Português](README_PT.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -54,6 +54,16 @@ Empezar lleva tres pasos: elige una app de chat, elige una IA y envía un mensaj
 [cloud.langbot.app](https://cloud.langbot.app)
 
 No hay que escribir código ni alquilar un servidor. El plan gratuito incluye LangBot Models, así que no necesitas tu propia clave de API, y plataformas como QQ se conectan escaneando un código QR.
+
+### App de escritorio (macOS / Windows)
+
+Si usas macOS o Windows, te recomendamos la [app de escritorio](https://langbot.app/en/desktop). Descarga el instalador, ábrelo y LangBot ya está en marcha. No hace falta instalar Python ni Docker, y desde el lanzador puedes iniciar, detener y actualizar LangBot. Por ahora está en beta.
+
+La app de escritorio solo funciona mientras tu ordenador está encendido. Si el bot tiene que estar en línea todo el día, usa LangBot Cloud (arriba) o despliégalo en un servidor con las opciones de abajo.
+
+<p align="center">
+<img src="res/langbot-desktop.png" alt="Lanzador de LangBot Desktop junto a la ventana de inicio rápido de LangBot" width="720"/>
+</p>
 
 ### Instalación propia con un comando
 

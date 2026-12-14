@@ -1727,7 +1727,7 @@ def test_artifact_mixed_soak(
     record(
         'started',
         mode=mode,
-        sqlite_write_queue=config['database']['sqlite'].get('experimental_write_queue', False),
+        sqlite_write_queue=config['database']['sqlite'].get('experimental_write_queue', 'split'),
         identity=identity,
         profile=profile,
         ttl_seconds=fast_ttl if accelerated else DEFAULT_TTL_SECONDS,

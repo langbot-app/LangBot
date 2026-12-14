@@ -263,7 +263,7 @@ The handler's return value is converted to a string and shown as the run summary
 | Field | Description |
 | --- | --- |
 | `schedule_type` | Required: `cron`, `interval` or `once` |
-| `cron_expression` | Required for `cron`; a standard 5-field cron expression |
+| `cron_expression` | Required for `cron`. A five-field cron expression such as `0 9 * * SUN-TUE` runs at 09:00 on Sunday, Monday and Tuesday. |
 | `interval_seconds` | Required for `interval`; at least 60 |
 | `run_at` | Required for `once`; an ISO 8601 time in the future |
 | `timezone` | IANA time zone such as `Asia/Shanghai`; defaults to the Workspace time zone on creation |
@@ -274,7 +274,7 @@ The handler's return value is converted to a string and shown as the run summary
 | `timeout_seconds` | Timeout per run, 10–3600 seconds, default 300 |
 | `retry_policy` | For example `{"max_attempts": 2}`; `max_attempts` is 0–3, default 0 (no retry) |
 | `misfire_policy` | What to do with a fire time missed while LangBot was down: `skip` (default) or `fire_once` (run once to catch up) |
-| `jitter_seconds` | Upper bound of a random delay added to `cron` schedules to spread many schedules out |
+| `jitter_seconds` | Upper bound in seconds for a stable delay per cron task. The delay shifts each run without changing the cadence. |
 | `remaining_runs` | Runs left before the schedule ends; omit for no limit |
 
 Notes:

@@ -106,6 +106,7 @@ class WebSocketServerController(Controller):
             max_size=MAX_MESSAGE_BYTES,
             process_request=authenticate_request,
             logger=protocol_logger,
+            **ws_connection.timing_options(client=False),
         )
         logger.info(f"WebSocket server started on {self.host}:{self.port}")
         try:

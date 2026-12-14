@@ -31,11 +31,14 @@ from ..cloud.box_policy import cloud_box_policy
 from .connector import BoxRuntimeConnector, _get_box_config
 from .export_errors import export_error, script_export_error, transport_export_error
 from ..telemetry import features as telemetry_features
+from ..utils import perf
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
 from langbot_plugin.box.errors import (
     BoxAdmissionError,
     BoxError,
+    BoxQueueFullError,
+    BoxQueueTimeoutError,
     BoxRuntimeUnavailableError,
     BoxSessionNotFoundError,
     BoxValidationError,
@@ -49,6 +52,7 @@ from langbot_plugin.box.models import (
     BoxManagedProcessSpec,
     BoxProfile,
     BoxSpec,
+    SandboxAdmissionGrant,
 )
 
 _INT_ADAPTER = pydantic.TypeAdapter(int)
@@ -179,6 +183,14 @@ class BoxService:
         self._usage_report_task: asyncio.Task | None = None
         self._usage_offset = 0
         self._metering_ready = False
+        # Aggregate usage-delivery counters for the Cloud runtime ops channel.
+        self._usage_stats: dict[str, object] = {
+            'flushes': 0,
+            'acked_total': 0,
+            'failures': 0,
+            'last_acked_at': None,
+            'last_error': None,
+        }
 
     @functools.cached_property
     def assistant(self):
@@ -519,10 +531,17 @@ class BoxService:
                 await asyncio.sleep(30)
                 if self._closing:
                     break
-                await self.flush_cloud_sandbox_usage()
+                acked = await self.flush_cloud_sandbox_usage()
+                self._usage_stats['flushes'] += 1
+                self._usage_stats['last_error'] = None
+                if acked:
+                    self._usage_stats['acked_total'] += acked
+                    self._usage_stats['last_acked_at'] = _dt.datetime.now(_UTC).isoformat()
             except asyncio.CancelledError:
                 break
             except Exception as err:
+                self._usage_stats['failures'] += 1
+                self._usage_stats['last_error'] = type(err).__name__
                 self.ap.logger.warning(f'Cloud sandbox usage report failed ({type(err).__name__})')
 
     async def _require_validated_workspace_sandbox(
@@ -531,7 +550,7 @@ class BoxService:
         selection: WorkspaceSandboxSelection | None = None,
         *,
         may_create: bool = False,
-    ) -> None:
+    ) -> SandboxAdmissionGrant | None:
         if not self._available or self._closing:
             raise BoxRuntimeUnavailableError(
                 'Box runtime is not available. Configure an available Box backend before using Box features.'
@@ -552,7 +571,15 @@ class BoxService:
                     raise BoxAdmissionError('Cloud sandbox balance is unavailable')
                 if credits < selection.platform_config.min_balance_credits:
                     raise BoxAdmissionError('Insufficient credits to start cloud sandbox')
-            await self._admission.require(execution_context, credential_source=selection.credential_source)
+            return await self._admission.require(execution_context, credential_source=selection.credential_source)
+
+    async def custom_session_scope(self, context: TenantContext) -> bool:
+        execution = await self._validated_execution_context(context)
+        grant = await self._require_validated_workspace_sandbox(execution)
+        return bool(grant and grant.custom_scope)
+
+    async def assistant_session_name(self, context: TenantContext) -> str:
+        return 'assistant' if await self.custom_session_scope(context) else 'global'
 
     async def is_workspace_sandbox_available(self, context: TenantContext) -> bool:
         """Return tenant-specific availability for UI and tool discovery.
@@ -783,8 +810,6 @@ class BoxService:
             )
 
         submitted_session_id = str(payload.get('session_id', '') or '').strip()
-        if submitted_session_id and submitted_session_id != policy.logical_session_id:
-            raise BoxAdmissionError('Managed sandbox session_id is runtime-owned')
         byo = workspace_credentials and policy.required_backend == 'e2b'
         submitted_network = str(getattr(payload.get('network'), 'value', payload.get('network', 'off')) or 'off')
         if submitted_network != 'off' and not byo:
@@ -798,7 +823,7 @@ class BoxService:
             raise BoxValidationError('timeout_sec must be an integer')
         payload.update(
             {
-                'session_id': policy.logical_session_id,
+                'session_id': submitted_session_id or policy.logical_session_id,
                 'host_path': None,
                 'mount_path': '/workspace',
                 'extra_mounts': [],
@@ -883,12 +908,14 @@ class BoxService:
         backend = binding.spec.get('backend')
         e2b_config = binding.spec.get('e2b_config')
         spec_payload = {**binding.spec, **spec_payload, 'session_id': binding.session_id}
+        requested_timeout = spec_payload.get('timeout_sec')
         spec_payload.pop('expected_session_generation', None)
         if binding.session_generation is not None:
             spec_payload['expected_session_generation'] = binding.session_generation
         spec_payload.pop('backend', None)
         spec_payload.pop('e2b_config', None)
-        execution_context = await self._validated_execution_context(self._query_execution_context(query))
+        with perf.span('box.placement', run_id=binding.run_id):
+            execution_context = await self._validated_execution_context(self._query_execution_context(query))
         placement_ms = (time.perf_counter() - timing_started) * 1000
         artifact_mounts = []
         if prepare_artifacts:
@@ -928,9 +955,14 @@ class BoxService:
             self._record_error(exc, query)
             raise
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
+        generation = binding.session_generation
+        session_ref = hashlib.sha256(generation.encode()).hexdigest()[:16] if generation else None
         self.ap.logger.info(
             'LangBot Box request: '
-            f'query_id={query.query_id} '
+            f'query_id={query.query_id} session_ref={session_ref} '
+            f'requested_timeout_sec={requested_timeout if type(requested_timeout) is int else None} '
+            f'workspace_timeout_sec={workspace_timeout} '
+            f'policy_max_timeout_sec={self._admission_policy.max_timeout_sec if self._admission_policy else None} '
             f'spec={json.dumps(self._summarize_spec(spec), ensure_ascii=False)}'
         )
         telemetry_features.increment(self.ap, 'sandbox', 'execs', query=query)
@@ -942,10 +974,11 @@ class BoxService:
         binding.needs_file_cleanup = True
         try:
             try:
-                result = await self.client.execute(
-                    spec,
-                    action_context=self._action_context(execution_context),
-                )
+                with perf.span('box.client', run_id=binding.run_id):
+                    result = await self.client.execute(
+                        spec,
+                        action_context=self._action_context(execution_context),
+                    )
             except BoxError as exc:
                 if not artifact_mounts:
                     raise
@@ -955,18 +988,25 @@ class BoxService:
                     raise
                 artifact_cache_miss = True
                 artifact_prepare_started = time.perf_counter()
-                await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
+                with perf.span('box.artifacts', run_id=binding.run_id):
+                    await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
                 artifact_prepare_ms = (time.perf_counter() - artifact_prepare_started) * 1000
-                result = await self.client.execute(spec, action_context=self._action_context(execution_context))
+                with perf.span('box.client', run_id=binding.run_id, operation='retry'):
+                    result = await self.client.execute(spec, action_context=self._action_context(execution_context))
             rpc_ms = (time.perf_counter() - rpc_started) * 1000
             # A placement may be cut over while a long-running sandbox call is
             # in flight.  Never accept a result produced by the superseded
             # generation.  Runtime-side generation fencing prevents new work;
             # this second Core check closes the response race.
             post_started = time.perf_counter()
-            await self._validated_execution_context(execution_context)
+            with perf.span('box.revalidate', run_id=binding.run_id):
+                await self._validated_execution_context(execution_context)
         except BoxError as exc:
             self._record_error(exc, query)
+            if isinstance(exc, (BoxQueueFullError, BoxQueueTimeoutError)):
+                from ..i18n import t
+
+                raise type(exc)(t('Sandbox is busy; try again later.')) from exc
             raise
         post_ms = (time.perf_counter() - post_started) * 1000
         self.ap.logger.info(
@@ -1849,11 +1889,17 @@ class BoxService:
         from .settings import WorkspaceLimits
 
         try:
-            return WorkspaceLimits.model_validate(config.get('workspace_limit_caps') or {}).model_dump(
+            caps = WorkspaceLimits.model_validate(config.get('workspace_limit_caps') or {}).model_dump(
                 exclude_none=True
             )
         except pydantic.ValidationError:
             raise BoxValidationError('Invalid deployment workspace limit caps') from None
+        if self._cloud_managed and self._admission_policy is not None:
+            ceiling = min(self._admission_policy.max_timeout_sec, self.profile.max_timeout_sec)
+            if 'timeout_sec' in self.profile.locked:
+                ceiling = min(ceiling, self.profile.timeout_sec)
+            caps['timeout_sec'] = min(ceiling, caps.get('timeout_sec', ceiling))
+        return caps
 
     def workspace_limit_defaults(self, *, session_ttl_sec: int | None = None) -> dict:
         caps = self.workspace_limit_caps()
@@ -1904,7 +1950,14 @@ class BoxService:
     def _limit_capabilities(self, item: dict) -> dict:
         capabilities = dict(item.get('limit_capabilities') or {})
         if self._cloud_managed:
-            return dict.fromkeys(_WORKSPACE_LIMIT_KEYS, False)
+            managed = dict.fromkeys(_WORKSPACE_LIMIT_KEYS, False)
+            managed['timeout_sec'] = (
+                self._admission_policy is not None
+                and item.get('name') == self._admission_policy.required_backend
+                and capabilities.get('timeout_sec') is True
+                and 'timeout_sec' not in self.profile.locked
+            )
+            return managed
         for key in getattr(self.profile, 'locked', ()):
             capabilities[key] = False
         capabilities['workspace_quota_mb'] = (
@@ -2204,7 +2257,6 @@ class BoxService:
             else:
                 payload['credential_source'] = 'local'
         if self._cloud_managed:
-            payload['session_id'] = self._admission_policy.logical_session_id
             return payload
 
         if selection.limits.get('config'):
@@ -2245,7 +2297,12 @@ class BoxService:
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')
         spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
-        return await self.client.create_session(spec, action_context=self._action_context(execution_context))
+        try:
+            return await self.client.create_session(spec, action_context=self._action_context(execution_context))
+        except (BoxQueueFullError, BoxQueueTimeoutError) as exc:
+            from ..i18n import t
+
+            raise type(exc)(t('Sandbox is busy; try again later.')) from exc
 
     async def start_managed_process(
         self,
@@ -2388,10 +2445,6 @@ class BoxService:
         return truncated[: self.output_limit_chars], True
 
     def _summarize_spec(self, spec: BoxSpec) -> dict:
-        cmd = spec.cmd.strip()
-        if len(cmd) > 400:
-            cmd = f'{cmd[:397]}...'
-
         return {
             'session_id': spec.session_id,
             'workdir': spec.workdir,
@@ -2406,26 +2459,18 @@ class BoxService:
             'pids_limit': spec.pids_limit,
             'read_only_rootfs': spec.read_only_rootfs,
             'workspace_quota_mb': spec.workspace_quota_mb,
-            'env_keys': sorted(spec.env.keys()),
-            'cmd': cmd,
+            'env_count': len(spec.env),
         }
 
     def _summarize_result(self, result: BoxExecutionResult) -> dict:
-        stdout_preview = result.stdout[:200]
-        stderr_preview = result.stderr[:200]
-        if len(result.stdout) > 200:
-            stdout_preview = f'{stdout_preview}...'
-        if len(result.stderr) > 200:
-            stderr_preview = f'{stderr_preview}...'
-
         return {
             'session_id': result.session_id,
             'backend': result.backend_name,
             'status': result.status.value,
             'exit_code': result.exit_code,
             'duration_ms': result.duration_ms,
-            'stdout_preview': stdout_preview,
-            'stderr_preview': stderr_preview,
+            'stdout_chars': len(result.stdout),
+            'stderr_chars': len(result.stderr),
         }
 
     def _local_config(self) -> dict:
@@ -2577,6 +2622,39 @@ class BoxService:
         if self._cloud_managed:
             return self._admission_policy is not None and selected == self._admission_policy.required_backend
         return selected == 'docker'
+
+    def runtime_readiness_url(self) -> str | None:
+        """HTTP readiness URL of an external Box Runtime, or None for stdio."""
+
+        connector = self._runtime_connector
+        if connector is None or not self._enabled or not connector.uses_websocket():
+            return None
+        return f'{connector.ws_relay_base_url.rstrip("/")}/readyz'
+
+    def runtime_ops_summary(self) -> dict:
+        """Instance-level Core view of Box for the Cloud ops channel, without tenant data."""
+
+        error_types = collections.Counter(str(error.get('type') or 'unknown') for error in self._recent_errors)
+        backend_info = self._runtime_backend_info or {}
+        return {
+            'enabled': self._enabled,
+            'available': self._available,
+            'reconnecting': self._reconnecting,
+            'connector_error': self._connector_error[:200] if self._connector_error else None,
+            'managed_admission_required': self._cloud_managed,
+            'admission_required_backend': (
+                self._admission_policy.required_backend if self._admission_policy is not None else None
+            ),
+            'profile': getattr(self.profile, 'name', None),
+            'runtime_backend': backend_info.get('name'),
+            'runtime_max_sessions': self._runtime_max_sessions,
+            'metering_ready': self._metering_ready,
+            'usage_reporting': dict(self._usage_stats),
+            'recent_errors': {
+                'buffered': len(self._recent_errors),
+                'by_type': dict(error_types),
+            },
+        }
 
     async def get_backend_status(self) -> dict:
         """Return instance-level backend readiness without tenant resource data."""

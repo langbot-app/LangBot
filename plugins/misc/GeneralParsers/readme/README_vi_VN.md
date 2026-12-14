@@ -83,6 +83,14 @@ Siêu dữ liệu bộ phân tích cú pháp PDF gần đây bao gồm các trư
 - `vision_scanned_pages_count` (số trang quét thị giác)
 - `vision_images_described_count` (số hình ảnh được mô tả thị giác)
 
+## Theo dõi quá trình phân tích
+
+Sau khi nhập tài liệu, mở **Parser Observability** trong WebUI và chọn **Refresh** để xem số lượt phân tích, thời gian xử lý, tỷ lệ lỗi, định dạng tệp và mức sử dụng mô hình thị giác kể từ lần đặt lại gần nhất. Quá trình phân tích tệp vẫn có thể thành công khi một tác vụ thị giác gặp lỗi.
+
+Danh sách phân tích gần đây và danh sách lỗi lưu tối đa 80 bản ghi mỗi danh sách. Tìm theo tên tệp, định dạng hoặc thông báo lỗi rồi chọn **Details** để xem chi tiết. Lịch sử chỉ lưu siêu dữ liệu vận hành, không lưu nội dung tệp hoặc văn bản đã trích xuất.
+
+Số liệu thống kê được lưu trong bộ nhớ của từng bản cài đặt. Khởi động lại tiến trình xử lý hoặc xác nhận **Clear data** sẽ đặt lại bộ đếm và xóa cả hai danh sách mà không ảnh hưởng đến tài liệu trong cơ sở tri thức.
+
 ## Phát triển
 
 ```bash

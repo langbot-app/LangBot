@@ -6532,6 +6532,27 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/wxoa" />
   </url>
   <url>
+    <loc>https://langbot.app/docs/en/usage/platforms/zalo</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/zalo" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/zalo" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/zalo" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/zalo" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/zh/usage/platforms/zalo</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/zalo" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/zalo" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/zalo" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/zalo" />
+  </url>
+  <url>
+    <loc>https://langbot.app/docs/ja/usage/platforms/zalo</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/platforms/zalo" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/platforms/zalo" />
+    <xhtml:link rel="alternate" hreflang="ja" href="https://langbot.app/docs/ja/usage/platforms/zalo" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://langbot.app/docs/en/usage/platforms/zalo" />
+  </url>
+  <url>
     <loc>https://langbot.app/docs/en/usage/sandbox/config</loc>
     <xhtml:link rel="alternate" hreflang="en" href="https://langbot.app/docs/en/usage/sandbox/config" />
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://langbot.app/docs/zh/usage/sandbox/config" />

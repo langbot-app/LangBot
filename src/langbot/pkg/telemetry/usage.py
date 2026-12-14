@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import contextvars
 import re
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -40,6 +41,8 @@ SCHEMA = {
     'ugc.library.browse': ('kind',),
     'ugc.prompt.apply': ('kind',),
     'ugc.install': ('type', 'source', 'outcome', 'unfilled'),
+    # Why an install failed: the error's code, or its class when it has none.
+    'ugc.install.failure': ('type', 'source', 'transport', 'err'),
     'workflow.run': ('trigger', 'outcome'),
     'workflow.step': ('step', 'outcome'),
     'workflow.step.detail': ('step', 'detail', 'outcome'),
@@ -88,7 +91,8 @@ SCHEDULE_REASONS = (
     'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported '
     'runtime_disconnected runtime_error script_failed session_banned stop stop_command '
     'task_concurrency_limit task_not_active timeout user_archived user_cancelled '
-    'workflow_delivery_failed workflow_disabled workflow_failed workflow_invalid workflow_not_found '
+    'workflow_changed workflow_delivery_failed workflow_disabled workflow_failed workflow_invalid '
+    'workflow_message_start_required workflow_not_found workflow_receipt_unknown '
     'workflow_service_unavailable workflow_start_deleted workspace_concurrency_limit'
 ).split()
 SCHEDULE_CADENCES = ('once', 'interval', 'cron')
@@ -119,6 +123,7 @@ ENUMS = {
     'kind': ('messaging', 'agent', 'workflow', 'other'),
     'source': ('market', 'community', 'local', 'github', 'other'),
     'unfilled': ('yes', 'no'),
+    'transport': ('stdio', 'remote', 'none'),
 }
 SPAN = ('<1s', '<10s', '<60s', '<5m', '>=5m')
 # Values of the workflow and assistant metrics; anything else becomes 'other'.
@@ -251,7 +256,7 @@ def normalize(metric: str, dims: dict) -> tuple:
             allowed = ENUMS[name]
             if name == 'outcome' and metric != 'kb.file.ingest':
                 allowed = ('ok', 'failed')
-            if name == 'type' and metric == 'ugc.install':
+            if name == 'type' and metric.startswith('ugc.install'):
                 allowed = ('plugin', 'mcp', 'skill', 'workflow')
             value = value if value in allowed else 'other'
         values.append(value)
@@ -407,6 +412,20 @@ def observe_runtime(metric):
     return decorate
 
 
+def install_failed(ap, workspace_uuid, content_type, source, transport='none') -> None:
+    """Count why the install being unwound failed. Call it while its exception is propagating."""
+    try:
+        error = sys.exc_info()[1]
+        if error is None:
+            return
+        code = getattr(error, 'code', None)
+        if not isinstance(code, str) or not code or not ERROR.fullmatch(code):
+            code = type(error).__name__
+        inc(ap, workspace_uuid, 'ugc.install.failure', type=content_type, source=source, transport=transport, err=code)
+    except Exception:
+        pass
+
+
 def observe_install(content_type, source):
     def decorate(fn):
         @functools.wraps(fn)
@@ -414,10 +433,12 @@ def observe_install(content_type, source):
             outcome = 'failed'
             resolved_source = install_source.get() or source
             unfilled = 'no'
+            transport = 'none'
             if content_type == 'mcp':
                 data = args[0] if args else kwargs.get('mcp_data', {})
                 resolved_source = 'community' if data.get('source') == 'community' else source
                 unfilled = 'yes' if data.get('required_inputs') else 'no'
+                transport = 'stdio' if (data.get('mode') or 'stdio') == 'stdio' else 'remote'
             try:
                 result = await fn(self, context, *args, **kwargs)
                 outcome = 'ok'
@@ -432,6 +453,10 @@ def observe_install(content_type, source):
                     outcome=outcome,
                     unfilled=unfilled,
                 )
+                if outcome == 'failed':
+                    install_failed(
+                        self.ap, getattr(context, 'workspace_uuid', None), content_type, resolved_source, transport
+                    )
 
         return observed
 

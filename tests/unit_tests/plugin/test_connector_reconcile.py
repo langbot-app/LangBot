@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import io
 import json
+import weakref
 import zipfile
 from contextlib import nullcontext
 from dataclasses import replace
@@ -1674,6 +1675,88 @@ async def test_rag_dispatch_rechecks_settings_after_runtime_update():
     with pytest.raises(PluginNotInstalledError):
         await connector.call_rag_retrieve('author/plugin-01', {}, context=ExecutionContext(**vars(binding)))
     connector.handler.retrieve_knowledge.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['success', 'failure', 'cancel'])
+async def test_finished_query_releases_settings_without_losing_task_history(outcome):
+    from langbot.pkg.core.taskmgr import AsyncTaskManager
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+
+    connector = shared_connector([], {})
+    connector.ap.event_loop = asyncio.get_running_loop()
+    manager = AsyncTaskManager(connector.ap)
+    context = ExecutionContext(
+        instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1, query_uuid='query-a'
+    )
+    started = asyncio.Event()
+    refs = []
+
+    def cache_settings():
+        setting = PluginSetting()
+        refs.append(weakref.ref(setting))
+        connector._cache_workspace_settings(context, [setting])
+
+    async def query():
+        cache_settings()
+        connector._invalidate_workspace_caches('workspace-a')
+        cache_settings()
+        started.set()
+        if outcome == 'cancel':
+            await asyncio.Future()
+        if outcome == 'failure':
+            raise ValueError('query failed')
+        return 'ok'
+
+    wrapper = manager.create_task(query(), kind='query', workspace_uuid='workspace-a')
+    wrapper.task_context.trace('saved progress')
+    await asyncio.wait_for(started.wait(), timeout=2)
+    if outcome == 'cancel':
+        assert refs[-1]() is not None
+        manager.cancel_task(wrapper.id)
+        with pytest.raises(asyncio.CancelledError):
+            await wrapper.task
+    elif outcome == 'failure':
+        with pytest.raises(ValueError, match='query failed'):
+            await wrapper.task
+    else:
+        assert await wrapper.task == 'ok'
+    await asyncio.sleep(0)  # Let completion callbacks run.
+    assert manager.get_task_by_id(wrapper.id, workspace_uuid='workspace-a') is wrapper
+    record = wrapper.to_dict()
+    assert 'saved progress' in record['task_context']['log']
+    runtime = record['runtime']
+    assert runtime['done']
+    if outcome == 'success':
+        assert runtime['result'] == 'ok'
+    elif outcome == 'failure':
+        assert runtime['exception'] == 'query failed'
+    else:
+        assert wrapper.task.cancelled()
+    assert all(ref() is None for ref in refs)
+
+
+@pytest.mark.asyncio
+async def test_workspace_sync_child_query_does_not_replace_parent_cache():
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+
+    connector = shared_connector([], {})
+    parent = ExecutionContext(
+        instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1, query_uuid='parent'
+    )
+    connector._cache_workspace_settings(parent, [])
+
+    async def child():
+        assert connector._cached_workspace_settings(parent) == []
+        setting = PluginSetting()
+        connector._cache_workspace_settings(replace(parent, query_uuid='child'), [setting])
+        return weakref.ref(setting)
+
+    task = asyncio.create_task(child())
+    ref = await task
+    await asyncio.sleep(0)
+    assert ref() is None
+    assert connector._cached_workspace_settings(parent) == []
 
 
 @pytest.mark.asyncio

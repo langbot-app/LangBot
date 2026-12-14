@@ -70,7 +70,7 @@ Click a start to set its trigger:
 | --- | --- |
 | Message | In a bot's **event routes**, point `message.received` at the workflow. The bot's access rules, rate limits and output settings still apply. |
 | Command | For example `/weather Beijing`. Set aliases, arguments (split by spaces, the last one takes the rest), admins only, and which bots offer it. Commands are listed in `/help` with system and plugin commands; system commands win name clashes, then plugin commands. A missing argument gets a usage reply. Commands need no route; for group members to send one without @-mentioning the bot, turn on **Reply to commands in groups without @** in the bot's Plugins & commands tab. |
-| Schedule | Every day, on chosen weekdays, every N minutes, once, or a cron expression, in the workflow time zone. The start panel shows the next run and recent results, and can run it now or pause it. Choose the bot that sends and the chats to send to; each chat gets its own run and **Reply** goes to that chat. Each schedule start also appears under **Schedules** in the sidebar, where you can see its runs, pause it or run it now. |
+| Schedule | Every day, on chosen weekdays, every N minutes, once, or a cron expression, in the workflow time zone. For example, if you set a 45-minute interval at 01:50 and the clock jumps from 01:59 to 03:00, the first run is at 03:00. The start panel shows the next run and recent results, and can run it now or pause it. Choose the bot that sends and the chats to send to; each chat gets its own run and **Reply** goes to that chat. Each schedule start also appears under **Schedules** in the sidebar, where you can see its runs, pause it or run it now. |
 | Platform event | Every standard event: messages edited, recalled or reacted to; members joining, leaving or muted and group info changes; friend requests, new and removed friends; the bot invited to, removed from or muted in a group; feedback; plus platform-specific events (such as WeCom customer service sessions). You can also choose a whole group (for example "Groups · all events"); each event shows which of your bots send it. Event fields such as the member name or request ID are outputs of the start. Also point these events at the workflow in the bot's event routes; a route lists only workflows that handle its event. |
 | Webhook | Another system `POST`s a JSON object to the generated URL; it is the "Request body" output of this start. The URL contains a secret, so keep it private. |
 
@@ -93,7 +93,7 @@ Click a start to set its trigger:
 | Logic & data | Constant | A named text, number or yes/no for later steps. Use the same name in different branches and one later step gets whichever ran |
 | Logic & data | Convert | Turn one value into another: replace by table, find a phone number, email or link, fill in when empty, replace text, split or join lists, arithmetic, rounding, current time… |
 | Logic & data | Random | Pick one, a random number, or the same pick per person per day (daily fortune) |
-| Logic & data | Remember | Set, add, append, remove or forget values for this run, each user, this chat, each group, each user of this bot or the whole workflow. They can expire at the end of the day or after some hours: sign-ins, daily limits, leaderboards |
+| Logic & data | Remember | Set, add, append, remove or forget values for this run, each user, this chat, each group, each user of this bot or the whole workflow. Values can expire at local midnight or after a set number of elapsed hours, even across clock changes: sign-ins, daily limits, leaderboards |
 | Logic & data | Chat history | Recent messages of this conversation or group, e.g. for summaries |
 | Logic & data | Code | Python in the sandbox (up to 10 seconds); needs Box |
 | Logic & data | Loop | Runs the steps under "Each item" once for every item of a list (an earlier result, lines of text, or a number of times), which they read as "Current item"; then the flow goes on under "After the loop", where "Results of each pass" holds what the last step of every pass produced. Up to 500 items |
@@ -119,7 +119,7 @@ Conditions offer the comparisons that fit:
 - Values with few possibilities, such as the chat type or a category, are picked from a list.
 - Dragging a variable onto a condition replaces what it compares, and the comparison follows.
 
-A yes/no inserted into text reads as "Yes" or "No" in the Workspace's message language. HTTP requests and bot actions still receive `true` or `false`.
+A yes/no inserted into text reads as "Yes" or "No" in the Workspace's message language. HTTP requests and bot actions still receive `true` or `false`. Conditions and boolean conversions recognize these localized answers, including “Sim” and “Não” in Brazilian Portuguese.
 
 ## Example: one reply for group and private chats
 
@@ -194,3 +194,15 @@ Inserted variables look like `{{ step_id.result }}`. Remembered values are `{{ m
 ## Activity notices
 
 Activity notices are configured only on Chats. Standalone Agents do not send them. Workflow Agent nodes do not automatically send tool-call or knowledge-search notices; inspect execution records for internal details. Add explicit reply steps to report progress to users. When a workflow calls a Chat, that Chat uses its own activity settings. Legacy `graph.activity` and `config.agent.activity` fields are ignored.
+
+## Limit simultaneous runs of an Agent
+
+In **Processors**, open an Agent and set **Concurrent runs**. Use 1 to run one request at a time, 2–64 to allow parallel runs, or 0 (the default) to keep the existing unlimited behavior. Bot messages, debug requests, schedules and workflows calling the same saved Agent in one workspace share its limit. An inline Agent step has no saved Agent identity and does not share that queue.
+
+Additional runs wait in arrival order at Runner admission. Check the Agent’s run history for **Waiting in queue**. Debugging also shows the wait and lets you stop the run. Waiting counts toward the existing timeout. Separate server processes enforce their own limits.
+
+## Run a workflow on a schedule
+
+An enabled workflow can receive text through its message start. The task collects the reply without sending a chat message. Tools, requests and writes execute for real. Check their permissions and effects first.
+
+Plugins can submit a `workflow` action through `schedule.create` with `workflow_uuid` and a nonempty `input_text`. Optionally pass `updated_at` from `workflow.list` as `expected_updated_at` to stop execution after an edit. Omit bot, targets and explicit start IDs. Read the execution ID, answer and step summaries from the JSON in `schedule.runs` field `result_summary`.

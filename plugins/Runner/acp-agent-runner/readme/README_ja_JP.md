@@ -4,6 +4,10 @@
 
 Agent Client Protocol 対応のコーディングエージェントを LangBot Runner として実行します。
 
+## スケジュール実行
+
+Core のスケジューラーから `schedule.triggered` を受けると、Runner は依頼内容と依頼元をユーザーレベルのデータとしてこのターンに渡します。ツールや権限は追加されません。内部タスクでは成果だけを返すよう求めます。スケジューラーが無応答を許可した場合のみ、モデルに `[NO_REPLY]` を案内します。無人実行の前に実行アカウントと作業ディレクトリを確認してください。
+
 ## パッケージ情報
 
 - **Runner ID**: `plugin:langbot-team/ACPAgentRunner/default`

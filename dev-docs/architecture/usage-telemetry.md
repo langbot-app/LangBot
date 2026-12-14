@@ -8,6 +8,12 @@
 
 原则：不新增上报请求，也不新增原始上报行。用量计数放在进程内存里，作为差值随现有 `instance_heartbeat` 一起发送。不采集任何用户内容：KB、文件、prompt 的名称，query，文件名，URL 和错误 message 都不发。
 
+### 心跳采集边界
+
+`Application.run()` 在各管理器初始化后组装 `RuntimeHeartbeatSource`，向心跳循环注入 `HeartbeatSource` 和发送函数。每轮重新读取活跃工作区和已加载资源。Cloud 对每个运行时注册表只遍历一次，再按工作区汇总。自部署实例保留数据库计数。配置类统计继续通过租户作用域和一小时缓存读取。告警模块只记录生效开关和渠道。
+
+`telemetry/heartbeat.py` 负责组装匿名报文、调度和发送确认。增加指标时，由资源所属模块提供公开的统计接口，在 Core 中组装工作区快照。禁止向心跳循环传入整个 `Application`。模块依赖检查通过 `application_service_access` 限制服务查找，目前仅发送器保留工作区上报身份解析所需的两个服务。
+
 ### 1. heartbeat 新增字段（`features` 内）
 
 ```jsonc
@@ -55,6 +61,7 @@
 | `ugc.library.browse` | kind | messaging/agent/other |
 | `ugc.prompt.apply` | kind | 同上 |
 | `ugc.install` | type, source, outcome, unfilled | type = plugin/mcp/skill；source = market/community/local/github/other；outcome = ok/failed；unfilled = yes/no（仅 MCP 有意义，其他填 no） |
+| `ugc.install.failure` | type, source, transport, err | 每次安装失败时与 `ugc.install`（outcome=failed）同时记一次。transport = stdio/remote（仅 MCP），其他为 none；err = 异常自带的 `code`（如 `mcp_stdio_disabled`、`extension_limit`），没有或不合规时取异常类名。不含错误消息、地址和参数 |
 | `alert.state` | enabled, channel | enabled = yes/no；channel = auto/instance/space/off |
 | `alert.settings.update` | enabled, channel | 同上 |
 | `alert.incident` | rule, event | rule = pipeline_failures/model_failures/bot_offline/other；event = opened/resolved |

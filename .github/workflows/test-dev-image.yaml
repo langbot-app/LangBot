@@ -11,6 +11,10 @@ on:
 jobs:
   test-dev-image:
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: docker-compose.yaml:compose.ci.yaml
+      SPACE__DISABLE_TELEMETRY: 'true'
+      ANONYMIZED_TELEMETRY: 'False'
     # Only run if the build workflow succeeded
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     
@@ -31,7 +35,13 @@ jobs:
 
       - name: Start Docker Compose
         working-directory: ./docker
-        run: docker compose up -d
+        shell: bash
+        run: |
+          docker compose config --format json | jq -e '
+            .services.langbot.environment |
+            .SPACE__DISABLE_TELEMETRY == "true" and .ANONYMIZED_TELEMETRY == "False"
+          ' >/dev/null
+          docker compose up -d
 
       - name: Wait and Test API
         run: |

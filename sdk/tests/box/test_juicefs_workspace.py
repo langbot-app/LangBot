@@ -3,6 +3,7 @@
 The isolated real-mount job exercises the kernel, native quotas and fresh clients.
 """
 
+import asyncio
 import json
 import logging
 import sys
@@ -98,6 +99,37 @@ async def mounted(tmp_path, monkeypatch):
         yield runtime, backend, ctx, spec(ctx, workspace_quota_mb=1), root
     finally:
         await stop(runtime)
+
+
+async def test_active_mount_status_does_not_wait_for_guest_command(mounted):
+    rt, backend, ctx, req, _ = mounted
+    entered, release = asyncio.Event(), asyncio.Event()
+    execute = backend.exec
+
+    async def hold_command(session, command):
+        entered.set()
+        await release.wait()
+        return await execute(session, command)
+
+    backend.exec = hold_command
+    command = asyncio.create_task(rt.execute(req, ctx))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        status = await asyncio.wait_for(
+            rt.get_durable_workspace("assistant", ctx), timeout=5
+        )
+        assert status["running"] and status["size_bytes"] == 8192
+    finally:
+        release.set()
+        await command
+
+
+async def test_active_mount_status_rejects_an_older_placement(mounted):
+    rt, _, old, _, _ = mounted
+    current = context(generation=2)
+    await rt.create_session(spec(current, workspace_quota_mb=1), current)
+    with pytest.raises(BoxSessionConflictError, match="placement"):
+        await rt.get_durable_workspace("assistant", old)
 
 
 async def test_missing_or_changed_storage_cannot_replace_an_existing_workspace(

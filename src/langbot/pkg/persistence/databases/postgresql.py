@@ -3,7 +3,8 @@ from __future__ import annotations
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
-from .. import alembic_runner, database
+from ...utils import perf
+from .. import alembic_runner, database, perf_events
 from ..postgresql_url import normalize_asyncpg_url
 
 
@@ -13,6 +14,19 @@ MAX_POOL_RECYCLE_SECONDS = 86_400
 MAX_STATEMENT_TIMEOUT_MS = 300_000
 MAX_LOCK_TIMEOUT_MS = 60_000
 MAX_IDLE_TRANSACTION_TIMEOUT_MS = 300_000
+
+
+def _ping_asyncpg(connection, _record, _proxy):
+    """Probe a pooled connection in one simple query before the tenant transaction."""
+    try:
+        # No parameters or prepared statement. The asyncpg dialect's normal
+        # ping needs BEGIN, a probe and ROLLBACK for transaction poolers.
+        with perf.span('db.ping'):
+            connection.run_async(lambda driver: driver.execute('SELECT 1'))
+    except Exception as exc:
+        if connection.driver_connection.is_closed():
+            raise sqlalchemy.exc.InvalidatePoolError('PostgreSQL checkout disconnected') from exc
+        raise
 
 
 @database.manager_class('postgresql')
@@ -63,17 +77,22 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
                     port=postgresql_config.get('port', 5432),
                     database=postgresql_config.get('database', 'postgres'),
                 )
+        # Keep the same 20-connection ceiling, but reuse burst connections in OSS.
+        # A partial operator override retains the historical default for its peer.
+        warm_pool = self.persistence_mode == 'oss_compat' and not {'pool_size', 'max_overflow'}.intersection(
+            postgresql_config
+        )
         self.pool_size = self._pool_integer(
             postgresql_config,
             'pool_size',
-            10,
+            20 if warm_pool else 10,
             minimum=1,
             maximum=MAX_POOL_CONNECTIONS,
         )
         self.max_overflow = self._pool_integer(
             postgresql_config,
             'max_overflow',
-            10,
+            0 if warm_pool else 10,
             minimum=0,
             maximum=MAX_POOL_CONNECTIONS,
         )
@@ -126,15 +145,19 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
                     'idle_in_transaction_session_timeout': str(self.idle_transaction_timeout_ms),
                 }
             }
+        simple_ping = self.persistence_mode == 'oss_compat' and engine_url.drivername == 'postgresql+asyncpg'
         self.engine = sqlalchemy_asyncio.create_async_engine(
             engine_url,
             pool_size=self.pool_size,
             max_overflow=self.max_overflow,
             pool_timeout=self.pool_timeout_seconds,
             pool_recycle=self.pool_recycle_seconds,
-            pool_pre_ping=True,
+            pool_pre_ping=not simple_ping,
             **({'connect_args': connect_args} if connect_args else {}),
         )
+        if simple_ping:
+            sqlalchemy.event.listen(self.engine.sync_engine, 'checkout', _ping_asyncpg)
+        perf_events.install(self.engine)
 
     def resource_stats(self) -> dict[str, int]:
         """Return aggregate pool gauges without exposing connection details."""

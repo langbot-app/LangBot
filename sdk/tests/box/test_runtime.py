@@ -40,6 +40,8 @@ from langbot_plugin.box.models import (
 )
 from langbot_plugin.box.runtime import BoxRuntime, _compute_extra_mounts_key
 from langbot_plugin.entities.io.context import ActionContext
+from langbot_plugin.utils import perf
+from langbot_plugin.utils.log import log_scope
 
 _UTC = dt.timezone.utc
 _CTX = ActionContext(
@@ -769,6 +771,50 @@ async def test_execute_creates_session_and_runs(logger):
     assert len(runtime._sessions) == 1
 
 
+@pytest.fixture
+def box_timings(monkeypatch):
+    rows = []
+    monkeypatch.setattr(perf, "_directory", "memory-only")
+    monkeypatch.setattr(perf, "_every", 1)
+    monkeypatch.setattr(perf, "_submit", rows.append)
+    with log_scope("private-trace"):
+        yield rows
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "status,exit_code,outcome",
+    [
+        (BoxExecutionStatus.COMPLETED, 0, "ok"),
+        (BoxExecutionStatus.COMPLETED, 1, "error"),
+        (BoxExecutionStatus.TIMED_OUT, None, "timeout"),
+    ],
+)
+async def test_execution_timings_exclude_payloads(
+    logger, status, exit_code, outcome, box_timings
+):
+    backend = FakeBackend(logger)
+    backend.exec_status = status
+    backend.exec_exit_code = exit_code
+    with mock.patch("os.getenv", return_value=""):
+        runtime = BoxRuntime(logger, backends=[backend])
+    with perf.span("box.execute"):
+        result = await runtime.execute(
+            _make_spec("private-session", cmd="private command"), action_context=_CTX
+        )
+    assert result.status == status
+    assert [r["name"] for r in box_timings] == [
+        "box.session",
+        "box.lock_wait",
+        "box.backend",
+        "box.execute",
+    ]
+    parent = box_timings[-1]
+    assert all(r["parent_span_id"] == parent["span_id"] for r in box_timings[:-1])
+    assert box_timings[2]["outcome"] == outcome
+    assert "private" not in json.dumps(box_timings)
+
+
 @pytest.mark.anyio
 async def test_execute_updates_last_used_at(logger):
     backend = FakeBackend(logger)
@@ -1100,7 +1146,7 @@ async def test_execute_cancel_clears_active_counter(logger):
 
 
 @pytest.mark.anyio
-async def test_cancelling_queued_execute_preserves_running_session(logger):
+async def test_cancelling_queued_execute_preserves_running_session(logger, box_timings):
     backend = FakeBackend(logger)
     started = asyncio.Event()
     release = asyncio.Event()
@@ -1127,6 +1173,8 @@ async def test_cancelling_queued_execute_preserves_running_session(logger):
     queued.cancel()
     with pytest.raises(asyncio.CancelledError):
         await queued
+    assert box_timings[-1]["name"] == "box.lock_wait"
+    assert box_timings[-1]["outcome"] == "cancelled"
     assert runtime._sessions["shared"] is old_session
     assert not old_session.closing
     assert runtime._active_exec_counts["shared"] == 1
@@ -2299,3 +2347,82 @@ async def test_bound_generation_rejects_recreated_box_with_reused_backend_name(l
         assert backend.started_sessions == 2
     finally:
         await runtime.shutdown()
+
+
+@pytest.mark.anyio
+async def test_runtime_facts_aggregate_sessions_without_identifiers(logger, tmp_path):
+    backend = FakeBackend(logger)
+    with mock.patch("os.getenv", return_value=""):
+        runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box")
+        await runtime.create_session(_make_spec("facts-a"), action_context=_CTX)
+        await runtime.create_session(_make_spec("facts-a"), action_context=_CTX)
+        facts = await runtime.get_runtime_facts()
+
+    assert facts["sessions"]["total"] == 1
+    assert facts["sessions"]["by_credential_source"] == {"local": 1}
+    assert facts["sessions"]["memory_mb_allocated"] > 0
+    assert facts["counters"] == {"session.started.local": 1}
+    assert facts["usage_outbox"] == {"pending": 0, "error": None}
+    assert facts["admission"]["required"] is False
+    assert facts["uptime_sec"] >= 0
+    serialized = json.dumps(facts)
+    assert "facts-a" not in serialized
+    assert "workspace" not in json.dumps(facts["sessions"])
+
+
+def test_bounded_counter_caps_distinct_keys():
+    from langbot_plugin.box.facts import BoundedCounter
+
+    counter = BoundedCounter(max_keys=2)
+    for key in ("a", "b", "c", "d", "a"):
+        counter.add(key)
+
+    assert counter.snapshot() == {"a": 2, "b": 1, "other": 2}
+
+
+@pytest.mark.anyio
+async def test_runtime_facts_count_running_platform_units(logger, tmp_path):
+    runtime = BoxRuntime(logger, backends=[FakeBackend(logger)], data_dir=tmp_path)
+    try:
+        for name, source, cpu, memory in [
+            ("standard", "platform", 1, 512),
+            ("cpu", "platform", 1.5, 512),
+            ("memory", "platform", 1, 1025),
+            ("paused", "platform", 2, 1024),
+            ("byo", "workspace", 4, 2048),
+        ]:
+            await runtime.create_session(_make_spec(name), action_context=_CTX)
+            info = runtime._sessions[name].info
+            info.credential_source, info.cpus, info.memory_mb = source, cpu, memory
+        runtime._paused_session_ids.add("paused")
+        facts = await runtime.get_runtime_facts()
+        assert facts["sessions"]["platform_units_used"] == 6
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.anyio
+async def test_runtime_facts_collect_counters_from_every_backend_instance(
+    logger, tmp_path
+):
+    from langbot_plugin.box.e2b_backend import E2BSandboxBackend
+    from langbot_plugin.box.facts import BoundedCounter
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    default = FakeBackend(logger)
+    default.event_counts = BoundedCounter()
+    with mock.patch("os.getenv", return_value=""):
+        runtime = BoxRuntime(logger, backends=[default], data_dir=tmp_path / "box")
+    assert default.event_counts is runtime.backend_event_counts
+
+    # Cloud sessions run on a backend built for the session's connection config.
+    with mock.patch.object(E2BSandboxBackend, "initialize", mock.AsyncMock()):
+        per_session = await runtime._get_backend(
+            "e2b", e2b_config=E2BConnectionConfig(api_key="k")
+        )
+    assert per_session is not default
+    per_session.event_counts.add("command.success")
+    default.event_counts.add("resume.connected")
+
+    facts = await runtime.get_runtime_facts()
+    assert facts["backend_counters"] == {"command.success": 1, "resume.connected": 1}

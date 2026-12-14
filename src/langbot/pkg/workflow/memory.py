@@ -23,7 +23,9 @@ def expiry(value, now=None):
         end = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     else:
         try:
-            end = now + timedelta(hours=float(value))
+            # Hours measure elapsed time, even when the workflow clock changes.
+            start = now.astimezone(timezone.utc) if now.tzinfo is not None else now
+            end = start + timedelta(hours=float(value))
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError('The expiry must be a number of hours') from exc
     return end.astimezone(timezone.utc).replace(tzinfo=None)

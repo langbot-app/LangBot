@@ -1596,4 +1596,6 @@ export interface AssistantSandboxState {
   running?: boolean;
   size_bytes?: number;
   quota_bytes?: number;
+  /** Cloud: a temporary sandbox whose files are cleared once idle. */
+  ephemeral?: boolean;
 }

@@ -49,6 +49,9 @@ export function LanguageSelector({
     } else if (i18n.language === 'ru' || i18n.language === 'ru-RU') {
       setCurrentLanguage('ru-RU');
       localStorage.setItem('langbot_language', 'ru-RU');
+    } else if (i18n.language === 'pt' || i18n.language === 'pt-BR') {
+      setCurrentLanguage('pt-BR');
+      localStorage.setItem('langbot_language', 'pt-BR');
     } else {
       setCurrentLanguage('en-US');
       localStorage.setItem('langbot_language', 'en-US');
@@ -91,6 +94,11 @@ export function LanguageSelector({
           browserLanguage.startsWith('ru-')
         ) {
           detectedLanguage = 'ru-RU';
+        } else if (
+          browserLanguage === 'pt' ||
+          browserLanguage.startsWith('pt-')
+        ) {
+          detectedLanguage = 'pt-BR';
         } else {
           detectedLanguage = 'en-US';
         }
@@ -116,7 +124,7 @@ export function LanguageSelector({
       onValueChange={handleLanguageChange}
       onOpenChange={onOpenChange}
     >
-      <SelectTrigger className={triggerClassName || 'w-[140px]'}>
+      <SelectTrigger className={triggerClassName || 'w-[150px]'}>
         <Globe className="h-4 w-4 mr-2" />
         <SelectValue placeholder={t('common.language')} />
       </SelectTrigger>
@@ -129,6 +137,7 @@ export function LanguageSelector({
         <SelectItem value="vi-VN">Tiếng Việt</SelectItem>
         <SelectItem value="es-ES">Español</SelectItem>
         <SelectItem value="ru-RU">Русский</SelectItem>
+        <SelectItem value="pt-BR">Português</SelectItem>
       </SelectContent>
     </Select>
   );

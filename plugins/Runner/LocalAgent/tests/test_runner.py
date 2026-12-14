@@ -74,9 +74,7 @@ from pkg.context_pipeline import (
     ContextUsageAnchor,
     HostContextTokenCounter,
     LLMContextSummarizer,
-    estimate_message_tokens,
-    estimate_messages_tokens,
-    estimate_messages_tokens_with_anchor,
+    _chars_to_tokens,
     estimate_text_tokens,
     sanitize_provider_messages,
     usage_total_tokens,
@@ -101,6 +99,32 @@ from pkg.model_calling import (
 from pkg.rag import RagChunk, prune_redundant_memory_records, retrieve_rag_chunks
 
 # ==================== Fixtures ====================
+
+
+def estimate_message_tokens(message: Message) -> int:
+    """Deterministic token costs for the fake Host, including framing and media."""
+    tokens = _chars_to_tokens(len(message.role) + 8)
+    if isinstance(message.content, str):
+        tokens += estimate_text_tokens(message.content)
+    elif isinstance(message.content, list):
+        for item in message.content:
+            if item.type == "text" and item.text:
+                tokens += estimate_text_tokens(item.text)
+            elif item.type.startswith(("image", "file")):
+                payload_chars = len(item.image_base64 or "") + len(item.file_base64 or "")
+                descriptors = (item.image_url, item.file_url, item.file_name)
+                descriptor_tokens = sum(estimate_text_tokens(value) for value in descriptors if isinstance(value, str))
+                tokens += max(1600, _chars_to_tokens(payload_chars), descriptor_tokens)
+    tokens += estimate_text_tokens(message.name or "") + estimate_text_tokens(message.tool_call_id or "")
+    for call in message.tool_calls or []:
+        tokens += estimate_text_tokens(call.id) + estimate_text_tokens(call.type)
+        if call.function:
+            tokens += estimate_text_tokens(call.function.name) + estimate_text_tokens(call.function.arguments)
+    return tokens
+
+
+def estimate_messages_tokens(messages: list[Message]) -> int:
+    return sum(estimate_message_tokens(message) for message in messages)
 
 
 class FakeRunnerAPIProxy:
@@ -664,7 +688,8 @@ class TestContextCompaction:
         assert budget.keep_recent_tokens == DEFAULT_CONTEXT_KEEP_RECENT_TOKENS
         assert budget.summary_tokens == DEFAULT_CONTEXT_SUMMARY_TOKENS
 
-    def test_compactor_summarizes_old_history_and_keeps_recent_tail(self):
+    @pytest.mark.asyncio
+    async def test_compactor_summarizes_old_history_and_keeps_recent_tail(self):
         """Older history is summarized while recent context and current input remain."""
         history = [
             Message(role="user", content="old user " + "u" * 220),
@@ -680,7 +705,7 @@ class TestContextCompaction:
             summary_tokens=30,
         )
 
-        assembly = ContextCompactor(budget).compact(
+        assembly = await ContextCompactor(budget, token_counter=make_token_counter()).compact_async(
             prompt_messages=[Message(role="system", content="Static prompt")],
             history_messages=history,
             current_messages=current,
@@ -715,19 +740,29 @@ class TestContextCompaction:
 
         assert estimate_message_tokens(image_message) >= 1600
 
-    def test_usage_anchor_mixes_real_prefix_usage_with_tail_estimate(self):
+    @pytest.mark.asyncio
+    async def test_usage_anchor_mixes_real_prefix_usage_with_tail_estimate(self):
         """Provider usage is authoritative for the rendered prefix only."""
         messages = [
             Message(role="user", content="old"),
-            Message(role="assistant", content="answer"),
+            Message(
+                role="assistant",
+                content="answer",
+                tool_calls=[ToolCall(id="call-1", type="function", function=FunctionCall(name="echo", arguments="{}"))],
+            ),
             Message(role="tool", tool_call_id="call-1", content="tail"),
         ]
         anchor = ContextUsageAnchor(message_count=2, total_tokens=120, model_id="model-1")
 
-        assert estimate_messages_tokens_with_anchor(messages, anchor) == 120 + estimate_message_tokens(messages[2])
+        assembly = await ContextCompactor(
+            ContextBudget(), usage_anchor=anchor, token_counter=make_token_counter()
+        ).compact_messages_async(messages)
+        assert assembly.tokens_before == 120 + estimate_message_tokens(messages[2])
+        assert assembly.tokens_after == estimate_messages_tokens(messages)
         assert usage_total_tokens({"prompt_tokens": 10, "completion_tokens": 5}) == 15
 
-    def test_flat_compaction_recompacts_existing_summary_instead_of_piling_up(self):
+    @pytest.mark.asyncio
+    async def test_flat_compaction_recompacts_existing_summary_instead_of_piling_up(self):
         """Generated summaries are runtime history, not immutable prompt messages."""
         old_summary = Message(
             role="system",
@@ -753,7 +788,7 @@ class TestContextCompaction:
             summary_tokens=45,
         )
 
-        assembly = ContextCompactor(budget).compact_messages(messages)
+        assembly = await ContextCompactor(budget, token_counter=make_token_counter()).compact_messages_async(messages)
 
         summary_messages = [
             message
@@ -818,7 +853,8 @@ class TestContextCompaction:
         assert "old checkpoint sentinel" in prompt_text
         assert "new user context" in prompt_text
 
-    def test_compactor_can_transform_flat_runtime_messages(self):
+    @pytest.mark.asyncio
+    async def test_compactor_can_transform_flat_runtime_messages(self):
         """Follow-up turns can compact the loop's already-assembled message list."""
         messages = [
             Message(role="system", content="Static prompt"),
@@ -834,7 +870,7 @@ class TestContextCompaction:
             summary_tokens=40,
         )
 
-        assembly = ContextCompactor(budget).compact_messages(messages)
+        assembly = await ContextCompactor(budget, token_counter=make_token_counter()).compact_messages_async(messages)
 
         assert assembly.compacted is True
         assert assembly.messages[0].content == "Static prompt"
@@ -844,7 +880,8 @@ class TestContextCompaction:
         assert "recent user sentinel" in contents
         assert "recent assistant sentinel" in contents
 
-    def test_flat_compaction_keeps_current_user_when_prompt_exceeds_budget(self):
+    @pytest.mark.asyncio
+    async def test_flat_compaction_keeps_current_user_when_prompt_exceeds_budget(self):
         """A large system prompt must not evict the current user request."""
         messages = [
             Message(role="system", content="Large system context:\n" + ("policy note " * 120)),
@@ -857,12 +894,13 @@ class TestContextCompaction:
             summary_tokens=20,
         )
 
-        assembly = ContextCompactor(budget).compact_messages(messages)
+        assembly = await ContextCompactor(budget, token_counter=make_token_counter()).compact_messages_async(messages)
 
         assert assembly.messages[-1].role == "user"
         assert assembly.messages[-1].content == "current user sentinel"
 
-    def test_usage_anchor_can_trigger_compaction_when_local_estimate_is_low(self):
+    @pytest.mark.asyncio
+    async def test_usage_anchor_can_trigger_compaction_when_local_estimate_is_low(self):
         """Real provider usage can trip compaction before local estimates would."""
         messages = [
             Message(role="system", content="Static prompt"),
@@ -870,7 +908,7 @@ class TestContextCompaction:
             Message(role="assistant", content="old assistant sentinel"),
             Message(role="user", content="current request"),
         ]
-        local_tokens = estimate_messages_tokens_with_anchor(messages, None)
+        local_tokens = estimate_messages_tokens(messages)
         budget = ContextBudget(
             window_tokens=50,
             reserve_tokens=10,
@@ -878,17 +916,19 @@ class TestContextCompaction:
             summary_tokens=40,
         )
 
-        assembly = ContextCompactor(
+        assembly = await ContextCompactor(
             budget,
             usage_anchor=ContextUsageAnchor(message_count=3, total_tokens=160, model_id="model-1"),
-        ).compact_messages(messages)
+            token_counter=make_token_counter(),
+        ).compact_messages_async(messages)
 
         assert local_tokens <= budget.input_tokens
         assert assembly.tokens_before > budget.input_tokens
         assert assembly.compacted is True
         assert assembly.messages[-1].content == "current request"
 
-    def test_compaction_summary_preserves_machine_readable_refs(self):
+    @pytest.mark.asyncio
+    async def test_compaction_summary_preserves_machine_readable_refs(self):
         """Omitted file refs remain available after compaction."""
         tool_call = ToolCall(
             id="call-refs",
@@ -920,7 +960,7 @@ class TestContextCompaction:
             summary_tokens=80,
         )
 
-        assembly = ContextCompactor(budget).compact(
+        assembly = await ContextCompactor(budget, token_counter=make_token_counter()).compact_async(
             prompt_messages=[],
             history_messages=history,
             current_messages=[Message(role="user", content="current request")],
@@ -930,7 +970,8 @@ class TestContextCompaction:
         assert "<files>" in assembly.summary_message.content
         assert "path=/workspace/notes.md" in assembly.summary_message.content
 
-    def test_post_assembly_fit_keeps_context_under_input_budget(self):
+    @pytest.mark.asyncio
+    async def test_post_assembly_fit_keeps_context_under_input_budget(self):
         """Prompt, RAG, and current input are hard-bounded after assembly."""
         budget = ContextBudget(
             window_tokens=80,
@@ -939,7 +980,7 @@ class TestContextCompaction:
             summary_tokens=20,
         )
 
-        assembly = ContextCompactor(budget).compact(
+        assembly = await ContextCompactor(budget, token_counter=make_token_counter()).compact_async(
             prompt_messages=[Message(role="system", content="policy " * 200)],
             history_messages=[],
             rag_messages=[Message(role="user", content="rag " * 200)],
@@ -950,7 +991,8 @@ class TestContextCompaction:
         assert assembly.messages[-1].role == "user"
         assert "current sentinel" in assembly.messages[-1].content
 
-    def test_long_rag_is_trimmed_before_it_evicts_recent_history(self):
+    @pytest.mark.asyncio
+    async def test_long_rag_is_trimmed_before_it_evicts_recent_history(self):
         """RAG has a bounded budget before history and summary budgets are computed."""
         budget = ContextBudget(
             window_tokens=120,
@@ -960,7 +1002,8 @@ class TestContextCompaction:
         )
         rag_message = Message(role="system", content="rag noise " * 300)
 
-        assembly = ContextCompactor(budget).compact(
+        counter = make_token_counter()
+        assembly = await ContextCompactor(budget, token_counter=counter).compact_async(
             prompt_messages=[Message(role="system", content="Static prompt")],
             history_messages=[
                 Message(role="user", content="recent history sentinel"),
@@ -975,9 +1018,11 @@ class TestContextCompaction:
         assert "recent history sentinel" in contents
         assert "recent assistant sentinel" in contents
         assert assembly.diagnostics is not None
-        assert assembly.diagnostics.rag_tokens < estimate_message_tokens(rag_message)
+        details = await assembly.count_token_breakdown(counter)
+        assert details.rag_tokens < estimate_message_tokens(rag_message)
 
-    def test_flat_compaction_keeps_tool_turn_tail_when_prompt_exceeds_budget(self):
+    @pytest.mark.asyncio
+    async def test_flat_compaction_keeps_tool_turn_tail_when_prompt_exceeds_budget(self):
         """Tool follow-up turns keep the assistant tool call and tool results."""
         tool_call = ToolCall(
             id="call-1",
@@ -997,7 +1042,7 @@ class TestContextCompaction:
             summary_tokens=20,
         )
 
-        assembly = ContextCompactor(budget).compact_messages(messages)
+        assembly = await ContextCompactor(budget, token_counter=make_token_counter()).compact_messages_async(messages)
 
         assert any(message.role == "assistant" and message.tool_calls for message in assembly.messages)
         assert assembly.messages[-1].role == "tool"
@@ -1058,7 +1103,8 @@ class TestContextCompaction:
         assert [content.type for content in sanitized[0].content] == ["text"]
         assert sanitized[0].content[0].text == "visible user context"
 
-    def test_compactor_summarizes_history_when_prompt_and_current_exceed_budget(self):
+    @pytest.mark.asyncio
+    async def test_compactor_summarizes_history_when_prompt_and_current_exceed_budget(self):
         """A large prompt should not force all older facts to disappear."""
         messages = [
             Message(role="system", content="Large system context:\n" + ("policy note " * 120)),
@@ -1073,14 +1119,15 @@ class TestContextCompaction:
             summary_tokens=80,
         )
 
-        assembly = ContextCompactor(budget).compact_messages(messages)
+        assembly = await ContextCompactor(budget, token_counter=make_token_counter()).compact_messages_async(messages)
 
         assert assembly.summary_message is not None
         assert "qa_compaction_sentinel_7391" in assembly.summary_message.content
         assert assembly.messages[-1].role == "user"
         assert assembly.messages[-1].content == "what was the sentinel?"
 
-    def test_compaction_summary_preserves_full_critical_ref_under_tight_budget(self):
+    @pytest.mark.asyncio
+    async def test_compaction_summary_preserves_full_critical_ref_under_tight_budget(self):
         """Small summaries must not cut machine-readable refs in half."""
         messages = [
             Message(
@@ -1103,7 +1150,7 @@ class TestContextCompaction:
             summary_tokens=105,
         )
 
-        assembly = ContextCompactor(budget).compact_messages(messages)
+        assembly = await ContextCompactor(budget, token_counter=make_token_counter()).compact_messages_async(messages)
 
         assert assembly.summary_message is not None
         assert "<critical_refs>" in assembly.summary_message.content
@@ -1205,27 +1252,29 @@ class TestContextCompaction:
                 },
             }
         ]
-        budget = ContextBudget(
-            window_tokens=80,
-            reserve_tokens=20,
-            keep_recent_tokens=8,
-            summary_tokens=20,
-        )
-
-        assembly = await ContextCompactor(
-            budget,
-            token_counter=HostContextTokenCounter(fake_api, "model-1", large_tools),
-        ).compact_async(
+        overhead = await fake_api._count_tokens("model-1", [], large_tools)
+        budget = ContextBudget(window_tokens=overhead + 80, reserve_tokens=20, keep_recent_tokens=8, summary_tokens=20)
+        counter = HostContextTokenCounter(fake_api, "model-1", large_tools)
+        assembly = await ContextCompactor(budget, token_counter=counter).compact_async(
             prompt_messages=[Message(role="system", content="static policy " * 200)],
             history_messages=[],
             current_messages=[Message(role="user", content="current request must survive")],
         )
 
-        assert assembly.messages
-        assert assembly.messages[-1].role == "user"
         assert assembly.messages[-1].content == "current request must survive"
-        assert fake_api.count_tokens.await_args_list
-        assert all(call.kwargs.get("funcs") == [] for call in fake_api.count_tokens.await_args_list)
+        assert assembly.tokens_before > budget.input_tokens >= assembly.tokens_after
+        assert assembly.tokens_after == await fake_api._count_tokens("model-1", assembly.messages, large_tools)
+        assert fake_api.count_tokens.await_args_list[0].kwargs["funcs"] == large_tools
+        details = await assembly.count_token_breakdown(counter)
+        assert details.current_tokens == estimate_messages_tokens([assembly.messages[-1]])
+        assert await counter.count_slice(assembly.messages) == assembly.tokens_after - overhead
+
+        # Even an exact fit for the schemas alone must not evict the user input.
+        for room in (80, overhead):
+            with pytest.raises(ContextTokenCounterRequiredError, match="exceeds"):
+                await ContextCompactor(
+                    ContextBudget(window_tokens=room, reserve_tokens=0), token_counter=counter
+                ).compact_async(prompt_messages=[], history_messages=[], current_messages=assembly.messages[-1:])
 
     @pytest.mark.asyncio
     async def test_async_compaction_requires_host_token_counter(self):
@@ -1248,6 +1297,76 @@ class TestContextCompaction:
 
 class TestContextAssembler:
     """Tests for structured context assembly."""
+
+    @pytest.mark.asyncio
+    async def test_frame_reads_overlap_but_history_waits_for_checkpoint(self):
+        assembler = ContextAssembler(FakeRunnerAPIProxy(), make_context())
+        ready = [asyncio.Event() for _ in range(3)]
+        release = asyncio.Event()
+
+        async def read(index, value):
+            ready[index].set()
+            await release.wait()
+            return value
+
+        async def checkpoint():
+            return await read(0, None)
+
+        async def prompt():
+            return await read(1, [])
+
+        async def retrieval(_text):
+            return await read(2, [])
+
+        assembler._load_compaction_checkpoint = checkpoint
+        assembler._get_prompt_config = prompt
+        assembler._retrieve_rag_chunks = retrieval
+        assembler._get_history_messages = AsyncMock(return_value=([], []))
+        task = asyncio.create_task(assembler.load_frame())
+        try:
+            async with asyncio.timeout(2):
+                await asyncio.gather(*(event.wait() for event in ready))
+                assembler._get_history_messages.assert_not_awaited()
+                release.set()
+                await task
+            assembler._get_history_messages.assert_awaited_once_with(None)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cancel", [False, True])
+    async def test_frame_reads_clean_up_on_error_or_cancel(self, cancel):
+        assembler = ContextAssembler(FakeRunnerAPIProxy(), make_context())
+        waiting = asyncio.Event()
+        stopped = asyncio.Event()
+        failure = ValueError("history failed")
+
+        async def prompt():
+            waiting.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+
+        async def history(_checkpoint):
+            await waiting.wait()
+            if cancel:
+                await asyncio.Future()
+            raise failure
+
+        assembler._get_prompt_config = prompt
+        assembler._get_history_messages = history
+        async with asyncio.timeout(2):
+            task = asyncio.create_task(assembler.load_frame())
+            await waiting.wait()
+            if cancel:
+                task.cancel()
+            with pytest.raises(asyncio.CancelledError if cancel else ValueError) as error:
+                await task
+            if not cancel:
+                assert error.value is failure
+            assert stopped.is_set()
 
     @pytest.mark.asyncio
     async def test_assembler_preserves_text_contents_and_attachments(self):

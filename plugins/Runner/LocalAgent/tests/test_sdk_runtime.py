@@ -18,6 +18,7 @@ from langbot_plugin.api.definition.components.runner.runner import Runner
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.runner.context import RunnerContext
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
+from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 from langbot_plugin.cli.run.controller import PluginRuntimeController
 from langbot_plugin.cli.run.handler import PluginRuntimeHandler
 from langbot_plugin.cli.utils.page_components import discover_plugin_components
@@ -40,6 +41,8 @@ class BackendProtocolFixture:
         self.calls = []
         self.fail_primary = False
         self.fail_count = False
+        self.deny_count = False
+        self.features = ["llm.reasoning_level"]
         self.use_tool = False
         self.opaque_provider_fields = False
         self.cancelled = False
@@ -49,14 +52,18 @@ class BackendProtocolFixture:
 
         @host.action(PluginToRuntimeAction.GET_LANGBOT_VERSION)
         async def version(data):
-            return ActionResponse.success({"version": "test", "api_features": ["llm.reasoning_level"]})
+            return ActionResponse.success({"version": "test", "api_features": self.features})
 
         @host.action(PluginToRuntimeAction.COUNT_TOKENS)
         async def count_tokens(data):
             self.record("count_tokens", data)
             assert isinstance(data["messages"], list)
+            if self.deny_count:
+                return ActionResponse.error(message="Count denied", data={"code": "permission_denied"})
             if self.fail_count:
                 return ActionResponse.error(message="Token counting failed: tokenizer unavailable")
+            if "suffix" in data:
+                return ActionResponse.success({"suffix_tokens": 5, "tokens": 16})
             return ActionResponse.success({"tokens": 16})
 
         @host.action(PluginToRuntimeAction.STEERING_PULL)
@@ -279,6 +286,34 @@ async def test_real_sdk_runner_round_trip(sdk_runtime, streaming, use_tool, fall
 
 
 @pytest.mark.asyncio
+async def test_host_count_denial_is_not_a_tokenizer_failure(sdk_runtime):
+    sdk_runtime.deny_count = True
+    results = await sdk_runtime.run(run_context())
+    assert results[-1].type == "run.failed"
+    assert not any(action in {"invoke", "stream"} for action, _ in sdk_runtime.calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("advertise", [False, True])
+async def test_tool_turn_count_round_trips_depend_on_both_sdk_and_host(sdk_runtime, advertise):
+    sdk_runtime.use_tool = True
+    if advertise:
+        sdk_runtime.features.append("llm.count_tokens_with_suffix")
+    results = await sdk_runtime.run(run_context(tools=True))
+    assert results[-1].type == "run.completed"
+    counts = [data for action, data in sdk_runtime.calls if action == "count_tokens"]
+    if advertise and hasattr(RunnerAPIProxy, "count_tokens_with_suffix"):
+        assert len(counts) == 2
+        assert counts[-1]["suffix"]["start"] == len(counts[-1]["messages"]) - 1
+    else:
+        assert len(counts) == 3
+        assert counts[1]["funcs"] == []
+        assert counts[1]["messages"] == counts[-1]["messages"][-1:]
+    assert counts[-1]["messages"][-1]["tool_call_id"] == "fixture-call"
+    assert counts[-1]["funcs"] == counts[0]["funcs"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
 async def test_real_sdk_count_failure_still_completes_reply(sdk_runtime, streaming):
     sdk_runtime.fail_count = True
@@ -385,6 +420,10 @@ async def test_real_sdk_master_parity_request_contract(sdk_runtime, streaming):
     model_calls = [data for action, data in sdk_runtime.calls if action in {"stream", "invoke"}]
     assert [data["llm_model_uuid"] for data in model_calls] == ["primary", "fallback", "fallback"]
     assert context.config["model"]["reasoning"] == reasoning
+    counted = [data for action, data in sdk_runtime.calls if action == "count_tokens" and data["funcs"]]
+    assert [(c["llm_model_uuid"], c["funcs"]) for c in counted] == [
+        (call["llm_model_uuid"], call["funcs"]) for call in model_calls
+    ]
     for action, payload in sdk_runtime.calls:
         if action in {"invoke", "stream", "count_tokens"}:
             assert payload["reasoning_level"] == reasoning[payload["llm_model_uuid"]]

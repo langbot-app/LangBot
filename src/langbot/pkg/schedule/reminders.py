@@ -17,7 +17,8 @@ MAX_CHAIN_DEPTH = 3
 DEFAULT_QUIET_HOURS = ('23:00', '07:00')
 
 _DURATION = re.compile(
-    r'^P(?:(?P<days>\d{1,5})D)?(?:T(?:(?P<hours>\d{1,6})H)?(?:(?P<minutes>\d{1,7})M)?(?:(?P<seconds>\d{1,8})S)?)?$'
+    r'^P(?:(?P<days>\d{1,5})D)?'
+    r'(?:T(?=\d)(?:(?P<hours>\d{1,6})H)?(?:(?P<minutes>\d{1,7})M)?(?:(?P<seconds>\d{1,8})S)?)?$'
 )
 
 

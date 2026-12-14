@@ -1,6 +1,7 @@
 """Select changed Core suites and verify their CI evidence."""
 
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -8,6 +9,7 @@ import runpy
 import shlex
 import subprocess
 import sys
+from zoneinfo import ZoneInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,7 +22,10 @@ UNIT_AREAS = {
     'command': (
         'command',
         'pipeline',
-        # Command settings decide group admission at runtime and in route previews.
+        'agent/test_orchestrator_integration.py',
+        # Scoped commands share admission, help, route previews and platform menu generation.
+        'platform/test_bot_command_routing.py',
+        'platform/test_platform_command_registration.py',
         'platform/test_group_command_bypass.py',
         'api/service/test_bot_group_commands_and_route_filters.py',
     ),
@@ -78,7 +83,7 @@ INTEGRATION_AREAS = {
     'notification': ('api',),
     'operation_trace': ('api',),
     'pipeline': ('pipeline', 'api', 'plugin'),
-    'platform': ('pipeline',),
+    'platform': ('pipeline', 'platform'),
     'plugin': ('api', 'persistence', 'pipeline', 'plugin', 'storage'),
     'provider': ('pipeline', 'plugin'),
     'rag': ('plugin', 'vector', 'persistence'),
@@ -105,7 +110,9 @@ def select_core_tests(paths, full, root):
         if path.is_absolute() or '..' in path.parts:
             return FULL
         name = path.as_posix()
-        if name.startswith('src/langbot/'):
+        if name in {'tools/base/observations.py', 'scripts/probes/cloud_runtime_soak.py'}:
+            unit.add('tests/unit_tests/utils/test_cloud_runtime_soak.py')
+        elif name.startswith('src/langbot/'):
             if path.suffix not in ('.pyc', '.md'):
                 if len(path.parts) < 5 or path.parts[2] != 'pkg' or path.parts[3] not in UNIT_AREAS:
                     return FULL
@@ -149,7 +156,7 @@ def _enabled(key):
     return value == 'true'
 
 
-def build_plan():
+def build_plan(*, now=None):
     paths = json.loads(os.environ['CHANGED_PATHS'])
     if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
         raise ValueError('Expected an array of changed paths')
@@ -164,6 +171,17 @@ def build_plan():
     full_unit = unit and targets == FULL[0]
     full_e2e = any(flags[flag] for flag in ('core_full', 'sdk', 'compatibility', 'permissions', 'box'))
     full_e2e = full_e2e or any(path.startswith('tests/e2e/') for path in paths)
+    heartbeat = any(
+        path
+        in {
+            'src/langbot/pkg/telemetry/heartbeat.py',
+            'src/langbot/pkg/telemetry/telemetry.py',
+            'src/langbot/pkg/core/heartbeat.py',
+            'src/langbot/pkg/persistence/heartbeat.py',
+            'tests/integration/api/test_telemetry_heartbeat.py',
+        }
+        for path in paths
+    )
     box = flags['box'] or flags['sdk'] or flags['compatibility']
     box = box or any(path.startswith('tests/integration/box/') for path in paths)
     scheduled_tasks_prefixes = (
@@ -196,19 +214,27 @@ def build_plan():
         'sqlalchemy-compat': flags['compatibility'] or flags['persistence'],
         'integration': unit and integration == FULL[1],
         'api-contracts': unit and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request',
-        'postgres-contracts': flags['persistence'] or flags['permissions'] or flags['compatibility'],
+        'postgres-contracts': heartbeat or flags['persistence'] or flags['permissions'] or flags['compatibility'],
         'scheduled-tasks-contracts': scheduled_tasks,
         'e2e': full_e2e or flags['frontend'],
         'local-agent-contracts': full_e2e,
         'box-integration': box,
     }
+    # The first interpreter owns coverage and the single-version Core/SDK checks.
     versions = ['3.12', '3.11', '3.13', '3.14'] if flags['compatibility'] else ['3.12']
+    if os.environ.get('GITHUB_EVENT_NAME') == 'schedule' and os.environ.get('NIGHTLY_MATRIX') == 'true':
+        shanghai = ZoneInfo('Asia/Shanghai')
+        local_time = now.astimezone(shanghai) if now is not None else datetime.now(shanghai)
+        versions = ['3.14', '3.11']
+        if local_time.isoweekday() == 7:
+            versions.extend(['3.12', '3.13'])
     return {
         'selection': plan,
         'python_versions': versions,
         'full_unit': full_unit,
         'runtime_contracts': full_unit or any(flags[name] for name in ('sdk', 'permissions', 'box', 'persistence')),
         'full_e2e': full_e2e,
+        'heartbeat_e2e': heartbeat and not full_e2e,
         'unit_targets': targets,
         'integration_targets': [] if plan['integration'] else integration,
     }
@@ -284,6 +310,20 @@ def suggest(paths):
     services = {path for path in focused if path.startswith(('tests/e2e/', 'tests/integration/'))}
     if focused - services:
         pytest('Changed tests and same-name unit tests.', *sorted(focused - services))
+    if touches(
+        'sdk/src/langbot_plugin/assets/langbot-page-',
+        'examples/plugin-page-ui/',
+        'src/langbot/pkg/api/http/controller/groups/plugins.py',
+        'web/src/app/home/plugin-pages/',
+        'web/src/app/infra/http/BackendClient.ts',
+        'web/tests/e2e/plugin-page-auth.spec.ts',
+    ):
+        commands.append(
+            {
+                'command': 'cd web && pnpm exec playwright test tests/e2e/plugin-page-auth.spec.ts',
+                'reason': 'Check authenticated Page loading, the sandbox, theme changes and legacy SDK usage.',
+            }
+        )
     retry_tests = 'tests/unit_tests/provider/test_mock_llm_fault_amplification.py'
     if (
         touches(
@@ -325,6 +365,11 @@ def suggest(paths):
         pytest(
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
             'tests/integration/box/test_outbox_export.py',
+        )
+    if touches('src/langbot/pkg/box/agent_', 'sdk/src/langbot_plugin/box/juicefs_'):
+        notes.append(
+            'For private Agent restart and isolation, run network_plugin on Docker with '
+            'LANGBOT_NETWORK_AGENT_WORKSPACES=1. Check real mounts in Box cold workspace recovery.'
         )
     if touches('src/langbot/pkg/platform/botmgr.py', 'src/langbot/pkg/workflow/'):
         pytest(

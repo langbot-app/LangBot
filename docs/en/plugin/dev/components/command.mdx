@@ -53,6 +53,33 @@ execution:
     attr: Info  # Command handler class name, matches the class name in info.py
 ```
 
+## Commands for a selected Runner
+
+To offer `/sessions` when a Chat or Agent uses your plugin's `default` Runner, add a Command component to the same plugin. Set `spec.runner` to the Runner component's local name. Keep the handler in `sessions.py`.
+
+```yaml
+apiVersion: v1
+kind: Command
+metadata:
+  name: sessions
+  label: { en_US: Sessions, zh_Hans: 会话, ja_JP: セッション }
+  description: { en_US: List sessions, zh_Hans: 查看会话, ja_JP: セッション一覧 }
+spec:
+  runner: default
+execution:
+  python:
+    path: sessions.py
+    attr: Sessions
+```
+
+If `/sessions` needs to share the selection with the next Runner turn, use [Runner session controls](/en/plugin/dev/components/runner) instead. Declaring the same command both ways for one Runner fails registration.
+
+For each message, Core checks the selected route and the enabled plugins. If another plugin's `default` Runner handles the route, this command is absent from matching and `/help`. A missing route, an unavailable Runner or an invalid scope also excludes it. Omit the field for an ordinary plugin command.
+
+The normal prefix, system command priority, plugin order and sender permissions apply. Set `plugin_permissions["author/plugin/sessions"]` to `admins` for sensitive operations. Scope alone grants no extra permissions. Route-specific commands stay out of bot-wide platform menus. A match invokes the standard Command handler with `ExecuteContext`. The plugin owns session storage and business logic.
+
+Older Core releases ignore this field and can expose the command on every enabled route. Require a compatible Core version before distributing sensitive handlers.
+
 ## How commands match and apply
 
 - Commands apply only to `message.received`. They match by "prefix + registered command name" **before route rules**; a matched command runs directly instead of going to a Chat, an Agent or a plugin processor.

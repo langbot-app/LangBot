@@ -136,15 +136,14 @@ class MemoryConsolePage(Page):
             "scopes": self._profile_scopes(profile_keys, kb_entries[0]["isolation"] if kb_entries else "session"),
         }
 
-    @staticmethod
-    def _profile_scopes(profile_keys: list[str], isolation: str) -> list[dict[str, Any]]:
+    @classmethod
+    def _profile_scopes(cls, profile_keys: list[str], isolation: str) -> list[dict[str, Any]]:
         scopes: dict[str, dict[str, Any]] = {}
         for key in profile_keys:
             if key.startswith("ps:"):
                 scope_key = key[3:]
                 entry = scopes.setdefault(scope_key, {
                     "scope_key": scope_key,
-                    "user_key": MemoryConsolePage._infer_user_key(scope_key, isolation),
                     "has_session_profile": False,
                     "speaker_ids": [],
                     "speaker_count": 0,
@@ -159,7 +158,6 @@ class MemoryConsolePage(Page):
                     continue
                 entry = scopes.setdefault(scope_key, {
                     "scope_key": scope_key,
-                    "user_key": MemoryConsolePage._infer_user_key(scope_key, isolation),
                     "has_session_profile": False,
                     "speaker_ids": [],
                     "speaker_count": 0,
@@ -168,6 +166,10 @@ class MemoryConsolePage(Page):
                     entry["speaker_ids"].append(sender_id)
                 entry["speaker_count"] = len(entry["speaker_ids"])
 
+        for scope_key, entry in scopes.items():
+            # Older Pages use the first KB. New Pages select the L2 key when switching KBs.
+            entry["user_key"] = cls._infer_user_key(scope_key, isolation)
+            entry["user_keys"] = {"session": scope_key, "bot": cls._infer_user_key(scope_key, "bot")}
         return sorted(scopes.values(), key=lambda item: item["scope_key"])
 
     @staticmethod
@@ -178,7 +180,7 @@ class MemoryConsolePage(Page):
             return f"bot:{scope_key.split(':', 1)[0]}"
         return "global"
 
-    def _derive_scope(self, body: dict[str, Any]) -> dict[str, str]:
+    def _derive_scope(self, body: dict[str, Any]) -> dict[str, Any]:
         bot_uuid = self._string(body, "bot_uuid")
         session_name = self._required_string(body, "session_name")
         isolation = self._string(body, "isolation", "session") or "session"
@@ -187,10 +189,14 @@ class MemoryConsolePage(Page):
 
         launcher_type, launcher_id = self._store.split_session_name(session_name)
         session_key = self._store.get_session_key(bot_uuid, launcher_type, launcher_id)
-        user_key = self._store.get_user_key(session_key, isolation, bot_uuid)
+        user_keys = {
+            mode: self._store.get_user_key(session_key, mode, bot_uuid)
+            for mode in ("session", "bot")
+        }
         return {
             "session_key": session_key,
-            "user_key": user_key,
+            "user_key": user_keys[isolation],
+            "user_keys": user_keys,
             "launcher_type": launcher_type,
             "launcher_id": launcher_id,
             "isolation": isolation,
@@ -249,15 +255,17 @@ class MemoryConsolePage(Page):
         page_size = self._int(body, "page_size", 10, 1, 50)
         offset = (page - 1) * page_size
 
+        # The store returns -1 until it has scanned all matching records.
         episodes, total = await self._store.list_episodes(
             collection_id=collection_id,
             user_key=user_key,
-            limit=page_size,
+            limit=page_size + 1,
             offset=offset,
             include_statuses=self._statuses(body),
         )
         return {
-            "episodes": episodes,
+            "episodes": episodes[:page_size],
+            "has_more": len(episodes) > page_size,
             "total": total,
             "page": page,
             "page_size": page_size,

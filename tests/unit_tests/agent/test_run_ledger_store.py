@@ -54,6 +54,35 @@ def store(db_engine):
 
 
 @pytest.mark.asyncio
+async def test_cancel_reads_are_fresh_and_skip_unrelated_data(store, db_engine):
+    await store.create_run(
+        run_id='current',
+        event_id=None,
+        binding_id=None,
+        runner_id='test',
+        metadata={'input': 'payload'},
+        authorization={'runner_id': 'test'},
+    )
+    reads = []
+
+    @sqlalchemy.event.listens_for(db_engine.sync_engine, 'before_cursor_execute')
+    def capture(conn, cursor, sql, params, ctx, many):
+        if sql.startswith('SELECT'):
+            reads.append(sql)
+
+    assert await store.get_cancel_reason('missing') is None
+    assert await store.get_cancel_reason('current') is None
+    assert 'metadata_json' not in reads[-1] and 'authorization_json' not in reads[-1]
+    assert (await store.get_run('current'))['metadata'] == {'input': 'payload'}
+    assert 'claim_token' not in reads[-1] and 'authorization_json' not in reads[-1]
+    await RunLedgerStore(db_engine).request_cancel(run_id='current', status_reason='stopped')
+    assert await store.get_cancel_reason('current') == 'stopped'
+    async with db_engine.begin() as conn:
+        await conn.execute(sqlalchemy.update(AgentRun).where(AgentRun.run_id == 'current').values(status_reason=None))
+    assert await store.get_cancel_reason('current') == 'cancel_requested'
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('scale', [1, 1000])
 async def test_create_run_persists_normalized_deadline(store, scale):
     record = await store.create_run(

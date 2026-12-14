@@ -53,6 +53,7 @@ spec:
         vi_VN: Biểu tượng bong bóng
         es_ES: Icono de burbuja
         ru_RU: Иконка пузырька
+        pt_BR: Ícone do balão
       description:
         en_US: "Icon displayed on the floating chat bubble"
         zh_Hans: "浮动聊天气泡上显示的图标"
@@ -94,6 +95,7 @@ spec:
         vi_VN: Ngôn ngữ widget
         es_ES: Idioma del widget
         ru_RU: Язык виджета
+        pt_BR: Idioma do widget
       description:
         en_US: "Display language of the chat widget"
         zh_Hans: "聊天组件的显示语言"
@@ -103,6 +105,7 @@ spec:
         vi_VN: "Ngôn ngữ hiển thị của widget trò chuyện"
         es_ES: "Idioma de visualización del widget de chat"
         ru_RU: "Язык отображения виджета чата"
+        pt_BR: "Idioma de exibição do widget de chat"
       type: select
       required: false
       default: "en_US"
@@ -131,6 +134,9 @@ spec:
         - name: "vi_VN"
           label:
             en_US: "Tiếng Việt"
+        - name: "pt_BR"
+          label:
+            en_US: "Português (Brasil)"
     - name: embed_code
       label:
         en_US: Embed Code

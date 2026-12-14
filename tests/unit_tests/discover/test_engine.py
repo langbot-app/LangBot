@@ -77,11 +77,15 @@ class TestI18nString:
             th_TH='สวัสดี',
             vi_VN='Xin chào',
             es_ES='Hola',
+            ru_RU='Привет',
+            pt_BR='Olá',
         )
 
         result = i18n.to_dict()
 
-        assert len(result) == 7
+        assert len(result) == 9
+        assert result['ru_RU'] == 'Привет'
+        assert result['pt_BR'] == 'Olá'
 
 
 class TestMetadata:

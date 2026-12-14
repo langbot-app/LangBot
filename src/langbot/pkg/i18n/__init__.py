@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 DEFAULT_LANGUAGE = 'en_US'
-SUPPORTED_LANGUAGES = ('en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN')
+SUPPORTED_LANGUAGES = ('en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN', 'pt_BR')
 language = contextvars.ContextVar('langbot_message_language', default=DEFAULT_LANGUAGE)
 _catalogs = {
     locale: json.loads((Path(__file__).parent / 'locales' / f'{locale}.json').read_text(encoding='utf-8'))
@@ -130,6 +130,7 @@ def normalize_language(value: str | None) -> str:
         'ru': 'ru_RU',
         'th': 'th_TH',
         'vi': 'vi_VN',
+        'pt': 'pt_BR',
     }
     value = aliases.get(value, value)
     return value if value in SUPPORTED_LANGUAGES else DEFAULT_LANGUAGE

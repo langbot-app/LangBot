@@ -1,0 +1,102 @@
+---
+title: "Zalo Bot"
+description: "LangBot で Zalo ボットを作成し、認証、メッセージの受信方式、イベントルーティングを設定します。"
+icon: "/images/platforms/zalo.svg"
+---
+
+## ボットの作成
+
+1. LangBot WebUI を開き、サイドバーの **ボット** の横にある **＋** をクリックします。
+2. ボット名を入力し、アダプターの一覧で `Zalo` を検索して **Zalo Bot** を選択します。
+
+<a href="/images/ja/deploy/bots/zalo/create.png" target="_blank" rel="noopener noreferrer">![Zalo Bot アダプターの選択](/images/ja/deploy/bots/zalo/create.png)</a>
+
+3. 右上の **送信** をクリックし、ボットの設定画面を開きます。
+
+## 認証情報の設定
+
+**アダプター設定** で以下のいずれかの方法を選択します。
+
+### 通常のボット（Bot Token）
+
+既存のボットを使用する場合は **Bot Token** を直接入力します。Zalo Official Account のアクセストークンは使用できません。
+
+1. Zalo で **Zalo Bot Manager** を検索して開き、チャットメニューで **Tạo bot**（ボットを作成）を選択し、**Zalo Bot Creator** を開きます。
+2. `Bot` で始まるボット名と必須項目を入力し、**Tạo Bot** を選択します。詳細は [Zalo のボット作成手順](https://docs.zaloplatforms.com/docs/BOT/create_bot)を参照してください。
+3. Zalo に届いたメッセージから **Bot Token** をコピーし、LangBot の **アダプター設定 → Bot Token** に貼り付けます。
+
+![通常のボットのトークン入力欄と個人用ボットの QR コード認証](/images/ja/deploy/bots/zalo/connect.png)
+
+#### グループ利用の条件
+
+Zalo の[グループ機能](https://docs.zaloplatforms.com/docs/BOT/best-practices/build-bot-interaction-with-group)は限定テスト中で、[Basic プラン](https://bot.zaloplatforms.com/)の上限は 3 グループです。ボットの詳細画面に **Mời Bot vào nhóm**（ボットをグループに招待）が表示され、**グループ所有者** が参加を承認する必要があります。
+
+### 個人用ボット（QR コード認証）
+
+個人用ボットは、QR コードを読み取ったアカウントとの個別チャットにのみ対応します。グループには参加できません。
+
+1. **個人用ボットに接続** の右側にある **開始** をクリックします。
+
+![個人用ボットの認証画面](/images/ja/deploy/bots/zalo/scan.png)
+
+2. スマートフォンの Zalo で QR コードを読み取り、接続を承認します。QR コードの有効期限は 5 分です。期限切れの場合は更新ボタンをクリックして再発行します。
+3. LangBot に戻り、**Bot Token** が自動入力されたことを確認します。
+
+## 接続方式の設定
+
+- セルフホストの場合は、**アダプター設定 → 接続方式** で **常時接続** を選択します。ロングポーリングで受信するため、公開コールバック URL は不要です。同一トークンでポーリングを行うインスタンスは 1 台に限定します。
+- LangBot Cloud では既定の設定を使用します。HTTPS のコールバックプレフィックスが設定されている場合は Webhook が自動登録され、それ以外の場合はロングポーリングを使用します。
+
+## イベントルーティングの設定
+
+1. **イベントルーティング → ルート** で **メッセージ受信**（`message.received`）のルールを展開します。
+2. 条件に個別チャットまたはグループチャットを指定します。グループ内のメンションにのみ応答する場合は、ボットへのメンションを条件に追加します。
+3. 処理先を選択します。チャットを使用する場合は、事前に[モデル](/ja/usage/models/readme)を設定します。
+
+<a href="/images/ja/deploy/bots/zalo/rules.png" target="_blank" rel="noopener noreferrer">![個別チャットとグループチャットのルート設定](/images/ja/deploy/bots/zalo/rules.png)</a>
+
+4. **ルートを確認** をクリックし、**メッセージ受信** を選択して **一致結果を確認** をクリックします。
+5. **ルートに一致しました** と表示されることを確認し、**対象プロセッサー** を確認します。
+
+![ルートの一致結果と対象プロセッサー](/images/ja/deploy/bots/zalo/check.png)
+
+ルートの確認にはサンプルデータを使用します。Zalo アカウントは不要です。Zalo へのメッセージ送信は行いません。
+
+## ボットの有効化と動作確認
+
+1. 右上の **保存して有効化** をクリックします。
+
+![ボットの保存と有効化](/images/ja/deploy/bots/zalo/save.png)
+
+2. Zalo の個別チャットでボットにメッセージを送信し、返信を確認します。
+3. 返信がない場合は、ログで接続状態を確認し、**イベントルーティング → マッチ記録** で処理結果を確認します。
+
+### 通常のボットをグループに追加する
+
+1. **Zalo Bot Creator** を開き、LangBot に接続した通常のボットを選択します。
+2. **Mời Bot vào nhóm**（ボットをグループに招待）から対象グループに招待リンクを共有します。この項目が表示されない場合、この方法では招待できません。
+3. **グループ所有者** がグループ内でリンクを開き、**Thêm Bot vào Nhóm**（ボットをグループに追加）で **Xác nhận**（確認）を選択します。
+4. 参加通知が届いたら、グループで `@` を入力し、一覧からボットを選択してメッセージを送信します。ボットからの返信を確認します。
+
+Zalo はボットへのメンションと、ボットのメッセージに対する直接返信を配信します。LangBot のルートでメンションを必須にした場合は、直接返信でもボットをメンションします。
+
+## Webhook の設定（任意）
+
+1. [リバースプロキシと HTTPS](/ja/workshop/production/proxy-and-ssl) を設定し、`POST /bots/<bot_uuid>` を LangBot API に転送します。`X-Bot-Api-Secret-Token` ヘッダーと JSON のリクエスト本文を保持します。
+2. [`data/config.yaml`](/ja/deploy/settings) の `api` セクションで、`webhook_prefix` に公開 HTTPS URL を指定します。末尾の `/bots/<bot_uuid>` は含めません。
+
+```yaml
+api:
+  webhook_prefix: "https://bot.example.com"
+```
+
+3. LangBot を再起動し、**接続方式** で **Webhook** を選択します。
+4. **Webhook URL** に設定済みの公開ドメインが表示されることを確認します。
+
+![Webhook の接続方式とコールバック URL](/images/ja/deploy/bots/zalo/callback.png)
+
+5. **保存して有効化** をクリックします。LangBot がコールバック URL とシークレットを Zalo に登録します。
+
+<Note>
+同一トークンで Webhook とロングポーリングを併用することはできません。移行前に旧サービスで Webhook の登録を解除します。
+</Note>

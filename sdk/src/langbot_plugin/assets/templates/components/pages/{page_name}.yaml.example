@@ -10,3 +10,7 @@ metadata:
     es_ES: {{ page_label }}
 spec:
   path: {{ page_name }}.html
+execution:
+  python:
+    path: {{ page_name }}.py
+    attr: {{ page_label }}Page

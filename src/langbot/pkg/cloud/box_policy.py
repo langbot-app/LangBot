@@ -35,12 +35,10 @@ def cloud_box_policy(box: dict) -> SandboxAdmissionPolicy | None:
         raw.get('required') is not True
         or raw.get('logical_session_id') != 'global'
         or raw.get('required_backend') not in ('nsjail', 'e2b')
-        or raw.get('max_sessions') != 1
+        or raw.get('max_sessions', 16) == 0
         or raw.get('max_managed_processes') != 0
     ):
-        raise BoxAdmissionError(
-            'Cloud runtime requires grant-enforced Box admission with one global session and zero managed processes'
-        )
+        raise BoxAdmissionError('Cloud runtime requires grant-enforced Box admission and zero managed processes')
     try:
         policy = SandboxAdmissionPolicy.model_validate(raw)
     except ValidationError as exc:

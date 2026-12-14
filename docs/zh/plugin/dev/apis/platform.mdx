@@ -34,6 +34,12 @@ if message_id is not None and message_id != "":
 
 请使用同一机器人、同一会话中的消息 ID。`Quote` 在序列化时保留引用元数据，但不会向 `str(message_chain)` 添加文本，因此不会影响命令或关键词匹配。
 
+### 读取入站消息的线程 ID
+
+私聊和群聊中的 `MessageReceivedEvent.thread_id` 是平台提供的线程或话题 ID，类型为 `str | None`。普通消息和旧版事件可省略该字段，默认值为 `None`。
+
+Slack 使用 `thread_ts`，飞书使用 `thread_id`。Telegram 仅在 `is_topic_message=True` 时使用 `message_thread_id`。该字段只描述收到的消息，`chat_id`、Runner 会话范围以及发送和回复方式保持不变。
+
 ## 调用平台 API
 
 ```python

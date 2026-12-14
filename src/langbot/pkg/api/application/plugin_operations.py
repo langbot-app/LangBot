@@ -33,7 +33,7 @@ from ...plugin.management import (
     restore_plugin_secret_placeholders,
 )
 from ...utils import httpclient
-from ...workspace.errors import WorkspaceNotFoundError
+from ...workspace.errors import ExtensionLimitReachedError, WorkspaceNotFoundError
 from ..authz import Permission
 from ..context import PrincipalType
 from ..http.service.workspace_limits import workspace_limits
@@ -203,7 +203,7 @@ MARKETPLACE_README_CHARS = 10_000
 class MarketplaceReadmeInput(Input):
     author: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,64}$')
     plugin_name: str = Field(pattern=r'^[A-Za-z0-9_.-]{1,64}$')
-    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN'] = 'en_US'
+    language: Literal['en_US', 'zh_Hans', 'zh_Hant', 'ja_JP', 'es_ES', 'ru_RU', 'th_TH', 'vi_VN', 'pt_BR'] = 'en_US'
     start: int = Field(default=0, ge=0, description='Where to continue: next_start of the previous call.')
 
 
@@ -542,7 +542,9 @@ async def _check_limit(ap, context):
         plugins = await ap.plugin_connector.list_plugins()
         servers = await ap.mcp_service.get_mcp_servers(context)
         if len(plugins) + len(servers) >= limit:
-            raise ValueError(t('Maximum number of {resource} ({limit}) reached', resource=t('extensions'), limit=limit))
+            raise ExtensionLimitReachedError(
+                t('Maximum number of {resource} ({limit}) reached', resource=t('extensions'), limit=limit)
+            )
 
 
 async def _run_fenced(ap, execution, operation):

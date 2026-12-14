@@ -5,12 +5,12 @@
 
 <div align="center">
 
-<a href="https://www.producthunt.com/products/langbot/launches/langbot?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-langbot" target="_blank" rel="noopener noreferrer"><img alt="LangBot - Easy-to-use global IM bot platform designed for the LLM era | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=979554&amp;theme=light&amp;t=1782822143403"></a>
+<a href="https://trendshift.io/repositories/15848?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-15848" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/15848" alt="langbot-app%2FLangBot | Trendshift" width="250" height="55"/></a>
 
 <h3>AI agent làm việc ngay trong khung chat</h3>
 <h4>Đưa trợ lý AI vào Slack, Discord, Telegram, WeChat, QQ, Lark và các ứng dụng chat khác để chăm sóc cộng đồng, gánh bớt việc lặt vặt cho nhóm và trả lời câu hỏi của khách hàng. Mã nguồn mở: tự cài đặt hoặc dùng trực tuyến.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / Tiếng Việt / [Türkçe](README_TR.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / Tiếng Việt / [Türkçe](README_TR.md) / [Português](README_PT.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -54,6 +54,16 @@ Chỉ cần ba bước: chọn một ứng dụng chat, chọn một AI và gử
 [cloud.langbot.app](https://cloud.langbot.app)
 
 Không cần viết code hay thuê máy chủ. Gói miễn phí có sẵn LangBot Models nên bạn không cần khóa API riêng, và các nền tảng như QQ chỉ cần quét mã QR để kết nối.
+
+### Ứng dụng máy tính (macOS / Windows)
+
+Nếu bạn dùng macOS hoặc Windows, chúng tôi khuyên dùng [ứng dụng máy tính](https://langbot.app/en/desktop). Tải bộ cài về, mở lên là LangBot chạy. Bạn không cần cài Python hay Docker, và có thể khởi động, dừng, nâng cấp LangBot ngay trong trình khởi chạy. Hiện ứng dụng đang ở bản beta.
+
+Ứng dụng máy tính chỉ chạy khi máy của bạn đang bật. Nếu bot cần trực tuyến suốt ngày đêm, hãy dùng LangBot Cloud ở trên hoặc triển khai lên máy chủ theo các cách bên dưới.
+
+<p align="center">
+<img src="res/langbot-desktop.png" alt="Trình khởi chạy LangBot Desktop bên cạnh cửa sổ bắt đầu nhanh của LangBot" width="720"/>
+</p>
 
 ### Tự cài đặt bằng một lệnh
 

@@ -170,6 +170,33 @@ def _handler(debug_plugin=False, action_context=None, *, runtime_profile=None):
     return handler, manager, control_handler
 
 
+@pytest.mark.parametrize(
+    "options, response",
+    [
+        ({}, {"tokens": 4}),
+        ({"history_budget": 0}, {"history_start": 0, "tokens": None}),
+        ({"suffix": {"start": 0, "max_tokens": 4}}, {"suffix_tokens": 4, "tokens": 4}),
+    ],
+)
+async def test_multi_probe_counts_forward_cancellation(options, response):
+    binding = _action_context()
+    handler, manager, control = _handler(action_context=binding)
+    manager.plugins = [FakePluginContainer(runtime_handler=handler)]
+    control.call_action = AsyncMock(return_value=response)
+    payload = {"run_id": "run-1", "llm_model_uuid": "model", "messages": [], **options}
+    action = PluginToRuntimeAction.COUNT_TOKENS
+    async with ProtocolSession(handler) as session:
+        result = await session.request(action.value, {**payload, "timeout": 6})
+    assert result["code"] == 0 and result["data"] == response
+    control.call_action.assert_awaited_once_with(
+        action,
+        {**payload, "caller_plugin_identity": "tester/demo"},
+        timeout=6,
+        action_context=binding,
+        cancel_peer_on_cancel=bool(options),
+    )
+
+
 async def test_input_content_forwarding_uses_trusted_identity_scope_and_cancellation():
     binding = _action_context()
     handler, manager, control = _handler(action_context=binding)

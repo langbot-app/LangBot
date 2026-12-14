@@ -166,3 +166,53 @@ async def test_trigger_returns_terminal_status_after_executor_and_serializes_run
 
     assert result['status'] == 'completed'
     assert isinstance(result['scheduled_for'], str)
+
+
+async def test_agent_schedule_origin_is_pinned_by_the_service_and_cannot_be_promoted():
+    from langbot.pkg.api.context import PrincipalType, PrincipalContext, RequestContext, WorkspaceContext
+
+    def caller(kind, **values):
+        return RequestContext(
+            'instance',
+            1,
+            'call',
+            'test',
+            PrincipalContext(kind, **values),
+            WorkspaceContext(WORKSPACE, 'm', 'owner', frozenset()),
+        )
+
+    engine, repository, service, _ = await _service()
+    try:
+        member = caller(PrincipalType.ACCOUNT, account_uuid='account')
+        plugin = caller(PrincipalType.PLUGIN, installation_uuid='plugin')
+        api = caller(PrincipalType.API_KEY, api_key_uuid='key')
+        request = {'name': 'work', 'schedule_type': 'interval', 'interval_seconds': 600, 'action_spec': _agent_action()}
+        for invalid in (
+            dict(request, created_by='schedule:member:account'),
+            dict(request, action_spec=dict(_agent_action(), instruction_author='member')),
+        ):
+            with pytest.raises(ValueError):
+                await service.create_schedule(plugin, invalid)
+        for context, expected in [
+            (member, 'schedule:member:account'),
+            (plugin, 'schedule:plugin:plugin'),
+            (api, None),
+            (WORKSPACE, None),
+        ]:
+            created = await service.create_schedule(context, request)
+            key = created['uuid']
+            assert created.get('created_by') is None
+            assert (await repository.get_task(WORKSPACE, key)).created_by == expected
+            if context == member:
+                with pytest.raises(PermissionError):
+                    await service.trigger_schedule(plugin, key)
+                await service.update_schedule(member, key, {'name': 'changed'})
+                assert (await repository.get_task(WORKSPACE, key)).created_by == expected
+                await service.update_schedule(
+                    plugin, key, {'action_spec': dict(_agent_action(), prompt_template='replaced')}
+                )
+            else:
+                await service.update_schedule(member, key, {'interval_seconds': 1200})
+            assert (await repository.get_task(WORKSPACE, key)).created_by is None
+    finally:
+        await engine.dispose()

@@ -1828,7 +1828,6 @@ async def test_reconcile_absent_removal_serializes_with_direct_apply_for_same_in
 
 async def test_reconcile_watermark_gc_does_not_delete_newer_direct_state(
     tmp_path,
-    monkeypatch,
 ):
     context, manager = _manager(tmp_path)
     package = _package()
@@ -1841,33 +1840,23 @@ async def test_reconcile_watermark_gc_does_not_delete_newer_direct_state(
         enabled=False,
     )
     await manager.remove_plugin_installation(old_binding)
-    gc_started = asyncio.Event()
-    release_gc = asyncio.Event()
-    original_gc = context.reconcile_installation_watermarks
+    snapshot = context.inactive_installation_watermark_snapshots(())
+    assert snapshot == (old_binding,)
 
-    async def blocked_gc(authoritative_bindings):
-        gc_started.set()
-        await release_gc.wait()
-        original_gc(authoritative_bindings)
-
-    monkeypatch.setattr(
-        manager, "_reconcile_installation_watermarks_locked", blocked_gc
-    )
-
-    reconcile_task = asyncio.create_task(manager.reconcile_plugin_installations(()))
-    await gc_started.wait()
-    direct_apply = asyncio.create_task(
-        manager.apply_plugin_installation(new_binding, enabled=False)
-    )
-    await asyncio.sleep(0)
-
-    assert not direct_apply.done()
-
-    release_gc.set()
-    await reconcile_task
-    await asyncio.wait_for(direct_apply, timeout=1)
-
+    # A direct apply and removal can both finish between the GC snapshot
+    # and acquisition of the installation lock. Only the newer fence remains.
+    result = await manager.apply_plugin_installation(new_binding, enabled=False)
+    assert result["state"] == "disabled"
     assert context.is_current_installation_binding(new_binding)
+    await manager.remove_plugin_installation(new_binding)
+
+    with mock.patch.object(
+        context, "inactive_installation_watermark_snapshots", return_value=snapshot
+    ) as snapshots:
+        await manager.reconcile_plugin_installations(())
+        snapshots.assert_called_once_with(())
+
+    assert context.inactive_installation_watermark_snapshots(()) == (new_binding,)
     with pytest.raises(ValueError, match="stale"):
         await manager.apply_plugin_installation(old_binding, enabled=False)
 

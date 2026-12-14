@@ -1,0 +1,83 @@
+"""Contracts for the local diagnostic recorder."""
+
+import asyncio
+import json
+import os
+import stat
+
+import pytest
+
+from langbot_plugin.utils import perf
+from langbot_plugin.utils.log import log_scope
+
+
+@pytest.fixture
+def captured(monkeypatch):
+    rows = []
+    monkeypatch.setattr(perf, "_directory", "local")
+    monkeypatch.setattr(perf, "_every", 1)
+    monkeypatch.setattr(perf, "_submit", rows.append)
+    return rows
+
+
+def test_off_by_default_and_no_implicit_worker_path(monkeypatch):
+    monkeypatch.setattr(perf, "_directory", "")
+    monkeypatch.delenv("LANGBOT_PERF_WORKER_DIR", raising=False)
+    assert not perf.enabled() and perf.start() == 0
+    assert perf.worker_environment() == {}
+    with perf.span("disabled", run_id="run"):
+        assert perf._parent.get() is None
+
+
+async def test_parent_links_are_task_local_and_errors_do_not_leak(captured):
+    async def child():
+        with perf.span("child"):
+            await asyncio.sleep(0)
+            with perf.span("db.sql"):
+                pass
+
+    with log_scope("secret-trace"), perf.span("parent", run_id="secret-run"):
+        await asyncio.gather(child(), child())
+        with pytest.raises(asyncio.CancelledError):
+            with perf.span("cancel"):
+                raise asyncio.CancelledError()
+        with pytest.raises(ValueError):
+            with perf.span("error"):
+                raise ValueError("secret-message")
+    assert perf._parent.get() is None
+    assert "secret" not in repr(captured)
+    assert {x["run_id"] for x in captured} == {perf._digest("secret-run")}
+    assert {x["trace_id"] for x in captured} == {perf._digest("secret-trace")}
+    assert {x["outcome"] for x in captured} == {"ok", "error", "cancelled"}
+    assert len({r["parent_span_id"] for r in captured if r["name"] == "db.sql"}) == 2
+    assert {r["parent_span_id"] for r in captured if r["name"] == "child"} == {
+        captured[-1]["span_id"]
+    }
+
+
+def test_sampling_and_recorder_failure_do_not_affect_caller(monkeypatch, captured):
+    monkeypatch.setattr(perf, "_every", 2**64)
+    with log_scope("fixed"), perf.span("skip"):
+        perf.record("skip", perf.start())
+    assert captured == []
+    monkeypatch.setattr(perf, "_every", 1)
+    monkeypatch.setattr(perf, "_submit", lambda row: 1 / 0)
+    with pytest.raises(KeyError), log_scope("fixed"), perf.span("failed"):
+        perf.record("failed", perf.start())
+        raise KeyError()
+
+
+def test_private_bounded_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(perf, "_directory", str(tmp_path))
+    monkeypatch.setattr(perf, "_limit", 1)
+    writer = perf._Writer()
+    writer.submit({"name": "one"})
+    writer.submit({"name": "two"})
+    writer.close()
+    (path,) = tmp_path.iterdir()
+    assert [json.loads(s) for s in path.read_text().splitlines()] == [
+        {"name": "one"},
+        {"incomplete": "span_limit"},
+    ]
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600

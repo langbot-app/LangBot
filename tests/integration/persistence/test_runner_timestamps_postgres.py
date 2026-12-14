@@ -245,7 +245,9 @@ async def test_run_lifecycle_deadline_events_and_stats(pg_engine):
     audit = await store.append_audit_event(run_id='debug-run', event_type='host.cancel_requested')
     assert audit['sequence'] == 2
     assert audit['created_at'] == int(NOW.timestamp())
+    assert await journal.get_cancel_reason('debug-run') is None
     cancelled = await store.request_cancel(run_id='debug-run')
+    assert await journal.get_cancel_reason('debug-run') == (cancelled['status_reason'] or 'cancel_requested')
     assert cancelled['cancel_requested_at'] == int(NOW.timestamp())
     finished = await store.finalize_run(run_id='debug-run', status='completed')
     assert finished['finished_at_ms'] == round(NOW.timestamp() * 1000)

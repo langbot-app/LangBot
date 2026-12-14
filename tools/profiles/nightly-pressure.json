@@ -1,0 +1,40 @@
+{
+  "phases": [
+    {
+      "name": "mixed-normal",
+      "duration_seconds": 180,
+      "rps": 2,
+      "workers": 8,
+      "cooldown_seconds": 30,
+      "groups": 8,
+      "members_per_group": 3
+    },
+    {
+      "name": "mixed-expanded",
+      "duration_seconds": 300,
+      "rps": 4,
+      "workers": 12,
+      "cooldown_seconds": 60,
+      "groups": 16,
+      "members_per_group": 3
+    },
+    {
+      "name": "mixed-pressure",
+      "duration_seconds": 900,
+      "rps": 6,
+      "workers": 20,
+      "cooldown_seconds": 90,
+      "groups": 24,
+      "members_per_group": 3
+    },
+    {
+      "name": "mixed-recovery",
+      "duration_seconds": 180,
+      "rps": 2,
+      "workers": 8,
+      "cooldown_seconds": 120,
+      "groups": 8,
+      "members_per_group": 3
+    }
+  ]
+}

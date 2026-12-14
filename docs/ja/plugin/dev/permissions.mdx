@@ -81,6 +81,7 @@ spec:
 | --- | --- | --- | --- |
 | `langbot.info` | `get_langbot_version` | `resource.view` | 読み取りのみ |
 | `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 読み取りのみ |
+| `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | このターンのエージェント情報を追加します。明示的な許可が必要です。 |
 | `bot.message.send` | `send_message` | `runtime.operate` | ユーザーやグループにメッセージを送信 |
 | `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危険**：IM プラットフォームのネイティブ API を直接呼び出し |
 | `models.read` | `get_llm_models` | `resource.view` | 読み取りのみ |

@@ -13,6 +13,7 @@ import json
 import math
 import time
 import uuid
+import weakref
 from typing import Any
 import typing
 import os
@@ -324,6 +325,20 @@ def _select_marketplace_plugin_version(
     )
 
 
+class _WorkspaceSyncCache(dict[tuple[str, str, int, str, int], tuple[int, list[persistence_plugin.PluginSetting]]]):
+    """A child task may reuse a cache hit, but must own its writes."""
+
+    def __init__(self, owner: asyncio.Task):
+        super().__init__()
+        self.owner = weakref.ref(owner)
+        # Completed tasks retain their Context for inspection. Keep the callback
+        # itself out of the request context and release its settings on completion.
+        owner.add_done_callback(self._release, context=contextvars.Context())
+
+    def _release(self, _task: asyncio.Task) -> None:
+        self.clear()
+
+
 class PluginRuntimeConnector(ManagedRuntimeConnector):
     """Plugin runtime connector"""
 
@@ -370,9 +385,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         self._workspace_installations: dict[str, set[str]] = {}
         self._installation_failures: dict[str, dict[str, str]] = {}
         self._workspace_sync_revision = 0
-        self._workspace_sync_cache: contextvars.ContextVar[
-            dict[tuple[str, str, int, str, int], tuple[int, list[persistence_plugin.PluginSetting]]] | None
-        ] = contextvars.ContextVar(
+        self._workspace_sync_cache: contextvars.ContextVar[_WorkspaceSyncCache | None] = contextvars.ContextVar(
             f'{self.__class__.__name__}_{id(self)}_workspace_sync_cache',
             default=None,
         )
@@ -399,7 +412,9 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         """Invalidate request-local synchronization observations."""
 
         self._workspace_sync_revision += 1
-        self._workspace_sync_cache.set({})
+        cache = self._workspace_sync_cache.get()
+        if cache is not None:
+            cache.clear()
 
     @staticmethod
     def _workspace_sync_cache_key(execution_context: ExecutionContext) -> tuple[str, str, int, str, int] | None:
@@ -465,9 +480,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         key = self._workspace_sync_cache_key(execution_context)
         if key is None or settings is None:
             return
+        task = asyncio.current_task()
+        if task is None:
+            return
         cache = self._workspace_sync_cache.get()
-        if cache is None:
-            cache = {}
+        if cache is None or cache.owner() is not task:
+            cache = _WorkspaceSyncCache(task)
             self._workspace_sync_cache.set(cache)
         cache.clear()
         cache[key] = (self._workspace_sync_revision, settings)
@@ -2661,6 +2679,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                         outcome='failed',
                         unfilled='no',
                     )
+                    usage.install_failed(self.ap, execution_context.workspace_uuid, 'skill', source)
                     raise
                 await self._install_skill_from_zip(
                     execution_context,
@@ -2764,6 +2783,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
                         outcome=outcome,
                         unfilled='no',
                     )
+                    if outcome == 'failed':
+                        usage.install_failed(self.ap, getattr(context, 'workspace_uuid', None), 'plugin', source)
             except Exception:
                 pass
             finally:

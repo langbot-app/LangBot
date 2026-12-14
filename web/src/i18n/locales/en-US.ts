@@ -58,6 +58,26 @@ const enUS = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: 'Dedicated environment',
+      description:
+        'Need an environment of your own? Subscribe to a dedicated environment in LangBot Space.',
+      isolated:
+        'Your own LangBot instance, with its database and storage isolated from other workspaces',
+      publicUrl: 'Its own public URL, processing messages 24/7',
+      business: 'Built for production and long-term operation',
+      cta: 'View dedicated plans',
+    },
+    sandboxHelp:
+      'Agents and the workspace assistant can run code and work with files in a sandbox. Each sandbox has 1 vCPU / 512 MiB and is billed in credits per second of run time; paused time is free. Bringing your own E2B uses no platform credits.',
+    sandboxScopeCustom:
+      'Set the sandbox reuse scope in each chat app, for example one sandbox per conversation.',
+    sandboxScopeGlobal:
+      'All Agents and the assistant in this workspace share one sandbox.',
+    sandboxLabel: 'Cloud sandbox',
+    sandboxNone: 'No platform cloud sandbox',
+    sandbox: 'Cloud sandbox · up to {{count}} running at once',
+    annualSave: '-17%',
     subscriptionUnavailable: 'Not available to subscribe',
     subscriptionUnavailableHint:
       'This plan is not accepting new subscriptions. Please choose another plan. Existing subscriptions and scheduled automatic renewals are unaffected.',
@@ -113,10 +133,10 @@ const enUS = {
     retentionLabel: 'Message history retention',
     retentionHelp:
       'Message history is automatically removed after this period.',
-    credits: '{{count}} model credits every month',
-    creditsLabel: 'Model credits',
+    credits: '{{count}} credits each month',
+    creditsLabel: 'Credits',
     creditsHelp:
-      'Credits are granted each subscription month, including on yearly plans. When credits run out, you can still use your own configured model providers.',
+      'Granted every subscription month, including on annual plans. Credits pay for LangBot Models, web search and the platform cloud sandbox. When they run out, top up in LangBot Space or switch models to your own provider.',
     platforms: 'Mainstream platforms supported',
     excludedPlatforms: 'Excluded: {{platforms}}',
     allPlatforms: 'All currently available platforms',
@@ -130,6 +150,13 @@ const enUS = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box is disabled',
+    enableHint:
+      'To use Box, ask the instance administrator to set box.enabled to true in data/config.yaml and restart LangBot.',
+    noneDetected: 'No execution environments detected',
+    runtimeHint:
+      'Box is enabled. Check that Box Runtime is running and connected to LangBot, then try again.',
+    cloudHint: 'Try again later or contact your platform administrator.',
     available: 'Available',
     activeBadge: 'Active',
     selectTitle: 'Choose execution environment',
@@ -468,6 +495,8 @@ const enUS = {
       title: 'Assistant sandbox',
       about:
         'Where the assistant runs code, works with files and builds plugins. The Workspace has one; its files and installed packages are kept, and members see each other’s files.',
+      aboutEphemeral:
+        'On Cloud the assistant sandbox is temporary: it is cleared after about 5 minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
       enabled: 'Enabled',
       network: 'Network access',
       usage: 'Space used',
@@ -480,6 +509,7 @@ const enUS = {
         'The file has expired or cannot be downloaded. Ask the assistant to export it again.',
       states: {
         running: 'Running',
+        ephemeral: 'Ready (temporary)',
         awake: 'Ready',
         asleep: 'Asleep',
         empty: 'Not used yet',
@@ -668,6 +698,15 @@ const enUS = {
       'Access to the selected model was denied. Check permissions or switch models and try again.',
     modelQuotaExceeded:
       'The selected model has insufficient quota for this request. Add credits or switch models and try again.',
+    quotaTitle: 'Out of credits',
+    quotaLangBotModels:
+      'Your LangBot Models credits ran out before this request finished. Top up to continue, or switch to a model you provide.',
+    quotaLangBotModelsMember:
+      "LangBot Models credits ran out before this request finished. They are billed to the workspace owner's LangBot account. Ask the owner to top up, or switch to another model.",
+    quotaOwnModel:
+      "The selected model's provider reported insufficient quota. Check the balance with that provider, or switch to another model.",
+    quotaTopUp: 'Top up',
+    quotaModelSettings: 'Model settings',
     modelRequestFailed:
       'The selected model request failed. Check the model service or switch models and try again.',
     error:
@@ -1672,7 +1711,7 @@ const enUS = {
     },
     langbotModels: 'LangBot Models',
     spaceTrialTooltip:
-      'Free trial credits available! Login with LangBot Account to access cloud models with zero configuration.',
+      'Free trial credits are ready! Sign in with a LangBot account to use cloud models with zero setup. Credits also pay for web search.',
     unlockModels: 'Login to use',
     editProvider: 'Edit Provider',
     addProvider: 'Add Provider',
@@ -2989,9 +3028,18 @@ const enUS = {
     basicInfoDescription: 'Set the name, icon and description',
     runnerSettings: 'Runner',
     advanced: 'Advanced',
+    instructionsTitle: 'Preset instructions',
+    instructionsPreview: 'Preview',
+    instructionsPlaceholder:
+      'Describe this Agent’s role, goals and response format. Markdown is supported.',
+    instructionsEmpty: 'Nothing to preview yet.',
     eventsAndTools: 'Events & tools',
     eventsAndToolsDescription: 'Set trigger events and available tools.',
     bindableEvents: 'Event scope',
+    concurrencyTitle: 'Concurrent runs',
+    concurrencyHint:
+      'Choose how many tasks this Agent can handle at once (1–64). New tasks wait in a queue when the limit is reached. Set 0 for no limit.',
+    concurrencyQueued: 'Waiting in queue',
     bindableEventsDescription:
       'Add an event to automatically provide its tools to the Agent.',
     configuredEvents: 'Added events',
@@ -4275,11 +4323,11 @@ const enUS = {
     register: 'Register',
     initWithSpace: 'Initialize with LangBot Account',
     spaceRecommended:
-      'Recommended: Use official stable model APIs and cloud services',
+      'Recommended: use the official model API, web search and other cloud services',
     spaceInfoTip1:
       'Space provides unified account authentication services without uploading any of your sensitive information.',
     spaceInfoTip2:
-      'Logging in with a LangBot Account gives you access to LangBot Models and other cloud services, including free model call credits to help you get started quickly.',
+      'Sign in with a LangBot account to spend credits on LangBot Models and web search, with free credits to get you started.',
     spaceInfoTip3:
       'Your login method does not affect other features. You can configure and use models from other sources at any time.',
     registerLocal: 'Register local account',
@@ -4371,7 +4419,7 @@ const enUS = {
     spaceBound: 'Bound',
     spaceNotBound: 'Not Bound',
     spaceBoundDescription:
-      'LangBot Account bound, official model APIs and cloud services available',
+      'LangBot account bound. Official model API, web search and other cloud services are available',
     bindSpace: 'Bind LangBot Account',
     bindSpaceDescription: 'Bind to use official model APIs and cloud services',
     bindSpaceButton: 'Bind',
@@ -5708,6 +5756,16 @@ const enUS = {
     retry: 'Retry',
     robotNameNote:
       'Robot Name cannot be obtained automatically. Please fill it in manually.',
+  },
+  zalo: {
+    connect: 'Connect a private Zalo bot',
+    connecting: 'Connecting to Zalo…',
+    scanQRCode:
+      'Scan with Zalo and confirm on your phone. Only you can chat with this bot.',
+    waitingForScan: 'Waiting for scan',
+    success: 'Bot token filled in',
+    failed: 'Could not connect to Zalo',
+    retry: 'Retry',
   },
   qqofficial: {
     createBinding: 'One-Click QR Binding for QQ Official Bot',

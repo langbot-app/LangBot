@@ -56,7 +56,7 @@ def ap(monkeypatch):
 @pytest.mark.asyncio
 async def test_catalog_covers_all_credential_flows_and_checks_permission_before_start(ap):
     api = ApplicationAPI(ap, operations=operations())
-    assert len(api.operation_catalog()) == 18
+    assert len(api.operation_catalog()) == 21
     assert {op['permission'] for op in api.operation_catalog()} == {'resource.manage'}
     viewer = dataclasses.replace(
         context(), workspace=WorkspaceContext('workspace-a', 'membership-a', 'viewer', frozenset())
@@ -102,6 +102,46 @@ async def test_task_admission_error_is_preserved_as_domain_status(ap):
         await get_credential_setup(ap).lark_start(context())
     assert exc.value.status_code == 429
     assert 'Too many active' in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_weixin_login_traces_upstream_status_changes_without_credentials(ap, monkeypatch):
+    """The phone can stop a login while polling keeps answering; only the status name shows where."""
+    import langbot.libs.openclaw_weixin_api.client as weixin_client
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def login(self, *, on_qrcode, on_status, **_kwargs):
+            on_qrcode('data:qr', 'https://qr.test/secret-qr')
+            await asyncio.sleep(0.6)  # the real client long-polls here; start returns the QR meanwhile
+            for upstream in ('wait', 'wait', 'scaned', 'need_verifycode', 'need_verifycode'):
+                on_status(upstream)
+            raise RuntimeError('QR code login failed: max retries exceeded')
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(weixin_client, 'OpenClawWeixinClient', FakeClient)
+    ap.logger = Mock()
+    service = get_credential_setup(ap)
+
+    started = await service.weixin_start(context())
+    store = inspect.getclosurevars(service.weixin_status).nonlocals['_weixin_login_sessions']
+    await store[started['session_id']]['task']
+    result = await service.weixin_status(started['session_id'], context())
+
+    assert result['status'] == 'expired'
+    lines = [call.args[0] % call.args[1:] for call in ap.logger.info.call_args_list]
+    prefix = f'WeChat QR login {started["session_id"][:8]}: '
+    assert [line.removeprefix(prefix).rsplit(' after ', 1)[0] for line in lines] == [
+        'upstream status wait',
+        'upstream status scaned',
+        'upstream status need_verifycode',
+        'ended expired (last upstream status need_verifycode)',
+    ]
+    assert not any('secret-qr' in line or 'data:qr' in line for line in lines)
 
 
 _CASES = [
@@ -180,3 +220,107 @@ async def test_slack_cancel_checks_ownership_before_discard(ap):
         await api.execute('platform.setup.slack.cancel', context(), {'session_id': 'foreign-session'})
     assert exc.value.error.status_code == 404
     ap.slack_setup_service.discard.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_zalo_qr_cloud_permissions_and_one_time_delivery(ap, monkeypatch):
+    from langbot.pkg.platform.adapters.zalo import login
+
+    snapshot = SimpleNamespace(features={}, entitlement_revision=1)
+    ap.deployment = SimpleNamespace(mode='cloud')
+    ap.entitlement_resolver = SimpleNamespace(resolve=AsyncMock(return_value=snapshot))
+    ap.platform_mgr = SimpleNamespace(get_available_adapter_info_by_name=Mock(return_value={'name': 'zalo-omni'}))
+    api = ApplicationAPI(ap, operations=operations())
+    owner = context()
+    request = AsyncMock(
+        side_effect=[
+            {'ok': True, 'result': {'loginUrl': 'https://zalo.me/app', 'zbsk': 'poll-key'}},
+            {'ok': False, 'error_code': 202},
+            {'ok': True, 'result': {'isLogin': True, 'botToken': '123:example', 'ownerId': 'private'}},
+        ]
+    )
+    monkeypatch.setattr(login, '_request', request)
+    start = 'platform.setup.zalo.start'
+    status = 'platform.setup.zalo.status'
+    assert all(
+        op['exposure'] == 'none' for op in api.operation_catalog() if op['id'].startswith('platform.setup.zalo.')
+    )
+    for platform in ['zalo', 'zalo-eba', 'zalo-omni']:
+        snapshot.features = {'platform.' + platform: False}
+        with pytest.raises(ApplicationAPIException) as exc:
+            await api.execute(start, owner, {})
+        assert exc.value.error.status_code == 403
+    request.assert_not_awaited()
+    snapshot.features = {}
+    result = await api.execute(start, owner, {})
+    assert result['qr_url'] == 'https://zalo.me/app' and 'poll-key' not in str(result)
+    params = {'session_id': result['session_id']}
+    for other in [
+        dataclasses.replace(owner, principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='b')),
+        dataclasses.replace(owner, placement_generation=2),
+        dataclasses.replace(owner, workspace=dataclasses.replace(owner.workspace, workspace_uuid='other')),
+    ]:
+        for op in [status, 'platform.setup.zalo.cancel']:
+            with pytest.raises(ApplicationAPIException) as exc:
+                await api.execute(op, other, params)
+            assert exc.value.error.status_code == 404
+    snapshot.features = {'platform.zalo': False}
+    with pytest.raises(ApplicationAPIException) as exc:
+        await api.execute(status, owner, params)
+    assert exc.value.error.status_code == 403
+    snapshot.features = {}
+    assert await api.execute(status, owner, params) == {'status': 'waiting'}
+    assert await api.execute(status, owner, params) == {'status': 'success', 'token': '123:example'}
+    with pytest.raises(ApplicationAPIException) as exc:
+        await api.execute(status, owner, params)
+    assert exc.value.error.status_code == 404
+    request.assert_awaited_with('get-login-status', zbsk='poll-key')
+
+
+@pytest.mark.asyncio
+async def test_zalo_cancel_during_poll_and_expiry(ap, monkeypatch):
+    from langbot.pkg.platform.adapters.zalo import login
+
+    service = get_credential_setup(ap)
+    owner = context()
+    monkeypatch.setattr(login, 'start', AsyncMock(return_value=('https://zalo.me/app', 'key')))
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def poll(secret):
+        entered.set()
+        await release.wait()
+        return {'status': 'success', 'token': 'private'}
+
+    monkeypatch.setattr(login, 'poll', poll)
+    sid = (await service.zalo_start(owner))['session_id']
+    pending = asyncio.create_task(service.zalo_status(sid, owner))
+    await entered.wait()
+    assert await service.zalo_status(sid, owner) == {'status': 'waiting'}
+    await service.zalo_cancel(sid, owner)
+    release.set()
+    with pytest.raises(CredentialSetupError):
+        await pending
+    sid = (await service.zalo_start(owner))['session_id']
+    monkeypatch.setattr(login, 'TTL', -1)
+    assert await service.zalo_status(sid, owner) == {'status': 'expired'}
+
+
+@pytest.mark.asyncio
+async def test_zalo_login_rejects_untrusted_qr_and_expired_session(monkeypatch):
+    from langbot.pkg.platform.adapters.zalo import login
+
+    monkeypatch.setattr(
+        login,
+        '_request',
+        AsyncMock(
+            side_effect=[
+                {'loginUrl': 'https://zalo.me.invalid.example/app', 'zbsk': 'key'},
+                {'error_code': 498},
+                {'isLogin': True, 'botToken': '123:test'},
+            ]
+        ),
+    )
+    with pytest.raises(login.LoginError):
+        await login.start()
+    assert await login.poll('key') == {'status': 'expired'}
+    assert await login.poll('key') == {'status': 'success', 'token': '123:test'}

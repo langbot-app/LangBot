@@ -78,6 +78,13 @@ class SuggestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             suggest(['../other/test_external.py'])
 
+    def test_plugin_page_inputs_select_browser_checks(self):
+        for path in ('examples/plugin-page-ui/index.html', 'sdk/src/langbot_plugin/assets/langbot-page-ui.css'):
+            with self.subTest(path=path):
+                data = suggest([path])
+                self.assertIn('frontend', data['lanes'])
+                self.assertTrue(any('plugin-page-auth.spec.ts' in item['command'] for item in data['commands']))
+
     def test_retry_policy_suggests_wire_attempts_before_service_suites(self):
         target = 'tests/unit_tests/provider/test_mock_llm_fault_amplification.py'
         for source in ('request_policy.py', 'requester.py', 'requesters/litellmchat.py'):

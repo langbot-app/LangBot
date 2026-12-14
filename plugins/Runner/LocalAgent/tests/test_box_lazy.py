@@ -40,7 +40,7 @@ async def test_non_sandbox_tool_does_not_prepare_box():
     ctx = context()
     backend = api()
     box = LocalAgentBox(ctx, backend)
-    assert box.needed()
+    assert box.needed({"exec"})
     result = await box.call_tool("lookup", {"query": "hello"})
     assert result == {"output": "done"}
     backend.get_box_status.assert_not_awaited()
@@ -130,3 +130,4 @@ async def test_runner_text_only_with_sandbox_authorization_never_contacts_box(mo
     assert output[-1].type == "run.completed", output[-1]
     backend.get_box_status.assert_not_awaited()
     backend.call_tool.assert_not_awaited()
+    assert "export_box_files" in {tool.name for tool in backend.count_tokens.await_args_list[0].kwargs["funcs"]}

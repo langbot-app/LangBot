@@ -172,6 +172,8 @@ database:
     use: sqlite
     sqlite:
         path: 'data/langbot.db'
+        # Use a separate queue for message status updates. Set false to disable write queues.
+        experimental_write_queue: split
     postgresql:
         # Optional SQLAlchemy URL (postgresql[+asyncpg]://...). When set, it
         # overrides the structured fields and preserves TLS/query options.
@@ -181,9 +183,10 @@ database:
         user: 'postgres'
         password: 'postgres'
         database: 'postgres'
-        # One bounded pool is shared by business data and Cloud pgvector.
-        pool_size: 10
-        max_overflow: 10
+        # Omit both for OSS 20 + 0 or Cloud 10 + 10. Connections open on demand.
+        # Setting just one keeps the other at 10. To retain fewer idle connections, uncomment both.
+        # pool_size: 10
+        # max_overflow: 10
         pool_timeout_seconds: 30
         pool_recycle_seconds: 1800
         # Applied only to Cloud runtime connections. The one-shot release

@@ -251,6 +251,9 @@ class MessageReceivedEvent(EBAEvent):
     chat_id: typing.Union[int, str] = ""
     """Chat ID (user ID for private chats, group ID for group chats)."""
 
+    thread_id: str | None = None
+    """Platform thread or topic ID within this chat, when explicitly provided."""
+
     group: typing.Optional[platform_entities.UserGroup] = None
     """Group info (only present in group chats)."""
 

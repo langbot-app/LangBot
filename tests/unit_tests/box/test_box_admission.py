@@ -103,6 +103,15 @@ def test_cloud_admission_policy_requires_positive_workspace_quota():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('units', [4, 8])
+async def test_scoped_unit_entitlement_installs_numeric_grant(units):
+    snapshot = _snapshot().model_copy(update={'limits': {'sandbox.units.max': units, 'sandbox.scope.custom': 1}})
+    controller, _, _ = _controller(snapshot)
+    grant = await controller.require(_CONTEXT)
+    assert (grant.max_sessions, grant.max_units, grant.custom_scope) == (16, units, True)
+
+
+@pytest.mark.asyncio
 async def test_active_generic_entitlement_installs_short_lived_numeric_grant():
     controller, client, provider = _controller(_snapshot())
 
@@ -112,7 +121,7 @@ async def test_active_generic_entitlement_installs_short_lived_numeric_grant():
     assert grant.workspace_uuid == _CONTEXT.workspace_uuid
     assert grant.execution_generation == _CONTEXT.placement_generation
     assert grant.entitlement_revision == 7
-    assert grant.max_sessions == 1
+    assert (grant.max_sessions, grant.max_units, grant.custom_scope) == (16, 1, False)
     assert grant.max_managed_processes == 0
     assert grant.expires_at == dt.datetime.fromtimestamp(1_300, tz=_UTC)
     assert (grant.expires_at - dt.datetime.fromtimestamp(1_000.25, tz=_UTC)).total_seconds() < 300
@@ -540,7 +549,7 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         assert await service.require_workspace_sandbox(_CONTEXT) == _CONTEXT
         grant = await runtime.require_sandbox_admission(action)
         assert grant.entitlement_revision == 7
-        assert grant.max_sessions == 1
+        assert (grant.max_sessions, grant.max_units, grant.custom_scope) == (16, 1, False)
 
         selection = await service.resolve_workspace_selection(_CONTEXT)
         query._sandbox_backend = selection['backend']
@@ -555,7 +564,30 @@ async def test_cloud_e2b_grant_rotation_and_runner_binding(monkeypatch, tmp_path
         # BYO sandboxes keep the instance's default Box profile, which allows network access.
         assert remote.create.await_args.kwargs['allow_internet_access'] is True
 
+        from langbot.pkg.box.assistant import AssistantSandbox
+        from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+
+        request = RequestContext(
+            instance_uuid=_CONTEXT.instance_uuid,
+            placement_generation=3,
+            request_id='assistant-run',
+            auth_type='user-token',
+            principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='assistant-user'),
+            workspace=WorkspaceContext(_CONTEXT.workspace_uuid, 'member', 'owner', frozenset()),
+        )
+        assistant = AssistantSandbox(service)
+        assistant_query = await assistant._open(request)
+        assert assistant_query._box_binding.session_id == 'global'
+        assert assistant_query._box_binding.session_generation == query._box_binding.session_generation
+        assert (await service.execute_tool({'command': 'true'}, assistant_query))['stdout'] == 'first'
+        assert remote.create.await_count == 1
+        remote.kill.assert_not_awaited()
+        assert runtime.peek_usage_records() == []
+
         await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_draft={**draft, 'api_key': 'key-b'})
+        with pytest.raises(BoxSessionConflictError):
+            await assistant._open(request)
+        remote.kill.assert_not_awaited()
         with pytest.raises(BoxSessionConflictError):
             await service.execute_tool({'command': 'true'}, query)
         remote.kill.side_effect = ConnectionError('cleanup unavailable')

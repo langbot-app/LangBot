@@ -15,24 +15,24 @@ from langbot_plugin.api.proxies.runner import PermissionDeniedError, RunnerAPIPr
 
 from pkg.config import DEFAULT_MAX_TOOL_RESULT_CHARS
 from pkg.context_pipeline import (
+    ContextAssembly,
     ContextBudget,
     ContextCompactor,
-    ContextSummarizer,
-    ContextTokenCounter,
+    ContextFrame,
+    ContextTokenCounterRequiredError,
     ContextUsageAnchor,
     usage_total_tokens,
 )
 from pkg.messages import build_user_message
 from pkg.model_calling import (
     ModelCallError,
+    ModelSetupError,
     StreamingModelCaller,
     build_tool_call_message,
     build_tool_reference_message,
     extract_tool_result_references,
     invoke_with_fallback_result,
     is_deadline_exceeded_error,
-    model_call_error_from_exception,
-    normalize_llm_call_result,
     serialize_tool_result_content,
     split_tool_content,
 )
@@ -121,6 +121,15 @@ class LangBotModelAdapter:
         async with aclosing(caller.stream()) as stream:
             async for chunk, _is_delta in stream:
                 display = (chunk.content, (chunk.provider_specific_fields or {}).get("reasoning_content"))
+                # A whitespace-only stop remains eligible for fallback. Do not
+                # publish a delta from a candidate that has no visible answer.
+                if (
+                    last_display is None
+                    and isinstance(chunk.content, str)
+                    and not chunk.content.strip()
+                    and not display[1]
+                ):
+                    continue
                 if display != last_display and (chunk.content or display[1]):
                     last_display = display
                     yield ModelTurnEvent.message_delta(_prefix_chunk_content(chunk, visible_prefix))
@@ -171,33 +180,8 @@ class LangBotModelAdapter:
         messages: list[Message],
         tools: list[LLMTool],
     ) -> ModelTurnResult:
-        try:
-            invoke = getattr(self.api, "invoke_llm_with_usage", None)
-            if not callable(invoke):
-                invoke = self.api.invoke_llm
-            raw_response = await invoke(
-                llm_model_uuid=committed_model_id,
-                messages=messages,
-                funcs=tools,
-                remove_think=self.remove_think,
-                reasoning_level=self.reasoning_levels.get(committed_model_id, "provider_default"),
-            )
-        except Exception as e:
-            if is_deadline_exceeded_error(e):
-                raise model_call_error_from_exception(e, prefix="LLM call in tool loop failed") from e
-            raise ModelCallError(f"LLM call in tool loop failed: {e}", retryable=True) from e
-
-        call_result = normalize_llm_call_result(raw_response)
-        response = call_result.message
-        usage = call_result.usage
-        tool_calls = [ToolCallRequest.from_raw(tool_call) for tool_call in response.tool_calls or []]
-        return ModelTurnResult(
-            message=_context_message_for_tool_follow_up(response, tool_calls),
-            tool_calls=tool_calls,
-            committed_model_id=committed_model_id,
-            visible_content=response.content if isinstance(response.content, str) else "",
-            usage=usage,
-        )
+        # A singleton keeps the committed model pinned while reusing role normalization.
+        return await self.invoke_turn(model_ids=[committed_model_id], messages=messages, tools=tools)
 
 
 class LangBotToolExecutor:
@@ -457,46 +441,59 @@ class LangBotContextHooks(AgentLoopHooks):
 
     def __init__(
         self,
-        budget: ContextBudget,
-        summarizer: ContextSummarizer | None = None,
-        token_counter: ContextTokenCounter | None = None,
+        compactor: ContextCompactor,
         steering_puller: "LangBotSteeringPuller | None" = None,
+        fallback_context: typing.Callable[[str], ContextCompactor] | None = None,
+        initial_frame: ContextFrame | None = None,
+        store_checkpoint: typing.Callable[[ContextAssembly], typing.Awaitable[None]] | None = None,
     ):
-        self.budget = budget
-        self.summarizer = summarizer
-        self.token_counter = token_counter
+        self.compactor = compactor
+        self.initial_frame = initial_frame
+        self.store_checkpoint = store_checkpoint
+        self._initial: ContextAssembly | None = None
         self.steering_puller = steering_puller
+        self.fallback_context = fallback_context
         self._usage_anchor: ContextUsageAnchor | None = None
 
+    def on_fallback(self, model_id: str) -> None:
+        self._usage_anchor = None
+        if self.fallback_context is not None:
+            self.compactor = self.fallback_context(model_id)
+        self._initial = None
+
     async def prepare_model_turn(self, messages: list[Message]) -> list[Message]:
+        if self.initial_frame is not None and self._initial is None:
+            try:
+                self._initial = await self.compactor.compact_frame_async(self.initial_frame, retain_frame=False)
+            except ContextTokenCounterRequiredError as exc:
+                raise ModelSetupError(str(exc)) from exc
+            return self._initial.messages
+
         usage_anchor = self._usage_anchor
         self._usage_anchor = None
-        if any(
+        if usage_anchor and any(
             isinstance(message.content, list)
             and any(item.type.startswith(("image", "file")) for item in message.content)
             for message in messages
         ):
             usage_anchor = None
-        assembly = await ContextCompactor(
-            self.budget,
-            summarizer=self.summarizer,
-            usage_anchor=usage_anchor,
-            token_counter=self.token_counter,
-        ).compact_messages_async(messages)
+        self.compactor.usage_anchor = usage_anchor
+        assembly = await self.compactor.compact_messages_async(messages, retain_frame=False)
         return assembly.messages
 
-    async def should_stop_after_turn(self, result: ModelTurnResult, messages: list[Message]) -> bool:
-        return False
-
     async def after_model_turn(self, result: ModelTurnResult, messages: list[Message]) -> list[Message]:
-        next_messages = [message.model_copy(deep=True) for message in messages]
+        if self._initial is not None:
+            if self.store_checkpoint:
+                await self.store_checkpoint(self._initial)
+            self._initial = None
+            self.initial_frame = None
+            self.store_checkpoint = None
+            self.fallback_context = None
+        if self.steering_puller is not None:
+            await self.steering_puller.acknowledge()
         if result.tool_calls:
-            return next_messages
-        steering_messages = await self._pull_steering_messages(mode="all")
-        if steering_messages:
-            next_messages.extend(steering_messages)
-            self._usage_anchor = self._usage_anchor_from_result(result, len(messages))
-        return next_messages
+            return messages
+        return await self._with_steering(messages, result, 0)
 
     async def prepare_next_turn(
         self,
@@ -504,46 +501,38 @@ class LangBotContextHooks(AgentLoopHooks):
         result: ModelTurnResult,
         tool_results: list[Message],
     ) -> list[Message]:
-        next_messages = [message.model_copy(deep=True) for message in messages]
-        usage_anchor = self._usage_anchor_from_result(result, max(0, len(messages) - len(tool_results)))
-        next_messages.extend(await self._pull_steering_messages(mode="all"))
-        assembly = await ContextCompactor(
-            self.budget,
-            summarizer=self.summarizer,
-            usage_anchor=usage_anchor,
-            token_counter=self.token_counter,
-        ).compact_messages_async(next_messages)
-        self._usage_anchor = None
-        return assembly.messages
+        # Defer budgeting until the request includes all model-only media.
+        return await self._with_steering(messages, result, len(tool_results))
+
+    async def _with_steering(self, messages: list[Message], result: ModelTurnResult, tool_count: int) -> list[Message]:
+        follow_up = await self.steering_puller.pull_messages() if self.steering_puller else []
+        self._usage_anchor = self._usage_anchor_from_result(result, len(messages) - tool_count)
+        return messages + follow_up if follow_up else messages
 
     async def recover_context_overflow(self, messages: list[Message], error: Exception) -> list[Message] | None:
         is_overflow = error.is_context_overflow if isinstance(error, ModelCallError) else False
-        if not is_overflow or not self.budget.enabled:
+        if not is_overflow or not self.compactor.budget.enabled:
             return None
 
         assembly = await ContextCompactor(
             self._overflow_retry_budget(),
-            summarizer=self.summarizer,
-            token_counter=self.token_counter,
-        ).compact_messages_async(messages)
+            summarizer=self.compactor.summarizer,
+            token_counter=self.compactor.token_counter,
+        ).compact_messages_async(messages, retain_frame=False)
         if not assembly.compacted or assembly.tokens_after >= assembly.tokens_before:
             return None
         return assembly.messages
 
     def _overflow_retry_budget(self) -> ContextBudget:
-        retry_input_tokens = max(1, (self.budget.input_tokens * 3) // 4)
+        budget = self.compactor.budget
+        retry_input_tokens = max(1, (budget.input_tokens * 3) // 4)
         return ContextBudget(
             window_tokens=retry_input_tokens,
             reserve_tokens=0,
-            keep_recent_tokens=min(self.budget.keep_recent_tokens, max(1, retry_input_tokens // 2)),
-            summary_tokens=min(self.budget.summary_tokens, max(0, retry_input_tokens // 4)),
-            history_fetch_limit=self.budget.history_fetch_limit,
+            keep_recent_tokens=min(budget.keep_recent_tokens, max(1, retry_input_tokens // 2)),
+            summary_tokens=min(budget.summary_tokens, max(0, retry_input_tokens // 4)),
+            history_fetch_limit=budget.history_fetch_limit,
         )
-
-    async def _pull_steering_messages(self, *, mode: str) -> list[Message]:
-        if self.steering_puller is None:
-            return []
-        return await self.steering_puller.pull_messages(mode=mode)
 
     def _usage_anchor_from_result(self, result: ModelTurnResult, message_count: int) -> ContextUsageAnchor | None:
         total_tokens = usage_total_tokens(result.usage)
@@ -561,6 +550,16 @@ class LangBotSteeringPuller:
 
     def __init__(self, api: RunnerAPIProxy):
         self.api = api
+        self._pending: list[str] = []
+
+    async def acknowledge(self) -> None:
+        """Only acknowledge a lease once its model turn succeeded, before dispatching tools."""
+        if not self._pending:
+            return
+        receipt = await self.api.steering_ack(list(self._pending))
+        if set(receipt.acknowledged) != set(self._pending):
+            raise RuntimeError("Host did not acknowledge all steering inputs")
+        self._pending.clear()
 
     async def pull_messages(self, *, mode: str = "all") -> list[Message]:
         steering_pull = getattr(self.api, "steering_pull", None)
@@ -582,20 +581,15 @@ class LangBotSteeringPuller:
             return []
 
         messages: list[Message] = []
-        delivery_ids: list[str] = []
         for item in items:
             message = self._message_from_item(item)
             if message is not None:
                 messages.append(message)
                 delivery_id = _model_or_mapping_get(item, "delivery_id")
-                if claim and delivery_id:
-                    delivery_ids.append(delivery_id)
-        if delivery_ids:
-            try:
-                await self.api.steering_ack(delivery_ids)
-            except Exception:
-                logger.warning("Failed to acknowledge steering inputs", exc_info=True)
-                return []
+                if claim:
+                    if not delivery_id:
+                        raise RuntimeError("Host returned a steering claim without a delivery ID")
+                    self._pending.append(delivery_id)
         return messages
 
     def _message_from_item(self, item: typing.Any) -> Message | None:

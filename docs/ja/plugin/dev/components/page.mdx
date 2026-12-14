@@ -20,18 +20,13 @@ Pageコンポーネントを使用すると、プラグインはLangBot WebUIの
 lbp comp Page
 ```
 
-ページ名を入力すると、`components/pages/`ディレクトリにページファイルが生成されます：
+ページ名に `dashboard` を指定すると、次のファイルが生成されます。画面だけを作る場合は HTML だけを編集できます。API を呼び出さないページでも、Runtime が起動時に読み込む Python クラスは残してください。
 
-```bash
-├── components
-│   └── pages
-│       └── dashboard
-│           ├── dashboard.yaml   # ページマニフェスト
-│           ├── dashboard.py     # バックエンドハンドラー
-│           ├── index.html       # ページエントリポイント
-│           └── i18n             # 翻訳ファイル（オプション）
-│               ├── en_US.json
-│               └── ja_JP.json
+```text
+components/pages/
+├── dashboard.yaml   # ページマニフェスト
+├── dashboard.py     # バックエンドハンドラー
+└── dashboard.html   # ページのエントリーポイント
 ```
 
 `manifest.yaml`にもコンポーネント検出設定が追加されます：
@@ -42,7 +37,6 @@ spec:
     Page:
       fromDirs:
       - path: components/pages/
-        maxDepth: 2
 ```
 
 ## マニフェストファイル：ページ
@@ -56,7 +50,7 @@ metadata:
     en_US: Dashboard  # WebUIサイドバーに表示される名前、多言語対応
     ja_JP: ダッシュボード
 spec:
-  path: index.html  # HTMLエントリファイル（このYAMLファイルからの相対パス）
+  path: dashboard.html  # HTMLエントリファイル（このYAMLファイルからの相対パス）
 execution:
   python:
     path: dashboard.py  # バックエンドハンドラーファイル
@@ -103,37 +97,71 @@ class DashboardPage(Page):
 
 ## フロントエンドページ開発
 
-HTMLファイルにPage SDKを読み込んで、プラグインバックエンドと通信します：
+Page SDK はプラグインのバックエンドと通信し、WebUI のライトテーマとダークテーマをページに反映します。必要に応じて Page UI のスタイルシートを読み込むと、HTML だけで LangBot のスタイルを使えます。次のダッシュボードはエントリの総数を表示し、ボタンで再取得できます。
 
 ```html
 <!DOCTYPE html>
-<html>
+<html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <style>
-    body {
-      background: var(--langbot-bg, #ffffff);
-      color: var(--langbot-text, #0a0a0a);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      padding: 24px;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ダッシュボード</title>
+  <link rel="stylesheet" href="/api/v1/plugins/_sdk/page-ui.css">
 </head>
-<body>
-  <h1 data-i18n="title">ダッシュボード</h1>
-  <p id="stats"></p>
+<body class="lb-page">
+  <main class="lb-card lb-stack">
+    <h1 class="lb-title" data-i18n="title">ダッシュボード</h1>
+    <div class="lb-row">
+      <button class="lb-button lb-primary" id="refresh" type="button" disabled>更新</button>
+      <span id="stats" role="status"></span>
+    </div>
+  </main>
 
   <script src="/api/v1/plugins/_sdk/page-sdk.js"></script>
   <script>
-    langbot.onReady(async function(ctx) {
-      // バックエンドAPIを呼び出す
-      var data = await langbot.api('/stats', null, 'GET');
-      document.getElementById('stats').textContent = '合計: ' + data.total;
+    const button = document.getElementById('refresh');
+    const stats = document.getElementById('stats');
+    async function refresh() {
+      button.disabled = true;
+      stats.className = 'lb-loading';
+      stats.textContent = '読み込み中…';
+      try {
+        const data = await langbot.api('/stats', null, 'GET');
+        stats.className = 'lb-badge lb-success';
+        stats.textContent = '合計 ' + data.total + ' 件';
+      } catch {
+        stats.className = 'lb-badge lb-danger';
+        stats.textContent = '総数を取得できませんでした';
+      } finally {
+        button.disabled = false;
+      }
+    }
+    langbot.onReady(() => {
+      button.addEventListener('click', refresh);
+      refresh();
     });
   </script>
 </body>
 </html>
 ```
+
+### Page UI
+
+例にある 2 つのパスはそのまま使ってください。WebUI はサンドボックス内のページを読み込む際に、両方のパスを API サーバーの URL に書き換えます。`<link>` を追加しないページでは、独自のスタイルと従来の 6 つの `--langbot-*` 変数を引き続き使えます。古いホストにはスタイルシートがない場合があるため、ラベルが見えるネイティブの HTML 要素を使ってください。
+
+| 要素 | クラスと使い方 |
+|------|----------------|
+| レイアウト | `<body>` に `lb-page` を付けるとページの基本スタイルが適用されます。`lb-stack` は縦並び、`lb-row` は折り返し可能な横並びです。 |
+| カード | `lb-card` を使い、見出しには `lb-title`、補足説明には `lb-muted` を付けます。 |
+| ボタン | `lb-button` を単独で使うか、`lb-primary` または `lb-danger` を追加します。`disabled` でクリックを無効にします。 |
+| フォーム | ラベルには `lb-field`、入力欄とテキストエリアには `lb-input`、選択欄には `lb-select` を使います。スイッチにはラベル付きの `<input class="lb-switch" type="checkbox" role="switch">` を使います。 |
+| ステータス | `lb-badge` に `lb-success`、`lb-warning`、`lb-danger` のいずれかを追加します。結果が空の場合は `lb-empty`、読み込み中は `lb-loading` と `role="status"` に説明文を添えます。 |
+| ダイアログ | `<dialog class="lb-dialog">` にアクセシブルな名前を付け、`showModal()` で開き、`<form method="dialog">` 内のボタンで閉じます。 |
+| タブ | `tablist` に `lb-tabs`、各 `tab` に `lb-tab` を付けます。キーボード操作、フォーカスの移動、`aria-selected` の更新、非アクティブなパネルの非表示はプラグインのスクリプトで処理します。 |
+
+共通スタイルは `langbot` カスケードレイヤーにあります。古いホスト用の既定値を用意する場合は、スタイルシートのリンクの前に `@layer page-defaults, langbot;` を宣言し、既定のルールを `@layer page-defaults { … }` に入れます。ページ固有のレイアウトはその外に記述します。
+
+ダイアログとタブの操作については [HTML の実装例](https://github.com/langbot-app/LangBot/blob/master/examples/plugin-page-ui/index.html)を参照してください。
 
 ### Page SDK API
 
@@ -235,6 +263,10 @@ await langbot.api('/entries', { id: '...' }, 'DELETE');
 ```
 
 完全なサンプルコードは[FAQManagerプラグイン](https://github.com/langbot-app/LangBot/tree/master/plugins/misc/FAQManager)を参照してください。
+
+**ホストのリソースを開く。** クリック時に `langbot.openResource('agent', uuid, returnState)`、`langbot.openResource('workflow', uuid, returnState)` または `langbot.openResource('schedules')` を呼びます。スケジュールではタスク UUID も指定できます。WebUI は現在のワークスペースでこれらの固定の遷移先とアクセス権を管理します。`true` はリクエストの送信を意味します。`false` の場合はページを維持し、ホストのメニューを案内してください。ブラウザーで戻る際に、`langbot:context` の `pageReturnState` からフィルターやスクロール位置を復元できます。省略可能な状態は機密情報を含まない 2,048 文字以内の文字列です。メモリに保持され、再読み込みで失われる場合があります。
+
+ページから親ウィンドウに `langbot:page-view` メッセージの `view` フィールドを送ると、WebUI はブラウザーの履歴移動時も `langbot:context` の `pageView` で値を通知します。英数字、アンダースコア、ハイフンで最大 90 文字です。空文字で解除します。機密情報を含めず、送信元と値を確認し、リンクだけで処理を実行しないでください。旧版はこのメッセージを無視します。
 
 ## 1 つの installation、複数の用途
 

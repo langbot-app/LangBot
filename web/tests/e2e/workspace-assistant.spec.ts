@@ -2648,4 +2648,145 @@ test('a message sent during a checkpoint pause continues instead of approving', 
   expect(turn).toMatchObject({ revision: 3, text: 'Actually keep it' });
   expect(turn).not.toHaveProperty('approved');
   expect(turn).not.toHaveProperty('confirm_dangerous');
+
+const outOfQuota = {
+  revision: 1,
+  status: 'failed',
+  error: 'model_quota_exceeded',
+  model_name: 'Model',
+  messages: [{ role: 'user', content: 'Build a QQ assistant' }],
+};
+
+/** The run's model comes from LangBot Models, billed to the owner's account. */
+async function useLangBotModels(page: import('@playwright/test').Page) {
+  await page.route('**/api/v1/user/info', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          account_uuid: 'account-playwright',
+          user: 'admin@example.com',
+          account_type: 'space',
+          has_password: true,
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/provider/models/llm', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          models: [
+            {
+              uuid: 'llm-valid',
+              name: 'Model',
+              provider_uuid: 'provider-space',
+              provider: {
+                uuid: 'provider-space',
+                name: 'LangBot Models',
+                requester: 'space-chat-completions',
+              },
+              abilities: ['func_call'],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/provider/requesters', (route) =>
+    route.fulfill({ json: { code: 0, data: { requesters: [] } } }),
+  );
+  await page.route('**/api/v1/provider/providers', (route) =>
+    route.fulfill({ json: { code: 0, data: { providers: [] } } }),
+  );
+}
+
+test('running out of LangBot credits offers the owner a top-up, model settings and a retry', async ({
+  page,
+}) => {
+  const state = await showChat(page, outOfQuota);
+  await useLangBotModels(page);
+  let submitted: Record<string, unknown> | null = null;
+  await page.route(
+    '**/api/v1/assistant/conversations/*/turn/stream',
+    (route) => {
+      submitted = route.request().postDataJSON();
+      state.current = {
+        ...state.current,
+        revision: 2,
+        status: 'ready',
+        error: null,
+      };
+      return route.fulfill({
+        contentType: 'application/x-ndjson',
+        body: JSON.stringify({ kind: 'completed', data: state.current }) + '\n',
+      });
+    },
+  );
+
+  await page.goto('/home/bots');
+  const assistant = page.getByRole('dialog', { name: 'Workspace assistant' });
+  const notice = assistant.getByTestId('assistant-quota-notice');
+  await expect(notice.getByText('Out of credits')).toBeVisible();
+  await expect(notice.getByText(/Top up to continue/)).toBeVisible();
+  await expect(notice.getByRole('link', { name: 'Top up' })).toHaveAttribute(
+    'href',
+    'https://space.langbot.app/profile?tab=billing',
+  );
+  if (process.env.QUOTA_SHOTS)
+    await assistant.screenshot({
+      path: `${process.env.QUOTA_SHOTS}/owner.png`,
+    });
+
+  await notice.getByRole('button', { name: 'Model settings' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Settings', exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await notice.getByRole('button', { name: 'Retry' }).click();
+  await expect(notice).toBeHidden();
+  expect(submitted).toMatchObject({ revision: 1, continue_run: true });
+});
+
+test('a member who cannot top up is told who pays for LangBot credits', async ({
+  page,
+}) => {
+  const entry = makeWorkspaceEntry('workspace-playwright', 'Playwright');
+  entry.membership.role = 'operator';
+  await showChat(page, outOfQuota, { workspaces: [entry] });
+  await useLangBotModels(page);
+
+  await page.goto('/home/bots');
+  const notice = page
+    .getByRole('dialog', { name: 'Workspace assistant' })
+    .getByTestId('assistant-quota-notice');
+  await expect(notice.getByText(/Ask the owner to top up/)).toBeVisible();
+  await expect(notice.getByRole('link', { name: 'Top up' })).toHaveCount(0);
+  await expect(
+    notice.getByRole('button', { name: 'Model settings' }),
+  ).toBeVisible();
+  if (process.env.QUOTA_SHOTS)
+    await notice.screenshot({ path: `${process.env.QUOTA_SHOTS}/member.png` });
+});
+
+test('quota reported by a model the workspace provides points at its provider', async ({
+  page,
+}) => {
+  await showChat(page, outOfQuota);
+
+  await page.goto('/home/bots');
+  const notice = page
+    .getByRole('dialog', { name: 'Workspace assistant' })
+    .getByTestId('assistant-quota-notice');
+  await expect(
+    notice.getByText(/provider reported insufficient quota/),
+  ).toBeVisible();
+  await expect(notice.getByRole('link', { name: 'Top up' })).toHaveCount(0);
+  await expect(
+    notice.getByRole('button', { name: 'Model settings' }),
+  ).toBeVisible();
+  if (process.env.QUOTA_SHOTS)
+    await notice.screenshot({ path: `${process.env.QUOTA_SHOTS}/own.png` });
 });
