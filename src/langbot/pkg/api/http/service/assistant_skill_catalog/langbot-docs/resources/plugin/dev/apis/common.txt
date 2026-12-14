@@ -218,7 +218,7 @@ The handler's return value is converted to a string and shown as the run summary
 | `timeout_seconds` | Timeout per run, 10–3600 seconds, default 300 |
 | `retry_policy` | For example `{"max_attempts": 2}`; `max_attempts` is 0–3, default 0 (no retry) |
 | `misfire_policy` | What to do with a fire time missed while LangBot was down: `skip` (default) or `fire_once` (run once to catch up) |
-| `jitter_seconds` | Upper bound of a random delay added to `cron` schedules to spread many schedules out |
+| `jitter_seconds` | Upper bound in seconds for a stable delay per cron task. The delay shifts each run without changing the cadence. |
 | `remaining_runs` | Runs left before the schedule ends; omit for no limit |
 Notes:
 - Plugin schedules appear on the Workspace schedules page, where members can pause, edit or trigger them. Once a member changes the timing, later `upsert` calls from the plugin keep the member's timing and update the other fields as usual.
