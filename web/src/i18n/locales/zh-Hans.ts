@@ -608,6 +608,15 @@ const zhHans = {
       '所选模型的访问权限不足。请检查权限或切换模型后重试。',
     modelQuotaExceeded:
       '所选模型的额度不足以完成本次请求。请充值或切换模型后重试。',
+    quotaTitle: '积分不足',
+    quotaLangBotModels:
+      'LangBot Models 积分不足以完成本次请求。充值后可继续，也可以换成自己接入的模型。',
+    quotaLangBotModelsMember:
+      'LangBot Models 积分不足以完成本次请求。积分由工作区所有者的 LangBot 账号支付，请联系所有者充值，或切换到其他模型。',
+    quotaOwnModel:
+      '所选模型的服务商返回额度不足。请到该服务商处检查余额，或切换到其他模型。',
+    quotaTopUp: '充值',
+    quotaModelSettings: '模型设置',
     modelRequestFailed: '所选模型请求失败。请检查模型服务或切换模型后重试。',
     error:
       '本轮未完成。请先检查资源和操作结果，再发消息继续；系统不会自动重试变更。',

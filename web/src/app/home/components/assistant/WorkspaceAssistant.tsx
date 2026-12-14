@@ -76,6 +76,7 @@ import {
   type WorkflowPreviewData,
 } from './AssistantApproval';
 import AssistantPlan from './AssistantPlan';
+import AssistantQuotaNotice from './AssistantQuotaNotice';
 import { type AssistantTool, useToolLabel } from './AssistantToolResult';
 import { ShellBarContext } from '../app-shell/shell-bar';
 import AssistantSandbox from './AssistantSandbox';
@@ -93,7 +94,7 @@ import {
 } from './workflow-draft';
 import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '../models-dialog/types';
 
-type ModelRef = { uuid: string; name?: string };
+type ModelRef = { uuid: string; name?: string; langbot?: boolean };
 
 export default function WorkspaceAssistant() {
   const workspace = useCurrentWorkspace();
@@ -140,7 +141,14 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
                   !systemInfo.disable_models_service)),
           );
           setAvailable(usableModels.length > 0);
-          setModels(usableModels.map(({ uuid, name }) => ({ uuid, name })));
+          setModels(
+            usableModels.map(({ uuid, name, provider }) => ({
+              uuid,
+              name,
+              langbot:
+                provider?.requester === LANGBOT_MODELS_PROVIDER_REQUESTER,
+            })),
+          );
           const firstLocalModel =
             userInfo?.account_type !== 'space' ? usableModels[0] : undefined;
           setLocalModel(
@@ -184,6 +192,10 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
         canUseModels={available === true && !failed}
         models={models}
         initialModel={localModel}
+        onModelSettings={() => {
+          setSection('models');
+          setSettingsOpen(true);
+        }}
         setup={
           <div className="mx-4 mb-2 shrink-0 border-t pt-3">
             <p
@@ -247,6 +259,7 @@ type AssistantPanelProps = {
   canUseModels: boolean;
   models: ModelRef[];
   initialModel?: ModelRef;
+  onModelSettings: () => void;
   setup: ReactNode;
 };
 
@@ -321,6 +334,7 @@ function AssistantPanel({
   canUseModels,
   models,
   initialModel,
+  onModelSettings,
   setup,
   reopen,
   onSelect,
@@ -332,6 +346,7 @@ function AssistantPanel({
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const toolLabel = useToolLabel();
+  const isWorkspaceOwner = useCurrentWorkspace()?.membership.role === 'owner';
   const initialModelUuid = initialModel?.uuid;
   const modelStorageKey = `${storageKey}:model`;
   const bar = useContext(ShellBarContext);
@@ -1486,23 +1501,39 @@ function AssistantPanel({
                     onRevise={() => input.current?.focus()}
                   />
                 )}
-              {resumable && (
+              {resumable && conversation.error === 'model_quota_exceeded' && (
+                <AssistantQuotaNotice
+                  langbotModels={
+                    !!models.find(
+                      (model) =>
+                        model.uuid === (conversation.model_uuid || modelUuid),
+                    )?.langbot
+                  }
+                  topUpUrl={
+                    isWorkspaceOwner && systemInfo.cloud_service_url
+                      ? `${systemInfo.cloud_service_url}/profile?tab=billing`
+                      : undefined
+                  }
+                  busy={busy}
+                  onModelSettings={onModelSettings}
+                  onRetry={() => void submit(undefined, undefined, true)}
+                />
+              )}
+              {resumable && conversation.error !== 'model_quota_exceeded' && (
                 <div className="space-y-2">
                   <p className="text-sm text-muted-foreground">
                     {t(
                       conversation.error === 'time_budget'
                         ? 'assistant.timeBudget'
-                        : conversation.error === 'model_quota_exceeded'
-                          ? 'assistant.modelQuotaExceeded'
-                          : conversation.error === 'model_auth_failed'
-                            ? 'assistant.modelAuthFailed'
-                            : conversation.error === 'model_permission_denied'
-                              ? 'assistant.modelPermissionDenied'
-                              : conversation.error === 'model_request_failed'
-                                ? 'assistant.modelRequestFailed'
-                                : conversation.error === 'model_unavailable'
-                                  ? 'assistant.modelUnavailable'
-                                  : 'assistant.roundLimit',
+                        : conversation.error === 'model_auth_failed'
+                          ? 'assistant.modelAuthFailed'
+                          : conversation.error === 'model_permission_denied'
+                            ? 'assistant.modelPermissionDenied'
+                            : conversation.error === 'model_request_failed'
+                              ? 'assistant.modelRequestFailed'
+                              : conversation.error === 'model_unavailable'
+                                ? 'assistant.modelUnavailable'
+                                : 'assistant.roundLimit',
                     )}
                   </p>
                   <Button
@@ -1513,7 +1544,6 @@ function AssistantPanel({
                   >
                     {t(
                       [
-                        'model_quota_exceeded',
                         'model_auth_failed',
                         'model_permission_denied',
                         'model_request_failed',

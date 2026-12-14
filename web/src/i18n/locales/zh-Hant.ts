@@ -607,6 +607,15 @@ const zhHant = {
       '所選模型的存取權限不足。請檢查權限或切換模型後重試。',
     modelQuotaExceeded:
       '所選模型的額度不足以完成本次請求。請儲值或切換模型後重試。',
+    quotaTitle: '積分不足',
+    quotaLangBotModels:
+      'LangBot Models 積分不足以完成本次請求。儲值後可繼續，也可以換成自己接入的模型。',
+    quotaLangBotModelsMember:
+      'LangBot Models 積分不足以完成本次請求。積分由工作區擁有者的 LangBot 帳號支付，請聯絡擁有者儲值，或切換到其他模型。',
+    quotaOwnModel:
+      '所選模型的服務商回報額度不足。請到該服務商檢查餘額，或切換到其他模型。',
+    quotaTopUp: '儲值',
+    quotaModelSettings: '模型設定',
     modelRequestFailed: '所選模型請求失敗。請檢查模型服務或切換模型後重試。',
     error:
       '本輪未完成。請先檢查資源和操作結果，再傳訊息繼續；系統不會自動重試變更。',

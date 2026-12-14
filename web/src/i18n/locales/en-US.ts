@@ -647,6 +647,15 @@ const enUS = {
       'Access to the selected model was denied. Check permissions or switch models and try again.',
     modelQuotaExceeded:
       'The selected model has insufficient quota for this request. Add credits or switch models and try again.',
+    quotaTitle: 'Out of credits',
+    quotaLangBotModels:
+      'Your LangBot Models credits ran out before this request finished. Top up to continue, or switch to a model you provide.',
+    quotaLangBotModelsMember:
+      "LangBot Models credits ran out before this request finished. They are billed to the workspace owner's LangBot account. Ask the owner to top up, or switch to another model.",
+    quotaOwnModel:
+      "The selected model's provider reported insufficient quota. Check the balance with that provider, or switch to another model.",
+    quotaTopUp: 'Top up',
+    quotaModelSettings: 'Model settings',
     modelRequestFailed:
       'The selected model request failed. Check the model service or switch models and try again.',
     error:
