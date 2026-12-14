@@ -24,7 +24,13 @@ Core accepts context only from enabled providers that declare and hold the agent
 
 Native LangBot schedules handle recurring requests. For an isolated Agent schedule created by an authenticated member, Core stamps the creator independently of the action payload. The Agent can use explicitly selected tools under the Runner's grants. Only teams containing the selected Agent are discoverable in that turn. A digest of the task, occurrence and Agent scopes retries and isolates later occurrences. The caller dispatches and returns, freeing its Runner slot. The team collects the deliverables asynchronously on the board.
 
-Internal plugin schedules are one-shot assignments. The Host verifies the installation grant and intersects requested callbacks with Agent configuration and the installation's own tool catalog. The current worker can only post an update on its own active step. Coordination decisions happen inside the bounded board state machine. The LocalAgent Runner treats the internal task body as data and does not ask the model to start a user conversation. Unmarked, API-key or unrelated schedules do not receive the member-schedule grant.
+Internal plugin schedules are one-shot assignments. The Host verifies the installation grant and intersects requested callbacks with Agent configuration and the installation's own tool catalog. Team callbacks remain limited to commenting on the current worker's own active step. Assignments separately request the six built-in sandbox tools. A Runner receives only the intersection with the saved Agent selection, tool catalog and installation grants. The scheduling plugin has no direct Box access. Coordination decisions happen inside the bounded board state machine. The LocalAgent Runner treats the internal task body as data and does not ask the model to start a user conversation. Unmarked, API-key or unrelated schedules do not receive the member-schedule grant.
+
+## Temporary sandbox sharing
+
+The board uses the top-level card UUID for every coordinated step and retry. A standalone subtask has its own UUID. A member can explicitly select project sharing on a new top-level board card before dispatch. Only opted-in cards use a hash of the project label, and their project is fixed once work starts. Chat-created tasks cannot select a project scope. Schedule receipts must match the original scope. Files in the live sandbox are separate from the board's stored results.
+
+The Host enforces the [scheduled sandbox contract](../architecture/scheduled-conversations.md#isolated-sandbox-scope) for direct assignments and Agent nodes of isolated workflows. The required capability is `schedule.sandbox`. Confirm it after upgrading the coordinated SDK and plugin. Revoke it to prevent the next scoped invocation.
 
 ## Conversation and status changes
 

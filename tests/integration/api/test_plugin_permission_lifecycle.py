@@ -293,6 +293,8 @@ def instance(request):
     if getattr(request, 'param', None) in ('tombstone', 'recent-monitoring'):
         command = [sys.executable, str(ROOT / 'tests/fixtures/tombstone_instance.py')]
     elif getattr(request, 'param', None) == 'agent-team':
+        # This plugin declares scheduling permissions from the coordinated SDK checkout.
+        environment['PYTHONPATH'] += os.pathsep + str(ROOT / 'sdk/src')
         command = [sys.executable, str(ROOT / 'tests/manual/fixtures/agent_team_instance.py')]
     metadata = {
         'command': command,

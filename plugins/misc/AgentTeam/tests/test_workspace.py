@@ -296,3 +296,51 @@ async def test_team_member_deleted_during_queue_never_launches_or_reroutes():
     assert b['cards'][0]['feedback_reason'] == 'queued_target_unavailable'
     assert b['cards'][1]['state'] == 'done'
     assert len(c.host.tasks) == 1
+
+
+async def test_task_scope_is_stable_across_submissions_and_rejects_changed_receipt():
+    c = Client()
+    key = await prepare_team(c)
+    await c.call('dispatch', id=key, agent='writer')
+    first = next(iter(c.host.tasks.values()))['action_spec']
+    assert first['sandbox_scope'] == 'task:' + key
+    assert set(first['requested_tools']) == {'exec', 'read', 'write', 'edit', 'glob', 'grep'}
+    c.host.finish()
+    await c.call('sync')
+    await c.call('status', id=key, state='in_progress')
+    await c.call('properties', id=key, project='Ledger', sandbox_mode='project', error=True)
+    await c.call('dispatch', id=key, agent='editor')
+    second = list(c.host.tasks.values())[-1]['action_spec']
+    assert first['sandbox_scope'] == second['sandbox_scope']
+    second['sandbox_scope'] = 'task:other'
+    c.host.finish()
+    card = (await c.call('sync'))['cards'][0]
+    assert card['state'] == 'failed'
+    assert card['attempts'][-1]['reason'] == 'schedule_removed_or_changed'
+
+
+async def test_project_sandbox_is_explicit_and_does_not_follow_a_project_label_alone():
+    c = Client()
+    await c.call('card', title='Missing', brief='x', sandbox_mode='project', error=True)
+    await c.call('card', title='Bad mode', brief='x', sandbox_mode='global', error=True)
+    scopes = []
+    for number, mode in enumerate(('project', 'project', 'task', 'task')):
+        b = await c.call('card', title=str(number), brief='audit', project='Ledger', sandbox_mode=mode)
+        key = b['cards'][0]['id']
+        await c.call('dispatch', id=key, agent='writer')
+        scopes.append(list(c.host.tasks.values())[-1]['action_spec']['sandbox_scope'])
+        c.host.finish()
+        await c.call('sync')
+        if mode == 'project':
+            await c.call('properties', id=key, project='Other', error=True)
+    assert scopes[0].startswith('project:') and scopes[0] == scopes[1]
+    assert len(set(scopes)) == 3
+
+
+async def test_every_coordinated_step_uses_the_parent_card_sandbox():
+    c, flow = await start()
+    key = (await c.call('board'))['cards'][0]['id']
+    complete_job(c, flow['steps'][0], {'output': 'Draft', 'handoff': {'member': 'm2', 'task': 'Check'}})
+    await c.call('sync')
+    assert len(c.host.tasks) == 3
+    assert {item['action_spec']['sandbox_scope'] for item in c.host.tasks.values()} == {'task:' + key}

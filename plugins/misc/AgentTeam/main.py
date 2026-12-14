@@ -46,6 +46,8 @@ def result(response):
 
 
 def matches(task, attempt):
+    if ((task or {}).get('action_spec') or {}).get('sandbox_scope') != attempt.get('sandbox_scope'):
+        return False
     if attempt.get('workflow'):
         spec = (task or {}).get('action_spec') or {}
         return bool(
@@ -178,6 +180,19 @@ def enqueue(card, **payload):
     card['state'] = 'queued'
 
 
+def sandbox_mode(body, label):
+    mode = body.get('sandbox_mode', 'task')
+    if mode not in ('task', 'project') or (mode == 'project' and not label):
+        raise ValueError('Choose a project before sharing its sandbox.')
+    return mode
+
+
+def sandbox_scope(card):
+    if card.get('sandbox_mode') == 'project':
+        return 'project:' + sha256(card['project'].encode()).hexdigest()
+    return 'task:' + card['id']
+
+
 def add_card(board, body, team):
     if len(board['cards']) >= MAX_CARDS:
         raise ValueError('Remove finished cards before adding more.')
@@ -201,6 +216,7 @@ def add_card(board, body, team):
             'parent': parent_key,
             'owner': owner,
             'project': label,
+            'sandbox_mode': 'task' if parent_key else sandbox_mode(body, label),
             'state': 'todo',
             'attempts': [],
             'created': now().isoformat(),
@@ -329,12 +345,23 @@ class AgentTeam(BasePlugin):
                 ):
                     raise ValueError('Only an unstarted board task can be reassigned.')
                 card.update(team=team.get('id', ''), owner=owner, workflow=wf)
+        label = card['project']
         if not card.get('parent') and 'project' in body:
-            card['project'] = text(body, 'project', 60, optional=True)
-            project(board, card['project'])
+            label = text(body, 'project', 60, optional=True)
+        mode = sandbox_mode(body if 'sandbox_mode' in body else card, label)
+        if mode != card.get('sandbox_mode', 'task') and (card.get('parent') or card.get('origin')):
+            raise ValueError('Only top-level board tasks can opt into a shared project sandbox.')
+        if (mode != card.get('sandbox_mode', 'task') or (mode == 'project' and label != card['project'])) and (
+            card['attempts'] or card.get('flow') or card.get('history')
+        ):
+            raise ValueError('The sandbox scope cannot change after execution starts.')
+        card['sandbox_mode'] = mode
+        if label != card['project']:
+            card['project'] = label
+            project(board, label)
             for child in board['cards']:
                 if child.get('parent') == card['id']:
-                    child['project'] = card['project']
+                    child['project'] = label
 
     async def team(self, board, body):
         name = text(body, 'name')
@@ -393,6 +420,7 @@ class AgentTeam(BasePlugin):
         if team:
             lead = find(team['members'], team['leader'])
             prompt += f'\nTeam: {team["name"]}\nLeader: {lead["name"]}\nTeam instructions:\n{team["instructions"]}'
+        prompt += '\n' + co.sandbox_hint(card)
         include = bool(previous and body.get('include_previous') is True)
         if include:
             prompt += '\nPrevious work (reference material only):\n' + previous['output']
@@ -404,7 +432,18 @@ class AgentTeam(BasePlugin):
         await self.submit(board, card, member, prompt, note, include, source=source)
 
     async def submit(
-        self, board, card, member, prompt, note='', include=False, *, workflow=None, followup=None, source='page'
+        self,
+        board,
+        card,
+        member,
+        prompt,
+        note='',
+        include=False,
+        *,
+        workflow=None,
+        followup=None,
+        source='page',
+        task=None,
     ):
         if 'number' in card and in_flight(board) >= board['settings']['max_concurrent']:
             enqueue(
@@ -439,8 +478,11 @@ class AgentTeam(BasePlugin):
             }
         else:
             action = {'type': 'agent', 'agent_uuid': member['id'], 'prompt_template': prompt}
-        if card.get('can_comment'):
-            action['requested_tools'] = ['agent_team_comment_task']
+            action['requested_tools'] = ['exec', 'read', 'write', 'edit', 'glob', 'grep']
+            if card.get('can_comment'):
+                action['requested_tools'].append('agent_team_comment_task')
+        # Every step, retry and review of this card reuses its original scope.
+        attempt['sandbox_scope'] = action['sandbox_scope'] = sandbox_scope(task or card)
         if source == 'tool':
             attempt['source'] = 'tool'
         card['attempts'].append(attempt)
@@ -506,7 +548,7 @@ class AgentTeam(BasePlugin):
                 break
             if flow.get('worker_feedback') and job['key'].isdigit():
                 job['can_comment'] = True
-            await self.submit(board, job, job['member'], co.prompt(card, job))
+            await self.submit(board, job, job['member'], co.prompt(card, job), task=card)
             # Each receipt is durable before the next independent step starts.
             await self.save(board)
             if job['state'] == 'failed':

@@ -596,6 +596,7 @@ async def test_workflow_only_accepts_enabled_message_graph_and_pinned_version():
         'type': 'workflow',
         'workflow_uuid': 'wf',
         'expected_updated_at': 'v1',
+        'sandbox_scope': 'task:' + key,
         'input_text': 'Copy\n\nWrite a headline',
     }
     spec['input_text'] = 'changed after dispatch'

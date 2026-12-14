@@ -17,6 +17,12 @@ Open a task and use the status menu under its title to choose **To do**, **In pr
 
 Click a handoff mode on the team page to use it for new assignments. Queued and active plans keep their mode. Removing an Agent leaves the roster, tasks and saved receipts intact. Replace or remove unavailable members before assigning the team again. Select a new leader if necessary. Detailed run events require the original Agent.
 
+## Share temporary files between Agents
+
+In **New task** or **Task properties**, choose **Sandbox** before starting work. **This task only** lets the leader, workers, retries and Agent nodes in the task's workflow use the same temporary files and processes. Subtask cards start separately. To share across cards, choose the same project and **Shared in project** on each trusted card. A project name alone never joins a shared sandbox. The scope is fixed once work starts.
+
+Use the matching Host, SDK and Plugin Runtime and grant Agent Team `schedule.create` and `schedule.sandbox`. Enable the sandbox for LocalAgent and select only the necessary tools on each Agent. The board scope overrides the ordinary reuse template for these runs. A global-only plan cannot isolate tasks. Keep parallel outputs in distinct files, pass their paths to the next worker and save important results before idle cleanup.
+
 ## Delegate in chat
 
 Grant the intake Agent only the tools it needs. The Runner needs `plugin_tools`. LangBot supplies relevant team roles through `agent.context` to Runners that read the Host prompt. This grants no extra tool access.

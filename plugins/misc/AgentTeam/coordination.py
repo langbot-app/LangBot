@@ -291,6 +291,15 @@ def advance(flow):
     return next_jobs
 
 
+def sandbox_hint(card):
+    scope = 'opted-in tasks in this project' if card.get('sandbox_mode') == 'project' else 'steps of this task'
+    return (
+        f'If sandbox tools are available, {scope} share temporary files. '
+        f'Use a separate output path under /workspace/tasks/AT-{card["number"]:03d}/ for each step, '
+        'include paths in handoffs and verify files still exist before using them.'
+    )
+
+
 def prompt(card, job):
     flow = card['flow']
     payload = {
@@ -366,6 +375,8 @@ def prompt(card, job):
                 'listed teammate with JSON {"output":"deliverable","handoff":{"member":"m2","task":"next step"}}. '
                 'Use only a listed key, never tools for dispatch. Avoid duplicates and loops. Limit output to 4000 characters.'
             )
+    if stage == 'WORK' and card.get('number'):
+        instruction += ' ' + sandbox_hint(card)
     if stage == 'WORK' and job.get('can_comment'):
         instruction += ' If a decision is needed and agent_team_comment_task is available, post one concise update using task_number. Otherwise return the deliverable without commenting.'
     if stage != 'WORK':

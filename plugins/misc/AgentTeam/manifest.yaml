@@ -121,6 +121,7 @@ spec:
     capabilities:
       - storage.plugin
       - agent.context
+      - schedule.sandbox
       - bot.message.send
     workspace_operations:
       - agent.list

@@ -3485,6 +3485,7 @@
         if (!a?.workflow) return '';
         const nodes = a.nodes || [];
         const reasons = {
+          sandbox_scope_denied: humanReason('sandbox_scope_denied'),
           workflow_changed: t(
             'Workflow changed. Review its settings.',
             '工作流已更新，请核对配置并重新指派。',
@@ -3802,6 +3803,7 @@
             );
           } catch {}
         }
+        if (a.reason === 'sandbox_scope_denied') return humanReason(a.reason);
         return a.output || a.reason || status(a.status);
       }
       function runLine(row, compact = false) {
@@ -4586,6 +4588,7 @@
  ${!j ? prop(t('Calls', '调用次数', '呼び出し'), esc(c.call_count ?? logs(c).length) + ' / ' + esc(board.settings?.max_calls ?? 16)) : ''}
  ${!j && c.notification ? prop(t('Chat notice', '会话通知', '会話に通知'), esc({ pending: t('Pending', '待发送', '待機中'), sent: t('Sent', '已发送', '送信済み'), disabled: t('Off', '未发送', '無効'), cancelled: t('Cancelled', '已取消', 'キャンセル済み'), unconfirmed: t('Unconfirmed', '待核实', '要確認') }[c.notification])) : ''}
  ${prop(t('Project', '项目', 'プロジェクト'), esc(c.project || '—'))}
+ ${prop(t('Sandbox', '沙箱', 'サンドボックス'), sandboxLabel(c.sandbox_mode))}
  ${j && j.depends.length ? prop(t('Needs', '前置任务', '依存'), j.depends.map((n) => btn('dep:' + n, code(c) + '.' + n, 'link')).join('')) : ''}
  <h4>${t('Execution log', '执行日志', '実行ログ')} <span>${rows.length}${time ? ' · ' + t('Total ', '累计 ', '合計 ') + elapsed(time) : ''}</span></h4>
  ${!j && (c.flow || c.history?.some((h) => h.flow)) ? '<label class="flex muted"><input type="checkbox" id="includeJobs" ' + (includeJobs ? 'checked' : '') + '>' + t('Include steps', '包含编排步骤', 'ステップを含む') + '</label>' : ''}
@@ -4971,6 +4974,11 @@
 
       function humanReason(code) {
         const reasons = {
+          sandbox_scope_denied: t(
+            'Check the scheduled sandbox permission in Agent Team plugin settings.',
+            '请在智能体小队的插件权限中检查定时任务沙箱授权。',
+            'プラグインの権限設定で定期タスクのサンドボックス権限を確認してください。',
+          ),
           budget_exhausted: t(
             'Call limit reached. Review the result before continuing.',
             '已达到调用上限，请人工核对已有成果。',
@@ -5177,6 +5185,17 @@
           .map((p) => option(p, p))
           .join('')}</datalist></label>`;
       }
+      const sandboxLabel = (mode) =>
+        mode === 'project'
+          ? t('Shared in project', '项目内共享', 'プロジェクト内で共有')
+          : t('This task only', '仅此任务', 'このタスクのみ');
+      function sandboxField(c) {
+        const mode = c?.sandbox_mode || 'task';
+        return `<label class="lb-field">${t('Sandbox', '沙箱', 'サンドボックス')}
+          <select class="lb-select" name="sandbox_mode">${['task', 'project'].map((m) => option(m, sandboxLabel(m), mode)).join('')}</select>
+          <small>${t('Agents can share files and processes during a task. Only opt trusted tasks into project sharing. Files are temporary.', '成员可在任务内接力使用临时文件和进程。仅将互相信任的任务加入项目共享。', 'タスク内で一時ファイルやプロセスを共有できます。プロジェクト共有は信頼できるタスクに限ってください。')}</small>
+        </label>`;
+      }
       function metadata(c, parent) {
         const target = c && targetOf(c);
         const chosen = c
@@ -5197,7 +5216,10 @@
         const missing =
           target && !byId({ team: board.teams, agent: agents, workflow: flows }[key], target.id);
         return (
-          (parent ? '' : projectField(c?.project ?? (scope.startsWith('project:') ? scope.slice(8) : ''))) +
+          (parent || (!assigning && c?.sandbox_mode === 'project')
+            ? ''
+            : projectField(c?.project ?? (scope.startsWith('project:') ? scope.slice(8) : ''))) +
+          (!parent && assigning ? sandboxField(c) : '') +
           (assigning
             ? `${catalogNote()}<label class="lb-field">${t('Assignee', '执行对象', '担当')}<select class="lb-select" name="target">
             ${option('', t('Unassigned', '暂不指派', '未割当'), chosen)}
@@ -5210,6 +5232,10 @@
         );
       }
       function targetFields(data, c) {
+        if (data.sandbox_mode === 'project' && !data.project?.trim())
+          throw Error(
+            t('Choose a project to share its sandbox.', '请先选择或填写项目名称。', '共有するプロジェクトを指定してください。'),
+          );
         const { target, ...rest } = data;
         if (target === undefined) return rest;
         const [kind, id] = target.split(':');
