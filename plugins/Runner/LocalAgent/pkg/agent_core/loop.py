@@ -10,6 +10,7 @@ from contextlib import aclosing
 from langbot_plugin.api.entities.builtin.provider.message import Message, MessageChunk
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 
+from pkg import perf
 from pkg.messages import copy_message
 from pkg.model_calling import ModelCallError, ModelSetupError, is_deadline_exceeded_error
 
@@ -83,7 +84,8 @@ class AgentLoop:
         index: int,
         prepared: PreparedToolCall,
     ) -> tuple[int, ToolExecutionOutcome]:
-        outcome = await self.tool_executor.execute(prepared)
+        with perf.span("agent.tool"):
+            outcome = await self.tool_executor.execute(prepared)
         outcome = await self.hooks.after_tool_call(outcome)
         return index, outcome
 
@@ -254,17 +256,22 @@ class AgentLoop:
                 stream_started = False
                 turn = None
                 try:
-                    await self._prepare_model_turn()
+                    with perf.span("agent.model_prepare"):
+                        await self._prepare_model_turn()
+                    model_started = perf.start()
                     # Each candidate needs its own tokenizer, tool set and input budget.
                     async with aclosing(
                         self._model_events(model_ids[:1], committed_model_id, visible_prefix)
                     ) as stream:
                         async for event in stream:
                             if event.type == ModelTurnEventType.MESSAGE_DELTA and event.chunk is not None:
+                                if not stream_started:
+                                    perf.record("agent.first_delta", model_started)
                                 stream_started = True
                                 yield AgentLoopEvent.message_update(event.chunk)
                             elif event.type == ModelTurnEventType.MESSAGE_END:
                                 turn = event.result
+                                perf.record("agent.model_turn", model_started)
                     if turn is None:
                         raise ModelCallError("Model stream ended without a final message")
                     self._record_usage(turn.usage)

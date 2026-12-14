@@ -10,6 +10,7 @@ import copy
 import sqlalchemy
 
 from ..core import app
+from ..utils import perf
 from ..plugin.message_received import message_received_event
 from . import entities as pipeline_entities
 from ..entity.persistence import pipeline as persistence_pipeline
@@ -543,7 +544,8 @@ class RuntimePipeline:
             if isinstance(result, typing.Coroutine):
                 if is_local_stage or is_processor_stage:
                     try:
-                        result, suspended = await await_tracking_suspension(result)
+                        with perf.span('pipeline.stage', operation=stage_container.inst_name):
+                            result, suspended = await await_tracking_suspension(result)
                     except BaseException:
                         invalidate_execution_binding_lease()
                         raise
@@ -552,7 +554,8 @@ class RuntimePipeline:
                 else:
                     try:
                         invalidate_execution_binding_lease()
-                        result = await result
+                        with perf.span('pipeline.stage', operation=stage_container.inst_name):
+                            result = await result
                     finally:
                         invalidate_execution_binding_lease()
             elif not is_response_wrapper_stage and not is_local_stage:
@@ -579,7 +582,8 @@ class RuntimePipeline:
                         await self._assert_execution_active(query)
                         if is_response_wrapper_stage:
                             try:
-                                has_item, sub_result, suspended = await anext_tracking_suspension(iterator)
+                                with perf.span('pipeline.stage', operation=stage_container.inst_name):
+                                    has_item, sub_result, suspended = await anext_tracking_suspension(iterator)
                             except BaseException:
                                 invalidate_execution_binding_lease()
                                 raise
@@ -590,7 +594,8 @@ class RuntimePipeline:
                         else:
                             try:
                                 invalidate_execution_binding_lease()
-                                sub_result = await anext(iterator)
+                                with perf.span('pipeline.stage', operation=stage_container.inst_name):
+                                    sub_result = await anext(iterator)
                             except StopAsyncIteration:
                                 invalidate_execution_binding_lease()
                                 break
@@ -663,6 +668,7 @@ class RuntimePipeline:
         with (
             log_scope(trace=getattr(query, '_message_log_trace', None), workspace=workspace_uuid),
             language_scope(language),
+            perf.span('pipeline.process'),
         ):
             return await self._process_query_with_language(query)
 

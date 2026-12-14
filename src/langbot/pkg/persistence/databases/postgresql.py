@@ -3,7 +3,8 @@ from __future__ import annotations
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
-from .. import alembic_runner, database
+from ...utils import perf
+from .. import alembic_runner, database, perf_events
 from ..postgresql_url import normalize_asyncpg_url
 
 
@@ -20,7 +21,8 @@ def _ping_asyncpg(connection, _record, _proxy):
     try:
         # No parameters or prepared statement. The asyncpg dialect's normal
         # ping needs BEGIN, a probe and ROLLBACK for transaction poolers.
-        connection.run_async(lambda driver: driver.execute('SELECT 1'))
+        with perf.span('db.ping'):
+            connection.run_async(lambda driver: driver.execute('SELECT 1'))
     except Exception as exc:
         if connection.driver_connection.is_closed():
             raise sqlalchemy.exc.InvalidatePoolError('PostgreSQL checkout disconnected') from exc
@@ -155,6 +157,7 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
         )
         if simple_ping:
             sqlalchemy.event.listen(self.engine.sync_engine, 'checkout', _ping_asyncpg)
+        perf_events.install(self.engine)
 
     def resource_stats(self) -> dict[str, int]:
         """Return aggregate pool gauges without exposing connection details."""

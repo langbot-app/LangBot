@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, TypeAda
 
 from .contracts import ApplicationAPIError, ApplicationAPIException, Input
 from .streaming import isolated_stream
+from ...utils import perf
 
 Text = Annotated[str, Field(min_length=1)]
 Positive = Annotated[int, Field(gt=0)]
@@ -1009,7 +1010,8 @@ class ExecutionAPI:
                     await audit.enter_async_context(
                         audit_action(self.ap, context.binding, operation.action, side_effect=operation.side_effect)
                     )
-                    await authorize_action(self.ap, context.binding, operation.action, data)
+                    with perf.span('execution.authorize', run_id=context.run_id, operation=operation.action):
+                        await authorize_action(self.ap, context.binding, operation.action, data)
 
                 action_handler = getattr(handler, '_raw_actions', {}).get(
                     operation.action, handler.actions[operation.action]
@@ -1081,14 +1083,19 @@ class ExecutionAPI:
         if isinstance(context, WorkflowExecutionContext):
             return await self._invoke_workflow(operation_id, context, {} if payload is None else payload)
         try:
-            async with self._invocation(
-                operation_id, context, {} if payload is None else payload, streaming=False
-            ) as call:
-                operation, action, data = call
-                result = action(data)
-                if inspect.isawaitable(result):
-                    result = await result
-                return self._result(operation, result)
+            with perf.span(
+                'execution.invoke',
+                run_id=getattr(context, 'run_id', None),
+                operation=getattr(_BY_ID.get(operation_id), 'operation_id', 'unknown'),
+            ):
+                async with self._invocation(
+                    operation_id, context, {} if payload is None else payload, streaming=False
+                ) as call:
+                    operation, action, data = call
+                    result = action(data)
+                    if inspect.isawaitable(result):
+                        result = await result
+                    return self._result(operation, result)
         except ApplicationAPIException:
             raise
         except Exception:

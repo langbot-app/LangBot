@@ -20,6 +20,7 @@ from langbot_plugin.api.entities.builtin.pipeline import query as pipeline_query
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from .reply_stream import ReplyStreamRequest, ReplyStreamSession
 from .context_extensions import prepare_run_context
+from ...utils import perf
 from ...core import app
 from ...i18n import t
 from ...i18n.workspace import get_workspace_language
@@ -235,6 +236,7 @@ class AgentRunOrchestrator:
                 await session_controls.reply_busy((adapter_context or {}).get('_entry_query'))
 
     async def _run_admitted(self, event, binding, adapter_context, execution_context, execution_query, descriptor):
+        prepared_at = perf.start()
         if execution_query is None:
             entry_query = (adapter_context or {}).get('_entry_query')
             if entry_query is not None:
@@ -467,7 +469,8 @@ class AgentRunOrchestrator:
         try:
             trace_binding = bind_execution_trace(self.ap, run_id)
             run_token = trace_mod.set_run(run_id)
-            with journal_deadline():
+            perf.record('runner.prepare', prepared_at, run_id=run_id)
+            with journal_deadline(), perf.span('ledger.create', run_id=run_id):
                 await self.journal.create_run(
                     event=event,
                     binding=binding,
@@ -570,7 +573,7 @@ class AgentRunOrchestrator:
                     runner_id=descriptor.id,
                 )
             if event.event_type == 'message.received' and event.conversation_id:
-                with journal_deadline():
+                with journal_deadline(), perf.span('ledger.user_message', run_id=run_id):
                     await self.journal.write_user_transcript(
                         event=event,
                         event_log_id=event_log_id,
@@ -581,6 +584,7 @@ class AgentRunOrchestrator:
                 with self.concurrency.reserve(
                     execution_context.workspace_uuid, agent_id, run_id, binding.max_concurrent_runs
                 ) as admission:
+                    slot_start = perf.start()
                     if not admission.done():
                         observer = (adapter_context or {}).get('_result_observer')
                         if not await self._wait_for_agent(admission, run_id, descriptor, context, observer):
@@ -597,10 +601,18 @@ class AgentRunOrchestrator:
                                 },
                             }
                             return
+                    perf.record('runner.slot', slot_start, run_id=run_id)
                     started = time.monotonic()
+                    first_result = first_delta = perf.start()
                     try:
                         async with contextlib.aclosing(self.invoker.invoke(descriptor, context)) as results:
                             async for result_dict in results:
+                                if first_result:
+                                    perf.record('runner.first_result', first_result, run_id=run_id)
+                                    first_result = 0
+                                if first_delta and result_dict.get('type') == 'message.delta':
+                                    perf.record('runner.first_delta', first_delta, run_id=run_id)
+                                    first_delta = 0
                                 yield result_dict
                     finally:
                         self.ap.logger.info(
@@ -710,7 +722,7 @@ class AgentRunOrchestrator:
 
                         terminal_event = terminal_status is not None
                         journal_started = time.monotonic()
-                        with journal_deadline(terminal_event):
+                        with journal_deadline(terminal_event), perf.span('ledger.append', run_id=run_id):
                             await self.journal.append_run_result(
                                 result_dict=result_dict,
                                 run_id=run_id,

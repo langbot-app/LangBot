@@ -31,6 +31,7 @@ from ..cloud.box_policy import cloud_box_policy
 from .connector import BoxRuntimeConnector, _get_box_config
 from .export_errors import export_error, script_export_error, transport_export_error
 from ..telemetry import features as telemetry_features
+from ..utils import perf
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
 from langbot_plugin.box.errors import (
@@ -913,7 +914,8 @@ class BoxService:
             spec_payload['expected_session_generation'] = binding.session_generation
         spec_payload.pop('backend', None)
         spec_payload.pop('e2b_config', None)
-        execution_context = await self._validated_execution_context(self._query_execution_context(query))
+        with perf.span('box.placement', run_id=binding.run_id):
+            execution_context = await self._validated_execution_context(self._query_execution_context(query))
         placement_ms = (time.perf_counter() - timing_started) * 1000
         artifact_mounts = []
         if prepare_artifacts:
@@ -972,10 +974,11 @@ class BoxService:
         binding.needs_file_cleanup = True
         try:
             try:
-                result = await self.client.execute(
-                    spec,
-                    action_context=self._action_context(execution_context),
-                )
+                with perf.span('box.client', run_id=binding.run_id):
+                    result = await self.client.execute(
+                        spec,
+                        action_context=self._action_context(execution_context),
+                    )
             except BoxError as exc:
                 if not artifact_mounts:
                     raise
@@ -985,16 +988,19 @@ class BoxService:
                     raise
                 artifact_cache_miss = True
                 artifact_prepare_started = time.perf_counter()
-                await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
+                with perf.span('box.artifacts', run_id=binding.run_id):
+                    await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
                 artifact_prepare_ms = (time.perf_counter() - artifact_prepare_started) * 1000
-                result = await self.client.execute(spec, action_context=self._action_context(execution_context))
+                with perf.span('box.client', run_id=binding.run_id, operation='retry'):
+                    result = await self.client.execute(spec, action_context=self._action_context(execution_context))
             rpc_ms = (time.perf_counter() - rpc_started) * 1000
             # A placement may be cut over while a long-running sandbox call is
             # in flight.  Never accept a result produced by the superseded
             # generation.  Runtime-side generation fencing prevents new work;
             # this second Core check closes the response race.
             post_started = time.perf_counter()
-            await self._validated_execution_context(execution_context)
+            with perf.span('box.revalidate', run_id=binding.run_id):
+                await self._validated_execution_context(execution_context)
         except BoxError as exc:
             self._record_error(exc, query)
             if isinstance(exc, (BoxQueueFullError, BoxQueueTimeoutError)):

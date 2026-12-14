@@ -8,6 +8,7 @@ import typing
 
 from ...api.http.context import ExecutionContext
 from ...core import app
+from ...utils import perf
 from .descriptor import RunnerDescriptor
 from .persistent_state_store import get_persistent_state_store
 from .host_models import AgentEventEnvelope, AgentBinding
@@ -251,6 +252,7 @@ class RunnerContextBuilder:
 
         return None
 
+    @perf.timed('runner.context')
     async def build_context_from_event(
         self,
         execution_context: ExecutionContext,

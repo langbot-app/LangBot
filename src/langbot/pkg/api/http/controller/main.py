@@ -176,9 +176,13 @@ class HTTPController:
             asgi_app = self.mcp_mount.wrap(self.quart_app)
 
         from langbot_plugin.utils.log import log_scope
+        from ....utils import perf
 
         async def traced_app(scope, receive, send):
             with log_scope():
+                if scope['type'] == 'http' and perf.enabled():
+                    with perf.span('http.request'):
+                        return await asgi_app(scope, receive, send)
                 return await asgi_app(scope, receive, send)
 
         await hypercorn_serve(traced_app, config, shutdown_trigger=shutdown_trigger)
