@@ -5323,6 +5323,25 @@ const zhHans = {
       description: '机器人已创建并连接到聊天。你现在可以在工作台中管理它。',
       backToWorkbench: '返回工作台',
     },
+    onboarding: {
+      askTitle: '不确定怎么选？让助手带你接入',
+      askDescription:
+        '说说你想把机器人接到哪里、用来做什么，助手会一步步帮你创建和配置。',
+      askButton: '让助手帮我',
+      setupRequest:
+        '我第一次使用 LangBot，想接入一个聊天机器人。请先问我要接入哪个平台、用来做什么，然后一步步帮我创建机器人并配置好回复。',
+      nextTitle: '接下来可以',
+      refineTitle: '让助手帮你完善机器人',
+      refineDescription:
+        '检查刚接入的机器人，补上人设提示词、知识库或自动回复规则。',
+      refineButton: '打开助手',
+      refineRequest:
+        '我刚通过快速开始接入了这个机器人。请检查它的配置，告诉我接下来可以怎么完善（比如人设提示词、知识库、自动化工作流），并帮我做第一步。',
+      templatesTitle: '从模板市场开始',
+      templatesDescription:
+        '社区分享的现成工作流，选一个即可在工作台里打开编辑。',
+      browseTemplates: '浏览全部模板',
+    },
   },
   addExtension: {
     installTitle: '安装{{type}}',

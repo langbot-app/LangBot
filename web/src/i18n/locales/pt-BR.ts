@@ -5744,6 +5744,25 @@ const ptBR = {
         'Seu bot foi criado e conectado ao chat. Agora você pode gerenciá-lo pela bancada de trabalho.',
       backToWorkbench: 'Voltar à bancada de trabalho',
     },
+    onboarding: {
+      askTitle: 'Não sabe por onde começar? Deixe o assistente configurar',
+      askDescription:
+        'Diga onde o bot deve ficar e para que ele serve. O assistente cria e configura passo a passo.',
+      askButton: 'Configurar com o assistente',
+      setupRequest:
+        'É a primeira vez que uso o LangBot e quero conectar um bot de chat. Primeiro pergunte qual plataforma quero usar e para que serve o bot; depois me ajude passo a passo a criar o bot e configurar as respostas.',
+      nextTitle: 'Próximos passos',
+      refineTitle: 'Aprimore seu bot com o assistente',
+      refineDescription:
+        'Revise o bot que você acabou de conectar e adicione um prompt de persona, uma base de conhecimento ou regras de resposta.',
+      refineButton: 'Abrir o assistente',
+      refineRequest:
+        'Acabei de conectar este bot pelo início rápido. Revise a configuração, diga o que posso melhorar (por exemplo, um prompt de persona, uma base de conhecimento ou um fluxo de trabalho automatizado) e me ajude com o primeiro passo.',
+      templatesTitle: 'Comece com um modelo',
+      templatesDescription:
+        'Fluxos de trabalho prontos compartilhados pela comunidade. Escolha um para abri-lo no editor.',
+      browseTemplates: 'Ver todos os modelos',
+    },
   },
   addExtension: {
     installTitle: 'Instalar {{type}}',
