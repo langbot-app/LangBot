@@ -64,13 +64,13 @@ const zhHant = {
       cta: '查看獨立環境方案',
     },
     sandboxHelp:
-      'Agent 和工作區助手可以在沙盒中執行程式碼、處理檔案。每個沙盒 1 vCPU / 512 MiB，依實際執行秒數扣除點數，暫停期間不計費；接入自有 E2B 時不消耗平台點數。',
+      'Agent 和工作區助手可以在沙箱中執行程式碼、處理檔案。每個沙箱 1 vCPU / 512 MiB，依實際執行秒數扣除點數，暫停期間不計費；接入自有 E2B 時不消耗平台點數。',
     sandboxScopeCustom:
-      '可以在聊天應用中設定沙盒重用範圍，例如每個會話一個沙盒。',
-    sandboxScopeGlobal: '工作區內所有 Agent 和助手共用一個沙盒。',
-    sandboxLabel: '雲端沙盒',
-    sandboxNone: '不含平台雲端沙盒',
-    sandbox: '雲端沙盒 · 最多同時執行 {{count}} 個',
+      '可以在聊天應用中設定沙箱重用範圍，例如每個會話一個沙箱。',
+    sandboxScopeGlobal: '工作區內所有 Agent 和助手共用一個沙箱。',
+    sandboxLabel: '雲端沙箱',
+    sandboxNone: '不含平台雲端沙箱',
+    sandbox: '雲端沙箱 · 最多同時執行 {{count}} 個',
     annualSave: '-17%',
     subscriptionUnavailable: '暫不可訂閱',
     subscriptionUnavailableHint:
@@ -128,7 +128,7 @@ const zhHant = {
     credits: '每月贈送 {{count}} 點數',
     creditsLabel: '點數',
     creditsHelp:
-      '每個訂閱月自動發放，年繳方案同樣按月發放。點數可用於 LangBot Models 模型呼叫、聯網搜尋和平台雲端沙盒。用完後可以在 LangBot Space 儲值，模型也可以改用自行接入的供應商。',
+      '每個訂閱月自動發放，年繳方案同樣按月發放。點數可用於 LangBot Models 模型呼叫、聯網搜尋和平台雲端沙箱。用完後可以在 LangBot Space 儲值，模型也可以改用自行接入的供應商。',
     platforms: '支援主流平台',
     excludedPlatforms: '不支援：{{platforms}}',
     allPlatforms: '支援目前所有可用平台',

@@ -64,13 +64,13 @@ const zhHans = {
       cta: '查看独立环境方案',
     },
     sandboxHelp:
-      'Agent 和工作区助手可以在沙盒里运行代码、处理文件。每个沙盒 1 vCPU / 512 MiB，按实际运行秒数扣除积分，暂停期间不计费；接入自有 E2B 时不消耗平台积分。',
+      'Agent 和工作区助手可以在沙箱里运行代码、处理文件。每个沙箱 1 vCPU / 512 MiB，按实际运行秒数扣除积分，暂停期间不计费；接入自有 E2B 时不消耗平台积分。',
     sandboxScopeCustom:
-      '可以在聊天应用里设置沙盒复用范围，例如每个会话一个沙盒。',
-    sandboxScopeGlobal: '工作区内所有 Agent 和助手共用一个沙盒。',
-    sandboxLabel: '云沙盒',
-    sandboxNone: '不含平台云沙盒',
-    sandbox: '云沙盒 · 最多同时运行 {{count}} 个',
+      '可以在聊天应用里设置沙箱复用范围，例如每个会话一个沙箱。',
+    sandboxScopeGlobal: '工作区内所有 Agent 和助手共用一个沙箱。',
+    sandboxLabel: '云沙箱',
+    sandboxNone: '不含平台云沙箱',
+    sandbox: '云沙箱 · 最多同时运行 {{count}} 个',
     annualSave: '-17%',
     subscriptionUnavailable: '暂不可订阅',
     subscriptionUnavailableHint:
@@ -128,7 +128,7 @@ const zhHans = {
     credits: '每月赠送 {{count}} 积分',
     creditsLabel: '积分',
     creditsHelp:
-      '每个订阅月自动发放，年付计划同样按月发放。积分可用于 LangBot Models 模型调用、联网搜索和平台云沙盒。用完后可以在 LangBot Space 充值，模型也可以换成自己接入的供应商。',
+      '每个订阅月自动发放，年付计划同样按月发放。积分可用于 LangBot Models 模型调用、联网搜索和平台云沙箱。用完后可以在 LangBot Space 充值，模型也可以换成自己接入的供应商。',
     platforms: '支持主流平台',
     excludedPlatforms: '不支持：{{platforms}}',
     allPlatforms: '支持当前所有可用平台',
