@@ -59,6 +59,7 @@ class ChangeSelectionTests(unittest.TestCase):
         )
         outputs = dict(line.split('=', 1) for line in self.output.read_text().splitlines())
         paths = json.loads(outputs.pop('changed_paths'))
+        self.smoke = outputs.pop('smoke') == 'true'
         return {name for name, value in outputs.items() if value == 'true'}, paths
 
     def test_representative_changes_select_and_omit_expected_boundaries(self):
@@ -210,6 +211,37 @@ class ChangeSelectionTests(unittest.TestCase):
             select(['README.md', 'res/langbot-desktop.png']),
             {'image': False, 'permissions': False, 'persistence': False},
         )
+
+    def test_core_smoke_skips_only_pull_requests_that_cannot_affect_it(self):
+        cases = [
+            (['README.md', 'README_CN.md', 'res/langbot-desktop.png'], False),
+            (['docs/en/guide.mdx', 'dev-docs/review/note.md', 'LICENSE'], False),
+            (['desktop/src-tauri/tauri.conf.json', 'examples/http-bot/server.py'], False),
+            (['skills/skills/langbot-dev/SKILL.md', '.github/pull_request_template.md'], False),
+            (['skills/skills/langbot-testing/fixtures/rag/parser-golden.html'], True),
+            (['README.md', 'src/langbot/pkg/i18n/messages.py'], True),
+            (['web/src/components/widget.tsx'], True),
+            (['plugins/Runner/LocalAgent/README.md'], True),
+            (['tools/README.md'], True),
+            (['.github/workflows/cla.yml'], True),
+            (['.gitignore'], True),
+            (['newdir/module.py'], True),
+        ]
+        for paths, expected in cases:
+            with self.subTest(paths=paths):
+                self.git('reset', '--hard', self.base)
+                for path in paths:
+                    self.write(path)
+                self.commit()
+                self.run_selector()
+                self.assertEqual(self.smoke, expected)
+                self.run_selector('push')
+                self.assertTrue(self.smoke)
+        self.run_selector(base='f' * 40)
+        self.assertTrue(self.smoke)
+        for event in ('schedule', 'workflow_dispatch'):
+            self.run_selector(event)
+            self.assertTrue(self.smoke)
 
     def test_unknown_locations_still_select_every_lane(self):
         classify = runpy.run_path(str(CLASSIFIER))['classify']

@@ -52,6 +52,9 @@ outputs:
   seekdb:
     description: Embedded SeekDB contracts
     value: ${{ steps.classify.outputs.seekdb }}
+  smoke:
+    description: Core Smoke and regression-tool tests can be affected
+    value: ${{ steps.classify.outputs.smoke }}
 runs:
   using: composite
   steps:
