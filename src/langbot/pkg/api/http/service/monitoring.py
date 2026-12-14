@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 import datetime
@@ -22,7 +23,7 @@ from ....storage.media import MediaCache
 from ....utils import constants
 from ...secrets import redact_secrets
 from ..authz import WorkspaceRequiredError
-from ..context import ExecutionContext
+from ..context import ExecutionContext, RequestContext
 from .tenant import TenantContext, require_workspace_uuid
 from .monitoring_execution_details import ExecutionDetailsMixin, pipeline_handling as _pipeline_handling
 from ....persistence.session_summary_contract import (
@@ -2815,6 +2816,28 @@ class MonitoringService(ExecutionDetailsMixin):
             limit,
             offset,
         )
+
+    async def session_contact_names(self, context: RequestContext, bot_id: str, sessions: list[dict]) -> dict[str, str]:
+        """Resolve display names for visible QWPad sessions without changing their summaries."""
+        from ....platform.adapters.qwpad.adapter import QWPadAdapter
+
+        contact_ids = [
+            session['user_id']
+            for session in sessions
+            if session['bot_id'] == bot_id
+            and session.get('user_id')
+            and session.get('user_name') in (None, '', session['user_id'])
+        ]
+        if not contact_ids:
+            return {}
+        runtime = await self.ap.platform_mgr.get_bot_by_uuid(context, bot_id)
+        if runtime is None or not isinstance(runtime.adapter, QWPadAdapter):
+            return {}
+        try:
+            async with asyncio.timeout(3.5):
+                return await runtime.adapter.contact_names(contact_ids)
+        except TimeoutError:
+            return {}
 
     async def get_errors(
         self,

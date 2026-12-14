@@ -138,6 +138,7 @@ export interface BotSessionMonitorHandle {
 
 interface BotSessionMonitorProps {
   botId: string;
+  includeContactNames?: boolean;
 }
 
 const SESSION_PAGE_SIZE = 20;
@@ -162,7 +163,7 @@ const localDateBoundaryToISOString = (
 const BotSessionMonitor = forwardRef<
   BotSessionMonitorHandle,
   BotSessionMonitorProps
->(function BotSessionMonitor({ botId }, ref) {
+>(function BotSessionMonitor({ botId, includeContactNames }, ref) {
   const { t } = useTranslation();
   const workspace = useCurrentWorkspace();
   const canReset = workspace?.permissions.includes('resource.manage') ?? false;
@@ -290,9 +291,18 @@ const BotSessionMonitor = forwardRef<
           : undefined,
         userQuery: appliedUserQuery || undefined,
         launcherId: groupFilter ?? undefined,
+        includeContactNames,
       });
       if (requestId !== sessionRequestIdRef.current) return;
-      setSessions(response.sessions ?? []);
+      setSessions(
+        (response.sessions ?? []).map((session) => {
+          const name =
+            (!session.user_name || session.user_name === session.user_id) &&
+            session.user_id &&
+            response.contact_names?.[session.user_id];
+          return name ? { ...session, user_name: name } : session;
+        }),
+      );
       setSessionTotal(response.total ?? 0);
     } catch (error) {
       if (requestId === sessionRequestIdRef.current) {
@@ -304,7 +314,15 @@ const BotSessionMonitor = forwardRef<
         setLoadingSessions(false);
       }
     }
-  }, [appliedUserQuery, botId, endDate, groupFilter, sessionPage, startDate]);
+  }, [
+    appliedUserQuery,
+    botId,
+    endDate,
+    groupFilter,
+    includeContactNames,
+    sessionPage,
+    startDate,
+  ]);
 
   useImperativeHandle(
     ref,

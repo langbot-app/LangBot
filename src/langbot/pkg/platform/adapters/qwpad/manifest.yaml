@@ -1,0 +1,68 @@
+apiVersion: v1
+kind: MessagePlatformAdapter
+metadata:
+  name: qwpad
+  label:
+    en_US: WeCom Employee · QWPad
+    zh_Hans: 企业微信员工号 · QWPad
+    zh_Hant: 企業微信員工號 · QWPad
+    ja_JP: WeCom 社員アカウント · QWPad
+  description:
+    en_US: Receive and reply as a signed-in WeCom employee through QWPad.
+    zh_Hans: 通过 QWPad 让已登录的企业微信员工号接收并回复消息。
+    zh_Hant: 透過 QWPad 讓已登入的企業微信員工號接收並回覆訊息。
+    ja_JP: QWPad にログインした WeCom 社員アカウントでメッセージを受信し返信します。
+  icon: qwpad.png
+spec:
+  categories: [china]
+  help_links:
+    zh: https://langbot.app/docs/zh/usage/platforms/wecom/qwpad
+    en: https://langbot.app/docs/en/usage/platforms/wecom/qwpad
+    ja: https://langbot.app/docs/ja/usage/platforms/wecom/qwpad
+  config:
+    - name: employee-login
+      type: qr-code-login
+      login_platform: qwpad
+      required: false
+      label:
+        en_US: Sign in to WeCom
+        zh_Hans: 企业微信扫码登录
+        zh_Hant: 企業微信掃碼登入
+        ja_JP: WeCom QR ログイン
+      description:
+        en_US: Use your employee business token to sign in before enabling the bot.
+        zh_Hans: 使用员工业务令牌取码，确认员工号在线后启用机器人。
+        zh_Hant: 使用員工業務權杖取碼，確認員工號在線後啟用機器人。
+        ja_JP: 社員の業務トークンでログインしてからボットを有効にします。
+    - name: access_token
+      label:
+        en_US: QWPad employee token
+        zh_Hans: QWPad 员工业务令牌
+        zh_Hant: QWPad 員工業務權杖
+        ja_JP: QWPad 社員トークン
+      description:
+        en_US: Copy the wxa_ employee business token from the QWPad console.
+        zh_Hans: 从 QWPad 控制台复制员工号的 wxa_ 业务令牌。
+        zh_Hant: 從 QWPad 控制台複製員工號的 wxa_ 業務權杖。
+        ja_JP: QWPad コンソールで社員の wxa_ 業務トークンをコピーします。
+      type: secret
+      required: true
+    - name: api_url
+      label: { en_US: API URL, zh_Hans: API 地址, zh_Hant: API 位址, ja_JP: API URL }
+      description:
+        en_US: HTTPS origin. Leave blank for https://api.qwpad.com.
+        zh_Hans: 留空使用 https://api.qwpad.com。自定义地址填 HTTPS 根地址。
+        zh_Hant: 留空使用 https://api.qwpad.com。自訂位址填 HTTPS 根位址。
+        ja_JP: 省略時は https://api.qwpad.com を使用します。
+      type: string
+      required: false
+      default: ''
+  supported_events: [message.received]
+  supported_apis:
+    required: [send_message, reply_message]
+    optional: []
+  platform_specific_apis: []
+execution:
+  python:
+    path: ./adapter.py
+    attr: QWPadAdapter

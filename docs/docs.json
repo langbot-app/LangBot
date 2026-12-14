@@ -594,7 +594,8 @@
                     "pages": [
                       "en/usage/platforms/wecom/wecom",
                       "en/usage/platforms/wecom/wecomcs",
-                      "en/usage/platforms/wecom/wecombot"
+                      "en/usage/platforms/wecom/wecombot",
+                      "en/usage/platforms/wecom/qwpad"
                     ],
                     "icon": "/images/platforms/wecom.svg"
                   },
@@ -1062,7 +1063,8 @@
                     "pages": [
                       "zh/usage/platforms/wecom/wecom",
                       "zh/usage/platforms/wecom/wecomcs",
-                      "zh/usage/platforms/wecom/wecombot"
+                      "zh/usage/platforms/wecom/wecombot",
+                      "zh/usage/platforms/wecom/qwpad"
                     ]
                   },
                   {
@@ -1626,7 +1628,8 @@
                     "pages": [
                       "ja/usage/platforms/wecom/wecom",
                       "ja/usage/platforms/wecom/wecomcs",
-                      "ja/usage/platforms/wecom/wecombot"
+                      "ja/usage/platforms/wecom/wecombot",
+                      "ja/usage/platforms/wecom/qwpad"
                     ],
                     "icon": "/images/platforms/wecom.svg"
                   },

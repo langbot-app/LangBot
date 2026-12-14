@@ -190,6 +190,50 @@ import type {
   ScheduledTaskRun,
 } from '@/app/infra/entities/schedule';
 
+export type QWPadLoginAction =
+  'start' | 'status' | 'verify' | 'secondary' | 'cancel';
+
+export interface QWPadLoginPayload {
+  token?: string;
+  device?: 'pad' | 'mac';
+  session?: string;
+  code?: string;
+  proxy?: {
+    type: 'http' | 'socks5';
+    host: string;
+    port: number;
+    username: string;
+    password: string;
+  };
+}
+
+export interface QWPadLoginResult {
+  session?: string;
+  status:
+    | 'pending'
+    | 'scan'
+    | 'confirmation'
+    | 'verification'
+    | 'binding'
+    | 'online'
+    | 'expired'
+    | 'failed'
+    | 'cancelled';
+  qr?: string | null;
+  verification_qr?: string | null;
+  account?: QWPadAccountStatus | null;
+}
+
+export interface QWPadAccountStatus {
+  status: 'online' | 'offline' | 'unknown';
+  user_id: string;
+  name: string;
+  company: string;
+  bound?: boolean;
+  alias?: string;
+  upstream_http_status?: number | null;
+}
+
 /**
  * 后端服务客户端
  * 负责与后端 API 的所有交互
@@ -1010,6 +1054,29 @@ export class BackendClient extends BaseHttpClient {
     return this.get(`/api/v1/platform/adapters/${name}`);
   }
 
+  public qwpadLogin(
+    action: QWPadLoginAction,
+    body: QWPadLoginPayload,
+    workspaceUuid: string | null | undefined,
+  ): Promise<QWPadLoginResult> {
+    return this.post<QWPadLoginResult>(
+      `/api/v1/platform/adapters/qwpad/login/${action}`,
+      body,
+      { workspaceUuid },
+    );
+  }
+
+  public qwpadAccountStatus(
+    token: string,
+    workspaceUuid: string | null | undefined,
+  ): Promise<QWPadAccountStatus> {
+    return this.post<QWPadAccountStatus>(
+      '/api/v1/platform/adapters/qwpad/login/account',
+      { token },
+      { workspaceUuid },
+    );
+  }
+
   public getAdapterIconURL(name: string): string {
     if (this.instance.defaults.baseURL === '/') {
       // 获取用户访问的URL
@@ -1169,6 +1236,7 @@ export class BackendClient extends BaseHttpClient {
       endTime?: string;
       userQuery?: string;
       launcherId?: string;
+      includeContactNames?: boolean;
     },
   ): Promise<{
     sessions: Array<{
@@ -1186,6 +1254,7 @@ export class BackendClient extends BaseHttpClient {
       user_name: string | null;
     }>;
     total: number;
+    contact_names?: Record<string, string>;
   }> {
     const queryParams = new URLSearchParams();
     queryParams.append('botId', botId);
@@ -1202,6 +1271,9 @@ export class BackendClient extends BaseHttpClient {
     }
     if (options.launcherId) {
       queryParams.append('launcherId', options.launcherId);
+    }
+    if (options.includeContactNames) {
+      queryParams.append('includeContactNames', 'true');
     }
     return this.get(`/api/v1/monitoring/sessions?${queryParams.toString()}`);
   }
