@@ -1,0 +1,66 @@
+web/src/app/home/knowledge/components/kb-docs/DocumentReader.tsx
+  h_646b9ba2de3fc4 61
+web/src/app/home/knowledge/components/kb-docs/document.css
+  h_646b9ba2de3fc4 98,105
+tests/unit_tests/rag/test_rag_context_errors.py
+  h_646b9ba2de3fc4 158
+web/src/app/home/knowledge/components/kb-docs/DocumentPanel.tsx
+  h_646b9ba2de3fc4 86,192,302,392,528-535,537-559,561-621,623-629,631,633-636,640-647,649-650,652-654,656-675
+web/src/app/home/knowledge/components/kb-docs/MarkdownEditor.tsx
+  h_646b9ba2de3fc4 197,403
+src/langbot/pkg/api/http/service/knowledge_documents.py
+  h_646b9ba2de3fc4 157
+tests/unit_tests/test_arch_perf_w63.py
+  s_323d7cd3ce097a::t_f307cb55e2d8a3 43
+dev-docs/architecture/artifacts.md
+  s_323d7cd3ce097a::t_818f5cdb9bb9dc 152
+docs/en/develop/artifacts.mdx
+  s_323d7cd3ce097a::t_f8e15ef52a891b 103,124
+docs/en/usage/knowledge/readme.mdx
+  s_323d7cd3ce097a::t_9719368b1eed56 36
+docs/ja/develop/artifacts.mdx
+  s_323d7cd3ce097a::t_0943c49472028f 105,126
+docs/ja/usage/knowledge/readme.mdx
+  s_323d7cd3ce097a::t_ce1d4da66c9624 36
+docs/zh/develop/artifacts.mdx
+  s_323d7cd3ce097a::t_17539a7c350d57 103,124
+docs/zh/usage/knowledge/readme.mdx
+  s_323d7cd3ce097a::t_271bf53703fe20 36
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
+  s_323d7cd3ce097a::t_e9c516af57be16 489
+src/langbot/pkg/entity/persistence/rag.py
+  s_323d7cd3ce097a::t_3e7ab9e05aecd8 50
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_323d7cd3ce097a::t_77794e9f16bfea 465,529,655,861
+src/langbot/pkg/storage/artifact_reader.py
+  s_323d7cd3ce097a::t_8b77f12c12b90a 46-48,51-53,56-62,72
+src/langbot/pkg/storage/artifacts.py
+  s_323d7cd3ce097a::t_693dbc4b39f38c 1010,1074,1078-1079,1083,1086,1116,1128-1129,1150,1164
+tests/integration/api/test_application_resources.py
+  s_323d7cd3ce097a::t_e0d1dbae1fe63a 271,284,287,292
+tests/unit_tests/rag/test_file_storage.py
+  s_323d7cd3ce097a::t_e65a75072f0c90 73
+web/src/app/home/knowledge/components/kb-docs/FileUploadZone.tsx
+  s_323d7cd3ce097a::t_2a2ebb3badc028 58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4d78896fedae5d67ec2eda7fe04917a4d4d4627f",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
