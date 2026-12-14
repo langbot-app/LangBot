@@ -54,6 +54,12 @@ Başlamak üç adım sürer: bir sohbet uygulaması seçin, bir yapay zekâ seç
 
 Yazılacak kod yok, kiralanacak sunucu yok. Ücretsiz katman LangBot Models'ı içerir, bu yüzden kendi API anahtarınıza ihtiyacınız olmaz; QQ gibi platformlar bir QR taramasıyla bağlanır.
 
+### Masaüstü Uygulaması (macOS / Windows)
+
+macOS veya Windows kullanıyorsanız [masaüstü uygulamasını](https://langbot.app/en/desktop) öneririz. Kurulum dosyasını indirip açmanız yeterli, LangBot çalışmaya başlar. Python veya Docker kurmanız gerekmez; başlatma, durdurma ve güncelleme işlemlerini başlatıcıdan yaparsınız. Şu anda beta sürümündedir.
+
+Masaüstü uygulaması yalnızca bilgisayarınız açıkken çalışır. Botun sürekli çevrimiçi kalması gerekiyorsa yukarıdaki LangBot Cloud'u kullanın veya aşağıdaki seçeneklerle bir sunucuya kurun.
+
 ### Tek Satırda Kendi Sunucunuza Kurulum
 
 macOS / Linux:

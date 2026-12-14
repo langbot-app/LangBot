@@ -55,6 +55,12 @@ Chỉ cần ba bước: chọn một ứng dụng chat, chọn một AI và gử
 
 Không cần viết code hay thuê máy chủ. Gói miễn phí có sẵn LangBot Models nên bạn không cần khóa API riêng, và các nền tảng như QQ chỉ cần quét mã QR để kết nối.
 
+### Ứng dụng máy tính (macOS / Windows)
+
+Nếu bạn dùng macOS hoặc Windows, chúng tôi khuyên dùng [ứng dụng máy tính](https://langbot.app/en/desktop). Tải bộ cài về, mở lên là LangBot chạy. Bạn không cần cài Python hay Docker, và có thể khởi động, dừng, nâng cấp LangBot ngay trong trình khởi chạy. Hiện ứng dụng đang ở bản beta.
+
+Ứng dụng máy tính chỉ chạy khi máy của bạn đang bật. Nếu bot cần trực tuyến suốt ngày đêm, hãy dùng LangBot Cloud ở trên hoặc triển khai lên máy chủ theo các cách bên dưới.
+
 ### Tự cài đặt bằng một lệnh
 
 macOS / Linux:
