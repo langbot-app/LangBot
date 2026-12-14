@@ -151,7 +151,7 @@ class AssistantSandbox:
         volumes = provider == 'opensandbox'
         if (result['backend'] == 'opensandbox') != volumes or ('opensandbox_workspace' in features) != volumes:
             return {**result, 'state': 'backend_unavailable', 'reason': 'OpenSandbox volume configuration mismatch'}
-        if volumes and not settings.network:
+        if volumes and not settings.network and not (backend.get('capabilities') or {}).get('network_off'):
             return {**result, 'state': 'backend_unavailable', 'reason': 'OpenSandbox requires network access'}
         if backend.get('name') == 'host':
             return {**result, 'state': 'unsafe'}

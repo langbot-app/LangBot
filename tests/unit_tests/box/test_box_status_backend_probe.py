@@ -254,3 +254,69 @@ async def test_set_backend_reads_existing_settings_once_when_updating_e2b_and_li
     )
     assert read_mock.await_count == 1
     assert len(executed) == 3
+
+
+def test_opensandbox_rootfs_override_never_relaxes_another_backend_or_locked_profile(monkeypatch):
+    from langbot_plugin.box.models import BUILTIN_PROFILES
+
+    service = status_service(monkeypatch, None, {'name': 'opensandbox', 'available': True})
+    service._opensandbox_writable = True
+    service.custom_image = 'local-only:latest'
+    payload = {'backend': 'opensandbox', 'session_id': 'profile'}
+    assert not service.build_spec(payload).read_only_rootfs
+    assert service.build_spec(payload).image != service.custom_image
+    assert service.build_spec({**payload, 'read_only_rootfs': True}).read_only_rootfs
+    docker = service.build_spec({**payload, 'backend': 'docker'})
+    assert docker.read_only_rootfs and docker.image == service.custom_image
+    service.profile = BUILTIN_PROFILES['offline']
+    assert service.build_spec({**payload, 'network': 'on'}).network.value == 'off'
+    row = {'name': 'opensandbox', 'available': True}
+    assert service._check_backend_profile(row)['reason'] == 'opensandbox_offline'
+    row['capabilities'] = {'network_off': True}
+    assert service._check_backend_profile(row)['available']
+    service.profile = BUILTIN_PROFILES['offline_readonly']
+    assert not service._check_backend_profile(row)['available']
+    assert service.build_spec({**payload, 'read_only_rootfs': False}).read_only_rootfs
+
+
+@pytest.mark.asyncio
+async def test_real_probe_uses_only_the_selected_backend_and_requires_cleanup(monkeypatch):
+    from langbot_plugin.box.errors import BoxError
+
+    service = status_service(monkeypatch, None, {'name': 'opensandbox', 'available': True})
+    row = {'name': 'opensandbox', 'available': True, 'capabilities': {'execution_probe': True}}
+    service.get_workspace_backend_settings.return_value = {'backends': [row]}
+
+    async def run(ctx, payload, **kwargs):
+        assert kwargs == {'selected_backend': 'opensandbox', 'ephemeral': True, 'require_cleanup': True}
+        return SimpleNamespace(ok=True, backend_name='opensandbox', stdout=payload['cmd'].split()[-1])
+
+    service.execute_in_context = AsyncMock(side_effect=run)
+    assert (await service.test_workspace_backend(_CONTEXT, 'opensandbox'))['backends'][0]['probe']['ok']
+    service.execute_in_context.side_effect = BoxError('sensitive-provider-data')
+    response = await service.test_workspace_backend(_CONTEXT, 'opensandbox')
+    assert not row['probe']['ok'] and 'sensitive-provider-data' not in str(response)
+    service._cloud_managed = True
+    with pytest.raises(BoxValidationError):
+        await service.test_workspace_backend(_CONTEXT, 'opensandbox')
+    assert service.execute_in_context.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('scoped', [True, False])
+async def test_matching_opensandbox_reuses_only_a_confirmed_default_probe(monkeypatch, scoped):
+    row = {
+        'name': 'opensandbox',
+        'available': True,
+        'capabilities': {'execution_probe': True},
+        'workspace_scoped': scoped,
+    }
+    service = status_service(monkeypatch, 'opensandbox', row)
+    service._opensandbox_writable = True
+    result = await service.get_status(_CONTEXT)
+    if scoped:
+        service.get_workspace_backend_settings.assert_awaited_once_with(_CONTEXT)
+        assert not result['available']
+    else:
+        service.get_workspace_backend_settings.assert_not_awaited()
+        assert result['available'] and service._validated_execution_context.await_count == 2

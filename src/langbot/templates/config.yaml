@@ -485,9 +485,10 @@ box:
         max_directories: 32
         retention_days: 30
     backend: 'local'  # 'local' (Docker/nsjail), 'docker', 'nsjail', 'e2b', 'opensandbox', or explicit unsafe 'host'.
-    # OpenSandbox requires local.profile: network_extended and the optional opensandbox
-    # extra. Set LANGBOT_OPENSANDBOX_URL, LANGBOT_OPENSANDBOX_API_KEY_FILE and
-    # LANGBOT_OPENSANDBOX_IMAGE on the Box Runtime only.
+    # OpenSandbox uses the optional opensandbox extra. Set its URL, key file and
+    # image on Box Runtime. Local Docker/nsjail policies stay unchanged.
+    opensandbox:
+        allow_writable_rootfs: false  # Required unless the selected profile already permits it.
     runtime:
         # LANGBOT_BOX_CONTROL_TOKEN is optional for OSS external WebSocket
         # runtimes. To protect an exposed endpoint, set the same strong secret
@@ -554,8 +555,9 @@ box:
     # 'juicefs' requires a prepared Linux Docker or nsjail Box Runtime and no checkpoints.
     # Mounts and credentials belong on the Runtime. Set BOX__WORKSPACE_STORAGE__PROVIDER to override.
     workspace_storage:
-        # OpenSandbox named volumes require LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1 on
-        # Box Runtime and Docker CLI access to the OpenSandbox server's daemon.
+        # For OpenSandbox persistence, select one option on Box Runtime:
+        # LANGBOT_OPENSANDBOX_STORAGE=snapshot for API-only Docker checkpoints
+        # or LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1 for a shared Docker daemon.
         provider: local  # 'local', 'juicefs' or 'opensandbox'
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.

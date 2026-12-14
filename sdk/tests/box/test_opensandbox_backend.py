@@ -220,3 +220,101 @@ async def test_bootstrap_failure_destroys_created_sandbox(provider):
         await backend.start_session(spec())
     assert "private-service-key" not in str(exc.value)
     remote.destroy.assert_awaited_once()
+
+
+async def test_workspace_routes_are_operator_bound_and_probe_cache_is_isolated(
+    provider, tmp_path, monkeypatch
+):
+    import json
+
+    _, remote, manager = provider
+    other_key = tmp_path / "other-key"
+    other_key.write_text("other-private-service-key")
+    routes = tmp_path / "routes.json"
+    routes.write_text(
+        json.dumps(
+            {
+                _CONTEXT.workspace_uuid: {
+                    "url": "https://worker.example",
+                    "api_key_file": str(other_key),
+                    "image": "worker-image:1",
+                    "egress_mode": "dns+nft",
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("LANGBOT_OPENSANDBOX_WORKSPACES_FILE", str(routes))
+    backend = OpenSandboxBackend(_LOG)
+    runtime = BoxRuntime(_LOG, backends=[backend])
+    runtime.init({"backend": "opensandbox"})
+    try:
+        for workspace, expected in (
+            (_CONTEXT.workspace_uuid, True),
+            ("default", False),
+        ):
+            items = await runtime.get_backends(workspace_uuid=workspace)
+            row = next(row for row in items if row["name"] == "opensandbox")
+            assert row["capabilities"]["network_off"] == expected
+            assert "private-service-key" not in str(
+                row
+            ) and "worker.example" not in str(row)
+        info = await runtime.create_session(spec(), action_context=_CONTEXT)
+        assert info["image"] == "worker-image:1" and backend.image == "ci-python:1"
+        config = Sandbox.create.call_args.kwargs["connection_config"]
+        assert (
+            config.domain == "worker.example"
+            and config.api_key == "other-private-service-key"
+        )
+        assert not backend._clients
+        with pytest.raises(BoxValidationError):
+            backend.for_workspace("default").resolve_image(spec(image="worker-image:1"))
+    finally:
+        await runtime.shutdown()
+    remote.kill.assert_awaited_once()
+
+
+async def test_network_policy_is_sent_and_verified_before_bootstrap(provider):
+    backend, remote, _ = provider
+    backend.egress_enforced = True
+    remote.get_egress_policy.return_value = SimpleNamespace(
+        default_action="allow", egress=[]
+    )
+    with pytest.raises(BoxValidationError, match="network-off"):
+        await backend.start_session(spec(network="off"))
+    policy = Sandbox.create.call_args.kwargs["network_policy"]
+    assert policy.default_action == "deny" and policy.egress == []
+    remote.commands.run.assert_not_called()
+    remote.destroy.assert_awaited_once()
+
+
+async def test_command_metrics_do_not_delay_cleanup_or_leak_arguments(provider, caplog):
+    backend, remote, _ = provider
+    backend._metrics = True
+    started = asyncio.Event()
+
+    async def sample():
+        started.set()
+        await asyncio.Event().wait()
+
+    remote.get_metrics.side_effect = sample
+    with caplog.at_level(logging.INFO):
+        info = await backend.start_session(spec())
+        await asyncio.wait_for(started.wait(), 2)
+        await backend.exec(info, spec(cmd="printf hidden-argument"))
+        await asyncio.wait_for(backend.stop_session(info), 1)
+    assert "action=exec" in caplog.text and "action=stop" in caplog.text
+    assert (
+        "private-service-key" not in caplog.text
+        and "hidden-argument" not in caplog.text
+    )
+
+
+def test_invalid_profile_never_falls_back_to_the_default_account(
+    provider, tmp_path, monkeypatch
+):
+    path = tmp_path / "invalid"
+    path.write_text('{"workspace": {"api_key":"must-not-appear"}}')
+    monkeypatch.setenv("LANGBOT_OPENSANDBOX_WORKSPACES_FILE", str(path))
+    with pytest.raises(BoxValidationError) as exc:
+        OpenSandboxBackend(_LOG)
+    assert "must-not-appear" not in str(exc.value)

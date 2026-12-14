@@ -80,7 +80,7 @@ Host 会以 LangBot / Box Runtime 用户的权限直接执行命令，只能处�
 
 ## 在 Agent 私聊中保留文件
 
-自托管 Docker、nsjail 或[启用命名卷的 OpenSandbox](./config#opensandbox) 部署可在 Core 的 `config.yaml` 中开启此功能，默认关闭。适用于机器人将私聊消息路由给 Agent、且 Agent 通过已安装的 Runner 使用 Box 的情况。群聊和其他运行方式保持原有行为。
+自托管 Docker、nsjail 或[启用持久化的 OpenSandbox](./config#opensandbox) 部署可在 Core 的 `config.yaml` 中开启此功能，默认关闭。适用于机器人将私聊消息路由给 Agent、且 Agent 通过已安装的 Runner 使用 Box 的情况。群聊和其他运行方式保持原有行为。
 
 ```yaml
 box:
@@ -106,7 +106,7 @@ box:
 - 助手导出的文件可以在回答下方下载；构建好的插件会先预览，由你确认后安装。
 - 不要在里面放密码和密钥。
 
-需要 Docker、nsjail、E2B 或[启用命名卷的 OpenSandbox](./config#opensandbox)，并使用 `box.file_transfer_mode: network` 和 `box.workspace_mode: private`（默认值）。`host` 后端没有隔离，助手不会使用；云端暂不支持。不可用时面板会说明原因。
+需要 Docker、nsjail、E2B 或[启用持久化的 OpenSandbox](./config#opensandbox)，并使用 `box.file_transfer_mode: network` 和 `box.workspace_mode: private`（默认值）。`host` 后端没有隔离，助手不会使用；云端暂不支持。不可用时面板会说明原因。
 
 选择本地存储时，Docker 和 nsjail 的文件在 Box Runtime 数据目录的 `workspaces/.langbot-durable-workspaces` 下。备份时请一并保留，容器部署要把这个目录挂载到持久卷。E2B 的文件在暂停的沙盒里。
 

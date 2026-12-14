@@ -265,7 +265,8 @@ const zhHant = {
       opensandbox_sdk_missing: '請在 Box Runtime 安裝 OpenSandbox SDK',
       opensandbox_authentication_failed: 'OpenSandbox 驗證失敗，請檢查服務金鑰',
       opensandbox_profile:
-        'OpenSandbox 需要將 box.local.profile 設為 network_extended',
+        'OpenSandbox 需要可寫入的根檔案系統，請檢查 box.opensandbox.allow_writable_rootfs',
+      opensandbox_offline: 'Box 尚未確認 OpenSandbox 可封鎖對外連線',
       sdk_missing: '未安裝 E2B SDK',
       missing_credentials: '未設定 E2B API Key',
       connection_failed: '無法連線 E2B，請檢查位址和網路',

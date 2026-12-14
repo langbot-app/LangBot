@@ -49,7 +49,7 @@ Box は**ローカルコンテナ**、**クラウドサンドボックス**、�
 | `local`（既定） | ローカルコンテナ | Docker / Nsjail から利用可能なものを自動選択（Docker 優先） |
 | `docker` | ローカルコンテナ | Docker を強制使用。Docker daemon が必要 |
 | `nsjail` | ローカルコンテナ | Nsjail を強制使用（Linux のみ）。カスタムイメージ非対応 |
-| `opensandbox` | セルフホスト | 一時セッションと単一ホストの Docker ボリュームに対応 |
+| `opensandbox` | セルフホスト | 一時セッション、リモートスナップショット、単一ホストの Docker ボリュームに対応 |
 | `e2b` | クラウド | [E2B](https://e2b.dev) クラウドサンドボックスを使用。API キーが必要 |
 | `host` | Box Runtime ホスト | Box Runtime ユーザーの権限でローカルプロセスを直接起動。POSIX と `sh` が必要 |
 
@@ -129,7 +129,9 @@ Host MVP は `sh` を備えた POSIX システム（Linux / macOS）をサポー
 
 ## OpenSandbox
 
-[公式ガイド](https://open-sandbox.ai/getting-started/)に従って OpenSandbox サービスを起動し、API キーを有効にします。以下は Box Runtime と同じホストで動かす例です。Box の Python 環境に追加パッケージをインストールし、API キーだけを記載したファイルを Box プロセスのみが読めるようにします。Box の起動前に環境変数を設定してください。Core が Box を起動する場合は Core の起動前に設定します。YAML は `data/config.yaml` に記載します。
+[公式ガイド](https://open-sandbox.ai/getting-started/)に従い、API キー認証を有効にした OpenSandbox サービスを用意します。Bash と Python 3 を含む信頼できる Linux イメージを使います。初期化は root、ユーザーコマンドは UID 65534 で実行します。
+
+**Box Runtime** の Python 環境で追加パッケージをインストールし、以下の環境変数を設定します。キーだけを書いたファイルをサービス実行ユーザーのみが読めるようにします。Core がローカルの Box を起動する場合は Core 起動前に設定してください。
 
 ```bash
 uv sync --extra opensandbox
@@ -138,31 +140,20 @@ export LANGBOT_OPENSANDBOX_API_KEY_FILE=/run/secrets/opensandbox-key
 export LANGBOT_OPENSANDBOX_IMAGE=python:3.12-slim-trixie
 ```
 
-```yaml
-box:
-  enabled: true
-  backend: opensandbox
-  local:
-    profile: network_extended
-```
+ソースからの起動には `uv run --extra opensandbox main.py` を使います。独立した Box は `sdk/` で `uv run --extra opensandbox lbp box` を実行し、Core に `box.runtime.endpoint` を設定します。強いランダム値を `LANGBOT_BOX_CONTROL_TOKEN` として両プロセスに設定し、ホスト間の通信を暗号化してアクセスを制限してください。
 
-ソースからは `uv run --extra opensandbox main.py` で起動します。単独の Box は `sdk/` で `uv run --extra opensandbox lbp box` を実行します。コンテナのループバックはコンテナ自身を指します。Box からサービスと返された実行エンドポイントの両方に接続できるようにし、ホスト間では HTTPS とアクセス制限を使用してください。キーは `box.local.env` や Runner 設定に入れないでください。
+- **同一ホスト**。Core は Box にだけ接続します。サービスと実行ポートはループバックに制限できます。コンテナ内のループバックはそのコンテナ自身です。
+- **別ホスト**。Box からサービスと返された実行エンドポイントの両方に接続する必要があります。一覧の取得だけで実行可否は分かりません。ワークスペースの接続テストで一時サンドボックスの作成、実行、削除を確認します。更新と保存では作成しません。
 
-管理者が指定する信頼済み Linux イメージには Bash、Python 3、root で初期化できる環境が必要です。コマンドは UID 65534 で実行します。`network_extended` ではネットワークとルートファイルシステムへの書き込みが有効になり、同じ環境の他のワークスペースにも影響します。オフラインまたは読み取り専用が必要な環境は分離してください。
-
-ワークスペースの実行環境で OpenSandbox を選択するか、インスタンスの既定値に設定します。接続確認では一覧のみを取得し、初回実行時にサンドボックスを作成します。ファイルはセッション内で共有され、削除、実行のキャンセル、タイムアウト、アイドル期限で破棄されます。読み取り専用の Skill と実行前後の容量検査に対応します。CPU とメモリは OpenSandbox に要求し、プロセス数はサーバー側で制限します。管理プロセス（stdio MCP を含む）と Cloud 管理には対応していません。
-
-### 単一の Docker ホストでプロジェクトを保持する
-
-既定のセッションではコンテナの削除時にファイルが失われます。アシスタントと Agent の個人チャットでファイルを保持するには、Box Runtime と OpenSandbox を**同じ Docker デーモン**に接続します。信頼できる Box Runtime にのみ Docker CLI とボリュームの管理権限を付与します。ユーザーのサンドボックスに Docker ソケットをマウントしないでください。
-
-Box Runtime の環境に `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1` を設定します。上記の接続情報を保持し、既存の `box` 設定に以下を追加して再起動します。アシスタントだけに使う場合は `agent_workspaces` を省略できます。
+以下を Core の `data/config.yaml` にマージします。一時セッションだけを使う場合は `workspace_storage` と `agent_workspaces` を省略します。アシスタントのみ永続化する場合は `agent_workspaces` を省略します。永続化する場合は次の保存方式も選んでください。
 
 ```yaml
 box:
   backend: opensandbox
+  opensandbox:
+    allow_writable_rootfs: true
   local:
-    profile: network_extended
+    profile: default
   workspace_storage:
     provider: opensandbox
   agent_workspaces:
@@ -171,9 +162,35 @@ box:
     retention_days: 30
 ```
 
-Box はワークスペースと個人チャットごとに名前付きボリュームを管理します。プロジェクトと仮想環境を `/workspace` に置いてください。venv を含むイメージでは `python3 -m venv /workspace/.venv` を実行できます。システムディレクトリ、`/tmp`、実行中のプロセスは保持されません。イメージの変更時は依存関係の互換性を確認してください。
+`allow_writable_rootfs` は OpenSandbox にだけ適用されます。既存の `network_extended` も使用できます。読み取り専用のルートやワークスペースを要求すると拒否されます。容量はコマンドの実行前後に確認し、プロセス数はサーバー側で制限します。stdio MCP、Cloud 管理の課金、稼働中セッションのサービス間移行は未対応です。
 
-Box データディレクトリと Docker ボリュームの両方を保持してください。アシスタントのリセットや期限切れの処理で対象のボリュームが削除されます。FUSE は不要です。ホスト間の移行、JuiceFS、アシスタントのチェックポイントには対応していません。既存のデータは自動移行されません。
+### 永続化と復元
+
+Box のデータディレクトリ、インスタンス ID、サービス側のデータを保持してください。Box はワークスペースと個人チャットの所有者を基にリソースを割り当て、リセットと期限切れの際に所有権を確認して削除します。
+
+- **リモートスナップショット**。Box に `LANGBOT_OPENSANDBOX_STORAGE=snapshot` を設定します。Docker 版 OpenSandbox 1.3.1 で確認済みで、Box に Docker 権限は不要です。終了時に一時停止してスナップショットを確認し、次回 API で復元します。Docker では `/tmp` を含む書き込み可能なファイルシステム全体が残り、メモリと外部ボリュームは含まれません。秘密情報を保存しないでください。既定ではコンテナを解放します。`LANGBOT_OPENSANDBOX_PAUSE_SECONDS=60` なら 60 秒間は一時停止中のコンテナの再開を優先します。一時停止中もメモリを消費し得ます。キャンセルやタイムアウトのコマンドは再開しません。保存確認前にコンテナが消失した場合は手動で確認してください。
+- **Docker 名前付きボリューム**。Box とサービスが同じ Docker デーモンを使う場合は代わりに `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1` を設定します。`/workspace` だけを保持します。信頼済みの Box に Docker CLI と管理権限が必要です。ユーザーのサンドボックスには Docker ソケットを渡さないでください。二つの方式は同時に有効化できず、既存データは自動移行されません。
+
+プロジェクトと仮想環境は `/workspace` に置きます。例として `python3 -m venv /workspace/.venv` を使用できます。サービス、イメージ、ネットワーク設定の変更前にファイルをエクスポートしてください。CubeSandbox のスナップショットは直接取り込めません。
+
+### ネットワークとワークスペース設定
+
+外向き通信を制限する場合はサーバーで [dns+nft](https://open-sandbox.ai/guides/network-security) を設定して検証します。DNS フィルタのみでは IP への直接接続を防げません。確認後に Box へ `LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft`、Core へ `box.local.profile: offline` を設定します。Box は既定拒否を要求し、適用されたポリシーを確認します。ネットワークインターフェイスは残ります。
+
+管理者は Box で `LANGBOT_OPENSANDBOX_WORKSPACES_FILE` にワークスペース UUID 別の JSON ファイルを指定できます。未指定の場合は既定の設定です。各サービスで外向き通信の制限を確認し、未対応の場合は `egress_mode` を省略してください。変更後は Box を再起動します。キーは `box.local.env` や Runner に渡さないでください。
+
+```json
+{
+  "WORKSPACE_UUID": {
+    "url": "https://sandbox.example.com",
+    "api_key_file": "/run/secrets/workspace-key",
+    "image": "python:3.12-slim-trixie",
+    "egress_mode": "dns+nft"
+  }
+}
+```
+
+`box_provider` ログに各処理の所要時間と結果が記録されます。`LANGBOT_OPENSANDBOX_METRICS=1` で起動後に CPU とメモリを非同期でサンプリングします。診断用の値です。
 
 ## クラウドバックエンド設定（box.e2b.*）
 

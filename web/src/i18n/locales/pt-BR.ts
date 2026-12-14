@@ -297,7 +297,9 @@ const ptBR = {
       opensandbox_authentication_failed:
         'Falha na autenticação do OpenSandbox. Verifique a chave do serviço.',
       opensandbox_profile:
-        'O OpenSandbox exige box.local.profile definido como network_extended',
+        'O OpenSandbox requer gravação no sistema raiz. Confira box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'O Box não confirmou o bloqueio de saída do OpenSandbox.',
       sdk_missing: 'O SDK do E2B não está instalado',
       missing_credentials: 'A chave de API do E2B está ausente',
       connection_failed:

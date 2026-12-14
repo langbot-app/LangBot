@@ -290,7 +290,9 @@ const enUS = {
       opensandbox_authentication_failed:
         'OpenSandbox authentication failed. Check the service key.',
       opensandbox_profile:
-        'OpenSandbox requires box.local.profile set to network_extended',
+        'OpenSandbox needs a writable root filesystem. Check box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'Box has no confirmation of OpenSandbox egress enforcement.',
       sdk_missing: 'E2B SDK is not installed',
       missing_credentials: 'E2B API key is missing',
       connection_failed: 'Cannot connect to E2B; check URLs and network',

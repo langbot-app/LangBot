@@ -78,6 +78,13 @@ def _get_box_config(ap) -> dict:
         or config.get('backend', 'local') not in ('local', 'docker', 'nsjail', 'opensandbox')
     ):
         raise BoxValidationError('Agent workspaces require a self-hosted Docker, nsjail or OpenSandbox Box')
+    opensandbox = config.get('opensandbox', {})
+    if (
+        not isinstance(opensandbox, dict)
+        or opensandbox.keys() - {'allow_writable_rootfs'}
+        or type(opensandbox.get('allow_writable_rootfs', False)) is not bool
+    ):
+        raise BoxValidationError('Invalid box.opensandbox settings')
     storage = config.get('workspace_storage', {})
     if (
         not isinstance(storage, dict)
@@ -90,10 +97,14 @@ def _get_box_config(ap) -> dict:
             config.get('backend') != 'opensandbox'
             or (config.get('admission') or {}).get('required')
             or config.get('assistant_workspace_checkpoints')
-            or (config.get('local') or {}).get('profile') != 'network_extended'
+            or (
+                (config.get('local') or {}).get('profile') != 'network_extended'
+                and not opensandbox.get('allow_writable_rootfs')
+            )
+            or (config.get('local') or {}).get('profile') == 'offline_readonly'
         ):
             raise BoxValidationError(
-                'OpenSandbox storage requires self-hosted OpenSandbox, network_extended and no checkpoints'
+                'OpenSandbox storage requires self-hosted OpenSandbox, a writable root filesystem and no checkpoints'
             )
     elif config.get('backend') == 'opensandbox' and agent.get('enabled'):
         raise BoxValidationError('Agent workspaces on OpenSandbox require workspace_storage.provider=opensandbox')

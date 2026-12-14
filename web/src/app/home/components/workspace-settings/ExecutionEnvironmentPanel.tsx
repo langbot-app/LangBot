@@ -382,14 +382,20 @@ export default function ExecutionEnvironmentPanel({
     }
     try {
       const result =
-        testRun && !platformSelected
-          ? await backendClient.testWorkspaceSandbox(e2bDraft, targetSource)
-          : draftBackend === 'e2b' && (testRun || sandboxDirty)
-            ? await backendClient.checkWorkspaceSandbox(
-                e2bPayload,
-                targetSource,
-              )
-            : await backendClient.getWorkspaceSandbox(true);
+        testRun && draftBackend === 'opensandbox'
+          ? await backendClient.testWorkspaceSandbox(
+              undefined,
+              undefined,
+              draftBackend,
+            )
+          : testRun && !platformSelected
+            ? await backendClient.testWorkspaceSandbox(e2bDraft, targetSource)
+            : draftBackend === 'e2b' && (testRun || sandboxDirty)
+              ? await backendClient.checkWorkspaceSandbox(
+                  e2bPayload,
+                  targetSource,
+                )
+              : await backendClient.getWorkspaceSandbox(true);
       if (!testRun && !sandboxDirty) {
         setSandbox(result);
         resetSandboxDraft(result);
@@ -733,6 +739,33 @@ export default function ExecutionEnvironmentPanel({
             })}
           </div>
         </section>
+
+        {selectedEnvironment?.capabilities?.execution_probe && (
+          <section className="flex flex-wrap items-center gap-3 rounded-lg border p-4">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => refreshSandbox(true)}
+              disabled={
+                busy ||
+                !canUpdate ||
+                (!selectedEnvironment.available && !selectedEnvironment.probe)
+              }
+            >
+              {testingE2b ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Play className="size-3.5" />
+              )}
+              {t('workspaceSandbox.testConnection')}
+            </Button>
+            <span className="text-xs text-muted-foreground" role="status">
+              {selectedEnvironment.probe
+                ? `${t(selectedEnvironment.probe.ok ? 'workspaceSandbox.connectionOk' : 'workspaceSandbox.reasons.probe_failed')} · ${selectedEnvironment.probe.duration_ms} ms`
+                : t('workspaceSandbox.testRunCost')}
+            </span>
+          </section>
+        )}
 
         {/* E2B connection configuration */}
         {selectedEnvironment?.name === 'e2b' && (

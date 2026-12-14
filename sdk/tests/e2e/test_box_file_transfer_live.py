@@ -500,7 +500,11 @@ async def test_durable_turn_sleeps_and_reopens_files(live_network_box):
         assert first["backend_session_id"] == resumed["backend_session_id"]
         await _step("provider_resumed", box.require_e2b_state("running"))
     if _BACKEND == "opensandbox":
-        assert first["backend_session_id"] != resumed["backend_session_id"]
+        warm = (
+            os.getenv("LANGBOT_OPENSANDBOX_STORAGE") == "snapshot"
+            and int(os.getenv("LANGBOT_OPENSANDBOX_PAUSE_SECONDS", "0")) > 0
+        )
+        assert (first["backend_session_id"] == resumed["backend_session_id"]) == warm
     assert resumed["session_generation"] != generation
     assert data == content
     print(
@@ -569,14 +573,67 @@ async def test_opensandbox_project_survives_replacement_and_reset(live_network_b
         spec.session_id, first["session_generation"], spec.durable_turn_id, ctx
     )
     resumed = await client.create_session(spec, ctx)
-    assert first["backend_session_id"] != resumed["backend_session_id"]
-    assert (
-        await run(resumed, "test ! -e /tmp/box-ephemeral && .venv/bin/python app.py")
-        == "42"
-    )
+    snapshots = os.getenv("LANGBOT_OPENSANDBOX_STORAGE") == "snapshot"
+    warm = snapshots and int(os.getenv("LANGBOT_OPENSANDBOX_PAUSE_SECONDS", "0")) > 0
+    assert (first["backend_session_id"] == resumed["backend_session_id"]) == warm
+    # A full Docker snapshot also captures files outside /workspace.
+    if snapshots:
+        assert await run(resumed, "cat /tmp/box-ephemeral") == "ephemeral"
+    else:
+        await run(resumed, "test ! -e /tmp/box-ephemeral")
+    assert await run(resumed, ".venv/bin/python app.py") == "42"
     assert await client.delete_durable_workspace(spec, ctx)
     assert not (await client.get_durable_workspace(spec.durable_workspace, ctx))[
         "exists"
     ]
     fresh = await client.create_session(spec, ctx)
-    await run(fresh, "test ! -e app.py && test ! -e .venv")
+    await run(
+        fresh, "test ! -e app.py && test ! -e .venv && test ! -e /tmp/box-ephemeral"
+    )
+
+
+@pytest.mark.skipif(
+    _BACKEND != "opensandbox"
+    or os.environ.get("LANGBOT_OPENSANDBOX_STORAGE") != "snapshot",
+    reason="requires remote snapshot storage",
+)
+async def test_recover_unclosed_opensandbox_without_replaying_user_command(tmp_path):
+    """Abandon the first SDK handle without retiring its live container."""
+    from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
+    from langbot_plugin.box.opensandbox_workspace import OpenSandboxWorkspace
+
+    path = tmp_path / hashlib.sha256(uuid.uuid4().bytes).hexdigest()[:40]
+    instance = "crash-test-" + uuid.uuid4().hex
+    first = OpenSandboxBackend(logging.getLogger(__name__))
+    next_worker = OpenSandboxBackend(logging.getLogger(__name__))
+    first.instance_id = next_worker.instance_id = instance
+    spec = BoxSpec(
+        backend="opensandbox",
+        session_id="project",
+        durable_workspace="assistant",
+        cmd="echo written >> marker",
+        network="on",
+        read_only_rootfs=False,
+    )
+    previous = OpenSandboxWorkspace(path, 1)
+    successor = OpenSandboxWorkspace(path, 2)
+    active = None
+    try:
+        initial = await first.start_volume_session(spec, previous, 1000)
+        try:
+            assert (await first.exec(initial, spec)).ok
+        finally:
+            await first._clients.pop(initial.backend_session_id).sandbox.close()
+        active = await next_worker.start_volume_session(spec, successor, 1000)
+        assert active.backend_session_id != initial.backend_session_id
+        result = await next_worker.exec(
+            active, spec.model_copy(update={"cmd": "cat marker"})
+        )
+        assert result.ok and result.stdout == "written"
+    finally:
+        try:
+            if active is not None:
+                await next_worker.stop_session(active)
+        finally:
+            await next_worker.delete_remote_workspace(successor.snapshots)
+    assert not successor.receipt.exists()

@@ -295,7 +295,9 @@ const jaJP = {
       opensandbox_authentication_failed:
         'OpenSandbox の認証に失敗しました。サービスキーを確認してください',
       opensandbox_profile:
-        'OpenSandbox には box.local.profile の network_extended 設定が必要です',
+        'OpenSandbox には書き込み可能なルートファイルシステムが必要です。box.opensandbox.allow_writable_rootfs を確認してください。',
+      opensandbox_offline:
+        'Box は OpenSandbox の外向き通信の遮断を確認できません。',
       sdk_missing: 'E2B SDK が未インストール',
       missing_credentials: 'E2B API キーが未設定',
       connection_failed:

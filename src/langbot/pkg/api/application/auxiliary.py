@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from typing import Literal
 
 import sqlalchemy
+from langbot_plugin.box.errors import BoxValidationError
 from pydantic import Field
 from typing_extensions import TypedDict
 
@@ -51,6 +52,10 @@ class SandboxRead(Input):
 class SandboxDraft(Input):
     e2b: dict[str, str] | None = None
     e2b_source: Literal['platform', 'workspace'] | None = None
+
+
+class SandboxTest(SandboxDraft):
+    backend: Literal['e2b', 'opensandbox'] = 'e2b'
 
 
 class SandboxUpdate(SandboxDraft):
@@ -687,6 +692,10 @@ async def sandbox_check(ap, context, payload):
 
 
 async def sandbox_test(ap, context, payload):
+    if payload.backend == 'opensandbox':
+        if payload.e2b is not None or payload.e2b_source is not None:
+            raise BoxValidationError('OpenSandbox probes do not accept credentials')
+        return await ap.box_service.test_workspace_backend(context, payload.backend)
     return await ap.box_service.get_workspace_backend_settings(
         context, refresh=True, e2b_draft=payload.e2b, e2b_source=payload.e2b_source, validate_e2b_template=True
     )
@@ -735,7 +744,7 @@ def operations() -> list[Operation]:
             'workspace.sandbox.test',
             Permission.WORKSPACE_UPDATE,
             sandbox_test,
-            SandboxDraft,
+            SandboxTest,
             dict,
             True,
             principals=administrators,

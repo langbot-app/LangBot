@@ -74,6 +74,7 @@ class BoxRuntimeClient(abc.ABC):
         refresh: bool = False,
         e2b_config: E2BConnectionConfig | None = None,
         validate_e2b_template: bool = False,
+        workspace_uuid: str | None = None,
     ) -> list[dict]:
         raise NotImplementedError(
             "Workspace backend selection requires an updated Box Runtime"
@@ -220,6 +221,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     """Client that talks to BoxRuntime via the action RPC protocol."""
 
     supports_juicefs_workspace = True
+    supports_workspace_probes = True
 
     def __init__(self, logger: logging.Logger):
         self._logger = logger
@@ -506,8 +508,11 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         refresh: bool = False,
         e2b_config: E2BConnectionConfig | None = None,
         validate_e2b_template: bool = False,
+        workspace_uuid: str | None = None,
     ) -> list[dict]:
         payload = {"refresh": refresh}
+        if workspace_uuid:
+            payload["workspace_uuid"] = workspace_uuid
         if validate_e2b_template:
             payload.update(validate_e2b_template=True)
         if e2b_config is not None:

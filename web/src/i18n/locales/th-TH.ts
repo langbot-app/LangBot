@@ -278,7 +278,9 @@ const thTH = {
       opensandbox_authentication_failed:
         'การยืนยันตัวตน OpenSandbox ล้มเหลว โปรดตรวจสอบคีย์บริการ',
       opensandbox_profile:
-        'OpenSandbox ต้องตั้งค่า box.local.profile เป็น network_extended',
+        'OpenSandbox ต้องการระบบไฟล์รากที่เขียนได้ โปรดตรวจสอบ box.opensandbox.allow_writable_rootfs',
+      opensandbox_offline:
+        'Box ยังไม่ยืนยันการปิดกั้นการเชื่อมต่อขาออกของ OpenSandbox',
       sdk_missing: 'ไม่ได้ติดตั้ง E2B SDK',
       missing_credentials: 'ยังไม่ได้ตั้งค่า E2B API Key',
       connection_failed: 'เชื่อมต่อ E2B ไม่ได้ ตรวจสอบ URL และเครือข่าย',

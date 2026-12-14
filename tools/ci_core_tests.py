@@ -371,7 +371,8 @@ def suggest(paths):
             'Run sdk/tests/box/test_opensandbox*.py with SDK dev dependencies. '
             'On a configured Linux Box, repeat network_plugin with LANGBOT_CORE_NETWORK_BACKEND=opensandbox. '
             'For Docker volumes on the same daemon, also test with LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1 '
-            'and LANGBOT_NETWORK_AGENT_WORKSPACES=1.'
+            'and LANGBOT_NETWORK_AGENT_WORKSPACES=1. For API-only snapshots unset the Docker volume flag and '
+            'set LANGBOT_OPENSANDBOX_STORAGE=snapshot and LANGBOT_TEST_EXTERNAL_BOX=1.'
         )
     if touches('src/langbot/pkg/box/agent_', 'sdk/src/langbot_plugin/box/juicefs_'):
         notes.append(

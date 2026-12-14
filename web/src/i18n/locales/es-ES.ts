@@ -293,7 +293,9 @@ const esES = {
       opensandbox_authentication_failed:
         'Falló la autenticación de OpenSandbox. Comprueba la clave del servicio.',
       opensandbox_profile:
-        'OpenSandbox requiere box.local.profile en network_extended',
+        'OpenSandbox requiere escritura en el sistema raíz. Revisa box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'Box no ha confirmado el bloqueo del tráfico saliente de OpenSandbox.',
       sdk_missing: 'E2B SDK no está instalado',
       missing_credentials: 'Falta la clave API de E2B',
       connection_failed: 'No se puede conectar a E2B; revise URL y red',

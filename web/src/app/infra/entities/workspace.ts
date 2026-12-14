@@ -155,6 +155,13 @@ export interface WorkspaceSandboxSettings {
     available: boolean;
     reason: string | null;
     managed_processes?: boolean;
+    capabilities?: {
+      network_off?: boolean;
+      read_only_rootfs?: boolean;
+      execution_probe?: boolean;
+      workspace_persistence?: 'docker' | 'snapshot' | null;
+    };
+    probe?: { ok: boolean; duration_ms: number };
     template_validated?: boolean;
     template_validation?: string;
     limit_capabilities?: Partial<Record<keyof WorkspaceLimits, boolean>>;

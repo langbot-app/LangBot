@@ -282,7 +282,9 @@ const viVN = {
       opensandbox_authentication_failed:
         'Xác thực OpenSandbox thất bại. Hãy kiểm tra khóa dịch vụ.',
       opensandbox_profile:
-        'OpenSandbox yêu cầu đặt box.local.profile thành network_extended',
+        'OpenSandbox cần quyền ghi hệ thống tệp gốc. Hãy kiểm tra box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'Box chưa xác nhận khả năng chặn lưu lượng đi của OpenSandbox.',
       sdk_missing: 'Chưa cài E2B SDK',
       missing_credentials: 'Thiếu API Key E2B',
       connection_failed: 'Không thể kết nối E2B; kiểm tra URL và mạng',

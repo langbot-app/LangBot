@@ -149,6 +149,7 @@ class BoxService:
             raise BoxValidationError('Network Box execution requires an updated Core and Box SDK')
         self.output_limit_chars = output_limit_chars
         self.profile = self._load_profile()
+        self._opensandbox_writable = _get_box_config(ap).get('opensandbox', {}).get('allow_writable_rootfs') is True
         self.custom_image = self._load_custom_image()
         self.workspace_quota_mb = self._load_workspace_quota_mb()
         self.default_env = self._load_default_env()
@@ -1044,6 +1045,7 @@ class BoxService:
         action_context: ActionContext,
         *,
         timeout_sec: float = 15.0,
+        require_confirmation: bool = False,
     ) -> asyncio.CancelledError | None:
         deferred_cancel: asyncio.CancelledError | None = None
         deadline = asyncio.get_running_loop().time() + timeout_sec
@@ -1067,7 +1069,9 @@ class BoxService:
         except Exception as exc:
             logger = getattr(self.ap, 'logger', None)
             if logger is not None:
-                logger.warning(f'Failed to clean up ephemeral Box session {session_id}: {exc}')
+                logger.warning(f'Failed to clean up ephemeral Box session {session_id}: {type(exc).__name__}')
+            if require_confirmation and deferred_cancel is None:
+                raise BoxError('Box session cleanup was not confirmed') from None
         return deferred_cancel
 
     async def execute_in_context(
@@ -1079,6 +1083,7 @@ class BoxService:
         selected_e2b_config: dict | None = None,
         selected_limits: dict | None = None,
         ephemeral: bool = False,
+        require_cleanup: bool = False,
         on_session_resolved: Callable[[str], None] | None = None,
     ) -> BoxExecutionResult:
         """Execute trusted internal Box work inside one Workspace namespace."""
@@ -1111,7 +1116,9 @@ class BoxService:
             result = await self.client.execute(spec, action_context=action_context)
         finally:
             if ephemeral and not self._cloud_managed:
-                deferred_cancel = await self._cleanup_ephemeral_session(spec.session_id, action_context)
+                deferred_cancel = await self._cleanup_ephemeral_session(
+                    spec.session_id, action_context, require_confirmation=require_cleanup
+                )
                 if deferred_cancel is not None:
                     raise deferred_cancel
         await self._validated_execution_context(execution_context)
@@ -1642,7 +1649,13 @@ class BoxService:
             spec_payload['workspace_quota_mb'] = self.workspace_quota_mb
 
         # Global custom image overrides profile default (but not caller-specified image)
-        if self.custom_image and 'image' not in spec_payload:
+        if spec_payload.get('backend') == 'opensandbox':
+            # A deployment opt-in changes only the default for this provider.
+            if self._opensandbox_writable and 'read_only_rootfs' not in self.profile.locked:
+                spec_payload.setdefault('read_only_rootfs', False)
+            if self.profile.network.value == 'off':
+                spec_payload['network'] = 'off'
+        elif self.custom_image and 'image' not in spec_payload:
             spec_payload['image'] = self.custom_image
 
         effective_max_timeout = max(
@@ -2026,8 +2039,15 @@ class BoxService:
             return any(item['name'] == backend and item.get('managed_processes', False) for item in items)
 
     def _check_backend_profile(self, item: dict) -> dict:
-        if item.get('name') == 'opensandbox' and item.get('available') and self.profile.name != 'network_extended':
+        if item.get('name') != 'opensandbox' or not item.get('available'):
+            return item
+        capabilities = item.get('capabilities') or {}
+        if self.profile.name != 'network_extended' and (
+            not self._opensandbox_writable or 'read_only_rootfs' in self.profile.locked
+        ):
             return dict(item, available=False, reason='opensandbox_profile')
+        if self.profile.network.value == 'off' and not capabilities.get('network_off'):
+            return dict(item, available=False, reason='opensandbox_offline')
         return item
 
     async def get_workspace_backend_settings(
@@ -2081,6 +2101,8 @@ class BoxService:
         backends = []
         if self._available:
             options = {'refresh': refresh, 'validate_e2b_template': validate_e2b_template}
+            if getattr(self.client, 'supports_workspace_probes', False) is True:
+                options['workspace_uuid'] = context.workspace_uuid
             if model is not None:
                 options['e2b_config'] = model
             elif (
@@ -2137,6 +2159,32 @@ class BoxService:
         if self._cloud_managed and (platform_cfg := self._platform_sandbox_config()) is not None:
             result['platform_sandbox'] = platform_cfg.public_summary()
         return result
+
+    async def test_workspace_backend(self, context: TenantContext, backend: str) -> dict:
+        """Check the selected image via the authenticated, quota-bound execution path."""
+        if self._cloud_managed:
+            raise BoxValidationError('This deployment does not allow workspace execution probes')
+        settings = await self.get_workspace_backend_settings(context, refresh=True)
+        item = next((row for row in settings['backends'] if row['name'] == backend), None)
+        if not item or not item['available'] or not (item.get('capabilities') or {}).get('execution_probe'):
+            raise BoxValidationError('The selected sandbox backend is unavailable')
+        marker = uuid.uuid4().hex
+        start = time.monotonic()
+        try:
+            result = await self.execute_in_context(
+                context,
+                {'cmd': 'printf ' + marker, 'timeout_sec': 8},
+                selected_backend=backend,
+                ephemeral=True,
+                require_cleanup=True,
+            )
+            ok = result.ok and result.stdout == marker and result.backend_name == backend
+        except BoxError:
+            ok = False
+        item['probe'] = {'ok': ok, 'duration_ms': int((time.monotonic() - start) * 1000)}
+        if not ok:
+            item.update(available=False, reason='probe_failed')
+        return settings
 
     async def set_workspace_backend(
         self,
@@ -2606,6 +2654,10 @@ class BoxService:
             return False
         if self._cloud_managed:
             return self._admission_policy is not None and selected == self._admission_policy.required_backend
+        if selected == 'opensandbox':
+            # Runtime STATUS already probes the default account. A workspace
+            # override must still probe its own endpoint and credentials.
+            return backend_info.get('workspace_scoped') is False and 'capabilities' in backend_info
         return selected == 'docker'
 
     def runtime_readiness_url(self) -> str | None:
@@ -2698,6 +2750,8 @@ class BoxService:
         backend_info = runtime_status.get('backend') if isinstance(runtime_status, dict) else None
         self._sync_runtime_backend_info(backend_info)
         selected = saved.get('backend')
+        if selected is None and isinstance(backend_info, dict) and backend_info.get('workspace_scoped'):
+            selected = backend_info.get('name')
         probe_mode = 'default_only'
         probe_ms = 0.0
         post_placement_ms = 0.0

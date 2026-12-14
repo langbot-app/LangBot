@@ -619,6 +619,16 @@ Box can execute through multiple sandbox backends:
   For an unconfirmed start, preserve the receipt and inspect the associated
   OpenSandbox creation and Docker consumers before any manual reconciliation.
   Reset verifies the owner again and removes only the detached volume.
+  The alternative `LANGBOT_OPENSANDBOX_STORAGE=snapshot` keeps a versioned
+  receipt on Box and uses the lifecycle API exclusively. A unique attempt ID
+  prevents replay after an ambiguous create. Checkpoints are matched to the
+  source and attempt before the previous snapshot is discarded. A paused
+  container retains its source image until it is gone. Changes in CPU or memory
+  require a fresh restore. The Runtime never resumes interrupted execution.
+  Unknown ownership or an uncheckpointed missing sandbox blocks recovery.
+  The optional workspace routing file is read at startup. A host-controlled
+  probe uses the trusted Workspace ID and bypasses the shared detection cache.
+  Runner payloads cannot supply endpoints, keys or arbitrary images.
 - Host processes for explicitly opted-in, trusted local development without
   sandbox isolation.
 

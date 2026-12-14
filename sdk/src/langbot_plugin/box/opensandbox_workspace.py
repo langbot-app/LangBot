@@ -12,6 +12,7 @@ import uuid
 
 from .errors import BoxError, BoxSessionConflictError, BoxValidationError
 from .workspace_storage import DurableWorkspace
+from .opensandbox_snapshot import SnapshotStore
 
 _LABEL = "io.langbot.opensandbox.claim"
 
@@ -43,6 +44,13 @@ class OpenSandboxWorkspace(DurableWorkspace):
             raise ValueError(
                 "OpenSandbox volumes require a self-hosted OpenSandbox backend without checkpoints"
             )
+        mode = os.environ.get("LANGBOT_OPENSANDBOX_STORAGE", "docker")
+        if mode == "snapshot":
+            if os.environ.get("LANGBOT_OPENSANDBOX_DOCKER_VOLUMES") == "1":
+                raise ValueError("Select only one OpenSandbox workspace storage mode")
+            return
+        if mode != "docker":
+            raise ValueError("Unknown OpenSandbox workspace storage mode")
         if os.environ.get(
             "LANGBOT_OPENSANDBOX_DOCKER_VOLUMES"
         ) != "1" or not shutil.which("docker"):
@@ -79,6 +87,11 @@ class OpenSandboxWorkspace(DurableWorkspace):
         self.name = "langbot-osb-" + path.name
         self.receipt = path.with_suffix(".opensandbox")
         self.generation = generation
+        self.snapshots = (
+            SnapshotStore(self.receipt, generation)
+            if os.environ.get("LANGBOT_OPENSANDBOX_STORAGE") == "snapshot"
+            else None
+        )
 
     def _save(self, nonce: str, phase: str) -> None:
         self.receipt.parent.mkdir(parents=True, exist_ok=True)
@@ -96,6 +109,10 @@ class OpenSandboxWorkspace(DurableWorkspace):
             temp.unlink(missing_ok=True)
 
     def _record(self) -> tuple[str, str] | None:
+        if self.snapshots:
+            raise BoxSessionConflictError(
+                "Snapshot workspaces cannot use Docker volumes"
+            )
         if not os.path.lexists(self.receipt):
             return None
         if self.receipt.is_symlink() or not self.receipt.is_file():
@@ -208,6 +225,8 @@ class OpenSandboxWorkspace(DurableWorkspace):
         self._save(record[0], "ready")
 
     def describe(self, max_entries: int) -> dict:
+        if self.snapshots:
+            return {"exists": bool(self.snapshots.load())}
         record = self._record()
         exists = self._exists(record)
         # Pending operations must retain the owner's directory slot until reconciled.

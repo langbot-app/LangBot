@@ -2639,6 +2639,8 @@ done
         self._validate_network_spec(spec, action_context)
         context = ActionContext.model_validate(action_context).without_installation()
         backend = await self._get_backend(spec.backend, spec.e2b_config)
+        if isinstance(backend, OpenSandboxBackend):
+            backend = backend.for_workspace(context.workspace_uuid)
         owner_key = self._durable_owner_key(backend, context, spec.durable_workspace)
         async with self._durable_owner_lock(owner_key):
             if only_if_asleep and any(
@@ -2709,7 +2711,10 @@ done
                 with contextlib.suppress(BoxSessionNotFoundError):
                     await self.delete_session(session_id)
         if isinstance(remote_volume, OpenSandboxWorkspace):
-            await self._artifact_work(remote_volume.delete)
+            if remote_volume.snapshots:
+                await backend.delete_remote_workspace(remote_volume.snapshots)
+            else:
+                await self._artifact_work(remote_volume.delete)
             return
         if delete_workspace is not None:
             await delete_workspace(self._durable_owner(context, spec.durable_workspace))
@@ -3163,6 +3168,7 @@ done
         e2b_config: E2BConnectionConfig | None = None,
         *,
         validate: bool = False,
+        workspace_uuid: str | None = None,
     ) -> dict:
         if self.admission_required and name != self.admission_policy.required_backend:
             return {
@@ -3191,6 +3197,8 @@ done
             async def check():
                 nonlocal backend
                 backend = await self._get_backend(name, e2b_config)
+                if isinstance(backend, OpenSandboxBackend):
+                    backend = backend.for_workspace(workspace_uuid)
                 if hasattr(backend, "inspect_template") and (
                     e2b_config is not None or not self.admission_required
                 ):
@@ -3216,6 +3224,11 @@ done
                 "name": name,
                 "available": available,
                 "reason": None if available else backend.unavailable_reason(),
+                **(
+                    {"capabilities": backend.capabilities()}
+                    if isinstance(backend, OpenSandboxBackend)
+                    else {}
+                ),
                 "limit_capabilities": self._limit_capabilities(name, backend),
                 "managed_processes": type(backend).start_managed_process
                 is not BaseSandboxBackend.start_managed_process,
@@ -3245,9 +3258,13 @@ done
         refresh: bool = False,
         e2b_config: E2BConnectionConfig | None = None,
         validate_e2b_template: bool = False,
+        workspace_uuid: str | None = None,
     ) -> list[dict]:
         """Probe on the execution host; draft E2B config never changes live backends."""
-        cacheable = e2b_config is None and not validate_e2b_template
+        scoped = workspace_uuid and any(
+            isinstance(b, OpenSandboxBackend) and b.scoped for b in self.backends
+        )
+        cacheable = e2b_config is None and not validate_e2b_template and not scoped
 
         async def probe_all():
             probes = [
@@ -3259,7 +3276,9 @@ done
                 self._box_config.get("backend") == "opensandbox"
                 or any(b is not None and b.name == "opensandbox" for b in self.backends)
             ):
-                probes.append(self._probe_backend("opensandbox"))
+                probes.append(
+                    self._probe_backend("opensandbox", workspace_uuid=workspace_uuid)
+                )
             return await asyncio.gather(*probes)
 
         if not cacheable:
@@ -3300,6 +3319,9 @@ done
         result = {"name": backend.name, "available": available}
         if getattr(backend, "unsafe_direct_execution", False):
             result["unsafe_direct_execution"] = True
+        if isinstance(backend, OpenSandboxBackend):
+            result["capabilities"] = backend.capabilities()
+            result["workspace_scoped"] = backend.scoped
         if isinstance(backend, HostProcessBackend):
             result["shell"] = (await backend.get_readiness())["shell"]
         return result
@@ -3751,6 +3773,8 @@ done
 
                 if backend is None:
                     backend = await self._get_backend(spec.backend, spec.e2b_config)
+                if isinstance(backend, OpenSandboxBackend):
+                    backend = backend.for_workspace(context.workspace_uuid)
                 async with self._lock:
                     if (
                         workspace_key is not None

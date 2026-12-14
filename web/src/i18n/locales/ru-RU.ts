@@ -288,7 +288,9 @@ const ruRU = {
       opensandbox_authentication_failed:
         'Ошибка авторизации OpenSandbox. Проверьте ключ сервиса.',
       opensandbox_profile:
-        'Для OpenSandbox задайте box.local.profile значение network_extended',
+        'OpenSandbox требует записи в корневую файловую систему. Проверьте box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'Box не подтвердил блокировку исходящего трафика OpenSandbox.',
       sdk_missing: 'E2B SDK не установлен',
       missing_credentials: 'Не задан ключ API E2B',
       connection_failed: 'Нет соединения с E2B; проверьте URL и сеть',

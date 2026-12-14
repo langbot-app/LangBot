@@ -20,6 +20,9 @@ from pathlib import Path
 import shutil
 import contextlib
 import sqlite3
+import secrets
+import socket
+import sys
 import subprocess
 import tempfile
 import textwrap
@@ -36,6 +39,7 @@ from tests.e2e.utils.qa_runner_plugin import write_qa_runner_plugin
 from tests.e2e.utils.runner_runtime import (
     QA_RUNNER_ID,
     ensure_qa_plugin,
+    free_port,
     init_and_auth,
     wait_for_runner,
 )
@@ -78,13 +82,24 @@ def runner_e2e_tmpdir(network_process_env):
         # Its owner is root, but the containing durable directory belongs to the test.
         # rmdir also verifies transient snapshots did not survive run cleanup.
         if os.environ.get('LANGBOT_NETWORK_AGENT_WORKSPACES') == '1':
-            durable = directory / 'data/box/workspaces/.langbot-durable-workspaces'
+            box_root = directory / (
+                'external-box/state' if os.getenv('LANGBOT_TEST_EXTERNAL_BOX') == '1' else 'data/box'
+            )
+            durable = box_root / 'workspaces/.langbot-durable-workspaces'
             if os.environ.get('LANGBOT_CORE_NETWORK_BACKEND') == 'opensandbox':
                 from langbot_plugin.box.opensandbox_workspace import OpenSandboxWorkspace
 
                 for receipt in durable.glob('*.opensandbox'):
                     generation = json.loads(receipt.read_text())['generation']
-                    OpenSandboxWorkspace(receipt.with_suffix(''), generation).delete()
+                    volume = OpenSandboxWorkspace(receipt.with_suffix(''), generation)
+                    if volume.snapshots:
+                        import logging
+                        from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
+
+                        backend = OpenSandboxBackend(logging.getLogger(__name__))
+                        asyncio.run(backend.delete_remote_workspace(volume.snapshots))
+                    else:
+                        volume.delete()
             for snapshots in durable.glob('*/.langbot-snapshots'):
                 snapshots.rmdir()
         # Runtime seals dependency directories; all processes using this owned tree have stopped.
@@ -242,8 +257,15 @@ def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_po
         limits={'max_sessions': 1, 'max_rpc_file_bytes': 3 * 1024 * 1024},
     )
     config['box']['local'].update(image='')
+    if os.getenv('LANGBOT_TEST_EXTERNAL_BOX') == '1':
+        assert backend == 'opensandbox'
+        config['system']['instance_id'] = str(uuid.uuid4())
+        config['box']['runtime'] = {'endpoint': f'http://127.0.0.1:{free_port()}'}
     if backend == 'opensandbox':
-        config['box']['local']['profile'] = 'network_extended'
+        config['box']['local']['profile'] = (
+            'offline' if os.getenv('LANGBOT_TEST_OPENSANDBOX_OFFLINE') == '1' else 'default'
+        )
+        config['box']['opensandbox'] = {'allow_writable_rootfs': True}
     if os.environ.get('LANGBOT_NETWORK_AGENT_WORKSPACES') == '1':
         assert backend in {'docker', 'opensandbox'}
         if backend == 'opensandbox':
@@ -330,12 +352,77 @@ def _provider_presence(info, expected, config):
 
 @pytest.fixture(scope='module')
 def runner_langbot_process(runner_e2e_config_path, runner_e2e_port, runner_e2e_tmpdir, runner_runtime_process):
-    box_config = yaml.safe_load(runner_e2e_config_path.read_text())['box']
+    config = yaml.safe_load(runner_e2e_config_path.read_text())
+    box_config = config['box']
+    external = os.getenv('LANGBOT_TEST_EXTERNAL_BOX') == '1'
+    overrides = {}
+    if external:
+        overrides = {key: '' for key in os.environ if key.startswith('LANGBOT_OPENSANDBOX_')}
+        overrides['LANGBOT_BOX_CONTROL_TOKEN'] = secrets.token_urlsafe(48)
 
     class GracefulCore(LangBotProcess):
         token = None
+        worker = None
+
+        def start(self):
+            if external:
+                from urllib.parse import urlsplit
+
+                root = runner_e2e_tmpdir / 'external-box'
+                root.mkdir(exist_ok=True)
+                port = urlsplit(box_config['runtime']['endpoint']).port
+                env = {
+                    **os.environ,
+                    'LANGBOT_BOX_CONTROL_TOKEN': overrides['LANGBOT_BOX_CONTROL_TOKEN'],
+                    'LANGBOT_BOX_TRUSTED_INSTANCE_UUID': config['system']['instance_id'],
+                    'LANGBOT_PLUGIN_FILE_STORAGE_DIR': str(root / 'transfers'),
+                    'LANGBOT_BOX_CONFIG': json.dumps({'backend': 'opensandbox'}),
+                }
+                with (root / 'worker.log').open('ab') as log:
+                    self.worker = subprocess.Popen(
+                        [
+                            sys.executable,
+                            '-m',
+                            'langbot_plugin.cli.__init__',
+                            'box',
+                            '--host',
+                            '127.0.0.1',
+                            '--ws-control-port',
+                            str(port),
+                            '--instance-id',
+                            box_config['instance_id'],
+                            '--data-dir',
+                            str(root / 'state'),
+                        ],
+                        cwd=root,
+                        env=env,
+                        stdout=log,
+                        stderr=subprocess.STDOUT,
+                    )
+                deadline = time.monotonic() + 30
+                while True:
+                    try:
+                        with socket.create_connection(('127.0.0.1', port), timeout=1):
+                            break
+                    except OSError:
+                        assert self.worker.poll() is None and time.monotonic() < deadline
+                        time.sleep(0.1)
+            return super().start()
 
         def stop(self):
+            try:
+                self.stop_core()
+            finally:
+                if self.worker is not None and self.worker.poll() is None:
+                    self.worker.terminate()
+                    try:
+                        self.worker.wait(timeout=20)
+                    except subprocess.TimeoutExpired:
+                        self.worker.kill()
+                        self.worker.wait()
+                        raise
+
+        def stop_core(self):
             if self.process is None:
                 return
             sessions = []
@@ -374,11 +461,12 @@ def runner_langbot_process(runner_e2e_config_path, runner_e2e_port, runner_e2e_t
         port=runner_e2e_port,
         timeout=360,
         collect_coverage=False,
-        cli_args=['--standalone-runtime'],
+        cli_args=['--standalone-runtime', '--standalone-box'] if external else ['--standalone-runtime'],
+        env_overrides=overrides,
     )
     proc.e2b_config = box_config['e2b']
-    assert proc.start(), proc.get_logs()
     try:
+        assert proc.start(), proc.get_logs()
         yield proc
     finally:
         proc.stop()
@@ -507,6 +595,12 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
             selection['e2b'] = runner_langbot_process.e2b_config
             selection['limits']['workspace_quota_mb'] = 8
         elif backend == 'opensandbox':
+            checked = _data(
+                client.post('/api/v1/workspaces/current/sandbox/test', headers=headers, json={'backend': backend})
+            )
+            item = next(option for option in checked['backends'] if option['name'] == backend)
+            assert item['probe']['ok'] and item['probe']['duration_ms'] > 0, item
+            assert not _data(client.get('/api/v1/box/sessions', headers=headers))
             selection['limits'].update(cpus=0.5, memory_mb=256, workspace_quota_mb=8)
             rejected = client.put(
                 '/api/v1/workspaces/current/sandbox',

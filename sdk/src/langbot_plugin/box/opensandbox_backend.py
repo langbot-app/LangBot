@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import dataclasses
 import datetime as dt
 import hashlib
@@ -22,6 +23,7 @@ from .. import artifact
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from . import file_io
 from .opensandbox_workspace import OpenSandboxWorkspace
+from .opensandbox_snapshot import SnapshotStore, snapshot_profile
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
 from .errors import (
     BoxBackendUnavailableError,
@@ -64,6 +66,9 @@ class _Remote:
     expires_at: float
     idle: int
     published: set[str] = dataclasses.field(default_factory=set)
+    store: SnapshotStore | None = None
+    interrupted: bool = False
+    sample: asyncio.Task | None = None
 
     async def ensure_lease(self, timeout: int) -> None:
         # No lifecycle round trip on warm commands with sufficient time left.
@@ -108,8 +113,64 @@ class OpenSandboxBackend(BaseSandboxBackend):
         self.image = os.environ.get("LANGBOT_OPENSANDBOX_IMAGE", "").strip()
         self._key_file = os.environ.get("LANGBOT_OPENSANDBOX_API_KEY_FILE", "").strip()
         self._ttl = session_ttl_sec
+        self.egress_enforced = (
+            os.environ.get("LANGBOT_OPENSANDBOX_EGRESS_MODE") == "dns+nft"
+        )
+        self.warm_seconds = int(
+            os.environ.get("LANGBOT_OPENSANDBOX_PAUSE_SECONDS", "0")
+        )
+        if not 0 <= self.warm_seconds <= 3600:
+            raise ValueError(
+                "OpenSandbox pause window must be between 0 and 3600 seconds"
+            )
         self._clients: dict[str, _Remote] = {}
         self._reason = "environment_unavailable"
+        self._metrics = os.environ.get("LANGBOT_OPENSANDBOX_METRICS") == "1"
+        self._profiles: dict[str, OpenSandboxBackend] = {}
+        path = os.environ.get("LANGBOT_OPENSANDBOX_WORKSPACES_FILE")
+        if path:
+            self._load_profiles(Path(path))
+
+    def _load_profiles(self, path: Path) -> None:
+        """Resolve operator-owned references once. RPC can never supply a URL or key path."""
+        try:
+            profiles = json.loads(path.read_text(encoding="utf8"))
+            if not isinstance(profiles, dict):
+                raise ValueError
+            for workspace, entry in profiles.items():
+                if (
+                    not workspace
+                    or not isinstance(entry, dict)
+                    or set(entry) - {"url", "api_key_file", "image", "egress_mode"}
+                    or not {"url", "api_key_file", "image"} <= set(entry)
+                    or entry.get("egress_mode") not in (None, "dns+nft")
+                    or not all(isinstance(v, str) and v.strip() for v in entry.values())
+                    or not Path(entry["api_key_file"]).is_absolute()
+                ):
+                    raise ValueError
+                child = copy.copy(self)
+                child._clients = {}
+                child._profiles = {}
+                child.egress_enforced = entry.get("egress_mode") == "dns+nft"
+                child.url, child._key_file, child.image = (
+                    entry["url"],
+                    entry["api_key_file"],
+                    entry["image"],
+                )
+                self._profiles[workspace] = child
+        except (OSError, ValueError):
+            raise BoxValidationError(
+                "Invalid OpenSandbox workspace configuration file"
+            ) from None
+
+    @property
+    def scoped(self) -> bool:
+        return bool(self._profiles)
+
+    def for_workspace(self, workspace: str | None) -> OpenSandboxBackend:
+        child = self._profiles.get(workspace, self) if workspace else self
+        child.instance_id = self.instance_id
+        return child
 
     def _connection(self, *, streaming: bool = False):
         if not (self.url and self.image and self._key_file):
@@ -175,11 +236,27 @@ class OpenSandboxBackend(BaseSandboxBackend):
             raise BoxValidationError("OpenSandbox uses the Runtime-configured image")
         return self.image
 
-    @staticmethod
-    def _validate(spec: BoxSpec) -> None:
-        if spec.network != BoxNetworkMode.ON or spec.read_only_rootfs:
+    def capabilities(self) -> dict:
+        return {
+            "network_off": self.egress_enforced,
+            "read_only_rootfs": False,
+            "managed_processes": False,
+            "execution_probe": True,
+            "workspace_persistence": "snapshot"
+            if os.environ.get("LANGBOT_OPENSANDBOX_STORAGE") == "snapshot"
+            else "docker"
+            if os.environ.get("LANGBOT_OPENSANDBOX_DOCKER_VOLUMES") == "1"
+            else None,
+        }
+
+    def _validate(self, spec: BoxSpec) -> None:
+        if spec.read_only_rootfs:
             raise BoxValidationError(
-                "OpenSandbox requires the network_extended Box profile"
+                "OpenSandbox cannot guarantee a read-only root filesystem"
+            )
+        if spec.network == BoxNetworkMode.OFF and not self.egress_enforced:
+            raise BoxValidationError(
+                "OpenSandbox network-off requires a verified dns+nft server"
             )
         if (
             spec.host_path
@@ -218,8 +295,18 @@ class OpenSandboxBackend(BaseSandboxBackend):
         connection = self._connection(streaming=True)
         from opensandbox import Sandbox
 
+        from opensandbox import SandboxManager
+        from opensandbox.models.sandboxes import NetworkPolicy
+
+        started = time.monotonic()
+        network_policy = (
+            NetworkPolicy(default_action="deny", egress=[])
+            if spec.network == BoxNetworkMode.OFF
+            else None
+        )
+        store = volume.snapshots if volume is not None else None
         volumes = None
-        if volume is not None:
+        if volume is not None and store is None:
             from opensandbox.models.sandboxes import PVC, Volume
 
             volumes = [
@@ -240,23 +327,58 @@ class OpenSandboxBackend(BaseSandboxBackend):
         idle = spec.idle_ttl_sec or self._ttl
         lease = min(86400, max(600, idle + spec.timeout_sec + 90))
         expires_at = time.monotonic() + lease
+        snapshot = resume = None
+        metadata = {"langbot-instance": self.instance_id}
         try:
-            sandbox = await Sandbox.create(
-                image,
-                connection_config=connection,
-                volumes=volumes,
-                resource={"cpu": str(spec.cpus), "memory": f"{spec.memory_mb}Mi"},
-                timeout=dt.timedelta(seconds=lease),
-                metadata={"langbot-instance": self.instance_id},
-            )
+            if store:
+                async with await SandboxManager.create(
+                    connection_config=self._connection()
+                ) as manager:
+                    resume, snapshot = await store.prepare(
+                        manager,
+                        snapshot_profile(self.url, image),
+                        spec.network.value,
+                        lease,
+                        attached=self._clients,
+                        resources=[spec.cpus, spec.memory_mb],
+                    )
+                metadata["langbot-claim"] = store.record["claim"]
+                if not resume:
+                    metadata["langbot-attempt"] = store.record["creating"]
+            if resume:
+                sandbox = await Sandbox.resume(resume, connection_config=connection)
+            else:
+                sandbox = await Sandbox.create(
+                    None if snapshot else image,
+                    snapshot_id=snapshot,
+                    connection_config=connection,
+                    volumes=volumes,
+                    network_policy=network_policy,
+                    resource={"cpu": str(spec.cpus), "memory": f"{spec.memory_mb}Mi"},
+                    timeout=dt.timedelta(seconds=lease),
+                    metadata=metadata,
+                )
         except Exception as exc:
+            self._timing("start", "", started, type(exc).__name__)
+            if isinstance(exc, BoxError):
+                raise
             if volume is not None and getattr(exc, "status_code", None) in (401, 403):
-                # An explicit rejection differs from an ambiguous transport failure.
-                await run_blocking_with_backpressure(volume.confirm_rejection)
+                if store and store.record.get("creating"):
+                    await store.update(creating=None)
+                elif not store:
+                    await run_blocking_with_backpressure(volume.confirm_rejection)
             raise BoxError("Failed to create OpenSandbox session") from None
         try:
-            if volume is not None:
+            if store:
+                await store.confirm(sandbox)
+            elif volume is not None:
                 await run_blocking_with_backpressure(volume.confirm_start, sandbox.id)
+            if network_policy:
+                policy = await sandbox.get_egress_policy()
+                if policy.default_action != "deny" or policy.egress:
+                    raise BoxValidationError(
+                        "OpenSandbox did not apply network-off policy"
+                    )
             await self._python(sandbox, _SETUP)
             now = dt.datetime.now(dt.timezone.utc)
             info = BoxSessionInfo(
@@ -277,16 +399,63 @@ class OpenSandboxBackend(BaseSandboxBackend):
                 created_at=now,
                 last_used_at=now,
             )
-        except BaseException:
+        except BaseException as exc:
+            self._timing("bootstrap", sandbox.id, started, type(exc).__name__)
             try:
                 await sandbox.destroy()
+                if store:
+                    await store.update(
+                        live=None, creating=None, saved=True, warm_until=0
+                    )
             except Exception:
                 self.logger.warning(
                     "OpenSandbox startup cleanup failed; provider lease remains bounded"
                 )
-            raise
-        self._clients[sandbox.id] = _Remote(sandbox, expires_at, idle)
+            if isinstance(exc, (asyncio.CancelledError, BoxError)) or not isinstance(
+                exc, Exception
+            ):
+                raise
+            raise BoxError("OpenSandbox startup verification failed") from None
+        remote = _Remote(sandbox, expires_at, idle, store=store)
+        self._clients[sandbox.id] = remote
+        if self._metrics:
+            remote.sample = asyncio.create_task(self._sample_resources(sandbox))
+        self._timing(
+            "resume" if resume else "restore" if snapshot else "create",
+            sandbox.id,
+            started,
+            "ok",
+        )
         return info
+
+    def _timing(
+        self, action: str, sandbox_id: str, started: float, result: str
+    ) -> None:
+        ref = (
+            hashlib.sha256(sandbox_id.encode()).hexdigest()[:16] if sandbox_id else "-"
+        )
+        self.logger.info(
+            "box_provider backend=opensandbox action=%s sandbox_ref=%s result=%s duration_ms=%.2f",
+            action,
+            ref,
+            result,
+            (time.monotonic() - started) * 1000,
+        )
+
+    async def delete_remote_workspace(self, store: SnapshotStore) -> None:
+        from opensandbox import SandboxManager
+
+        try:
+            async with await SandboxManager.create(
+                connection_config=self._connection()
+            ) as manager:
+                await store.delete(manager, snapshot_profile(self.url, self.image))
+        except BoxError:
+            raise
+        except Exception:
+            raise BoxError(
+                "OpenSandbox snapshot reset could not be confirmed"
+            ) from None
 
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         remote = self._clients.get(session.backend_session_id)
@@ -300,17 +469,62 @@ class OpenSandboxBackend(BaseSandboxBackend):
                 return False
             raise BoxError("Failed to check OpenSandbox session") from None
 
+    async def _sample_resources(self, sandbox: Sandbox) -> None:
+        # Sampling should never extend shutdown or delay the first command.
+        started = time.monotonic()
+        try:
+            metrics = await asyncio.wait_for(sandbox.get_metrics(), 5)
+            self.logger.info(
+                "box_resources backend=opensandbox sandbox_ref=%s cpu_percent=%.2f memory_mib=%.2f memory_limit_mib=%.2f",
+                hashlib.sha256(sandbox.id.encode()).hexdigest()[:16],
+                metrics.cpu_used_percentage,
+                metrics.memory_used_in_mib,
+                metrics.memory_total_in_mib,
+            )
+        except Exception as exc:
+            self._timing("metrics", sandbox.id, started, type(exc).__name__)
+
     async def stop_session(self, session: BoxSessionInfo):
         remote = self._clients.get(session.backend_session_id)
         if remote is None:
             return
         sandbox = remote.sandbox
+        started = time.monotonic()
+        if remote.sample is not None:
+            remote.sample.cancel()
+            await asyncio.gather(remote.sample, return_exceptions=True)
+            remote.sample = None
+        if remote.store and not session._durable_purge:
+            from opensandbox import SandboxManager
+
+            try:
+                async with await SandboxManager.create(
+                    connection_config=self._connection()
+                ) as manager:
+                    await remote.store.finish(
+                        manager,
+                        sandbox.id,
+                        0 if remote.interrupted else self.warm_seconds,
+                    )
+            except Exception as exc:
+                self._timing("checkpoint", sandbox.id, started, type(exc).__name__)
+                if isinstance(exc, BoxError):
+                    raise
+                raise BoxError(
+                    "OpenSandbox checkpoint failed; retained recovery state"
+                ) from None
+            self._timing("checkpoint", sandbox.id, started, "ok")
+            await sandbox.close()
+            self._clients.pop(sandbox.id, None)
+            return
         try:
             await asyncio.wait_for(sandbox.kill(), timeout=15)
         except Exception as exc:
             if getattr(exc, "status_code", None) != 404:
                 # Runtime fences the session and retries with the same client.
+                self._timing("stop", sandbox.id, started, type(exc).__name__)
                 raise BoxError("Failed to stop OpenSandbox session") from None
+        self._timing("stop", sandbox.id, started, "ok")
         await sandbox.close()
         self._clients.pop(sandbox.id, None)
 
@@ -343,18 +557,28 @@ class OpenSandboxBackend(BaseSandboxBackend):
                 ),
                 timeout=spec.timeout_sec,
             )
+        except asyncio.CancelledError:
+            remote.interrupted = True
+            self._timing("exec", sandbox.id, started, "cancelled")
+            raise
         except asyncio.TimeoutError:
+            remote.interrupted = True
             status, code = BoxExecutionStatus.TIMED_OUT, None
-        except Exception:
+        except Exception as exc:
+            remote.interrupted = True
+            self._timing("exec", sandbox.id, started, type(exc).__name__)
             raise BoxExecutionInterruptedError(
                 "OpenSandbox command stream failed"
             ) from None
         else:
             if result.exit_code is None:
+                remote.interrupted = True
+                self._timing("exec", sandbox.id, started, "unknown_exit")
                 raise BoxExecutionInterruptedError(
                     "OpenSandbox command did not return an exit code"
                 )
             status, code = BoxExecutionStatus.COMPLETED, result.exit_code
+        self._timing("exec", sandbox.id, started, "nonzero" if code else status.value)
         return BoxExecutionResult(
             session_id=session.session_id,
             backend_name=self.name,

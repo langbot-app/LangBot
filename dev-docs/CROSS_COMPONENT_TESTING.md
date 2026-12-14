@@ -218,6 +218,16 @@ For a single Docker daemon shared by Box and OpenSandbox, opt in with
 `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1`. Run the entire SDK file smoke module
 for the offline wheel and reset cases, then repeat the network suite with
 `LANGBOT_NETWORK_AGENT_WORKSPACES=1` to verify restart and conversation isolation.
+For remote Docker snapshots unset `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES` and use
+`LANGBOT_OPENSANDBOX_STORAGE=snapshot`. Repeat the SDK file smoke with and
+without `LANGBOT_OPENSANDBOX_PAUSE_SECONDS=60`. It checks active-owner recovery,
+a local Python wheel, resumption and verified deletion. Repeat network_plugin
+with `LANGBOT_TEST_EXTERNAL_BOX=1` and `LANGBOT_NETWORK_AGENT_WORKSPACES=1` to
+restart an independently authenticated Box process. Core receives no provider
+settings in that run. On an operator-verified dns+nft server, additionally set
+`LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft` and `LANGBOT_TEST_OPENSANDBOX_OFFLINE=1`.
+These are opt-in checks on an isolated service. They do not establish production
+routing, snapshot capacity, billing compatibility or cross-host TLS.
 The suite exercises an installed Runner, grants, file delivery and provider
 cleanup. The SDK dev suite runs provider contract tests without a live service.
 
