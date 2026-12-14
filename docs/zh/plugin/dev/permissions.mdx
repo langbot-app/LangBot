@@ -41,7 +41,7 @@ spec:
 
 两个列表对应两类不同的访问：
 
-- **`capabilities`（插件能力）**：解锁 `self.plugin` 上的常规 SDK 方法，例如 `invoke_llm`、`send_message`、`set_plugin_storage`。全部 16 项见[下表](#插件能力)。
+- **`capabilities`（插件能力）** 控制 `invoke_llm` 等 SDK 方法、事件钩子和委托执行权限。可申请的能力见[下表](#插件能力)。
 - **`workspace_operations`（工作区操作）**：解锁[工作区 API](/zh/plugin/dev/apis/workspace) 中的操作。这些操作与 LangBot 的 HTTP API、MCP 服务和工作区助手所用的完全相同，每一项都是一个操作 ID，例如 `pipeline.list`。
 
 只声明插件真正用到的权限。清单越短、越合理，成员越愿意授予；授权范围越小，插件一旦被滥用，造成的影响也越小。
@@ -75,9 +75,9 @@ spec:
 
 ## 插件能力
 
-每项能力解锁一组 SDK 方法。确认这项能力的成员需要具备第三列的工作区权限；最后一列说明成员实际批准的是什么。
+表格第三列列出授权成员需要具备的工作区权限，最后一列说明授权后插件能做什么。
 
-| 能力 | 解锁的 SDK 方法 | 授予者需要 | 含义 |
+| 能力 | 方法或用途 | 授予者需要 | 含义 |
 | --- | --- | --- | --- |
 | `langbot.info` | `get_langbot_version` | `resource.view` | 只读 |
 | `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 只读 |
@@ -95,7 +95,12 @@ spec:
 | `plugin_tools` | 对插件工具调用 `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 运行其他插件的工具 |
 | `mcp` | 对 MCP 工具调用 `call_tool` | `runtime.operate` | **危险**：运行 MCP 工具 |
 | `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`，以及对沙盒工具调用 `call_tool` | `runtime.operate` | **危险**：在沙盒中执行代码 |
+| `schedule.sandbox` | 通过 `schedule.create` 调度智能体 | `runtime.operate` | **危险**。插件可以请求智能体在隔离沙箱中使用已获授权的内置工具。插件本身不会获得直接访问沙箱的权限。 |
 | `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | 列出已安装的插件 |
+
+要让定时任务中的智能体共享文件，插件需分别申请 `schedule.create` 和 `schedule.sandbox`，并由成员授权。仅在任务之间可以安全共享文件和进程时，才使用相同的沙箱范围。每个智能体仍受自身工具配置限制，其运行器也需要 `sandbox` 权限。旧版兼容模式不会自动授予 `schedule.sandbox`。
+
+插件通过 `schedule.create` 创建独立 Agent 任务或带 `input_text` 的独立消息工作流时，可将 `action_spec.sandbox_scope` 设为稳定的本地标识，例如 `task:42`。使用 1 到 128 个英文字母、数字、点、下划线、连字符或冒号。直接调度 Agent 时，在 `requested_tools` 中按需列出 `exec`、`read`、`write`、`edit`、`glob`、`grep`。执行时会重新核对创建者和当前授权。工作流中的 Agent 节点沿用自己的工具选择。该标识不能指定聊天沙箱或其他插件安装实例的沙箱。
 
 关于工具有两点需要注意。插件调用其他插件的工具时，那个工具按**它自己**安装的授权运行，而不是按你的授权。另外，能力是按工具来源分别检查的：只有 `plugin_tools` 并不能调用 MCP 工具或沙盒工具。
 

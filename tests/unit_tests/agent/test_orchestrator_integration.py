@@ -2240,6 +2240,49 @@ class TestQueryEntryAdapterHostCapabilities:
 
 
 @pytest.mark.asyncio
+async def test_targetless_member_schedule_uses_task_session_without_changing_chat_identity(clean_agent_state):
+    from langbot.pkg.agent.schedule_executor import AgentScheduledExecutor
+    from langbot.pkg.schedule.spi import ScheduledExecutionContext
+
+    plugin = FakePluginConnector(results=[{'type': 'run.completed', 'data': {'finish_reason': 'stop'}}])
+    app = FakeApplication(plugin, clean_agent_state)
+    orchestrator = AgentRunOrchestrator(app, FakeRegistry(make_descriptor()))
+    agent = {'uuid': 'finance', 'config': {'runner': {'id': RUNNER_ID}, 'runner_config': {RUNNER_ID: {}}}}
+    executor = AgentScheduledExecutor(
+        app,
+        agent_service=types.SimpleNamespace(get_agent=AsyncMock(return_value=agent)),
+        delivery_service=types.SimpleNamespace(_execution_context=AsyncMock(return_value=TEST_CONTEXT)),
+        orchestrator=orchestrator,
+    )
+    for task_id, run_id in [('daily', 'first'), ('daily', 'second'), ('weekly', 'third')]:
+        task = ScheduledExecutionContext(
+            workspace_uuid=TEST_CONTEXT.workspace_uuid,
+            task_uuid=task_id,
+            run_uuid=run_id,
+            occurrence_key=f'schedule:{run_id}',
+            trigger_source='schedule',
+            scheduled_for=None,
+            action_type='agent',
+            action_spec={'type': 'agent', 'agent_uuid': 'finance', 'prompt_template': 'Reconcile orders'},
+            agent_creator='schedule:member:alice',
+        )
+        result = await executor.execute(task)
+        assert result.status == 'completed', result.error_message
+        conversation = plugin.contexts[-1]['conversation']
+        assert conversation['launcher_type'] is None and conversation['launcher_id'] is None
+        assert conversation['session_id'] == f'schedule_{task_id}'
+
+    # A chat with the same conversation ID is still bound to its own entry session.
+    plan = orchestrator.query_bridge.build_plan(make_query())
+    plan.event.conversation_id = 'schedule_daily'
+    async for _ in orchestrator.run(plan.event, plan.binding, adapter_context={'_execution_context': TEST_CONTEXT}):
+        pass
+    chat = plugin.contexts[-1]['conversation']
+    assert chat['session_id'] == plan.event.legacy_identity.session_id
+    assert chat['session_id'] != 'schedule_daily'
+
+
+@pytest.mark.asyncio
 async def test_synthetic_event_query_exposes_trusted_workspace_to_tools(clean_agent_state):
     from langbot.pkg.provider.tools.loaders.skill import get_visible_skills
     from langbot.pkg.pipeline.pool import get_query_execution_context

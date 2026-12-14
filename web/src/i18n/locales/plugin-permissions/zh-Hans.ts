@@ -91,6 +91,11 @@ export default {
     },
     mcp: { label: 'MCP', description: '调用 MCP 工具、读取 MCP 资源' },
     sandbox: { label: '沙盒', description: '申请 Box 沙盒并执行代码' },
+    schedule_sandbox: {
+      label: '定时任务中的沙箱工具',
+      description:
+        '允许插件安排智能体在隔离的沙箱中使用已获授权的工具执行命令或读写文件。插件本身不能直接访问沙箱。',
+    },
     plugin_read: { label: '读取插件', description: '列出已安装的插件和命令' },
   },
 };

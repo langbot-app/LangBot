@@ -688,3 +688,47 @@ def test_bound_run_refuses_two_output_registries_even_for_the_same_run_id():
     with pytest.raises(BoxValidationError, match='does not belong'):
         outputs_for(query, run_id='run', allow_closed=True)
     assert query._run_outputs is not binding.outputs
+
+
+@pytest.mark.asyncio
+async def test_scheduled_box_requires_its_own_acquisition_and_generation():
+    api = service()
+    api.box.get_status = AsyncMock(return_value={'available': True})
+    task = 'scheduled-' + 'a' * 64
+    first = SimpleNamespace(_sandbox_scope=task)
+    second = SimpleNamespace(_sandbox_scope=task)
+    other = SimpleNamespace(_sandbox_scope='scheduled-' + 'b' * 64)
+    ordinary = await api.acquire('ws', {'reuse_key': task})
+    assert (await api.status('ws', first))['required_reuse_key'] == task
+    with pytest.raises(BoxValidationError):
+        await api.acquire('ws', {'reuse_key': 'global'}, first)
+    box = await api.acquire('ws', {'reuse_key': task}, first)
+    assert box != ordinary
+    assert [item['session_id'] for item in await api.sessions('ws')] == [ordinary['id']]
+    assert [item['session_id'] for item in await api.sessions('ws', first)] == [box['id']]
+    assert not await api.sessions('ws', other)
+    for query, candidate in [(other, box), (second, box), (SimpleNamespace(), box), (first, ordinary)]:
+        with pytest.raises(BoxValidationError, match='not found'):
+            await api.bind('ws', query, 'run', candidate['id'])
+    assert await api.acquire('ws', {'reuse_key': task}, second) == box
+    a = await api.bind('ws', first, 'order', box['id'])
+    b = await api.bind('ws', second, 'finance', box['id'])
+    assert a['box_id'] == b['box_id'] and a['outbox'] != b['outbox']
+    stale = SimpleNamespace(_sandbox_scope=task, _scheduled_box_receipt=(box['id'], 'expired'))
+    with pytest.raises(BoxValidationError, match='not found'):
+        await api.bind('ws', stale, 'stale', box['id'])
+
+
+@pytest.mark.asyncio
+async def test_global_only_policy_never_merges_scoped_tasks():
+    api = service()
+    api.box.managed_admission_required = True
+    api.box.get_status = AsyncMock(return_value={'available': True})
+    api.box.custom_session_scope = AsyncMock(return_value=False)
+    assert (await api.status('ws'))['required_reuse_key'] == 'global'
+    query = SimpleNamespace(_sandbox_scope='scheduled-' + 'c' * 64)
+    with pytest.raises(BoxValidationError, match='Isolated'):
+        await api.status('ws', query)
+    with pytest.raises(BoxValidationError, match='Isolated'):
+        await api.acquire('ws', {'reuse_key': query._sandbox_scope}, query)
+    api.box.create_session.assert_not_called()

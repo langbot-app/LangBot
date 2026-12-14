@@ -113,6 +113,11 @@ export default {
       label: 'Sandbox',
       description: 'Acquire and run code in a Box sandbox',
     },
+    schedule_sandbox: {
+      label: 'Sandbox tools for scheduled tasks',
+      description:
+        'Let the plugin schedule Agents to run commands or work with files using approved tools in an isolated sandbox. This grants no direct sandbox access to the plugin.',
+    },
     plugin_read: {
       label: 'Read plugins',
       description: 'List installed plugins and commands',

@@ -239,7 +239,7 @@ async def test_marketplace_auto_confirmation_respects_member_ceiling(app):
 
 def test_capability_and_action_catalogs_are_complete():
     assert set(get_args(Capability)) == set(CAPABILITY_PERMISSIONS) == set(CAPABILITY_ACTIONS)
-    assert set(CAPABILITY_PERMISSIONS) - LEGACY_CAPABILITIES == {'agent.context'}
+    assert set(CAPABILITY_PERMISSIONS) - LEGACY_CAPABILITIES == {'agent.context', 'schedule.sandbox'}
     assert not CAPABILITY_ACTIONS['agent.context']
     actions = [action.value for group in CAPABILITY_ACTIONS.values() for action in group]
     assert len(actions) == len(set(actions))
@@ -248,6 +248,33 @@ def test_capability_and_action_catalogs_are_complete():
         action.value for action in PluginToRuntimeAction if action is not PluginToRuntimeAction.REGISTER_PLUGIN
     } | ({operation.action for operation in EXECUTION_OPERATIONS} - BINARY_STORAGE_ACTIONS)
     assert ACTION_CAPABILITIES[PluginToRuntimeAction.CALL_TOOL.value] == 'plugin_tools'
+
+
+@pytest.mark.asyncio
+async def test_schedule_sandbox_only_delegates_to_the_agent(app, monkeypatch):
+    from langbot.pkg.api.application import plugin_permissions
+
+    declared = {'capabilities': ['schedule.sandbox']}
+    setting = installation(declared)
+    (item,) = describe_permissions(app, context(), setting)['permissions']
+    assert item['risk'] == 'dangerous' and not item['granted']
+    assert item['required_permissions'] == [Permission.RUNTIME_OPERATE]
+    assert not CAPABILITY_ACTIONS['schedule.sandbox']
+    setting.permission_grants = declared
+    assert effective_grants(app, setting)['capabilities'] == ['schedule.sandbox']
+
+    binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
+    monkeypatch.setattr(plugin_permissions, 'load_installation', AsyncMock(return_value=setting))
+    app.tool_mgr = SimpleNamespace(
+        get_resolved_tool_catalog=AsyncMock(return_value=[dict(name='exec', source='builtin')])
+    )
+    app.plugin_connector._runtime_handler = lambda: SimpleNamespace(_execution_context=lambda value: value)
+    for action in (*CAPABILITY_ACTIONS['sandbox'], PluginToRuntimeAction.CALL_TOOL):
+        with pytest.raises(ApplicationAPIException) as error:
+            await plugin_permissions.authorize_action(
+                app, binding, action.value, {'tool_name': 'exec', 'run_id': 'run'}
+            )
+        assert error.value.error.details['denied_capabilities'] == ['sandbox']
 
 
 def test_missing_and_empty_declarations_are_distinct(app):

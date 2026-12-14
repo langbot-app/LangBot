@@ -193,6 +193,26 @@ async def test_agent_schedule_origin_is_pinned_by_the_service_and_cannot_be_prom
         ):
             with pytest.raises(ValueError):
                 await service.create_schedule(plugin, invalid)
+        for action in (
+            _agent_action(),
+            {'type': 'workflow', 'workflow_uuid': 'wf', 'input_text': 'start'},
+        ):
+            scoped = dict(request, action_spec=dict(action, sandbox_scope='task:123'))
+            for caller_context in (member, api, WORKSPACE):
+                with pytest.raises(PermissionError):
+                    await service.create_schedule(caller_context, scoped)
+            created = await service.create_schedule(plugin, scoped)
+            key = created['uuid']
+            assert (await repository.get_task(WORKSPACE, key)).created_by == 'schedule:plugin:plugin'
+            with pytest.raises(PermissionError):
+                await service.update_schedule(member, key, {'action_spec': scoped['action_spec']})
+            await service.update_schedule(member, key, {'name': 'edited'})
+            assert (await repository.get_task(WORKSPACE, key)).created_by is None
+        for invalid_scope in ('', 'a/b', 'x' * 129, '{global}'):
+            with pytest.raises(ValueError):
+                await service.create_schedule(
+                    plugin, dict(request, action_spec=dict(_agent_action(), sandbox_scope=invalid_scope))
+                )
         for context, expected in [
             (member, 'schedule:member:account'),
             (plugin, 'schedule:plugin:plugin'),

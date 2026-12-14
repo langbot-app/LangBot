@@ -225,6 +225,8 @@ class ScheduleService:
             raise ValueError('action_type does not match action_spec.type')
         values['action_type'] = action_type
         values['action_spec_json'] = validated.model_dump(mode='json')
+        if values['action_spec_json'].get('sandbox_scope') is None:
+            values['action_spec_json'].pop('sandbox_scope', None)
         values.setdefault('name', '')
         if not values['name']:
             raise ValueError('name is required')
@@ -313,9 +315,10 @@ class ScheduleService:
         values = _stored(self._schedule_values(data))
         self._pin_caller_plugin(context, values)
         await self._check_conversation(context, values)
-        if values['action_type'] == 'agent':
+        if values['action_type'] == 'agent' or values['action_spec_json'].get('sandbox_scope'):
             # Keep the trusted creator outside the client-controlled action.
             values['created_by'] = self._agent_creator(context)
+        self._check_sandbox_creator(values, values.get('created_by'))
         row = await self.repository.create_task(workspace_uuid, values)
         await self._audit(workspace_uuid, 'create', _value(row, 'uuid'))
         schedule_usage.task_changed(self.ap, context, workspace_uuid, 'create', row)
@@ -325,6 +328,13 @@ class ScheduleService:
         from ....i18n.workspace import get_workspace_timezone
 
         return await get_workspace_timezone(self.ap, workspace_uuid)
+
+    @staticmethod
+    def _check_sandbox_creator(values: dict, creator: str | None) -> None:
+        if (values.get('action_spec_json') or {}).get('sandbox_scope') and not (creator or '').startswith(
+            'schedule:plugin:'
+        ):
+            raise PermissionError('Only plugin-created isolated schedules can request a sandbox scope')
 
     @staticmethod
     def _agent_creator(context: TenantContext) -> str | None:
@@ -419,12 +429,11 @@ class ScheduleService:
         values = _stored(values)
         self._pin_caller_plugin(context, values)
         await self._check_conversation(context, values, _value(existing, 'action_spec_json'))
-        if _value(existing, 'action_type') == 'agent':
-            # A different principal must never rewrite a task and retain the
-            # member's authority. Editing a legacy task does not grant it tools.
-            creator = _value(existing, 'created_by')
-            if creator and creator.startswith('schedule:') and creator != self._agent_creator(context):
-                values['created_by'] = None
+        # Never retain an earlier principal's authority across edits or action type changes.
+        creator = _value(existing, 'created_by')
+        if creator and creator.startswith('schedule:') and creator != self._agent_creator(context):
+            values['created_by'] = None
+        self._check_sandbox_creator(values, values.get('created_by', creator))
         if (
             any(
                 key in schedule_data

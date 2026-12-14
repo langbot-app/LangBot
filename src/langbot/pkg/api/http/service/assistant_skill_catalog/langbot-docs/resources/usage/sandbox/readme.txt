@@ -28,6 +28,10 @@ The Chat's AI configuration lets you choose how the sandbox is shared across mes
 | Per message | `{query_id}` | Fully stateless |
 Commands within the same scope share filesystem state. Choose "per message" for a separate workspace. Scope controls session reuse; it is not a security boundary. Host has no host-level isolation even when different scopes are used.
 
+### Scheduled and collaborative tasks
+With the default setting, an isolated Agent schedule without a chat target can reuse its sandbox across runs of that schedule. Different schedules have separate defaults. Custom templates still apply. Avoid chat-specific variables when there is no chat target.
+When an authorized plugin requests an isolated scope for collaboration, that scope takes precedence over the ordinary LocalAgent template. Only tasks with the same scope in the same plugin installation and Workspace can share files and processes this way. Deployments restricted to a global sandbox cannot provide this isolation. Save deliverables before the sandbox expires.
+
 ## Lifecycle
 | Condition | Behavior |
 |-----------|----------|

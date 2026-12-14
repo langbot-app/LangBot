@@ -31,10 +31,14 @@ class ResponseDelivery(BaseModel):
         return self
 
 
+SandboxScope = Annotated[str, Field(min_length=1, max_length=128, pattern=r'^[a-zA-Z0-9_.:-]+$')]
+
+
 class AgentActionSpec(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     type: Literal['agent']
+    sandbox_scope: SandboxScope | None = None
     agent_uuid: str = Field(min_length=1, max_length=255)
     prompt_template: str = Field(min_length=1, max_length=100_000)
     requested_tools: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
@@ -43,6 +47,12 @@ class AgentActionSpec(BaseModel):
     conversation_mode: Literal['isolated', 'target_session'] = 'isolated'
     artifact_ids: list[str] = Field(default_factory=list)
     response_delivery: ResponseDelivery = Field(default_factory=ResponseDelivery)
+
+    @model_validator(mode='after')
+    def _isolated_sandbox(self):
+        if self.sandbox_scope and (self.conversation_mode != 'isolated' or self.response_delivery.mode != 'none'):
+            raise ValueError('sandbox_scope requires an isolated Agent task without bot delivery')
+        return self
 
 
 class BotMessageActionSpec(BaseModel):
@@ -129,6 +139,7 @@ class WorkflowActionSpec(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     type: Literal['workflow']
+    sandbox_scope: SandboxScope | None = None
     workflow_uuid: str = Field(min_length=1, max_length=255)
     start_step_id: str | None = Field(default=None, min_length=1, max_length=255)
     bot_uuid: str | None = Field(default=None, max_length=255)
@@ -146,6 +157,8 @@ class WorkflowActionSpec(BaseModel):
                 or self.start_step_id is not None
             ):
                 raise ValueError('Workflow input needs a non-empty message and an isolated message start')
+        elif self.sandbox_scope is not None:
+            raise ValueError('sandbox_scope requires input_text')
         elif self.expected_updated_at is not None:
             raise ValueError('expected_updated_at requires input_text')
         return self

@@ -21,6 +21,7 @@ Capability = Literal[
     "plugin_tools",
     "mcp",
     "sandbox",
+    "schedule.sandbox",
     "plugin.read",
 ]
 

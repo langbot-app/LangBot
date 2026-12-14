@@ -81,6 +81,8 @@ class WorkflowRuntime:
     """Nesting depth of call_workflow invocations."""
     platform_session: dict | None = None
     """Host-frozen event context for platform and event actions, shaped like an Agent run session."""
+    sandbox_scope: str | None = None
+    """Host-resolved sandbox scope for Agent steps, never a workflow variable."""
 
     async def reply(self, chain: platform_message.MessageChain, quote_origin: bool = False) -> str | None:
         if self.reply_sender is not None:

@@ -265,6 +265,7 @@ class AgentRunOrchestrator:
             else None
         )
         object.__setattr__(execution_query, '_output_publication', publication)
+        object.__setattr__(execution_query, '_sandbox_scope', adapter_context.get('_sandbox_scope'))
         object.__setattr__(execution_query, '_sandbox_backend', adapter_context.get('_sandbox_backend'))
         object.__setattr__(execution_query, '_sandbox_e2b_config', adapter_context.get('_sandbox_e2b_config', {}))
         object.__setattr__(execution_query, '_sandbox_limits', adapter_context.get('_sandbox_limits', {}))
@@ -316,6 +317,15 @@ class AgentRunOrchestrator:
             descriptor=descriptor,
             resources=resources,
         )
+        # A targetless schedule owns a stable conversation even without a chat launcher.
+        # Preserve custom Runner templates and leave bot-bound conversations unchanged.
+        scheduled = adapter_context.get('_isolated_schedule')
+        if (
+            scheduled is not None
+            and event.conversation_id == f'schedule_{scheduled.task_uuid}'
+            and context.get('conversation')
+        ):
+            context['conversation']['session_id'] = event.conversation_id
         if session_controls.declaration(descriptor, binding.runner_config):
             context['runtime']['metadata']['managed_session'] = True
             context['context']['available_apis']['steering_pull'] = False

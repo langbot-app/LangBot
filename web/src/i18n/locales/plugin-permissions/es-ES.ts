@@ -118,6 +118,11 @@ export default {
       label: 'Sandbox',
       description: 'Obtener un sandbox Box y ejecutar código',
     },
+    schedule_sandbox: {
+      label: 'Herramientas de sandbox para tareas programadas',
+      description:
+        'Permite al plugin programar agentes que ejecuten comandos o gestionen archivos con herramientas autorizadas en un sandbox aislado. El plugin no obtiene acceso directo al sandbox.',
+    },
     plugin_read: {
       label: 'Leer plugins',
       description: 'Listar plugins y comandos instalados',

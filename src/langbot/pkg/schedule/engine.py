@@ -409,7 +409,7 @@ class SchedulerEngine:
             action_spec=action_spec,
             agent_creator=(
                 self._value(task, 'created_by')
-                if action_type == 'agent' and self._value(task, 'owner_type') == 'user'
+                if action_type in {'agent', 'workflow'} and self._value(task, 'owner_type') == 'user'
                 else None
             ),
             task_name=str(self._value(task, 'name', '') or ''),

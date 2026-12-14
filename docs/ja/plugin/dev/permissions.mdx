@@ -41,7 +41,7 @@ spec:
 
 2 つのリストはそれぞれ異なる種類のアクセスを表します。
 
-- **`capabilities`（機能）**：`self.plugin` にある従来の SDK メソッド（`invoke_llm`、`send_message`、`set_plugin_storage` など）を利用可能にします。全 16 項目は[下の表](#機能)を参照してください。
+- **`capabilities`（機能）** は `invoke_llm` などの SDK メソッド、イベントフック、処理の委任を制御します。申請できる機能は[下の表](#機能)を参照してください。
 - **`workspace_operations`（ワークスペース操作）**：[ワークスペース API](/ja/plugin/dev/apis/workspace) の操作を利用可能にします。LangBot の HTTP API、MCP サーバー、ワークスペースアシスタントが使うものと同じ操作で、各項目は `pipeline.list` のような操作 ID です。
 
 実際に使う権限だけを宣言してください。短く妥当なリストほどメンバーに承認されやすく、許可範囲が小さいほど万一プラグインが悪用されたときの影響も小さくなります。
@@ -75,9 +75,9 @@ spec:
 
 ## 機能
 
-各機能は一連の SDK メソッドを利用可能にします。その機能を確認するメンバーには 3 列目のワークスペース権限が必要です。最後の列は、メンバーが何を承認することになるかを示しています。
+3 列目は機能を許可するメンバーに必要なワークスペース権限、最後の列は許可後にプラグインができることを示します。
 
-| 機能 | 利用可能になる SDK メソッド | 付与するメンバーに必要な権限 | 意味 |
+| 機能 | メソッドまたは用途 | 付与するメンバーに必要な権限 | 意味 |
 | --- | --- | --- | --- |
 | `langbot.info` | `get_langbot_version` | `resource.view` | 読み取りのみ |
 | `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 読み取りのみ |
@@ -95,7 +95,12 @@ spec:
 | `plugin_tools` | プラグインのツールに対する `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 他のプラグインのツールを実行 |
 | `mcp` | MCP ツールに対する `call_tool` | `runtime.operate` | **危険**：MCP ツールを実行 |
 | `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`、およびサンドボックスツールに対する `call_tool` | `runtime.operate` | **危険**：サンドボックスでコードを実行 |
+| `schedule.sandbox` | `schedule.create` によるエージェントのスケジュール実行 | `runtime.operate` | **危険**。プラグインはエージェントに対し、隔離されたサンドボックスで許可済みの組み込みツールの使用を要求できます。プラグインに直接アクセス権は付与されません。 |
 | `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | インストール済みプラグインの一覧 |
+
+スケジュール実行するエージェント間でファイルを共有するには、`schedule.create` と `schedule.sandbox` をそれぞれ申請し、メンバーの許可を受けます。ファイルとプロセスを安全に共有できるタスクに限り、同じサンドボックス範囲を指定してください。各エージェントには個別のツール設定が適用され、Runner にも `sandbox` 権限が必要です。互換モードで `schedule.sandbox` が自動的に付与されることはありません。
+
+プラグインから `schedule.create` で独立した Agent タスクや `input_text` 付きのメッセージワークフローを作成するときは、`action_spec.sandbox_scope` に `task:42` などの固定ラベルを指定できます。半角英数字、ピリオド、アンダースコア、ハイフン、コロンを 1～128 文字で使用します。Agent の直接実行では `requested_tools` に `exec`、`read`、`write`、`edit`、`glob`、`grep` のうち必要なものを指定します。実行時に作成元と現在の権限を再確認します。ワークフローの Agent ノードは各自のツール設定を維持します。チャットや別のインストールのサンドボックスは指定できません。
 
 ツールについて 2 点注意があります。プラグインが他のプラグインのツールを呼び出すと、そのツールはあなたの許可ではなく、**呼び出された側**のインストールの許可で実行されます。また、機能はツールの提供元ごとに確認されるため、`plugin_tools` だけでは MCP ツールやサンドボックスツールは呼び出せません。
 

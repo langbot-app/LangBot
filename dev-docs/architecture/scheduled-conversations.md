@@ -102,3 +102,11 @@ A reminder is a scheduled task with `owner_type='conversation'` and `owner_ref='
 
 - Unit: `tests/unit_tests/schedule/test_conversation_schedule.py` (event shape, routes to Agent/Chat/workflow/discard/filters, fixed Agent, `[NO_REPLY]`, ban, block, bot states, transcript and monitoring ids, legacy actions) and `plugins/Runner/LocalAgent/tests/test_schedule_event.py`.
 - Real E2E (LANG-781): real Core, HTTP Bot callback to a local server, in-tree LocalAgent package, mock OpenAI model recording requests. Both Chat and Agent routes pass: the callback receives the message, the model sees local time and the instruction in system with no fabricated user turn, the next user turn's history contains the proactive message, and `[NO_REPLY]` is not delivered and is recorded as `agent_skipped`.
+
+## Isolated sandbox scope
+
+A targetless Agent schedule uses its stable schedule conversation ID as the Runner session ID. Custom Runner templates still apply. Bot deliveries keep the usual chat identity.
+
+A plugin may request `sandbox_scope` for an isolated Agent or an isolated message workflow. The scheduler stamps the installation separately from the action. Execution requires current `schedule.create` and `schedule.sandbox` grants. The Host hashes the Workspace UUID, installation UUID and label into a separate Box namespace and passes it through the private adapter context. No model input, conversation data or public variable sets this identity. Workflow Agent calls inherit it through their runtime.
+
+Direct assignments intersect the requested built-in sandbox tools with the Agent selection, resolved catalog and Runner grants. Other plugin tools are limited to callbacks from the creating installation. The scheduling capability provides no direct Box commands. The Runner must honor the required reuse key and acquire before binding. The acquisition receipt pins the actual backend-specific session and generation. Ordinary Runner lists and bindings exclude scheduled Boxes, and global-only deployments reject isolated acquisition. Scopes do not preserve files across cleanup.

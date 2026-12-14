@@ -230,20 +230,33 @@ class RunnerBoxService:
     def __init__(self, box):
         self.box = box
 
-    async def status(self, context):
+    @staticmethod
+    def _visible(query, item) -> bool:
+        # Scheduled Boxes are not ordinary Runner Boxes. The acquisition receipt
+        # includes Runtime backend/limit suffixes and pins the exact generation.
+        scope = getattr(query, '_sandbox_scope', None)
+        if scope is None:
+            return not item['session_id'].startswith('scheduled-')
+        return (item['session_id'], item.get('session_generation')) == getattr(query, '_scheduled_box_receipt', None)
+
+    async def status(self, context, query=None):
         status = await self.box.get_status(context)
         capacity = status.get('capacity', {})
+        scope = getattr(query, '_sandbox_scope', None)
+        global_only = (
+            self.box.managed_admission_required
+            and status.get('available')
+            and not await self.box.custom_session_scope(context)
+        )
+        if scope and global_only:
+            raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
         return {
             'enabled': self.box.enabled,
             'available': status.get('available', False),
             'limit': capacity.get('limit'),
             'used': capacity.get('used'),
             'remaining': capacity.get('remaining'),
-            'required_reuse_key': 'global'
-            if self.box.managed_admission_required
-            and status.get('available')
-            and not await self.box.custom_session_scope(context)
-            else None,
+            'required_reuse_key': 'global' if global_only else scope,
             'reason': status.get('connector_error'),
         }
 
@@ -260,7 +273,11 @@ class RunnerBoxService:
                 and (item['session_id'], item.get('session_generation')) == agent_turn.receipt
             ]
         # Do not hide connection failures behind an empty list.
-        return [item for item in await self._all_sessions(context) if not item.get('durable_workspace')]
+        return [
+            item
+            for item in await self._all_sessions(context)
+            if not item.get('durable_workspace') and self._visible(query, item)
+        ]
 
     async def _all_sessions(self, context):
         context = await self.box.require_workspace_sandbox(context)
@@ -282,8 +299,15 @@ class RunnerBoxService:
         await self._pin_selection(context, query)
         request = BoxAcquireRequest.model_validate(data)
         key = request.reuse_key
+        scope = getattr(query, '_sandbox_scope', None)
         agent_turn = getattr(query, '_agent_box_turn', None)
-        if agent_turn is not None:
+        if scope is not None:
+            if agent_turn is not None or key != scope:
+                raise BoxValidationError('A scheduled run requires its own sandbox scope')
+            if self.box.managed_admission_required and not await self.box.custom_session_scope(context):
+                raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
+            session_id = scope
+        elif agent_turn is not None:
             agent_turn.authorize(context, installation_uuid)
             session_id = agent_turn.name
         elif self.box.managed_admission_required and key == 'global':
@@ -300,6 +324,11 @@ class RunnerBoxService:
         spec = {'session_id': session_id, **request.options}
         backend = getattr(query, '_sandbox_backend', None) if query is not None else None
         result = await acquire_run_session(self.box, context, query, spec, backend)
+        if scope is not None:
+            actual = result['session_id']
+            if actual != scope and not actual.startswith((scope + '-backend-', scope + '-limits-')):
+                raise BoxValidationError('Scheduled sandbox scope was not preserved')
+            object.__setattr__(query, '_scheduled_box_receipt', (actual, result['session_generation']))
         return self.public_session(result)
 
     async def bind(self, context, query, run_id, box_id, *, durable=None, installation_uuid=None):
@@ -326,7 +355,9 @@ class RunnerBoxService:
             (
                 item
                 for item in sessions
-                if item['session_id'] == box_id and (item.get('durable_workspace') or None) == durable
+                if item['session_id'] == box_id
+                and (item.get('durable_workspace') or None) == durable
+                and self._visible(query, item)
             ),
             None,
         )

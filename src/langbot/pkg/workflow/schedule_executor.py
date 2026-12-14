@@ -7,10 +7,12 @@ import json
 from typing import Any
 
 from ..schedule.reconciler import WorkflowScheduleReconciler
+from ..schedule.sandbox import resolve_schedule_plugin
 from ..schedule.schemas import WorkflowActionSpec
 from ..schedule.spi import ErrorBucket, ScheduledExecutionResult
 from .entities import MessageContext
 from .receipts import WorkflowExecutionFailedError, hide, plain_text, secret_settings
+from .runtime import WorkflowRuntime
 
 
 class WorkflowScheduledExecutor:
@@ -132,6 +134,13 @@ class WorkflowScheduledExecutor:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.PERMANENT_INVALID, reason='workflow_message_start_required'
             )
+        runtime = None
+        if spec.sandbox_scope is not None:
+            try:
+                _, scope = await resolve_schedule_plugin(self.ap, context, spec.sandbox_scope)
+            except PermissionError:
+                return ScheduledExecutionResult.failure(ErrorBucket.PERMISSION_DENIED, reason='sandbox_scope_denied')
+            runtime = WorkflowRuntime(execution_context, sandbox_scope=scope)
         session = f'schedule:{context.task_uuid}'
         service = self.ap.workflow_service
         secrets = list(secret_settings(graph).values())
@@ -148,6 +157,7 @@ class WorkflowScheduledExecutor:
                     conversation_id=session,
                 ),
                 session_id=session,
+                runtime=runtime,
                 graph=graph,
                 start=starts[0],
             )
