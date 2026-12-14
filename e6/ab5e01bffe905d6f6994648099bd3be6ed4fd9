@@ -1,0 +1,67 @@
+sdk/src/langbot_plugin/runtime/io/handler.py
+  s_323d7cd3ce097a::t_962eecf8c6837e 31-33,118-125,1091,1323-1329,1333-1339,1378,1486-1496
+  s_323d7cd3ce097a::t_5c9074e63f1b1d 1349,1376
+  s_323d7cd3ce097a::t_5562c84891daa8 126,1379-1382,1384,1480-1484,1506-1510
+  s_323d7cd3ce097a::t_8386c237dc3acf 1505,1511-1512
+src/langbot/pkg/plugin/connector.py
+  s_323d7cd3ce097a::t_26e47f335e4eea 3899,3901-3902
+  s_323d7cd3ce097a::t_004e7dd3a5eb4a 3900,3903-3912
+sdk/tests/runtime/io/test_handler.py
+  s_323d7cd3ce097a::t_b5509d91b5cf80 446-447
+  s_323d7cd3ce097a::t_8386c237dc3acf 385,390-401,405-433,437-445
+  s_323d7cd3ce097a::t_5562c84891daa8 402-404,434-436
+src/langbot/pkg/plugin/handler.py
+  s_323d7cd3ce097a::t_1397af1b77d7ed 1193,3028,3036,3236-3254
+  s_323d7cd3ce097a::t_e1432612df29db 3255
+sdk/tests/runtime/io/handlers/test_control_handler.py
+  s_323d7cd3ce097a::t_f460ffb0864ef2 394-398,1532-1535,1552-1554,1556,1562-1572,1576-1586,1601-1647
+  s_323d7cd3ce097a::t_89124090a19e45 1587-1600
+  s_323d7cd3ce097a::t_981211a055da47 1573-1575
+  s_323d7cd3ce097a::t_9105bb363e7224 1648-1649
+tests/unit_tests/plugin/test_handler_tenancy.py
+  s_323d7cd3ce097a::t_f460ffb0864ef2 477-483
+  s_323d7cd3ce097a::t_2be16990b0e3c2 475-476,484-485,513,515-516
+sdk/src/langbot_plugin/runtime/io/handlers/control.py
+  s_323d7cd3ce097a::t_29d5442f2f2fc0 472-478,482
+  s_323d7cd3ce097a::t_89124090a19e45 11,116-118,122,124,126-127,129-132,531,534-539,543
+  s_323d7cd3ce097a::t_bb5a73de868386 5,9,27,119-121,123,125,128,133-134,157,519-527,532-533,866-892
+  s_323d7cd3ce097a::t_981211a055da47 528-530,540-542
+  s_323d7cd3ce097a::t_fc164ea4037a49 893
+tests/unit_tests/plugin/test_plugin_api_boundary_characterization.py
+  s_323d7cd3ce097a::t_2be16990b0e3c2 12,97,114-189
+  s_323d7cd3ce097a::t_ef7ea8f5c87135 190-191
+sdk/ARCHITECTURE.md
+  s_323d7cd3ce097a::t_f460ffb0864ef2 103-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e6ab5e01bffe905d6f6994648099bd3be6ed4fd9",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_004e7dd3a5eb4a": 2,
+    "t_1397af1b77d7ed": 2,
+    "t_26e47f335e4eea": 2,
+    "t_29d5442f2f2fc0": 2,
+    "t_2be16990b0e3c2": 2,
+    "t_5562c84891daa8": 22,
+    "t_5c9074e63f1b1d": 22,
+    "t_706f70d6f740f5": 2,
+    "t_8386c237dc3acf": 22,
+    "t_89124090a19e45": 22,
+    "t_962eecf8c6837e": 22,
+    "t_981211a055da47": 22,
+    "t_bb5a73de868386": 2,
+    "t_f460ffb0864ef2": 2
+  }
+}
