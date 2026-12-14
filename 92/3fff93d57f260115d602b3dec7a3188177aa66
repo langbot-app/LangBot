@@ -1,0 +1,40 @@
+sdk/ARCHITECTURE.md
+  s_b35d0101510cbd::t_656c78b37e2498 611-615,642-646
+sdk/src/langbot_plugin/box/opensandbox_backend.py
+  s_b35d0101510cbd::t_9a1ad4829e9dae 49,177,235,264,266-268,270
+  s_b35d0101510cbd::t_49468e91c56224 206,241,260-263,271-272,278-282,286-287,289,439
+  s_b35d0101510cbd::t_abb5df307017ef 265,269
+sdk/src/langbot_plugin/box/opensandbox_snapshot.py
+  s_b35d0101510cbd::t_f6089899935dae 137-144,152-154,157-159,190,211,217,221
+  s_b35d0101510cbd::t_98e665ecc4bb64 177-178,187-189,191,251-252,255,257-268,294-295,297-298,300-301
+  s_b35d0101510cbd::t_a01d2426a44f6d 296,299
+sdk/tests/box/test_opensandbox_backend.py
+  s_b35d0101510cbd::t_edcfdf6c8d1cad 68-99,160-162
+sdk/tests/box/test_opensandbox_snapshot.py
+  s_b35d0101510cbd::t_d0083b9a3d16ab 10,117,119-120,142,145-233
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "923fff93d57f260115d602b3dec7a3188177aa66",
+  "prompts": {},
+  "sessions": {
+    "s_b35d0101510cbd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2739b-aaf7-7003-ba32-bd9db8167ded",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_449dc3b8d9d3d3": 19,
+    "t_49468e91c56224": 19,
+    "t_656c78b37e2498": 19,
+    "t_98e665ecc4bb64": 19,
+    "t_9a1ad4829e9dae": 19,
+    "t_edcfdf6c8d1cad": 19,
+    "t_f6089899935dae": 19
+  }
+}
