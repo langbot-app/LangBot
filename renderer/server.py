@@ -66,7 +66,7 @@ async def screenshot(browser, job):
             height = await page.evaluate(
                 'Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 1)'
             )
-            pixels = math.ceil(height * job.device_scale_factor)
+            pixels = max(1, math.floor(height * job.device_scale_factor + 0.5))
             if pixels > 16000 or height > 16000:
                 raise Failure(413, 'too_large', 'Image height exceeds 16000')
             image = await page.screenshot(
@@ -218,7 +218,7 @@ class Pool:
             body=image,
             content_type=f'image/{job.format}',
             headers={
-                'X-Render-Width': str(round(job.width * job.device_scale_factor)),
+                'X-Render-Width': str(max(1, math.floor(job.width * job.device_scale_factor + 0.5))),
                 'X-Render-Height': str(height),
                 'X-Render-Ms': str(round((time.monotonic() - start) * 1000)),
             },

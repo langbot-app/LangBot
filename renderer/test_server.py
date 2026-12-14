@@ -60,6 +60,8 @@ async def test_resources_and_dimensions(client, monkeypatch):
         assert image.size == (240, 90) == tuple(int(response.headers['X-Render-' + key]) for key in ('Width', 'Height'))
         assert image.getpixel((220, 60))[1] > 120
         assert set(aborted) == set(urls)
+    response = await client.post('/v1/render', json={'html': html, 'width': 101, 'device_scale_factor': 0.5})
+    assert Image.open(io.BytesIO(await response.read())).width == int(response.headers['X-Render-Width']) == 51
 
 
 @pytest.mark.asyncio
