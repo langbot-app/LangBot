@@ -2839,14 +2839,20 @@ class MCPLoader(loader.ToolLoader):
         default_max_bytes: int = MCP_RESOURCE_CONTEXT_MAX_BYTES,
     ) -> str:
         """Build host-controlled MCP resource context for the current query."""
-        execution_context = await self._assert_execution_active(_execution_context_from_query(query))
-        if getattr(query, 'variables', {}).get('_pipeline_mcp_resource_agent_read_enabled', True) is not True:
+        context = _execution_context_from_query(query)
+        variables = query.variables or {}
+        attachments = variables.get('_pipeline_mcp_resource_attachments')
+        if (
+            variables.get('_pipeline_mcp_resource_agent_read_enabled', True) is not True
+            or not isinstance(attachments, list)
+            or not attachments
+        ):
+            # An existing runtime may need retirement even on a text-only turn.
+            if (context.instance_uuid, context.workspace_uuid) in self._scope_generations:
+                await self._assert_execution_active(context)
             return ''
 
-        attachments = (query.variables or {}).get('_pipeline_mcp_resource_attachments', [])
-        if not isinstance(attachments, list) or not attachments:
-            return ''
-
+        execution_context = await self._assert_execution_active(context)
         bound = self._get_bound_mcp_from_query(query)
         eligible = self._eligible_resource_sessions_for_bound(execution_context, bound)
         eligible_by_uuid = {session.server_uuid: session for session in eligible}

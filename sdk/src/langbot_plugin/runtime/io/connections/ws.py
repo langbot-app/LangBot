@@ -45,11 +45,13 @@ class WebSocketConnection(io_connection.Connection):
     async def send(self, message: str) -> None:
         """Send message with chunking support for large data."""
         async with self._send_lock:  # 确保同一时间只有一个send操作
-            message_bytes = await run_blocking_with_backpressure(
-                message.encode,
-                "utf-8",
+            # The JSON codec normally escapes non-ASCII characters. In that
+            # case the exact wire length is available without copying the frame.
+            message_size = (
+                len(message)
+                if message.isascii()
+                else len(await run_blocking_with_backpressure(message.encode, "utf-8"))
             )
-            message_size = len(message_bytes)
             if message_size > MAX_MESSAGE_BYTES:
                 raise ValueError(
                     f"Runtime message exceeds {MAX_MESSAGE_BYTES} byte limit "
@@ -74,7 +76,6 @@ class WebSocketConnection(io_connection.Connection):
                 # Send one fragmented WebSocket message. Sending each chunk as
                 # an independent message forces the receiver to guess message
                 # boundaries and permits unbounded cross-message accumulation.
-                del message_bytes
                 chunks = await run_blocking_with_backpressure(
                     split_utf8_chunks,
                     message,
@@ -120,7 +121,9 @@ class WebSocketConnection(io_connection.Connection):
                         "Runtime message has too many WebSocket fragments"
                     )
                 received_bytes += (
-                    len(data) if chunk_is_binary else len(data.encode("utf-8"))
+                    len(data)
+                    if chunk_is_binary or data.isascii()
+                    else len(data.encode("utf-8"))
                 )
                 if received_bytes > MAX_MESSAGE_BYTES:
                     await self.close()

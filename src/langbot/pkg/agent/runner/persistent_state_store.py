@@ -151,29 +151,25 @@ class PersistentStateStore:
             'runner': {},
         }
 
-        async with self._db_engine.connect() as conn:
-            for scope in VALID_STATE_SCOPES:
-                if not self._check_scope_enabled(scope, binding):
-                    continue
-
-                scope_key = self._get_scope_key(scope, event, binding, descriptor)
-                if not scope_key:
-                    continue
-
-                # Query all state entries for this scope_key
+        scopes = {}
+        for scope in VALID_STATE_SCOPES:
+            if self._check_scope_enabled(scope, binding):
+                key = self._get_scope_key(scope, event, binding, descriptor)
+                if key:
+                    scopes[key] = scope
+        if scopes:
+            async with self._db_engine.connect() as conn:
                 result = await conn.execute(
-                    select(RunnerState.state_key, RunnerState.value_json).where(RunnerState.scope_key == scope_key)
+                    select(RunnerState.scope_key, RunnerState.state_key, RunnerState.value_json).where(
+                        RunnerState.scope_key.in_(list(scopes))
+                    )
                 )
-                rows = result.fetchall()
-
-                for row in rows:
-                    key = row.state_key
-                    value_json = row.value_json
-                    if value_json:
-                        try:
-                            snapshot[scope][key] = json.loads(value_json)
-                        except json.JSONDecodeError:
-                            pass  # Skip invalid JSON
+            for row in result:
+                if row.value_json:
+                    try:
+                        snapshot[scopes[row.scope_key]][row.state_key] = json.loads(row.value_json)
+                    except json.JSONDecodeError:
+                        pass  # Skip invalid JSON
 
         # Seed the host conversation ID only before the conversation is reset.
         if self._check_scope_enabled('conversation', binding) and event.conversation_id:
