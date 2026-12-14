@@ -364,6 +364,18 @@ async def test_lark_event_converter_maps_group_and_private_message():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('chat_type', ['p2p', 'group'])
+@pytest.mark.parametrize('thread_id', [None, '', 'omt_1'])
+async def test_lark_converter_preserves_explicit_thread_only(chat_type, thread_id):
+    raw = lark_event(chat_type, content='{"text":"hello"}')
+    raw.event.message.root_id = 'om_root'
+    raw.event.message.thread_id = thread_id
+    event = await LarkEventConverter.target2yiri(raw, DummyAPIClient())
+    assert event.thread_id == (thread_id or None)
+    assert event.chat_id == ('user-1' if chat_type == 'p2p' else 'chat-1')
+
+
+@pytest.mark.asyncio
 async def test_lark_adapter_dispatches_and_caches_message_event():
     adapter = make_adapter()
     adapter._get_bot_open_id = AsyncMock(return_value='bot-open-id')

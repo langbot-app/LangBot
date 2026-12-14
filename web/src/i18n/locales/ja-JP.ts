@@ -129,6 +129,14 @@ const jaJP = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box は無効です',
+    enableHint:
+      'Box を使用するには、インスタンス管理者に data/config.yaml の box.enabled を true に設定して LangBot を再起動するよう依頼してください。',
+    noneDetected: '実行環境が検出されませんでした',
+    runtimeHint:
+      'Box は有効です。Box Runtime が起動し、LangBot に接続されていることを確認してから、もう一度お試しください。',
+    cloudHint:
+      'しばらくしてから再確認するか、プラットフォーム管理者にお問い合わせください。',
     available: '利用可能',
     activeBadge: '使用中',
     selectTitle: '実行環境を選択',
@@ -193,6 +201,21 @@ const jaJP = {
     current: '現在の設定：{{backend}}',
     unsaved: '未保存',
     configureE2b: 'E2B を設定',
+    e2bModes: {
+      platformCheckHint:
+        '接続だけを確認します。サンドボックスは作成されず、クレジットも消費しません。',
+      title: 'E2B 接続ソース',
+      platformTitle: 'LangBot 公式サンドボックス',
+      platformDesc: 'プラットフォーム管理の CubeSandbox（クレジット秒課金）。',
+      customTitle: '独自 E2B (BYO)',
+      customDesc:
+        '独自の E2B / CubeSandbox エンドポイントとキーを使用（課金なし）。',
+      platformSummary:
+        '標準仕様: {{cpus}} vCPU / {{gib}} GiB · 料金: {{perSec}} クレジット/秒 ({{perHour}} クレジット/時)',
+      platformPolicy:
+        '初回最小課金: {{minSeconds}}秒 · 最小残高: {{minBalance}} クレジット',
+      billingRulesLink: 'サンドボックス課金ルールを見る',
+    },
     apiUrl: 'API URL',
     sandboxUrl: 'サンドボックス URL',
     template: 'テンプレート',
@@ -1369,6 +1392,10 @@ const jaJP = {
     spaceLoginProcessingDescription:
       'ログインを完了しています。しばらくお待ちください...',
     spaceLoginSuccessDescription: 'LangBot にリダイレクト中...',
+    desktopHandoffTitle: 'LangBot Desktop にサインインしました',
+    desktopHandoffDescription:
+      'このページを閉じて LangBot Desktop に戻ってください。',
+    desktopLauncherOpening: 'LangBot を開いています...',
     spaceLoginError: 'ログインに失敗しました',
     spaceLoginNoCode: '認証コードがありません',
     backToLogin: 'ログインに戻る',
@@ -2682,6 +2709,8 @@ const jaJP = {
     layout: {
       platformTools: 'プラットフォームツール',
       hostTools: 'プラグイン・MCP ツール',
+      skillActivationHint:
+        '選択したスキルの手順を読み込むには、activate ツールを有効にしてください。',
       toolsSheetDescription: 'Agent を保存すると反映されます。',
     },
     apiToolsSelectAll: 'すべて選択',
@@ -2694,6 +2723,8 @@ const jaJP = {
       autoRefreshLabel: '自動更新',
       autoRefreshOff: '自動更新：オフ',
       autoRefreshEvery: '{{seconds}} 秒ごとに更新',
+      runnerDiagnostics:
+        '{{runner}} の機能と権限 · 選択したリソースのうち {{missing}} 件が利用不可',
       runStatus: '実行状態',
       toolCalls: 'ツール呼び出し',
       delivery: 'メッセージ送信',
@@ -2947,9 +2978,18 @@ const jaJP = {
     basicInfoDescription: '名前、アイコン、説明を設定します',
     runnerSettings: 'ランナー',
     advanced: '詳細',
+    instructionsTitle: '事前指示',
+    instructionsPreview: 'プレビュー',
+    instructionsPlaceholder:
+      'エージェントの役割、目標、出力形式を Markdown で記述できます。',
+    instructionsEmpty: 'プレビューする内容がありません。',
     eventsAndTools: 'イベントとツール',
     eventsAndToolsDescription: '起動イベントと利用できるツールを設定します。',
     bindableEvents: '紐付け可能なイベント範囲',
+    concurrencyTitle: '同時実行の上限',
+    concurrencyHint:
+      'このエージェントが同時に処理できるタスク数（1～64）を設定します。上限に達すると新しいタスクは順番待ちになります。0 は無制限です。',
+    concurrencyQueued: 'キューで待機中',
     bindableEventsDescription:
       'この Agent を選択できるボットイベントルートの範囲を制限します。通常は既定値のままで問題ありません。',
     configuredEvents: '追加済みのイベント',
@@ -5192,6 +5232,7 @@ const jaJP = {
       ok: '成功',
       denied: '拒否',
       error: '失敗',
+      unknown: '結果不明',
     },
     actions: {
       content_publish: 'コンテンツを Space に共有',

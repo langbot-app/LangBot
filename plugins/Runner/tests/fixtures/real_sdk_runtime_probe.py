@@ -7,6 +7,7 @@ import importlib.metadata
 import json
 import logging
 import runpy
+import shlex
 import socket
 import sys
 import tempfile
@@ -38,7 +39,9 @@ from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.utils.discover.engine import ComponentDiscoveryEngine
 
 ROOT = Path(__file__).resolve().parents[2]
-PLUGIN = Path.cwd().name
+# Extracted artifacts live under their digest, without a plugin directory name.
+PLUGIN = sys.argv[2] if len(sys.argv) > 2 else Path.cwd().name
+sys.path.insert(0, str(Path.cwd()))
 CALLS = []
 TRANSCRIPT = []
 
@@ -126,6 +129,60 @@ async def rpc(conn, action, data, seq, *, stream=False):
         if not stream:
             break
     return responses
+
+
+async def desktop_roundtrip(conn, work):
+    """Exercise the pipeline identity and conversation state across separate runtime calls."""
+    thread = "00000000-0000-4000-8000-000000000001"
+    row = {
+        "id": thread,
+        "cwd": work,
+        "source": "cli",
+        "name": "Sample project",
+        "model": "alpha",
+        "reasoningEffort": "high",
+        "serviceTier": "default",
+    }
+    (Path(work) / "fixture.json").write_text(json.dumps({thread: row}))
+    config = {
+        "workspace": work,
+        "command": shlex.join([sys.executable, str(ROOT / "tests/fixtures/desktop_app_server.py")]),
+        "env-json": json.dumps({"CODEX_HOME": work}),
+        "approval-policy": "inherit",
+        "sandbox-mode": "inherit",
+        "langbot-assets-enabled": False,
+        "desktop-owners-json": '{"fixture-bot":"fixture-sender"}',
+        "streaming": False,
+    }
+    state = {}
+    replies = []
+    for seq, text in enumerate(("/sessions Sample", "/resume 1", "/codex fast on", "continue"), 5):
+        context = ctx(f"desktop-{seq}", config)
+        context["event"]["source"] = "host_adapter"
+        context["conversation"] = {
+            "bot_id": "fixture-bot",
+            "sender_id": "fixture-sender",
+            "session_id": "person_fixture-sender",
+            "conversation_id": "conversation",
+        }
+        context["input"]["text"] = text
+        context["state"]["conversation"] = dict(state)
+        results = await rpc(
+            conn, RuntimeToPluginAction.RUN_RUNNER, {"runner_name": "default", "context": context}, seq, stream=True
+        )
+        assert results[-1]["type"] == "run.completed", results
+        for result in results:
+            RunnerResult.model_validate(result)
+            if result["type"] == "state.updated":
+                data = result["data"]
+                assert data["scope"] == "conversation"
+                state[data["key"]] = data["value"]
+            if result["type"] == "message.completed":
+                replies.append(result["data"]["message"]["content"])
+    assert state["external.codex_session_id"] == thread
+    assert len(replies) == 4 and "Sample project" in replies[0] and thread in replies[1]
+    assert "Fast: on" in replies[2] and replies[3] == "direct reply"
+    return replies
 
 
 async def probe(destination):
@@ -258,6 +315,7 @@ async def probe(destination):
                         4,
                         stream=True,
                     )
+                    desktop_replies = await desktop_roundtrip(conn, work) if PLUGIN == "codex-agent" else []
                 for result in invalid_results + fixture_results:
                     RunnerResult.model_validate(result)
                 evidence = {
@@ -273,6 +331,7 @@ async def probe(destination):
                     "invalid_results": invalid_results,
                     "fixture_results": fixture_results,
                     "fixture_calls": CALLS,
+                    "desktop_replies": desktop_replies,
                     "external_live_connectivity_tested": False,
                     "rpc_transcript": TRANSCRIPT,
                 }

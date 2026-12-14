@@ -224,15 +224,21 @@ async def test_runtime_rejects_cross_workspace_and_stale_contexts():
 
 
 @pytest.mark.asyncio
-async def test_runtime_retrieve_fails_before_bound_connector_on_generation_mismatch():
+async def test_runtime_retrieve_fails_before_dispatch_on_generation_mismatch():
+    from langbot.pkg.plugin.connector import PluginRuntimeConnector
+
     app = _app()
-    app.plugin_connector.require_workspace_context.side_effect = WorkspaceNotFoundError('Plugin resource not found')
+    app.instance_config = SimpleNamespace(data={})
+    connector = app.plugin_connector = PluginRuntimeConnector(app, AsyncMock())
+    connector.handler = AsyncMock()
+    connector._validate_execution_context = AsyncMock(side_effect=WorkspaceNotFoundError('Plugin resource not found'))
     runtime = RuntimeKnowledgeBase(app, _entity(), CONTEXT_A)
 
     with pytest.raises(WorkspaceNotFoundError, match='Plugin resource not found'):
         await runtime.retrieve(CONTEXT_A, 'query')
 
-    app.plugin_connector.call_rag_retrieve.assert_not_awaited()
+    connector._validate_execution_context.assert_awaited_once_with(CONTEXT_A)
+    connector.handler.retrieve_knowledge.assert_not_awaited()
 
 
 @pytest.mark.asyncio

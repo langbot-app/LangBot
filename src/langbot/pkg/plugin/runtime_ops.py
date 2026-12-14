@@ -17,6 +17,7 @@ import contextlib
 import datetime
 import math
 import os
+import time
 import typing
 from urllib.parse import urlsplit, urlunsplit
 
@@ -195,7 +196,45 @@ class RuntimeOpsReporter:
         health = await self._fetch_health()
         if health is None:
             health = {}
-        await self._post(self.build_payload(health))
+        payload = self.build_payload(health)
+        box = await self._collect_box()
+        if box is not None:
+            payload['box'] = box
+        await self._post(payload)
+
+    async def _collect_box(self) -> dict[str, typing.Any] | None:
+        """Return Core's Box view plus the Box Runtime readiness, or None without Box."""
+
+        box_service = getattr(self.ap, 'box_service', None)
+        summary = getattr(box_service, 'runtime_ops_summary', None)
+        if not callable(summary):
+            return None
+        try:
+            section: dict[str, typing.Any] = {'core': summary()}
+        except Exception as exc:
+            return {'core': None, 'error': _sanitize_failure_message(f'box summary failed: {exc}')}
+        readiness_url = box_service.runtime_readiness_url() if section['core'].get('enabled') else None
+        if not readiness_url:
+            return section
+        started = time.monotonic()
+        try:
+            async with self._client_context() as client:
+                response = await asyncio.wait_for(client.get(readiness_url), timeout=self.timeout_seconds)
+            section['probe'] = {
+                'status_code': response.status_code,
+                'latency_ms': round((time.monotonic() - started) * 1000, 1),
+            }
+            # /readyz answers 503 with the same JSON body when a strict check fails.
+            readiness = await httpclient.parse_json_response(response)
+            if isinstance(readiness, dict):
+                section['readiness'] = readiness
+            else:
+                section['probe']['error'] = 'readiness returned a non-object payload'
+        except asyncio.TimeoutError:
+            section['probe'] = {'error': 'readiness probe timed out'}
+        except Exception as exc:
+            section['probe'] = {'error': _sanitize_failure_message(f'readiness probe failed: {exc}')}
+        return section
 
     async def _fetch_health(self) -> dict[str, typing.Any] | None:
         """Probe the Runtime ``/healthz`` endpoint, returning its verbatim JSON."""
@@ -272,6 +311,7 @@ class RuntimeOpsReporter:
                 'worker_policy': self._worker_policy(connector),
                 'desired_states': self._desired_states(connector),
                 'reconcile': self._reconcile_summary(connector),
+                'tombstone': self._tombstone_summary(),
             },
             'health': health,
             'failures': self._failures(connector),
@@ -313,6 +353,16 @@ class RuntimeOpsReporter:
             mode = str(mode) if isinstance(mode, str) and mode else 'dedicated'
             by_mode[mode] = by_mode.get(mode, 0) + 1
         return {'total': len(states), 'enabled': enabled, 'by_mode': by_mode}
+
+    def _tombstone_summary(self) -> dict[str, typing.Any] | None:
+        """Idle plugin tombstone configuration and sweep aggregates, without identifiers."""
+
+        try:
+            from . import tombstone
+
+            return tombstone.stats_snapshot(self.ap)
+        except Exception as exc:
+            return {'error': _sanitize_failure_message(f'tombstone summary failed: {exc}')}
 
     @staticmethod
     def _reconcile_summary(connector: typing.Any) -> dict[str, typing.Any]:

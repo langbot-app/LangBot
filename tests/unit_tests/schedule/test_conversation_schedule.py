@@ -398,18 +398,24 @@ async def test_legacy_agent_task_with_delivery_runs_in_the_conversation(transcri
 
 
 @pytest.mark.asyncio
-async def test_legacy_agent_task_without_delivery_has_a_trusted_context(transcripts):
+@pytest.mark.parametrize('fail', [False, True])
+async def test_legacy_agent_task_without_delivery_has_a_trusted_context(transcripts, fail):
     ap = make_ap(bindings=[])
     calls = []
 
     async def run(event, binding, bound_plugins=None, adapter_context=None):
         calls.append((event, adapter_context))
+        adapter_context['_on_run_created']('agent-run-42')
+        if fail:
+            raise RuntimeError('no output')
         yield provider_message.Message(role='assistant', content='done')
 
     ap.agent_run_orchestrator = SimpleNamespace(run=run)
     spec = {'type': 'agent', 'agent_uuid': 'agent-1', 'prompt_template': 'Clean up'}
     result = await AgentScheduledExecutor(ap).execute(context(spec))
-    assert result.status == 'completed', result
+    assert result.status == ('failed' if fail else 'completed'), result
+    assert result.agent_run_id == 'agent-run-42'
+    assert result.result_summary == (None if fail else 'done')
     event, adapter_context = calls[0]
     assert isinstance(adapter_context['_execution_context'], ExecutionContext)
     assert event.event_type == 'schedule.triggered' and event.input.text is None

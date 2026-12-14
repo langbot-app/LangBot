@@ -344,7 +344,7 @@ class PersonalityCustomizer(EventListener):
 
 - **Xuất (cấu hình L1):** Sử dụng `!memory export` để xuất cấu hình phiên và người nói của phạm vi hiện tại dưới dạng JSON. Nó không xuất dữ liệu từ các phiên hoặc phạm vi khác.
 - **Nhập (bộ nhớ tình tiết L2):** Tải lên tệp JSON thông qua giao diện người dùng cơ sở kiến thức LangBot để nhập hàng loạt các bộ nhớ tình tiết.
-- **Bộ nhớ tình tiết L2 có thể được duyệt** qua `!memory list [page]` và các tình tiết riêng lẻ được xóa qua `!memory forget <id>`. Việc xuất hàng loạt đầy đủ vẫn chưa được thực hiện.
+- Dùng `!memory list [page]` để xem các tình tiết L2 theo từng trang và `!memory forget <id>` để xóa một tình tiết. Bạn có thể xuất theo trạng thái trong bảng điều khiển bộ nhớ.
 
 ## Các câu hỏi kỹ thuật chính
 
@@ -417,11 +417,9 @@ Việc chèn bộ nhớ tự động vẫn hoạt động, nhưng plugin không 
 
 Vì vậy, đây không phải là một thất bại hoàn toàn, nhưng nó có thể lãng phí ngữ cảnh và làm cho prompt ồn ào hơn.
 
-### Q8. Tại sao xuất L2 chưa được hỗ trợ?
+### Q8. Làm cách nào để xuất tình tiết L2?
 
-SDK hiện cung cấp API `vector_list` để liệt kê phân trang nội dung kho lưu trữ vector. Các bộ nhớ tình tiết L2 có thể được duyệt qua `!memory list [page]` và xóa riêng lẻ qua `!memory forget <episode_id>` hoặc công cụ `forget`.
-
-Việc xuất hàng loạt đầy đủ vẫn chưa được thực hiện, nhưng các khối xây dựng đã sẵn sàng.
+Chọn trạng thái trong thẻ **Xuất** của bảng điều khiển bộ nhớ rồi xuất các tình tiết, hoặc chạy `!memory export l2`. Phạm vi xuất được xác định bởi `user_key` hiện tại.
 
 ### Q9. LongTermMemory và AgenticRAG có bị trùng lặp truy xuất khi cả hai đều được bật không?
 
@@ -433,19 +431,18 @@ Không, sự trùng lặp đó chính là điều mà thiết kế hiện tại 
 
 ## Bảng điều khiển Bộ nhớ
 
-Ngoài lệnh `!memory`, plugin còn đi kèm một trang web **Bảng điều khiển Bộ nhớ** (đăng ký như thành phần Page của plugin) để kiểm tra trực quan và bảo trì. Nó giao tiếp với plugin thông qua các endpoint trang bị giới hạn phạm vi và không bao giờ vượt ra ngoài không gian bộ nhớ đang chọn.
+Chọn cơ sở tri thức (KB), không gian bộ nhớ và người nói ở đầu trang. Lựa chọn người nói ảnh hưởng đến hồ sơ và tìm kiếm ngữ nghĩa. Danh sách tình tiết bao gồm tất cả người nói trong phạm vi của `user_key` hiện tại.
 
-Bảng điều khiển gồm một thanh bên phạm vi cùng các bảng tab:
+Nếu không tìm thấy không gian, hãy mở phần chi tiết phạm vi. Nhập `bot_uuid`, `session_name` và `isolation`, rồi nhấn **Derive** để tính `scope_key` và `user_key`. Bạn cũng có thể sửa trực tiếp các trường dữ liệu gốc tại đây.
 
-- **Thanh bên không gian bộ nhớ** —— chọn một phạm vi đã biết, hoặc điền `bot_uuid` / `session_name` / `isolation` rồi nhấn **Derive** để tính ra `scope_key` và `user_key` tương ứng. Khu vực **Advanced / Raw** hiển thị các khóa nội bộ.
-- **Hồ sơ** —— xem hồ sơ phiên và hồ sơ người nói hiện tại của phạm vi đã chọn.
-- **Tình tiết** —— liệt kê (có phân trang) hoặc tìm kiếm ngữ nghĩa các tình tiết L2 của `user_key` hiện tại, lọc theo trạng thái vòng đời; lưu trữ, khôi phục hoặc xóa từng bản ghi tại chỗ. Mỗi thao tác thay đổi đều ghi một mục kiểm toán theo phạm vi, giống hệt lệnh `!memory` tương ứng.
-- **Chèn (Injection)** —— tải **ảnh chụp lần chèn bộ nhớ gần nhất** của phạm vi: lượt vừa rồi có chèn gì không, bao nhiêu khối và ký tự, người nói nào, các hồ sơ đã dùng và các tình tiết L2 được tự động truy hồi. Trả lời câu hỏi "bot đã nhớ gì ở lượt trước?" mà không cần lục nhật ký.
-- **Kiểm toán** —— duyệt (có phân trang) và xuất nhật ký kiểm toán theo phạm vi.
-- **Xuất** —— xuất hồ sơ L1 và tình tiết L2 của phạm vi hiện tại dưới dạng JSON.
-- **Chẩn đoán** —— **Run Health Check** chạy cùng một phép dò cô lập metadata như `!memory health` ngay từ giao diện (cấu hình KB, mô hình embedding, và sự cô lập của bộ lọc `user_key` trên search / list / delete), hiển thị dưới dạng thẻ trạng thái đỏ/vàng/xanh. Lưu ý: bảng điều khiển không thể xác minh KB đã được gắn vào một pipeline cụ thể hay chưa; hãy chạy `!memory health` bên trong một pipeline để xác nhận phần đó.
+- **Tình tiết** là thẻ mặc định và tự động tải trang đầu tiên của bộ nhớ L2. Bạn có thể lọc theo trạng thái, chuyển trang hoặc nhập truy vấn để tìm kiếm ngữ nghĩa. Mỗi tình tiết có thể được lưu trữ, khôi phục hoặc xóa. Hộp thoại sẽ yêu cầu xác nhận trước khi xóa. Các thay đổi được ghi vào nhật ký kiểm toán.
+- **Hồ sơ** hiển thị hồ sơ phiên và hồ sơ của người nói đã chọn.
+- **Chèn** hiển thị các hồ sơ đã dùng và tình tiết L2 đã truy hồi trong lần chèn bộ nhớ gần nhất.
+- **Kiểm toán** hiển thị thay đổi theo từng trang. Nhấn **Export Audit** để chuyển sang thẻ **Xuất** và xem nhật ký ở dạng JSON.
+- **Xuất** tạo dữ liệu JSON cho hồ sơ L1 hoặc tình tiết L2 trong phạm vi hiện tại.
+- **Chẩn đoán** kiểm tra cấu hình KB, mô hình embedding và khả năng cô lập theo `user_key`. Chạy `!memory health` trong pipeline để xác nhận KB đã được liên kết. Bạn cũng có thể đối chiếu bản tóm tắt với các bản ghi nguồn trước khi áp dụng hoặc gỡ khóa ghi sau khi xác minh kết quả ghi.
 
-Bảng điều khiển hỗ trợ i18n (`en_US`, `zh_Hans`) và tuân theo giao diện sáng/tối của LangBot máy chủ.
+Bảng điều khiển hỗ trợ tiếng Anh và tiếng Trung giản thể, đồng thời tự động theo giao diện sáng hoặc tối của LangBot.
 
 ## Các thành phần
 
@@ -453,7 +450,7 @@ Bảng điều khiển hỗ trợ i18n (`en_US`, `zh_Hans`) và tuân theo giao 
 - EventListener: [memory_injector.py](components/event_listener/memory_injector.py)
 - Công cụ: [remember.py](components/tools/remember.py), [recall_memory.py](components/tools/recall_memory.py), [update_profile.py](components/tools/update_profile.py), [forget.py](components/tools/forget.py)
 - Lệnh: [memory.py](components/commands/memory.py)
-- Page: [memory_console.py](components/pages/memory_console/memory_console.py), [index.html](components/pages/memory_console/index.html)
+- Page: [memory_console.py](../components/pages/memory_console/memory_console.py), [index.html](../components/pages/memory_console/index.html)
 
 ## Các khoảng trống hiện tại
 

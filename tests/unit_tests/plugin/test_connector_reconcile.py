@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import io
 import json
+import weakref
 import zipfile
 from contextlib import nullcontext
 from dataclasses import replace
@@ -18,6 +19,7 @@ from langbot_plugin.runtime.plugin.mgr import PluginInstallSource
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.application.api import ApplicationAPI
+from langbot.pkg.api.application.contracts import ApplicationAPIException
 from langbot.pkg.api.application.plugin_capabilities import LEGACY_CAPABILITIES
 from langbot.pkg.plugin.connector import (
     _PluginInstallationSnapshot,
@@ -25,6 +27,7 @@ from langbot.pkg.plugin.connector import (
     PluginInstallationDesiredState,
     PluginRuntimeConnector,
 )
+from langbot.pkg.plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError
 
 
 def connection_result_connector(execute_async: AsyncMock) -> PluginRuntimeConnector:
@@ -1543,6 +1546,217 @@ async def test_event_dispatch_reuses_reconciled_settings_and_refreshes_next_even
     assert connector._load_workspace_settings.await_count == 2
     connector.handler.emit_event.assert_awaited_once()
     connector._apply_desired_state.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_rag_dispatch_checks_workspace_then_reports_disabled_runtime_before_plugin_lookup():
+    binding = execution_binding('workspace-a')
+    connector = shared_connector([[binding]], {'workspace-a': []})
+    connector.is_enable_plugin = False
+
+    with pytest.raises(PluginRuntimeNotConnectedError):
+        await connector.call_rag_retrieve('author/plugin-01', {}, context=ExecutionContext(**vars(binding)))
+
+    connector.ap.workspace_service.get_execution_binding.assert_awaited_once_with('workspace-a', expected_generation=1)
+    connector._load_workspace_settings.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('query_uuid', [None, 'query-a'])
+async def test_rag_dispatch_reads_settings_once_and_rejects_subsequent_disable(query_uuid):
+    binding = execution_binding('workspace-a')
+    setting = plugin_setting('01', 'a' * 64)
+    settings = {'workspace-a': [setting]}
+    connector = shared_connector([[binding]], settings)
+    connector.handler = runtime_handler()
+    connector.handler.retrieve_knowledge = AsyncMock(return_value={'results': []})
+    context = ExecutionContext(**vars(binding), query_uuid=query_uuid)
+    await connector.require_workspace_context(context)
+    connector._load_workspace_settings.reset_mock()
+
+    await connector.call_rag_retrieve('author/plugin-01', {}, context=context)
+    connector._load_workspace_settings.assert_awaited_once()
+    assert connector.handler.installation_scope.call_args.args[0].installation_uuid == setting.installation_uuid
+
+    # A different Core disabled the plugin without invalidating this query's cache.
+    disabled = plugin_setting('01', 'a' * 64)
+    disabled.enabled = False
+    settings['workspace-a'] = [disabled]
+    with pytest.raises(ApplicationAPIException) as error:
+        await connector.call_rag_retrieve('author/plugin-01', {}, context=context)
+    assert error.value.error.code == 'permission_denied'
+    connector.handler.retrieve_knowledge.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', ['disable', 'reconnect', 'interrupted_apply'])
+async def test_ready_retrieval_confirms_live_state_without_publishing_stale_bindings(plugin_db, change):
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+    from langbot.pkg.persistence.mgr import PersistenceManager
+    from langbot.pkg.plugin.handler import RuntimeConnectionHandler
+
+    placement = execution_binding('workspace-a')
+    context = ExecutionContext(**vars(placement))
+    connector = shared_connector([[placement]], {})
+    del connector._load_workspace_settings
+    db = connector.ap.persistence_mgr = PersistenceManager(connector.ap)
+    db.db = SimpleNamespace(get_engine=lambda: plugin_db.bind)
+    setting = PluginSetting(
+        workspace_uuid='workspace-a', plugin_author='author', plugin_name='engine', permission_declaration={}
+    )
+    plugin_db.add(setting)
+    await plugin_db.commit()
+
+    def new_handler():
+        handler = RuntimeConnectionHandler(Mock(), AsyncMock(), connector.ap)
+        handler.apply_plugin_installation = AsyncMock(return_value={'state': 'ready'})
+        handler.retrieve_knowledge = AsyncMock(return_value={'results': []})
+        return handler
+
+    handler = connector.handler = new_handler()
+    await connector.require_workspace_context(context)
+    connector._synchronize_workspace = AsyncMock(wraps=connector._synchronize_workspace)
+    await connector.call_rag_retrieve('author/engine', {}, context=context)
+    connector._synchronize_workspace.assert_not_awaited()
+    handler.retrieve_knowledge.assert_awaited_once()
+
+    if change == 'interrupted_apply':
+        binding = connector._binding_from_setting(context, setting)
+        handler.register_installation_binding(
+            binding.model_copy(update={'runtime_revision': 2}), plugin_author='author', plugin_name='engine'
+        )
+        with pytest.raises(ValueError, match='stale'):
+            await connector.call_rag_retrieve('author/engine', {}, context=context)
+    else:
+        tenant_uow = db.tenant_uow
+        read = asyncio.Event()
+        resume = asyncio.Event()
+
+        @contextlib.asynccontextmanager
+        async def pause_after_read(workspace):
+            async with tenant_uow(workspace) as uow:
+                yield uow
+            if not read.is_set():
+                read.set()
+                await resume.wait()
+
+        db.tenant_uow = pause_after_read
+        retrieval = asyncio.create_task(connector.call_rag_retrieve('author/engine', {}, context=context))
+        await asyncio.wait_for(read.wait(), timeout=3)
+        if change == 'reconnect':
+            connector.handler = new_handler()
+            resume.set()
+            await retrieval
+            connector.handler.retrieve_knowledge.assert_awaited_once()
+        else:
+            setting.enabled = False
+            await plugin_db.commit()
+            connector._invalidate_workspace_caches(context.workspace_uuid)
+            resume.set()
+            with pytest.raises(ApplicationAPIException) as denied:
+                await retrieval
+            assert denied.value.error.code == 'permission_denied'
+    connector._synchronize_workspace.assert_awaited_once()
+    handler.retrieve_knowledge.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_rag_dispatch_rechecks_settings_after_runtime_update():
+    binding = execution_binding('workspace-a')
+    settings = {'workspace-a': [plugin_setting('01', 'a' * 64)]}
+    connector = shared_connector([[binding]], settings)
+    connector.handler = runtime_handler()
+    connector.handler.retrieve_knowledge = AsyncMock()
+
+    async def uninstall_during_apply(_desired):
+        settings['workspace-a'] = []
+
+    connector._apply_desired_state = uninstall_during_apply
+    with pytest.raises(PluginNotInstalledError):
+        await connector.call_rag_retrieve('author/plugin-01', {}, context=ExecutionContext(**vars(binding)))
+    connector.handler.retrieve_knowledge.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['success', 'failure', 'cancel'])
+async def test_finished_query_releases_settings_without_losing_task_history(outcome):
+    from langbot.pkg.core.taskmgr import AsyncTaskManager
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+
+    connector = shared_connector([], {})
+    connector.ap.event_loop = asyncio.get_running_loop()
+    manager = AsyncTaskManager(connector.ap)
+    context = ExecutionContext(
+        instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1, query_uuid='query-a'
+    )
+    started = asyncio.Event()
+    refs = []
+
+    def cache_settings():
+        setting = PluginSetting()
+        refs.append(weakref.ref(setting))
+        connector._cache_workspace_settings(context, [setting])
+
+    async def query():
+        cache_settings()
+        connector._invalidate_workspace_caches('workspace-a')
+        cache_settings()
+        started.set()
+        if outcome == 'cancel':
+            await asyncio.Future()
+        if outcome == 'failure':
+            raise ValueError('query failed')
+        return 'ok'
+
+    wrapper = manager.create_task(query(), kind='query', workspace_uuid='workspace-a')
+    wrapper.task_context.trace('saved progress')
+    await asyncio.wait_for(started.wait(), timeout=2)
+    if outcome == 'cancel':
+        assert refs[-1]() is not None
+        manager.cancel_task(wrapper.id)
+        with pytest.raises(asyncio.CancelledError):
+            await wrapper.task
+    elif outcome == 'failure':
+        with pytest.raises(ValueError, match='query failed'):
+            await wrapper.task
+    else:
+        assert await wrapper.task == 'ok'
+    await asyncio.sleep(0)  # Let completion callbacks run.
+    assert manager.get_task_by_id(wrapper.id, workspace_uuid='workspace-a') is wrapper
+    record = wrapper.to_dict()
+    assert 'saved progress' in record['task_context']['log']
+    runtime = record['runtime']
+    assert runtime['done']
+    if outcome == 'success':
+        assert runtime['result'] == 'ok'
+    elif outcome == 'failure':
+        assert runtime['exception'] == 'query failed'
+    else:
+        assert wrapper.task.cancelled()
+    assert all(ref() is None for ref in refs)
+
+
+@pytest.mark.asyncio
+async def test_workspace_sync_child_query_does_not_replace_parent_cache():
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+
+    connector = shared_connector([], {})
+    parent = ExecutionContext(
+        instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1, query_uuid='parent'
+    )
+    connector._cache_workspace_settings(parent, [])
+
+    async def child():
+        assert connector._cached_workspace_settings(parent) == []
+        setting = PluginSetting()
+        connector._cache_workspace_settings(replace(parent, query_uuid='child'), [setting])
+        return weakref.ref(setting)
+
+    task = asyncio.create_task(child())
+    ref = await task
+    await asyncio.sleep(0)
+    assert ref() is None
+    assert connector._cached_workspace_settings(parent) == []
 
 
 @pytest.mark.asyncio

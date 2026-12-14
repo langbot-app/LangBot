@@ -63,8 +63,15 @@ class ChangeSelectionTests(unittest.TestCase):
 
     def test_representative_changes_select_and_omit_expected_boundaries(self):
         cases = [
+            ('src/langbot/pkg/command/runner_sessions.py', {'core', 'sdk', 'plugins', 'plugin_identity'}, {'frontend'}),
+            (
+                'src/langbot/pkg/agent/runner/session_controls.py',
+                {'core', 'sdk', 'plugins', 'plugin_identity'},
+                {'frontend'},
+            ),
             ('docs/en/dev.mdx', {'docs'}, {'core', 'frontend', 'sdk', 'packaging', 'persistence'}),
             ('web/src/components/widget.tsx', {'frontend'}, {'core', 'sdk', 'persistence', 'packaging'}),
+            ('src/langbot/pkg/command/processor.py', {'core', 'plugin_identity', 'plugins'}, {'core_full', 'frontend'}),
             ('src/langbot/pkg/i18n/messages.py', {'core'}, {'core_full', 'frontend', 'sdk', 'persistence'}),
             (
                 'sdk/src/langbot_plugin/runtime/file.py',
@@ -157,6 +164,9 @@ class ChangeSelectionTests(unittest.TestCase):
     def test_tools_changes_select_by_actual_consumer(self):
         ci_tool_lanes = {'workflows', 'core_full', 'compatibility', 'packaging'}
         cases = [
+            ('tools/base/observations.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
+            ('scripts/probes/cloud_runtime_soak.py', {'core', 'packaging'}, {'compatibility', 'core_full'}),
+            ('scripts/probes/unmapped.py', {'core', 'core_full'}, set()),
             (
                 'tools/runners/regression_traffic.py',
                 {'core', 'packaging'},

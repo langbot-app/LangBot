@@ -56,6 +56,11 @@ export default {
       description: 'Đọc phiên bản LangBot',
     },
     bot_read: { label: 'Đọc bot', description: 'Liệt kê bot và đọc chi tiết' },
+    agent_context: {
+      label: 'Ngữ cảnh tác nhân',
+      description:
+        'Bổ sung ngữ cảnh hệ thống cho lượt này mà không cấp quyền dùng công cụ.',
+    },
     bot_message_send: {
       label: 'Gửi tin nhắn bot',
       description: 'Gửi tin nhắn qua bot của không gian',

@@ -88,7 +88,8 @@ SCHEDULE_REASONS = (
     'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported '
     'runtime_disconnected runtime_error script_failed session_banned stop stop_command '
     'task_concurrency_limit task_not_active timeout user_archived user_cancelled '
-    'workflow_delivery_failed workflow_disabled workflow_failed workflow_invalid workflow_not_found '
+    'workflow_changed workflow_delivery_failed workflow_disabled workflow_failed workflow_invalid '
+    'workflow_message_start_required workflow_not_found workflow_receipt_unknown '
     'workflow_service_unavailable workflow_start_deleted workspace_concurrency_limit'
 ).split()
 SCHEDULE_CADENCES = ('once', 'interval', 'cron')

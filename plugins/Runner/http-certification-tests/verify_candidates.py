@@ -43,7 +43,6 @@ async def main(destination):
         "Commit final source first"
     )
     distribution = importlib.metadata.distribution("langbot-plugin")
-    assert distribution.version == "0.7.4"
     checked = 0
     for entry in distribution.files:
         if str(entry).startswith("langbot_plugin/") and str(entry).endswith(".py") and entry.hash:
@@ -54,6 +53,7 @@ async def main(destination):
             )
             assert entry.hash.mode == "sha256" and actual == entry.hash.value, str(entry)
             checked += 1
+    assert checked, "Install the candidate SDK wheel before verifying archives"
     report = {
         "source_commit": source_commit,
         "sdk": distribution.version,
@@ -115,7 +115,7 @@ async def main(destination):
         run = subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "http-certification-tests/fixtures/real_sdk_runtime_probe.py"),
+                str(ROOT / "tests/fixtures/real_sdk_runtime_probe.py"),
                 str(output),
                 folder,
             ],

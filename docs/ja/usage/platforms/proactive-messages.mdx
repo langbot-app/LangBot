@@ -21,6 +21,7 @@ description: "各メッセージプラットフォームでボットから先に
 | Discord | 可 | 投稿権限のあるチャンネル。ユーザーが DM を受け付けない場合 DM は失敗します。ボットごとに毎秒 50 リクエスト。 | [Rate limits](https://docs.discord.com/developers/topics/rate-limits) |
 | Slack | 可 | ボットがチャンネルに参加している必要があります。チャンネルごとに毎秒約 1 件。 | [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage) |
 | LINE | 制限あり | 友だち追加済みでブロックしていないユーザーのみ。プッシュメッセージは LINE プランの月間通数を消費します（日本の無料プランは月 200 通）。返信は無料です。 | [料金](https://developers.line.biz/en/docs/messaging-api/pricing/) |
+| WhatsApp | 制限あり | ユーザーがメッセージを送るたびに開く 24 時間のカスタマーサービスウィンドウ内でのみ、自由形式のメッセージを送信できます。ウィンドウ外は承認済みテンプレートメッセージのみで、設定したフォールバックテンプレートをアダプターが送信できます。 | [非テンプレートメッセージ](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages.md) |
 | KOOK | 可 | 開発者アカウントごとに 1 日 10000 件まで（全ボット共通）。 | [レート制限](https://developer.kookapp.cn/doc/rate-limit) |
 | OneBot（NapCat など） | 可 | 非公式クライアントで公開された制限はありませんが、頻繁な能動メッセージは QQ アカウントの制限につながる恐れがあります。 | — |
 | 個人 WeChat（非公式プロトコル） | 可 | 非公式プロトコルのため、能動メッセージは WeChat アカウントの制限につながる恐れがあります。 | — |

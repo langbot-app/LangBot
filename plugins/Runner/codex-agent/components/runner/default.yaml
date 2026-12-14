@@ -9,7 +9,21 @@ metadata:
     en_US: Run Codex CLI app-server as a LangBot Runner.
     zh_Hans: 将 Codex CLI app-server 作为 LangBot 运行器运行。
 spec:
+  session_controls:
+    owners_config: desktop-owners-json
+    commands:
+      sessions: {en_US: List or search threads, zh_Hans: 查看或搜索会话}
+      current: {en_US: Show the selected thread, zh_Hans: 查看当前会话}
+      resume: {en_US: Select a thread by number or ID, zh_Hans: 用编号或 ID 切换会话}
+      new: {en_US: Start a new thread on the next turn, zh_Hans: 下一条消息开启新会话}
+      back: {en_US: Return to the previous thread, zh_Hans: 返回上一个会话}
+      models: {en_US: List available models, zh_Hans: 查看可用模型}
+      model: {en_US: Show or change the thread model, zh_Hans: 查看或切换当前会话模型}
+      effort: {en_US: Show or change reasoning effort, zh_Hans: 查看或设置思考深度}
+      fast: {en_US: Show or change Fast mode, zh_Hans: 查看或切换快速模式}
   resume: true
+  resume_checkpoint: committed_events
+  resume_questions: true
   usages: [agent]
   config:
     - name: location
@@ -203,6 +217,34 @@ spec:
       type: boolean
       required: false
       default: true
+      show_if:
+        field: advanced-settings
+        operator: eq
+        value: true
+    - name: desktop-owners-json
+      label:
+        en_US: Private desktop owners (JSON)
+        zh_Hans: 桌面会话私聊账号（JSON）
+      description:
+        en_US: 'Dedicated local installations only. Map each bot UUID to one trusted sender ID, e.g. {"bot-uuid":"sender-id"}. Grants access to local account threads and projects. Leave empty to disable.'
+        zh_Hans: '仅限独享本地部署。将机器人 UUID 映射到可信私聊用户 ID，如 {"bot-uuid":"sender-id"}。授权访问本机账号的会话和项目。留空关闭。'
+      type: string
+      required: false
+      default: ''
+      show_if:
+        field: advanced-settings
+        operator: eq
+        value: true
+    - name: desktop-queue
+      label:
+        en_US: Allow handoff to the desktop writer
+        zh_Hans: 允许转交给已打开会话的桌面端
+      description:
+        en_US: Only in private desktop mode. The receiving client controls execution permissions and approvals.
+        zh_Hans: 仅用于桌面私聊模式。执行权限和审批由接收消息的客户端控制。
+      type: boolean
+      required: false
+      default: false
       show_if:
         field: advanced-settings
         operator: eq

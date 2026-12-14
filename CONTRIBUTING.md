@@ -9,6 +9,8 @@
 - 为本项目在其他社交平台撰写文章、制作视频等
 - 为本项目的衍生项目作出贡献，或开发插件增加功能
 
+按要验证的行为从[测试入口](tests/README.md#find-a-focused-test-for-a-change)选择现有用例和可复用的 pytest fixture。
+
 ### 沟通语言规范
 
 - 在 PR 和 Commit Message 中请使用全英文
@@ -30,6 +32,8 @@
 - Submit PRs to implement your ideas (Please create an issue first and communicate with the project maintainer)
 - Write articles or make videos about this project on other social platforms
 - Contribute to the development of derivative projects, or develop plugins to add features
+
+Use the [focused test map](tests/README.md#find-a-focused-test-for-a-change) to find a runnable example and reusable pytest fixtures for the behavior you changed.
 
 ### Spoken Language
 

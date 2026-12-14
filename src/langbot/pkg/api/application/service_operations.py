@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import typing
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from uuid import UUID
 
@@ -14,7 +15,42 @@ from ..authz import Permission, require_permission
 from ..context import PrincipalType
 from ..http.service.session_push_inputs import CreateHook, EditHook
 from ...workspace.errors import WorkspaceNotFoundError
-from .contracts import Input, Operation
+from .contracts import AuthorizationOrder, Input, Operation
+
+
+def _require_resource(_arguments, result):
+    if result is None:
+        raise WorkspaceNotFoundError('Resource not found')
+    return result
+
+
+def _pipeline_result(arguments, result):
+    from ...message_policy.schema import ignored_config_keys
+
+    ignored = ignored_config_keys(arguments['pipeline_data'].get('config'))
+    if not ignored:
+        return result
+    return {'ignored_keys': ignored} if 'pipeline_uuid' in arguments else {'uuid': result, 'ignored_keys': ignored}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ServicePolicy:
+    principals: frozenset[PrincipalType] | None = None
+    authorization_order: AuthorizationOrder = 'principal_first'
+    secret_permission: Permission | None = None
+    adapt_result: typing.Callable[[dict, typing.Any], typing.Any] | None = None
+
+
+_RESOURCE = _ServicePolicy(adapt_result=_require_resource)
+_PIPELINE_WRITE = _ServicePolicy(adapt_result=_pipeline_result)
+_PROVIDER = _ServicePolicy(secret_permission=Permission.PROVIDER_SECRET_MANAGE)
+_PROVIDER_RESOURCE = replace(_PROVIDER, adapt_result=_require_resource)
+_MANAGED = _ServicePolicy(secret_permission=Permission.RESOURCE_MANAGE)
+_MANAGED_RESOURCE = replace(_MANAGED, adapt_result=_require_resource)
+_MEMBER = _ServicePolicy(principals=frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY}))
+_PLUGIN = _ServicePolicy(principals=frozenset({PrincipalType.PLUGIN}), authorization_order='permission_first')
+_PLUGIN_RESOURCE = replace(_PLUGIN, adapt_result=_require_resource)
+
 
 # Only these service methods are public. Adding a service method never exposes it.
 _BINDINGS = (
@@ -26,6 +62,7 @@ _BINDINGS = (
         'upsert_self_schedule',
         'RESOURCE_MANAGE',
         True,
+        _PLUGIN,
     ),
     (
         'schedule.self.schedule_once',
@@ -35,6 +72,7 @@ _BINDINGS = (
         'schedule_once_self_schedule',
         'RESOURCE_MANAGE',
         True,
+        _PLUGIN,
     ),
     (
         'schedule.self.list',
@@ -44,6 +82,7 @@ _BINDINGS = (
         'list_self_schedules',
         'RESOURCE_VIEW',
         False,
+        _PLUGIN,
     ),
     (
         'schedule.self.get',
@@ -53,6 +92,7 @@ _BINDINGS = (
         'get_self_schedule',
         'RESOURCE_VIEW',
         False,
+        _PLUGIN_RESOURCE,
     ),
     (
         'schedule.self.pause',
@@ -62,6 +102,7 @@ _BINDINGS = (
         'pause_self_schedule',
         'RESOURCE_MANAGE',
         True,
+        _PLUGIN,
     ),
     (
         'schedule.self.resume',
@@ -71,6 +112,7 @@ _BINDINGS = (
         'resume_self_schedule',
         'RESOURCE_MANAGE',
         True,
+        _PLUGIN,
     ),
     (
         'schedule.self.delete',
@@ -80,6 +122,7 @@ _BINDINGS = (
         'delete_self_schedule',
         'RESOURCE_MANAGE',
         True,
+        _PLUGIN,
     ),
     (
         'schedule.self.trigger',
@@ -89,6 +132,7 @@ _BINDINGS = (
         'trigger_self_schedule',
         'RESOURCE_MANAGE',
         True,
+        _PLUGIN,
     ),
     (
         'schedule.self.preview',
@@ -98,9 +142,19 @@ _BINDINGS = (
         'preview_self_schedule',
         'RESOURCE_VIEW',
         False,
+        _PLUGIN,
     ),
     ('schedule.list', 'schedule_service', 'schedule', 'ScheduleService', 'list_schedules', 'RESOURCE_VIEW', False),
-    ('schedule.get', 'schedule_service', 'schedule', 'ScheduleService', 'get_schedule', 'RESOURCE_VIEW', False),
+    (
+        'schedule.get',
+        'schedule_service',
+        'schedule',
+        'ScheduleService',
+        'get_schedule',
+        'RESOURCE_VIEW',
+        False,
+        _RESOURCE,
+    ),
     ('schedule.preview', 'schedule_service', 'schedule', 'ScheduleService', 'preview_schedule', 'RESOURCE_VIEW', False),
     ('schedule.create', 'schedule_service', 'schedule', 'ScheduleService', 'create_schedule', 'RESOURCE_MANAGE', True),
     ('schedule.update', 'schedule_service', 'schedule', 'ScheduleService', 'update_schedule', 'RESOURCE_MANAGE', True),
@@ -136,10 +190,46 @@ _BINDINGS = (
         'RESOURCE_MANAGE',
         True,
     ),
-    ('pipeline.list', 'pipeline_service', 'pipeline', 'PipelineService', 'get_pipelines', 'RESOURCE_VIEW', False),
-    ('pipeline.get', 'pipeline_service', 'pipeline', 'PipelineService', 'get_pipeline', 'RESOURCE_VIEW', False),
-    ('pipeline.create', 'pipeline_service', 'pipeline', 'PipelineService', 'create_pipeline', 'RESOURCE_MANAGE', True),
-    ('pipeline.update', 'pipeline_service', 'pipeline', 'PipelineService', 'update_pipeline', 'RESOURCE_MANAGE', True),
+    (
+        'pipeline.list',
+        'pipeline_service',
+        'pipeline',
+        'PipelineService',
+        'get_pipelines',
+        'RESOURCE_VIEW',
+        False,
+        _MANAGED,
+    ),
+    (
+        'pipeline.get',
+        'pipeline_service',
+        'pipeline',
+        'PipelineService',
+        'get_pipeline',
+        'RESOURCE_VIEW',
+        False,
+        _MANAGED_RESOURCE,
+    ),
+    (
+        'pipeline.create',
+        'pipeline_service',
+        'pipeline',
+        'PipelineService',
+        'create_pipeline',
+        'RESOURCE_MANAGE',
+        True,
+        _PIPELINE_WRITE,
+    ),
+    (
+        'pipeline.update',
+        'pipeline_service',
+        'pipeline',
+        'PipelineService',
+        'update_pipeline',
+        'RESOURCE_MANAGE',
+        True,
+        _PIPELINE_WRITE,
+    ),
     ('pipeline.delete', 'pipeline_service', 'pipeline', 'PipelineService', 'delete_pipeline', 'RESOURCE_MANAGE', True),
     ('pipeline.copy', 'pipeline_service', 'pipeline', 'PipelineService', 'copy_pipeline', 'RESOURCE_MANAGE', True),
     (
@@ -168,6 +258,7 @@ _BINDINGS = (
         'get_pipeline_extensions',
         'RESOURCE_VIEW',
         False,
+        _RESOURCE,
     ),
     (
         'pipeline.extensions.update',
@@ -178,7 +269,16 @@ _BINDINGS = (
         'RESOURCE_MANAGE',
         True,
     ),
-    ('model.llm.list', 'llm_model_service', 'model', 'LLMModelsService', 'get_llm_models', 'RESOURCE_VIEW', False),
+    (
+        'model.llm.list',
+        'llm_model_service',
+        'model',
+        'LLMModelsService',
+        'get_llm_models',
+        'RESOURCE_VIEW',
+        False,
+        _PROVIDER,
+    ),
     (
         'model.llm.list_by_provider',
         'llm_model_service',
@@ -187,8 +287,18 @@ _BINDINGS = (
         'get_llm_models_by_provider',
         'RESOURCE_VIEW',
         False,
+        _PROVIDER,
     ),
-    ('model.llm.get', 'llm_model_service', 'model', 'LLMModelsService', 'get_llm_model', 'RESOURCE_VIEW', False),
+    (
+        'model.llm.get',
+        'llm_model_service',
+        'model',
+        'LLMModelsService',
+        'get_llm_model',
+        'RESOURCE_VIEW',
+        False,
+        _PROVIDER_RESOURCE,
+    ),
     (
         'model.llm.create',
         'llm_model_service',
@@ -252,6 +362,7 @@ _BINDINGS = (
         'get_embedding_models',
         'RESOURCE_VIEW',
         False,
+        _PROVIDER,
     ),
     (
         'model.embedding.list_by_provider',
@@ -261,6 +372,7 @@ _BINDINGS = (
         'get_embedding_models_by_provider',
         'RESOURCE_VIEW',
         False,
+        _PROVIDER,
     ),
     (
         'model.embedding.get',
@@ -270,6 +382,7 @@ _BINDINGS = (
         'get_embedding_model',
         'RESOURCE_VIEW',
         False,
+        _PROVIDER_RESOURCE,
     ),
     (
         'model.embedding.create',
@@ -315,6 +428,7 @@ _BINDINGS = (
         'get_rerank_models',
         'RESOURCE_VIEW',
         False,
+        _PROVIDER,
     ),
     (
         'model.rerank.list_by_provider',
@@ -324,6 +438,7 @@ _BINDINGS = (
         'get_rerank_models_by_provider',
         'RESOURCE_VIEW',
         False,
+        _PROVIDER,
     ),
     (
         'model.rerank.get',
@@ -333,6 +448,7 @@ _BINDINGS = (
         'get_rerank_model',
         'RESOURCE_VIEW',
         False,
+        _PROVIDER_RESOURCE,
     ),
     (
         'model.rerank.create',
@@ -370,8 +486,26 @@ _BINDINGS = (
         'PROVIDER_SECRET_MANAGE',
         True,
     ),
-    ('provider.list', 'provider_service', 'provider', 'ModelProviderService', 'get_providers', 'RESOURCE_VIEW', False),
-    ('provider.get', 'provider_service', 'provider', 'ModelProviderService', 'get_provider', 'RESOURCE_VIEW', False),
+    (
+        'provider.list',
+        'provider_service',
+        'provider',
+        'ModelProviderService',
+        'get_providers',
+        'RESOURCE_VIEW',
+        False,
+        _PROVIDER,
+    ),
+    (
+        'provider.get',
+        'provider_service',
+        'provider',
+        'ModelProviderService',
+        'get_provider',
+        'RESOURCE_VIEW',
+        False,
+        _PROVIDER_RESOURCE,
+    ),
     (
         'provider.create',
         'provider_service',
@@ -418,7 +552,7 @@ _BINDINGS = (
         False,
     ),
     ('agent.list', 'agent_service', 'agent', 'AgentService', 'get_agents', 'RESOURCE_VIEW', False),
-    ('agent.get', 'agent_service', 'agent', 'AgentService', 'get_agent', 'RESOURCE_VIEW', False),
+    ('agent.get', 'agent_service', 'agent', 'AgentService', 'get_agent', 'RESOURCE_VIEW', False, _RESOURCE),
     ('agent.create', 'agent_service', 'agent', 'AgentService', 'create_agent', 'RESOURCE_MANAGE', True),
     ('agent.update', 'agent_service', 'agent', 'AgentService', 'update_agent', 'RESOURCE_MANAGE', True),
     ('agent.delete', 'agent_service', 'agent', 'AgentService', 'delete_agent', 'RESOURCE_MANAGE', True),
@@ -426,12 +560,21 @@ _BINDINGS = (
     ('agent.debug', 'agent_service', 'agent', 'AgentService', 'debug_agent', 'RUNTIME_OPERATE', True),
     ('agent.runs.list', 'agent_service', 'agent', 'AgentService', 'get_processor_runs', 'RESOURCE_VIEW', False),
     ('agent.runs.events', 'agent_service', 'agent', 'AgentService', 'get_processor_run_events', 'RESOURCE_VIEW', False),
-    ('bot.list', 'bot_service', 'bot', 'BotService', 'get_bots', 'RESOURCE_VIEW', False),
-    ('bot.get', 'bot_service', 'bot', 'BotService', 'get_bot', 'RESOURCE_VIEW', False),
-    ('bot.runtime.get', 'bot_service', 'bot', 'BotService', 'get_runtime_bot_info', 'RESOURCE_VIEW', False),
+    ('bot.list', 'bot_service', 'bot', 'BotService', 'get_bots', 'RESOURCE_VIEW', False, _MANAGED),
+    ('bot.get', 'bot_service', 'bot', 'BotService', 'get_bot', 'RESOURCE_VIEW', False, _MANAGED_RESOURCE),
+    (
+        'bot.runtime.get',
+        'bot_service',
+        'bot',
+        'BotService',
+        'get_runtime_bot_info',
+        'RESOURCE_VIEW',
+        False,
+        _MANAGED_RESOURCE,
+    ),
     ('bot.create', 'bot_service', 'bot', 'BotService', 'create_bot', 'RESOURCE_MANAGE', True),
     ('bot.update', 'bot_service', 'bot', 'BotService', 'update_bot', 'RESOURCE_MANAGE', True),
-    ('bot.routes.bind', 'bot_service', 'bot', 'BotService', 'bind_event_route', 'RESOURCE_MANAGE', True),
+    ('bot.routes.bind', 'bot_service', 'bot', 'BotService', 'bind_event_route', 'RESOURCE_MANAGE', True, _MEMBER),
     ('bot.upgrade.checks', 'bot_service', 'bot', 'BotService', 'list_upgrade_checks', 'RESOURCE_VIEW', False),
     ('bot.upgrade.confirm', 'bot_service', 'bot', 'BotService', 'confirm_upgrade_checks', 'RESOURCE_MANAGE', True),
     ('bot.upgrade.action', 'bot_service', 'bot', 'BotService', 'apply_upgrade_action', 'RESOURCE_MANAGE', True),
@@ -459,7 +602,16 @@ _BINDINGS = (
     ),
     ('bot.message.send', 'bot_service', 'bot', 'BotService', 'send_message', 'RUNTIME_OPERATE', True),
     ('bot.message.test', 'bot_service', 'bot', 'BotService', 'send_http_bot_test_message', 'RESOURCE_MANAGE', True),
-    ('bot.platform_api.call', 'bot_service', 'bot', 'BotService', 'call_platform_api', 'RESOURCE_MANAGE', True),
+    (
+        'bot.platform_api.call',
+        'bot_service',
+        'bot',
+        'BotService',
+        'call_platform_api',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
     ('bot.admins.list', 'bot_service', 'bot', 'BotService', 'get_bot_admins', 'RESOURCE_VIEW', False),
     ('bot.admins.add', 'bot_service', 'bot', 'BotService', 'add_bot_admin', 'RESOURCE_MANAGE', True),
     ('bot.admins.delete', 'bot_service', 'bot', 'BotService', 'delete_bot_admin', 'RESOURCE_MANAGE', True),
@@ -471,6 +623,7 @@ _BINDINGS = (
         'get_knowledge_bases',
         'RESOURCE_VIEW',
         False,
+        _MANAGED,
     ),
     (
         'knowledge.base.get',
@@ -480,6 +633,7 @@ _BINDINGS = (
         'get_knowledge_base',
         'RESOURCE_VIEW',
         False,
+        _MANAGED_RESOURCE,
     ),
     (
         'knowledge.base.create',
@@ -534,6 +688,7 @@ _BINDINGS = (
         'store_artifact',
         'RESOURCE_MANAGE',
         True,
+        _MEMBER,
     ),
     (
         'knowledge.file.store',
@@ -590,7 +745,7 @@ _BINDINGS = (
         False,
     ),
     ('mcp.server.list', 'mcp_service', 'mcp', 'MCPService', 'get_mcp_servers', 'RESOURCE_VIEW', False),
-    ('mcp.server.get', 'mcp_service', 'mcp', 'MCPService', 'get_mcp_server_by_name', 'RESOURCE_VIEW', False),
+    ('mcp.server.get', 'mcp_service', 'mcp', 'MCPService', 'get_mcp_server_by_name', 'RESOURCE_VIEW', False, _RESOURCE),
     ('mcp.server.create', 'mcp_service', 'mcp', 'MCPService', 'create_mcp_server', 'RESOURCE_MANAGE', True),
     ('mcp.server.update', 'mcp_service', 'mcp', 'MCPService', 'update_mcp_server', 'RESOURCE_MANAGE', True),
     ('mcp.server.delete', 'mcp_service', 'mcp', 'MCPService', 'delete_mcp_server', 'RESOURCE_MANAGE', True),
@@ -617,8 +772,17 @@ _BINDINGS = (
         False,
     ),
     ('skill.list', 'skill_service', 'skill', 'SkillService', 'list_skills', 'RESOURCE_VIEW', False),
-    ('skill.get', 'skill_service', 'skill', 'SkillService', 'get_skill', 'RESOURCE_VIEW', False),
-    ('skill.package.get', 'skill_service', 'skill', 'SkillService', 'get_skill_package', 'RESOURCE_VIEW', False),
+    ('skill.get', 'skill_service', 'skill', 'SkillService', 'get_skill', 'RESOURCE_VIEW', False, _RESOURCE),
+    (
+        'skill.package.get',
+        'skill_service',
+        'skill',
+        'SkillService',
+        'get_skill_package',
+        'RESOURCE_VIEW',
+        False,
+        _RESOURCE,
+    ),
     (
         'skill.package.preview',
         'skill_service',
@@ -627,6 +791,7 @@ _BINDINGS = (
         'preview_skill_package',
         'RESOURCE_VIEW',
         False,
+        _MEMBER,
     ),
     (
         'skill.package.publish',
@@ -636,6 +801,7 @@ _BINDINGS = (
         'publish_skill_package',
         'RESOURCE_MANAGE',
         True,
+        _MEMBER,
     ),
     ('skill.create', 'skill_service', 'skill', 'SkillService', 'create_skill', 'RESOURCE_MANAGE', True),
     ('skill.update', 'skill_service', 'skill', 'SkillService', 'update_skill', 'RESOURCE_MANAGE', True),
@@ -683,12 +849,21 @@ _BINDINGS = (
     ),
     ('skill.reload', 'skill_service', 'skill', 'SkillService', 'reload_skills', 'RESOURCE_MANAGE', True),
     ('api_key.list', 'apikey_service', 'apikey', 'ApiKeyService', 'get_api_keys', 'API_KEY_MANAGE', False),
-    ('api_key.get', 'apikey_service', 'apikey', 'ApiKeyService', 'get_api_key', 'API_KEY_MANAGE', False),
+    ('api_key.get', 'apikey_service', 'apikey', 'ApiKeyService', 'get_api_key', 'API_KEY_MANAGE', False, _RESOURCE),
     ('api_key.create', 'apikey_service', 'apikey', 'ApiKeyService', 'create_api_key', 'API_KEY_MANAGE', True),
     ('api_key.update', 'apikey_service', 'apikey', 'ApiKeyService', 'update_api_key', 'API_KEY_MANAGE', True),
     ('api_key.delete', 'apikey_service', 'apikey', 'ApiKeyService', 'delete_api_key', 'API_KEY_MANAGE', True),
-    ('webhook.list', 'webhook_service', 'webhook', 'WebhookService', 'get_webhooks', 'RESOURCE_VIEW', False),
-    ('webhook.get', 'webhook_service', 'webhook', 'WebhookService', 'get_webhook', 'RESOURCE_VIEW', False),
+    ('webhook.list', 'webhook_service', 'webhook', 'WebhookService', 'get_webhooks', 'RESOURCE_VIEW', False, _MANAGED),
+    (
+        'webhook.get',
+        'webhook_service',
+        'webhook',
+        'WebhookService',
+        'get_webhook',
+        'RESOURCE_VIEW',
+        False,
+        _MANAGED_RESOURCE,
+    ),
     ('webhook.create', 'webhook_service', 'webhook', 'WebhookService', 'create_webhook', 'RESOURCE_MANAGE', True),
     ('webhook.update', 'webhook_service', 'webhook', 'WebhookService', 'update_webhook', 'RESOURCE_MANAGE', True),
     ('webhook.delete', 'webhook_service', 'webhook', 'WebhookService', 'delete_webhook', 'RESOURCE_MANAGE', True),
@@ -904,6 +1079,8 @@ _FIELD_TYPES = {
     'scopes': list[str] | None,
 }
 _OUTPUT_TYPES = {
+    'create_pipeline': str | dict,
+    'update_pipeline': type(None) | dict,
     'get_processor_runs': dict,
     'get_processor_run_events': dict,
     'get_execution_detail': dict,
@@ -1019,65 +1196,38 @@ def _contract(operation_id, method):
     return model, output
 
 
-def _operation(operation_id, service_name, method, permission, side_effect):
+def _operation(operation_id, service_name, method, permission, side_effect, policy=_ServicePolicy()):
     input_type, output_type = _contract(operation_id, method)
-    reports_ignored_keys = operation_id in {'pipeline.create', 'pipeline.update'}
-    if reports_ignored_keys:
-        output_type = output_type | dict
+    if 'include_secret' in input_type.model_fields and policy.secret_permission is None:
+        raise TypeError(f'Missing secret permission for {operation_id}')
 
     async def invoke(ap, context, payload):
         arguments = payload.model_dump()
         if arguments.get('include_secret'):
-            secret_permission = (
-                Permission.PROVIDER_SECRET_MANAGE
-                if operation_id.startswith(('model.', 'provider.'))
-                else Permission.RESOURCE_MANAGE
-            )
-            require_permission(context, secret_permission)
+            require_permission(context, policy.secret_permission)
         service = getattr(ap, service_name)
         result = await getattr(service, method.__name__)(context, **arguments)
-        if reports_ignored_keys:
-            from ...message_policy.schema import ignored_config_keys
+        return policy.adapt_result(arguments, result) if policy.adapt_result else result
 
-            ignored = ignored_config_keys(arguments['pipeline_data'].get('config'))
-            if ignored:
-                return (
-                    {'uuid': result, 'ignored_keys': ignored}
-                    if operation_id == 'pipeline.create'
-                    else {'ignored_keys': ignored}
-                )
-        if result is None and operation_id.endswith('.get') and output_type != type(None):
-            # Optional defaults (e.g. starred model) are intentionally nullable.
-            if operation_id not in {'model.llm.starred.get', 'model.llm.default.get'}:
-                raise WorkspaceNotFoundError('Resource not found')
-        return result
-
-    principals = (
-        frozenset({PrincipalType.PLUGIN})
-        if operation_id.startswith('schedule.self.')
-        else frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY})
-        if operation_id
-        in {
-            'bot.routes.bind',
-            'bot.platform_api.call',
-            'knowledge.file.store_artifact',
-            'skill.package.preview',
-            'skill.package.publish',
-        }
-        else None
-    )
     return Operation(
-        operation_id, Permission[permission], invoke, input_type, output_type, side_effect, principals=principals
+        operation_id,
+        Permission[permission],
+        invoke,
+        input_type,
+        output_type,
+        side_effect,
+        principals=policy.principals,
+        authorization_order=policy.authorization_order,
     )
 
 
 @lru_cache(maxsize=1)
 def operations() -> tuple[Operation, ...]:
     result = []
-    for operation_id, service_name, module, cls, method_name, permission, side_effect in _BINDINGS:
+    for operation_id, service_name, module, cls, method_name, permission, side_effect, *options in _BINDINGS:
         service_module = importlib.import_module('langbot.pkg.api.http.service.' + module)
         method = getattr(getattr(service_module, cls), method_name)
-        result.append(_operation(operation_id, service_name, method, permission, side_effect))
+        result.append(_operation(operation_id, service_name, method, permission, side_effect, *options))
     result.extend(_special_operations())
     return tuple(result)
 

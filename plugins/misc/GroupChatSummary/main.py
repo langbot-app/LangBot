@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
+import re
 import time
 from collections import defaultdict
 from typing import Any
@@ -16,6 +18,10 @@ from langbot_plugin.api.proxies.invocation import (
     current_binding,
     current_config,
 )
+
+# Plain decimals only, matching Core plugin config coercion. Python's int()
+# would also accept "1_000" and "0x10", which must not change a message limit.
+_INTEGER_TEXT = re.compile(r"[+-]?(?:\d+|\d+\.0+)\Z")
 
 BUFFERS_KEY = "message_buffers"
 WATERMARK_KEY = "auto_summary_watermark"
@@ -40,6 +46,49 @@ def installation_scope(binding) -> str:
     """
 
     return f"{binding.instance_uuid}:{binding.workspace_uuid}:{binding.installation_uuid}"
+
+
+def _as_int(value: Any, default: int) -> int:
+    """Return ``value`` as an int, or ``default`` when it cannot be converted.
+
+    WebUI saves used to persist manifest ``int`` fields as strings. Comparing
+    those strings with a message count raises ``TypeError``. ``bool`` is an
+    ``int`` subclass and is rejected so ``True`` is not treated as ``1``.
+    """
+
+    if isinstance(value, bool) or value is None:
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return default
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text or len(text) > 10000 or _INTEGER_TEXT.fullmatch(text) is None:
+            return default
+        return int(text.split(".", 1)[0])
+    return default
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    """Return ``value`` as a bool.
+
+    The string ``"false"`` is false. A non-empty unknown string is not treated
+    as true, because a text input used to save that exact word.
+    """
+
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered == "true":
+            return True
+        if lowered == "false":
+            return False
+        return default
+    return default
 
 
 def storage_key(scope: str, name: str) -> str:
@@ -198,11 +247,19 @@ class GroupChatSummary(BasePlugin):
 
     def _get_max_messages(self) -> int:
         config = self.get_config()
-        return config.get("max_messages", 500)
+        return _as_int(config.get("max_messages", 500), 500)
 
     def _get_default_summary_count(self) -> int:
         config = self.get_config()
-        return config.get("default_summary_count", 100)
+        return _as_int(config.get("default_summary_count", 100), 100)
+
+    def _auto_summary_enabled(self) -> bool:
+        config = self.get_config()
+        return _as_bool(config.get("auto_summary_enabled", False), False)
+
+    def _get_auto_summary_threshold(self) -> int:
+        config = self.get_config()
+        return _as_int(config.get("auto_summary_threshold", 200), 200)
 
     async def record_message(
         self,
@@ -246,9 +303,8 @@ class GroupChatSummary(BasePlugin):
             await self._persist_buffers()
 
         # Check auto-summary trigger
-        config = self.get_config()
-        if config.get("auto_summary_enabled", False) and bot_uuid:
-            threshold = config.get("auto_summary_threshold", 200)
+        if self._auto_summary_enabled() and bot_uuid:
+            threshold = self._get_auto_summary_threshold()
             watermark = st.auto_summary_watermark.get(key, 0)
             current_count = len(st.message_buffer[key])
 

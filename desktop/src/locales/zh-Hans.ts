@@ -154,6 +154,10 @@ const zhHans = {
   logsFolder: '日志文件夹',
   dataFolder: '数据文件夹',
   errorTitle: '操作失败',
+  loginWaitingTitle: '在浏览器中完成 LangBot 账号登录',
+  loginWaitingBody: '已在浏览器打开登录页。登录完成后 LangBot 窗口会自动打开。',
+  loginFailedTitle: 'LangBot 账号登录失败',
+  cancel: '取消',
   retry: '重试',
   cloudTitle: '需要 7×24 小时在线？',
   cloudBody:

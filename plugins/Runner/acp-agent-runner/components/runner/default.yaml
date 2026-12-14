@@ -10,6 +10,7 @@ metadata:
     zh_Hans: 通过 stdio JSON-RPC 运行兼容 Agent Client Protocol 的智能体进程。
 spec:
   resume: true
+  resume_checkpoint: committed_events
   usages: [agent]
   config:
     - name: provider

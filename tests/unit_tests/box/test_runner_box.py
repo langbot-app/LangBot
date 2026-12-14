@@ -8,7 +8,7 @@ from langbot_plugin.api.entities.builtin.platform.message import File, MessageCh
 from langbot_plugin.box.errors import BoxValidationError
 from langbot.pkg.box.runner import RunnerBoxService, RunBoxBinding, exported_message
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
-from tests.unit_tests.box.test_box_service import _CONTEXT
+from tests.utils.box import BOX_CONTEXT as _CONTEXT
 
 
 def service():

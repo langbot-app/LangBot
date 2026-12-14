@@ -171,7 +171,9 @@ async def test_authenticated_workspaces_reach_heartbeat(
             ]
         else:
             assert len(entries) == 1
-        payload = await heartbeat.build_heartbeat_payload(ap, workspace_uuid=workspace_uuid, workspace_resource={})
+        payload = heartbeat.build_heartbeat_payload(
+            heartbeat.WorkspaceSnapshot(workspace_uuid, None, {}), enabled=usage.enabled(ap)
+        )
         assert payload['features']['usage']['c'] == entries
     if ap.persistence_mgr.mode == PersistenceMode.CLOUD_RUNTIME:
         ap.persistence_mgr.execute_async.assert_not_awaited()

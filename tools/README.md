@@ -2,6 +2,8 @@
 
 Use these tools to run a backend regression, inspect evidence from an existing run, or evaluate a model-backed Pipeline. Run the commands from the repository root with the project's Python environment active.
 
+For one behavior, start with the [focused pytest examples](../tests/README.md#find-a-focused-test-for-a-change). The `mock_llm` fixture uses the same HTTP server and scenario format as `tools.runners.mock_llm`. Use the CLI when the client runs outside pytest.
+
 ## Where code and tests live
 
 The harness has three reusable layers. Dependencies point from cases to capabilities to base. [Runners](runners/) call those layers to execute suites or expose individual tools.
@@ -48,6 +50,23 @@ with closing(connect_readonly(database)) as connection:
     print(high_water_mark(connection))
 PY
 ```
+
+## Run one regression case
+
+On Linux, list the enabled cases, contract IDs and resource dependencies before preparing services. Use `--suite smoke` for the basic cases or `--suite scenarios` for expanded coverage. Only the execution command needs Docker, an installed `lbctl` and plugin dependencies.
+
+```sh
+uv run --no-sync python -m tools.runners.regression_ci --suite smoke --list-cases
+uv run --no-sync python -m tools.runners.regression_ci --suite smoke --case fallback429 \
+  --plugins plugins --lbctl /path/to/lbctl --output .qa/fallback429
+uv run --no-sync python -m tools.runners.regression_report diagnose .qa/fallback429
+```
+
+For disconnections, use `--suite scenarios --scenario-groups faults` on both list and run with `--case model.stream_disconnect` on the run. For a non-selectable case, follow its `reason` and run the group. Shared group turns, retrieval controls and cleanup stay enabled. A single-case report cannot pass a full suite gate.
+
+The diagnostic command reads local evidence, prints JSON and exits nonzero on failure, missing evidence or a blocked environment. Check `first_failure`, `errors`, `evidence` and `reproduce`. Review the command and use a fresh output directory. Supply the same disposable PostgreSQL database through `LANGBOT_REGRESSION_DATABASE_URL` if applicable. Replay uses the current checkout and installed dependencies.
+
+Independent pytest modules can run concurrently. Full-stack Docker regressions reserve one slot per Linux account on the machine and retain the dedicated-daemon check. If busy, queue the job or use a separate runner. Never remove another run's containers.
 
 ## Choose a workload
 

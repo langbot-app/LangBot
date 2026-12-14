@@ -31,6 +31,15 @@ box:
 Core owns Skill management, activation and read-only resources without Box; scripts and sandbox draft publication require Box. Core and Box transfer files over authenticated network RPC with no shared Skill or workspace directories. See [Skills](../skills/readme) for persistence and upgrades.
 </Note>
 
+## Check execution environments
+
+Open **Settings → Execution environment**. **Check again** refreshes the list without enabling Box or saving changes.
+
+- **Box is disabled**. On a self-hosted instance, an administrator can set `box.enabled` to `true` in `data/config.yaml` and restart LangBot.
+- **No execution environments detected**. Box is enabled. Check that Box Runtime is running and connected to LangBot, then check again.
+- **Environments are listed but unavailable**. Check the reason on each card, such as missing E2B credentials or a platform restriction.
+- **Failed to check environments**. Retry the request. A failed check does not tell you whether Box is enabled.
+
 ## Backend Selection
 
 Box can run in **local containers**, in a **cloud sandbox**, or as a **process on the Box Runtime host**. `box.backend` picks which:
@@ -148,9 +157,30 @@ Configure after setting `backend: 'e2b'`:
 | `e2b.sandbox_url` | empty | Self-hosted E2B sandbox data-plane proxy URL (e.g. CubeSandbox `http://host`); can also be set via `E2B_SANDBOX_URL` |
 | `e2b.template` | empty | Default E2B template ID |
 
+The read-only template check uses E2B build statuses or the template status returned by CubeSandbox. It does not create a sandbox.
+
 E2B doesn't need Docker or Nsjail on the host — every execution goes through the remote sandbox.
 
-When a LangBot Cloud deployment uses E2B, a workspace can supply its own API key and public HTTPS API (`https://api.e2b.app` by default) and sandbox proxy (`https://sandbox.e2b.app` by default, or custom endpoints such as CubeSandbox) URLs. The settings page shows whether the workspace has saved its own key. Testing a connection uses the workspace credentials. After changing credentials, acquire the global Box again to start a session with the new connection. A sandbox that runs on the workspace's own E2B account uses the instance `box.local.profile` defaults (the `default` profile allows network access); platform-managed sandboxes stay offline.
+In LangBot Cloud, open **Execution environment** in Workspace settings and select E2B. If the platform offers a managed sandbox, choose a credential source, save, then acquire the global Box again.
+
+- **Platform sandbox** uses platform credentials and has no internet access. **Test connection** checks connectivity without creating a sandbox or charging credits. Switching to this option keeps your saved E2B credentials.
+- **Custom E2B (BYO)** uses your API key and public HTTPS endpoints. The API and sandbox proxy default to `https://api.e2b.app` and `https://sandbox.e2b.app`. You can use compatible services such as CubeSandbox. Re-enter the key when changing endpoints. **Test connection** creates a temporary sandbox and runs a command, which may incur provider charges. Network access follows `box.local.profile`, with internet access enabled in the `default` profile.
+
+### Command timeout
+
+Open **Workspace settings → Execution environment** and expand the workspace limits. When **Command timeout (seconds)** is editable, enter a whole number from 1 to the displayed maximum. Clear the field and save to inherit the default. With a 45-second workspace limit, a command requesting 180 seconds gets 45 seconds and one requesting 8 seconds still gets 8.
+
+The Cloud policy `box.admission.max_timeout_sec` defaults to 120 seconds. The security profile or an administrator's `box.workspace_limit_caps.timeout_sec` can lower the ceiling. A command timeout resets the sandbox independently of the session idle timer. E2B preserves nonzero exit codes in command results so you can distinguish process failures from timeouts and connection errors.
+
+### Platform sandbox billing
+
+Before starting a platform sandbox, LangBot checks the Workspace owner's current Space credit balance. A launch is blocked if the balance is below the minimum or cannot be verified. You can still export results from an already bound session.
+
+Box reclaims a standard platform sandbox after 300 idle seconds by default. Unrelated chat messages do not extend this timer. The provider has a later fallback deadline. Paused time is excluded from billing. If the original sandbox has expired, a new run can acquire an empty sandbox. A run bound to the old sandbox will never switch automatically or replay commands. Export files you want to keep before the sandbox expires.
+
+If the provider cannot confirm the requested CPU and memory at startup, the session generates no sandbox usage charges.
+
+Space charges the owner for CPU and memory per second of runtime. The execution environment panel shows the configured resources, estimated rate and minimum duration. The default allocation is 2 GiB per vCPU. The minimum duration applies only to the first billing window of each session. Later windows use elapsed seconds. BYO and self-hosted open-source deployments do not incur Space sandbox charges.
 
 ## Network-Only Transfer and Upgrades
 

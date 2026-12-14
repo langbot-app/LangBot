@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typing
 from langbot_plugin.api.entities.builtin.runner.box import BoxBinding, BoxFile
+from langbot_plugin.api.entities.builtin.runner.session_controls import SessionRequest
 from langbot_plugin.api.entities.builtin.runner.result import RunnerResult
 from langbot_plugin.api.entities.builtin.runner.run_ledger import (
     AgentRun,
@@ -94,6 +95,9 @@ class RunnerContext(pydantic.BaseModel):
 
     subject: SubjectContext | None = None
     """Subject context."""
+
+    session_control: SessionRequest | None = None
+    """Host-authorized operation in place of a normal turn."""
 
     input: AgentInput
     """User input (current event input, not history)."""

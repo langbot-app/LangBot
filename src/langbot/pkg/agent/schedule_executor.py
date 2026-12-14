@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 from typing import Any
 
-from .runner.host_models import AgentBinding, AgentEventEnvelope, BindingScope
+from ..api.application.plugin_permissions import effective_grants, load_installation
+from .runner.config_resolver import RunnerConfigResolver
+from .runner.host_models import AgentBinding, AgentEventEnvelope, BindingScope, ResourcePolicy
 from .schedule_event import build_schedule_event, is_skip
 from ..schedule.schemas import AgentActionSpec
 from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExecutionResult
@@ -43,7 +46,9 @@ class AgentScheduledExecutor:
         return await result if inspect.isawaitable(result) else result
 
     @staticmethod
-    def _binding(agent: Any, agent_uuid: str) -> AgentBinding:
+    def _binding(
+        agent: Any, agent_uuid: str, requested_tools: list[str] | None = None, *, member: bool = False
+    ) -> AgentBinding:
         config = _value(agent, 'config', {}) or {}
         runner_id = _value(agent, 'runner_id') or config.get('runner_id') or config.get('runner', {}).get('id')
         if not runner_id:
@@ -51,8 +56,22 @@ class AgentScheduledExecutor:
         if not runner_id:
             raise ValueError('agent has no runner')
         runner_config = config.get('runner_config', {}) if isinstance(config, dict) else {}
+        if config.get('runner', {}).get('id') and 'runner_config' in config:
+            # Agent configs store a map by Runner ID. Pass only the selected
+            # entry or a real Runner loses its model, tools and prompt settings.
+            _, runner_id, runner_config = RunnerConfigResolver.resolve_agent_config(config)
+        # Never promote a schedule request into a grant. Only explicit Agent selections qualify.
+        selected = config.get('allowed_tools') if isinstance(config, dict) else None
+        allowed = {name for name in selected if isinstance(name, str)} if isinstance(selected, list) else set()
+        choices = (requested_tools or sorted(allowed)) if member else (requested_tools or [])
+        names = list(dict.fromkeys(name for name in choices if name in allowed and name.strip()))
         return AgentBinding(
             binding_id=f'schedule_{agent_uuid}',
+            max_concurrent_runs=config.get('max_concurrent_runs', 0),
+            resource_policy=ResourcePolicy(
+                allowed_tool_names=names or None,
+                allowed_skill_names=config.get('allowed_skills'),
+            ),
             scope=BindingScope(scope_type='agent', scope_id=agent_uuid),
             event_types=['schedule.triggered'],
             runner_id=runner_id,
@@ -61,6 +80,34 @@ class AgentScheduledExecutor:
             processor_id=agent_uuid,
             processor_type='agent',
         )
+
+    async def _pin_plugin_tools(self, context: ScheduledExecutionContext, binding: AgentBinding) -> None:
+        # An internal task may request callbacks owned by its own installation,
+        # never unrelated tools selected for ordinary conversations.
+        policy = binding.resource_policy
+        requested = set(policy.allowed_tool_names or ())
+        policy.allowed_tool_names = None
+        creator = context.agent_creator or ''
+        if not requested or not creator.startswith('schedule:plugin:'):
+            return
+        installation = creator.removeprefix('schedule:plugin:')
+        setting = await load_installation(self.ap, context.workspace_uuid, installation)
+        if (
+            not setting.enabled
+            or setting.tombstoned_at
+            or 'schedule.create' not in effective_grants(self.ap, setting)['workspace_operations']
+        ):
+            return
+        owner = f'{setting.plugin_author}/{setting.plugin_name}'
+        execution = await self.delivery._execution_context(context.workspace_uuid, '')
+        catalog = await self.ap.tool_mgr.get_resolved_tool_catalog(execution)
+        sources = {
+            item['name']: {'source': 'plugin', 'source_id': owner}
+            for item in catalog
+            if item.get('source') == 'plugin' and item.get('source_id') == owner and item.get('name') in requested
+        }
+        policy.allowed_tool_names = list(sources) or None
+        policy.allowed_tool_sources = sources or None
 
     @staticmethod
     def _event(context: ScheduledExecutionContext, spec: AgentActionSpec) -> AgentEventEnvelope:
@@ -74,16 +121,22 @@ class AgentScheduledExecutor:
             scheduled_for=context.scheduled_for,
             timezone_name=context.timezone,
             instruction=spec.prompt_template,
-            # Only members create Agent tasks in this phase.
-            instruction_author='member',
+            instruction_author='member' if context.is_member_agent_task else 'agent',
             allow_skip=False,
             origin_schedule_task_uuid=context.origin_schedule_task_uuid,
             trigger_depth=context.trigger_depth,
-            extra={'artifact_ids': list(spec.artifact_ids)},
+            extra={
+                'artifact_ids': list(spec.artifact_ids),
+                'task_mode': 'internal' if (context.agent_creator or '').startswith('schedule:plugin:') else 'isolated',
+            },
         )
 
     async def _invoke(
-        self, event: AgentEventEnvelope, binding: AgentBinding, context: ScheduledExecutionContext
+        self,
+        event: AgentEventEnvelope,
+        binding: AgentBinding,
+        context: ScheduledExecutionContext,
+        on_run_created: Callable[[str], None],
     ) -> Any:
         callable_runner = self.runner
         if callable_runner is not None:
@@ -97,7 +150,13 @@ class AgentScheduledExecutor:
             result = self.orchestrator.run(
                 event,
                 binding,
-                adapter_context={'_execution_context': execution_context},
+                adapter_context={
+                    '_execution_context': execution_context,
+                    '_on_run_created': on_run_created,
+                    # Transport this out of band. No event payload or prompt can
+                    # opt a Runner into the native member-schedule tool path.
+                    '_isolated_schedule': context,
+                },
             )
         if inspect.isawaitable(result):
             return await result
@@ -198,16 +257,26 @@ class AgentScheduledExecutor:
                 allow_skip=delivery.condition == 'on_non_empty',
             )
 
+        run_id: str | None = None
+
+        def remember_run(created_id: str) -> None:
+            nonlocal run_id
+            run_id = created_id
+
         result: Any = None
         try:
             agent = await self._agent(context.workspace_uuid, spec.agent_uuid)
             if agent is None:
                 await self._deliver_failure(context, spec, result)
                 return ScheduledExecutionResult.failure(ErrorBucket.PERMANENT_INVALID, reason='agent_not_found')
-            binding = self._binding(agent, spec.agent_uuid)
-            result = await self._invoke(self._event(context, spec), binding, context)
+            member = context.is_member_agent_task
+            binding = self._binding(agent, spec.agent_uuid, spec.requested_tools, member=member)
+            if not member:
+                await self._pin_plugin_tools(context, binding)
+            result = await self._invoke(self._event(context, spec), binding, context, remember_run)
             text = self._text(result).strip()
-            run_id = _value(result, 'agent_run_id') or _value(result, 'run_id') or _value(result, 'id')
+            if run_id is None:
+                run_id = _value(result, 'agent_run_id') or _value(result, 'run_id') or _value(result, 'id')
             delivery = spec.response_delivery
             should_deliver = delivery.mode == 'bot_target' and delivery.target is not None
             if delivery.condition == 'on_non_empty':
@@ -244,7 +313,10 @@ class AgentScheduledExecutor:
         except Exception as exc:
             await self._deliver_failure(context, spec, result)
             return ScheduledExecutionResult.failure(
-                ErrorBucket.TEMPORARY_UNAVAILABLE, reason='agent_execution_failed', error_message=str(exc)
+                ErrorBucket.TEMPORARY_UNAVAILABLE,
+                reason='agent_execution_failed',
+                error_message=str(exc),
+                agent_run_id=run_id,
             )
 
 

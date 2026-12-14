@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   installLangBotApiMocks,
   makeWorkspaceEntry,
@@ -13,9 +13,12 @@ function wrapped(data: unknown) {
   });
 }
 
-test('loads a Cloud plugin page through the authenticated asset route', async ({
-  page,
-}) => {
+const pluginPageUrl =
+  '/home/plugin-pages?id=langbot-team%2FLangRAG%2Fobservability';
+const assetRoute =
+  '**/api/v1/plugins/langbot-team/LangRAG/authenticated-assets/**';
+
+async function installCloudPage(page: Page) {
   const workspace = makeWorkspaceEntry(
     'workspace-cloud',
     'Cloud Workspace',
@@ -24,6 +27,7 @@ test('loads a Cloud plugin page through the authenticated asset route', async ({
   await installLangBotApiMocks(page, {
     authenticated: true,
     workspaces: [workspace],
+    storage: { 'langbot-theme': 'light' },
   });
 
   await page.route('**/api/v1/plugins', async (route) => {
@@ -61,42 +65,34 @@ test('loads a Cloud plugin page through the authenticated asset route', async ({
     });
   });
 
-  let authenticatedAssetRequests = 0;
-  const assetHeaders: Array<Record<string, string>> = [];
-  let pageSdkRequests = 0;
-  let pageApiRequests = 0;
-  await page.route('**/api/v1/plugins/_sdk/page-sdk.js', async (route) => {
-    pageSdkRequests += 1;
+  const sdkRequests: string[] = [];
+  await page.route('**/api/v1/plugins/_sdk/*', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const file = pathname.slice(pathname.lastIndexOf('/') + 1);
+    expect(['page-ui.css', 'page-sdk.js']).toContain(file);
+    expect(route.request().headers()).not.toHaveProperty('authorization');
+    sdkRequests.push(file);
     await route.fulfill({
-      status: 200,
-      contentType: 'application/javascript',
-      body: `window.langbot = {
-        onReady(callback) { callback(); },
-        api(endpoint, body, method) {
-          return new Promise((resolve) => {
-            const requestId = 'request-' + Date.now();
-            const handler = (event) => {
-              if (event.data?.type === 'langbot:api:response' && event.data.requestId === requestId) {
-                window.removeEventListener('message', handler);
-                resolve(event.data.data);
-              }
-            };
-            window.addEventListener('message', handler);
-            window.parent.postMessage({ type: 'langbot:api', requestId, endpoint, body, method }, '*');
-          });
-        },
-      };`,
+      path: `../sdk/src/langbot_plugin/assets/langbot-${file}`,
     });
   });
-  await page.route(
-    '**/api/v1/plugins/langbot-team/LangRAG/authenticated-assets/**',
-    async (route) => {
-      authenticatedAssetRequests += 1;
-      assetHeaders.push(route.request().headers());
-      await route.fulfill({
-        status: 200,
-        contentType: 'text/html',
-        body: `<!doctype html><html><body><main></main><button id="save">Save</button>
+  return sdkRequests;
+}
+
+test('loads a Cloud plugin page through the authenticated asset route', async ({
+  page,
+}) => {
+  const sdkRequests = await installCloudPage(page);
+  let authenticatedAssetRequests = 0;
+  const assetHeaders: Array<Record<string, string>> = [];
+  let pageApiRequests = 0;
+  await page.route(assetRoute, async (route) => {
+    authenticatedAssetRequests += 1;
+    assetHeaders.push(route.request().headers());
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><html><body><main></main><button id="save">Save</button>
           <script src="/api/v1/plugins/_sdk/page-sdk.js"></script>
           <script>
             langbot.onReady(() => {
@@ -108,9 +104,8 @@ test('loads a Cloud plugin page through the authenticated asset route', async ({
             });
           </script>
         </body></html>`,
-      });
-    },
-  );
+    });
+  });
   await page.route(
     '**/api/v1/plugins/langbot-team/LangRAG/page-api',
     async (route) => {
@@ -123,9 +118,7 @@ test('loads a Cloud plugin page through the authenticated asset route', async ({
     },
   );
 
-  await page.goto(
-    '/home/plugin-pages?id=langbot-team%2FLangRAG%2Fobservability',
-  );
+  await page.goto(pluginPageUrl);
 
   const pluginFrame = page.frameLocator('iframe');
   await expect(
@@ -141,9 +134,116 @@ test('loads a Cloud plugin page through the authenticated asset route', async ({
     authorization: 'Bearer playwright-token',
     'x-workspace-id': 'workspace-cloud',
   });
-  expect(pageSdkRequests).toBe(1);
+  expect(sdkRequests).toEqual(['page-sdk.js']);
+  expect(
+    await pluginFrame.locator('html').evaluate((root) =>
+      ['bg', 'bg-card', 'text', 'text-muted', 'border', 'accent'].map((key) =>
+        getComputedStyle(root)
+          .getPropertyValue('--langbot-' + key)
+          .trim(),
+      ),
+    ),
+  ).toEqual(['#ffffff', '#f8fafc', '#0a0a0a', '#71717a', '#e4e4e7', '#2563eb']);
   expect(pageApiRequests).toBe(1);
   await expect(page.getByText('Loading...')).toHaveCount(0);
+});
+
+test('Page UI follows the host theme and fits a narrow sandbox', async ({
+  page,
+}) => {
+  const sdkRequests = await installCloudPage(page);
+  await page.route(assetRoute, (route) =>
+    route.fulfill({
+      path: '../examples/plugin-page-ui/index.html',
+    }),
+  );
+  await page.goto(pluginPageUrl);
+  const iframe = page.locator('iframe');
+  const frame = iframe.contentFrame();
+  await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts allow-forms');
+  await expect(iframe).toHaveAttribute('src', /^blob:/);
+  const root = frame.locator('html');
+  await expect(root).toHaveAttribute('data-theme', 'light');
+  expect(sdkRequests.sort()).toEqual(['page-sdk.js', 'page-ui.css']);
+
+  // An opaque iframe needs its own copy of the WebUI theme tokens.
+  function themeTokens(element: Element, prefix: string) {
+    const style = getComputedStyle(element);
+    return [
+      'background',
+      'foreground',
+      'card',
+      'muted',
+      'muted-foreground',
+      'border',
+      'input',
+      'destructive',
+      'ring',
+      'radius',
+    ].map((name) => style.getPropertyValue(prefix + name).trim());
+  }
+  for (const theme of ['light', 'dark']) {
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: /admin@example.com/ }).click();
+      await page
+        .getByRole('menu')
+        .locator('button:has(svg.lucide-sun)')
+        .click();
+      await page.keyboard.press('Escape');
+    }
+    await expect(root).toHaveAttribute('data-theme', theme);
+    const host = await page.locator('html').evaluate(themeTokens, '--');
+    expect(await root.evaluate(themeTokens, '--lb-')).toEqual(host);
+    await expect(frame.locator('body')).toHaveCSS(
+      'background-color',
+      await page
+        .locator('body')
+        .evaluate((el) => getComputedStyle(el).backgroundColor),
+    );
+  }
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect
+    .poll(() => iframe.evaluate((el) => el.clientWidth))
+    .toBeLessThanOrEqual(360);
+  expect(await root.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  const delivery = frame.getByRole('tab', { name: 'Delivery' });
+  await delivery.press('ArrowRight');
+  await expect(frame.getByRole('tab', { name: 'History' })).toBeFocused();
+  await expect(frame.locator('.lb-empty')).toBeVisible();
+  await page.keyboard.press('Home');
+  await expect(delivery).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Tab');
+  await expect(frame.getByRole('textbox')).toHaveCSS('outline-style', 'solid');
+  await expect(frame.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  const toggle = frame.getByRole('switch');
+  // Layout helpers must respect the browser's native visibility semantics.
+  const switchInput = frame.locator('.lb-switch');
+  await switchInput.evaluate((el) => el.setAttribute('hidden', ''));
+  await expect(switchInput).toBeHidden();
+  await switchInput.evaluate((el) => el.removeAttribute('hidden'));
+  await page.emulateMedia({ forcedColors: 'active' });
+  await expect(toggle).toHaveCSS('appearance', 'auto');
+  await page.emulateMedia({ forcedColors: 'none' });
+  await expect(toggle).toHaveCSS('appearance', 'none');
+  await frame.locator('dialog').evaluate((el) => el.classList.add('lb-stack'));
+  await expect(frame.locator('dialog')).toBeHidden();
+  await toggle.press('Space');
+  await expect(toggle).not.toBeChecked();
+  const save = frame.getByRole('button', { name: 'Save changes' });
+  await save.click();
+  const dialog = frame.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await save.click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(frame.getByRole('status')).toHaveText('Saved');
+  await expect(frame.locator('.lb-badge')).toHaveText('Paused');
 });
 
 for (const pendingAsset of [false, true]) {

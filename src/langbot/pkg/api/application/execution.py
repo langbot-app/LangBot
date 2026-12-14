@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import contextlib
 import inspect
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Annotated, Any, Literal
 
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
@@ -37,8 +39,14 @@ class Output(BaseModel):
     __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
 
 
-def _input(model_name: str, /, **fields: Any) -> type[Input]:
-    return create_model(model_name, __base__=Input, **fields)
+class _HostInput(Input):
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        return cls.model_validate(payload).model_dump(exclude_unset=True)
+
+
+def _input(model_name: str, /, **fields: Any) -> type[_HostInput]:
+    return create_model(model_name, __base__=_HostInput, **fields)
 
 
 def _output(model_name: str, /, **fields: Any) -> type[Output]:
@@ -72,11 +80,15 @@ class WorkflowExecutionContext:
 @dataclass(frozen=True, slots=True)
 class ExecutionOperation:
     action: str
-    input_type: type[Input]
+    input_type: type[_HostInput]
     output_type: Any
     scope: Literal['plugin', 'run', 'plugin_or_run', 'runner_admin', 'workflow'] = 'plugin'
     side_effect: bool = False
     streaming: bool = False
+    allow_persistent_authorization: bool = field(default=False, kw_only=True)
+    error_details: Callable[[dict], dict | None] | None = field(default=None, kw_only=True)
+    # Standalone callbacks may share a transaction for placement and grant checks only.
+    shared_admission: bool = field(default=False, kw_only=True)
 
     @property
     def operation_id(self) -> str:
@@ -94,6 +106,76 @@ class ExecutionOperation:
             'output_schema': TypeAdapter(self.output_type).json_schema(),
         }
 
+
+def _fail(code: str, message: str, status: int = 400) -> None:
+    raise ApplicationAPIException(ApplicationAPIError(code, message, status))
+
+
+class ExecutionSetQueryVariableInput(_HostInput):
+    query_id: QueryID
+    key: Text
+    value: JsonValue
+    query_uuid: Text | None = None
+
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        try:
+            return super().host_payload(payload, context)
+        except ValidationError as exc:
+            if any('key' in err.get('loc', ()) for err in exc.errors()):
+                _fail('invalid_input', 'Query variable key must be a non-empty string')
+            raise
+
+
+class ExecutionPlatformInput(_HostInput):
+    bot_uuid: Text | None = None
+    action: Text
+    params: Object = {}
+    context_tool: str | None = None
+    file_ids: list[str] | None = None
+
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        data = super().host_payload(payload, context)
+        if context.run_id is None and not data.get('bot_uuid'):
+            _fail('invalid_input', 'bot_uuid is required outside a run')
+        return data
+
+
+class ExecutionCallToolInput(_HostInput):
+    tool_name: Text
+    parameters: Object = {}
+    tool_parameters: Object | None = None
+    session: Object | None = None
+    query_id: QueryID | None = None
+    query_uuid: Text | None = None
+
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        data = super().host_payload(payload, context)
+        if context.run_id is not None:
+            if 'tool_parameters' in data:
+                _fail('invalid_input', 'Run tool calls use parameters')
+            data.setdefault('parameters', {})
+        elif 'parameters' in data:
+            if 'tool_parameters' in data:
+                _fail('invalid_input', 'Supply either parameters or tool_parameters')
+            data['tool_parameters'] = data.pop('parameters')
+        return data
+
+
+def _box_export_error(data: dict) -> dict | None:
+    from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError
+
+    if 'error' not in data:
+        return None
+    try:
+        return {'error': AgentAPIError.model_validate(data['error']).model_dump(mode='json')}
+    except ValidationError:
+        _fail('invalid_output', 'Invalid Box export error details', 500)
+
+
+_runner_admin = partial(ExecutionOperation, scope='runner_admin', allow_persistent_authorization=True)
 
 # Only reviewed business actions are public; runtime setup/chunks/ping stay internal.
 Empty = _input('ExecutionEmptyInput')
@@ -114,6 +196,10 @@ ModelCall = _input(
     reasoning_config_override=(Object | None, None),
     # Monitoring attribution only; see EventContext.origin_attribution.
     origin_query_uuid=(Text | None, None),
+)
+TokenSuffix = _input('ExecutionTokenSuffix', start=(Nonnegative, ...), max_tokens=(Nonnegative, ...))
+CountTokens = create_model(
+    'ExecutionCountTokensInput', __base__=ModelCall, suffix=(TokenSuffix, None), history_budget=(Nonnegative, None)
 )
 Retrieval = _input(
     'ExecutionRetrievalInput',
@@ -176,6 +262,11 @@ RuntimeOutput = _output('ExecutionRuntimeOutput', runtime_id=(str, ...))
 EventOutput = _output('ExecutionEventOutput', event_id=(str, ...))
 SuccessOutput = _output('ExecutionSuccessOutput', success=(bool, ...))
 ToolOutput = _output('ExecutionToolResultOutput', tool_response=(JsonValue, ...)) | ResultOutput
+TokensOutput = (
+    _output('ExecutionHistoryTokensOutput', history_start=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensWithSuffixOutput', suffix_tokens=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensOutput', tokens=(int, ...))
+)
 StreamOutput = _output('ExecutionModelChunkOutput', chunk=(Object, ...)) | _output(
     'ExecutionModelUsageOutput', usage=(Object, ...)
 )
@@ -194,18 +285,7 @@ EXECUTION_OPERATIONS = (
         side_effect=True,
     ),
     ExecutionOperation('get_bot_uuid', Query, _output('ExecutionBotIDOutput', bot_uuid=(str, ...))),
-    ExecutionOperation(
-        'set_query_var',
-        _input(
-            'ExecutionSetQueryVariableInput',
-            query_id=(QueryID, ...),
-            key=(Text, ...),
-            value=(JsonValue, ...),
-            query_uuid=(Text | None, None),
-        ),
-        EmptyOutput,
-        side_effect=True,
-    ),
+    ExecutionOperation('set_query_var', ExecutionSetQueryVariableInput, EmptyOutput, side_effect=True),
     ExecutionOperation('get_query_var', QueryKey, ValueOutput),
     ExecutionOperation('get_query_vars', Query, _output('ExecutionVariablesOutput', vars=(Object, ...))),
     ExecutionOperation('create_new_conversation', Query, EmptyOutput, side_effect=True),
@@ -238,20 +318,7 @@ EXECUTION_OPERATIONS = (
         'plugin_or_run',
         True,
     ),
-    ExecutionOperation(
-        'call_platform_api',
-        _input(
-            'ExecutionPlatformInput',
-            bot_uuid=(Text | None, None),
-            action=(Text, ...),
-            params=(Object, {}),
-            context_tool=(str | None, None),
-            file_ids=(list[str] | None, None),
-        ),
-        ResultOutput,
-        'plugin_or_run',
-        True,
-    ),
+    ExecutionOperation('call_platform_api', ExecutionPlatformInput, ResultOutput, 'plugin_or_run', True),
     ExecutionOperation(
         'reply_stream',
         _input(
@@ -280,26 +347,12 @@ EXECUTION_OPERATIONS = (
         True,
     ),
     ExecutionOperation('get_llm_models', Empty, _output('ExecutionModelsOutput', llm_models=(list[str], ...))),
-    ExecutionOperation('count_tokens', ModelCall, _output('ExecutionTokensOutput', tokens=(int, ...)), 'plugin_or_run'),
+    ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run'),
     ExecutionOperation(
         'invoke_llm', ModelCall, _output('ExecutionModelOutput', message=(Object, ...)), 'plugin_or_run', True
     ),
     ExecutionOperation('invoke_llm_stream', ModelCall, StreamOutput, 'plugin_or_run', True, True),
-    ExecutionOperation(
-        'call_tool',
-        _input(
-            'ExecutionCallToolInput',
-            tool_name=(Text, ...),
-            parameters=(Object, {}),
-            tool_parameters=(Object | None, None),
-            session=(Object | None, None),
-            query_id=(QueryID | None, None),
-            query_uuid=(Text | None, None),
-        ),
-        ToolOutput,
-        'plugin_or_run',
-        True,
-    ),
+    ExecutionOperation('call_tool', ExecutionCallToolInput, ToolOutput, 'plugin_or_run', True),
     ExecutionOperation(
         'get_tool_detail',
         _input('ExecutionToolInput', tool_name=(Text, ...)),
@@ -317,12 +370,19 @@ EXECUTION_OPERATIONS = (
         ),
         EmptyOutput,
         'plugin_or_run',
-        True,
+        side_effect=True,
+        shared_admission=True,
     ),
     ExecutionOperation(
-        'get_binary_storage', Storage, _output('ExecutionStorageOutput', value_base64=(str, ...)), 'plugin_or_run'
+        'get_binary_storage',
+        Storage,
+        _output('ExecutionStorageOutput', value_base64=(str, ...)),
+        'plugin_or_run',
+        shared_admission=True,
     ),
-    ExecutionOperation('delete_binary_storage', Storage, EmptyOutput, 'plugin_or_run', True),
+    ExecutionOperation(
+        'delete_binary_storage', Storage, EmptyOutput, 'plugin_or_run', side_effect=True, shared_admission=True
+    ),
     ExecutionOperation(
         'get_binary_storage_keys',
         _input(
@@ -332,6 +392,7 @@ EXECUTION_OPERATIONS = (
         ),
         KeysOutput,
         'plugin_or_run',
+        shared_admission=True,
     ),
     ExecutionOperation(
         'get_config_file',
@@ -385,6 +446,7 @@ EXECUTION_OPERATIONS = (
             vector_weight=(float | None, 0.5),
         ),
         ResultsOutput,
+        shared_admission=True,
     ),
     ExecutionOperation(
         'vector_delete',
@@ -490,6 +552,7 @@ EXECUTION_OPERATIONS = (
         _output('ExecutionSteeringAckOutput', acknowledged=(list[str], ...), unknown=(list[str], ...)),
         'run',
         True,
+        allow_persistent_authorization=True,
     ),
     ExecutionOperation('state_get', State, ValueOutput, 'run'),
     ExecutionOperation(
@@ -568,7 +631,12 @@ EXECUTION_OPERATIONS = (
         'run',
     ),
     ExecutionOperation(
-        'export_box_files', _input('ExecutionExportBoxInput', paths=(list[str] | None, None)), ItemsOutput, 'run', True
+        'export_box_files',
+        _input('ExecutionExportBoxInput', paths=(list[str] | None, None)),
+        ItemsOutput,
+        'run',
+        True,
+        error_details=_box_export_error,
     ),
     ExecutionOperation(
         'register_run_output',
@@ -606,8 +674,8 @@ EXECUTION_OPERATIONS = (
         'run',
         True,
     ),
-    ExecutionOperation('run_get', TargetRun, RunOutput, 'runner_admin'),
-    ExecutionOperation(
+    _runner_admin('run_get', TargetRun, RunOutput),
+    _runner_admin(
         'run_list',
         _input(
             'ExecutionRunsInput',
@@ -617,10 +685,9 @@ EXECUTION_OPERATIONS = (
             limit=(Positive, 50),
         ),
         PageOutput,
-        'runner_admin',
     ),
-    ExecutionOperation('run_events_page', TargetPage, PageOutput, 'runner_admin'),
-    ExecutionOperation(
+    _runner_admin('run_events_page', TargetPage, PageOutput),
+    _runner_admin(
         'run_cancel',
         _input(
             'ExecutionCancelRunInput',
@@ -629,10 +696,9 @@ EXECUTION_OPERATIONS = (
             status_reason=(str | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_retry',
         _input(
             'ExecutionRetryRunInput',
@@ -641,10 +707,9 @@ EXECUTION_OPERATIONS = (
             status_reason=(str | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_resume',
         _input(
             'ExecutionResumeRunInput',
@@ -654,10 +719,9 @@ EXECUTION_OPERATIONS = (
             status_reason=(str | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_cancel_ack',
         _input(
             'ExecutionCancelAckInput',
@@ -667,10 +731,9 @@ EXECUTION_OPERATIONS = (
             expected_retry_count=(Nonnegative | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_append_result',
         _input(
             'ExecutionAppendResultInput',
@@ -687,10 +750,9 @@ EXECUTION_OPERATIONS = (
             claim_token=(str | None, None),
         ),
         JSONOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_finalize',
         _input(
             'ExecutionFinalizeRunInput',
@@ -705,16 +767,14 @@ EXECUTION_OPERATIONS = (
             claim_token=(str | None, None),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runner_list',
         _input('ExecutionRunnersInput', include_plugins=(list[str] | None, None), use_cache=(bool, True)),
         ItemsOutput,
-        'runner_admin',
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runtime_register',
         _input(
             'ExecutionRegisterRuntimeInput',
@@ -724,17 +784,15 @@ EXECUTION_OPERATIONS = (
             version=(str | None, None),
         ),
         RuntimeOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runtime_heartbeat',
         _input('ExecutionRuntimeHeartbeatInput', **RuntimeFields),
         RuntimeOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runtime_list',
         _input(
             'ExecutionRuntimesInput',
@@ -744,16 +802,14 @@ EXECUTION_OPERATIONS = (
             limit=(Positive, 50),
         ),
         PageOutput,
-        'runner_admin',
     ),
-    ExecutionOperation(
+    _runner_admin(
         'runtime_reconcile',
         _input('ExecutionRuntimeReconcileInput', stale_after_seconds=(float | None, None)),
         JSONOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_stats',
         _input(
             'ExecutionRunStatsInput',
@@ -762,10 +818,9 @@ EXECUTION_OPERATIONS = (
             end_time=(int | float | None, None),
         ),
         JSONOutput,
-        'runner_admin',
     ),
-    ExecutionOperation('runtime_stats', Empty, JSONOutput, 'runner_admin'),
-    ExecutionOperation(
+    _runner_admin('runtime_stats', Empty, JSONOutput),
+    _runner_admin(
         'runner_stats',
         _input(
             'ExecutionRunnerStatsInput',
@@ -774,9 +829,8 @@ EXECUTION_OPERATIONS = (
             limit=(Positive, 50),
         ),
         ItemsOutput,
-        'runner_admin',
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_claim',
         _input(
             'ExecutionClaimRunInput',
@@ -786,17 +840,15 @@ EXECUTION_OPERATIONS = (
             runner_ids=(list[str] | None, None),
         ),
         JSONOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_renew_claim',
         _input('ExecutionRenewClaimInput', **ClaimFields, lease_seconds=(Positive, 60)),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
-    ExecutionOperation(
+    _runner_admin(
         'run_release_claim',
         _input(
             'ExecutionReleaseClaimInput',
@@ -806,8 +858,7 @@ EXECUTION_OPERATIONS = (
             status=(Text, 'queued'),
         ),
         RunOutput,
-        'runner_admin',
-        True,
+        side_effect=True,
     ),
     ExecutionOperation(
         'list_application_operations',
@@ -825,6 +876,7 @@ EXECUTION_OPERATIONS = (
         _input(
             'ExecutionCallApplicationOperationInput',
             operation_id=(Text, ...),
+            model_selected=(bool, False),
             arguments=(Object, {}),
         ),
         _output(
@@ -841,10 +893,6 @@ if not hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT'):
     EXECUTION_OPERATIONS = tuple(op for op in EXECUTION_OPERATIONS if op.action != 'register_run_output')
 
 _BY_ID = {operation.operation_id: operation for operation in EXECUTION_OPERATIONS}
-
-
-def _fail(code: str, message: str, status: int = 400) -> None:
-    raise ApplicationAPIException(ApplicationAPIError(code, message, status))
 
 
 class ExecutionAPI:
@@ -866,6 +914,28 @@ class ExecutionAPI:
 
         return [operation.as_dict() for operation, _ in WORKFLOW_HANDLERS.values()]
 
+    def _admission_scope(self, context: ExecutionAPIContext, operation: ExecutionOperation):
+        if context.run_id is not None or not operation.shared_admission:
+            return contextlib.nullcontext()
+
+        from langbot_plugin.api.proxies.invocation import current_audit_correlation
+
+        # A rejected correlation finalizes its audit on entry. Leave even an
+        # expired parent to audit_action so that failure is recorded as usual.
+        try:
+            if current_audit_correlation() is not None:
+                return contextlib.nullcontext()
+        except RuntimeError:
+            return contextlib.nullcontext()
+        manager = getattr(self.ap, 'persistence_mgr', None)
+        if not callable(getattr(type(manager), 'tenant_uow', None)):
+            return contextlib.nullcontext()
+        # A nested UoW marks the caller's transaction rollback-only on a caught
+        # denial. Existing sessions already share the placement and grant reads.
+        if manager.current_session() is not None:
+            return contextlib.nullcontext()
+        return manager.tenant_uow(context.binding.workspace_uuid)
+
     @contextlib.asynccontextmanager
     async def _invocation(self, operation_id: str, context: ExecutionAPIContext, payload: dict, *, streaming: bool):
         operation = _BY_ID.get(operation_id)
@@ -884,22 +954,9 @@ class ExecutionAPI:
                 _fail('permission_denied', 'run_id is required', 400)
             _fail('permission_denied', 'This operation requires a trusted run context', 403)
         try:
-            data = operation.input_type.model_validate(payload).model_dump(exclude_unset=True)
-        except ValidationError as exc:
-            if operation.action == 'set_query_var' and any('key' in err.get('loc', ()) for err in exc.errors()):
-                _fail('invalid_input', 'Query variable key must be a non-empty string')
+            data = operation.input_type.host_payload(payload, context)
+        except ValidationError:
             _fail('invalid_input', f'Input does not match {operation.input_type.__name__}')
-        if operation.action == 'call_platform_api' and context.run_id is None and not data.get('bot_uuid'):
-            _fail('invalid_input', 'bot_uuid is required outside a run')
-        if operation.action == 'call_tool':
-            if context.run_id is not None:
-                if 'tool_parameters' in data:
-                    _fail('invalid_input', 'Run tool calls use parameters')
-                data.setdefault('parameters', {})
-            elif 'parameters' in data:
-                if 'tool_parameters' in data:
-                    _fail('invalid_input', 'Supply either parameters or tool_parameters')
-                data['tool_parameters'] = data.pop('parameters')
         handler = self._handler or getattr(getattr(self.ap, 'plugin_connector', None), 'handler', None)
         if handler is None or (
             operation.action not in handler.actions and operation.action not in getattr(handler, '_raw_actions', {})
@@ -911,55 +968,63 @@ class ExecutionAPI:
             _fail('invalid_authentication', 'Invalid installation binding', 401)
         token = handler._current_action_context.set(context.binding)
         try:
-            async with handler._tenant_action_scope(context.binding):
-                if context.from_handler:
-                    _, identity = await handler._require_plugin_action_context()
-                    await handler._require_active_action_context(context.binding)
-                else:
-                    try:
+            async with handler._tenant_action_scope(context.binding), contextlib.AsyncExitStack() as audit:
+                async with self._admission_scope(context, operation):
+                    if context.from_handler:
                         _, identity = await handler._require_plugin_action_context()
                         await handler._require_active_action_context(context.binding)
-                    except (TypeError, ValueError):
-                        _fail('permission_denied', 'Installation binding is invalid or stale', 403)
-                trusted_plugin_identity = f'{identity.plugin_author}/{identity.plugin_name}'
-                if context.claimed_identity is not None and context.claimed_identity != trusted_plugin_identity:
-                    _fail('permission_denied', 'Caller plugin identity does not match the installation binding', 403)
-                if context.run_id is not None:
-                    if 'query_id' in data or 'query_uuid' in data:
-                        _fail('invalid_input', 'A run context supplies its own query identity')
-                    from ...agent.runner.session_registry import get_session_registry
-                    from ...plugin.agent_run_support import _load_persistent_agent_run_session
-
-                    session = await get_session_registry().get(context.run_id)
-                    if session is None and (operation.scope == 'runner_admin' or operation.action == 'steering_ack'):
-                        session = await _load_persistent_agent_run_session(context.run_id, self.ap, operation.action)
-                    if (
-                        session is None
-                        or session['authorization'].get('workspace_id') != context.binding.workspace_uuid
-                        or session.get('plugin_identity') != trusted_plugin_identity
-                    ):
-                        _fail('permission_denied', 'Run does not belong to this installation Workspace', 403)
-                    data['run_id'] = context.run_id
-                data['caller_plugin_identity'] = trusted_plugin_identity
-                from .plugin_permissions import authorize_action
-                from .plugin_audit import audit_action
-
-                async with audit_action(self.ap, context.binding, operation.action, side_effect=operation.side_effect):
-                    await authorize_action(self.ap, context.binding, operation.action, data)
-                    action_handler = getattr(handler, '_raw_actions', {}).get(
-                        operation.action, handler.actions[operation.action]
-                    )
-                    from ...telemetry import usage
-
-                    retrieval_origin = 'plugin'
+                    else:
+                        try:
+                            _, identity = await handler._require_plugin_action_context()
+                            await handler._require_active_action_context(context.binding)
+                        except (TypeError, ValueError):
+                            _fail('permission_denied', 'Installation binding is invalid or stale', 403)
+                    trusted_plugin_identity = f'{identity.plugin_author}/{identity.plugin_name}'
+                    if context.claimed_identity is not None and context.claimed_identity != trusted_plugin_identity:
+                        _fail(
+                            'permission_denied', 'Caller plugin identity does not match the installation binding', 403
+                        )
                     if context.run_id is not None:
-                        processor_type = session['authorization'].get('processor_type')
-                        retrieval_origin = 'pipeline' if processor_type == 'pipeline' else 'agent'
-                    usage_token = usage.origin.set(retrieval_origin)
-                    try:
-                        yield operation, action_handler, data
-                    finally:
-                        usage.origin.reset(usage_token)
+                        if 'query_id' in data or 'query_uuid' in data:
+                            _fail('invalid_input', 'A run context supplies its own query identity')
+                        from ...agent.runner.session_registry import get_session_registry
+                        from ...plugin.agent_run_support import _load_persistent_agent_run_session
+
+                        session = await get_session_registry().get(context.run_id)
+                        if session is None and operation.allow_persistent_authorization:
+                            session = await _load_persistent_agent_run_session(
+                                context.run_id, self.ap, operation.action
+                            )
+                        if (
+                            session is None
+                            or session['authorization'].get('workspace_id') != context.binding.workspace_uuid
+                            or session.get('plugin_identity') != trusted_plugin_identity
+                        ):
+                            _fail('permission_denied', 'Run does not belong to this installation Workspace', 403)
+                        data['run_id'] = context.run_id
+                    data['caller_plugin_identity'] = trusted_plugin_identity
+                    from .plugin_permissions import authorize_action
+                    from .plugin_audit import audit_action
+
+                    await audit.enter_async_context(
+                        audit_action(self.ap, context.binding, operation.action, side_effect=operation.side_effect)
+                    )
+                    await authorize_action(self.ap, context.binding, operation.action, data)
+
+                action_handler = getattr(handler, '_raw_actions', {}).get(
+                    operation.action, handler.actions[operation.action]
+                )
+                from ...telemetry import usage
+
+                retrieval_origin = 'plugin'
+                if context.run_id is not None:
+                    processor_type = session['authorization'].get('processor_type')
+                    retrieval_origin = 'pipeline' if processor_type == 'pipeline' else 'agent'
+                usage_token = usage.origin.set(retrieval_origin)
+                try:
+                    yield operation, action_handler, data
+                finally:
+                    usage.origin.reset(usage_token)
         finally:
             handler._current_action_context.reset(token)
 
@@ -968,15 +1033,7 @@ class ExecutionAPI:
         if not isinstance(response, ActionResponse):
             _fail('invalid_output', 'Execution Host returned an invalid response', 500)
         if response.code != 0:
-            # The Host exposes structured Box export failures as a public error contract.
-            from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError
-
-            details = None
-            if operation.action == 'export_box_files' and 'error' in response.data:
-                try:
-                    details = {'error': AgentAPIError.model_validate(response.data['error']).model_dump(mode='json')}
-                except ValidationError:
-                    _fail('invalid_output', 'Invalid Box export error details', 500)
+            details = operation.error_details(response.data) if operation.error_details else None
             raise ApplicationAPIException(ApplicationAPIError('application_error', response.message, 400, details))
         try:
             result = TypeAdapter(operation.output_type).validate_python(response.data, strict=True)

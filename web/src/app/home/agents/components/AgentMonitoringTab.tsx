@@ -238,12 +238,14 @@ export default function AgentMonitoringTab({
     ),
   ];
   const stateLabel = (run: ProcessorRun) =>
-    t(
-      `agents.eventProcessor.status_${({ created: 'pending', claimed: 'queued' } as Record<string, string>)[run.status] ?? run.status}`,
-      {
-        defaultValue: run.status,
-      },
-    );
+    run.status === 'queued' && run.status_reason === 'agent_concurrency_limit'
+      ? t('agents.concurrencyQueued')
+      : t(
+          `agents.eventProcessor.status_${({ created: 'pending', claimed: 'queued' } as Record<string, string>)[run.status] ?? run.status}`,
+          {
+            defaultValue: run.status,
+          },
+        );
   const debugRun = (run: ProcessorRun) =>
     run.binding_id?.startsWith('debug:') || run.metadata.source === 'webui';
 
@@ -421,6 +423,17 @@ export default function AgentMonitoringTab({
                     </p>
                   </div>
                 </div>
+                {selected.metadata.runner_diagnostics && (
+                  <ProcessorPayload
+                    title={t('agents.monitoring.runnerDiagnostics', {
+                      runner: selected.runner_id,
+                      missing: Object.values(
+                        selected.metadata.runner_diagnostics.unavailable,
+                      ).reduce((sum, count) => sum + count, 0),
+                    })}
+                    value={selected.metadata.runner_diagnostics}
+                  />
+                )}
                 {failedStatuses.has(selected.status) && failureReason && (
                   <Alert variant="destructive">
                     <AlertDescription className={textClass}>

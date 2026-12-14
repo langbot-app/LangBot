@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
 from ..core import app
@@ -124,3 +126,8 @@ class SkillManager:
 
     def total_cached_skill_count(self) -> int:
         return sum(len(skills) for skills in self._skills_by_scope.values())
+
+    def iter_cached_skill_counts(self) -> Iterator[tuple[str, int]]:
+        """Yield the Workspace and number of skills for each loaded scope."""
+        for (_, workspace_uuid, _), skills in self._skills_by_scope.items():
+            yield workspace_uuid, len(skills)

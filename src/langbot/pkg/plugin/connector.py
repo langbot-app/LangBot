@@ -13,6 +13,7 @@ import json
 import math
 import time
 import uuid
+import weakref
 from typing import Any
 import typing
 import os
@@ -35,6 +36,7 @@ from .errors import (
     MarketplacePluginVersionNotFoundError,
 )
 from .archive import inspect_plugin_archive_metadata
+from .config_coercion import coerce_plugin_config
 from .certification import (
     AdmissionDisposition,
     PluginCertificationFacts,
@@ -323,6 +325,20 @@ def _select_marketplace_plugin_version(
     )
 
 
+class _WorkspaceSyncCache(dict[tuple[str, str, int, str, int], tuple[int, list[persistence_plugin.PluginSetting]]]):
+    """A child task may reuse a cache hit, but must own its writes."""
+
+    def __init__(self, owner: asyncio.Task):
+        super().__init__()
+        self.owner = weakref.ref(owner)
+        # Completed tasks retain their Context for inspection. Keep the callback
+        # itself out of the request context and release its settings on completion.
+        owner.add_done_callback(self._release, context=contextvars.Context())
+
+    def _release(self, _task: asyncio.Task) -> None:
+        self.clear()
+
+
 class PluginRuntimeConnector(ManagedRuntimeConnector):
     """Plugin runtime connector"""
 
@@ -369,9 +385,7 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         self._workspace_installations: dict[str, set[str]] = {}
         self._installation_failures: dict[str, dict[str, str]] = {}
         self._workspace_sync_revision = 0
-        self._workspace_sync_cache: contextvars.ContextVar[
-            dict[tuple[str, str, int, str, int], tuple[int, list[persistence_plugin.PluginSetting]]] | None
-        ] = contextvars.ContextVar(
+        self._workspace_sync_cache: contextvars.ContextVar[_WorkspaceSyncCache | None] = contextvars.ContextVar(
             f'{self.__class__.__name__}_{id(self)}_workspace_sync_cache',
             default=None,
         )
@@ -390,11 +404,17 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             'missing_artifacts': 0,
         }
 
+    def installation_count(self, workspace_uuid: str) -> int:
+        """Count projected installations, including disabled plugins, without a Runtime call."""
+        return len(self._workspace_installations.get(workspace_uuid, ()))
+
     def _invalidate_workspace_caches(self, workspace_uuid: str | None = None) -> None:
         """Invalidate request-local synchronization observations."""
 
         self._workspace_sync_revision += 1
-        self._workspace_sync_cache.set({})
+        cache = self._workspace_sync_cache.get()
+        if cache is not None:
+            cache.clear()
 
     @staticmethod
     def _workspace_sync_cache_key(execution_context: ExecutionContext) -> tuple[str, str, int, str, int] | None:
@@ -434,14 +454,23 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         if desired_ids != known_ids:
             return None
         for setting in runtime_settings:
-            desired = self._known_desired_states.get(setting.installation_uuid)
-            if desired is None or setting.installation_uuid in self._installation_failures:
-                return None
-            if desired.enabled != setting.enabled or desired.binding != self._binding_from_setting(
-                execution_context, setting
-            ):
+            if self._matching_runtime_binding(execution_context, setting) is None:
                 return None
         return settings
+
+    def _matching_runtime_binding(
+        self, execution: ExecutionContext, setting: persistence_plugin.PluginSetting
+    ) -> InstallationBinding | None:
+        desired = self._known_desired_states.get(setting.installation_uuid)
+        if (
+            desired is None
+            or setting.installation_uuid in self._installation_failures
+            or desired.enabled != setting.enabled
+            or desired.binding != self._binding_from_setting(execution, setting)
+            or desired.execution_mode != self._execution_mode_from_setting(setting)
+        ):
+            return None
+        return desired.binding
 
     def _cache_workspace_settings(
         self,
@@ -451,9 +480,12 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         key = self._workspace_sync_cache_key(execution_context)
         if key is None or settings is None:
             return
+        task = asyncio.current_task()
+        if task is None:
+            return
         cache = self._workspace_sync_cache.get()
-        if cache is None:
-            cache = {}
+        if cache is None or cache.owner() is not task:
+            cache = _WorkspaceSyncCache(task)
             self._workspace_sync_cache.set(cache)
         cache.clear()
         cache[key] = (self._workspace_sync_revision, settings)
@@ -1770,15 +1802,93 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
             bindings.append(self._binding_from_setting(execution_context, setting))
         return bindings
 
+    async def _ready_retrieval_settings(
+        self, context: ExecutionContext
+    ) -> tuple[ExecutionContext, list[persistence_plugin.PluginSetting]] | None:
+        """Read placement and installations together for an already synchronized workspace."""
+        if (
+            context.query_uuid
+            or not self.is_enable_plugin
+            or not self._runtime_available()
+            or self._state_lock.locked()
+            or not self._workspace_installations.get(context.workspace_uuid)
+        ):
+            return None
+
+        revision = self._workspace_sync_revision
+        handler = self.handler
+        tenant_uow = getattr(getattr(self.ap, 'persistence_mgr', None), 'tenant_uow', None)
+        if not callable(tenant_uow):
+            return None
+        async with tenant_uow(require_workspace_uuid(context)) as uow:
+            execution = await self._validate_execution_context(context)
+            # Configuration, grants and manifest permission snapshots are not
+            # dispatch inputs. Host callbacks still read the live grants.
+            plugin = persistence_plugin.PluginSetting.__table__.c
+            statement = sqlalchemy.select(
+                plugin.plugin_author,
+                plugin.plugin_name,
+                plugin.installation_uuid,
+                plugin.runtime_revision,
+                plugin.artifact_digest,
+                plugin.enabled,
+                plugin.install_info,
+                plugin.tombstoned_at,
+            ).where(plugin.workspace_uuid == execution.workspace_uuid)
+            rows = (await uow.execute(statement)).mappings().all()
+
+        # An unlocked read may only confirm existing state. Reconciliation must
+        # always re-read under the install/remove lock before changing anything.
+        if (
+            self._state_lock.locked()
+            or self._workspace_sync_revision != revision
+            or not self._runtime_available()
+            or self.handler is not handler
+        ):
+            return None
+        settings = [persistence_plugin.PluginSetting(**row) for row in rows]
+        active = [setting for setting in settings if setting.tombstoned_at is None]
+        known = self._workspace_installations.get(execution.workspace_uuid)
+        if {setting.installation_uuid for setting in active} != known:
+            return None
+        for setting in active:
+            # An interrupted apply can leave the handler ahead of the connector.
+            binding = self._matching_runtime_binding(execution, setting)
+            if binding is None or not handler.has_installation_binding(
+                binding, plugin_author=setting.plugin_author, plugin_name=setting.plugin_name
+            ):
+                return None
+        self._execution_context.set(execution)
+        return execution, settings
+
     async def _setting_for_plugin(
         self,
         plugin_author: str,
         plugin_name: str,
         *,
         require_enabled: bool = False,
+        context: ExecutionContext | None = None,
     ) -> tuple[ExecutionContext, persistence_plugin.PluginSetting]:
-        execution_context = await self._current_execution_context()
-        settings = await self._load_workspace_settings(execution_context)
+        settings = None
+        if context is None:
+            execution_context = await self._current_execution_context()
+        elif ready := await self._ready_retrieval_settings(context):
+            execution_context, settings = ready
+        else:
+            revision = self._workspace_sync_revision
+            execution_context, settings = await self._prepare_workspace_context(context)
+            if not self.is_enable_plugin:
+                # Preparation skips disabled runtimes. Preserve the 503 before looking up the installation.
+                self._runtime_handler()
+            # Only reuse a fresh read from this dispatch. A query cache hit may
+            # predate revocation, and reconciliation can wait on Runtime RPCs.
+            if (
+                self._workspace_sync_cache_key(execution_context) is not None
+                or revision != self._workspace_sync_revision
+            ):
+                settings = None
+        if settings is None:
+            settings = await self._load_workspace_settings(execution_context)
         for setting in settings:
             if setting.plugin_author == plugin_author and setting.plugin_name == plugin_name:
                 if require_enabled and getattr(setting, 'tombstoned_at', None):
@@ -1798,11 +1908,13 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         plugin_name: str,
         *,
         require_enabled: bool = True,
+        context: ExecutionContext | None = None,
     ) -> InstallationBinding:
         execution_context, setting = await self._setting_for_plugin(
             plugin_author,
             plugin_name,
             require_enabled=require_enabled,
+            context=context,
         )
         if self.runtime_profile == 'oss_dev' and (
             not isinstance(setting.install_info, dict)
@@ -3256,6 +3368,8 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
     async def set_plugin_config(self, plugin_author: str, plugin_name: str, config: dict[str, Any]) -> dict[str, Any]:
         runtime_handler = self._runtime_handler()
         execution_context, setting = await self._setting_for_plugin(plugin_author, plugin_name)
+        install_info = setting.install_info if isinstance(setting.install_info, dict) else {}
+        config = coerce_plugin_config(config, install_info.get('_manifest'))
         next_revision = setting.runtime_revision + 1
         statement = (
             sqlalchemy.update(persistence_plugin.PluginSetting)
@@ -4116,16 +4230,19 @@ class PluginRuntimeConnector(ManagedRuntimeConnector):
         with runtime_handler.installation_scope(binding):
             return await runtime_handler.rag_on_kb_delete(plugin_author, plugin_name, kb_id)
 
-    async def call_rag_retrieve(self, plugin_id: str, retrieval_context: dict[str, Any]) -> dict[str, Any]:
+    async def call_rag_retrieve(
+        self, plugin_id: str, retrieval_context: dict[str, Any], *, context: ExecutionContext
+    ) -> dict[str, Any]:
         """Call plugin to retrieve knowledge.
 
         Args:
             plugin_id: Target plugin ID (author/name).
             retrieval_context: RetrievalContext data.
+            context: Trusted Workspace execution context for this retrieval.
         """
         plugin_author, plugin_name = self._parse_plugin_id(plugin_id)
+        binding = await self._target_binding(plugin_author, plugin_name, context=context)
         runtime_handler = self._runtime_handler()
-        binding = await self._target_binding(plugin_author, plugin_name)
         with runtime_handler.installation_scope(binding):
             return await runtime_handler.retrieve_knowledge(plugin_author, plugin_name, '', retrieval_context)
 

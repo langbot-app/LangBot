@@ -124,6 +124,13 @@ const zhHant = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'Box 未啟用',
+    enableHint:
+      '如需使用 Box，請聯絡執行個體管理員將 data/config.yaml 中的 box.enabled 設為 true，並重新啟動 LangBot。',
+    noneDetected: '未偵測到執行環境',
+    runtimeHint:
+      'Box 已啟用。請確認 Box 執行階段已啟動並連線至 LangBot，然後重新偵測。',
+    cloudHint: '請稍後重新偵測，或聯絡平台管理員。',
     available: '可用',
     activeBadge: '使用中',
     selectTitle: '選擇執行環境',
@@ -183,6 +190,19 @@ const zhHant = {
     current: '目前生效：{{backend}}',
     unsaved: '尚未儲存',
     configureE2b: '設定 E2B',
+    e2bModes: {
+      platformCheckHint: '僅檢查連線，不會建立沙箱或扣除積分。',
+      title: 'E2B 來源模式',
+      platformTitle: 'LangBot 官方雲沙盒',
+      platformDesc: '平台託管 CubeSandbox，免填金鑰，按秒扣除工作區積分。',
+      customTitle: '自有 E2B（BYO）',
+      customDesc: '使用自有 E2B / CubeSandbox 位址與金鑰，不消耗平台積分。',
+      platformSummary:
+        '預設規格：{{cpus}} 核 / {{gib}} GiB · 費率：{{perSec}} 積分/秒（{{perHour}} 積分/小時）',
+      platformPolicy:
+        '首次啟動最低計費 {{minSeconds}} 秒（續計按實際秒數） · 最低啟動餘額 {{minBalance}} 積分',
+      billingRulesLink: '檢視沙箱計費規則',
+    },
     apiUrl: 'API 位址',
     sandboxUrl: '沙盒服務位址',
     template: '範本',
@@ -1287,6 +1307,9 @@ const zhHant = {
     spaceLoginProcessing: '正在透過 LangBot 帳號登入',
     spaceLoginProcessingDescription: '請稍候，正在完成登入...',
     spaceLoginSuccessDescription: '正在跳轉到 LangBot...',
+    desktopHandoffTitle: '已在 LangBot Desktop 中登入',
+    desktopHandoffDescription: '可以關閉此頁面，回到 LangBot Desktop 繼續。',
+    desktopLauncherOpening: '正在開啟 LangBot...',
     spaceLoginError: '登入失敗',
     spaceLoginNoCode: '缺少授權碼',
     backToLogin: '返回登入',
@@ -2517,6 +2540,8 @@ const zhHant = {
     layout: {
       platformTools: '平台工具',
       hostTools: '插件與 MCP 工具',
+      skillActivationHint:
+        '還需勾選 activate 工具，Agent 才能讀取所選技能的使用說明。',
       toolsSheetDescription: '儲存 Agent 後生效。',
     },
     apiToolsSelectAll: '全選',
@@ -2529,6 +2554,8 @@ const zhHant = {
       autoRefreshLabel: '定時重新整理',
       autoRefreshOff: '定時重新整理：關閉',
       autoRefreshEvery: '每 {{seconds}} 秒重新整理',
+      runnerDiagnostics:
+        '{{runner}} 執行能力與授權 · {{missing}} 項所選資源無法使用',
       runStatus: '執行狀態',
       toolCalls: '工具呼叫',
       delivery: '訊息傳送',
@@ -2761,9 +2788,18 @@ const zhHant = {
     basicInfoDescription: '設定名稱、圖示和描述',
     runnerSettings: '執行器',
     advanced: '進階',
+    instructionsTitle: '預設指令',
+    instructionsPreview: '預覽',
+    instructionsPlaceholder:
+      '寫下這個 Agent 的職責、目標和輸出要求，支援 Markdown。',
+    instructionsEmpty: '還沒有可預覽的內容。',
     eventsAndTools: '事件與工具',
     eventsAndToolsDescription: '設置觸發範圍和可用工具。',
     bindableEvents: '可綁定事件範圍',
+    concurrencyTitle: '同時執行上限',
+    concurrencyHint:
+      '設定這個 Agent 最多可同時處理幾項任務（1–64）。達到上限後，新任務會排隊等候。設為 0 表示不限制。',
+    concurrencyQueued: '正在排隊中',
     bindableEventsDescription:
       '限制此 Agent 可被機器人事件路由選擇的事件範圍。通常保持預設即可。',
     configuredEvents: '已添加事件',
@@ -4889,6 +4925,7 @@ const zhHant = {
       ok: '成功',
       denied: '被拒絕',
       error: '失敗',
+      unknown: '結果未知',
     },
     actions: {
       content_publish: '分享內容到 Space',

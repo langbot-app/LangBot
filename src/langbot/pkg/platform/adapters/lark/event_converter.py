@@ -157,10 +157,12 @@ class LarkEventConverter(abstract_platform_adapter.AbstractEventConverter):
             chat_id = getattr(message, 'chat_id', '') or chat_id
             group = platform_entities.UserGroup(id=chat_id, name='')
 
+        thread_id = getattr(message, 'thread_id', None)
         return platform_events.MessageReceivedEvent(
             type='message.received',
             adapter_name=ADAPTER_NAME,
             message_id=getattr(message, 'message_id', ''),
+            thread_id=str(thread_id) if thread_id not in (None, '') else None,
             message_chain=message_chain,
             sender=sender,
             chat_type=chat_type,

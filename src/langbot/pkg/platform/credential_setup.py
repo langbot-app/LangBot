@@ -398,10 +398,25 @@ class CredentialSetupService:
 
                         loop.call_soon_threadsafe(_update)
 
+                    def on_status(upstream_status: str):
+                        # The phone can stop a login (risk prompt, pairing code,
+                        # redirect) while this poll keeps answering; the status
+                        # name is the only trace of where a login got stuck.
+                        if session.get('upstream_status') == upstream_status:
+                            return
+                        session['upstream_status'] = upstream_status
+                        self.ap.logger.info(
+                            'WeChat QR login %s: upstream status %s after %.0fs',
+                            session_id[:8],
+                            upstream_status,
+                            time.time() - session['created_at'],
+                        )
+
                     result = await client.login(
                         max_retries=1,
                         poll_timeout_ms=180_000,
                         on_qrcode=on_qrcode,
+                        on_status=on_status,
                     )
                     session['status'] = 'success'
                     session['token'] = result.token
@@ -416,6 +431,13 @@ class CredentialSetupService:
                         session['status'] = 'error'
                         session['error'] = error_message
                 finally:
+                    self.ap.logger.info(
+                        'WeChat QR login %s: ended %s (last upstream status %s) after %.0fs',
+                        session_id[:8],
+                        session['status'],
+                        session.get('upstream_status'),
+                        time.time() - session['created_at'],
+                    )
                     await client.close()
 
             task = _start_adapter_session_task(

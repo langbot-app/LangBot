@@ -53,6 +53,15 @@ jobs:
             echo "::warning::Context7 refresh skipped: the library was refreshed recently."
             exit 0
           fi
+
+          # Handle Context7 libraries exceeding the automatic refresh size limit.
+          if [ "$code" = "403" ] && \
+            grep -Fqi 'exceeds the size limit for automatic refresh' \
+              "$RUNNER_TEMP/refresh.json"; then
+            echo "::warning::Context7 automatic refresh is unavailable for this oversized library."
+            echo "::warning::A manual refresh must be requested from Context7."
+            exit 0
+          fi
           if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
             echo "Context7 refresh failed with HTTP $code" >&2
             exit 1

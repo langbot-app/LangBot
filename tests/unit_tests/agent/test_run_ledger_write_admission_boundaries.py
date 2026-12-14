@@ -14,6 +14,7 @@ from langbot.pkg.agent.runner import run_ledger_store as ledger_module
 from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.entity.persistence.agent_run import AgentRun, AgentRuntime
 from langbot.pkg.entity.persistence.base import Base
+from langbot.pkg.entity.persistence.resource_url import ResourceURL
 
 
 UTC = datetime.timezone.utc
@@ -50,6 +51,81 @@ async def test_append_event_replays_same_sequence_without_duplication(store):
     assert replay['source'] == 'runner'
     events, *_ = await store.page_run_events(run_id='run-event')
     assert [event['sequence'] for event in events] == [1]
+
+
+@pytest.mark.asyncio
+async def test_delta_renews_deadline_without_pre_reads_and_replay_has_no_effect(store, monkeypatch):
+    await store.create_run(run_id='delta', event_id=None, binding_id=None, runner_id='runner')
+    notify = Mock()
+    monkeypatch.setattr(ledger_module.inflight_hub, 'notify_run', notify)
+    reads = []
+
+    def track_reads(conn, cursor, statement, parameters, context, many):
+        if statement.lstrip().upper().startswith('SELECT'):
+            reads.append(statement)
+
+    engine = store.engine.sync_engine
+    sqlalchemy.event.listen(engine, 'before_cursor_execute', track_reads)
+    try:
+        first = await store.append_event(
+            run_id='delta', sequence=1, event_type='message.delta', data={'text': 'one'}, deadline_at=1_900_000_000_000
+        )
+    finally:
+        sqlalchemy.event.remove(engine, 'before_cursor_execute', track_reads)
+    assert reads == []
+    replay = await store.append_event(
+        run_id='delta', sequence=1, event_type='message.delta', data={'text': 'two'}, deadline_at=1_900_000_009
+    )
+    assert replay == first
+    assert (await store.get_run('delta'))['deadline_at'] == 1_900_000_000
+    notify.assert_called_once_with('delta', 'message.delta')
+
+
+@pytest.mark.asyncio
+async def test_delta_with_unchanged_deadline_preserves_run_timestamp(store, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(ledger_module, '_utc_now', lambda: FIXED_NOW)
+        await store.create_run(
+            run_id='fixed', event_id=None, binding_id=None, runner_id='runner', deadline_at=1_900_000_000
+        )
+
+    await store.append_event(run_id='fixed', sequence=1, event_type='message.delta', deadline_at=1_900_000_000)
+    assert (await store.get_run('fixed'))['updated_at'] == _epoch(FIXED_NOW)
+
+
+@pytest.mark.asyncio
+async def test_deadline_update_failure_rolls_back_event_and_suppresses_notification(store, monkeypatch):
+    await store.create_run(run_id='rollback', event_id=None, binding_id=None, runner_id='runner')
+    notify = Mock()
+    monkeypatch.setattr(ledger_module.inflight_hub, 'notify_run', notify)
+
+    async def fail_renewal(*args):
+        raise RuntimeError('renewal failed')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ledger_module.run_ledger, 'update_deadline', fail_renewal)
+        with pytest.raises(RuntimeError, match='renewal failed'):
+            await store.append_event(run_id='rollback', sequence=1, event_type='message.delta', deadline_at=1234)
+    assert (await store.page_run_events(run_id='rollback'))[0] == []
+    notify.assert_not_called()
+    await store.append_event(run_id='rollback', sequence=1, event_type='message.delta', deadline_at=1234)
+    notify.assert_called_once_with('rollback', 'message.delta')
+
+
+@pytest.mark.asyncio
+async def test_replayed_event_cannot_publish_new_resource_urls(store):
+    await store.create_run(run_id='media', event_id=None, binding_id=None, runner_id='runner')
+    event = await store.append_event(
+        run_id='media', sequence=1, event_type='message.completed', data={'url': 'https://example.com/first'}
+    )
+    assert (
+        await store.append_event(
+            run_id='media', sequence=1, event_type='message.completed', metadata={'url': 'https://example.com/retry'}
+        )
+        == event
+    )
+    async with store.engine.connect() as conn:
+        assert (await conn.scalars(sqlalchemy.select(ResourceURL.url))).all() == ['https://example.com/first']
 
 
 @pytest.mark.asyncio

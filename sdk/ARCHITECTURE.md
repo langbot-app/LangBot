@@ -423,6 +423,14 @@ APIs (`get_box_status`, `list_boxes`, `acquire_box`) and run-bound operations
 owns atomic capacity enforcement and container reuse/lifecycle. Reusing an existing
 Box is allowed when no additional capacity remains.
 
+[Durable workspace storage](src/langbot_plugin/box/workspace_storage.py) separates
+local directories and operator-mounted volumes from the sandbox execution backend.
+The Runtime retains session ownership, turn release and checkpoint coordination.
+A mounted provider verifies exclusive access, mount identity and native quotas.
+Its feature name must match in INIT and status. A failed mount never selects
+local storage. See the [storage contract](../dev-docs/review/box-architecture.md)
+and [provider tests](tests/box/test_workspace_storage.py).
+
 Transfer payloads are assembled through private, inode-bound staging files and are
 published with no-overwrite links only after the final chunk succeeds. Durable owner
 records include the published payload device/inode identity, so reads and deletion

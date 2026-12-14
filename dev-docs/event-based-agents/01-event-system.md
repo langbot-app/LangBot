@@ -87,9 +87,14 @@ class MessageReceivedEvent(Event):
     chat_id: typing.Union[int, str]
     """会话 ID（私聊为对方用户 ID，群聊为群 ID）"""
 
+    thread_id: str | None = None
+    """平台明确提供的线程或话题 ID，私聊和群聊均可携带"""
+
     group: typing.Optional[Group] = None
     """群信息（仅群聊时存在）"""
 ```
+
+适配器将平台提供的线程或话题 ID 转为字符串。普通消息和旧版事件可省略该字段，默认值为 `None`。该字段仅描述收到的消息，`chat_id`、`AgentEventEnvelope.thread_id`、Runner 会话作用域及发送和回复策略保持不变。
 
 与现有类型的映射关系：
 - `chat_type == "private"` → 等价于现有 `FriendMessage`
@@ -454,26 +459,30 @@ class PlatformSpecificEvent(Event):
 
 下表标注各通用事件在主要平台上的支持情况：
 
-| 事件 | Telegram | Discord | OneBot(QQ) | 飞书 | 钉钉 | Slack | 微信 | LINE | KOOK |
-|------|----------|---------|-----------|------|------|-------|------|------|------|
-| `message.received` | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| `message.edited` | Y | Y | N | Y | N | Y | N | N | Y |
-| `message.deleted` | Y | Y | Y | Y | N | Y | Y | N | Y |
-| `message.reaction` | Y | Y | Y | Y | Y | Y | N | N | Y |
-| `feedback.received` | N | N | N | Y | N | N | Y | N | N |
-| `group.member_joined` | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| `group.member_left` | Y | Y | Y | Y | Y | Y | Y | Y | Y |
-| `group.member_banned` | Y | Y | Y | N | N | N | N | N | N |
-| `group.info_updated` | Y | Y | Y | Y | Y | Y | N | N | Y |
-| `friend.request_received` | N | Y | Y | N | N | N | Y | Y | Y |
-| `friend.added` | N | Y | Y | N | N | N | Y | Y | N |
-| `bot.invited_to_group` | Y | Y | Y | Y | Y | Y | Y | N | Y |
-| `bot.removed_from_group` | Y | Y | Y | Y | N | N | Y | N | Y |
-| `bot.muted` | Y | N | Y | N | N | N | N | N | N |
-| `bot.unmuted` | Y | N | Y | N | N | N | N | N | N |
-| `platform.specific` | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| 事件 | Telegram | Discord | OneBot(QQ) | 飞书 | 钉钉 | Slack | 微信 | LINE | KOOK | WhatsApp |
+|------|----------|---------|-----------|------|------|-------|------|------|------|----------|
+| `message.received` | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| `message.edited` | Y | Y | N | Y | N | Y | N | N | Y | N |
+| `message.deleted` | Y | Y | Y | Y | N | Y | Y | N | Y | N |
+| `message.reaction` | Y | Y | Y | Y | Y | Y | N | N | Y | Y |
+| `feedback.received` | N | N | N | Y | N | N | Y | N | N | N |
+| `group.member_joined` | Y | Y | Y | Y | Y | Y | Y | Y | Y | N |
+| `group.member_left` | Y | Y | Y | Y | Y | Y | Y | Y | Y | N |
+| `group.member_banned` | Y | Y | Y | N | N | N | N | N | N | N |
+| `group.info_updated` | Y | Y | Y | Y | Y | Y | N | N | Y | N |
+| `friend.request_received` | N | Y | Y | N | N | N | Y | Y | Y | N |
+| `friend.added` | N | Y | Y | N | N | N | Y | Y | N | N |
+| `bot.invited_to_group` | Y | Y | Y | Y | Y | Y | Y | N | Y | N |
+| `bot.removed_from_group` | Y | Y | Y | Y | N | N | Y | N | Y | N |
+| `bot.muted` | Y | N | Y | N | N | N | N | N | N | N |
+| `bot.unmuted` | Y | N | Y | N | N | N | N | N | N | N |
+| `platform.specific` | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y |
 
 > 注：此表为初步评估，具体以各平台 SDK/API 文档为准，实施时逐个确认。
+
+> `message.received` 的可选字段 `thread_id` 来自 [Slack](adapters/slack.md) 的 `thread_ts`、[飞书](adapters/lark.md) 的 `thread_id` 或 [Telegram](adapters/telegram.md) 话题消息（`is_topic_message=True`）的 `message_thread_id`。
+
+> 注：WhatsApp（`whatsapp-omni`）另外在 manifest 中声明 `interaction.callback`，该事件不在本表的通用事件行内；其状态与限制见 [WhatsApp 适配器记录](adapters/whatsapp.md)。
 
 ## 5. 事件生命周期
 

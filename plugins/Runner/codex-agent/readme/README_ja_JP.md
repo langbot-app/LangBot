@@ -4,6 +4,10 @@
 
 Codex CLI を LangBot Runner として実行します。
 
+## スケジュール実行
+
+Core のスケジューラーから `schedule.triggered` を受けると、Runner は依頼内容と依頼元をユーザーレベルのデータとしてこのターンに渡します。ツールや権限は追加されません。内部タスクでは成果だけを返すよう求めます。スケジューラーが無応答を許可した場合のみ、モデルに `[NO_REPLY]` を案内します。無人実行の前に実行アカウントと作業ディレクトリを確認してください。ローカルスレッド管理は承認済みの個人チャット専用で、スケジュール実行には対応していません。
+
 ## パッケージ情報
 
 - **Runner ID**: `plugin:langbot-team/CodexAgent/default`
@@ -35,6 +39,8 @@ Codex CLI を LangBot Runner として実行します。
 | `timeout` | `integer` | いいえ | `300` |
 | `streaming` | `boolean` | いいえ | true |
 | `reuse-session` | `boolean` | いいえ | true |
+| `desktop-owners-json` | `string` | いいえ | `""` |
+| `desktop-queue` | `boolean` | いいえ | false |
 | `approval-policy` | `select` | いいえ | `never` |
 | `sandbox-mode` | `select` | いいえ | `danger-full-access` |
 | `knowledge-bases` | `knowledge-base-multi-selector` | いいえ | `[]` |
@@ -63,3 +69,11 @@ Codex CLI を LangBot Runner として実行します。
 
 
 > Shared runtime / daemon upgrade: [required setup and safety contract](../README.md#shared-worker-candidate--daemon-upgrade). Shared 模式必须配置独立强 token 和端口；默认本地工作目录为 `/data/workspace`。请同时升级 daemon.py 与完整 pkg 目录；旧客户端不兼容。
+
+## 個人チャットでローカルスレッドを再開する
+
+専用のローカル環境で、所有者本人だけに許可してください。指定したアカウントから作業ディレクトリ外のプロジェクトにもアクセスできます。ボットの許可リストを有効にし、メッセージの集約を無効にします。
+
+セッション再利用を有効にし、モデルを空欄、推論の強度・サンドボックス・承認を `inherit` に設定します。LangBot リソースと追加の MCP サーバーを無効にします。`desktop-owners-json` にボット UUID と送信者 ID の対応を `{"bot-uuid":"sender-id"}` の形式で指定します。空欄で無効になります。
+
+`/sessions` で検索し、30 分以内に `/resume 2` で選択します。`/current` で確認し、`/back` で戻り、`/codex new` で次のメッセージから新規スレッドを開始します。`/models`、`/codex model`、`/effort high`、`/fast off` で設定を確認・変更できます。同じスレッドの設定は端末間で共有されます。`desktop-queue` を有効にすると、スレッドを開いているクライアントの権限で通常のメッセージを処理できます。結果が不明な場合は再送前に元のスレッドを確認してください。

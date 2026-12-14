@@ -77,3 +77,10 @@ When you choose **Trigger event (advanced)**, the button settings show an Event 
 News, image, voice and video material buttons from the WeChat web console cannot be imported through the API. They are marked as an unsupported type after import and must be changed to another action before the menu can be synced to WeChat.
 If syncing fails, the page shows the WeChat error code and an explanation. Common causes: the server outbound IP is not in the API IP whitelist (`40164`), the account has no custom menu API permission (`48001`, typical for unverified subscription accounts), or the mini program is not linked to the account (`85005`).
 Plugins and Agents can also manage the menu through `call_platform_api` with `menu.get`, `menu.import_console`, `menu.publish` and `menu.delete`. The legacy adapter has no menu editor; switch to the new adapter to use it.
+
+## Activity notices
+Chat activity notices follow the configured Official Account mode:
+- `auto`: send progress directly through customer service messaging, without falling back to the answer queue. At most two notices are attempted per inbound message, at least five seconds apart. An unavailable or failed send stops further notices for that message; final replies retain their normal delivery and queue fallback.
+- `passive`: retain the existing loading message. Tool/search notices never enter the next-message answer queue.
+- `drop`: reserve the callback response for the answer. Activity notices do not replace the answer or write to the callback response cache.
+Turning on activity notices does not grant customer service messaging permissions.

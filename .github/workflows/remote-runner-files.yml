@@ -1,6 +1,7 @@
 name: Remote Runner file exchange
 
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'plugins/Runner/**'

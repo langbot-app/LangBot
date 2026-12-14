@@ -292,11 +292,24 @@ class TestListRunners:
         plugin = create_mock_plugin(
             "test-author", "test-plugin", [("default", MockRunner())]
         )
-        plugin.components[0].manifest.spec["resume"] = True
+        plugin.components[0].manifest.spec.update(
+            resume=True,
+            resume_checkpoint="committed_events",
+            resume_questions=True,
+            capabilities={"interactions": True},
+            permissions={"interactions": ["request"]},
+        )
         mgr.plugins = [plugin]
         runners = await mgr.list_runners()
         assert runners[0]["manifest"]["metadata"]["supports_resume"] is True
+        assert (
+            runners[0]["manifest"]["metadata"]["resume_checkpoint"]
+            == "committed_events"
+        )
+        assert runners[0]["manifest"]["metadata"]["resume_questions"] is True
         assert "resume" not in runners[0]["manifest"]["capabilities"]
+        plugin.components[0].manifest.spec["permissions"] = {}
+        assert await mgr.list_runners() == []
 
     @pytest.mark.anyio
     async def test_single_plugin_multiple_runners(self):
@@ -1124,3 +1137,28 @@ async def test_event_usage_requires_an_explicit_event_declaration():
         plugins=lambda: [plugin], find_plugin=lambda author, name: plugin
     )
     assert await service.list_runners() == []
+
+
+@pytest.mark.anyio
+async def test_optional_runner_session_controls_are_validated_and_discovered():
+    from langbot_plugin.runtime.plugin.mgr import PluginManager
+    from langbot_plugin.runtime.context import RuntimeContext
+
+    mgr = PluginManager(Mock(spec=RuntimeContext))
+    plugin = create_mock_plugin(
+        "test-author", "test-plugin", [("default", MockRunner())]
+    )
+    mgr.plugins = [plugin]
+    controls = {
+        "owners_config": "owners",
+        "commands": {"new": {"en_US": "New session"}},
+    }
+    assert (
+        "session_controls" not in (await mgr.list_runners())[0]["manifest"]["metadata"]
+    )
+    plugin.components[0].manifest.spec["session_controls"] = controls
+    assert (await mgr.list_runners())[0]["manifest"]["metadata"][
+        "session_controls"
+    ] == controls
+    controls["commands"]["execute"] = {"en_US": "Invalid operation"}
+    assert not await mgr.list_runners()

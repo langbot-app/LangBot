@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.agent.runner.event_log_store import EventLogStore
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
+from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
 from langbot.pkg.agent.runner.session_registry import get_session_registry
 from langbot.pkg.entity.persistence.base import Base
 from tests.unit_tests.agent.conftest import make_resources
@@ -63,10 +64,12 @@ async def ingress(tmp_path):
             incoming_plan.event, incoming_plan.binding, TEST_CONTEXT
         )
 
-    async def pull(claim):
+    async def pull(claim, *, limit=None):
         token = host._current_action_context.set(binding)
         try:
-            response = await host.actions['steering_pull']({'run_id': 'pending-steering-run', 'claim': claim})
+            response = await host.actions['steering_pull'](
+                {'run_id': 'pending-steering-run', 'claim': claim, 'limit': limit}
+            )
             assert response.code == 0, response.message
             return response.data['items']
         finally:
@@ -80,6 +83,9 @@ async def ingress(tmp_path):
             registry=registry,
             store=EventLogStore(engine),
             event=plan.event,
+            binding=plan.binding,
+            descriptor=descriptor,
+            ledger=RunLedgerStore(engine),
         )
     finally:
         await registry.unregister('pending-steering-run')
@@ -194,3 +200,134 @@ async def test_run_ending_during_persistence_does_not_absorb_input(ingress, monk
     source = await ingress.store.get_event(ingress.event.event_id)
     assert source['metadata']['steering']['status'] == 'dropped'
     assert await ingress.registry.get('pending-steering-run') is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status, claim_first', [('completed', False), ('failed', True), ('cancelled', True)])
+async def test_platform_followups_survive_shutdown_in_order_without_overwriting_ingress(ingress, status, claim_first):
+    host = ingress.orchestrator
+    host.interaction_manager.waiting_run_ids = set
+    binding = ingress.binding.model_copy(update={'processor_type': 'agent'})
+    source = ingress.event
+    run_id = 'pending-steering-run'
+    await ingress.ledger.create_run(
+        run_id=run_id,
+        binding_id=binding.binding_id,
+        runner_id=binding.runner_id,
+        event_id='initial',
+        workspace_id=source.workspace_id,
+        bot_id=source.bot_id,
+        conversation_id=source.conversation_id,
+        status=status,
+    )
+    for text in ('A', 'B'):
+        # Direct platform ingress shares its own event row with monitoring.
+        event_id = f'platform:{source.bot_id}:{text}'
+        await ingress.store.append_event(
+            event_id=event_id,
+            event_type='message.received',
+            source='platform',
+            workspace_id=source.workspace_id,
+            bot_id=source.bot_id,
+            metadata={'status': 'running'},
+        )
+        incoming = source.model_copy(
+            update={
+                'source': 'platform',
+                'event_id': event_id,
+                'workspace_id': None,
+                'input': source.input.model_copy(update={'text': text, 'contents': [], 'attachments': []}),
+            }
+        )
+        assert await host.try_claim_steering_from_event(incoming, binding, TEST_CONTEXT)
+        assert (await ingress.store.get_event(event_id))['metadata'] == {'status': 'running'}
+    if claim_first:
+        assert [item['input']['text'] for item in await ingress.pull(True, limit=1)] == ['A']
+    session = await ingress.registry.unregister(run_id)
+    await host.journal.write_steering_dropped_audits(session['steering_queue'], run_id, binding.runner_id)
+
+    async def recover(next_run, target_binding):
+        return await host._load_recoverable_steering(
+            event=source,
+            descriptor=ingress.descriptor,
+            run_id=next_run,
+            binding=target_binding,
+        )
+
+    assert await recover('wrong-binding', binding.model_copy(update={'binding_id': 'other'})) == []
+    recovered = await recover('next-run', binding)
+    assert [item['input']['text'] for item in recovered] == ['A', 'B']
+    assert all(item['conversation']['workspace_id'] == TEST_CONTEXT.workspace_uuid for item in recovered)
+    assert await recover('competing-run', binding) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('claim', [False, True])
+async def test_interaction_input_cannot_be_recovered_as_a_later_prompt(ingress, claim):
+    assert await ingress.invoke('event')
+    if claim:
+        assert len(await ingress.pull(True)) == 1
+    run_id = 'pending-steering-run'
+    args = dict(
+        workspace_id=ingress.event.workspace_id,
+        bot_id=ingress.event.bot_id,
+        conversation_id=ingress.event.conversation_id,
+        runner_id=ingress.binding.runner_id,
+    )
+    # A restart can occur before the normal shutdown audit.
+    assert not await ingress.store.list_pending_steering(**args)
+    session = await ingress.registry.unregister(run_id)
+    await ingress.orchestrator.journal.write_steering_dropped_audits(
+        session['steering_queue'], run_id, ingress.binding.runner_id
+    )
+    row = await ingress.store.get_event(ingress.event.event_id)
+    assert row['metadata']['steering']['status'] == 'dropped'
+    assert not await ingress.store.list_pending_steering(**args)
+
+
+@pytest.mark.asyncio
+async def test_active_steering_respects_platform_scope_and_attachments(ingress):
+    host = ingress.orchestrator
+    host.interaction_manager.waiting_run_ids = lambda: {'unrelated-run'}
+    claim = host.try_claim_steering_from_event
+    event, binding = ingress.event, ingress.binding
+    assert event.input.attachments
+    assert not await claim(event, binding, TEST_CONTEXT)
+    text = event.model_copy(update={'input': event.input.model_copy(update={'attachments': []})})
+    with pytest.raises(ValueError, match='Workspace'):
+        await claim(text.model_copy(update={'workspace_id': 'other'}), binding, TEST_CONTEXT)
+    for field in ('bot_id', 'thread_id', 'conversation_id'):
+        assert not await claim(text.model_copy(update={field: 'other'}), binding, TEST_CONTEXT)
+    assert not await claim(text, binding.model_copy(update={'binding_id': 'other'}), TEST_CONTEXT)
+    assert await claim(text, binding, TEST_CONTEXT)
+
+
+@pytest.mark.asyncio
+async def test_recovery_winning_during_publication_suppresses_new_run_fallback(ingress, monkeypatch):
+    host = ingress.orchestrator
+    host.interaction_manager.waiting_run_ids = set
+    complete = ingress.registry.complete_steering_enqueue
+
+    async def replace(run_id, event_id, *, persisted):
+        if persisted:
+            await ingress.registry.unregister(run_id)
+            assert await ingress.store.reserve_steering_recovery(event_id, run_id='replacement')
+        return await complete(run_id, event_id, persisted=persisted)
+
+    monkeypatch.setattr(ingress.registry, 'complete_steering_enqueue', replace)
+    event = ingress.event.model_copy(update={'input': ingress.event.input.model_copy(update={'attachments': []})})
+    assert await host.try_claim_steering_from_event(event, ingress.binding, TEST_CONTEXT)
+    row = await ingress.store.get_event(event.event_id)
+    assert row['metadata']['steering']['status'] == 'queued'
+    assert row['metadata']['steering']['recovery_run_id'] == 'replacement'
+
+
+@pytest.mark.asyncio
+async def test_blank_messages_are_not_absorbed_as_steering(ingress):
+    event = ingress.event.model_copy(deep=True)
+    event.input.text = '  \n\t'
+    event.input.contents = []
+    event.input.attachments = []
+    assert not await ingress.orchestrator.try_claim_steering_from_event(event, ingress.binding, TEST_CONTEXT)
+    assert not await ingress.pull(True)
+    assert await ingress.store.get_event(event.event_id) is None

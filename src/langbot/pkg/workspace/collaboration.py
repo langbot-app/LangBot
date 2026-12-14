@@ -177,7 +177,9 @@ class WorkspaceCollaborationService:
             if workspace_uuid is None:
                 if self.policy.multi_workspace_enabled:
                     raise WorkspaceNotFoundError('A Workspace selector is required')
-                workspace = await self.workspace_service.get_singleton_workspace(session=active_session)
+                workspace, membership = await self.workspace_service.get_singleton_with_membership(
+                    account_uuid, session=active_session
+                )
             else:
                 workspace = await active_session.get(Workspace, workspace_uuid)
                 if (
@@ -187,13 +189,13 @@ class WorkspaceCollaborationService:
                 ):
                     raise WorkspaceNotFoundError('Workspace not found')
 
-            membership = await active_session.scalar(
-                sqlalchemy.select(WorkspaceMembership).where(
-                    WorkspaceMembership.workspace_uuid == workspace.uuid,
-                    WorkspaceMembership.account_uuid == account_uuid,
-                    WorkspaceMembership.status == MembershipStatus.ACTIVE.value,
+                membership = await active_session.scalar(
+                    sqlalchemy.select(WorkspaceMembership).where(
+                        WorkspaceMembership.workspace_uuid == workspace.uuid,
+                        WorkspaceMembership.account_uuid == account_uuid,
+                        WorkspaceMembership.status == MembershipStatus.ACTIVE.value,
+                    )
                 )
-            )
             if membership is None:
                 # Deliberately hide Workspace existence across Accounts.
                 raise WorkspaceNotFoundError('Workspace not found')

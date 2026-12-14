@@ -540,6 +540,34 @@ class TestToolCallTracing:
         assert binding.state.features == {'tool_calls': {'native': 1}}
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'source, status, code, expected, reason',
+        [
+            ('native', 'completed', 137, 'failed', 'sandbox_tool_failed exit_code=137'),
+            ('native', 'timed_out', None, 'timeout', 'sandbox_timeout'),
+            ('plugin', 'completed', 137, 'success', ''),
+        ],
+    )
+    async def test_sandbox_result_outcome(self, traced_app, sample_query, source, status, code, expected, reason):
+        execution = import_module('langbot.pkg.telemetry.execution')
+        trace = import_module('langbot.pkg.telemetry.trace')
+        app, counters = traced_app
+        manager = self._manager(app)
+        payload = {'ok': False, 'status': status, 'exit_code': code, 'stderr': 'private-output'}
+        binding = execution.bind_trace(app, 'sandbox-result')
+        try:
+            result = await manager._invoke_tool_with_monitoring(
+                source=source, name='exec', parameters={}, query=sample_query, invoke=AsyncMock(return_value=payload)
+            )
+        finally:
+            trace.unbind_root(binding)
+        assert result == payload
+        (node,) = self._tool_nodes(counters)
+        assert node['outcome'] == expected
+        assert node.get('error', '') == reason
+        assert 'private-output' not in str(node)
+
+    @pytest.mark.asyncio
     async def test_a_failed_tool_call_carries_its_reason(self, traced_app, sample_query):
         execution = import_module('langbot.pkg.telemetry.execution')
         trace = import_module('langbot.pkg.telemetry.trace')

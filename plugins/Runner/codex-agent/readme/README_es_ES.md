@@ -35,6 +35,8 @@ Ejecuta Codex CLI como LangBot Runner.
 | `timeout` | `integer` | No | `300` |
 | `streaming` | `boolean` | No | true |
 | `reuse-session` | `boolean` | No | true |
+| `desktop-owners-json` | `string` | No | `""` |
+| `desktop-queue` | `boolean` | No | false |
 | `approval-policy` | `select` | No | `never` |
 | `sandbox-mode` | `select` | No | `danger-full-access` |
 | `knowledge-bases` | `knowledge-base-multi-selector` | No | `[]` |
@@ -63,3 +65,5 @@ Ejecuta Codex CLI como LangBot Runner.
 
 
 > Shared runtime / daemon upgrade: [required setup and safety contract](../README.md#shared-worker-candidate--daemon-upgrade). Shared 模式必须配置独立强 token 和端口；默认本地工作目录为 `/data/workspace`。请同时升级 daemon.py 与完整 pkg 目录；旧客户端不兼容。
+
+Solo para un propietario de confianza. Permite acceder a los proyectos locales. [Desktop mode (English)](https://github.com/langbot-app/LangBot/tree/master/plugins/Runner/codex-agent#private-desktop-threads)

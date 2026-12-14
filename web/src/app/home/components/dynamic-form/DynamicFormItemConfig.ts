@@ -64,6 +64,10 @@ export function parseDynamicFormItemType(value: string): DynamicFormItemType {
     [DynamicFormItemType.SELECT_KNOWLEDGE_BASES]:
       DynamicFormItemType.KNOWLEDGE_BASE_MULTI_SELECTOR,
     [DynamicFormItemType.NUMBER]: DynamicFormItemType.FLOAT,
+    // Plugin manifests use these aliases. Without them the field falls
+    // through to a plain text input and the saved JSON stores strings.
+    int: DynamicFormItemType.INT,
+    bool: DynamicFormItemType.BOOLEAN,
   };
   if (value in typeMap) {
     return typeMap[value];

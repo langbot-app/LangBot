@@ -50,7 +50,10 @@ import {
 } from '@/app/home/agents/runner-marketplace';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { Checkbox } from '@/components/ui/checkbox';
+import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
 import {
   Sheet,
   SheetContent,
@@ -108,6 +111,10 @@ const OTHER_TOOL_SCOPES = [
 
 // Prompt fields in Agent configuration search the Agent prompt library (LANG-439).
 const AGENT_FORM_SYSTEM_CONTEXT = { prompt_library_kind: 'agent' };
+const INSTRUCTION_CONTEXT = {
+  ...AGENT_FORM_SYSTEM_CONTEXT,
+  edit_instructions: true,
+};
 
 export interface RunnerStatus {
   label: string;
@@ -211,6 +218,11 @@ function AgentFormComponent(
   ref: ForwardedRef<AgentFormHandle>,
 ) {
   const { t } = useTranslation();
+  const { skills } = useSidebarData();
+  const skillsById = useMemo(
+    () => new Map(skills.map((skill) => [skill.id, skill])),
+    [skills],
+  );
   const [runnerConfigSchema, setRunnerConfigSchema] =
     useState<PipelineConfigTab | null>(null);
   const [platformTools, setPlatformTools] = useState<AgentPlatformTool[]>([]);
@@ -254,8 +266,10 @@ function AgentFormComponent(
     runner_config: z.record(z.string(), z.any()),
     supported_event_patterns: z.array(z.string()),
     allowed_platform_tools: z.array(z.string()),
+    max_concurrent_runs: z.number().int().min(0).max(64),
     allow_reminders: z.boolean(),
     allowed_tools: z.array(z.string()),
+    allowed_skills: z.array(z.string()).nullable(),
     allowed_workspace_operations: z.array(z.string()),
   });
   type FormValues = z.infer<typeof formSchema>;
@@ -272,8 +286,10 @@ function AgentFormComponent(
       runner_config: {},
       supported_event_patterns: ['*'],
       allowed_platform_tools: [],
+      max_concurrent_runs: 0,
       allow_reminders: true,
       allowed_tools: [],
+      allowed_skills: null,
       allowed_workspace_operations: [],
     },
   });
@@ -403,9 +419,11 @@ function AgentFormComponent(
             );
             return !tool || tool.scope === 'platform';
           }),
+          max_concurrent_runs: config.max_concurrent_runs ?? 0,
           allow_reminders: config.allow_reminders !== false,
           allowed_tools:
             configuredHostTools ?? availableHostTools.map((tool) => tool.name),
+          allowed_skills: config.allowed_skills ?? null,
           allowed_workspace_operations: configuredWorkspaceOperations,
         };
         form.reset(loadedValues);
@@ -496,6 +514,8 @@ function AgentFormComponent(
   const runnerSelectorStage = runnerConfigSchema?.stages.find(
     (stage) => stage.name === 'runner',
   );
+  // A registered Runner with no configuration fields has a selector option
+  // but no stage. Availability is determined by the option, not the stage.
   const activeRunnerStage = runnerConfigSchema?.stages.find(
     (stage) => stage.name === currentRunner,
   );
@@ -659,10 +679,19 @@ function AgentFormComponent(
 
   // --- One-page layout: runner, then what the answer is built from and
   // what the Agent handles, then folded rows with summaries. ---
-  const runnerGroups = useMemo(
-    () => groupRunnerFields(activeRunnerStage?.config ?? []),
-    [activeRunnerStage],
-  );
+  const runnerGroups = useMemo(() => {
+    const fields = activeRunnerStage?.config ?? [];
+    // A session prompt is a plain string in its own Runner schema. Keep its
+    // original storage key and validation instead of converting it to messages.
+    const sessionPrompt = fields.find(
+      (field) => field.name === 'session-prompt' && field.type === 'text',
+    );
+    const groups = groupRunnerFields(
+      fields.filter((item) => item !== sessionPrompt),
+    );
+    if (sessionPrompt) groups.prompt.push(sessionPrompt);
+    return groups;
+  }, [activeRunnerStage]);
   const runnerIdItems = useMemo(
     () => (runnerSelectorStage?.config ?? []).filter((i) => i.name === 'id'),
     [runnerSelectorStage],
@@ -707,7 +736,11 @@ function AgentFormComponent(
       items={items}
       read={readRunnerConfig}
       write={writeRunnerConfig}
-      systemContext={AGENT_FORM_SYSTEM_CONTEXT}
+      systemContext={
+        items === runnerGroups.prompt
+          ? INSTRUCTION_CONTEXT
+          : AGENT_FORM_SYSTEM_CONTEXT
+      }
     />
   );
   const ck = (key: string) => `pipelines.chatConfig.${key}`;
@@ -744,7 +777,9 @@ function AgentFormComponent(
         runner,
         runner_config: values.runner_config ?? {},
         allowed_platform_tools: values.allowed_platform_tools,
+        max_concurrent_runs: values.max_concurrent_runs,
         allow_reminders: values.allow_reminders,
+        allowed_skills: values.allowed_skills,
         allowed_workspace_operations: values.allowed_workspace_operations,
       };
       if (hostToolCatalogAvailable) {
@@ -953,18 +988,7 @@ function AgentFormComponent(
                     </p>
                   )}
                 </PrimaryBlock>
-              ) : (
-                !runnerConfigSchema && (
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>{t('agents.runnerSettings')}</CardTitle>
-                      <CardDescription>
-                        {t('agents.noRunnerMetadata')}
-                      </CardDescription>
-                    </CardHeader>
-                  </Card>
-                )
-              )}
+              ) : null}
               {runnerInstallRecovering ? (
                 <Card>
                   <CardHeader>
@@ -976,8 +1000,7 @@ function AgentFormComponent(
                   </CardHeader>
                 </Card>
               ) : (
-                !activeRunnerStage &&
-                runnerConfigSchema && (
+                !runnerSelectorStage && (
                   <Card>
                     <CardHeader>
                       <CardTitle>{t('agents.runnerSettings')}</CardTitle>
@@ -1000,6 +1023,7 @@ function AgentFormComponent(
                   {runnerGroups.prompt.length > 0 && (
                     <PrimaryBlock
                       icon={ScrollText}
+                      title={t('agents.instructionsTitle')}
                       guide={parametersGuide('prompt')}
                     >
                       {runnerForm(runnerGroups.prompt)}
@@ -1007,6 +1031,39 @@ function AgentFormComponent(
                   )}
                 </>
               )}
+
+              <PrimaryBlock icon={Gauge} title={t('agents.concurrencyTitle')}>
+                <FormField
+                  control={form.control}
+                  name="max_concurrent_runs"
+                  render={({ field }) => (
+                    <FormItem>
+                      <label className="flex items-center justify-between gap-4">
+                        <span className="text-sm text-muted-foreground">
+                          {t('agents.concurrencyHint')}
+                        </span>
+                        <Input
+                          {...field}
+                          value={
+                            Number.isFinite(field.value) ? field.value : ''
+                          }
+                          onChange={(e) =>
+                            field.onChange(e.target.valueAsNumber)
+                          }
+                          type="number"
+                          min={0}
+                          max={64}
+                          step={1}
+                          required
+                          className="w-20 shrink-0"
+                          aria-label={t('agents.concurrencyTitle')}
+                        />
+                      </label>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </PrimaryBlock>
 
               {/* What this Agent handles, and what it may call */}
               <PrimaryBlock
@@ -1239,7 +1296,72 @@ function AgentFormComponent(
                   {t('agents.layout.toolsSheetDescription')}
                 </SheetDescription>
               </SheetHeader>
-              <div className="px-4 pb-6">
+              <div className="space-y-4 px-4 pb-6">
+                <FormField
+                  control={form.control}
+                  name="allowed_skills"
+                  render={({ field }) => (
+                    <FormItem className="rounded-lg border p-3">
+                      <label className="flex items-center justify-between gap-2 text-sm font-medium">
+                        {t('pipelines.extensions.enableAllSkills')}
+                        <Switch
+                          checked={field.value === null}
+                          onCheckedChange={(all) =>
+                            field.onChange(all ? null : [])
+                          }
+                        />
+                      </label>
+                      {(field.value?.length ?? skills.length) > 0 &&
+                        hostToolCatalogAvailable &&
+                        !form.watch('allowed_tools').includes('activate') && (
+                          <p className="text-xs text-muted-foreground">
+                            {t('agents.layout.skillActivationHint')}
+                          </p>
+                        )}
+                      {field.value !== null && (
+                        <div className="max-h-48 space-y-2 overflow-y-auto">
+                          {Array.from(
+                            new Set([...skillsById.keys(), ...field.value]),
+                          ).map((id) => {
+                            const selected = field.value ?? [];
+                            const skill = skillsById.get(id);
+                            return (
+                              <label
+                                key={id}
+                                className="flex cursor-pointer items-center gap-2 text-sm"
+                              >
+                                <Checkbox
+                                  checked={selected.includes(id)}
+                                  onCheckedChange={(on) =>
+                                    field.onChange(
+                                      on
+                                        ? [...selected, id]
+                                        : selected.filter(
+                                            (item) => item !== id,
+                                          ),
+                                    )
+                                  }
+                                />
+                                <span
+                                  className="truncate"
+                                  title={skill?.description}
+                                >
+                                  {skill?.name ?? id}
+                                </span>
+                              </label>
+                            );
+                          })}
+                          {field.value.length === 0 && (
+                            <p className="text-xs text-muted-foreground">
+                              {t('pipelines.extensions.noSkillsSelected')}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
                 <FormField
                   control={form.control}
                   name="allowed_platform_tools"

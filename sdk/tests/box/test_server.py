@@ -1768,3 +1768,33 @@ async def test_get_backends_is_host_control_and_preserves_refresh(
     assert resp.code == 0
     assert resp.data == {"backends": [{"name": "docker", "available": True}]}
     mock_runtime.get_backends.assert_awaited_once_with(refresh=True)
+
+
+async def test_readyz_includes_runtime_facts_and_tolerates_their_failure(mock_runtime):
+    mock_runtime.get_readiness = mock.AsyncMock(return_value={"ready": True})
+    mock_runtime.get_runtime_facts = mock.AsyncMock(
+        return_value={"sessions": {"total": 0}}
+    )
+    request = mock.MagicMock()
+    request.app = {"runtime": mock_runtime}
+
+    response = await handle_readyz(request)
+    assert response.status == 200
+    assert '"facts": {"sessions": {"total": 0}}' in response.text
+
+    mock_runtime.get_runtime_facts = mock.AsyncMock(side_effect=RuntimeError("boom"))
+    response = await handle_readyz(request)
+    assert response.status == 200
+    assert '"facts": {"error": "RuntimeError"}' in response.text
+
+
+async def test_action_failures_are_counted_on_the_runtime(mock_runtime):
+    from langbot_plugin.box.facts import BoundedCounter
+
+    mock_runtime.event_counts = BoundedCounter()
+    handler = _new_handler(mock.MagicMock(), mock_runtime)
+    handler._record_action_failure("box_exec", ValueError("x"))
+
+    assert mock_runtime.event_counts.snapshot() == {
+        "action_failed.box_exec.ValueError": 1
+    }

@@ -351,18 +351,71 @@ test('editing a plugin task preserves ownership and plugin action data', () => {
     handler_key: 'daily-report',
     payload: { format: 'brief' },
   };
-  const payload = buildSchedulePayload(draft(), {
+  const task = {
+    name: 'Original',
     owner_type: 'plugin',
     owner_ref: 'installation',
     owner_key: 'daily-report',
     owner_plugin_id: 'author/plugin',
     action_type: 'plugin_handler',
     action_spec: actionSpec,
-  });
-  assert.equal(payload.owner_type, undefined);
-  assert.equal(payload.action_type, 'plugin_handler');
-  assert.deepEqual(payload.action_spec, actionSpec);
-  assert.equal(payload.cron_expression, '0 9 * * *');
+    schedule_type: 'cron',
+    cron_expression: '0 8 * * *',
+    timezone: 'UTC',
+  };
+  assert.deepEqual(
+    buildSchedulePayload({ ...draftFromTask(task), time: '09:00' }, task),
+    { name: 'Original', description: '', cron_expression: '0 9 * * *' },
+  );
+});
+
+test('editing an interval task preserves the original cadence until changed', () => {
+  const task = {
+    name: 'Original',
+    owner_type: 'user',
+    schedule_type: 'interval',
+    interval_seconds: 90,
+    timezone: 'UTC',
+    action_type: 'bot_message',
+    action_spec: {
+      type: 'bot_message',
+      bot_uuid: 'bot',
+      target: { target_type: 'group', target_id: 'team' },
+      message_chain: [{ type: 'Plain', text: 'Hello' }],
+    },
+  };
+  const renamed = { ...draftFromTask(task), name: 'Renamed' };
+  const metadata = { name: 'Renamed', description: '' };
+  assert.deepEqual(buildSchedulePayload(renamed, task), metadata);
+  assert.deepEqual(
+    buildSchedulePayload({ ...renamed, timezone: 'Asia/Shanghai' }, task),
+    { ...metadata, timezone: 'Asia/Shanghai' },
+  );
+  assert.deepEqual(
+    buildSchedulePayload({ ...renamed, interval_value: '3' }, task),
+    { ...metadata, interval_seconds: 180 },
+  );
+});
+
+test('renaming a finished one-time task needs no new run time', () => {
+  const task = {
+    name: 'Original',
+    owner_type: 'user',
+    schedule_type: 'once',
+    run_at: '2001-01-01T00:00:15',
+    timezone: 'UTC',
+    action_type: 'bot_message',
+    action_spec: {
+      type: 'bot_message',
+      message_chain: [{ type: 'Image', url: 'https://example.com/image.png' }],
+    },
+  };
+  const renamed = { ...draftFromTask(task), name: 'Renamed' };
+  assert.equal(draftProblem(renamed, task), null);
+  assert.equal(
+    draftProblem({ ...renamed, run_at: '2001-01-01T01:00' }, task),
+    'schedules.errors.runAt',
+  );
 });
 
 test('editing a workflow task only sends non-definition fields', () => {

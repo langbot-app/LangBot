@@ -1,7 +1,12 @@
 """Summarize a completed Core regression run from its saved evidence."""
 
+import hashlib
 import json
 import math
+from pathlib import Path
+import shlex
+
+from tools.base.log_scan import redact
 
 
 def read_json(path):
@@ -51,7 +56,105 @@ def daily_workload(root, profile, gate):
     return recorded or 'legacy'
 
 
-def daily_details(workload, budget, gate, suite, profile, mixed, coverage):
+def _valid_metric(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def _core_cpu_window(suite_dir, phase):
+    """Return sampled wall and CPU seconds only for one continuous load window."""
+    name = phase.get('name')
+    if not name or not isinstance(name, str) or Path(name).name != name or name == '..':
+        return None
+    first = last = None
+    count = 0
+    try:
+        with (suite_dir / name / 'resources.jsonl').open() as stream:
+            for count, line in enumerate(stream, 1):
+                row = json.loads(line)
+                if row['phase'] == 'cooldown':
+                    continue
+                if row['phase'] != 'load':
+                    return None
+                core = row['targets']['core']
+                elapsed, cpu = row['elapsed'], core['cpu_seconds']
+                if not _valid_metric(elapsed) or not _valid_metric(cpu):
+                    return None
+                # Archived runs predate process identity. Never mix tagged and untagged samples.
+                identity = None
+                if 'pid' in core or 'start_ticks' in core:
+                    identity = (core['pid'], core['start_ticks'])
+                    if not all(_valid_metric(value) for value in identity):
+                        return None
+                if last is not None:
+                    previous_time, previous_cpu, process = last
+                    if elapsed <= previous_time or cpu < previous_cpu or identity != process:
+                        return None
+                last = elapsed, cpu, identity
+                if first is None:
+                    first = last
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        return None
+    if first == last or count != phase.get('health_samples', count):
+        return None
+    start, initial_cpu, process = first
+    end, final_cpu, _ = last
+    return end - start, final_cpu - initial_cpu, process is None
+
+
+def _mixed_phase_metrics(suite_dir, phase):
+    def show(value, spec=''):
+        return format(value, spec) if _valid_metric(value) else 'n/a'
+
+    planned, sent, ok = phase.get('planned_requests'), phase.get('requests'), phase.get('successful_requests')
+    status = phase.get('status')
+    # The sender omits zero counts. Only infer them from a complete set of outcomes.
+    counted = isinstance(status, dict) and all(map(_valid_metric, status.values())) and sum(status.values()) == sent
+    unsent = planned - sent if _valid_metric(planned) and _valid_metric(sent) else None
+    window = _core_cpu_window(suite_dir, phase)
+    span, cpu, legacy = window or (None, None, False)
+    concurrency = phase.get('http_concurrency')
+    peak = concurrency.get('peak_in_flight') if isinstance(concurrency, dict) else None
+    metrics = {
+        'Planned': show(planned),
+        'Sent': show(sent),
+        'Unsent': show(unsent),
+        'Sent / planned': show(phase.get('delivery_ratio'), '.2%') if _valid_metric(planned) and planned else 'n/a',
+        'Successful': show(ok),
+        'Failed': show(status.get('failed', 0)) if counted else 'n/a',
+        'Unknown': show(status.get('unknown', 0)) if counted else 'n/a',
+        'Target RPS': show(phase.get('target_rps'), '.2f'),
+        'Successful RPS': show(phase.get('achieved_rps'), '.2f'),
+        'Peak HTTP requests in flight': show(peak),
+        'Schedule lag P95 (s)': show(phase.get('schedule_lag_p95_seconds'), '.2f'),
+        'Drain (s)': show(phase.get('drain_seconds'), '.2f'),
+        'Core sample span (s)': show(span, '.2f') + (' (legacy)' if legacy else ''),
+        'Avg Core CPU (cores)': show(cpu / span, '.2f') if window else 'n/a',
+        'Est. Core CPU (ms/success)': show(cpu * 1000 / ok, '.0f') if window and _valid_metric(ok) and ok else 'n/a',
+    }
+    cases = phase.get('cases')
+    if isinstance(cases, dict):
+        for name, case in cases.items():
+            p95 = case.get('p95_seconds') if isinstance(case, dict) else None
+            metrics[f'{name} success P95 (s)'] = show(p95, '.2f')
+    return metrics
+
+
+def _print_mixed_metrics(suite_dir, phases):
+    if not phases:
+        return
+    columns = [_mixed_phase_metrics(suite_dir, phase) for phase in phases]
+    print('| Observation | ' + ' | '.join(str(phase.get('name') or 'n/a') for phase in phases) + ' |')
+    print('|---|' + '---:|' * len(columns))
+    for label in dict.fromkeys(key for column in columns for key in column):
+        print(f'| {label} | ' + ' | '.join(column.get(label, 'n/a') for column in columns) + ' |')
+    print(
+        '\nBounded workers and serialized groups can leave requests unsent. '
+        'Core CPU covers the first to last load sample, including failed and background work. '
+        'Cost divides sampled CPU by all phase successes. Legacy samples lack process identity.\n'
+    )
+
+
+def daily_details(workload, budget, gate, suite, profile, mixed, coverage, suite_dir):
     print(f'Workload: `{workload}`. Configured execution guard: {budget:g} seconds.')
     if workload == 'mixed':
         print(
@@ -75,6 +178,7 @@ def daily_details(workload, budget, gate, suite, profile, mixed, coverage):
     else:
         print('Legacy scenarios use an 1800-second execution budget with 120 seconds for drain and 60 for cooldown.\n')
     if workload == 'mixed':
+        _print_mixed_metrics(suite_dir, suite.get('phases', []))
         print(f'Configured mixed-load phases: `{profile.get("phases", "not reported")}`.')
         print(
             f'Mixed evidence: {mixed.get("outcome", "missing")}; counts: `{mixed.get("counts", {})}`; '
@@ -140,6 +244,8 @@ def summarize(mode, root, sha=None, step_outcome=None):
         + list(gate.get('coverage_errors', []))
         + list(gate.get('e2e_coverage_errors', []))
     )
+    if gate.get('selected_case') or gate.get('scope') == 'single_case' or profile.get('vars', {}).get('selected_case'):
+        errors.append('Single-case diagnosis cannot establish full acceptance. Run the suite without --case.')
     if gate.get('infrastructure_error'):
         errors.append(f'Preparation or teardown failed: {gate["infrastructure_error"]}')
     if not gate or not suite:
@@ -242,7 +348,7 @@ def summarize(mode, root, sha=None, step_outcome=None):
     if sha:
         print(f'Core: `{sha}`.\n')
     if mode == 'daily':
-        daily_details(workload, budget, gate, suite, profile, mixed, coverage)
+        daily_details(workload, budget, gate, suite, profile, mixed, coverage, root / 'gate/suite')
         print(f'Plugin selection: `{manifest.get("selection", "not reported")}`.\n')
     elif mode == 'core-smoke':
         print(
@@ -270,3 +376,147 @@ def summarize(mode, root, sha=None, step_outcome=None):
     for error in errors:
         print(f'- {error}')
     return passed
+
+
+def _replay_command(gate, case, root):
+    """Rebuild the selected invocation without raw argv, DSNs, credentials or automatic execution."""
+    opts = gate.get('replay')
+    if not opts or gate.get('suite') not in ('smoke', 'scenarios'):
+        return None
+    argv = ['uv', 'run', '--no-sync', 'python', '-m', 'tools.runners.regression_ci']
+    argv += ['--suite', gate['suite'], '--lbctl', opts['lbctl'], '--box-backend', gate['box_backend']]
+    for key in ('plugins', 'plugin_manifest', 'plugin_wheelhouse', 'extra_plugins', 'scenario_groups'):
+        value = opts.get(key)
+        if value is None or (key == 'extra_plugins' and not value):
+            continue
+        argv.append('--' + key.replace('_', '-'))
+        argv.extend(value if isinstance(value, list) else [value])
+    if opts.get('restart_services'):
+        argv.append('--restart-services')
+    elif case and not case.startswith('plugins.'):
+        argv.extend(['--case', case])
+    if opts.get('collect_coverage'):
+        argv.append('--collect-coverage')
+    root = root.resolve()
+    argv.extend(['--output', str(root.with_name(root.name + '-replay'))])
+    if opts.get('postgres') or gate.get('database_backend') == 'postgresql':
+        return ': "${LANGBOT_REGRESSION_DATABASE_URL:?Set the test DSN}" && ' + shlex.join(argv)
+    # regression_ci picks up an ambient PostgreSQL URL even without --database-url.
+    return shlex.join(['env', '-u', 'LANGBOT_REGRESSION_DATABASE_URL', *argv])
+
+
+def _case_rows(path):
+    if not path.exists():
+        return []
+    rows = json.loads(path.read_text())
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict)
+        or not isinstance(row.get('case'), str)
+        or not row['case']
+        or not isinstance(row.get('assertions', {}), dict)
+        or any(status not in ('passed', 'failed') for status in row.get('assertions', {}).values())
+        or any(not isinstance(run, dict) for run in row.get('scenario_runs', []))
+        for row in rows
+    ):
+        raise ValueError(f'Malformed case evidence: {path}')
+    return rows
+
+
+def diagnose(root, step_outcome=None):
+    """Explain a smoke or scenarios run using only recorded evidence."""
+    evidence = root / 'gate'
+    gate = read_json(evidence / 'gate.json')
+    suite = read_json(evidence / 'suite/summary.json')
+    manifest = read_json(evidence / 'run-manifest.json')
+    selected = gate.get('selected_case')
+    paths = (
+        'gate/gate.json',
+        'gate/run-manifest.json',
+        'gate/suite/cases.json',
+        'gate/suite/summary.json',
+        'gate/trace-index.json',
+        'restart-checks/cases.json',
+        'cleanup-errors.json',
+        'gate/suite.log',
+        'core.log',
+        'runtime.log',
+        'box.log',
+    )
+    result = {
+        'suite': gate.get('suite'),
+        'scope': gate.get('scope', 'suite'),
+        'run_id': manifest.get('run_id'),
+        'selected_case': selected,
+        'evidence': [str(root / path) for path in paths if (root / path).is_file()],
+    }
+    main_rows = _case_rows(evidence / 'suite/cases.json')
+    restart_rows = _case_rows(root / 'restart-checks/cases.json')
+    rows = restart_rows + main_rows
+    failed = [r for r in rows if r.get('status') == 'failed' or 'failed' in r.get('assertions', {}).values()]
+    unknown = [r for r in rows if r.get('status') not in ('passed', 'ok', 'failed')]
+    result['failed_cases'] = sorted({r['case'] for r in failed})
+    result['unverified_cases'] = sorted({r['case'] for r in unknown})
+    problem = next(iter(failed or unknown), None)
+    if problem:
+        checks = problem.get('assertions', {})
+        result['first_failure'] = {
+            'case': problem['case'],
+            'check': next((key for key, status in checks.items() if status == 'failed'), None),
+            'reason': redact(str(problem.get('error', problem.get('status'))))[:600],
+        }
+        if 'model_sequence' in problem:
+            sequence = problem['model_sequence']
+            result['first_failure'].update(expected=sequence['expected'], actual=sequence['actual'])
+        for run in problem.get('scenario_runs', []):
+            if run.get('expected_status') and run.get('status') and run['status'] != run['expected_status']:
+                result['first_failure'].update(
+                    agent_run_id=run.get('run_id'), expected=run['expected_status'], actual=run.get('status')
+                )
+                break
+    errors = [
+        gate.get('infrastructure_error'),
+        *gate.get('resource_errors', []),
+        *gate.get('coverage_errors', []),
+        *gate.get('e2e_coverage_errors', []),
+        *gate.get('cleanup_errors', []),
+        *suite.get('errors', []),
+    ]
+    result['errors'] = [redact(str(error))[:500] for error in errors if error][:5]
+    if step_outcome and step_outcome != 'success':
+        result['errors'].append(f'Runner step: {step_outcome}.')
+    missing = []
+    if result['suite'] not in ('smoke', 'scenarios'):
+        missing.append('Expected a smoke or scenarios run.')
+    if not gate or not suite or not main_rows:
+        missing.append('Missing verdict, summary or executed cases.')
+    elif (
+        gate.get('requests') != len(main_rows)
+        or suite.get('cases') != main_rows
+        or suite.get('first_pass_complete') is not True
+    ):
+        missing.append('Executed cases do not match the complete suite summary and request count.')
+    if gate.get('restart_checks', {}).get('cases', []) != restart_rows:
+        missing.append('Restart checks differ from the recorded restart cases.')
+    if manifest.get('completeness') != 'complete' or not manifest.get('run_id'):
+        missing.append('Run manifest is absent or incomplete.')
+    if (result['scope'] == 'single_case') != bool(selected) or (selected and any(r['case'] != selected for r in rows)):
+        missing.append('Case evidence differs from the selected case.')
+    if gate and manifest:
+        digests = [
+            item.get('sha256') for item in manifest.get('artifacts', []) if Path(item['path']).name == 'gate.json'
+        ]
+        if digests != [hashlib.sha256((evidence / 'gate.json').read_bytes()).hexdigest()]:
+            missing.append('Final gate.json is missing from or differs from the run manifest.')
+    result['errors'].extend(missing)
+    if failed or gate.get('timed_out'):
+        result['verdict'] = 'failed'
+    elif gate.get('infrastructure_error') and not unknown:
+        result['verdict'] = 'blocked'
+    elif missing or unknown or step_outcome in ('cancelled', 'skipped'):
+        result['verdict'] = 'incomplete'
+    elif gate.get('passed') is not True or suite.get('passed') is not True or result['errors']:
+        result['verdict'] = 'failed'
+    else:
+        result['verdict'] = 'passed'
+    result['reproduce'] = _replay_command(gate, selected or (problem and problem['case']), root)
+    return result

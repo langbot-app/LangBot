@@ -1005,6 +1005,27 @@
     "streaming": false,
     "input_schema": {
       "$defs": {
+        "ExecutionTokenSuffix": {
+          "additionalProperties": false,
+          "properties": {
+            "start": {
+              "minimum": 0,
+              "title": "Start",
+              "type": "integer"
+            },
+            "max_tokens": {
+              "minimum": 0,
+              "title": "Max Tokens",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "start",
+            "max_tokens"
+          ],
+          "title": "ExecutionTokenSuffix",
+          "type": "object"
+        },
         "JsonValue": {}
       },
       "additionalProperties": false,
@@ -1145,33 +1166,116 @@
           ],
           "default": null,
           "title": "Origin Query Uuid"
+        },
+        "suffix": {
+          "$ref": "#/$defs/ExecutionTokenSuffix",
+          "default": null
+        },
+        "history_budget": {
+          "default": null,
+          "minimum": 0,
+          "title": "History Budget",
+          "type": "integer"
         }
       },
       "required": [
         "llm_model_uuid",
         "messages"
       ],
-      "title": "ExecutionModelInput",
+      "title": "ExecutionCountTokensInput",
       "type": "object"
     },
     "output_schema": {
       "$defs": {
+        "ExecutionHistoryTokensOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "history_start": {
+              "minimum": 0,
+              "title": "History Start",
+              "type": "integer"
+            },
+            "tokens": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tokens"
+            }
+          },
+          "required": [
+            "history_start",
+            "tokens"
+          ],
+          "title": "ExecutionHistoryTokensOutput",
+          "type": "object"
+        },
+        "ExecutionTokensOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "tokens": {
+              "title": "Tokens",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "tokens"
+          ],
+          "title": "ExecutionTokensOutput",
+          "type": "object"
+        },
+        "ExecutionTokensWithSuffixOutput": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "properties": {
+            "suffix_tokens": {
+              "minimum": 0,
+              "title": "Suffix Tokens",
+              "type": "integer"
+            },
+            "tokens": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tokens"
+            }
+          },
+          "required": [
+            "suffix_tokens",
+            "tokens"
+          ],
+          "title": "ExecutionTokensWithSuffixOutput",
+          "type": "object"
+        },
         "JsonValue": {}
       },
-      "additionalProperties": {
-        "$ref": "#/$defs/JsonValue"
-      },
-      "properties": {
-        "tokens": {
-          "title": "Tokens",
-          "type": "integer"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExecutionHistoryTokensOutput"
+        },
+        {
+          "$ref": "#/$defs/ExecutionTokensWithSuffixOutput"
+        },
+        {
+          "$ref": "#/$defs/ExecutionTokensOutput"
         }
-      },
-      "required": [
-        "tokens"
-      ],
-      "title": "ExecutionTokensOutput",
-      "type": "object"
+      ]
     }
   },
   {
@@ -6210,6 +6314,11 @@
           "minLength": 1,
           "title": "Operation Id",
           "type": "string"
+        },
+        "model_selected": {
+          "default": false,
+          "title": "Model Selected",
+          "type": "boolean"
         },
         "arguments": {
           "additionalProperties": {

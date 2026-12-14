@@ -1,4 +1,4 @@
-# Shared runtime source candidate (SDK >=0.7.4)
+# Shared runtime source candidate (SDK >=0.7.35)
 
 This source declares shared-runtime-v1 and stateless-v1. It is not certified or a claim of live vendor acceptance.
 The exact archive requires independent review, signer approval, and two-Workspace invocation acceptance.

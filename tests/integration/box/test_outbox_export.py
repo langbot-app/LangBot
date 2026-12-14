@@ -11,44 +11,21 @@ from unittest.mock import AsyncMock
 import pytest
 
 from langbot.pkg.box.runner import RunnerBoxService, binding_for, exported_message
-from langbot.pkg.box.service import BoxService
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
-from langbot_plugin.box.backend import DockerBackend
-from langbot_plugin.box.runtime import BoxRuntime
-from tests.unit_tests.box.test_box_service import _InProcessBoxRuntimeClient, make_app, make_query, _CONTEXT
+from tests.utils.box import BOX_CONTEXT as _CONTEXT, docker_box, make_app, make_query
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
-
-
-class _TestDockerBackend(DockerBackend):
-    async def cleanup_orphaned_containers(self, current_instance_id=''):
-        # Never inspect or remove another developer's Box containers.
-        pass
-
-
-class _Client(_InProcessBoxRuntimeClient):
-    def __init__(self, logger, runtime=None):
-        super().__init__(logger, runtime, namespace_sessions=True)
 
 
 @pytest.mark.asyncio
 async def test_root_owned_output_exports_from_reused_box_without_cross_run_leaks(tmp_path, capfd, artifact_store):
     logger = logging.getLogger('test.box.outbox')
-    backend = _TestDockerBackend(logger)
-    if not await backend.is_available():
-        pytest.skip('Docker is required for file ownership/export integration')
     if sys.platform == 'linux' and os.geteuid() == 0:
         pytest.skip('the Linux ownership regression requires non-root Core')
     app = make_app(logger)
     await artifact_store(app, _CONTEXT)
-    app.instance_config.data['box']['backend'] = 'docker'
-    app.instance_config.data['box']['local']['image'] = 'python:3.12-alpine'
-    runtime = BoxRuntime(logger=logger, backends=[backend], max_sessions=1, data_dir=tmp_path / 'runtime-data')
-    box = BoxService(app, client=_Client(logger, runtime))
-    api = RunnerBoxService(box)
-    await box.initialize()
-    original_reader = box._read_selected_files_network
-    box._read_selected_files_network = AsyncMock(wraps=original_reader)
-    try:
+    async with docker_box(app, tmp_path / 'runtime-data') as box:
+        api = RunnerBoxService(box)
+        box._read_selected_files_network = AsyncMock(wraps=box._read_selected_files_network)
         first_box = await api.acquire(_CONTEXT, {'reuse_key': 'export-regression'})
         previous_file_id = None
         for index in range(2):
@@ -105,6 +82,3 @@ async def test_root_owned_output_exports_from_reused_box_without_cross_run_leaks
             assert remaining['stdout'].strip() == ''
             assert len(await api.sessions(_CONTEXT)) == 1
         assert box._read_selected_files_network.await_count == 2
-    finally:
-        await box.shutdown()
-        await runtime.shutdown()

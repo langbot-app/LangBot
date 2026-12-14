@@ -407,6 +407,11 @@ class SchedulerEngine:
             trigger_depth=int(self._value(run, 'trigger_depth', 0) or 0),
             action_type=action_type,
             action_spec=action_spec,
+            agent_creator=(
+                self._value(task, 'created_by')
+                if action_type == 'agent' and self._value(task, 'owner_type') == 'user'
+                else None
+            ),
             task_name=str(self._value(task, 'name', '') or ''),
             timezone=str(self._value(task, 'timezone', 'UTC') or 'UTC'),
         )
@@ -504,6 +509,7 @@ class SchedulerEngine:
             error_bucket=result.error_bucket.value if result.error_bucket else None,
             status_reason=result.status_reason,
             result_summary=result.result_summary,
+            agent_run_id=result.agent_run_id,
             error_code=result.error_code,
             error_message=result.error_message,
             finished_at=self.clock.utc_now(),

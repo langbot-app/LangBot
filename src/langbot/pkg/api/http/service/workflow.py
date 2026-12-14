@@ -18,7 +18,7 @@ from ....entity.persistence.bot import Bot
 from ....entity.persistence.agent import Agent
 from ....entity.persistence.pipeline import LegacyPipeline
 from ...graph_secrets import masked_leftovers, restore_graph
-from ...secrets import SECRET_MASK
+from ....workflow.receipts import SECRET_MASK, WorkflowExecutionFailedError, hide, secret_settings
 from ....workflow.graph import CATALOG, validate
 from ....workflow.flow import blocking_issue, execute_flow
 from ....workflow.triggers import (
@@ -94,14 +94,6 @@ def without_secrets(graph):
     }
 
 
-def secret_settings(graph):
-    return {
-        item['key']: str(item['value'])
-        for item in (graph or {}).get('settings') or []
-        if isinstance(item, dict) and item.get('type') == 'secret' and item.get('key') and item.get('value')
-    }
-
-
 def public_graph(graph):
     """A graph to show: the values of secret settings stay on the server."""
     if not isinstance(graph, dict) or not graph.get('settings'):
@@ -146,30 +138,6 @@ def keep_secrets(graph, stored):
 
 def payload(value, secrets=()):
     return json.dumps(hide(MediaCache.redact_inline_images(value), secrets), ensure_ascii=False)
-
-
-def hide(value, secrets):
-    """Records never hold what a secret setting says."""
-    if not secrets:
-        return value
-    if isinstance(value, str):
-        for secret in secrets:
-            value = value.replace(secret, SECRET_MASK)
-        return value
-    if isinstance(value, dict):
-        return {key: hide(item, secrets) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [hide(item, secrets) for item in value]
-    return value
-
-
-class WorkflowExecutionFailedError(Exception):
-    """Raised when a workflow execution finishes with failed status."""
-
-    def __init__(self, execution_id: str, message: str) -> None:
-        super().__init__(message)
-        self.execution_id = execution_id
-        self.message = message
 
 
 class WorkflowService:
@@ -1058,6 +1026,12 @@ class WorkflowService:
             raise cancellation
         if error:
             raise WorkflowExecutionFailedError(execution_uuid, hide(error, secrets))
+        if trigger_type == 'schedule' and not execution_context.bot_uuid:
+            runtime.step_count = len(steps)
+            runtime.step_summaries = [
+                {'name': str(step['node_name'])[:100], 'type': step['node_type'], 'state': step['status']}
+                for step in steps[:32]
+            ]
         return execution_uuid, runtime
 
     async def fail_stale_runs(self, context) -> int:

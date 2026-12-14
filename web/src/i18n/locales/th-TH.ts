@@ -125,6 +125,13 @@ const thTH = {
     },
   },
   workspaceSandbox: {
+    boxDisabled: 'ปิดใช้งาน Box อยู่',
+    enableHint:
+      'หากต้องการใช้ Box โปรดขอให้ผู้ดูแลอินสแตนซ์ตั้งค่า box.enabled เป็น true ใน data/config.yaml แล้วเริ่ม LangBot ใหม่',
+    noneDetected: 'ไม่พบสภาพแวดล้อมการทำงาน',
+    runtimeHint:
+      'เปิดใช้งาน Box แล้ว โปรดตรวจสอบว่า Box Runtime กำลังทำงานและเชื่อมต่อกับ LangBot แล้วลองอีกครั้ง',
+    cloudHint: 'โปรดลองอีกครั้งในภายหลังหรือติดต่อผู้ดูแลแพลตฟอร์ม',
     available: 'พร้อมใช้งาน',
     activeBadge: 'กำลังใช้งาน',
     selectTitle: 'เลือกสภาพแวดล้อมการทำงาน',
@@ -186,6 +193,20 @@ const thTH = {
     current: 'ใช้งานอยู่: {{backend}}',
     unsaved: 'ยังไม่บันทึก',
     configureE2b: 'ตั้งค่า E2B',
+    e2bModes: {
+      platformCheckHint:
+        'ตรวจสอบการเชื่อมต่อเท่านั้น ไม่มีการสร้างแซนด์บ็อกซ์หรือหักเครดิต',
+      title: 'แหล่งข้อมูลรับรอง E2B',
+      platformTitle: 'แซนด์บ็อกซ์ทางการของ LangBot',
+      platformDesc: 'CubeSandbox ที่จัดการโดยแพลตฟอร์ม คิดเครดิตรายวินาที',
+      customTitle: 'E2B ของคุณเอง (BYO)',
+      customDesc: 'ใช้ URL และคีย์ E2B ของคุณเอง โดยไม่หักเครดิต',
+      platformSummary:
+        'สเปกเริ่มต้น: {{cpus}} vCPU / {{gib}} GiB · อัตรา: {{perSec}} เครดิต/วินาที ({{perHour}} เครดิต/ชม.)',
+      platformPolicy:
+        'ขั้นต่ำรอบแรก: {{minSeconds}} วินาที · ยอดขั้นต่ำ: {{minBalance}} เครดิต',
+      billingRulesLink: 'ดูเงื่อนไขการคิดค่าบริการแซนด์บ็อกซ์',
+    },
     apiUrl: 'URL ของ API',
     sandboxUrl: 'URL ของแซนด์บ็อกซ์',
     template: 'เทมเพลต',
@@ -1335,6 +1356,9 @@ const thTH = {
     spaceLoginProcessing: 'กำลังเข้าสู่ระบบด้วยบัญชี LangBot',
     spaceLoginProcessingDescription: 'กรุณารอสักครู่ขณะดำเนินการเข้าสู่ระบบ...',
     spaceLoginSuccessDescription: 'กำลังเปลี่ยนเส้นทางไปยัง LangBot...',
+    desktopHandoffTitle: 'ลงชื่อเข้าใช้ LangBot Desktop แล้ว',
+    desktopHandoffDescription: 'ปิดหน้านี้แล้วกลับไปที่ LangBot Desktop ได้เลย',
+    desktopLauncherOpening: 'กำลังเปิด LangBot...',
     spaceLoginError: 'เข้าสู่ระบบล้มเหลว',
     spaceLoginNoCode: 'ไม่พบรหัสยืนยันสิทธิ์',
     backToLogin: 'กลับไปหน้าเข้าสู่ระบบ',
@@ -2611,6 +2635,8 @@ const thTH = {
     layout: {
       platformTools: 'เครื่องมือแพลตฟอร์ม',
       hostTools: 'เครื่องมือปลั๊กอินและ MCP',
+      skillActivationHint:
+        'เปิดใช้เครื่องมือ activate เพื่อให้เอเจนต์อ่านคำแนะนำของทักษะที่เลือกได้',
       toolsSheetDescription: 'มีผลหลังบันทึก Agent',
     },
     apiToolsSelectAll: 'เลือกทั้งหมด',
@@ -2623,6 +2649,8 @@ const thTH = {
       autoRefreshLabel: 'รีเฟรชอัตโนมัติ',
       autoRefreshOff: 'รีเฟรชอัตโนมัติ: ปิด',
       autoRefreshEvery: 'รีเฟรชทุก {{seconds}} วินาที',
+      runnerDiagnostics:
+        'ความสามารถและสิทธิ์ของ {{runner}} · ทรัพยากรที่เลือกไม่พร้อมใช้งาน {{missing}} รายการ',
       runStatus: 'สถานะการทำงาน',
       toolCalls: 'การเรียกเครื่องมือ',
       delivery: 'การส่งข้อความ',
@@ -2869,9 +2897,18 @@ const thTH = {
     basicInfoDescription: 'ตั้งชื่อ ไอคอน และคำอธิบาย',
     runnerSettings: 'Runner',
     advanced: 'ขั้นสูง',
+    instructionsTitle: 'คำสั่งเริ่มต้น',
+    instructionsPreview: 'ดูตัวอย่าง',
+    instructionsPlaceholder:
+      'ระบุบทบาท เป้าหมาย และรูปแบบคำตอบของเอเจนต์ รองรับ Markdown',
+    instructionsEmpty: 'ยังไม่มีเนื้อหาให้ดูตัวอย่าง',
     eventsAndTools: 'เหตุการณ์และเครื่องมือ',
     eventsAndToolsDescription: 'ตั้งเหตุการณ์กระตุ้นและเครื่องมือที่ใช้ได้',
     bindableEvents: 'ช่วงเหตุการณ์ที่ผูกได้',
+    concurrencyTitle: 'จำนวนงานพร้อมกัน',
+    concurrencyHint:
+      'กำหนดจำนวนงานสูงสุดที่เอเจนต์นี้ทำได้พร้อมกัน (1–64) เมื่อถึงขีดจำกัด งานใหม่จะเข้าคิวรอ ตั้งเป็น 0 เพื่อไม่จำกัดจำนวนงาน',
+    concurrencyQueued: 'กำลังรอคิว',
     bindableEventsDescription:
       'จำกัดว่าเส้นทางเหตุการณ์ของบอทใดสามารถเลือก Agent นี้ได้ ค่าเริ่มต้นเหมาะกับกรณีส่วนใหญ่',
     configuredEvents: 'เหตุการณ์ที่เพิ่มแล้ว',
@@ -5069,6 +5106,7 @@ const thTH = {
       ok: 'สำเร็จ',
       denied: 'ถูกปฏิเสธ',
       error: 'ล้มเหลว',
+      unknown: 'ไม่ทราบผลลัพธ์',
     },
     actions: {
       content_publish: 'แชร์เนื้อหาไปยัง Space',

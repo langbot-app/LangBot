@@ -219,3 +219,134 @@ async def test_preview_finds_a_command_behind_a_mention():
     assert preview['matched'] is True
     assert preview['target']['target_type'] == 'plugin_command'
     assert preview['target']['target_name'] == '/help'
+
+
+@pytest.mark.parametrize('selected', ['default', 'other'])
+async def test_group_bypass_preview_respects_selected_runner(selected):
+    from tests.unit_tests.platform.test_bot_command_routing import bind_runner, runner_command
+
+    settings = {'group_bypass_respond_rules': True, 'processors': [{'plugin_id': 'author/demo'}]}
+    live = make_bot(settings)
+    bind_runner(live, f'plugin:author/demo/{selected}')
+    live.ap.plugin_connector.list_commands.return_value = [runner_command()]
+    bot = {'event_bindings': [route('group')], 'message_policy': schema.default_policy(), 'command_settings': settings}
+    preview = await preview_service(bot, live).dry_run_event_route(
+        CONTEXT, 'bot-123', 'message.received', {**GROUP_SAMPLE, 'message_text': '/sessions'}
+    )
+    assert preview['matched'] == (selected == 'default')
+    if selected == 'default':
+        assert preview['group_rules'] == 'bypassed_by_command'
+    else:
+        assert preview['failure_code'] == 'message_policy'
+
+
+@pytest.mark.parametrize('kind', ['pipeline', 'agent'])
+@pytest.mark.parametrize('denied', [False, True])
+async def test_preview_help_and_execution_choose_the_same_session_owner(monkeypatch, kind, denied):
+    """Even if an old runtime advertises a collision, /sessions must save the page used by /resume."""
+    from langbot_plugin.api.definition.abstract.platform.adapter import AbstractMessagePlatformAdapter
+    from langbot.pkg.agent.runner import session_controls
+    from tests.unit_tests.platform.test_bot_command_routing import make_message_event, runner_command, session_bot
+
+    live, policy = session_bot(kind)
+    ap = live.ap
+    owner = 'author/example'
+    descriptor = ap.runner_registry.get.return_value
+    declarations = descriptor.raw_manifest['metadata']['session_controls']['commands']
+    declarations['sessions'] = {'en_US': 'Runner list'}
+    # A stale or mixed-version runtime. New SDKs reject this same-owner duplicate on registration.
+    ap.plugin_connector.list_commands.return_value = [
+        runner_command(owner),
+        runner_command(owner, name='ping'),
+        runner_command('author/wrong'),
+        FakeCommandManifest('author/fallback', 'sessions'),
+    ]
+    ap.plugin_connector.execute_command = Mock(side_effect=AssertionError('wrong command owner'))
+    settings = live.bot_entity.command_settings
+    if denied:
+        settings['plugin_permissions'] = {f'{owner}/sessions': 'admins'}
+    bot = {
+        'event_bindings': [route('route', kind, target_uuid='target')],
+        'message_policy': schema.default_policy(),
+        'command_settings': settings,
+    }
+    service = preview_service(bot, live)
+    invoke = AsyncMock(return_value=SimpleNamespace(text='1. A 2. B', settings={}))
+    monkeypatch.setattr(session_controls, 'session_operation', invoke)
+    lookup = ap.pipeline_mgr.get_pipeline_by_uuid if kind == 'pipeline' else ap.agent_service.get_agent
+    sample = {'chat_type': 'private', 'sender': {'id': '1001'}, 'chat_id': '1001', 'message_text': '/sessions'}
+    preview = await service.dry_run_event_route(CONTEXT, 'bot-123', 'message.received', sample)
+    assert preview['matched'] is not denied
+    assert preview['target_uuid'] == 'author/example/sessions'
+    assert preview['failure_code'] == ('command_permission_denied' if denied else None)
+    invoke.assert_not_awaited()
+    lookup.assert_awaited_once()
+    ap.runner_registry.list_runners.assert_awaited_once()
+    ap.runner_registry.get.assert_not_awaited()
+
+    async def send(text):
+        lookup.reset_mock()
+        ap.runner_registry.list_runners.reset_mock()
+        policy.send_command_reply.reset_mock()
+        event = make_message_event(text)
+        adapter = Mock(spec=AbstractMessagePlatformAdapter)
+        query, _ = await live._begin_message(event, adapter)
+        try:
+            assert await live._try_handle_plugin_command(event, adapter)
+            lookup.assert_awaited_once()
+            ap.runner_registry.list_runners.assert_awaited_once()
+            ap.runner_registry.get.assert_not_awaited()
+            if policy.send_command_reply.await_count:
+                return str(policy.send_command_reply.await_args.args[1])
+            return ''
+        finally:
+            await ap.query_pool.remove_query(query)
+
+    help_text = await send('/help')
+    assert '/ping' in help_text
+    assert help_text.count('/sessions —') == int(not denied)
+    assert ('Runner list' in help_text) is not denied
+    assert [call.args[-2] for call in invoke.await_args_list] == ['describe']
+    invoke.reset_mock()
+    reply = await send('/sessions')
+    if denied:
+        assert not reply
+        invoke.assert_not_awaited()
+        assert live._record_event_route_trace.await_args.kwargs['failure_code'] == 'command_permission_denied'
+    else:
+        assert '2. B' in reply
+        await send('/resume 2')
+        assert [call.args[-2:] for call in invoke.await_args_list] == [('sessions', ''), ('resume', '2')]
+    ap.plugin_connector.execute_command.assert_not_called()
+    assert any('Duplicate /sessions' in call.args[0] for call in live.logger.warning.await_args_list)
+
+
+@pytest.mark.parametrize('kind', ['pipeline', 'agent'])
+async def test_scoped_command_denial_does_not_match_another_runner_or_global_fallback(kind):
+    from langbot.pkg.command.builtin import _help
+    from tests.unit_tests.platform.test_bot_command_routing import bind_runner, make_message_event, runner_command
+
+    settings = {'plugin_permissions': {'author/second/sessions': 'admins'}}
+    live = make_bot(settings)
+    bind_runner(live, 'plugin:author/second/default')
+    live.ap.plugin_connector.list_commands.return_value = [
+        runner_command('author/first'),
+        runner_command('author/second'),
+        FakeCommandManifest('author/global', 'sessions'),
+    ]
+    binding = route('route', kind, target_uuid='target')
+    bot = {'event_bindings': [binding], 'message_policy': schema.default_policy(), 'command_settings': settings}
+    preview = await preview_service(bot, live).dry_run_event_route(
+        CONTEXT, 'bot-123', 'message.received', {**GROUP_SAMPLE, 'message_text': '/sessions'}
+    )
+    assert not preview['matched'] and preview['failure_code'] == 'command_permission_denied'
+    assert preview['target_uuid'] == 'author/second/sessions'
+    event = make_message_event('/sessions', chat_type='group')
+    object.__setattr__(event, '_entry_query', SimpleNamespace(_listener_plugins=None))
+    object.__setattr__(event, '_selected_route', binding)
+    assert '/sessions' not in await _help(live, event, settings, False)
+    assert '/sessions — List for author/second' in await _help(live, event, settings, True)
+    live._execute_matched_plugin_command = AsyncMock()
+    assert await live._try_handle_plugin_command(event, Mock())
+    live._execute_matched_plugin_command.assert_not_awaited()
+    assert live._record_event_route_trace.await_args.kwargs['failure_code'] == 'command_permission_denied'

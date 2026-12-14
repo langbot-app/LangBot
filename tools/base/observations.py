@@ -98,20 +98,20 @@ def _read_process_io(path: Path) -> dict[str, int]:
     return counters
 
 
-def _read_process_cpu_seconds(path: Path, clock_ticks: int) -> float:
+def _read_process_cpu(path: Path, clock_ticks: int) -> tuple[float, int] | None:
+    """Read CPU seconds and process start ticks from the same procfs record."""
     text = read_optional_text(path)
     if text is None:
-        return 0.0
+        return None
     _, separator, remainder = text.rpartition(')')
     if not separator:
-        return 0.0
+        return None
+    # After comm, fields start at state (3). utime/stime are 14/15 and starttime is 22.
     fields = remainder.split()
-    if len(fields) <= 12:
-        return 0.0
     try:
-        return (int(fields[11]) + int(fields[12])) / clock_ticks
-    except ValueError:
-        return 0.0
+        return (int(fields[11]) + int(fields[12])) / clock_ticks, int(fields[19])
+    except (IndexError, ValueError):
+        return None
 
 
 def _count_open_fds(path: Path) -> int:
@@ -137,7 +137,8 @@ def read_process_snapshot(
     rss_bytes = 0
     threads = 0
     open_fds = 0
-    cpu_seconds = 0.0
+    cpu_seconds: float | None = 0.0
+    start_ticks = None
     io_counters = {'read_bytes': 0, 'write_bytes': 0, 'syscr': 0, 'syscw': 0}
     io_available = False
     for process_id in process_ids:
@@ -146,7 +147,14 @@ def read_process_snapshot(
         rss_bytes += process_rss
         threads += process_threads
         open_fds += _count_open_fds(process_root / 'fd')
-        cpu_seconds += _read_process_cpu_seconds(process_root / 'stat', ticks)
+        cpu = _read_process_cpu(process_root / 'stat', ticks)
+        if cpu is None:
+            cpu_seconds = None
+        elif cpu_seconds is not None:
+            seconds, started = cpu
+            cpu_seconds += seconds
+            if process_id == pid:
+                start_ticks = started
         process_io = _read_process_io(process_root / 'io')
         if process_io:
             io_available = True
@@ -154,11 +162,12 @@ def read_process_snapshot(
             io_counters[key] += value
     result = {
         'rss_bytes': float(rss_bytes),
-        'cpu_seconds': cpu_seconds,
         'threads': float(threads),
         'open_fds': float(open_fds),
         'processes': float(len(process_ids)),
     }
+    if cpu_seconds is not None and start_ticks is not None:
+        result.update(cpu_seconds=cpu_seconds, pid=pid, start_ticks=start_ticks)
     if io_available:
         result.update({f'io_{key}': float(value) for key, value in io_counters.items()})
     return result
