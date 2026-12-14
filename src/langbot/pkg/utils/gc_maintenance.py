@@ -2,10 +2,38 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import gc
 import math
+import sys
 import time
 import typing
+
+
+_LIBC_MALLOC_TRIM_UNRESOLVED = object()
+_libc_malloc_trim: typing.Any = _LIBC_MALLOC_TRIM_UNRESOLVED
+
+
+def default_trim_memory() -> bool:
+    """Ask glibc to release free heap pages back to the OS on Linux."""
+    global _libc_malloc_trim
+    if sys.platform != 'linux':
+        return False
+    if _libc_malloc_trim is _LIBC_MALLOC_TRIM_UNRESOLVED:
+        try:
+            libc = ctypes.CDLL('libc.so.6')
+            trim_fn = libc.malloc_trim
+            trim_fn.argtypes = [ctypes.c_size_t]
+            trim_fn.restype = ctypes.c_int
+            _libc_malloc_trim = trim_fn
+        except Exception:
+            _libc_malloc_trim = None
+    if _libc_malloc_trim is None:
+        return False
+    try:
+        return bool(_libc_malloc_trim(0))
+    except Exception:
+        return False
 
 
 # Freezing is off by default: Core periodically replaces large startup
@@ -46,6 +74,7 @@ class GarbageCollectionMaintainer:
         collect: typing.Callable[[int], int] = gc.collect,
         freeze: typing.Callable[[], None] = gc.freeze,
         freeze_count: typing.Callable[[], int] = gc.get_freeze_count,
+        trim_memory: typing.Callable[[], typing.Any] | None = default_trim_memory,
     ) -> None:
         self.freeze_after_seconds = self._non_negative(freeze_after_seconds, 'freeze_after_seconds')
         self.collect_interval_seconds = self._non_negative(collect_interval_seconds, 'collect_interval_seconds')
@@ -53,10 +82,12 @@ class GarbageCollectionMaintainer:
         self._collect = collect
         self._freeze = freeze
         self._freeze_count = freeze_count
+        self._trim_memory = trim_memory
         self._task: asyncio.Task[None] | None = None
         self._frozen = False
         self._collections_total = 0
         self._collected_total = 0
+        self._trims_total = 0
         self._last_collected = 0
         self._last_duration_ms = 0.0
         self._max_duration_ms = 0.0
@@ -103,6 +134,10 @@ class GarbageCollectionMaintainer:
     def collect_once(self) -> int:
         started = time.perf_counter()
         collected = int(self._collect(2))
+        if self._trim_memory is not None:
+            with contextlib.suppress(Exception):
+                if self._trim_memory():
+                    self._trims_total += 1
         duration_ms = (time.perf_counter() - started) * 1000
         self._collections_total += 1
         self._collected_total += collected
@@ -146,6 +181,7 @@ class GarbageCollectionMaintainer:
             'frozen_objects': self._freeze_count() if self._frozen else 0,
             'collections_total': self._collections_total,
             'collected_total': self._collected_total,
+            'trims_total': self._trims_total,
             'last_collected': self._last_collected,
             'last_duration_ms': self._last_duration_ms,
             'max_duration_ms': self._max_duration_ms,
