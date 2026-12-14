@@ -744,6 +744,16 @@ export interface ApiRespKnowledgeBase {
   base: KnowledgeBase;
 }
 
+export interface VectorIndexStatus {
+  status: 'idle' | 'enabling' | 'disabling' | 'failed';
+  enabled: boolean;
+  target_enabled: boolean | null;
+  embedding_model_uuid: string | null;
+  processed: number;
+  total: number;
+  error: string | null;
+}
+
 export interface KnowledgeBase {
   uuid?: string;
   name: string;

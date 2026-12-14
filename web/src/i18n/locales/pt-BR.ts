@@ -4364,8 +4364,18 @@ const ptBR = {
     passageNumber: 'Trecho {{number}}',
     previewUnavailable: 'A visualização não está disponível para este arquivo.',
     vectorIndex: {
+      loadFailed: 'Não foi possível carregar o status do índice vetorial.',
+      enableHint:
+        'Salvar cria um índice vetorial para os documentos existentes.',
+      disableHint:
+        'Salvar remove o índice vetorial. Os documentos continuam disponíveis para busca em texto completo.',
+      building: 'Criando índice vetorial · {{done}} / {{total}} trechos',
+      removing: 'Removendo índice vetorial…',
+      failed: 'A atualização do índice vetorial falhou.',
       legacy:
-        'Esta base de conhecimento legada usa seu índice vetorial original. A busca está disponível. A edição e a leitura de trechos adjacentes estão indisponíveis.',
+        'Esta base de conhecimento legada usa seu índice vetorial original. A busca está disponível. A edição, a leitura de trechos adjacentes e a alternância da indexação vetorial estão indisponíveis.',
+      partialSave:
+        'Outras configurações foram salvas, mas a atualização do índice vetorial não foi iniciada.',
     },
     enableVectors: 'Ativar busca vetorial',
     vectorRequirements:

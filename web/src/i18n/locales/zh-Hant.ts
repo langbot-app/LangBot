@@ -4023,8 +4023,15 @@ const zhHant = {
     passageNumber: '片段 {{number}}',
     previewUnavailable: '此檔案暫不支援預覽。',
     vectorIndex: {
+      loadFailed: '無法讀取向量索引狀態。',
+      enableHint: '儲存後，將為現有文件建立向量索引。',
+      disableHint: '儲存後，將移除向量索引。文件與全文檢索仍可使用。',
+      building: '正在建立向量索引 · {{done}} / {{total}} 個片段',
+      removing: '正在移除向量索引…',
+      failed: '向量索引更新失敗。',
       legacy:
-        '此舊版知識庫沿用原有向量索引。支援檢索，暫不支援編輯內文或逐段續讀。',
+        '此舊版知識庫沿用原有向量索引。支援檢索，暫不支援編輯內文、逐段續讀或切換向量索引。',
+      partialSave: '其他設定已儲存，向量索引更新尚未啟動。',
     },
     enableVectors: '啟用向量檢索',
     vectorRequirements:

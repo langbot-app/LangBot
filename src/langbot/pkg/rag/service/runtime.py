@@ -174,6 +174,7 @@ class RAGRuntimeService:
             .where(
                 kb.workspace_uuid == context.workspace_uuid,
                 kb.uuid == kb_id,
+                kb.vector_operation.is_(None),
                 kb.retrieval_mode == mode,
             )
             .values(uuid=kb.uuid, updated_at=kb.updated_at)

@@ -4279,8 +4279,17 @@ const enUS = {
     passageNumber: 'Passage {{number}}',
     previewUnavailable: 'Preview is unavailable for this file.',
     vectorIndex: {
+      loadFailed: 'Could not load vector index status.',
+      enableHint: 'Saving builds a vector index for the existing documents.',
+      disableHint:
+        'Saving removes the vector index. Documents remain available for full-text search.',
+      building: 'Building vector index · {{done}} / {{total}} passages',
+      removing: 'Removing vector index…',
+      failed: 'The vector index update failed.',
       legacy:
-        'This legacy knowledge base uses its original vector index. Search is available. Editing and reading adjacent passages are unavailable.',
+        'This legacy knowledge base uses its original vector index. Search is available. Editing, reading adjacent passages and switching vector indexing are unavailable.',
+      partialSave:
+        'Other settings were saved, but the vector index update did not start.',
     },
     enableVectors: 'Enable vector search',
     vectorRequirements:

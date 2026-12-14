@@ -4253,8 +4253,18 @@ const viVN = {
     passageNumber: 'Đoạn {{number}}',
     previewUnavailable: 'Không thể xem trước tệp này.',
     vectorIndex: {
+      loadFailed: 'Không tải được trạng thái chỉ mục véc-tơ.',
+      enableHint:
+        'Khi lưu, hệ thống sẽ tạo chỉ mục véc-tơ cho các tài liệu hiện có.',
+      disableHint:
+        'Khi lưu, hệ thống sẽ xóa chỉ mục véc-tơ. Tài liệu vẫn có thể tìm bằng tìm kiếm toàn văn.',
+      building: 'Đang tạo chỉ mục véc-tơ · {{done}} / {{total}} đoạn',
+      removing: 'Đang xóa chỉ mục véc-tơ…',
+      failed: 'Không thể cập nhật chỉ mục véc-tơ.',
       legacy:
-        'Kho kiến thức cũ này sử dụng chỉ mục véc-tơ ban đầu. Bạn có thể tìm kiếm nhưng không thể sửa nội dung hay đọc các đoạn liền kề.',
+        'Kho kiến thức cũ này sử dụng chỉ mục véc-tơ ban đầu. Bạn có thể tìm kiếm nhưng không thể sửa nội dung, đọc các đoạn liền kề hay bật tắt lập chỉ mục véc-tơ.',
+      partialSave:
+        'Đã lưu các cài đặt khác nhưng chưa bắt đầu cập nhật chỉ mục véc-tơ.',
     },
     enableVectors: 'Bật tìm kiếm vectơ',
     vectorRequirements:

@@ -4028,8 +4028,15 @@ const zhHans = {
     passageNumber: '片段 {{number}}',
     previewUnavailable: '此文件暂不支持预览。',
     vectorIndex: {
+      loadFailed: '无法读取向量索引状态。',
+      enableHint: '保存后，将为现有文档建立向量索引。',
+      disableHint: '保存后，将移除向量索引。文档和全文检索仍可使用。',
+      building: '正在建立向量索引 · {{done}} / {{total}} 个片段',
+      removing: '正在移除向量索引…',
+      failed: '向量索引更新失败。',
       legacy:
-        '此旧版知识库沿用原有向量索引。支持检索，暂不支持编辑正文或按段追读。',
+        '此旧版知识库沿用原有向量索引。支持检索，暂不支持编辑正文、按段追读或切换向量索引。',
+      partialSave: '其他设置已保存，向量索引更新未启动。',
     },
     enableVectors: '启用向量检索',
     vectorRequirements:

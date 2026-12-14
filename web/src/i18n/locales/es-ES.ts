@@ -4346,8 +4346,17 @@ const esES = {
     passageNumber: 'Fragmento {{number}}',
     previewUnavailable: 'La vista previa no está disponible para este archivo.',
     vectorIndex: {
+      loadFailed: 'No se pudo cargar el estado del índice vectorial.',
+      enableHint: 'Al guardar se indexarán los documentos existentes.',
+      disableHint:
+        'Al guardar se eliminará el índice vectorial. Los documentos seguirán disponibles en la búsqueda de texto completo.',
+      building: 'Creando el índice vectorial · {{done}} / {{total}} fragmentos',
+      removing: 'Eliminando el índice vectorial…',
+      failed: 'No se pudo actualizar el índice vectorial.',
       legacy:
-        'Esta base de conocimiento heredada utiliza su índice vectorial original. Permite buscar, pero no editar ni leer pasajes adyacentes.',
+        'Esta base de conocimiento heredada utiliza su índice vectorial original. Permite buscar, pero no editar, leer pasajes adyacentes ni cambiar la indexación vectorial.',
+      partialSave:
+        'Los demás ajustes se guardaron, pero no se inició la actualización del índice vectorial.',
     },
     enableVectors: 'Activar la búsqueda vectorial',
     vectorRequirements:

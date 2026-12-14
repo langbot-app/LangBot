@@ -488,16 +488,17 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         )
         return task_id, file_uuid
 
-    def _same_index_settings(self, execution_context: ExecutionContext):
+    def _same_index_settings(self):
         kb = persistence_rag.KnowledgeBase
-        filters = [
-            kb.workspace_uuid == execution_context.workspace_uuid,
-            kb.uuid == self.get_uuid(),
-            kb.deleting.is_(False),
-        ]
-        if self._supports_markdown_index():
-            filters.append(kb.retrieval_mode == self.knowledge_base_entity.retrieval_mode)
-        return sqlalchemy.and_(*filters)
+        if not self._supports_markdown_index():
+            return kb.vector_operation.is_(None)
+        # Even if the mode returned to "hybrid", a different model may now own the vector space.
+        expected_epoch = (self.knowledge_base_entity.vector_index_state or {}).get('epoch')
+        return sqlalchemy.and_(
+            kb.vector_operation.is_(None),
+            kb.retrieval_mode == self.knowledge_base_entity.retrieval_mode,
+            kb.vector_index_state['epoch'].as_string() == expected_epoch,
+        )
 
     async def _schedule_file(
         self,
@@ -516,9 +517,13 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         # Serialize admission with reconciliation, not with remote ingestion.
         async with self.ingestion_admission_lock:
             async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid) as uow:
+                # Snapshot retention at admission, even when another Core changed the setting.
                 admitted = await uow.execute(
                     sqlalchemy.update(persistence_rag.KnowledgeBase)
-                    .where(self._same_index_settings(execution_context))
+                    .where(persistence_rag.KnowledgeBase.workspace_uuid == execution_context.workspace_uuid)
+                    .where(persistence_rag.KnowledgeBase.uuid == kb_id)
+                    .where(persistence_rag.KnowledgeBase.deleting.is_(False))
+                    .where(self._same_index_settings())
                     .values(deleting=False)
                 )
                 if admitted.rowcount != 1:
@@ -838,6 +843,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             raise ValueError('This knowledge engine does not support Markdown editing')
         await self._assert_execution_context(execution_context)
         generation = draft_document_id(file.uuid)
+        if self.knowledge_base_entity.vector_operation:
+            raise VectorIndexConflict('Wait for the vector index update before saving a document')
         # Empty documents have a readable source and no searchable chunks.
         if not markdown.strip():
             return generation
@@ -863,10 +870,15 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
     async def publish_markdown_index(self, execution_context, file, generation):
         """The caller has locked/inserted the file and owns the revision CAS transaction."""
         await self._assert_execution_context(execution_context)
+        # A staged revision may have been embedded before a disable/re-enable with a different model.
         kb = persistence_rag.KnowledgeBase
         locked = await self.ap.persistence_mgr.execute_async(
             sqlalchemy.update(kb)
-            .where(self._same_index_settings(execution_context))
+            .where(
+                kb.workspace_uuid == execution_context.workspace_uuid,
+                kb.uuid == self.get_uuid(),
+                self._same_index_settings(),
+            )
             .values(uuid=kb.uuid, updated_at=kb.updated_at)
         )
         if locked.rowcount != 1:
@@ -925,6 +937,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
     @usage.observe_runtime('kb.file.delete')
     async def delete_file(self, execution_context: ExecutionContext, file_id: str):
         await self._assert_execution_context(execution_context)
+        if self.knowledge_base_entity.vector_operation:
+            raise VectorIndexConflict('Wait for the vector index update before deleting a document')
         result = await self.ap.persistence_mgr.execute_async(
             sqlalchemy.select(persistence_rag.File)
             .where(persistence_rag.File.workspace_uuid == execution_context.workspace_uuid)
@@ -999,7 +1013,11 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         kb_id = self.get_uuid()
         kb, file = persistence_rag.KnowledgeBase, persistence_rag.File
         locked = await self.ap.persistence_mgr.execute_async(
-            sqlalchemy.update(kb).where(self._same_index_settings(execution_context)).values(updated_at=kb.updated_at)
+            sqlalchemy.update(kb)
+            .where(
+                kb.workspace_uuid == workspace, kb.uuid == kb_id, kb.deleting.is_(False), self._same_index_settings()
+            )
+            .values(updated_at=kb.updated_at)
         )
         if locked.rowcount != 1:
             raise VectorIndexConflict('Knowledge base configuration changed. Retry removing the document.')
@@ -1066,6 +1084,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         if not plugin_id:
             return
 
+        state = self.knowledge_base_entity.vector_index_state or {}
+        cleanup_pending = state.get('target_enabled') is not None
         await self._require_plugin_runtime_context(execution_context)
         try:
             self.ap.logger.info(
@@ -1080,7 +1100,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 f'RAG plugin {plugin_id} is not installed; purging Host vectors for KB '
                 f'{self.knowledge_base_entity.uuid} without plugin cleanup'
             )
-            if self.knowledge_base_entity.retrieval_mode == 'full_text':
+            if self.knowledge_base_entity.retrieval_mode == 'full_text' and not cleanup_pending:
                 return
             vector_db_mgr = getattr(self.ap, 'vector_db_mgr', None)
             if vector_db_mgr is not None:
@@ -1089,7 +1109,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         except Exception as e:
             self.ap.logger.error('Failed to notify plugin %s on KB delete (%s)', plugin_id, type(e).__name__)
             raise
-        if self.knowledge_base_entity.retrieval_mode in ('vector', 'hybrid'):
+        if self.knowledge_base_entity.retrieval_mode in ('vector', 'hybrid') or cleanup_pending:
             await self.ap.vector_db_mgr.delete_collection(execution_context, self.get_uuid())
 
     async def _ingest_document(
@@ -1347,6 +1367,8 @@ class RAGManager:
 
     def _enrich_kb_dict(self, kb_dict: dict, engine_map: dict) -> None:
         """Helper to inject engine info into KB dict."""
+        kb_dict.pop('vector_operation', None)
+        kb_dict.pop('vector_index_state', None)
         plugin_id = kb_dict.get('knowledge_engine_plugin_id')
         mode = kb_dict.get('retrieval_mode')
         if mode in ('full_text', 'vector', 'hybrid'):
@@ -1544,8 +1566,35 @@ class RAGManager:
         context: RequestContext | ExecutionContext,
         kb_uuid: str,
     ) -> RuntimeKnowledgeBase | None:
-        execution_context = await self._to_execution_context(context)
-        return self.knowledge_bases.get((execution_context.workspace_uuid, kb_uuid))
+        # Share the transaction for placement and index state reads only, never the plugin call.
+        workspace_uuid = require_workspace_uuid(context)
+        async with self.ap.persistence_mgr.tenant_uow(workspace_uuid):
+            execution_context = await self._to_execution_context(context)
+            runtime = self.knowledge_bases.get((execution_context.workspace_uuid, kb_uuid))
+            if not runtime or not runtime._supports_markdown_index():
+                return runtime
+            # Other Core processes may have completed a transition. In-flight edits retain
+            # their captured epoch; new operations use fresh plugin settings.
+            kb = persistence_rag.KnowledgeBase
+            row = (
+                await self.ap.persistence_mgr.execute_async(
+                    sqlalchemy.select(kb).where(
+                        kb.workspace_uuid == execution_context.workspace_uuid, kb.uuid == kb_uuid
+                    )
+                )
+            ).first()
+        if row is None:
+            return None
+        prior = runtime.knowledge_base_entity
+        if (
+            row.vector_operation != prior.vector_operation
+            or row.retrieval_mode != prior.retrieval_mode
+            or (row.vector_index_state or {}).get('epoch') != (prior.vector_index_state or {}).get('epoch')
+        ):
+            entity = kb(**row._mapping) if isinstance(row, sqlalchemy.Row) else row
+            runtime = RuntimeKnowledgeBase(self.ap, entity, execution_context)
+            self._cache_runtime(runtime)
+        return runtime
 
     async def remove_knowledge_base_from_runtime(
         self,
