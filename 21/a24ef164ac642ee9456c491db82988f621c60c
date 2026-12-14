@@ -6,6 +6,8 @@ src/langbot/pkg/utils/perf.py
   s_323d7cd3ce097a::t_1c2ac4401b0c0b 1-50
 src/langbot/pkg/agent/runner/run_ledger_store.py
   s_323d7cd3ce097a::t_1c2ac4401b0c0b 15,866-868,876
+  s_323d7cd3ce097a::t_d16e4198850d21 869-874
+  s_323d7cd3ce097a::t_b506375dcbb1f2 880-885,887-890
 sdk/src/langbot_plugin/runtime/io/controllers/ws/server.py
   s_323d7cd3ce097a::t_a130ef2cde4877 109
 sdk/tests/runtime/io/test_rpc_timing.py
@@ -34,6 +36,9 @@ plugins/Runner/LocalAgent/pkg/agent_core/loop.py
   s_323d7cd3ce097a::t_8b01e3ea6256de 13,87-88,259-261,268-269,274
 plugins/Runner/LocalAgent/pkg/context_pipeline.py
   s_323d7cd3ce097a::t_127ede1c8d1524 20
+  s_323d7cd3ce097a::t_8ecb11945de880 729-746
+  s_323d7cd3ce097a::t_e0d1db968ee689 715-726
+  s_323d7cd3ce097a::t_ce018c8eb5a8c9 600-603
 plugins/Runner/LocalAgent/pkg/perf.py
   s_323d7cd3ce097a::t_a8c19938f4a979 1-19
 plugins/Runner/LocalAgent/tests/test_run_controls.py
@@ -113,9 +118,16 @@ tools/runners/regression_report.py
   "trace_turns": {
     "t_0af739f6bf2d73": 2,
     "t_1c2ac4401b0c0b": 22,
+    "t_2d354afc4610b6": 22,
     "t_4ddadb52407fbe": 22,
+    "t_7832a2a327c325": 22,
     "t_7ac156c61d1872": 2,
+    "t_8ecb11945de880": 22,
     "t_a130ef2cde4877": 2,
-    "t_cf6dfe74fdd4cf": 2
+    "t_b506375dcbb1f2": 22,
+    "t_ce018c8eb5a8c9": 22,
+    "t_cf6dfe74fdd4cf": 2,
+    "t_d16e4198850d21": 22,
+    "t_e0d1db968ee689": 22
   }
 }
