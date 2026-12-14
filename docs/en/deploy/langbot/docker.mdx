@@ -43,8 +43,10 @@ Save the file before starting. No other configuration changes are needed.
 In the same terminal, run:
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+Use `--profile all` instead to include the HTML renderer.
 
 The first startup downloads the container images. On Windows / macOS, keep Docker Desktop running.
 

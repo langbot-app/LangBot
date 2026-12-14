@@ -43,8 +43,10 @@ docker.langbot.app/langbot-public/rockchin/langbot:latest
 同じターミナルで実行します：
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+HTML レンダリングサービスも起動するには、`--profile all` を使用してください。
 
 初回はコンテナイメージをダウンロードします。Windows / macOS では Docker Desktop を起動したままにしてください。
 

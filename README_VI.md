@@ -86,8 +86,10 @@ Lệnh này cài [lbctl](https://github.com/langbot-app/langbot-cli), công cụ
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+Để chạy thêm dịch vụ kết xuất HTML, hãy dùng `--profile all`.
 
 ### Cách triển khai khác
 

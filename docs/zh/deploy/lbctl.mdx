@@ -78,7 +78,7 @@ curl -fsSL https://langbot.app/install.sh | bash -s -- --lbctl-only
 
 # 在 LangBot/docker 目录下执行，接管现有部署（端口按实际情况修改）
 lbctl --endpoint http://127.0.0.1:5300 adopt \
-  --file "$(pwd)/docker-compose.yaml" --project docker --profile all
+  --file "$(pwd)/docker-compose.yaml" --project docker --profile default
 
 lbctl status
 lbctl upgrade --dry-run

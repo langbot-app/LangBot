@@ -43,8 +43,10 @@ docker.langbot.app/langbot-public/rockchin/langbot:latest
 在刚才的终端中执行：
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+需要 HTML 渲染服务时，请改用 `--profile all`。
 
 首次启动需要下载镜像。Windows / macOS 用户请保持 Docker Desktop 运行。
 
