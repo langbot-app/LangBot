@@ -1,0 +1,67 @@
+web/src/app/home/knowledge/components/kb-docs/document.css
+  h_646b9ba2de3fc4 98,105
+tests/unit_tests/test_arch_perf_w63.py
+  s_323d7cd3ce097a::t_f307cb55e2d8a3 43
+tests/unit_tests/rag/test_rag_context_errors.py
+  h_646b9ba2de3fc4 158
+src/langbot/pkg/api/http/service/knowledge_documents.py
+  h_646b9ba2de3fc4 157
+web/src/app/home/knowledge/components/kb-docs/MarkdownEditor.tsx
+  h_646b9ba2de3fc4 197,403
+web/src/app/home/knowledge/components/kb-docs/DocumentPanel.tsx
+  h_646b9ba2de3fc4 86,192,302,392,528-530,541,675
+  h_646b9ba2de3fc4 531-535,537-540,542-559,561-621,623-629,631,633-636,640-647,649-650,652-654,656-674
+web/src/app/home/knowledge/components/kb-docs/DocumentReader.tsx
+  h_646b9ba2de3fc4 61
+dev-docs/architecture/artifacts.md
+  s_323d7cd3ce097a::t_5f2f289008ac38 152
+docs/en/develop/artifacts.mdx
+  s_323d7cd3ce097a::t_529e877259f9bd 103,124
+docs/en/usage/knowledge/readme.mdx
+  s_323d7cd3ce097a::t_abad79d4c8b248 36
+docs/ja/develop/artifacts.mdx
+  s_323d7cd3ce097a::t_e345974151c135 105,126
+docs/ja/usage/knowledge/readme.mdx
+  s_323d7cd3ce097a::t_2a4ca53080910d 36
+docs/zh/develop/artifacts.mdx
+  s_323d7cd3ce097a::t_d76bd82af11680 103,124
+docs/zh/usage/knowledge/readme.mdx
+  s_323d7cd3ce097a::t_d022c78e57f59d 36
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
+  s_323d7cd3ce097a::t_cb3a5b2e23ed64 489
+src/langbot/pkg/entity/persistence/rag.py
+  s_323d7cd3ce097a::t_73f9a1691dfdb4 50
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_323d7cd3ce097a::t_b80aa1fd106dd3 467,531,657,863
+src/langbot/pkg/storage/artifact_reader.py
+  s_323d7cd3ce097a::t_eeff67dfb1532f 46-48,51-53,56-62,72
+src/langbot/pkg/storage/artifacts.py
+  s_323d7cd3ce097a::t_65e1bcf9401ef3 1010,1074,1078-1079,1083,1086,1116,1128-1129,1150,1164
+tests/integration/api/test_application_resources.py
+  s_323d7cd3ce097a::t_d705e057ce821a 271,284,287,292
+tests/unit_tests/rag/test_file_storage.py
+  s_323d7cd3ce097a::t_3360b0e4585ad4 73
+web/src/app/home/knowledge/components/kb-docs/FileUploadZone.tsx
+  s_323d7cd3ce097a::t_8c2d6af6b1b032 58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "aaa4466ca74014b4f429aa4203b2275fc3a7a5df",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
