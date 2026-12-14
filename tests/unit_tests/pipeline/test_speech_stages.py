@@ -344,6 +344,27 @@ async def test_tts_voice_only_success(mock_app, sample_query):
 
 
 @pytest.mark.asyncio
+async def test_tts_streamed_wav_reports_playable_seconds(mock_app, sample_query):
+    config = {'enable': True, 'model': 'tts-model-uuid', 'trigger': 'always', 'output': 'voice-only'}
+    sample_query.pipeline_config = {'speech': {'text-to-speech': config}}
+    sample_query.resp_message_chain = [platform_message.MessageChain([platform_message.Plain(text='Hello')])]
+    sample = _create_wav_bytes()
+    unknown = b'\xff' * 4
+    stream = b'RIFF' + unknown + sample[8:40] + unknown + sample[44:] * 20
+    model = Mock(extra_args={})
+    model.provider.invoke_tts = AsyncMock(return_value=(stream, 'audio/wav'))
+    mock_app.model_mgr.get_tts_model_by_uuid = AsyncMock(return_value=model)
+
+    stage = speech_module.TextToSpeechStage(mock_app)
+    await stage.initialize(sample_query.pipeline_config)
+    await stage.process(sample_query, 'TextToSpeechStage')
+
+    voice = sample_query.resp_message_chain[-1][0]
+    assert isinstance(voice, platform_message.Voice)
+    assert voice.length == 2
+
+
+@pytest.mark.asyncio
 async def test_tts_voice_and_text_success(mock_app, sample_query):
     sample_query.pipeline_config = {
         'speech': {
