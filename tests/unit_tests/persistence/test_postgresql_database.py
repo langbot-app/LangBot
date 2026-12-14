@@ -10,6 +10,43 @@ from langbot.pkg.persistence import mgr as _persistence_mgr  # noqa: F401
 from langbot.pkg.persistence.databases import postgresql
 
 
+def test_checkout_preserves_live_driver_errors():
+    failure = RuntimeError('query failed')
+
+    def fail(probe):
+        raise failure
+
+    connection = SimpleNamespace(run_async=fail, driver_connection=SimpleNamespace(is_closed=lambda: False))
+    with pytest.raises(RuntimeError) as error:
+        postgresql._ping_asyncpg(connection, None, None)
+    assert error.value is failure
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'mode,config,expected',
+    [
+        ('oss_compat', {}, (20, 0)),
+        ('cloud_runtime', {}, (10, 10)),
+        ('release_migration', {}, (10, 10)),
+        ('oss_compat', {'pool_size': 5}, (5, 10)),
+        ('oss_compat', {'max_overflow': 2}, (10, 2)),
+        ('oss_compat', {'pool_size': 10, 'max_overflow': 10}, (10, 10)),
+    ],
+)
+async def test_postgres_pool_defaults_are_mode_specific_and_preserve_overrides(mode, config, expected):
+    ap = SimpleNamespace(instance_config=SimpleNamespace(data={'database': {'postgresql': config}}))
+    manager = postgresql.PostgreSQLDatabaseManager(ap)
+    manager.persistence_mode = mode
+    await manager.initialize()
+    try:
+        assert (manager.pool_size, manager.max_overflow) == expected
+        assert manager.engine.pool.size() == expected[0]
+        assert manager.engine.pool.checkedout() == 0
+    finally:
+        await manager.engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_postgresql_manager_parses_explicit_url_without_string_reassembly(monkeypatch) -> None:
     captured = None

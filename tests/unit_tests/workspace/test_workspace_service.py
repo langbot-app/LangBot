@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -181,6 +183,93 @@ async def test_claim_initial_owner_reclassifies_existing_membership_as_local(wor
     assert membership.role == 'owner'
     assert membership.status == 'active'
     assert membership.source == 'local'
+
+
+@pytest.fixture
+async def pending_read(workspace_test_context):
+    service, sessions = workspace_test_context
+    workspace = await service.ensure_singleton_workspace()
+    entering, allow_read = asyncio.Event(), asyncio.Event()
+    finishing, allow_exit = asyncio.Event(), asyncio.Event()
+
+    class Manager:
+        reads = 0
+
+        def can_group_workspace_reads(self, workspace_uuid):
+            return True
+
+        @contextlib.asynccontextmanager
+        async def tenant_uow(self, workspace_uuid):
+            self.reads += 1
+            first = self.reads == 1
+            if first:
+                entering.set()
+                await allow_read.wait()
+            async with sessions.begin() as session:
+                yield SimpleNamespace(session=session)
+            if first:
+                finishing.set()
+                await allow_exit.wait()
+
+    service.ap.persistence_mgr = manager = Manager()
+    tasks = []
+
+    def read(generation=1):
+        task = asyncio.create_task(service.get_execution_binding(workspace.uuid, expected_generation=generation))
+        tasks.append(task)
+        return task
+
+    leader = read()
+    try:
+        await asyncio.wait_for(entering.wait(), 5)
+        yield SimpleNamespace(
+            manager=manager,
+            sessions=sessions,
+            workspace=workspace,
+            read=read,
+            leader=leader,
+            allow_read=allow_read,
+            finishing=finishing,
+            allow_exit=allow_exit,
+        )
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_binding_shares_only_before_the_select(pending_read):
+    p = pending_read
+    follower = p.read()
+    with pytest.raises(WorkspaceGenerationMismatchError):
+        await p.read(2)
+    assert p.manager.reads == 2
+    p.allow_read.set()
+    await asyncio.wait_for(p.finishing.wait(), 5)
+    async with p.sessions.begin() as session:
+        state = await session.get(WorkspaceExecutionState, p.workspace.uuid)
+        state.write_fenced = True
+    with pytest.raises(WorkspaceExecutionUnavailableError):
+        await p.read()
+    assert not follower.done()
+    p.allow_exit.set()
+    assert await follower == await p.leader
+    assert p.manager.reads == 3
+
+
+async def test_binding_waiters_survive_cancellation(pending_read):
+    p = pending_read
+    cancelled, retry = p.read(), p.read()
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    assert not p.leader.done()
+    p.leader.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await p.leader
+    assert (await retry).placement_generation == 1
+    assert p.manager.reads == 2
 
 
 async def test_execution_binding_returns_persisted_generation(workspace_test_context):

@@ -51,8 +51,10 @@ class SQLiteDatabaseManager(database.BaseDatabaseManager):
         db_file_path = config.get('path', 'data/langbot.db')
         engine_url = f'sqlite+aiosqlite:///{db_file_path}'
         self.engine = sqlalchemy_asyncio.create_async_engine(engine_url)
-        mode = config.get('experimental_write_queue', False)
-        if mode is True or mode == 'artifact_ledger':
+        mode = config.get('experimental_write_queue', 'split')
+        if mode == 'split':
+            enable_sqlite_write_queue(self.engine, separate_status=True)
+        elif mode is True or mode == 'artifact_ledger':
             enable_sqlite_write_queue(self.engine, monitoring=mode is True)
         if config.get('experimental_write_timing') is True:
             enable_sqlite_write_timing(self.engine)
