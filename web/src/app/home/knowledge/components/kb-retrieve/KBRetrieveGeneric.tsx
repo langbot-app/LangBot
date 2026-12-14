@@ -3,12 +3,18 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from 'react-i18next';
-import { RetrieveResult } from '@/app/infra/entities/api';
+import type {
+  KnowledgeBaseFile,
+  RetrieveResult,
+} from '@/app/infra/entities/api';
 import { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
+import { DocumentMarkdown } from '../kb-docs/DocumentReader';
 
 interface KBRetrieveGenericProps {
   kbId: string;
+  files?: KnowledgeBaseFile[];
+  onOpenSource?: (fileId: string, page?: number, passage?: string) => void;
   showDistance?: boolean;
   retrieveFunction: (
     kbId: string,
@@ -25,6 +31,8 @@ export default function KBRetrieveGeneric({
   kbId,
   retrieveFunction,
   getResultTitle,
+  files = [],
+  onOpenSource,
   showDistance = true,
 }: KBRetrieveGenericProps) {
   const { t } = useTranslation();
@@ -104,25 +112,62 @@ export default function KBRetrieveGeneric({
         {loading ? (
           <p className="text-muted-foreground">{t('common.loading')}</p>
         ) : (
-          results.map((result) => (
-            <Card key={result.id} className="w-full">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-medium flex justify-between items-center">
-                  <span>{getTitle(result)}</span>
-                  {showDistance && Number.isFinite(result.distance) && (
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {t('knowledge.distance')}: {result.distance.toFixed(4)}
-                    </span>
-                  )}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-sm whitespace-pre-wrap">
-                  {extractTextFromContent(result)}
-                </p>
-              </CardContent>
-            </Card>
-          ))
+          results.map((result) => {
+            const source = files.find(
+              (file) => file.uuid === result.metadata.file_id,
+            );
+            const title =
+              source?.display_name || source?.file_name || getTitle(result);
+            const page = result.metadata.page;
+            return (
+              <Card key={result.id} className="w-full">
+                <CardHeader className="pb-3">
+                  <CardTitle className="flex min-w-0 items-center justify-between gap-3 text-sm font-medium">
+                    {source && onOpenSource ? (
+                      <button
+                        type="button"
+                        className="min-w-0 truncate text-start text-primary hover:underline"
+                        title={title}
+                        onClick={() =>
+                          onOpenSource(
+                            source.uuid,
+                            source.artifact_id &&
+                              /\.pdf$/i.test(source.file_name) &&
+                              typeof page === 'number' &&
+                              Number.isInteger(page) &&
+                              page > 0
+                              ? page
+                              : undefined,
+                            typeof result.metadata.text === 'string'
+                              ? result.metadata.text
+                              : extractTextFromContent(result),
+                          )
+                        }
+                      >
+                        {title}
+                      </button>
+                    ) : (
+                      <span className="truncate" title={title}>
+                        {title}
+                      </span>
+                    )}
+                    {showDistance && Number.isFinite(result.distance) && (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {t('knowledge.distance')}: {result.distance.toFixed(4)}
+                      </span>
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <DocumentMarkdown
+                    text={extractTextFromContent(result)}
+                    files={files}
+                    onSelect={onOpenSource}
+                  />
+                </CardContent>
+              </Card>
+            );
+          })
         )}
       </div>
     </div>

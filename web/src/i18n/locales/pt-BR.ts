@@ -4217,16 +4217,85 @@ const ptBR = {
       'O modelo de Embedding não pode ser alterado depois que a base de conhecimento é criada',
     updateKnowledgeBaseSuccess: 'Base de conhecimento atualizada com sucesso',
     updateKnowledgeBaseFailed: 'Falha ao atualizar a base de conhecimento: ',
+    editor: {
+      justEdited: 'Editado agora',
+      discard: 'Descartar alterações',
+      leaveWarning:
+        'Sair desta base de conhecimento descartará todas as alterações não salvas nos documentos.',
+      untitled: 'Sem título',
+      draft: 'Rascunho',
+      emptyHint: 'Use + para criar ou enviar um documento',
+      actions: 'Opções do documento',
+      title: 'Título do documento',
+      updated: 'Editado {{time}}',
+      currentVersion: 'Versão atual',
+      source: 'Código Markdown',
+      placeholder: 'Comece a escrever ou digite / para comandos…',
+      format: 'Formatação de texto',
+      commands: 'Inserir bloco',
+      paragraph: 'Parágrafo',
+      heading1: 'Título 1',
+      heading2: 'Título 2',
+      orderedList: 'Lista numerada',
+      quote: 'Citação',
+      codeBlock: 'Bloco de código',
+      inlineCode: 'Código em linha',
+      strike: 'Tachado',
+      link: 'Link',
+      linkUrl: 'URL do link',
+      removeLink: 'Remover link',
+      add: 'Adicionar documento',
+      create: 'Novo documento',
+      body: 'Conteúdo do documento',
+      richText: 'Texto formatado',
+      sourceRequired:
+        'Edite este conteúdo em Markdown para preservar a formatação.',
+      heading: 'Título',
+      bold: 'Negrito',
+      italic: 'Itálico',
+      list: 'Lista com marcadores',
+      history: 'Histórico de versões',
+      version: 'Versão {{version}}',
+      restore: 'Restaurar esta versão',
+      historyChanged:
+        'O documento foi alterado. Selecione uma versão novamente.',
+      conflict:
+        'Uma versão mais recente foi salva. Seu rascunho ainda está aqui. Copie suas alterações antes de cancelar e reabrir a versão mais recente.',
+      unavailable:
+        'O texto completo do documento não está disponível para edição.',
+      pdfHint:
+        'O agente usa texto e imagens extraídos. O PDF original não é enviado ao modelo.',
+      parsedText: 'Texto extraído',
+      original: 'Arquivo original',
+    },
     documentsTab: {
+      interrupted: 'Interrompido',
+      cleanupHint:
+        'O processamento foi interrompido. Remova esta entrada antes de enviar o arquivo original novamente.',
+      cleanup: 'Remover entrada interrompida',
+      contactAdmin:
+        'O processamento foi interrompido. Peça a um administrador para verificar o status do documento.',
+      confirmCleanup:
+        'Isso remove o documento e suas entradas de índice. Você precisará enviar o arquivo original novamente.',
+      parseFailed:
+        'Não foi possível processar o documento. Verifique se ele abre corretamente e envie-o novamente.',
+      invalidPdf: 'Cabeçalho PDF ausente. Escolha um arquivo PDF válido.',
+      fileActions: 'Ações para {{name}}',
+      rename: 'Renomear',
       name: 'Nome',
       status: 'Status',
       noResults: 'Nenhum documento',
-      dragAndDrop: 'Arraste e solte arquivos aqui ou clique para enviar',
+      dragAndDrop: 'Solte um arquivo aqui ou clique para escolher',
       uploading: 'Enviando...',
-      supportedFormats:
-        'Suporta PDF, Word, TXT, Markdown, HTML, ZIP e outros formatos de documento',
-      uploadSuccess: 'Arquivo enviado com sucesso!',
-      uploadError: 'Falha ao enviar o arquivo: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Até 10 MB',
+      uploadSuccess: '{{name}} enviado',
+      uploadError: 'Falha no envio. Tente novamente.',
+      checkingFile: 'Verificando formato do arquivo…',
+      singleFileOnly:
+        'Envie um arquivo por vez ou use um ZIP para vários arquivos.',
+      emptyFile: 'Este arquivo está vazio. Escolha um arquivo com conteúdo.',
+      convertDoc:
+        'Salve o arquivo DOC como DOCX antes de enviar ou instale um parser que suporte DOC.',
       uploadingFile: 'Enviando arquivo...',
       fileSizeExceeded:
         'O arquivo excede o limite de 10MB. Divida-o em arquivos menores.',
@@ -4287,6 +4356,13 @@ const ptBR = {
     basicInfo: 'Informações básicas',
     basicInfoDescription:
       'Defina o nome, o ícone e a descrição da base de conhecimento',
+    librarySettings: 'Configurações da base de conhecimento',
+    documentExcerpts: 'Trechos do documento',
+    originalUnavailable: 'O arquivo original está indisponível.',
+    passagesUnavailable:
+      'Não há trechos disponíveis para navegar. Você pode pesquisar nesta base de conhecimento.',
+    passageNumber: 'Trecho {{number}}',
+    previewUnavailable: 'A visualização não está disponível para este arquivo.',
     vectorIndex: {
       legacy:
         'Esta base de conhecimento legada usa seu índice vetorial original. A busca está disponível. A edição e a leitura de trechos adjacentes estão indisponíveis.',

@@ -4203,16 +4203,83 @@ const esES = {
     updateKnowledgeBaseSuccess:
       'Base de conocimiento actualizada correctamente',
     updateKnowledgeBaseFailed: 'Error al actualizar la base de conocimiento: ',
+    editor: {
+      justEdited: 'Editado hace un momento',
+      discard: 'Descartar cambios',
+      leaveWarning:
+        'Al salir de esta base de conocimientos, se perderán los documentos nuevos y los cambios sin guardar.',
+      untitled: 'Sin título',
+      draft: 'Borrador',
+      emptyHint: 'Pulsa + para crear o subir un documento',
+      actions: 'Opciones del documento',
+      title: 'Título del documento',
+      updated: 'Editado {{time}}',
+      currentVersion: 'Versión actual',
+      source: 'Código Markdown',
+      placeholder: 'Empieza a escribir o pulsa / para ver los comandos…',
+      format: 'Formato de texto',
+      commands: 'Insertar bloque',
+      paragraph: 'Párrafo',
+      heading1: 'Encabezado 1',
+      heading2: 'Encabezado 2',
+      orderedList: 'Lista numerada',
+      quote: 'Cita',
+      codeBlock: 'Bloque de código',
+      inlineCode: 'Código en línea',
+      strike: 'Tachado',
+      link: 'Enlace',
+      linkUrl: 'URL del enlace',
+      removeLink: 'Quitar enlace',
+      add: 'Añadir documento',
+      create: 'Nuevo documento',
+      body: 'Contenido del documento',
+      richText: 'Texto enriquecido',
+      sourceRequired: 'Edita el código Markdown para conservar el formato.',
+      heading: 'Encabezado',
+      bold: 'Negrita',
+      italic: 'Cursiva',
+      list: 'Lista con viñetas',
+      history: 'Historial de versiones',
+      version: 'Versión {{version}}',
+      restore: 'Restaurar esta versión',
+      historyChanged:
+        'El documento ha cambiado. Selecciona una versión de nuevo.',
+      conflict:
+        'Hay una versión más reciente. Copia los cambios de tu borrador antes de cancelar y abrir la última versión.',
+      unavailable: 'No está disponible el texto completo para editar.',
+      pdfHint:
+        'El agente utiliza el texto y las imágenes extraídos. El PDF original no se envía al modelo.',
+      parsedText: 'Texto extraído',
+      original: 'Archivo original',
+    },
     documentsTab: {
+      interrupted: 'Interrumpido',
+      cleanupHint:
+        'Se interrumpió el procesamiento. Elimina esta entrada antes de volver a subir el archivo original.',
+      cleanup: 'Eliminar entrada interrumpida',
+      contactAdmin:
+        'Se interrumpió el procesamiento. Pide al administrador que compruebe el estado del documento.',
+      confirmCleanup:
+        'Se eliminarán el documento y sus entradas del índice. Tendrás que volver a subir el archivo original.',
+      parseFailed:
+        'No se pudo procesar el documento. Comprueba que puedes abrir el archivo y vuelve a subirlo.',
+      invalidPdf: 'Falta la cabecera del PDF. Elige un archivo PDF válido.',
+      fileActions: 'Acciones para {{name}}',
+      rename: 'Cambiar nombre',
       name: 'Nombre',
       status: 'Estado',
       noResults: 'No hay documentos',
-      dragAndDrop: 'Arrastra y suelta archivos aquí o haz clic para subir',
+      dragAndDrop: 'Arrastra un archivo aquí o haz clic para elegirlo',
       uploading: 'Subiendo...',
-      supportedFormats:
-        'Admite PDF, Word, TXT, Markdown, HTML, ZIP y otros formatos de documentos',
-      uploadSuccess: '¡Archivo subido correctamente!',
-      uploadError: 'Error al subir el archivo: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Hasta 10 MB',
+      uploadSuccess: 'Se ha subido {{name}}',
+      uploadError: 'Error al subir el archivo. Inténtalo de nuevo.',
+      checkingFile: 'Comprobando el formato del archivo…',
+      singleFileOnly:
+        'Sube un archivo a la vez o usa un ZIP para subir varios.',
+      emptyFile: 'El archivo está vacío. Elige un archivo con contenido.',
+      convertDoc:
+        'Guarda el archivo DOC como DOCX antes de subirlo o instala un analizador compatible con DOC.',
       uploadingFile: 'Subiendo archivo...',
       fileSizeExceeded:
         'El tamaño del archivo supera el límite de 10MB. Por favor, divídelo en archivos más pequeños.',
@@ -4271,6 +4338,13 @@ const esES = {
     basicInfo: 'Información básica',
     basicInfoDescription:
       'Establece el nombre, icono y descripción de la base de conocimiento',
+    librarySettings: 'Configuración de la base de conocimiento',
+    documentExcerpts: 'Fragmentos del documento',
+    originalUnavailable: 'El archivo original no está disponible.',
+    passagesUnavailable:
+      'No hay fragmentos disponibles. Puedes buscar en esta base de conocimiento.',
+    passageNumber: 'Fragmento {{number}}',
+    previewUnavailable: 'La vista previa no está disponible para este archivo.',
     vectorIndex: {
       legacy:
         'Esta base de conocimiento heredada utiliza su índice vectorial original. Permite buscar, pero no editar ni leer pasajes adyacentes.',

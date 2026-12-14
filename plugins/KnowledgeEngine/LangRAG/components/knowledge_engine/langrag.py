@@ -1,7 +1,8 @@
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Iterable
-from components.shared_state import SerialState, serialized
+from components.shared_state import SerialState
 
 from langbot_plugin.api.definition.components.knowledge_engine import (
     KnowledgeEngine,
@@ -30,7 +31,6 @@ logger = logging.getLogger(__name__)
 # timeouts.
 EMBEDDING_BATCH_SIZE = 32
 PARSED_TEXT_LIMIT_BYTES = 4 * 1024 * 1024
-
 
 def _validate_parsed_text_budget(parts: Iterable[str]) -> None:
     """Bound aggregate UTF-8 content before strategy work, without joining it."""
@@ -113,6 +113,7 @@ class LangRAG(KnowledgeEngine):
         return [
             KnowledgeEngineCapability.DOC_INGESTION,
             KnowledgeEngineCapability.DOC_PARSING,
+            "parsed_markdown",
         ]
 
     # ========== Lifecycle Hooks ==========
@@ -137,6 +138,7 @@ class LangRAG(KnowledgeEngine):
         metas: list[dict],
         trace_id: str | None = None,
         parent_stage_durations: dict[str, float] | None = None,
+        staged: bool = False,
     ) -> int:
         """Store one batch and return the number of chunks acknowledged by the Host."""
 
@@ -152,6 +154,7 @@ class LangRAG(KnowledgeEngine):
                     documents=texts,
                 ),
                 'Host vector_upsert outcome unknown',
+                isolated=staged,
             )
 
         telemetry = self.plugin.telemetry
@@ -249,7 +252,7 @@ class LangRAG(KnowledgeEngine):
         expansion only needs one representative vector per adjacent unit
         because the stored metadata ``text`` field carries the display context.
         """
-        doc_id = meta.get("document_id", "")
+        doc_id = meta.get("index_generation") or meta.get("document_id", "")
         index_type = meta.get("index_type", "chunk")
 
         if index_type == "parent_child":
@@ -416,14 +419,21 @@ class LangRAG(KnowledgeEngine):
 
     # ========== Core Methods ==========
 
-    @serialized
     async def ingest(self, context: IngestionContext) -> IngestionResult:
-        """Handle document ingestion: Read -> Parse -> Chunk -> Embed -> Store.
+        metadata = context.file_object.metadata
+        staged = (
+            (getattr(metadata, "extra", None) or {}).get("staged_index") is True
+            and metadata.document_id.startswith("edit:")
+        )
+        return await self._state.run(
+            self.plugin,
+            context.get_collection_id(),
+            lambda: self._ingest(context, staged),
+            allow_fenced=staged,
+        )
 
-        Uses an async generator pipeline: the strategy yields batches
-        incrementally, and each batch is embedded and upserted as soon as it
-        is ready.  This ensures partial results are persisted early.
-        """
+    async def _ingest(self, context: IngestionContext, staged: bool) -> IngestionResult:
+        """Parse and store chunks progressively, embedding batches only when configured."""
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
         trace_id = telemetry.new_trace_id("ingest")
@@ -455,7 +465,7 @@ class LangRAG(KnowledgeEngine):
             # 1. Parse file content (prefer pre-parsed content from external Parser plugin)
             sections = None
             doc_metadata = None
-            if context.parsed_content and context.parsed_content.text:
+            if context.parsed_content is not None:
                 stage_started = telemetry.start_timer()
                 text_content = context.parsed_content.text
                 parser_source = "external"
@@ -476,7 +486,7 @@ class LangRAG(KnowledgeEngine):
                     )
                     logger.info(
                         f"Found document metadata from parser: "
-                        f"{[k for k in doc_metadata if k != 'images']}"
+                        f"{list(doc_metadata.keys())}"
                     )
                 add_stage_duration(
                     stage_durations,
@@ -517,6 +527,9 @@ class LangRAG(KnowledgeEngine):
                     "parser_internal",
                     telemetry.elapsed_ms(stage_started),
                 )
+                # FileParser signals an error with None. A blank document yields "".
+                if text_content is None:
+                    raise ValueError("Could not parse document. Check the file format and contents.")
 
             # Bound both representations independently: strategies consume the
             # sections when present, not necessarily the parser's flat text.
@@ -526,13 +539,19 @@ class LangRAG(KnowledgeEngine):
             telemetry_text_length = len(text_content) if text_content else 0
             telemetry_content_hash = hash_text(text_content)
 
-            if not text_content:
+            # Return the parser output before chunking. Overlapping chunks cannot reconstruct it.
+            source = (
+                {"markdown": text_content}
+                if metadata_extra.get("return_markdown") and text_content is not None
+                else {}
+            )
+            if metadata_extra.get("parse_only") or not text_content:
                 telemetry_status = DocumentStatus.COMPLETED
-                logger.warning(f"No text content extracted from file: {filename}")
                 return IngestionResult(
                     document_id=doc_id,
                     status=DocumentStatus.COMPLETED,
                     chunks_created=0,
+                    metadata=source,
                 )
 
             # 3. Build chunks via strategy (async generator)
@@ -584,6 +603,7 @@ class LangRAG(KnowledgeEngine):
                         m,
                         trace_id=trace_id,
                         parent_stage_durations=stage_durations,
+                        staged=staged,
                     )
                     telemetry_chunks_created = total_stored
 
@@ -597,6 +617,7 @@ class LangRAG(KnowledgeEngine):
                     pending_metas,
                     trace_id=trace_id,
                     parent_stage_durations=stage_durations,
+                    staged=staged,
                 )
                 telemetry_chunks_created = total_stored
 
@@ -610,6 +631,7 @@ class LangRAG(KnowledgeEngine):
                 document_id=doc_id,
                 status=DocumentStatus.COMPLETED,
                 chunks_created=total_stored,
+                metadata=source,
             )
 
         except Exception as e:
@@ -1016,9 +1038,15 @@ class LangRAG(KnowledgeEngine):
                 ),
             )
 
-    @serialized
     async def delete_document(self, kb_id: str, document_id: str) -> bool:
-        """Delete a document's vectors by file_id."""
+        # The Host can retire an immutable generation independently of an old
+        # in-place writer. Legacy deletions still require a healthy collection.
+        generation = bool(re.fullmatch(r"edit:(?:upload|[0-9a-f]{32}):.+", document_id))
+        return await self._state.run(
+            self.plugin, kb_id, lambda: self._delete_document(kb_id, document_id, generation), allow_fenced=generation
+        )
+
+    async def _delete_document(self, kb_id: str, document_id: str, generation: bool) -> bool:
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
         trace_id = telemetry.new_trace_id("delete")
@@ -1030,21 +1058,16 @@ class LangRAG(KnowledgeEngine):
             result_count = await self._state.mutate(
                 self.plugin,
                 kb_id,
-                lambda: self.plugin.vector_delete(
-                    collection_id=kb_id,
-                    file_ids=[document_id],
-                ),
+                lambda: self.plugin.vector_delete(collection_id=kb_id, file_ids=[document_id]),
                 'Host vector_delete outcome unknown',
+                isolated=generation,
             )
             # The Host answered, but a malformed count does not say what happened
             # to the rows: the vector store's state is unknown, so this knowledge
             # base has to be reconciled before it accepts another mutation.
             if type(result_count) is not int or result_count < 0:
-                await self._state.fence(
-                    self.plugin,
-                    kb_id,
-                    'Host vector_delete returned a malformed count',
-                )
+                if not generation:
+                    await self._state.fence(self.plugin, kb_id, 'Host vector_delete returned a malformed count')
                 raise ValueError("Host vector_delete must return a nonnegative integer count")
             count = result_count
             # An authoritative no-op also confirms absence (empty ingest or retry).

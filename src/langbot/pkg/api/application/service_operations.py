@@ -48,6 +48,7 @@ _PROVIDER_RESOURCE = replace(_PROVIDER, adapt_result=_require_resource)
 _MANAGED = _ServicePolicy(secret_permission=Permission.RESOURCE_MANAGE)
 _MANAGED_RESOURCE = replace(_MANAGED, adapt_result=_require_resource)
 _MEMBER = _ServicePolicy(principals=frozenset({PrincipalType.ACCOUNT, PrincipalType.API_KEY}))
+_MEMBER_RESOURCE = replace(_MEMBER, adapt_result=_require_resource)
 _PLUGIN = _ServicePolicy(principals=frozenset({PrincipalType.PLUGIN}), authorization_order='permission_first')
 _PLUGIN_RESOURCE = replace(_PLUGIN, adapt_result=_require_resource)
 
@@ -672,6 +673,66 @@ _BINDINGS = (
         False,
     ),
     (
+        'knowledge.document.create',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'create_document',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.get',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER_RESOURCE,
+    ),
+    (
+        'knowledge.document.save',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'save_document',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.versions',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'list_document_versions',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.version',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_document_version',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.document.restore',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'restore_document_version',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
         'knowledge.file.list',
         'knowledge_service',
         'knowledge',
@@ -679,6 +740,36 @@ _BINDINGS = (
         'get_files_by_knowledge_base',
         'RESOURCE_VIEW',
         False,
+    ),
+    (
+        'knowledge.file.rename',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'rename_file',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
+        'knowledge.file.original',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'read_file_original',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'knowledge.file.chunks',
+        'knowledge_service',
+        'knowledge',
+        'KnowledgeService',
+        'list_file_chunks',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
     ),
     (
         'knowledge.file.store_artifact',
@@ -1178,7 +1269,12 @@ def _contract(operation_id, method):
                     'adapter_config': {'type': 'object'},
                 },
             }
-        if name in {'limit', 'max_count', 'max_entries'}:
+        if operation_id.startswith('knowledge.document.') and name in {'version', 'expected_version'}:
+            # MCP builds a separate argument model from field metadata, outside Input's strict config.
+            constraints = {'ge': 1, 'strict': True}
+        elif operation_id == 'knowledge.file.chunks' and name == 'limit':
+            constraints = {'ge': 1, 'le': 100}
+        elif name in {'limit', 'max_count', 'max_entries'}:
             constraints = {'ge': 1, 'le': 100_000 if '.export.' in operation_id else 1000}
         elif name in {'offset', 'from_index', 'after_sequence', 'before_id'}:
             constraints = {'ge': 0}

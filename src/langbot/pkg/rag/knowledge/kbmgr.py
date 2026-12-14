@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+import contextlib
 import io
 import inspect
 import mimetypes
@@ -11,7 +12,7 @@ from typing import Any
 import sqlalchemy
 from langbot_plugin.api.entities.builtin.rag import context as rag_context
 
-from langbot.pkg.api.http.authz import WorkspaceRequiredError
+from langbot.pkg.api.http.authz import Permission, WorkspaceRequiredError, require_permission
 from langbot.pkg.api.http.context import ExecutionContext, RequestContext
 from langbot.pkg.api.http.service.tenant import TenantContext, require_workspace_uuid
 from langbot.pkg.core import app, taskmgr
@@ -19,11 +20,13 @@ from langbot.pkg.core.task_boundary import run_in_workspace_uow
 from langbot.pkg.entity.persistence import rag as persistence_rag
 from langbot.pkg.i18n import t
 from langbot.pkg.plugin.errors import PluginNotInstalledError
+from langbot.pkg.rag.service.text_store import draft_document_id, draft_owner, upload_document_id
 from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFoundError
 from langbot.pkg.telemetry import usage
 
+from .vector_index import VectorIndexConflict
 from .base import KnowledgeBaseInterface
-from .settings import effective_retrieval_settings, retrieval_mode
+from .settings import LANGRAG_PLUGIN_ID, effective_retrieval_settings, retrieval_mode
 
 
 _MAX_ZIP_ARCHIVE_ENTRIES = 1024
@@ -140,6 +143,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         task_context: taskmgr.TaskContext,
         parser_plugin_id: str | None = None,
         file_size: int | None = None,
+        source_context: RequestContext | None = None,
     ):
         key = (execution_context.workspace_uuid, self.get_uuid(), file.uuid)
         current_task = asyncio.current_task()
@@ -147,6 +151,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         if existing is not None and existing is not current_task and not existing.done():
             raise RuntimeError('Knowledge file ingestion is already running')
         self._ingestion_tasks[key] = current_task
+        generation = upload_document_id(file.uuid) if self._supports_markdown_index() else None
         engine_document_id = None
         dispatched = False
         confirmed_failure = False
@@ -220,11 +225,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             result = await self._ingest_document(
                 execution_context,
                 {
-                    'document_id': file.uuid,
+                    'document_id': generation or file.uuid,
                     'filename': file.file_name,
                     'extension': file.extension,
                     'file_size': file_size,
                     'mime_type': mime_type,
+                    **({'extra': {'return_markdown': True}} if generation else {}),
                 },
                 f'artifact:{file.uuid}' if file.artifact_id else file.file_name,  # scoped runtime handle
                 parsed_content=parsed_content,
@@ -235,7 +241,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             # for cleanup too. Never coerce or normalize an opaque engine ID.
             returned_id = result.get('document_id')
             if isinstance(returned_id, str) and returned_id.strip():
-                engine_document_id = returned_id
+                engine_document_id = file.uuid if generation else returned_id
             if result.get('status') == 'failed':
                 confirmed_failure = engine_document_id is not None
                 error_msg = result.get('error_message', 'Plugin ingestion returned failed status')
@@ -243,16 +249,31 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             if engine_document_id is None:
                 raise ValueError('Plugin ingestion must return a nonempty string document_id')
 
-            # Commit the identity and completion together, never a status-only
-            # success that loses the only way to address the upstream document.
-            if not await self._set_file_status(
-                execution_context,
-                file.uuid,
-                'completed',
-                engine_document_id=engine_document_id,
-                expected_statuses=('processing',),
-            ):
-                raise WorkspaceNotFoundError('Knowledge file not found or ingestion interrupted')
+            if generation and (returned_id != generation or result.get('status') != 'completed'):
+                raise ValueError('LangRAG did not confirm the staged upload')
+            markdown = None
+            if generation:
+                markdown = (result.get('metadata') or {}).get('markdown')
+
+            # A staged index, its complete Markdown, image holders and file status
+            # must become visible in a single commit, including for blank documents.
+            transaction = (
+                self.ap.persistence_mgr.tenant_write_uow(execution_context.workspace_uuid, operation='knowledge')
+                if generation
+                else contextlib.nullcontext()
+            )
+            async with transaction:
+                if generation:
+                    await self.publish_markdown_index(execution_context, file, generation)
+                if not await self._set_file_status(
+                    execution_context,
+                    file.uuid,
+                    'completed',
+                    markdown=markdown,
+                    engine_document_id=engine_document_id,
+                    expected_statuses=('processing',),
+                ):
+                    raise WorkspaceNotFoundError('Knowledge file not found or ingestion interrupted')
             cleanup_upload = True
 
         except (Exception, asyncio.CancelledError) as e:
@@ -272,8 +293,12 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                         expected_statuses=('pending', 'processing') if cancelled else ('processing',),
                     )
                     cleanup_upload = changed and status == 'failed'
+                    if changed and generation:
+                        # The terminal row closes admission for any delayed batch.
+                        # If cleanup fails, deleting this row will retry it.
+                        await self.discard_markdown_index(execution_context, generation)
             except Exception:
-                self.ap.logger.warning(f'Skipping stale RAG task status update for file {file.uuid}')
+                self.ap.logger.warning(f'Knowledge ingestion recovery incomplete for file {file.uuid}', exc_info=True)
             raise
         finally:
             if self._ingestion_tasks.get(key) is current_task:
@@ -302,6 +327,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         *,
         engine_document_id: str | None = None,
         expected_statuses: tuple[str, ...] | None = None,
+        markdown: str | None = None,
     ) -> bool:
         """Commit one detached-task status/identity transition in its tenant UoW."""
 
@@ -321,6 +347,10 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 statement = statement.where(persistence_rag.File.status.in_(expected_statuses))
             result = await self.ap.persistence_mgr.execute_async(statement)
             changed = getattr(result, 'rowcount', 0) > 0
+            if changed and isinstance(markdown, str):
+                from .document_versions import record_initial_markdown
+
+                await record_initial_markdown(self.ap, execution_context, self.get_uuid(), file_uuid, markdown)
             if not changed and engine_document_id is not None:
                 # A different Host may already have recovered observation. Save
                 # the late identity without claiming that the attempt completed.
@@ -346,6 +376,34 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             async with tenant_uow(execution_context.workspace_uuid):
                 return await update()
         return await update()
+
+    async def store_uploaded_file(
+        self, context: RequestContext, file_key: str, parser_plugin_id=None
+    ) -> tuple[int, str | None]:
+        """Return the upload task and the stable file identity for a single document."""
+        execution = ExecutionContext.from_request(context)
+        await self._assert_execution_context(execution)
+        require_permission(context, Permission.RESOURCE_MANAGE)
+        owner = (
+            f'account:{context.account_uuid}' if context.account_uuid else f'api-key:{context.principal.api_key_uuid}'
+        )
+        storage = self.ap.storage_mgr
+        try:
+            storage.require_scoped_object_key(
+                execution, file_key, expected_owner_type='upload_document', expected_owner=owner
+            )
+        except (ValueError, WorkspaceRequiredError) as exc:
+            raise WorkspaceNotFoundError('Upload not found') from exc
+        if file_key.lower().endswith('.zip'):
+            task_id = await self._store_zip_file(execution, file_key, parser_plugin_id, source_context=context)
+            file_uuid = None
+        else:
+            artifact = await self.ap.artifact_service.artifact_for_document_upload(context, file_key, owner)
+            task_id, file_uuid = await self._store_artifact_metadata(
+                context, artifact, parser_plugin_id, upload_key=file_key
+            )
+        await self.ap.artifact_service.consume_document_upload(context, file_key, owner)
+        return task_id, file_uuid
 
     async def store_file(
         self,
@@ -401,6 +459,11 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         execution_context = ExecutionContext.from_request(context)
         await self._assert_execution_context(execution_context)
         metadata = await self.ap.artifact_service.get(context, artifact_id)
+        task_id, _ = await self._store_artifact_metadata(context, metadata, parser_plugin_id)
+        return task_id
+
+    async def _store_artifact_metadata(self, context, metadata, parser_plugin_id, *, upload_key=None):
+        execution_context = ExecutionContext.from_request(context)
         file_name = metadata['name']
         extension = os.path.splitext(file_name)[1].lstrip('.').lower()
         if extension == 'zip':
@@ -413,17 +476,38 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             file_name=file_name,
             extension=extension,
             status='pending',
-            artifact_id=artifact_id,
+            artifact_id=metadata['id'],
         )
-        return await self._schedule_file(
+        task_id = await self._schedule_file(
             execution_context,
             file_obj_data,
             parser_plugin_id,
             metadata['size'],
             source_context=context,
+            upload_key=upload_key,
         )
+        return task_id, file_uuid
 
-    async def _schedule_file(self, execution_context, file_obj_data, parser_plugin_id, file_size, source_context=None):
+    def _same_index_settings(self, execution_context: ExecutionContext):
+        kb = persistence_rag.KnowledgeBase
+        filters = [
+            kb.workspace_uuid == execution_context.workspace_uuid,
+            kb.uuid == self.get_uuid(),
+            kb.deleting.is_(False),
+        ]
+        if self._supports_markdown_index():
+            filters.append(kb.retrieval_mode == self.knowledge_base_entity.retrieval_mode)
+        return sqlalchemy.and_(*filters)
+
+    async def _schedule_file(
+        self,
+        execution_context,
+        file_obj_data,
+        parser_plugin_id,
+        file_size,
+        source_context=None,
+        upload_key=None,
+    ):
         file_uuid = file_obj_data['uuid']
         file_id = file_obj_data['file_name']
         extension = file_obj_data['extension']
@@ -434,12 +518,14 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid) as uow:
                 admitted = await uow.execute(
                     sqlalchemy.update(persistence_rag.KnowledgeBase)
-                    .where(persistence_rag.KnowledgeBase.workspace_uuid == execution_context.workspace_uuid)
-                    .where(persistence_rag.KnowledgeBase.uuid == kb_id)
-                    .where(persistence_rag.KnowledgeBase.deleting.is_(False))
+                    .where(self._same_index_settings(execution_context))
                     .values(deleting=False)
                 )
                 if admitted.rowcount != 1:
+                    if self._supports_markdown_index():
+                        raise VectorIndexConflict(
+                            'The knowledge base index is changing or being removed. Retry the upload.'
+                        )
                     raise ValueError(t('Knowledge base deletion is pending; retry deletion before admitting new files'))
                 await self.ap.persistence_mgr.execute_async(
                     sqlalchemy.insert(persistence_rag.File).values(file_obj_data)
@@ -450,10 +536,16 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                         file_obj.artifact_id,
                         holder_type='knowledge_file',
                         holder_id=file_uuid,
+                        upload_key=upload_key,
                     )
             ctx = taskmgr.TaskContext.new()
             coroutine = self._store_file_task(
-                execution_context, file_obj, task_context=ctx, parser_plugin_id=parser_plugin_id, file_size=file_size
+                execution_context,
+                file_obj,
+                task_context=ctx,
+                parser_plugin_id=parser_plugin_id,
+                file_size=file_size,
+                source_context=source_context,
             )
             try:
                 wrapper = self.ap.task_mgr.create_user_task(
@@ -515,6 +607,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         execution_context: ExecutionContext,
         zip_file_id: str,
         parser_plugin_id: str | None = None,
+        *,
+        source_context: RequestContext | None = None,
     ) -> int:
         """Handle ZIP file by extracting each document and storing them separately."""
         await self._assert_execution_context(execution_context)
@@ -528,7 +622,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         )
         self._record_upload(execution_context, 'zip', len(zip_bytes))
 
-        supported_extensions = {'txt', 'pdf', 'docx', 'md', 'html'}
+        supported_extensions = {'txt', 'pdf', 'docx', 'md', 'markdown', 'html'}
         stored_file_tasks = []
 
         try:
@@ -574,6 +668,22 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
                 for file_info in supported_files:
                     try:
+                        if source_context is not None:
+                            filename = file_info.filename.replace('\\', '/').rsplit('/', 1)[-1]
+                            artifact = await self.ap.artifact_service.create(
+                                source_context,
+                                filename,
+                                await asyncio.to_thread(zip_ref.read, file_info),
+                                mimetypes.guess_type(filename)[0] or 'application/octet-stream',
+                            )
+                            task_id, _ = await self._store_artifact_metadata(
+                                source_context,
+                                artifact,
+                                parser_plugin_id,
+                                upload_key=zip_file_id,
+                            )
+                            stored_file_tasks.append(task_id)
+                            continue
                         base_name = file_info.filename.replace('/', '_').replace('\\', '_')
                         file_stem, file_ext = os.path.splitext(base_name)
                         extension = file_ext.lstrip('.')
@@ -615,26 +725,27 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                         continue
 
             if not stored_file_tasks:
-                raise Exception('No supported files found in ZIP archive')
+                raise ValueError('No supported files found in ZIP archive')
 
             self.ap.logger.info(
                 f'Successfully processed ZIP file {zip_file_id}, extracted {len(stored_file_tasks)} files'
             )
             return stored_file_tasks[0]
         finally:
-            try:
-                await self._assert_execution_context(execution_context)
-                await self.ap.storage_mgr.delete_scoped_object_key(
-                    execution_context,
-                    zip_file_id,
-                    expected_owner_type='upload_document',
-                )
-            except FileNotFoundError:
-                pass
-            except (WorkspaceRequiredError, WorkspaceNotFoundError):
-                self.ap.logger.warning(f'Skipping stale RAG ZIP cleanup for upload {zip_file_id}')
-            except Exception as e:
-                self.ap.logger.warning('Failed to cleanup ZIP file %s (%s)', zip_file_id, type(e).__name__)
+            if source_context is None:
+                try:
+                    await self._assert_execution_context(execution_context)
+                    await self.ap.storage_mgr.delete_scoped_object_key(
+                        execution_context,
+                        zip_file_id,
+                        expected_owner_type='upload_document',
+                    )
+                except FileNotFoundError:
+                    pass
+                except (WorkspaceRequiredError, WorkspaceNotFoundError):
+                    self.ap.logger.warning(f'Skipping stale RAG ZIP cleanup for upload {zip_file_id}')
+                except Exception as e:
+                    self.ap.logger.warning('Failed to cleanup ZIP file %s (%s)', zip_file_id, type(e).__name__)
 
     @usage.observe_runtime('kb.retrieve')
     async def retrieve(
@@ -658,6 +769,26 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 entries.append(rag_context.RetrievalResultEntry(**r))
             elif isinstance(r, rag_context.RetrievalResultEntry):
                 entries.append(r)
+        # Resolve source labels once per query. The stored chunks also serve old engines and
+        # keep their ingestion-time metadata; changing a display name needs no re-indexing.
+        file_ids = {entry.metadata['file_id'] for entry in entries if isinstance(entry.metadata.get('file_id'), str)}
+        if file_ids:
+            file = persistence_rag.File
+            statement = sqlalchemy.select(file.uuid, file.display_name).where(
+                file.workspace_uuid == execution_context.workspace_uuid,
+                file.kb_id == self.get_uuid(),
+                file.uuid.in_(file_ids),
+                file.display_name.is_not(None),
+            )
+            async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid) as uow:
+                names = dict((await uow.execute(statement)).all())
+            for entry in entries:
+                source_id = entry.metadata.get('file_id')
+                if isinstance(source_id, str) and source_id in names:
+                    entry.metadata['document_name'] = names[source_id]
+                    for part in entry.content:
+                        if part.type == 'text' and part.file_name is not None:
+                            part.file_name = names[source_id]
         return entries
 
     async def read_passages(self, execution_context: ExecutionContext, **selection) -> dict:
@@ -667,6 +798,129 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         return await self.ap.rag_runtime_service.text_store.read_passages(
             execution_context, self.get_uuid(), **selection
         )
+
+    def _supports_markdown_index(self):
+        kb = self.knowledge_base_entity
+        return kb.knowledge_engine_plugin_id == LANGRAG_PLUGIN_ID and kb.retrieval_mode in {
+            'full_text',
+            'hybrid',
+            'vector',
+        }
+
+    async def parse_original_markdown(self, execution_context, file) -> str:
+        """Ask the original's engine parser for the complete text, before any chunking."""
+        if not self._supports_markdown_index() or not file.artifact_id:
+            raise ValueError('Editable source is unavailable for this document')
+        await self._require_plugin_runtime_context(execution_context)
+        engines = await self.ap.plugin_connector.list_knowledge_engines()
+        if not any(
+            engine.get('plugin_id') == LANGRAG_PLUGIN_ID and 'parsed_markdown' in engine.get('capabilities', [])
+            for engine in engines
+        ):
+            raise ValueError('Update LangRAG to read the parsed original')
+        generation = draft_document_id(file.uuid)
+        metadata = {
+            'document_id': generation,
+            'filename': file.file_name,
+            'file_size': 0,
+            'mime_type': mimetypes.guess_type(file.file_name)[0] or 'application/octet-stream',
+            'extra': {'return_markdown': True, 'parse_only': True},
+        }
+        result = await self._ingest_document(execution_context, metadata, f'artifact:{file.uuid}')
+        markdown = (result.get('metadata') or {}).get('markdown')
+        if result.get('status') == 'completed' and isinstance(markdown, str):
+            return markdown
+        raise ValueError('The knowledge engine could not return the parsed original')
+
+    async def stage_markdown_index(self, execution_context, file, markdown: str) -> str:
+        """Build with the KB's configured LangRAG strategy and embeddings, outside the publish transaction."""
+        if not self._supports_markdown_index():
+            raise ValueError('This knowledge engine does not support Markdown editing')
+        await self._assert_execution_context(execution_context)
+        generation = draft_document_id(file.uuid)
+        # Empty documents have a readable source and no searchable chunks.
+        if not markdown.strip():
+            return generation
+        try:
+            result = await self._ingest_document(
+                execution_context,
+                {
+                    'document_id': generation,
+                    'filename': file.display_name or file.file_name,
+                    'file_size': len(markdown.encode('utf-8')),
+                    'mime_type': 'text/markdown',
+                },
+                '',
+                parsed_content={'text': markdown},
+            )
+            if result.get('status') != 'completed' or result.get('document_id') != generation:
+                raise ValueError(result.get('error_message') or 'The knowledge engine could not build this revision')
+        except (Exception, asyncio.CancelledError):
+            await self.discard_markdown_index(execution_context, generation)
+            raise
+        return generation
+
+    async def publish_markdown_index(self, execution_context, file, generation):
+        """The caller has locked/inserted the file and owns the revision CAS transaction."""
+        await self._assert_execution_context(execution_context)
+        kb = persistence_rag.KnowledgeBase
+        locked = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.update(kb)
+            .where(self._same_index_settings(execution_context))
+            .values(uuid=kb.uuid, updated_at=kb.updated_at)
+        )
+        if locked.rowcount != 1:
+            raise VectorIndexConflict('The knowledge base index changed while saving. Retry the document operation.')
+        await self.ap.rag_runtime_service.text_store.publish_draft(
+            execution_context, self.get_uuid(), file.uuid, generation, file.display_name or file.file_name
+        )
+        await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.update(persistence_rag.File)
+            .where(
+                persistence_rag.File.workspace_uuid == execution_context.workspace_uuid,
+                persistence_rag.File.kb_id == self.get_uuid(),
+                persistence_rag.File.uuid == file.uuid,
+            )
+            .values(index_generation=generation, engine_document_id=file.uuid)
+        )
+
+    async def discard_markdown_index(self, execution_context, generation):
+        """Remove an abandoned build or retired physical vectors, never the published source rows."""
+        await self._assert_execution_context(execution_context)
+        file = persistence_rag.File
+        active = sqlalchemy.select(file.uuid).where(
+            file.workspace_uuid == execution_context.workspace_uuid,
+            file.kb_id == self.get_uuid(),
+            sqlalchemy.or_(
+                file.index_generation == generation,
+                sqlalchemy.and_(
+                    file.index_generation.is_(None),
+                    sqlalchemy.or_(file.engine_document_id == generation, file.uuid == generation),
+                ),
+            ),
+        )
+        async with self.ap.persistence_mgr.tenant_write_uow(
+            execution_context.workspace_uuid, operation='knowledge'
+        ) as uow:
+            kb = persistence_rag.KnowledgeBase
+            mode = (
+                await uow.execute(
+                    sqlalchemy.update(kb)
+                    .where(kb.workspace_uuid == execution_context.workspace_uuid, kb.uuid == self.get_uuid())
+                    .values(uuid=kb.uuid, updated_at=kb.updated_at)
+                    .returning(kb.retrieval_mode)
+                )
+            ).scalar_one_or_none()
+            if (await uow.execute(active)).first():
+                return
+            if draft_owner(generation):
+                await self.ap.rag_runtime_service.text_store.delete_document(
+                    execution_context, self.get_uuid(), generation
+                )
+            if mode in {'vector', 'hybrid'}:
+                await self.ap.vector_db_mgr.delete_by_file_id(
+                    execution_context=execution_context, knowledge_base_uuid=self.get_uuid(), file_ids=[generation]
+                )
 
     @usage.observe_runtime('kb.file.delete')
     async def delete_file(self, execution_context: ExecutionContext, file_id: str):
@@ -687,15 +941,23 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             raise RuntimeError(
                 'Cannot delete a file while ingestion is pending or processing; wait for the task to finish'
             )
-        if file.status == 'interrupted':
+        incomplete = self._supports_markdown_index() and file.status in {'failed', 'interrupted'}
+        if file.status == 'interrupted' and not incomplete:
             raise RuntimeError(
                 'Knowledge ingestion was interrupted; its remote outcome is unknown. '
                 'The file, upload and known engine identity were retained. '
                 'Check plugin/upstream state and stop or settle the old ingestion before operator reconciliation; '
                 'automatic deletion or re-ingestion is unsafe.'
             )
+        if incomplete:
+            task = self._ingestion_tasks.get((execution_context.workspace_uuid, self.get_uuid(), file_id))
+            if task is not None and not task.done():
+                raise RuntimeError('Wait for the upload worker to stop before removing this document')
         document_id = file.engine_document_id if file.engine_document_id is not None else file_id
-        if await self._delete_document(execution_context, document_id) is not True:
+        if self._supports_markdown_index() and file.index_generation:
+            # A delayed delete must target this physical generation, never its replacement.
+            document_id = file.index_generation
+        if not incomplete and await self._delete_document(execution_context, document_id) is not True:
             raise RuntimeError(
                 'Knowledge engine did not confirm document deletion; the file was retained. '
                 'Check the engine configuration and plugin logs before retrying.'
@@ -704,6 +966,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         # The plugin call may outlive the original placement generation.
         await self._assert_execution_context(execution_context)
         async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid):
+            if incomplete:
+                await self._remove_incomplete_index(execution_context, file_id)
             if file.artifact_id:
                 await self.ap.artifact_service.release_business(
                     execution_context,
@@ -711,11 +975,51 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                     holder_type='knowledge_file',
                     holder_id=file.uuid,
                 )
-            await self.ap.persistence_mgr.execute_async(
+            statement = (
                 sqlalchemy.delete(persistence_rag.File)
                 .where(persistence_rag.File.workspace_uuid == execution_context.workspace_uuid)
                 .where(persistence_rag.File.kb_id == self.knowledge_base_entity.uuid)
                 .where(persistence_rag.File.uuid == file_id)
+            )
+            if self._supports_markdown_index():
+                statement = statement.where(persistence_rag.File.index_generation == file.index_generation).returning(
+                    persistence_rag.File.uuid
+                )
+            removed = await self.ap.persistence_mgr.execute_async(statement)
+            if self._supports_markdown_index() and removed.scalar_one_or_none() is None:
+                raise VectorIndexConflict('Document changed during deletion. Refresh and retry.')
+            if self._supports_markdown_index() and file.index_generation:
+                await self.ap.rag_runtime_service.text_store.delete_document(
+                    execution_context, self.get_uuid(), file_id
+                )
+
+    async def _remove_incomplete_index(self, execution_context, file_id):
+        """Only Core-owned LangRAG uploads can be retired without an upstream acknowledgement."""
+        workspace = execution_context.workspace_uuid
+        kb_id = self.get_uuid()
+        kb, file = persistence_rag.KnowledgeBase, persistence_rag.File
+        locked = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.update(kb).where(self._same_index_settings(execution_context)).values(updated_at=kb.updated_at)
+        )
+        if locked.rowcount != 1:
+            raise VectorIndexConflict('Knowledge base configuration changed. Retry removing the document.')
+        pending = await self.ap.persistence_mgr.execute_async(
+            sqlalchemy.select(file.uuid).where(
+                file.workspace_uuid == workspace,
+                file.kb_id == kb_id,
+                file.uuid == file_id,
+                file.status.in_(('failed', 'interrupted')),
+            )
+        )
+        if pending.first() is None:
+            raise WorkspaceNotFoundError('Incomplete upload not found')
+        # Pre-staging attempts may have written directly under the public ID.
+        generations = [upload_document_id(file_id), file_id]
+        for generation in generations:
+            await self.ap.rag_runtime_service.text_store.delete_document(execution_context, kb_id, generation)
+        if self.knowledge_base_entity.retrieval_mode in {'vector', 'hybrid'}:
+            await self.ap.vector_db_mgr.delete_by_file_id(
+                execution_context=execution_context, knowledge_base_uuid=kb_id, file_ids=generations
             )
 
     def get_uuid(self) -> str:
@@ -807,6 +1111,8 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
 
         # Inject knowledge_base_id into file metadata as required by SDK schema
         file_metadata['knowledge_base_id'] = kb.uuid
+        if self._supports_markdown_index() and draft_owner(file_metadata['document_id']):
+            file_metadata.setdefault('extra', {})['staged_index'] = True
 
         context_data = {
             'file_object': {

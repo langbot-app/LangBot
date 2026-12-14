@@ -1,6 +1,13 @@
 import { ChevronRight } from 'lucide-react';
 import EntityLoadState from '@/components/EntityLoadState';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -92,6 +99,7 @@ export default function KBForm({
   onDirtyChange,
   onSavingChange,
   guideEnabled = true,
+  renderFrame = (content) => content,
 }: {
   initKbId?: string;
   onNewKbCreated: (kbId: string) => void;
@@ -99,6 +107,7 @@ export default function KBForm({
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
   guideEnabled?: boolean;
+  renderFrame?: (content: ReactNode) => ReactNode;
 }) {
   const { t } = useTranslation();
   const [ragEngines, setRagEngines] = useState<KnowledgeEngine[]>([]);
@@ -548,10 +557,10 @@ export default function KBForm({
   }, [indexFields, isLangRAG, retrievalFormItems, t]);
 
   if (loadFailed)
-    return (
-      <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />
+    return renderFrame(
+      <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />,
     );
-  if (!initialDataLoaded) return <EntityLoadState />;
+  if (!initialDataLoaded) return renderFrame(<EntityLoadState />);
 
   const indexParameters = showParameters && indexFields.length > 0 && (
     <fieldset
@@ -587,7 +596,7 @@ export default function KBForm({
       />
     );
 
-  return (
+  return renderFrame(
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} id="kb-form">
         <fieldset
@@ -843,6 +852,6 @@ export default function KBForm({
         steps={guideSteps}
         testId="knowledge-detail-guide"
       />
-    </Form>
+    </Form>,
   );
 }

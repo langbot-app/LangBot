@@ -348,8 +348,9 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await expect(page).toHaveURL(/\/home\/knowledge\?id=knowledge-1$/);
     await page.reload();
+    const breadcrumb = page.getByRole('navigation', { name: 'breadcrumb' });
     await expect(
-      page.getByRole('heading', { name: /Support Knowledge/ }),
+      breadcrumb.getByText('Support Knowledge', { exact: true }),
     ).toBeVisible();
     await expect(page.locator('input[name="name"]')).toHaveValue(
       'Support Knowledge',
@@ -363,11 +364,21 @@ test.describe('frontend CRUD smoke flows', () => {
     await page
       .locator('input[name="description"]')
       .fill('Updated source material for support answers.');
+    await page.getByRole('button', { name: 'Icon' }).click();
+    await page.getByRole('button', { name: '🚀', exact: true }).click();
     await save(page);
     await expect(
-      page.getByRole('heading', { name: /Support Knowledge Updated/ }),
+      breadcrumb.getByText('Support Knowledge Updated', { exact: true }),
     ).toBeVisible();
 
+    await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+    const dialog = page.getByRole('dialog', {
+      name: 'Knowledge base settings',
+    });
+    await expect(dialog.locator('input[name="description"]')).toHaveValue(
+      'Updated source material for support answers.',
+    );
+    await expect(dialog.getByRole('button', { name: 'Icon' })).toHaveText('🚀');
     await page.getByRole('button', { name: /^Delete$/ }).click();
     await confirmDelete(page, '/api/v1/knowledge/bases/knowledge-1');
 

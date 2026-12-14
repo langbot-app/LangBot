@@ -100,6 +100,7 @@ _ALEMBIC_TENANT_TABLES = {
     'knowledge_bases',
     'knowledge_base_files',
     'knowledge_base_chunks',
+    'knowledge_file_versions',
     'knowledge_documents',
     'knowledge_text_chunks',
     'webhooks',

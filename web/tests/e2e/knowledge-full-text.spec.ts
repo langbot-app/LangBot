@@ -68,25 +68,6 @@ async function save(page: Page, method: 'POST' | 'PUT') {
 test('LangRAG creates a full-text library in one save without loading embedding models', async ({
   page,
 }) => {
-  // The metadata tab loads the initialized base immediately after creation.
-  await page.route('**/api/v1/knowledge/bases/knowledge-1', (route) =>
-    route.fulfill({
-      json: {
-        code: 0,
-        data: {
-          base: {
-            uuid: 'knowledge-1',
-            name: 'Handbook',
-            initialized: true,
-            retrieval_mode: 'full_text',
-            knowledge_engine_plugin_id: engine.plugin_id,
-            creation_settings: { embedding_model_uuid: '', chunk_size: 768 },
-            retrieval_settings: { search_type: 'full_text', top_k: 7 },
-          },
-        },
-      },
-    }),
-  );
   const modelRequests: string[] = [];
   page.on('request', (req) => {
     if (req.url().includes('/provider/models/embedding'))
@@ -97,6 +78,9 @@ test('LangRAG creates a full-text library in one save without loading embedding 
   const toggle = page.getByRole('switch', { name: 'Enable vector search' });
   await expect(toggle).toBeVisible();
   await expect(toggle).not.toBeChecked();
+  await expect(
+    page.getByRole('switch', { name: 'Keep original uploads' }),
+  ).not.toBeChecked();
   await expect(page.getByText(/Full-text search \(no embedding/)).toHaveCount(
     0,
   );
@@ -124,10 +108,12 @@ test('LangRAG creates a full-text library in one save without loading embedding 
     page.getByText('Knowledge base created.', { exact: true }),
   ).toBeVisible();
   await expect(page.getByText(/Draft saved/)).toHaveCount(0);
-  await expect(page.getByRole('tab', { name: 'Metadata' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Knowledge base settings' }),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(toggle).toHaveCount(0);
   expect(modelRequests).toEqual([]);
 });
@@ -170,7 +156,9 @@ test('vector opt-in requires a model and initializes hybrid search in one save',
     retrieval_settings: { search_type: 'hybrid' },
     defer_initialization: false,
   });
-  await expect(page.getByRole('tab', { name: 'Metadata' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Knowledge base settings' }),
+  ).toBeVisible();
 });
 
 test('turning off vector opt-in before creation clears the model and keeps tuning', async ({
@@ -249,6 +237,7 @@ test('an initialized legacy base keeps its existing vector configuration', async
     route.fulfill({ json: { code: 0, data: { base } } }),
   );
   await page.goto('/home/knowledge?id=old');
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
   await expect(
     page.getByRole('switch', { name: 'Enable vector search' }),
   ).toHaveCount(0);
@@ -282,4 +271,66 @@ test('an initialized legacy base keeps its existing vector configuration', async
     previous_setting: 'preserve',
   });
   expect(patch.retrieval_settings.search_type ?? 'vector').toBe('vector');
+});
+
+test('a document list refresh during auto-upload does not submit the same file twice', async ({
+  page,
+}) => {
+  const base = {
+    uuid: 'docs',
+    name: 'Handbook',
+    initialized: true,
+    retrieval_mode: 'full_text',
+    knowledge_engine_plugin_id: engine.plugin_id,
+    knowledge_engine: engine,
+  };
+  await page.route('**/api/v1/knowledge/bases/docs', (route) =>
+    route.fulfill({ json: { code: 0, data: { base } } }),
+  );
+  await page.route('**/api/v1/knowledge/parsers**', (route) =>
+    route.fulfill({ json: { code: 0, data: { parsers: [] } } }),
+  );
+  let releaseList!: () => void;
+  const uploading = new Promise<void>((resolve) => {
+    releaseList = resolve;
+  });
+  let uploads = 0;
+  let linked = 0;
+  await page.route(
+    '**/api/v1/knowledge/bases/docs/files/previous/chunks?**',
+    (route) =>
+      route.fulfill({ json: { code: 0, data: { items: [], total: 0 } } }),
+  );
+  await page.route('**/api/v1/knowledge/bases/docs/files', async (route) => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ file_id: 'document' });
+      linked++;
+      return route.fulfill({ json: { code: 0, data: { task_id: 9 } } });
+    }
+    await uploading;
+    const files = [
+      { uuid: 'previous', file_name: 'previous.md', status: 'completed' },
+    ];
+    await route.fulfill({ json: { code: 0, data: { files } } });
+  });
+  await page.route('**/api/v1/files/documents', async (route) => {
+    uploads++;
+    releaseList();
+    await page
+      .locator('nav button[aria-current=true]')
+      .filter({ hasText: 'previous.md' })
+      .waitFor({ state: 'attached' });
+    await route.fulfill({ json: { code: 0, data: { file_id: 'document' } } });
+  });
+  await page.goto('/home/knowledge?id=docs');
+  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('menuitem', { name: 'Upload', exact: true }).click();
+  await page.locator('#file-upload').setInputFiles({
+    name: 'new.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Handbook'),
+  });
+  await expect.poll(() => linked).toBe(1);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(uploads).toBe(1);
 });

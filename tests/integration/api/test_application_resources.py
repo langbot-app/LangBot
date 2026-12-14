@@ -359,6 +359,7 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
     from langbot.pkg.core.taskmgr import AsyncTaskManager
     from langbot.pkg.entity.persistence.rag import File
     from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceExecutionState
+    from langbot.pkg.storage.artifacts import ArtifactService
     from langbot.pkg.storage.mgr import StorageMgr
     from langbot.pkg.storage.providers import localstorage
 
@@ -396,6 +397,7 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
     ap.task_mgr = AsyncTaskManager(ap)
     monkeypatch.setattr(localstorage, 'LOCAL_STORAGE_PATH', str(tmp_path / 'uploads'))
     ap.storage_mgr = StorageMgr(ap)
+    ap.artifact_service = ArtifactService(ap)
     ap.storage_mgr.storage_provider = localstorage.LocalStorageProvider(ap)
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -419,9 +421,9 @@ async def test_knowledge_upload_returns_real_integer_task_id(resources, tmp_path
         with zipfile.ZipFile(buffer, 'w') as archive:
             archive.writestr('document.txt', content)
         content = buffer.getvalue()
-    upload = await ap.storage_mgr.save_scoped(
-        execution, owner_type='upload_document', owner='ingestion-test', key='document.' + extension, value=content
-    )
+    upload = (
+        await api.execute('file.document.upload', request, {'filename': 'document.' + extension, 'content': content})
+    )['file_id']
     try:
         task_id = await api.execute('knowledge.file.store', request, {'kb_uuid': kb_data['uuid'], 'file_id': upload})
         assert type(task_id) is int

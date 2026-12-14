@@ -12,7 +12,8 @@ from langbot.pkg.api.http.authz import WorkspaceRequiredError
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.api.http.service.tenant import require_workspace_uuid
 from langbot.pkg.entity.persistence import rag as persistence_rag
-from langbot.pkg.rag.service.text_store import TextStore
+from langbot.pkg.rag.knowledge.settings import LANGRAG_PLUGIN_ID
+from langbot.pkg.rag.service.text_store import TextStore, draft_owner, upload_owner
 from langbot.pkg.vector.vdb import rrf_fuse
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
@@ -122,11 +123,37 @@ class RAGRuntimeService:
                 documents=documents,
             )
             return
-        if mode != 'full_text':
-            await self.upsert_chunk_vectors(
-                execution_context, kb, vectors, ids, [m.get('file_id', '') for m in metadatas]
-            )
-        await self.text_store.upsert(execution_context, kb, ids, documents, metadatas)
+        async with self.ap.persistence_mgr.tenant_write_uow(
+            execution_context.workspace_uuid, operation='knowledge'
+        ) as uow:
+            await self._lock_chunk_writes(uow, execution_context, kb, mode)
+            # An RPC may outlive its original task. Check ownership under the same
+            # KB lock as publication and cleanup, before writing either index.
+            uploads = set()
+            for meta in metadatas:
+                document = meta.get('file_id') or meta.get('document_id') or ''
+                if owner := upload_owner(document):
+                    uploads.add(owner)
+                elif plugin_id == LANGRAG_PLUGIN_ID and document and not draft_owner(document):
+                    # A pre-upgrade worker may still write under a public file ID.
+                    uploads.add(document)
+            if uploads:
+                file = persistence_rag.File
+                active = await uow.execute(
+                    sqlalchemy.select(file.uuid).where(
+                        file.workspace_uuid == execution_context.workspace_uuid,
+                        file.kb_id == kb,
+                        file.uuid.in_(uploads),
+                        file.status == 'processing',
+                    )
+                )
+                if set(active.scalars()) != uploads:
+                    raise WorkspaceNotFoundError('Knowledge upload is no longer active')
+            if mode != 'full_text':
+                await self.upsert_chunk_vectors(
+                    execution_context, kb, vectors, ids, [m.get('file_id', '') for m in metadatas]
+                )
+            await self.text_store.upsert(execution_context, kb, ids, documents, metadatas)
 
     async def upsert_chunk_vectors(self, execution_context, kb, vectors, ids, file_ids):
         # Qdrant requires UUID keys. Only store identities; Core hydrates the text.
@@ -137,6 +164,35 @@ class RAGRuntimeService:
             ids=[str(uuid.uuid5(uuid.NAMESPACE_URL, key)) for key in ids],
             metadata=[{'uuid': key, 'file_id': file_id} for key, file_id in zip(ids, file_ids, strict=True)],
         )
+
+    async def _lock_chunk_writes(self, uow, context, kb_id, mode):
+        from langbot.pkg.rag.knowledge.vector_index import VectorIndexConflict
+
+        kb = persistence_rag.KnowledgeBase
+        result = await uow.execute(
+            sqlalchemy.update(kb)
+            .where(
+                kb.workspace_uuid == context.workspace_uuid,
+                kb.uuid == kb_id,
+                kb.retrieval_mode == mode,
+            )
+            .values(uuid=kb.uuid, updated_at=kb.updated_at)
+        )
+        if result.rowcount != 1:
+            raise VectorIndexConflict('The knowledge base index is changing. Retry the document operation.')
+
+    async def _vector_file_ids(self, execution_context, kb, file_ids):
+        """Vector backends address each physical generation; callers address stable Host files."""
+        file = persistence_rag.File
+        query = sqlalchemy.select(file.uuid, file.index_generation).where(
+            file.workspace_uuid == execution_context.workspace_uuid,
+            file.kb_id == kb,
+            file.uuid.in_(file_ids),
+            file.index_generation.is_not(None),
+        )
+        async with self.ap.persistence_mgr.tenant_uow(execution_context.workspace_uuid) as uow:
+            active = dict((await uow.execute(query)).all())
+        return [active.get(file_id, file_id) for file_id in file_ids]
 
     async def vector_search(
         self,
@@ -183,7 +239,8 @@ class RAGRuntimeService:
         limit = max(top_k * 3, 20) if hybrid or filters else top_k
         vector_filter = None
         if filters and isinstance(filters.get('file_id'), str):
-            vector_filter = {'file_id': filters['file_id']}
+            (physical,) = await self._vector_file_ids(execution_context, kb, [filters['file_id']])
+            vector_filter = {'file_id': physical}
         requested = limit
         while True:
             hits = await self.ap.vector_db_mgr.search(
@@ -193,7 +250,7 @@ class RAGRuntimeService:
                 limit=requested,
                 filter=vector_filter,
             )
-            # A failed dual write may leave its vectors ahead of live results.
+            # A pending revision or failed dual write may leave its vectors ahead of live results.
             # Only hydrate visible SQL rows; increase the candidate set when these would crowd it out.
             ids = [hit['metadata']['uuid'] for hit in hits]
             chunks = await self.text_store.get_by_ids(execution_context, kb, ids, filters)
@@ -237,21 +294,40 @@ class RAGRuntimeService:
         kb, mode = await self._resolve_knowledge_base(execution_context, collection_id)
         if not file_ids and not filters:
             return 0
-        return await self._delete_vectors(execution_context, kb, mode, file_ids, filters)
+        if mode == 'legacy':
+            return await self._delete_vectors(execution_context, kb, mode, file_ids, filters)
+        async with self.ap.persistence_mgr.tenant_write_uow(
+            execution_context.workspace_uuid, operation='knowledge'
+        ) as uow:
+            await self._lock_chunk_writes(uow, execution_context, kb, mode)
+            if file_ids and plugin_id == LANGRAG_PLUGIN_ID:
+                # Only the generation named when the delete was dispatched may
+                # be retired. A pre-upgrade request names the public ID instead.
+                logical = [draft_owner(key) or key for key in file_ids]
+                current = await self._vector_file_ids(execution_context, kb, logical)
+                if current != file_ids:
+                    raise WorkspaceNotFoundError('Knowledge document generation has changed')
+                file_ids = logical
+            return await self._delete_vectors(execution_context, kb, mode, file_ids, filters)
 
     async def _delete_vectors(self, execution_context, kb, mode, file_ids, filters):
         if mode == 'full_text':
             return await self.text_store.delete(execution_context, kb, file_ids, filters)
         if file_ids:
+            physical = await self._vector_file_ids(execution_context, kb, file_ids) if mode != 'legacy' else file_ids
             await self.ap.vector_db_mgr.delete_by_file_id(
-                execution_context=execution_context, knowledge_base_uuid=kb, file_ids=file_ids
+                execution_context=execution_context, knowledge_base_uuid=kb, file_ids=physical
             )
             count = len(file_ids)
         else:
             if mode != 'legacy' and set(filters) != {'file_id'}:
                 raise ValueError('Vector-enabled Host collections require a file_id deletion filter')
+            physical_filter = filters
+            if mode != 'legacy' and isinstance(filters.get('file_id'), str):
+                (physical,) = await self._vector_file_ids(execution_context, kb, [filters['file_id']])
+                physical_filter = {'file_id': physical}
             count = await self.ap.vector_db_mgr.delete_by_filter(
-                execution_context=execution_context, knowledge_base_uuid=kb, filter=filters
+                execution_context=execution_context, knowledge_base_uuid=kb, filter=physical_filter
             )
         if mode != 'legacy':
             return await self.text_store.delete(execution_context, kb, file_ids, filters)

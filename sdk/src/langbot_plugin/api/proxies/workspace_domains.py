@@ -1344,7 +1344,7 @@ class KnowledgeFileDomain:
         return cast(OperationResult[None], await self._workspace.call('knowledge.file.delete', **arguments))
 
     async def list(self, *, kb_uuid: str) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
-        'knowledge.file.list: List files and documents stored in a knowledge base with ingestion status, chunk counts, and error details. Prerequisites: Call knowledge.base.list to obtain kb_uuid.\nParameters (Python -> wire): kb_uuid -> kb_uuid.'
+        'knowledge.file.list: List files in the selected knowledge base. Use the uuid of a completed file as file_id when reading or editing a document. Match the base and file by ID if names repeat.\nParameters (Python -> wire): kb_uuid -> kb_uuid.'
         arguments: KnowledgeFileListArguments = {'kb_uuid': kb_uuid}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('knowledge.file.list', **arguments))
 

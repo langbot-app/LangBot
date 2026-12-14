@@ -4154,17 +4154,84 @@ const jaJP = {
       '知識ベース作成後は埋め込みモデルを変更できません',
     updateKnowledgeBaseSuccess: '知識ベースの更新に成功しました',
     updateKnowledgeBaseFailed: '知識ベースの更新に失敗しました：',
+    editor: {
+      justEdited: 'たった今編集',
+      discard: '変更を破棄',
+      leaveWarning:
+        'このナレッジベースを離れると、未保存の文書と変更が失われます。',
+      untitled: '無題',
+      draft: '下書き',
+      emptyHint: '「＋」から文書を作成またはアップロードできます',
+      actions: '文書のオプション',
+      title: '文書のタイトル',
+      updated: '{{time}} に編集',
+      currentVersion: '現在のバージョン',
+      source: 'Markdown ソース',
+      placeholder: 'ここに入力するか、/ でコマンドを表示…',
+      format: '文字の書式',
+      commands: 'ブロックを挿入',
+      paragraph: '本文',
+      heading1: '見出し 1',
+      heading2: '見出し 2',
+      orderedList: '番号付きリスト',
+      quote: '引用',
+      codeBlock: 'コードブロック',
+      inlineCode: 'インラインコード',
+      strike: '取り消し線',
+      link: 'リンク',
+      linkUrl: 'リンク先 URL',
+      removeLink: 'リンクを削除',
+      add: '文書を追加',
+      create: '新規文書',
+      body: '文書の本文',
+      richText: 'リッチテキスト',
+      sourceRequired: '書式を保持するため、Markdown ソースで編集してください。',
+      heading: '見出し',
+      bold: '太字',
+      italic: '斜体',
+      list: '箇条書き',
+      history: '変更履歴',
+      version: 'バージョン {{version}}',
+      restore: 'このバージョンを復元',
+      historyChanged:
+        '文書が更新されました。もう一度バージョンを選択してください。',
+      conflict:
+        '新しいバージョンが保存されました。下書きをコピーしてから編集をキャンセルし、最新版を開いてください。',
+      unavailable: '編集可能な全文がありません。',
+      pdfHint:
+        'エージェントは抽出したテキストと画像を使用します。元の PDF はモデルに送信されません。',
+      parsedText: '抽出テキスト',
+      original: '元のファイル',
+    },
     documentsTab: {
+      interrupted: '中断',
+      cleanupHint:
+        '処理が中断されました。この項目を削除してから、元のファイルを再度アップロードしてください。',
+      cleanup: '中断した項目を削除',
+      contactAdmin:
+        '処理が中断されました。管理者に文書の状態の確認を依頼してください。',
+      confirmCleanup:
+        '文書と関連するインデックス項目を削除します。元のファイルを再度アップロードする必要があります。',
+      parseFailed:
+        '文書を処理できませんでした。元のファイルが開けることを確認し、再度アップロードしてください。',
+      invalidPdf:
+        'PDF ヘッダーが見つかりません。有効な PDF ファイルを選択してください。',
+      fileActions: '{{name}} の操作',
+      rename: '名前を変更',
       name: '名前',
       status: 'ステータス',
       noResults: 'ドキュメントがありません',
-      dragAndDrop:
-        'ファイルをここにドラッグ&ドロップするか、クリックしてアップロードしてください',
+      dragAndDrop: 'ファイルをドロップするか、クリックして選択',
       uploading: 'アップロード中...',
-      supportedFormats:
-        'PDF、Word、TXT、Markdownなどのドキュメントファイルをサポートしています',
-      uploadSuccess: 'ファイルのアップロードに成功しました！',
-      uploadError: 'ファイルのアップロードに失敗しました：',
+      supportedFormats: 'PDF、DOCX、TXT、Markdown、HTML、ZIP ・ 最大 10 MB',
+      uploadSuccess: '{{name}} をアップロードしました',
+      uploadError: 'アップロードに失敗しました。もう一度お試しください。',
+      checkingFile: 'ファイル形式を確認中…',
+      singleFileOnly:
+        '一度にアップロードできるのは1ファイルです。複数の場合は ZIP にまとめてください。',
+      emptyFile: 'ファイルが空です。内容のあるファイルを選択してください。',
+      convertDoc:
+        'DOC ファイルを DOCX 形式で保存してからアップロードするか、DOC 対応のパーサーをインストールしてください。',
       uploadingFile: 'ファイルをアップロード中...',
       fileSizeExceeded:
         'ファイルサイズが10MBの制限を超えています。より小さいファイルに分割してください。',
@@ -4224,6 +4291,13 @@ const jaJP = {
       '作成後にナレッジエンジンを変更することはできません',
     basicInfo: '基本情報',
     basicInfoDescription: 'ナレッジベースの名前、アイコン、説明を設定',
+    librarySettings: 'ナレッジベース設定',
+    documentExcerpts: 'ドキュメントの抜粋',
+    originalUnavailable: '元のファイルは利用できません。',
+    passagesUnavailable:
+      '閲覧できる抜粋はありません。ナレッジベースを検索できます。',
+    passageNumber: '抜粋 {{number}}',
+    previewUnavailable: 'このファイルはプレビューできません。',
     vectorIndex: {
       legacy:
         'この旧形式のナレッジベースでは従来のベクトルインデックスを使用します。検索は可能ですが、本文の編集や前後の段落の追加取得はできません。',
