@@ -141,6 +141,8 @@ database:
     use: sqlite
     sqlite:
         path: 'data/langbot.db'
+        # 消息状态更新单独排队。设为 false 可禁用写队列。
+        experimental_write_queue: split
     # PostgreSQL 连接池及超时设置。
     postgresql:
         # 非空时优先于拆分字段，并保留 TLS 与查询参数。
@@ -150,8 +152,10 @@ database:
         user: 'postgres'
         password: 'postgres'
         database: 'postgres'
-        pool_size: 10
-        max_overflow: 10
+        # 连接按需建立。两项都省略时，开源版默认保留最多 20 条连接，无额外连接。Cloud 默认各 10 条。
+        # 只设置一项时，另一项默认为 10。要减少开源版空闲连接数，可取消以下两行注释。
+        # pool_size: 10
+        # max_overflow: 10
         pool_timeout_seconds: 30
         pool_recycle_seconds: 1800
         statement_timeout_ms: 60000

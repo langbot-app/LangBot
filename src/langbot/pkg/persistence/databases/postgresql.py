@@ -75,17 +75,22 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
                     port=postgresql_config.get('port', 5432),
                     database=postgresql_config.get('database', 'postgres'),
                 )
+        # Keep the same 20-connection ceiling, but reuse burst connections in OSS.
+        # A partial operator override retains the historical default for its peer.
+        warm_pool = self.persistence_mode == 'oss_compat' and not {'pool_size', 'max_overflow'}.intersection(
+            postgresql_config
+        )
         self.pool_size = self._pool_integer(
             postgresql_config,
             'pool_size',
-            10,
+            20 if warm_pool else 10,
             minimum=1,
             maximum=MAX_POOL_CONNECTIONS,
         )
         self.max_overflow = self._pool_integer(
             postgresql_config,
             'max_overflow',
-            10,
+            0 if warm_pool else 10,
             minimum=0,
             maximum=MAX_POOL_CONNECTIONS,
         )

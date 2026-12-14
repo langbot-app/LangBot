@@ -27,8 +27,6 @@ _RUNTIME_POLICY_DEFAULTS = {
     },
     'database': {
         'postgresql': {
-            'pool_size': 10,
-            'max_overflow': 10,
             'pool_timeout_seconds': 30,
             'pool_recycle_seconds': 1800,
             'statement_timeout_ms': 60000,
@@ -278,6 +276,9 @@ def _apply_env_overrides_to_config(cfg: dict) -> dict:
                         # Valid scalar value - convert and set it
                         converted_value = convert_value(env_value, current[key])
                         current[key] = converted_value
+                elif env_key in ('DATABASE__POSTGRESQL__POOL_SIZE', 'DATABASE__POSTGRESQL__MAX_OVERFLOW'):
+                    # Pool defaults depend on the deployment mode, resolved after config loading.
+                    current[key] = convert_value(env_value, 0)
                 else:
                     # Key doesn't exist yet - create it as string
                     current[key] = env_value

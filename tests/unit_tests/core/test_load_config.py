@@ -115,6 +115,16 @@ class TestApplyEnvOverridesToConfig:
         assert result['concurrency']['pipeline'] == 10
         assert isinstance(result['concurrency']['pipeline'], int)
 
+    def test_pool_defaults_remain_unset_until_deployment_is_known(self):
+        load_config = get_load_config_module()
+        cfg = load_config._complete_runtime_policy_defaults({})
+        pg = cfg['database']['postgresql']
+        assert 'pool_size' not in pg and 'max_overflow' not in pg
+        env = {'DATABASE__POSTGRESQL__POOL_SIZE': '16', 'DATABASE__POSTGRESQL__MAX_OVERFLOW': '0'}
+        with patch.dict(os.environ, env, clear=True):
+            load_config._apply_env_overrides_to_config(cfg)
+        assert pg['pool_size'] == 16 and pg['max_overflow'] == 0
+
     def test_cloud_directory_limit_override_keeps_integer_type_on_upgraded_config(self):
         load_config = get_load_config_module()
         cfg = load_config._complete_runtime_policy_defaults({})
