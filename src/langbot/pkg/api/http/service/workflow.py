@@ -794,6 +794,18 @@ class WorkflowService:
                     )
         raise failure
 
+    async def _externalize_message_chain(self, workspace: str, chain):
+        """Move inline images of the trigger message into the media cache.
+
+        Persistent storage (the default) publishes media under a Workspace
+        scope. Self-hosted message handling runs without one, so bind the
+        run's Workspace here; Cloud already holds the same scope and nests.
+        """
+        tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
+        scope = tenant_scope(workspace) if callable(tenant_scope) else contextlib.nullcontext()
+        async with scope:
+            return await self.ap.storage_mgr.media_cache.externalize_chain_dump(chain)
+
     async def _execute(
         self,
         execution_context,
@@ -865,7 +877,7 @@ class WorkflowService:
         )
         chain = (trigger_data or {}).get('message_chain', [])
         if chain:
-            chain = await self.ap.storage_mgr.media_cache.externalize_chain_dump(chain)
+            chain = await self._externalize_message_chain(workspace, chain)
             message['images'] = [part['url'] for part in chain if part.get('type') == 'Image' and part.get('url')]
             message['voice'] = next(
                 (part['url'] for part in chain if part.get('type') == 'Voice' and part.get('url')), None
