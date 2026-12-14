@@ -2648,6 +2648,7 @@ test('a message sent during a checkpoint pause continues instead of approving', 
   expect(turn).toMatchObject({ revision: 3, text: 'Actually keep it' });
   expect(turn).not.toHaveProperty('approved');
   expect(turn).not.toHaveProperty('confirm_dangerous');
+});
 
 const outOfQuota = {
   revision: 1,
