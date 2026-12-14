@@ -595,15 +595,32 @@ class ContextAssembler:
         await self.store_checkpoint(assembly)
         return assembly
 
+    async def _load_history(self):
+        checkpoint = await self._load_compaction_checkpoint()
+        messages, cursors = await self._get_history_messages(checkpoint)
+        return checkpoint, messages, cursors
+
     async def load_frame(self) -> ContextFrame:
         """Fetch once per run. Every model candidate budgets this same input."""
         user_text = self.ctx.input.to_text()
-        rag_chunks = await self._retrieve_rag_chunks(user_text)
-        rag_message = build_rag_context_message(format_rag_chunks(rag_chunks))
-        checkpoint = await self._load_compaction_checkpoint()
-        history_messages, history_cursors = await self._get_history_messages(checkpoint)
+        # Only history pagination depends on the checkpoint. Keep the three
+        # independent reads within this run, including on failure or cancellation.
+        reads = (
+            asyncio.create_task(self._load_history()),
+            asyncio.create_task(self._get_prompt_config()),
+            asyncio.create_task(self._retrieve_rag_chunks(user_text)),
+        )
+        try:
+            history, prompt, rag_chunks = await asyncio.gather(*reads)
+        except BaseException:
+            for task in reads:
+                task.cancel()
+            await asyncio.gather(*reads, return_exceptions=True)
+            raise
 
-        prompt_messages = build_prompt_messages(await self._get_prompt_config())
+        checkpoint, history_messages, history_cursors = history
+        rag_message = build_rag_context_message(format_rag_chunks(rag_chunks))
+        prompt_messages = build_prompt_messages(prompt)
         prompt_messages = prune_redundant_memory_records(prompt_messages, rag_chunks)
         system_instructions = []
         if self.ctx.config.get("date-grounding", True) is not False:

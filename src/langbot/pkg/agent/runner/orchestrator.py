@@ -871,10 +871,10 @@ class AgentRunOrchestrator:
                         if terminal_status is not None:
                             break
 
-                        run_snapshot = await self.journal.get_run(run_id)
-                        if run_snapshot and run_snapshot.get('cancel_requested_at') is not None:
+                        cancel_reason = await self.journal.get_cancel_reason(run_id)
+                        if cancel_reason is not None:
                             terminal_status = 'cancelled'
-                            terminal_reason = run_snapshot.get('status_reason') or 'cancel_requested'
+                            terminal_reason = cancel_reason
                             # The Host closes the stream here, so it owns the missing terminal event.
                             cancelled_result = {
                                 'type': 'run.failed',
@@ -1123,8 +1123,7 @@ class AgentRunOrchestrator:
             # can also cancel through the ledger, even with no Runner active.
             timeout = 1.0 if remaining is None else min(1.0, remaining)
             await asyncio.wait({admission}, timeout=timeout)
-            snapshot = await self.journal.get_run(run_id)
-            if snapshot and snapshot.get('cancel_requested_at') is not None:
+            if await self.journal.get_cancel_reason(run_id) is not None:
                 return False
             if admission.done() and not self._is_deadline_exhausted(context):
                 await report('agent_admitted')

@@ -138,9 +138,10 @@ async def workspace_operation_grants(ap, context) -> dict[str, list[str]]:
     return grants
 
 
-async def load_installation(ap, workspace_uuid: str, installation_uuid: str):
+async def load_installation(ap, workspace_uuid: str, installation_uuid: str, *, enabled_only: bool = False):
+    """Read current installation state. Only the enabled field is available in the narrow projection."""
     result = await ap.persistence_mgr.execute_async(
-        sqlalchemy.select(PluginSetting).where(
+        sqlalchemy.select(PluginSetting.enabled if enabled_only else PluginSetting).where(
             PluginSetting.workspace_uuid == workspace_uuid,
             PluginSetting.installation_uuid == installation_uuid,
         )
@@ -150,6 +151,8 @@ async def load_installation(ap, workspace_uuid: str, installation_uuid: str):
         fail('not_found', 'Plugin installation not found')
     if isinstance(row[0], PluginSetting):
         return row[0]
+    if enabled_only:
+        return row
     return PluginSetting(**dict(row._mapping))
 
 
@@ -182,10 +185,13 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
     from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
     from .plugin_capabilities import ACTION_CAPABILITIES, APPLICATION_ACTIONS, BINARY_STORAGE_ACTIONS, CONTEXT_ACTIONS
 
-    setting = await load_installation(ap, binding.workspace_uuid, binding.installation_uuid)
+    # Context APIs still check the live installation on every call. They do
+    # not consume the configuration, manifest or grant documents.
+    context_only = action in CONTEXT_ACTIONS or action in APPLICATION_ACTIONS
+    setting = await load_installation(ap, binding.workspace_uuid, binding.installation_uuid, enabled_only=context_only)
     if not setting.enabled:
         fail('permission_denied', 'Plugin installation is not enabled')
-    if action in CONTEXT_ACTIONS or action in APPLICATION_ACTIONS:
+    if context_only:
         return
     if data.get('bot_uuid') == constants.WEBSOCKET_PROXY_BOT_UUID:
         # The debug proxy bot is in-memory only and never has a ``bots`` row;

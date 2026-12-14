@@ -12,6 +12,7 @@ from mcp import types as mcp_types
 from mcp.shared.exceptions import McpError
 
 from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.pipeline.pool import ExecutionContextMismatchError
 from langbot.pkg.provider.tools.errors import ToolExecutionDeniedError
 from langbot.pkg.provider.tools.loaders.mcp import (
     MCP_RESOURCE_CONTEXT_QUERY_KEY,
@@ -502,6 +503,25 @@ async def test_mcp_loader_refuses_resource_tool_calls_when_agent_read_disabled()
         )
 
     session.session.read_resource.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_empty_mcp_context_still_validates_identity_and_live_sessions():
+    app = _app()
+    loader = MCPLoader(app)
+    query = _query()
+    query._execution_context = TEST_EXECUTION_CONTEXT
+    query.query_uuid = 'wrong-query'
+    with pytest.raises(ExecutionContextMismatchError):
+        await loader.build_resource_context_for_query(query)
+
+    query.query_uuid = TEST_EXECUTION_CONTEXT.query_uuid
+    assert await loader.build_resource_context_for_query(query) == ''
+    app.workspace_service.get_execution_binding.assert_not_awaited()
+    _register_session(loader, _connected_session())
+    app.workspace_service.get_execution_binding.side_effect = WorkspaceGenerationMismatchError('stale')
+    with pytest.raises(WorkspaceGenerationMismatchError):
+        await loader.build_resource_context_for_query(query)
 
 
 @pytest.mark.asyncio

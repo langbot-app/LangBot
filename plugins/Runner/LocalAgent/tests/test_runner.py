@@ -1299,6 +1299,76 @@ class TestContextAssembler:
     """Tests for structured context assembly."""
 
     @pytest.mark.asyncio
+    async def test_frame_reads_overlap_but_history_waits_for_checkpoint(self):
+        assembler = ContextAssembler(FakeRunnerAPIProxy(), make_context())
+        ready = [asyncio.Event() for _ in range(3)]
+        release = asyncio.Event()
+
+        async def read(index, value):
+            ready[index].set()
+            await release.wait()
+            return value
+
+        async def checkpoint():
+            return await read(0, None)
+
+        async def prompt():
+            return await read(1, [])
+
+        async def retrieval(_text):
+            return await read(2, [])
+
+        assembler._load_compaction_checkpoint = checkpoint
+        assembler._get_prompt_config = prompt
+        assembler._retrieve_rag_chunks = retrieval
+        assembler._get_history_messages = AsyncMock(return_value=([], []))
+        task = asyncio.create_task(assembler.load_frame())
+        try:
+            async with asyncio.timeout(2):
+                await asyncio.gather(*(event.wait() for event in ready))
+                assembler._get_history_messages.assert_not_awaited()
+                release.set()
+                await task
+            assembler._get_history_messages.assert_awaited_once_with(None)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("cancel", [False, True])
+    async def test_frame_reads_clean_up_on_error_or_cancel(self, cancel):
+        assembler = ContextAssembler(FakeRunnerAPIProxy(), make_context())
+        waiting = asyncio.Event()
+        stopped = asyncio.Event()
+        failure = ValueError("history failed")
+
+        async def prompt():
+            waiting.set()
+            try:
+                await asyncio.Future()
+            finally:
+                stopped.set()
+
+        async def history(_checkpoint):
+            await waiting.wait()
+            if cancel:
+                await asyncio.Future()
+            raise failure
+
+        assembler._get_prompt_config = prompt
+        assembler._get_history_messages = history
+        async with asyncio.timeout(2):
+            task = asyncio.create_task(assembler.load_frame())
+            await waiting.wait()
+            if cancel:
+                task.cancel()
+            with pytest.raises(asyncio.CancelledError if cancel else ValueError) as error:
+                await task
+            if not cancel:
+                assert error.value is failure
+            assert stopped.is_set()
+
+    @pytest.mark.asyncio
     async def test_assembler_preserves_text_contents_and_attachments(self):
         fake_api = FakeRunnerAPIProxy()
         ctx = make_context(

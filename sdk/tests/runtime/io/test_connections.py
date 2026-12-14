@@ -333,13 +333,34 @@ async def test_stdio_receive_cancellation_does_not_orphan_readline():
     assert reader.cancelled.is_set()
 
 
-async def test_websocket_connection_sends_small_message_directly():
+async def test_websocket_connection_sends_small_message_directly(monkeypatch):
+    async def unexpected_submission(*args):
+        pytest.fail("An ASCII frame fits without a worker submission")
+
+    monkeypatch.setattr(
+        ws_module, "run_blocking_with_backpressure", unexpected_submission
+    )
     websocket = FakeWebSocket()
     connection = WebSocketConnection(websocket)
 
     await connection.send('{"ok": true}')
 
     assert websocket.sent == [('{"ok": true}', True)]
+
+
+async def test_websocket_utf8_size_and_fragment_limits(monkeypatch):
+    monkeypatch.setattr(ws_module, "MAX_MESSAGE_BYTES", 6)
+    websocket = FakeWebSocket(receive_batches=[["你", "好"], ["你好!"]])
+    connection = WebSocketConnection(websocket, chunk_size=4)
+    await connection.send("你好")
+    assert websocket.sent == [(["你", "好"], False)]
+    for text in ("你好!", "1234567"):
+        with pytest.raises(ValueError, match="byte limit"):
+            await connection.send(text)
+    assert await connection.receive() == "你好"
+    with pytest.raises(ConnectionClosedError, match="byte limit"):
+        await connection.receive()
+    assert websocket.closed
 
 
 async def test_websocket_connection_sends_large_message_in_chunks():
