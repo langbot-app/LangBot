@@ -27,6 +27,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { CurrentWorkspace } from '@/app/infra/entities/workspace';
 import {
+  cloudDedicatedPlansURL,
   cloudPlanCheckoutURL,
   cloudPlanPlatformIconURL,
   cloudSubscriptionManagementURL,
@@ -41,6 +42,9 @@ import {
 import { revisionRows } from './plan-revisions';
 import { supportedPlanPlatforms } from './cloud-plan-platforms';
 import PlanRevisionStack from './PlanRevisionStack';
+
+const SANDBOX_UNITS_KEY = 'sandbox.units.max';
+const SANDBOX_SCOPE_KEY = 'sandbox.scope.custom';
 
 function PlanIcon({ name }: { name?: string }) {
   const key = name
@@ -104,6 +108,10 @@ function Benefits({
   const config = plan.display_config;
   const platforms = supportedPlanPlatforms(plan.disabled_adapters);
   const quotaLabel = text(config?.quota_summary) || t('cloudPlans.quotas');
+  // Plans published before unit quotas existed carry no sandbox keys; Core
+  // then admits one platform sandbox shared by the whole workspace.
+  const sandboxUnits = plan.limits[SANDBOX_UNITS_KEY] ?? 1;
+  const sandboxCustomScope = (plan.limits[SANDBOX_SCOPE_KEY] ?? 0) === 1;
   const legacyFeatures: Record<string, string> = {
     'Multi-user workspace': 'multiUserWorkspace',
     'Remote E2B sandbox configuration': 'remoteE2BSandbox',
@@ -134,10 +142,12 @@ function Benefits({
           )}
           <ul className="space-y-2">
             {Object.entries(plan.limits)
+              // Only creation quotas belong in this list. Daily messages and
+              // the cloud sandbox have their own rows; other keys (retention,
+              // legacy managed sandbox sessions, idle tombstones) are policy
+              // values, not quotas.
               .filter(
-                ([key]) =>
-                  key !== 'chat_history.retention_days' &&
-                  key !== 'messages.daily',
+                ([key]) => key.endsWith('.max') && key !== SANDBOX_UNITS_KEY,
               )
               .map(([key, limit]) => {
                 const resource = key.replace(/\.max$/, '');
@@ -180,6 +190,28 @@ function Benefits({
         </span>
         <Help label={t('dailyMessageQuota.settingsTitle')}>
           {t('dailyMessageQuota.planHelp')}
+        </Help>
+      </>
+    ),
+    sandbox: (
+      <>
+        <PlanIcon name="ri-terminal-box-line" />
+        <span className="min-w-0 break-words">
+          {sandboxUnits > 0
+            ? t('cloudPlans.sandbox', { count: sandboxUnits })
+            : t('cloudPlans.sandboxNone')}
+        </span>
+        <Help label={t('cloudPlans.sandboxLabel')}>
+          {sandboxUnits > 0 && (
+            <p className="mb-2">
+              {t(
+                sandboxCustomScope
+                  ? 'cloudPlans.sandboxScopeCustom'
+                  : 'cloudPlans.sandboxScopeGlobal',
+              )}
+            </p>
+          )}
+          {t('cloudPlans.sandboxHelp')}
         </Help>
       </>
     ),
@@ -286,13 +318,14 @@ function Benefits({
       {order.flatMap((key) =>
         // The daily message quota is not admin-orderable; it always
         // follows the quota summary because it is the limit users hit first.
-        (key === 'quota_summary' ? [key, 'daily_messages'] : [key]).map(
-          (rowKey) => (
-            <li key={rowKey} className="flex items-start gap-2 break-words">
-              {rows[rowKey]}
-            </li>
-          ),
-        ),
+        (key === 'quota_summary'
+          ? [key, 'daily_messages', 'sandbox']
+          : [key]
+        ).map((rowKey) => (
+          <li key={rowKey} className="flex items-start gap-2 break-words">
+            {rows[rowKey]}
+          </li>
+        )),
       )}
     </ul>
   );
@@ -465,6 +498,14 @@ export default function CloudPlansDialog({
                 onClick={() => setCycle(value)}
               >
                 {t(`cloudPlans.${value}`)}
+                {value === 'annual' && (
+                  <span
+                    className="rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-emerald-600 dark:text-emerald-400"
+                    data-annual-save
+                  >
+                    {t('cloudPlans.annualSave')}
+                  </span>
+                )}
               </Button>
             ))}
           </div>
@@ -699,6 +740,44 @@ export default function CloudPlansDialog({
                     renderCard(plan)
                   );
                 })}
+                <article
+                  data-dedicated-plan
+                  className="flex min-w-0 flex-col rounded-xl border border-dashed p-5"
+                  aria-label={t('cloudPlans.dedicated.title')}
+                >
+                  <h3 className="flex items-center gap-2 font-semibold">
+                    <PlanIcon name="ri-server-line" />
+                    {t('cloudPlans.dedicated.title')}
+                  </h3>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    {t('cloudPlans.dedicated.description')}
+                  </p>
+                  <ul className="mt-5 flex-1 space-y-3 text-sm">
+                    {(['isolated', 'publicUrl', 'business'] as const).map(
+                      (point) => (
+                        <li
+                          key={point}
+                          className="flex items-start gap-2 break-words"
+                        >
+                          <Check className="size-4 shrink-0 text-blue-500" />
+                          <span className="min-w-0">
+                            {t(`cloudPlans.dedicated.${point}`)}
+                          </span>
+                        </li>
+                      ),
+                    )}
+                  </ul>
+                  <Button asChild className="mt-6 w-full" variant="outline">
+                    <a
+                      href={cloudDedicatedPlansURL(spaceURL)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {t('cloudPlans.dedicated.cta')}
+                      <ArrowRight className="size-4" />
+                    </a>
+                  </Button>
+                </article>
               </div>
             </TooltipProvider>
           )}

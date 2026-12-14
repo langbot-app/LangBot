@@ -212,12 +212,9 @@ class WorkflowService:
 
     async def _create(self, context, workflow_data, action):
         workspace_uuid = require_workspace_uuid(context)
-        from .workspace_limits import workspace_limits
+        from .workspace_limits import ensure_processor_capacity
 
-        limitation = await workspace_limits(self.ap, workspace_uuid)
-        max_workflows = limitation.get('max_workflows', -1)
-        if max_workflows >= 0 and len(await self.get_workflows(context)) >= max_workflows:
-            raise ValueError(f'Maximum number of workflows ({max_workflows}) reached')
+        await ensure_processor_capacity(self.ap, context, workspace_uuid, 'workflow', self)
 
         workflow_uuid = str(uuid.uuid4())
         data = dict(workflow_data)

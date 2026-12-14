@@ -58,6 +58,26 @@ const esES = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: 'Entorno dedicado',
+      description:
+        '¿Necesitas un entorno propio? Suscríbete a un entorno dedicado en LangBot Space.',
+      isolated:
+        'Instancia de LangBot propia, con base de datos y almacenamiento aislados de otros espacios',
+      publicUrl: 'URL pública propia y procesamiento de mensajes 24/7',
+      business: 'Pensado para producción y funcionamiento a largo plazo',
+      cta: 'Ver planes dedicados',
+    },
+    sandboxHelp:
+      'Los Agentes y el asistente pueden ejecutar código y trabajar con archivos en un sandbox. Cada sandbox tiene 1 vCPU / 512 MiB y consume créditos por segundo de ejecución; el tiempo en pausa no se cobra. Con tu propio E2B no se consumen créditos de la plataforma.',
+    sandboxScopeCustom:
+      'Puedes definir el alcance del sandbox en cada app de chat, por ejemplo uno por conversación.',
+    sandboxScopeGlobal:
+      'Todos los Agentes y el asistente del espacio de trabajo comparten un sandbox.',
+    sandboxLabel: 'Sandbox en la nube',
+    sandboxNone: 'Sin sandbox en la nube de la plataforma',
+    sandbox: 'Sandbox en la nube · hasta {{count}} a la vez',
+    annualSave: '-17%',
     subscriptionUnavailable: 'Suscripción no disponible',
     subscriptionUnavailableHint:
       'Este plan no acepta nuevas suscripciones. Elige otro plan. Las suscripciones existentes y sus renovaciones automáticas no se ven afectadas.',
@@ -112,10 +132,10 @@ const esES = {
     retentionLabel: 'Retención del historial',
     retentionHelp:
       'El historial se elimina automáticamente al superar este periodo.',
-    credits: '{{count}} créditos de modelo al mes',
-    creditsLabel: 'Créditos mensuales',
+    credits: '{{count}} créditos al mes',
+    creditsLabel: 'Créditos',
     creditsHelp:
-      'Los créditos se conceden cada mes de suscripción, también en los planes anuales.',
+      'Se otorgan cada mes de suscripción, también en los planes anuales. Los créditos sirven para LangBot Models, la búsqueda web y el sandbox en la nube de la plataforma. Cuando se agoten, recarga en LangBot Space o usa tu propio proveedor de modelos.',
     platforms: 'Plataformas principales compatibles',
     excludedPlatforms: 'No compatibles: {{platforms}}',
     allPlatforms: 'Todas las plataformas disponibles',
@@ -1694,7 +1714,7 @@ const esES = {
     },
     langbotModels: 'Modelos LangBot',
     spaceTrialTooltip:
-      '¡Créditos de prueba gratuitos disponibles! Inicia sesión con una cuenta de LangBot para acceder a modelos en la nube sin configuración.',
+      '¡Tus créditos de prueba gratis están listos! Inicia sesión con una cuenta de LangBot para usar modelos en la nube sin configurar nada. Los créditos también sirven para la búsqueda web.',
     unlockModels: 'Inicia sesión para usar',
     editProvider: 'Editar proveedor',
     addProvider: 'Añadir proveedor',
@@ -4345,11 +4365,11 @@ const esES = {
     register: 'Registrarse',
     initWithSpace: 'Inicializar con una cuenta de LangBot',
     spaceRecommended:
-      'Recomendado: Usa API de modelos oficiales estables y servicios en la nube',
+      'Recomendado: usa la API de modelos oficial, la búsqueda web y otros servicios en la nube',
     spaceInfoTip1:
       'Space proporciona servicios de autenticación unificada de cuentas sin subir ninguna de tu información sensible.',
     spaceInfoTip2:
-      'Iniciar sesión con una cuenta de LangBot te da acceso a los modelos de LangBot y otros servicios en la nube, incluyendo créditos gratuitos de llamadas a modelos para ayudarte a comenzar rápidamente.',
+      'Inicia sesión con una cuenta de LangBot para usar créditos en LangBot Models y la búsqueda web, con créditos gratis para empezar.',
     spaceInfoTip3:
       'Tu método de inicio de sesión no afecta otras funciones. Puedes configurar y usar modelos de otras fuentes en cualquier momento.',
     registerLocal: 'Registrar cuenta local',
@@ -4442,7 +4462,7 @@ const esES = {
     spaceBound: 'Vinculada',
     spaceNotBound: 'No vinculada',
     spaceBoundDescription:
-      'Cuenta de LangBot vinculada, API de modelos oficiales y servicios en la nube disponibles',
+      'Cuenta de LangBot vinculada. Puedes usar la API de modelos oficial, la búsqueda web y otros servicios en la nube',
     bindSpace: 'Vincular cuenta de LangBot',
     bindSpaceDescription:
       'Vincular para usar API de modelos oficiales y servicios en la nube',
