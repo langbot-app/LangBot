@@ -9,6 +9,7 @@ from pydantic import Field
 
 from ..authz import Permission
 from ..http.service.slack_setup import SlackSetupError, get_slack_setup
+from ...cloud.plan_policy import require_workspace_platform
 from ...platform.credential_setup import CredentialSetupError, get_credential_setup
 from .contracts import Input, Operation
 
@@ -67,6 +68,10 @@ class SessionStatus(TypedDict):
 
 def _credential_operation(method: str):
     async def execute(ap, context, payload):
+        if method in ('zalo_start', 'zalo_status'):
+            await require_workspace_platform(ap, context.workspace_uuid, 'zalo-omni')
+            if ap.platform_mgr.get_available_adapter_info_by_name('zalo-omni') is None:
+                raise CredentialSetupError(404, 'adapter_not_found')
         service = get_credential_setup(ap)
         return await getattr(service, method)(request_context=context, **payload.model_dump())
 
@@ -99,7 +104,7 @@ async def slack_cancel(ap, context, payload: Session):
 
 def operations() -> list[Operation]:
     result = []
-    for platform in ('lark', 'weixin', 'dingtalk', 'wecombot', 'qqofficial'):
+    for platform in ('lark', 'weixin', 'dingtalk', 'wecombot', 'qqofficial', 'zalo'):
         for action in ('start', 'status', 'cancel'):
             output = (
                 (WeixinStarted if platform == 'weixin' else QRStarted)

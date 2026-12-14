@@ -18,6 +18,7 @@ description: "各メッセージプラットフォームでボットから先に
 | Feishu / Lark | 可 | アプリの利用範囲内のユーザー。グループではボットが参加し発言を許可されている必要があります。ユーザーごと・グループごとに毎秒 5 件。 | [メッセージ送信](https://open.feishu.cn/document/server-docs/im-v1/message/create) |
 | DingTalk | 可 | ボットが組織にインストールされ、1 対 1 メッセージが有効である必要があります。グループの Webhook ボットは毎分 20 件まで、超えると 10 分間制限。 | [カスタムボット](https://open.dingtalk.com/document/orgapp/custom-robots-send-group-messages) |
 | Telegram | 制限あり | ユーザーが先にボットを開始するか、グループに追加している必要があります。チャットごとに毎秒約 1 件、グループごとに毎分 20 件、全体で毎秒約 30 件。 | [Bot FAQ](https://core.telegram.org/bots/faq) |
+| Zalo Bot | 制限あり | チャット ID を指定します。QR 連携の個人用ボットは本人にのみ送信できます。 | [Zalo Bot Platform](https://bot.zaloplatforms.com/) |
 | Discord | 可 | 投稿権限のあるチャンネル。ユーザーが DM を受け付けない場合 DM は失敗します。ボットごとに毎秒 50 リクエスト。 | [Rate limits](https://docs.discord.com/developers/topics/rate-limits) |
 | Slack | 可 | ボットがチャンネルに参加している必要があります。チャンネルごとに毎秒約 1 件。 | [chat.postMessage](https://docs.slack.dev/reference/methods/chat.postMessage) |
 | LINE | 制限あり | 友だち追加済みでブロックしていないユーザーのみ。プッシュメッセージは LINE プランの月間通数を消費します（日本の無料プランは月 200 通）。返信は無料です。 | [料金](https://developers.line.biz/en/docs/messaging-api/pricing/) |

@@ -5706,6 +5706,16 @@ const enUS = {
     robotNameNote:
       'Robot Name cannot be obtained automatically. Please fill it in manually.',
   },
+  zalo: {
+    connect: 'Connect a private Zalo bot',
+    connecting: 'Connecting to Zalo…',
+    scanQRCode:
+      'Scan with Zalo and confirm on your phone. Only you can chat with this bot.',
+    waitingForScan: 'Waiting for scan',
+    success: 'Bot token filled in',
+    failed: 'Could not connect to Zalo',
+    retry: 'Retry',
+  },
   qqofficial: {
     createBinding: 'One-Click QR Binding for QQ Official Bot',
     scanQRCode:

@@ -19,7 +19,7 @@ import { getActiveWorkspaceUuid } from '@/app/infra/http/workspaceContext';
 import { getBackendBaseUrl } from '@/app/infra/http/backendUrl';
 
 export type QrLoginPlatform =
-  'feishu' | 'weixin' | 'dingtalk' | 'wecombot' | 'qqofficial';
+  'feishu' | 'weixin' | 'dingtalk' | 'wecombot' | 'qqofficial' | 'zalo';
 
 interface PlatformConfig {
   titleKey: string;
@@ -95,6 +95,17 @@ const PLATFORM_CONFIGS: Record<QrLoginPlatform, PlatformConfig> = {
     }),
     successNoteKey: 'wecombot.robotNameNote',
   },
+  zalo: {
+    titleKey: 'zalo.connect',
+    connectingKey: 'zalo.connecting',
+    scanQRCodeKey: 'zalo.scanQRCode',
+    waitingKey: 'zalo.waitingForScan',
+    successKey: 'zalo.success',
+    failedKey: 'zalo.failed',
+    retryKey: 'zalo.retry',
+    apiBase: '/api/v1/platform/adapters/zalo/login',
+    extractSuccess: (data) => ({ token: data.token }),
+  },
   qqofficial: {
     titleKey: 'qqofficial.createBinding',
     connectingKey: 'qqofficial.connecting',
@@ -147,6 +158,7 @@ export default function QrCodeLoginDialog({
   const sessionApiBaseRef = useRef('');
   const baseUrlRef = useRef('');
   const cleanedRef = useRef(false);
+  const successTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const onSuccessRef = useRef(onSuccess);
   onSuccessRef.current = onSuccess;
@@ -158,6 +170,10 @@ export default function QrCodeLoginDialog({
   platformConfigRef.current = platformConfig;
 
   const cleanup = useCallback(() => {
+    if (successTimer.current) {
+      clearTimeout(successTimer.current);
+      successTimer.current = null;
+    }
     if (cleanedRef.current) return;
     cleanedRef.current = true;
 
@@ -231,6 +247,7 @@ export default function QrCodeLoginDialog({
       const json = await res.json();
       if (json.code !== 0) throw new Error(json.msg || 'Request failed');
 
+      if (controller.signal.aborted) return;
       const { session_id, qr_data_url, qr_url, expire_at } = json.data;
       sessionIdRef.current = session_id;
       sessionWorkspaceUuidRef.current = workspaceUuid;
@@ -243,6 +260,7 @@ export default function QrCodeLoginDialog({
           width: 224,
           margin: 2,
         });
+        if (controller.signal.aborted) return;
         setQrDataUrl(dataUrl);
       }
       setState('waiting');
@@ -311,11 +329,19 @@ export default function QrCodeLoginDialog({
               },
             },
           );
+          if (controller.signal.aborted) return;
+          if ([403, 404].includes(pollRes.status)) {
+            cleanup();
+            setState('error');
+            setErrorMessage(tRef.current(cfg.failedKey));
+            return;
+          }
           if (!pollRes.ok) return;
 
           const pollJson = await pollRes.json();
           if (pollJson.code !== 0) return;
 
+          if (controller.signal.aborted) return;
           const { status, error, ...rest } = pollJson.data;
 
           if (status === 'success') {
@@ -329,7 +355,14 @@ export default function QrCodeLoginDialog({
                 tRef.current(cfg.boundByKey, { openid: rest.user_openid }),
               );
             }
-            setTimeout(() => {
+            successTimer.current = setTimeout(() => {
+              if (
+                getActiveWorkspaceUuid() !== workspaceUuid ||
+                localStorage.getItem('token') !== token
+              ) {
+                onOpenChangeRef.current(false);
+                return;
+              }
               onSuccessRef.current(cfg.extractSuccess(rest));
               onOpenChangeRef.current(false);
             }, 1500);
@@ -364,7 +397,7 @@ export default function QrCodeLoginDialog({
     return () => {
       cleanup();
     };
-  }, [open, startLogin, cleanup]);
+  }, [open, platform, startLogin, cleanup]);
 
   const handleOpenChange = (newOpen: boolean) => {
     if (!newOpen) {

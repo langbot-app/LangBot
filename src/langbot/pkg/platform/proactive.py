@@ -20,6 +20,24 @@ CHECKED = '2026-12-02'
 
 # Notes are short facts in the UI languages the catalog carries; others fall back to en_US.
 _CATALOG: dict[str, dict] = {
+    'zalo': {
+        'level': 'limited',
+        'notes': [
+            {
+                'en_US': 'Use a Zalo chat ID. A QR-linked bot can only message its owner.',
+                'zh_Hans': '使用 Zalo 会话 ID 发送。扫码绑定的机器人只能向绑定人发送消息。',
+                'zh_Hant': '使用 Zalo 對話 ID 傳送。掃碼綁定的機器人只能傳訊給綁定者。',
+                'ja_JP': 'Zalo のチャット ID を指定します。QR で連携したボットの送信先は所有者のみです。',
+                'vi_VN': 'Dùng ID cuộc trò chuyện Zalo. Bot liên kết bằng mã QR chỉ gửi được tin nhắn cho chủ sở hữu.',
+                'ru_RU': 'Укажите ID чата Zalo. Бот, подключённый по QR-коду, может писать только владельцу.',
+                'es_ES': 'Usa el ID del chat de Zalo. Un bot vinculado por QR solo puede escribir a su propietario.',
+                'pt_BR': 'Use o ID da conversa do Zalo. Um bot vinculado por QR só envia mensagens ao proprietário.',
+                'th_TH': 'ใช้ ID แชท Zalo โดยบอทที่เชื่อมต่อด้วย QR จะส่งข้อความถึงเจ้าของได้เท่านั้น',
+            }
+        ],
+        'source': 'https://bot.zaloplatforms.com/',
+        'checked': '2026-12-14',
+    },
     'qqofficial': {
         'level': 'limited',
         'notes': [
@@ -593,7 +611,7 @@ def proactive_info(adapter: str | None) -> dict:
         'level': entry['level'],
         'notes': [dict(note) for note in entry['notes']],
         'source': entry['source'],
-        'checked': CHECKED,
+        'checked': entry.get('checked', CHECKED),
     }
 
 

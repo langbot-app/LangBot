@@ -5590,6 +5590,16 @@ const thTH = {
     retry: 'ลองใหม่',
     robotNameNote: 'ไม่สามารถดึงชื่อบอตได้โดยอัตโนมัติ กรุณากรอกด้วยตนเอง',
   },
+  zalo: {
+    connect: 'เชื่อมต่อบอท Zalo ส่วนตัว',
+    connecting: 'กำลังเชื่อมต่อ Zalo…',
+    scanQRCode:
+      'สแกนด้วย Zalo แล้วยืนยันบนโทรศัพท์ มีเพียงคุณที่แชทกับบอทนี้ได้',
+    waitingForScan: 'กำลังรอการสแกน',
+    success: 'กรอกโทเคนบอทแล้ว',
+    failed: 'เชื่อมต่อ Zalo ไม่สำเร็จ',
+    retry: 'ลองอีกครั้ง',
+  },
   qqofficial: {
     createBinding: 'ผูกบอต QQ Official ด้วย QR คลิกเดียว',
     scanQRCode:

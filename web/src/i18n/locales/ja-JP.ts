@@ -5725,6 +5725,16 @@ const jaJP = {
     retry: '再試行',
     robotNameNote: 'ロボット名は自動取得できません。手動で入力してください。',
   },
+  zalo: {
+    connect: 'Zalo の個人用ボットに接続',
+    connecting: 'Zalo に接続中…',
+    scanQRCode:
+      'Zalo でスキャンし、スマートフォンで承認してください。利用できるのは本人のみです。',
+    waitingForScan: 'スキャン待ち',
+    success: 'トークンを入力しました',
+    failed: 'Zalo に接続できませんでした',
+    retry: '再試行',
+  },
   qqofficial: {
     createBinding: 'ワンクリックで QQ 公式ボットを QR バインド',
     scanQRCode:

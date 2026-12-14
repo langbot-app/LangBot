@@ -5383,6 +5383,15 @@ const zhHant = {
     retry: '重試',
     robotNameNote: '機器人名稱無法自動取得，請手動填寫。',
   },
+  zalo: {
+    connect: '連接 Zalo 私人機器人',
+    connecting: '正在連接 Zalo…',
+    scanQRCode: '請使用 Zalo 掃碼並在手機上確認。此機器人僅限掃碼者私訊。',
+    waitingForScan: '等待掃碼',
+    success: '已自動填入機器人權杖',
+    failed: '連接 Zalo 失敗',
+    retry: '重試',
+  },
   qqofficial: {
     createBinding: '一鍵掃碼綁定 QQ 機器人',
     scanQRCode: '請使用手機 QQ 掃描以下 QR Code，在「QQ 機器人助手」中授權綁定',

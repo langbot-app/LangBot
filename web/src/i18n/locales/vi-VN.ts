@@ -5683,6 +5683,16 @@ const viVN = {
     retry: 'Thử lại',
     robotNameNote: 'Không thể tự động lấy tên bot. Vui lòng điền thủ công.',
   },
+  zalo: {
+    connect: 'Kết nối bot Zalo riêng',
+    connecting: 'Đang kết nối với Zalo…',
+    scanQRCode:
+      'Quét mã bằng Zalo và xác nhận trên điện thoại. Chỉ bạn mới có thể trò chuyện với bot này.',
+    waitingForScan: 'Đang chờ quét mã',
+    success: 'Đã tự động điền token của bot',
+    failed: 'Không thể kết nối với Zalo',
+    retry: 'Thử lại',
+  },
   qqofficial: {
     createBinding: 'Liên kết bot QQ Official bằng QR một chạm',
     scanQRCode:

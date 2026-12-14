@@ -5815,6 +5815,16 @@ const ptBR = {
     robotNameNote:
       'O Robot Name não pode ser obtido automaticamente. Preencha-o manualmente.',
   },
+  zalo: {
+    connect: 'Conectar bot privado do Zalo',
+    connecting: 'Conectando ao Zalo…',
+    scanQRCode:
+      'Escaneie com o Zalo e confirme no celular. Só você poderá conversar com este bot.',
+    waitingForScan: 'Aguardando leitura',
+    success: 'Token do bot preenchido',
+    failed: 'Não foi possível conectar ao Zalo',
+    retry: 'Tentar novamente',
+  },
   qqofficial: {
     createBinding: 'Vínculo por QR code com um clique para o QQ Official Bot',
     scanQRCode:
