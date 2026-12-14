@@ -473,22 +473,30 @@ const ptBR = {
       label: 'Modo de aprovação',
       current: 'Modo de aprovação: {{mode}}',
       default: 'Padrão',
-      scopeHint: 'Aplica-se a esta conversa. Novas conversas começam com sua última escolha.',
+      scopeHint:
+        'Aplica-se a esta conversa. Novas conversas começam com sua última escolha.',
       auto: 'Automático',
-      autoDescription: 'Executa todas as etapas, inclusive alterações, e só para quando você precisa escolher um plano.',
+      autoDescription:
+        'Executa todas as etapas, inclusive alterações, e só para quando você precisa escolher um plano.',
       pre_approval: 'Aprovação prévia',
-      pre_approvalDescription: 'Pergunta antes de cada alteração. Operações perigosas exigem confirmação extra.',
+      pre_approvalDescription:
+        'Pergunta antes de cada alteração. Operações perigosas exigem confirmação extra.',
       checkpoint: 'Ponto de verificação',
-      checkpointDescription: 'Você aprova um plano primeiro. Alterações do plano são executadas automaticamente; etapas perigosas ou não planejadas aguardam sua confirmação.',
-      unsupported: 'Este servidor ainda não oferece suporte a modos de aprovação.',
+      checkpointDescription:
+        'Você aprova um plano primeiro. Alterações do plano são executadas automaticamente; etapas perigosas ou não planejadas aguardam sua confirmação.',
+      unsupported:
+        'Este servidor ainda não oferece suporte a modos de aprovação.',
       saveFailed: 'Não foi possível alterar o modo de aprovação.',
       autoApproved: 'Execução automática',
       autoApprovedHint: 'Executado sem perguntar devido ao modo de aprovação.',
-      confirmDangerous: 'Entendo que esta operação é perigosa e pode ser irreversível.',
+      confirmDangerous:
+        'Entendo que esta operação é perigosa e pode ser irreversível.',
       planTitle: 'Aprovar este plano',
-      planHint: 'As alterações deste plano serão executadas automaticamente. Etapas perigosas ou não planejadas ainda aguardam sua confirmação.',
+      planHint:
+        'As alterações deste plano serão executadas automaticamente. Etapas perigosas ou não planejadas ainda aguardam sua confirmação.',
       outsidePlanTitle: 'Confirmar etapas fora do plano',
-      outsidePlanHint: 'As alterações do plano aprovado já foram executadas. As etapas abaixo estão fora dele ou são perigosas e precisam da sua confirmação.',
+      outsidePlanHint:
+        'As alterações do plano aprovado já foram executadas. As etapas abaixo estão fora dele ou são perigosas e precisam da sua confirmação.',
     },
     feedback: {
       up: 'Útil',
