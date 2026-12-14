@@ -1,0 +1,116 @@
+dev-docs/architecture/artifacts.md
+  h_646b9ba2de3fc4 152,161-169
+docs/en/develop/artifacts.mdx
+  h_646b9ba2de3fc4 103-105,126
+docs/en/usage/knowledge/readme.mdx
+  h_646b9ba2de3fc4 30-35,42,60-65
+docs/ja/develop/artifacts.mdx
+  h_646b9ba2de3fc4 105-107,128
+docs/ja/usage/knowledge/readme.mdx
+  h_646b9ba2de3fc4 30-35,42,60-65
+docs/zh/develop/artifacts.mdx
+  h_646b9ba2de3fc4 103-105,126
+docs/zh/usage/knowledge/readme.mdx
+  h_646b9ba2de3fc4 30-35,42,60-65
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
+  h_646b9ba2de3fc4 4,36-57,512,571-578
+plugins/KnowledgeEngine/LangRAG/tests/test_langrag.py
+  h_646b9ba2de3fc4 167-193
+scripts/gates/module_graph.json
+  h_646b9ba2de3fc4 536,835
+src/langbot/pkg/api/application/operation_docs.py
+  h_646b9ba2de3fc4 697-712
+src/langbot/pkg/api/application/service_operations.py
+  h_646b9ba2de3fc4 695-714
+src/langbot/pkg/api/http/controller/groups/knowledge/base.py
+  h_646b9ba2de3fc4 8,187-188,209-254
+src/langbot/pkg/api/http/service/knowledge.py
+  h_646b9ba2de3fc4 102-107,157-158,308-309,347,701-702,705
+src/langbot/pkg/api/http/service/knowledge_documents.py
+  h_646b9ba2de3fc4 12,73-99,239,285
+src/langbot/pkg/entity/persistence/rag.py
+  h_646b9ba2de3fc4 32-34,53
+src/langbot/pkg/persistence/alembic/versions/0076_knowledge_retain_originals.py
+  h_646b9ba2de3fc4 1-27
+src/langbot/pkg/plugin/handler.py
+  h_646b9ba2de3fc4 50,1881-1890,1981-1989,2753,2792
+src/langbot/pkg/rag/knowledge/document_images.py
+  h_646b9ba2de3fc4 1-290
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  h_646b9ba2de3fc4 29,148-150,227-248,283-287,304-307,328-329,368-371,378-379,396-397,399-405,517,540,564,582,584-585,610-612,690-692,702,718,724-725,735-739,744-745,761-763,936,1060-1061,1486,1513
+src/langbot/pkg/rag/knowledge/vision.py
+  h_646b9ba2de3fc4 1-301
+src/langbot/pkg/storage/artifact_reader.py
+  h_646b9ba2de3fc4 46-48,51-53,56-62,72-79
+src/langbot/pkg/storage/artifacts.py
+  h_646b9ba2de3fc4 1010,1074-1078,1082-1083,1087-1092,1095-1099,1129,1141-1144,1162-1164,1168-1170,1184
+tests/integration/api/test_application_resources.py
+  h_646b9ba2de3fc4 212,219,238,272,275,284,289,292,297-302
+tests/integration/persistence/test_rag_document_identity.py
+  h_646b9ba2de3fc4 462,484
+tests/integration/storage/test_knowledge_images.py
+  h_646b9ba2de3fc4 1-200
+tests/integration/storage/test_knowledge_versions.py
+  h_646b9ba2de3fc4 4-6,14-15,19-20,142-243
+tests/unit_tests/rag/test_file_storage.py
+  h_646b9ba2de3fc4 73
+tests/unit_tests/rag/test_rag_context_errors.py
+  h_646b9ba2de3fc4 158
+tests/unit_tests/test_arch_perf_w63.py
+  h_646b9ba2de3fc4 15-16,39,46-51,71
+web/src/app/home/knowledge/components/kb-docs/DocumentPanel.tsx
+  h_646b9ba2de3fc4 18,31-35,45,93,199-201,311,346-351,360-420,468,479-507,633-636,638-668,670-747,749-759,762-798,800-801,803-804,806-809,811,813-822,824-826
+web/src/app/home/knowledge/components/kb-docs/DocumentReader.tsx
+  h_646b9ba2de3fc4 23,45-47,65-69
+web/src/app/home/knowledge/components/kb-docs/EditorImage.tsx
+  h_646b9ba2de3fc4 1-55
+web/src/app/home/knowledge/components/kb-docs/FileUploadZone.tsx
+  h_646b9ba2de3fc4 58-61
+web/src/app/home/knowledge/components/kb-docs/KnowledgeImage.tsx
+  h_646b9ba2de3fc4 1-380
+web/src/app/home/knowledge/components/kb-docs/MarkdownEditor.tsx
+  h_646b9ba2de3fc4 19,30,36-39,44,149-152,168,172,210-214,301,328,354-375,444-448
+web/src/app/home/knowledge/components/kb-docs/document.css
+  h_646b9ba2de3fc4 98-100,107-110,145-171
+web/src/app/home/knowledge/components/kb-form/KBForm.tsx
+  h_646b9ba2de3fc4 76,168,381,530,549-550,775-796
+web/src/app/infra/entities/api/index.ts
+  h_646b9ba2de3fc4 767
+web/src/app/infra/http/BackendClient.ts
+  h_646b9ba2de3fc4 1362-1390
+web/src/i18n/locales/en-US.ts
+  h_646b9ba2de3fc4 4143-4145,4195-4205,4308-4310
+web/src/i18n/locales/es-ES.ts
+  h_646b9ba2de3fc4 4207-4209,4259-4269,4375-4377
+web/src/i18n/locales/ja-JP.ts
+  h_646b9ba2de3fc4 4158-4159,4209-4219,4327-4329
+web/src/i18n/locales/pt-BR.ts
+  h_646b9ba2de3fc4 4221-4223,4275-4285,4394-4396
+web/src/i18n/locales/ru-RU.ts
+  h_646b9ba2de3fc4 4175-4177,4226-4236,4341-4343
+web/src/i18n/locales/th-TH.ts
+  h_646b9ba2de3fc4 4054-4056,4105-4115,4213-4215
+web/src/i18n/locales/vi-VN.ts
+  h_646b9ba2de3fc4 4121-4123,4172-4182,4283-4285
+web/src/i18n/locales/zh-Hans.ts
+  h_646b9ba2de3fc4 3908-3909,3956-3965,4053-4055
+web/src/i18n/locales/zh-Hant.ts
+  h_646b9ba2de3fc4 3903-3904,3951-3960,4048-4050
+web/tests/e2e/knowledge-document-editing.spec.ts
+  h_646b9ba2de3fc4 213-351
+web/tests/e2e/knowledge-document-reader.spec.ts
+  h_646b9ba2de3fc4 218-361
+web/tests/e2e/knowledge-full-text.spec.ts
+  h_646b9ba2de3fc4 103,170,186,235,266-269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6c959d7d809f21b5b2bca0c1e083aee59c15fbca",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
