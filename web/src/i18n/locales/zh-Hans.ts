@@ -419,6 +419,8 @@ const zhHans = {
       title: '助手沙盒',
       about:
         '助手在这里运行代码、处理文件、写插件。整个工作区共用一个，文件和装过的依赖会一直保留，成员之间看得到彼此的文件。',
+      aboutEphemeral:
+        '云端的助手沙盒是临时的：空闲约 5 分钟后会清空，里面的文件和装过的依赖不会保留。需要留下的结果，请让助手导出成文件。',
       enabled: '启用',
       network: '允许联网',
       usage: '已用空间',
@@ -430,6 +432,7 @@ const zhHans = {
       fileGone: '文件已过期或无法下载，可以让助手重新导出。',
       states: {
         running: '运行中',
+        ephemeral: '可用（临时）',
         awake: '就绪',
         asleep: '休眠',
         empty: '未使用',
