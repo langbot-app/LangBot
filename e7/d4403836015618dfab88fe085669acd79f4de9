@@ -1,0 +1,37 @@
+sdk/src/langbot_plugin/runtime/io/handler.py
+  s_323d7cd3ce097a::t_5562c84891daa8 126,1379-1382,1384,1480-1484,1506-1510
+  s_323d7cd3ce097a::t_962eecf8c6837e 31-33,117-125,1091,1323-1329,1333-1339,1378,1486-1496
+  s_323d7cd3ce097a::t_8386c237dc3acf 1505,1511-1512
+src/langbot/pkg/plugin/connector.py
+  s_323d7cd3ce097a::t_26e47f335e4eea 3897-3899,3902-3925
+tests/unit_tests/plugin/test_plugin_api_boundary_characterization.py
+  s_323d7cd3ce097a::t_0469ac821bf46e 5,37,114-222
+  s_323d7cd3ce097a::t_ef7ea8f5c87135 223-224
+sdk/tests/runtime/io/test_handler.py
+  s_323d7cd3ce097a::t_8386c237dc3acf 385,390-401,405-433,437-445
+  s_323d7cd3ce097a::t_5562c84891daa8 402-404,434-436
+  s_323d7cd3ce097a::t_b5509d91b5cf80 446-447
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e7d4403836015618dfab88fe085669acd79f4de9",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0469ac821bf46e": 2,
+    "t_26e47f335e4eea": 2,
+    "t_5562c84891daa8": 22,
+    "t_8386c237dc3acf": 22,
+    "t_962eecf8c6837e": 22
+  }
+}
