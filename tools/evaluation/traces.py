@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .locomo import digest
 from .pipeline import save
+from .recording_proxy import stream_events
 
 
 def text_content(content: object) -> str:
@@ -68,7 +69,8 @@ def validate_model_traces(row: Mapping, protocol: Mapping) -> str:
             if not users or users[-1] != row.get('question'):
                 return 'question_mismatch'
             if body.get('stream') and (
-                response.get('stream_done') is not True or 'data: [DONE]' not in response.get('response_body_utf8', '')
+                response.get('stream_done') is not True
+                or '[DONE]' not in stream_events(response.get('response_body_utf8', ''))
             ):
                 return 'incomplete'
             if protocol:
@@ -133,7 +135,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.input.resolve() == args.output.resolve():
         raise ValueError('Keep untraced results unchanged')
-    records = [json.loads(line) for line in args.record.read_text(encoding='utf-8').splitlines() if line.strip()]
+    records = [json.loads(line) for line in args.record.read_text(encoding='utf-8').split('\n') if line.strip()]
     result = attach(json.loads(args.input.read_text(encoding='utf-8')), records)
     save(args.output, result)
     print(json.dumps({'model_trace_coverage': result['model_trace_coverage']}))
