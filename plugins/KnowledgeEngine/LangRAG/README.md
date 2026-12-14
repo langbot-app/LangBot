@@ -121,13 +121,22 @@ LangRAG consumes those parser outputs directly during ingestion, which generally
 
 ## Observability Page
 
-LangRAG includes a WebUI Page named **Observability**. It shows recent ingest,
-retrieval, delete, and embedding events, plus production-oriented diagnostics:
+On the **Observability** page, select a knowledge base with recorded activity,
+including a legacy vector knowledge base. This filters the view without
+changing retrieval settings. The default view covers current knowledge bases.
+Select **All records** to include retained events from deleted bases.
+Each retrieval shows the search mode requested by LangRAG
+(full-text, vector, or hybrid), result count, duration, and any failure reason.
+Embedding time appears only when the embedding step ran.
+
+If automatic search falls back from hybrid to vector, the two attempts have separate timings. The zero-result rate covers completed searches only. The time selector applies to the window table. Clearing history requires confirmation under **All records** and clears all retained events. The Page API requires an explicit `{"scope":"all"}` for `/clear`.
+
+### Ingestion, deletion, and retrieval diagnostics
 
 - 1m / 5m / 1h operation windows, rates, error rates, and zero-result rates
 - latency averages plus p50 / p95 / p99 / max values
-- ingest and retrieval stage timings, including parser, chunking, embedding,
-  vector search, rerank, context expansion, and vector upsert stages
+- stage timings for document parsing, chunking, indexing, search, reranking,
+  and context expansion
 - retrieval quality signals such as zero-result rate, Top-K fill rate, reference
   coverage, rerank usage, and filtered-query rate
 - active alerts for high error rate, retrieval zero results, high p95 latency,
@@ -135,9 +144,11 @@ retrieval, delete, and embedding events, plus production-oriented diagnostics:
 - privacy-conscious event data: query text is not stored; query, document, and
   collection identifiers are represented with hashes where possible
 
-Recent diagnostics are stored through the SDK's installation-scoped plugin
-storage and survive plugin restarts. The retained history is bounded to 100
-events and 192 KiB; it is diagnostic history, not an accounting ledger.
+LangRAG saves diagnostics in the SDK's installation-scoped storage. It batches
+retrieval events on supported runtimes. Opening the diagnostics page flushes
+pending entries. Restarting or disabling a plugin can lose the last unsaved
+batch. History is limited to 100 events and 192 KiB and is intended for
+diagnostics only.
 This version does not load the old local JSONL history or honor
 `LANGRAG_OBSERVABILITY_DIR`. Knowledge documents and vectors are unaffected.
 

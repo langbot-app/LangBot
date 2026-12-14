@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import {
   installLangBotApiMocks,
   makeWorkspaceEntry,
@@ -146,6 +147,159 @@ test('loads a Cloud plugin page through the authenticated asset route', async ({
   ).toEqual(['#ffffff', '#f8fafc', '#0a0a0a', '#71717a', '#e4e4e7', '#2563eb']);
   expect(pageApiRequests).toBe(1);
   await expect(page.getByText('Loading...')).toHaveCount(0);
+});
+
+async function openLangRag(page: Page, fail = '') {
+  const dir = '../plugins/KnowledgeEngine/LangRAG/components/pages';
+  const translations = JSON.parse(
+    readFileSync(`${dir}/i18n/en_US.json`, 'utf8'),
+  );
+  const api = { fail, events: 4, clears: [] as string[] };
+  await installCloudPage(page);
+  await page.route(assetRoute, (route) =>
+    route.fulfill({ path: `${dir}/observability.html` }),
+  );
+  await page.route(
+    '**/api/v1/plugins/langbot-team/LangRAG/page-api',
+    async (route) => {
+      const { endpoint, method, body } = route.request().postDataJSON();
+      const reply = (data: unknown) =>
+        route.fulfill({ contentType: 'application/json', body: wrapped(data) });
+      if (endpoint === '/translations') return reply(translations);
+      expect(['/snapshot', '/clear', '/metrics']).toContain(endpoint);
+      expect(method).toBe(endpoint === '/clear' ? 'POST' : 'GET');
+      if (endpoint === '/clear') {
+        expect(body).toEqual({ scope: 'all' });
+        api.clears.push(body.scope);
+      }
+      if (api.fail === endpoint) {
+        return route.fulfill({ status: 503, json: { msg: 'Unavailable' } });
+      }
+      if (endpoint === '/metrics') {
+        return reply({ body: `langrag_events ${api.events}` });
+      }
+      if (endpoint === '/clear') api.events = 0;
+      return reply({
+        scope: body.scope,
+        knowledge_bases: { guide: 'Guide' },
+        health: 'ok',
+        persistence: { enabled: true, history_events: api.events },
+      });
+    },
+  );
+  await page.goto(pluginPageUrl);
+  await expect(page.locator('iframe')).toHaveAttribute('src', /^blob:/);
+  return { frame: page.frameLocator('iframe'), api, translations };
+}
+
+test('LangRAG retries a failed snapshot and keeps JSON in sync across refresh and clear', async ({
+  page,
+}) => {
+  const { frame, api, translations } = await openLangRag(page, '/snapshot');
+  const refresh = frame.locator('#refresh');
+  const clear = frame.locator('#clear');
+  const output = frame.locator('#export-body');
+  const dialog = frame.getByRole('dialog');
+  await expect(frame.locator('#status.error')).toHaveText(
+    translations['statusText.refreshFailed'],
+  );
+  await expect(frame.locator('#snapshot-details')).toBeHidden();
+  await expect(frame.locator('#health-badge')).toBeHidden();
+  await expect(frame.locator('#export')).toBeDisabled();
+
+  api.fail = '';
+  await refresh.click();
+  await expect(frame.locator('#health-badge')).toBeVisible();
+  await expect(clear).toBeHidden();
+  await frame.locator('#export').click();
+  const expectSnapshot = async (scope: string, events: number) => {
+    await expect(output).toBeVisible();
+    await expect
+      .poll(async () => JSON.parse((await output.inputValue()) || 'null'))
+      .toMatchObject({ scope, persistence: { history_events: events } });
+  };
+  await expectSnapshot('current', 4);
+  api.events = 9;
+  await refresh.click();
+  await expectSnapshot('current', 9);
+  await frame.locator('#scope').selectOption('guide');
+  await expectSnapshot('guide', 9);
+  await expect(clear).toBeHidden();
+  await frame.locator('#scope').selectOption('all');
+  await expectSnapshot('all', 9);
+  await clear.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  expect(api.clears).toEqual([]);
+  await clear.click();
+  await dialog.locator('#clear-confirm').click();
+  await expectSnapshot('all', 0);
+  await expect(frame.locator('#history')).toHaveText('0');
+  expect(api.clears).toEqual(['all']);
+});
+
+test('LangRAG fits a narrow frame and moves focus from metrics to its tabs', async ({
+  page,
+}) => {
+  const { frame } = await openLangRag(page);
+  await page.locator('iframe').evaluate((iframe) => {
+    iframe.style.width = '320px';
+  });
+  await frame.locator('[data-target="retrieval"]').click();
+  await expect(frame.locator('#tab-retrieval')).toBeFocused();
+  await expect(frame.locator('#panel-retrieval')).toBeVisible();
+  await expect(frame.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+  await page.keyboard.press('Home');
+  await expect(frame.locator('#tab-overview')).toBeFocused();
+  await expect(frame.locator('#panel-overview')).toBeVisible();
+  expect(
+    await frame
+      .locator('html')
+      .evaluate((root) => root.scrollWidth <= root.clientWidth),
+  ).toBe(true);
+});
+
+test('LangRAG keeps a confirmed clear distinct from a failed metrics refresh', async ({
+  page,
+}) => {
+  const { frame, api, translations } = await openLangRag(page);
+  const output = frame.locator('#export-body');
+  await frame.locator('#scope').selectOption('all');
+  await frame.locator('#metrics').click();
+  await expect(output).toHaveValue('langrag_events 4');
+
+  api.fail = '/metrics';
+  await frame.locator('#clear').click();
+  await frame.locator('#clear-confirm').click();
+  await expect(frame.locator('#status.error')).toHaveText(
+    translations['statusText.clearedMetricsFailed'],
+  );
+  await expect(output).toHaveValue('');
+  await expect(frame.locator('#history')).toHaveText('0');
+  api.fail = '';
+  await frame.locator('#refresh').click();
+  await expect(output).toHaveValue('langrag_events 0');
+  expect(api.clears).toEqual(['all']);
+});
+
+test('LangRAG invalidates an unconfirmed clear until a fresh snapshot is available', async ({
+  page,
+}) => {
+  const { frame, api, translations } = await openLangRag(page, '/clear');
+  await frame.locator('#scope').selectOption('all');
+  await frame.locator('#clear').click();
+  await frame.locator('#clear-confirm').click();
+  await expect(frame.locator('#status.error')).toHaveText(
+    translations['statusText.clearFailed'],
+  );
+  await expect(frame.locator('#snapshot-details')).toBeHidden();
+  await expect(frame.locator('#clear')).toBeHidden();
+  await expect(frame.locator('#metrics')).toBeDisabled();
+  await frame.locator('#refresh').click();
+  await expect(frame.locator('#snapshot-details')).toBeVisible();
+  await expect(frame.locator('#scope')).toHaveValue('all');
+  expect(api.clears).toEqual(['all']);
 });
 
 test('Page UI follows the host theme and fits a narrow sandbox', async ({
