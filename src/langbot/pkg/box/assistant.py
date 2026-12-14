@@ -58,7 +58,7 @@ _PREPARE = (
 class _SandboxTurn:
     id: str = dataclasses.field(default_factory=lambda: uuid.uuid4().hex)
     # Releases are keyed by generation so retries and later uses release exactly once.
-    receipts: dict[tuple[str, str], ActionContext] = dataclasses.field(default_factory=dict)
+    receipts: dict[tuple[str, str, bool], ActionContext] = dataclasses.field(default_factory=dict)
 
 
 _current_turn = contextvars.ContextVar('_assistant_sandbox_turn', default=None)
@@ -91,9 +91,10 @@ class AssistantSandbox:
             yield
         finally:
             _current_turn.reset(token)
-            for (session_id, generation), action in turn.receipts.items():
+            for (session_id, generation, managed), action in turn.receipts.items():
                 try:
-                    await self.box.client.finish_durable_turn(session_id, generation, turn.id, action)
+                    finish = self.box.client.finish_managed_turn if managed else self.box.client.finish_durable_turn
+                    await finish(session_id, generation, turn.id, action)
                 except Exception as exc:
                     # All user-visible work is complete. The Runtime still has its idle timeout.
                     self.ap.logger.warning('Could not put the assistant sandbox to sleep: %s', type(exc).__name__)
@@ -148,6 +149,8 @@ class AssistantSandbox:
         if backend.get('name') == 'host':
             return {**result, 'state': 'unsafe'}
         if ephemeral:
+            if 'managed_turn_release' in features:
+                result['supports_turn_release'] = True
             return {**result, 'state': 'ready' if settings.enabled else 'off'}
         if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in features:
             return {**result, 'state': 'outdated'}
@@ -492,8 +495,10 @@ class AssistantSandbox:
                     await self._transfer_checkpoint(context, restore=True, expected_revision=head['revision'])
         service = RunnerBoxService(self.box)
         turn = _current_turn.get()
-        if turn is not None and state.get('supports_turn_release') and 'durable_turn_id' in BoxSpec.model_fields:
-            payload['durable_turn_id'] = turn.id
+        managed = bool(state.get('ephemeral'))
+        turn_field = 'managed_turn_id' if managed else 'durable_turn_id'
+        if turn is not None and state.get('supports_turn_release') and turn_field in BoxSpec.model_fields:
+            payload[turn_field] = turn.id
         item = await self.box.create_session(
             execution,
             payload,
@@ -502,8 +507,8 @@ class AssistantSandbox:
             selected_limits=selection.get('limits', {}),
             query=query,
         )
-        if turn is not None and item.get('durable_turn_tracked'):
-            turn.receipts[item['session_id'], item['session_generation']] = self.box._action_context(execution)
+        if turn is not None and item.get('managed_turn_tracked' if managed else 'durable_turn_tracked'):
+            turn.receipts[item['session_id'], item['session_generation'], managed] = self.box._action_context(execution)
         durable = payload.get('durable_workspace')
         await service.bind(execution, query, run_id, item['session_id'], durable=durable)
         if durable:

@@ -15,6 +15,7 @@ from langbot_plugin.box.errors import (
     BoxAdmissionError,
     BoxCapacityExceededError,
     BoxError,
+    BoxQueueTimeoutError,
 )
 from langbot_plugin.box.models import (
     BoxExecutionResult,
@@ -325,12 +326,14 @@ async def test_competing_workspace_must_not_wake_into_an_occupied_slot(cloud):
         cloud.spec.model_copy(update={"managed_turn_id": SECOND}), peer
     )
     assert (await runtime.get_capacity(cloud.ctx))["remaining"] == 0
-    with pytest.raises(BoxCapacityExceededError):
+    runtime.queue_timeout = 0.1
+    with pytest.raises(BoxQueueTimeoutError):
         await runtime.download_file(
             cloud.sid, FILE, cloud.ctx, expected_session_generation=generation
         )
     cloud.resume.assert_not_awaited()
     assert len(cloud.provider.rows) == 2
+    assert runtime._global_queue.facts()["timeout"] == 1
     await _revoke(runtime, peer)
     assert (await runtime.get_capacity(cloud.ctx))["remaining"] == 1
     await runtime.upload_file(

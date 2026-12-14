@@ -274,6 +274,7 @@ Session 生命周期:
 - Cloud 使用权益 `sandbox.units.max` 和 `sandbox.scope.custom`。旧快照按 1 单位、固定 `global`；启用自定义范围后保留 Runner 的复用键，并在 Runtime 加工作区与 placement 命名空间。助手使用同一供应来源，固定范围时共用 `global`，否则使用独立的临时 `assistant` 会话。
 - 平台沙盒按 CPU 与内存两个维度分别向上取整，取较大值（1 vCPU / 512 MiB 为一单位）。暂停的沙盒和 BYO 不占运行单位。`box.admission.max_sessions`（默认 16）限制每个工作区的会话总数。`box.limits.max_units` 默认沿用 `max_sessions`。
 - `box.limits` 中 `workspace_queue_length`、`queue_wait_sec`、`create_concurrency` 默认分别为 20、60 秒、8。创建前预留资源，等待不打开计费窗口。provider 连续失败 `provider_failure_threshold` 次（默认 3）后停止新建 `provider_cooldown_sec` 秒（默认 10）。结果不确定的创建在供应侧清理确认前不能重发。
+- 恢复暂停会话与新建共用工作区 FIFO 和全局轮转队列。回收运行中的平台沙盒要求无执行、租约和活跃 turn，且距最后使用已满 `box.limits.reclaim_idle_sec`（默认 30 秒）。助手的临时会话与 Agent 一样，在最后一个托管 turn 释放后暂停。
 
 **Backend 选择 (`_select_backend`)**: 优先级
 1. 显式 `box.backend` 配置（`docker` / `nsjail` / `e2b`）

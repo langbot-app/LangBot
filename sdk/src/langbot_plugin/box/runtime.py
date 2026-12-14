@@ -2011,7 +2011,12 @@ done
                     workdir=DEFAULT_BOX_MOUNT_PATH,
                     **{field: getattr(session.info, field) for field in fields},
                 )
-                await self._resume_managed_session(session, action_context)
+            await self._resume_managed_session(session, action_context)
+            async with session.lock:
+                if session.closing:
+                    raise BoxSessionNotFoundError(
+                        f"session {session_id} is being deleted"
+                    )
                 result = await session.backend.exec(session.info, spec)
                 if not result.ok:
                     raise BoxError(f"Run IO cleanup failed: {result.stderr[-1000:]}")
@@ -2084,7 +2089,12 @@ done
                         raise BoxValidationError(
                             "File transfer cannot access additional mounts"
                         )
-                await self._resume_managed_session(session, action_context)
+            await self._resume_managed_session(session, action_context)
+            async with session.lock:
+                if session.closing:
+                    raise BoxSessionNotFoundError(
+                        f"session {session_id} is being deleted"
+                    )
                 backend = session.backend
                 if directory_archive:
                     return await backend.download_directory(
@@ -2391,19 +2401,11 @@ done
     async def _resume_managed_session(
         self, session: _RuntimeSession, context: ActionContext
     ) -> None:
-        """Caller holds session.lock. Reserve capacity before any possibly successful connect."""
-        if not session.needs_resume:
-            return
+        if session.needs_resume:
+            await self._reserve_managed_start(session.info, context, resume=session)
+
+    async def _connect_managed_session(self, session, context):
         sid = session.info.session_id
-        async with self._lock:
-            self._require_admission_locked(context)
-            if self._sessions.get(sid) is not session or session.closing:
-                raise BoxSessionNotFoundError("Managed session is no longer available")
-            if sid in self._paused_session_ids:
-                if self._occupied_session_slots() >= self.max_sessions:
-                    raise BoxCapacityExceededError("Box session capacity reached")
-                self._check_resume_units(context, session.info)
-                self._paused_session_ids.remove(sid)
         if session.info.credential_source == "platform":
             async with session.usage_lock:
                 # Retry a failed outbox commit before starting another window.
@@ -3381,6 +3383,7 @@ done
         self.max_units = setting("max_units", max_sessions, 0)
         self.create_limit = setting("create_concurrency", 8)
         self.queue_timeout = setting("queue_wait_sec", 60)
+        self.reclaim_idle_sec = setting("reclaim_idle_sec", 30)
         self.queue_length = setting("workspace_queue_length", 20)
         self.provider_threshold = setting("provider_failure_threshold", 3)
         self.provider_cooldown = setting("provider_cooldown_sec", 10)
@@ -3392,118 +3395,126 @@ done
             if sid not in self._paused_session_ids and (key is None or key == owner)
         )
 
-    def _check_resume_units(self, context, info):
-        grant = self._require_admission_locked(context)
-        units = platform_units(info)
-        if units and (
-            self._units_used() + units > self.max_units
-            or self._units_used(grant.workspace_key) + units > grant.max_units
-        ):
-            raise BoxCapacityExceededError("Sandbox unit capacity reached")
-
-    async def _reserve_managed_start(self, spec, context):
+    async def _reserve_managed_start(self, spec, context, *, resume=None):
         ticket = (time.monotonic(), object())
         key = (context.instance_uuid, context.workspace_uuid)
         units = platform_units(spec)
         workspace, shared = self._workspace_queue, self._global_queue
+
+        def try_admit_locked():
+            cleanup = None
+            grant = self._require_admission_locked(context)
+            if self._shutdown_in_progress:
+                raise BoxRuntimeUnavailableError("Box runtime is shutting down")
+            if not grant.custom_scope and spec.session_id != namespace_session_id(
+                context, self.admission_policy.logical_session_id
+            ):
+                raise BoxAdmissionError("Sandbox scope changed; retry acquisition")
+            if resume is not None:
+                if self._sessions.get(spec.session_id) is not resume or resume.closing:
+                    raise BoxSessionNotFoundError(
+                        "Managed session is no longer available"
+                    )
+                if spec.session_id not in self._paused_session_ids:
+                    return True, None
+            reserved = self._workspace_reserved_sessions.get(key, ())
+            count_full = resume is None and (
+                len(reserved) + self._e2b_recovery.workspace_slots(key)
+                >= grant.max_sessions
+            )
+            units_full = units > 0 and self._units_used(key) + units > grant.max_units
+            local = workspace.waiters.get(key, ())
+            if (
+                units_full
+                or count_full
+                or (
+                    local
+                    and local[0] != ticket
+                    and ticket not in shared.waiters.get(key, ())
+                )
+            ):
+                layer = workspace
+                shared.leave(key, ticket)
+                if (not local or local[0] == ticket) and (units_full or count_full):
+                    idle_before = dt.datetime.now(_UTC) - dt.timedelta(
+                        seconds=self.reclaim_idle_sec
+                    )
+                    candidates = [
+                        s
+                        for sid in reserved
+                        if (s := self._sessions.get(sid))
+                        and not self._durable_session_busy(s)
+                        and not s.managed_turns
+                        and not s.durable_turns
+                        and (
+                            (count_full and sid in self._paused_session_ids)
+                            or (
+                                units_full
+                                and units <= grant.max_units
+                                and platform_units(s.info)
+                                and s.info.last_used_at <= idle_before
+                                and sid not in self._paused_session_ids
+                            )
+                        )
+                    ]
+                    if candidates and not any(
+                        sid in self._closing_session_tasks for sid in reserved
+                    ):
+                        cleanup = self._drop_session_locked(
+                            min(
+                                candidates, key=lambda s: s.info.last_used_at
+                            ).info.session_id
+                        )
+            else:
+                layer = shared
+                workspace.leave(key, ticket)
+                if (
+                    (
+                        not shared.rotation
+                        or (
+                            shared.rotation[0] == key
+                            and shared.waiters[key][0] == ticket
+                        )
+                    )
+                    and self._occupied_session_slots() < self.max_sessions
+                    and (not units or self._units_used() + units <= self.max_units)
+                    and (
+                        resume is not None
+                        or len(self._creating_session_tasks) < self.create_limit
+                    )
+                ):
+                    shared.leave(key, ticket, served=True)
+                    if resume is not None:
+                        self._paused_session_ids.remove(spec.session_id)
+                        return True, None
+                    self._unit_reservations[spec.session_id] = key, units
+                    self._workspace_reserved_sessions.setdefault(key, set()).add(
+                        spec.session_id
+                    )
+                    self._creating_session_tasks[spec.session_id] = (
+                        asyncio.current_task()
+                    )
+                    return True, None
+            remaining = self.queue_timeout - (time.monotonic() - ticket[0])
+            if remaining <= 0:
+                layer.counts["timeout"] += 1
+                raise BoxQueueTimeoutError("Sandbox is busy; try again later")
+            if cleanup is None:
+                layer.enter(key, ticket, self.queue_length)
+            return False, cleanup
+
         try:
             while True:
-                cleanup = None
-                async with self._lock:
-                    grant = self._require_admission_locked(context)
-                    if self._shutdown_in_progress:
-                        raise BoxRuntimeUnavailableError("Box runtime is shutting down")
-                    if (
-                        not grant.custom_scope
-                        and spec.session_id
-                        != namespace_session_id(
-                            context, self.admission_policy.logical_session_id
-                        )
-                    ):
-                        raise BoxAdmissionError(
-                            "Sandbox scope changed; retry acquisition"
-                        )
-                    reserved = self._workspace_reserved_sessions.get(key, ())
-                    count_full = (
-                        len(reserved) + self._e2b_recovery.workspace_slots(key)
-                        >= grant.max_sessions
-                    )
-                    units_full = (
-                        units > 0 and self._units_used(key) + units > grant.max_units
-                    )
-                    local = workspace.waiters.get(key, ())
-                    if (
-                        units_full
-                        or count_full
-                        or (
-                            local
-                            and local[0] != ticket
-                            and ticket not in shared.waiters.get(key, ())
-                        )
-                    ):
-                        layer = workspace
-                        shared.leave(key, ticket)
-                        if (not local or local[0] == ticket) and (
-                            units_full or count_full
-                        ):
-                            candidates = [
-                                s
-                                for sid in reserved
-                                if (s := self._sessions.get(sid))
-                                and not self._durable_session_busy(s)
-                                and not s.managed_turns
-                                and not s.durable_turns
-                                and (
-                                    (count_full and sid in self._paused_session_ids)
-                                    or (
-                                        units_full
-                                        and units <= grant.max_units
-                                        and platform_units(s.info)
-                                        and sid not in self._paused_session_ids
-                                    )
-                                )
-                            ]
-                            if candidates and not any(
-                                sid in self._closing_session_tasks for sid in reserved
-                            ):
-                                cleanup = self._drop_session_locked(
-                                    min(
-                                        candidates, key=lambda s: s.info.last_used_at
-                                    ).info.session_id
-                                )
-                    else:
-                        layer = shared
-                        workspace.leave(key, ticket)
-                        if (
-                            (
-                                not shared.rotation
-                                or (
-                                    shared.rotation[0] == key
-                                    and shared.waiters[key][0] == ticket
-                                )
-                            )
-                            and self._occupied_session_slots() < self.max_sessions
-                            and (
-                                not units
-                                or self._units_used() + units <= self.max_units
-                            )
-                            and len(self._creating_session_tasks) < self.create_limit
-                        ):
-                            self._unit_reservations[spec.session_id] = key, units
-                            self._workspace_reserved_sessions.setdefault(
-                                key, set()
-                            ).add(spec.session_id)
-                            self._creating_session_tasks[spec.session_id] = (
-                                asyncio.current_task()
-                            )
-                            shared.leave(key, ticket, served=True)
-                            return ticket[0] + self.queue_timeout
-                    remaining = self.queue_timeout - (time.monotonic() - ticket[0])
-                    if remaining <= 0:
-                        layer.counts["timeout"] += 1
-                        raise BoxQueueTimeoutError("Sandbox is busy; try again later")
-                    if cleanup is None:
-                        layer.enter(key, ticket, self.queue_length)
+                async with (
+                    resume.lock if resume is not None else contextlib.nullcontext()
+                ):
+                    async with self._lock:
+                        admitted, cleanup = try_admit_locked()
+                    if admitted:
+                        if resume is not None and resume.needs_resume:
+                            await self._connect_managed_session(resume, context)
+                        return ticket[0] + self.queue_timeout
+                remaining = max(0, ticket[0] + self.queue_timeout - time.monotonic())
                 if cleanup is None:
                     await asyncio.sleep(min(0.05, remaining))
                 else:
@@ -3718,7 +3729,8 @@ done
         )
         operation_lock = await self._get_session_operation_lock(spec.session_id)
 
-        async with operation_lock:
+        async with contextlib.AsyncExitStack() as operation:
+            await operation.enter_async_context(operation_lock)
             while True:
                 cleanup_task: asyncio.Task[None] | None = None
                 existing: _RuntimeSession | None = None
@@ -3835,24 +3847,25 @@ done
                     probe_started = time.perf_counter()
                     try:
                         if existing.needs_resume:
-                            async with existing.lock:
-                                try:
-                                    await self._resume_managed_session(
-                                        existing, action_context
-                                    )
-                                    alive = True
-                                except BoxSessionNotFoundError:
-                                    # Only a fresh, admitted acquire can replace a
-                                    # confirmed lost VM. Never replay bound work.
-                                    if (
-                                        not register_turn
-                                        or spec.expected_session_generation is not None
-                                        or existing.info.credential_source != "platform"
-                                        or existing.info.durable_workspace
-                                        or existing.closing
-                                    ):
-                                        raise
-                                    alive = False
+                            await operation.aclose()
+                            try:
+                                await self._resume_managed_session(
+                                    existing, action_context
+                                )
+                                alive = True
+                            except BoxSessionNotFoundError:
+                                # Only a fresh, admitted acquire can replace a
+                                # confirmed lost VM. Never replay bound work.
+                                if (
+                                    not register_turn
+                                    or spec.expected_session_generation is not None
+                                    or existing.info.credential_source != "platform"
+                                    or existing.info.durable_workspace
+                                    or existing.closing
+                                ):
+                                    raise
+                                alive = False
+                            await operation.enter_async_context(operation_lock)
                         elif probe_due:
                             try:
                                 if existing.info.credential_source == "platform":

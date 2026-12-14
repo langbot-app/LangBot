@@ -997,6 +997,10 @@ class BoxService:
             await self._validated_execution_context(execution_context)
         except BoxError as exc:
             self._record_error(exc, query)
+            if isinstance(exc, (BoxQueueFullError, BoxQueueTimeoutError)):
+                from ..i18n import t
+
+                raise type(exc)(t('Sandbox is busy; try again later.')) from exc
             raise
         post_ms = (time.perf_counter() - post_started) * 1000
         self.ap.logger.info(

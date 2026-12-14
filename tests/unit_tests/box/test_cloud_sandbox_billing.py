@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -477,7 +478,28 @@ async def test_box_service_cloud_platform_config_balance_gate_and_usage_flush(mo
 
         # The final slice must reach Space before closing the RPC transport.
         await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform')
-        await service.create_session(_CONTEXT, {})
+        from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+        from langbot.pkg.box.assistant import AssistantSandbox
+
+        request = RequestContext(
+            instance_uuid=_CONTEXT.instance_uuid,
+            placement_generation=_CONTEXT.placement_generation,
+            request_id='assistant-turn',
+            auth_type='user-token',
+            principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='account-a'),
+            workspace=WorkspaceContext(_CONTEXT.workspace_uuid, 'member', 'owner', frozenset()),
+        )
+        paused = asyncio.Event()
+        monkeypatch.setattr(
+            e2b_backend.E2BSandboxBackend, 'pause_managed_session', AsyncMock(side_effect=lambda info: paused.set())
+        )
+        assistant = AssistantSandbox(service)
+        async with assistant.turn():
+            query = await assistant._open(request)
+            await service.execute_tool({'command': 'true'}, query)
+            assert runtime._units_used() == 2
+        await asyncio.wait_for(paused.wait(), timeout=5)
+        assert runtime._units_used() == 0
         await service.shutdown()
         assert len(reported_batches) == 2
         assert runtime.peek_usage_records() == []

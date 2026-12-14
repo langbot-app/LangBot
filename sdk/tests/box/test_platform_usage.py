@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import inspect
 import logging
@@ -17,6 +18,8 @@ from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.errors import (
     BoxError,
+    BoxQueueFullError,
+    BoxQueueTimeoutError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
 )
@@ -264,9 +267,76 @@ async def test_scoped_sessions_meter_separately_and_reclaim_oldest_before_queue(
         records = runtime.peek_usage_records()
         assert {row["session_id"] for row in records} == {first, second}
         assert len({row["event_id"] for row in records}) == 2
+        runtime._sessions[first].info.last_used_at -= dt.timedelta(
+            seconds=runtime.reclaim_idle_sec + 1
+        )
         third = await create("third")
         assert set(runtime._sessions) == {second, third}
         assert runtime._workspace_queue.facts()["enqueued"] == 0
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.parametrize("resume_first", [True, False])
+async def test_resume_and_create_share_unit_queue(
+    provider, tmp_path, monkeypatch, resume_first
+):
+    state, _, spec = provider
+    runtime = await managed_runtime(tmp_path, sessions=16, units=8, scoped=True)
+
+    async def create(name):
+        return (
+            await runtime.create_session(
+                spec.model_copy(update={"session_id": name}), _CONTEXT
+            )
+        )["session_id"]
+
+    async def queued(length):
+        async def wait():
+            while runtime._workspace_queue.facts()["length"] != length:
+                await asyncio.sleep(0.005)
+
+        await asyncio.wait_for(wait(), timeout=2)
+
+    try:
+        paused_id = await create("paused")
+        paused = runtime._sessions[paused_id]
+        paused.managed_turns = set()
+        monkeypatch.setattr(paused.backend, "pause_managed_session", AsyncMock())
+        monkeypatch.setattr(paused.backend, "resume_managed_session", AsyncMock())
+        await runtime._pause_managed_session(paused)
+        state["next_id"] = "busy-sbx"
+        busy = await create("busy")
+        runtime.queue_timeout = 0.1
+        with pytest.raises(BoxQueueTimeoutError):
+            await create("paused")
+        assert busy in runtime._sessions
+        runtime.queue_timeout = 3
+        runtime.queue_length = 1
+        cancelled = asyncio.create_task(create("paused"))
+        await queued(1)
+        assert not paused.lock.locked()
+        with pytest.raises(BoxQueueFullError):
+            await create("paused")
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        await queued(0)
+        assert paused_id in runtime._paused_session_ids
+
+        runtime.queue_length = 2
+        first, second = ("paused", "new") if resume_first else ("new", "paused")
+        first_task = asyncio.create_task(create(first))
+        await queued(1)
+        second_task = asyncio.create_task(create(second))
+        await queued(2)
+        await runtime.delete_session(busy)
+        first_id = await first_task
+        assert not second_task.done()
+        await runtime.delete_session(first_id)
+        await second_task
+        assert runtime._units_used() == 8
+        paused.backend.resume_managed_session.assert_awaited_once()
     finally:
         await runtime.shutdown()
 
