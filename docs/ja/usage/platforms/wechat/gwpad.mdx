@@ -156,10 +156,83 @@ docker compose -f docker-compose.release.yml logs --tail=100 wechatpad
 
 ## 動作確認
 
+WebSocket 接続中も、LangBot は 30 秒ごとに GWPad のログイン状態を確認します。ログアウト時は接続を閉じ、再ログインを待ちます。動画チャンネルのダウンロード待ちが満杯になると、追加カードは概要として渡し、通常メッセージの処理を続けます。
+
 別のアカウントで個別メッセージを送り、次にグループでボットにメンションします。それぞれ元のチャットに返信が届くか確認します。移行時は同一アカウントの旧ボットを停止し、重複返信を防ぎます。
 
 - **接続できない場合**。ログイン状態とモードに対応するトークンを確認します。ローカル版では WebSocket とメッセージ配信を有効にしてください。接続ごとに新しいチケットが発行されます。
 - **受信できない場合**。`wechatpad.message.v2` の配信、`/ws/sync` の WebSocket アップグレード、グループの応答条件を確認します。
 - **引用できない場合**。引用を有効にすると先頭のテキストまたはメディアに元の会話の `reply_context` を使用します。メディアの引用は GWPad のバージョンとメッセージキャッシュに依存します。引用とネイティブメンションは同じテキスト内で併用できません。送信失敗時の自動再送は行いません。
 
-テキスト、グループメンション、画像、音声、ファイル、WeChat 絵文字、リンクカードに対応します。画像、音声、ファイルの送信には Base64 または公開直リンクを指定します。音声には長さと AMR、MP3、WAV、SILK のいずれかのデータが必要です。ダウンロードには LangBot の 10 MiB の応答サイズ制限が適用されます。動画本体の転送は未対応です。
+## メッセージと連絡先
+
+テキスト、グループメンション、画像、音声、ファイル、WeChat 絵文字、リンク、ミニプログラムに対応します。画像、音声、ファイルの送信には Base64 または公開直リンクを指定します。音声は既定で SILK に変換します。既存の SILK には長さを指定します。長文は最大 6000 文字ずつ分割し、引用付きの先頭部分は最大 500 文字です。引用は先頭だけに付き、メンションは該当部分に残ります。送信に失敗すると後続の送信を停止します。
+
+GWPad で文字起こしが完了していればテキストを使用し、未完了なら音声を保持します。通常の動画は分割して取得し、検証後に `video.mp4` という `File` として渡します。通常のダウンロードには 10 MiB 制限が適用されます。動画チャンネルは別経路で保存します。名刺、位置情報、ノート、チャット履歴は概要を表示できます。有効な撤回通知は `message.deleted` イベントになります。
+
+`ignore_notices` は既定で有効です。公式アカウント、ファイル転送、サービス通知、紅包、送金を処理する場合は、自動返信ルールを確認してから無効にしてください。
+
+プラグインでは `get_group_list`、`get_group_info`、`get_group_member_list`、`get_group_member_info`、`get_user_info` を使用できます。メンバー取得に成功すると、アカウントとグループごとに 15 分間キャッシュします。
+
+複数パートの送信が途中で失敗した場合は、ゲートウェイが受理した件数と失敗したパートを通知し、残りの送信を止めます。画像の 64 ビット ID は文字列で保持します。送信結果が不明なときは、再送前に会話を確認してください。
+
+### プラグインからの送信例
+
+コンポーネントの `self.plugin` を渡し、実際のボット UUID、グループ ID、メンバーの WeChat ID を使います。この例の音声は 3 秒です。プラグインに読み取り権限があるファイルを指定します。
+
+```python
+from base64 import b64encode
+from pathlib import Path
+
+from langbot_plugin.api.entities.builtin.platform.message import (
+    At, File, Image, MessageChain, Plain, Voice,
+)
+
+
+async def send_examples(plugin, bot_uuid, group_id, member_wxid, image: Path, audio: Path, report: Path):
+    def encode(path: Path) -> str:
+        return b64encode(path.read_bytes()).decode("ascii")
+
+    return await plugin.send_message(
+        bot_uuid=bot_uuid,
+        target_type="group",
+        target_id=group_id,
+        message_chain=MessageChain([
+            At(target=member_wxid),
+            Plain(text="报告已整理好。"),
+            Image(base64=encode(image)),
+            Voice(base64=encode(audio), length=3),
+            File(name=report.name, base64=encode(report)),
+        ]),
+    )
+
+
+async def send_gif(plugin, bot_uuid, target_id, gif: Path):
+    return await plugin.call_platform_api(
+        bot_uuid=bot_uuid,
+        action="call_platform_api",
+        params={
+            "action": "send_gif",
+            "params": {
+                "target_id": target_id,
+                "gif_base64": b64encode(gif.read_bytes()).decode("ascii"),
+            },
+        },
+    )
+```
+
+動画は同じ形式で `send_video` を呼び、`target_id` と `video_base64` を指定します。`thumbnail_base64` と `duration_seconds` は任意です。位置情報は `send_location` に `target_id`、`latitude`、`longitude`、`label` を渡します。GIF の成功応答には `accepted` と `upload_complete` が含まれます。表示結果は受信側で確認してください。
+
+## グループ設定
+
+`group_allowlist` に末尾が `@chatroom` の ID をカンマ区切りで指定します。空欄なら全グループで送受信し、メンバー監視を無効にします。指定時は対象グループだけで送受信します。接続後の初回一覧を基準とし、通知時と約 5 分ごとに ID を比較して `group.member_joined`、`group.member_left` を発行します。取得間隔内の入退室は検知できない場合があります。`welcome_enabled` と `welcome_text` で新規メンバーへのメンション付き歓迎を設定できます。既定は無効です。
+
+`proactive_groups` は許可リスト内のグループを指定し、`proactive_text` に定型文を設定します。新着メッセージごとにタイマーをリセットし、`idle_minutes`（既定 60 分）経過後に一度だけ送信します。対象または本文が空なら無効です。
+
+`admin_ids` に管理者の WeChat ID をカンマ区切りで指定します。直近 2 分以内の個人チャットで `/gwpad help`、`/gwpad status`、`/gwpad group add GROUP_ID`、`/gwpad group del GROUP_ID`、`/gwpad welcome on|off`、`/gwpad proactive on|off`、`/gwpad mode all|at|mute` を使用できます。再起動時に管理画面の設定に戻ります。最後のグループを削除すると、実行中は全グループを拒否します。
+
+## メディアツール
+
+LangBot の環境で `python -m pip install -r src/langbot/pkg/platform/adapters/gwpad/requirements-media.txt` を実行してください。`auto_silk` は既定で有効です。変換時に音声を 58 秒ごとに分割します。変換ツールがない場合も、長さを指定した対応形式の音声はそのまま送信できます。
+
+`download_channels` は既定で有効です。作品 ID が一致する単一動画をゲートウェイから分割取得し、サイズと MP4 構造を確認して `File.path` に保存します。次の取得時に `data/temp/gwpad-channels/` 内の 24 時間を超えたファイルを削除します。容量を節約するには無効にします。iPad 8.0.80 の詳細情報が必要です。Mac や旧版で取得できない場合や不完全な場合は概要を表示します。

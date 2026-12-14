@@ -156,10 +156,83 @@ The local examples assume both processes share a host network. For bridge networ
 
 ## Verify the connection
 
+While the WebSocket is open, LangBot checks GWPad login every 30 seconds. It closes the old socket after sign-out and waits for login. If the Channels download queue fills, extra cards are delivered as summaries so ordinary messages can continue.
+
 Send a private message from another account, then mention the bot in a group. Check that each reply stays in its original chat. Disable the previous bot for the same account before migrating to avoid duplicate replies.
 
 - **Cannot connect**. Check the token mode and sign-in status. Enable WebSocket and message push on Local. The adapter requests a fresh ticket on every connection.
 - **No incoming messages**. Verify `wechatpad.message.v2` delivery, WebSocket upgrades on `/ws/sync` and the LangBot group trigger rules.
 - **Quote fails**. With quoting enabled, the first text or media payload uses the original chat's `reply_context`. Media quotes depend on the GWPad client version and message cache. Native mentions and quotes cannot share one text payload. Failed sends are never retried automatically.
 
-Supported messages include text, group mentions, images, voice, files, WeChat emoji and link cards. Use Base64 or a public direct URL for images, audio and files. Voice requires a duration and AMR, MP3, WAV or SILK data. Remote downloads use LangBot's 10 MiB response limit. Raw video transfer is unavailable.
+## Messages and contacts
+
+Send text, group mentions, images, voice, files, WeChat emoji, links and mini programs. Images, voice and files accept Base64 or a public direct URL. Audio is converted to SILK by default. Provide a duration for existing SILK. Long text is split at up to 6,000 characters per part, or 500 for a quoted first part. Only the first part can quote. Each mention stays with its own part. Delivery stops on failure.
+
+Completed GWPad voice transcripts become text. Otherwise the adapter keeps audio. Ordinary videos arrive as a verified `File` named `video.mp4`. Ordinary remote downloads use LangBot's 10 MiB limit. Channels has a separate streaming path. Contacts, locations, notes and chat history can show summaries. Valid recall notices emit `message.deleted`.
+
+`ignore_notices` defaults to true. Turn it off to process official account chats, File Transfer, service notifications, red packets and transfers. Check automatic reply rules first.
+
+Plugins can query `get_group_list`, `get_group_info`, `get_group_member_list`, `get_group_member_info` and `get_user_info`. Successful member lookups are cached per account and group for 15 minutes.
+
+If a message chain stops partway through, LangBot reports how many parts the gateway accepted and identifies the part that failed. It stores image receipt IDs as strings to preserve all 64 bits. Check the conversation before retrying an uncertain send.
+
+### Plugin examples
+
+Pass the component’s `self.plugin` to these functions. Supply the target bot UUID, group ID and member WeChat ID. The sample audio is three seconds long. Read media files from storage the plugin is authorized to access.
+
+```python
+from base64 import b64encode
+from pathlib import Path
+
+from langbot_plugin.api.entities.builtin.platform.message import (
+    At, File, Image, MessageChain, Plain, Voice,
+)
+
+
+async def send_examples(plugin, bot_uuid, group_id, member_wxid, image: Path, audio: Path, report: Path):
+    def encode(path: Path) -> str:
+        return b64encode(path.read_bytes()).decode("ascii")
+
+    return await plugin.send_message(
+        bot_uuid=bot_uuid,
+        target_type="group",
+        target_id=group_id,
+        message_chain=MessageChain([
+            At(target=member_wxid),
+            Plain(text="报告已整理好。"),
+            Image(base64=encode(image)),
+            Voice(base64=encode(audio), length=3),
+            File(name=report.name, base64=encode(report)),
+        ]),
+    )
+
+
+async def send_gif(plugin, bot_uuid, target_id, gif: Path):
+    return await plugin.call_platform_api(
+        bot_uuid=bot_uuid,
+        action="call_platform_api",
+        params={
+            "action": "send_gif",
+            "params": {
+                "target_id": target_id,
+                "gif_base64": b64encode(gif.read_bytes()).decode("ascii"),
+            },
+        },
+    )
+```
+
+Use the same wrapper for `send_video` with `target_id` and `video_base64`, and optionally `thumbnail_base64` and `duration_seconds`. Use `send_location` with `target_id`, `latitude`, `longitude` and `label`. A successful GIF response includes `accepted` and `upload_complete`. Rendering still needs to be checked on a receiving client.
+
+## Group settings
+
+Set `group_allowlist` to comma-separated IDs ending in `@chatroom`. Empty allows all groups and disables member tracking. A populated list restricts incoming and outgoing group messages. The first roster after connecting is a baseline. System notices and periodic checks about every five minutes compare IDs and emit `group.member_joined` or `group.member_left`. Changes between snapshots can be missed. Set `welcome_enabled` and `welcome_text` to mention newcomers. Greetings are off by default.
+
+Set `proactive_groups` to a subset of the allowlist and provide `proactive_text`. A new group message starts or resets the `idle_minutes` timer (default 60). A single preset topic is sent after inactivity. Empty targets or text disable it.
+
+Set `admin_ids` to comma-separated WeChat IDs. Only fresh private commands from these accounts are accepted. Use `/gwpad help`, `/gwpad status`, `/gwpad group add GROUP_ID`, `/gwpad group del GROUP_ID`, `/gwpad welcome on|off`, `/gwpad proactive on|off` or `/gwpad mode all|at|mute`. Commands apply until the bot restarts. Removing the last group keeps all groups blocked for the session.
+
+## Media tools
+
+Run `python -m pip install -r src/langbot/pkg/platform/adapters/gwpad/requirements-media.txt` in LangBot's environment. `auto_silk` defaults on and splits newly encoded audio at 58 seconds. When disabled or when the codec tools are unavailable, supported AMR, MP3, WAV and SILK audio can be sent directly with an explicit duration.
+
+`download_channels` defaults on. Single videos matching the card ID use the gateway's verified media path, stream to disk with range support and pass size and MP4 structure checks before publication as `File.path`. Downloads prune files older than 24 hours in `data/temp/gwpad-channels/`. Disable it to conserve disk space. The gateway's iPad 8.0.80 profile supports media details. Mac and older profiles may provide only a summary. Unavailable or incomplete videos fall back to text.

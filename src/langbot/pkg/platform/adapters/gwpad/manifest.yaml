@@ -56,11 +56,80 @@ spec:
       type: string
       required: false
       default: ""
-  supported_events: [message.received]
+    - name: ignore_notices
+      label: { en_US: Ignore service and payment notices, zh_Hans: 忽略公众号、服务及支付通知, zh_Hant: 忽略公眾號、服務及付款通知, ja_JP: 公式アカウントと決済通知を除外 }
+      description:
+        zh_Hans: 默认跳过公众号私聊、文件传输助手、服务通知、红包和转账卡片，避免触发自动回复。
+        zh_Hant: 預設略過公眾號私訊、檔案傳輸助手、服務通知、紅包及轉帳卡片。
+        en_US: Skip official account chats, File Transfer, service notifications, red packets and transfer cards.
+        ja_JP: 公式アカウント、ファイル転送、サービス通知、紅包、送金カードを除外します。
+      type: boolean
+      default: true
+    - name: auto_silk
+      label: {"zh_Hans": "语音自动转为微信 SILK", "en_US": "Convert voice to SILK"}
+      description: {"zh_Hans": "需要安装媒体依赖，长语音按 58 秒分段。", "en_US": "Requires media extras. Split at 58 seconds."}
+      type: boolean
+      required: false
+      default: true
+    - name: download_channels
+      label: {"zh_Hans": "自动下载视频号完整视频", "en_US": "Download Channels videos"}
+      description: {"zh_Hans": "校验通过后存入 data/temp/gwpad-channels，下次下载时清理超过 24 小时的文件。", "en_US": "Verified videos are cached locally. Downloads prune files older than 24 hours."}
+      type: boolean
+      required: false
+      default: true
+    - name: group_allowlist
+      label: {"zh_Hans": "群白名单", "en_US": "Group allowlist"}
+      description: {"zh_Hans": "逗号分隔完整群 ID。留空不限制群收发，也不监测进退群。", "en_US": "Comma-separated group IDs. Empty allows all groups with roster monitoring off."}
+      type: string
+      required: false
+      default: ""
+    - name: welcome_enabled
+      label: {"zh_Hans": "自动欢迎白名单群新成员", "en_US": "Welcome new group members"}
+      description: {"zh_Hans": "按成员列表变化确认，首次读取不发送。", "en_US": "Only in explicitly listed groups after the first snapshot."}
+      type: boolean
+      required: false
+      default: false
+    - name: welcome_text
+      label: {"zh_Hans": "欢迎语", "en_US": "Welcome text"}
+      description: {"zh_Hans": "发送时自动 @ 新成员。", "en_US": "New members are mentioned automatically."}
+      type: string
+      required: false
+      default: "欢迎加入本群！"
+    - name: proactive_groups
+      label: {"zh_Hans": "主动聊天群", "en_US": "Proactive groups"}
+      description: {"zh_Hans": "仅填白名单内的群 ID，逗号分隔，留空关闭。", "en_US": "Comma-separated subset of the allowlist. Empty disables idle topics."}
+      type: string
+      required: false
+      default: ""
+    - name: proactive_text
+      label: {"zh_Hans": "冷场话题", "en_US": "Idle topic"}
+      description: {"zh_Hans": "有新消息后，群聊安静超过设定时间只发送一次，留空关闭。", "en_US": "Sent once after inactivity following a fresh message. Empty disables."}
+      type: string
+      required: false
+      default: ""
+    - name: idle_minutes
+      label: {"zh_Hans": "群聊空闲分钟数", "en_US": "Idle minutes"}
+      description: {"zh_Hans": "至少 1 分钟。", "en_US": "Minimum 1 minute."}
+      type: integer
+      required: false
+      default: 60
+    - name: admin_ids
+      label: {"zh_Hans": "管理员微信 ID", "en_US": "Administrator WeChat IDs"}
+      description: {"zh_Hans": "逗号分隔，限指定账号私聊使用 /gwpad help。留空禁用。", "en_US": "Comma-separated private senders for /gwpad help. Empty disables commands."}
+      type: string
+      required: false
+      default: ""
+  supported_events: [message.received, message.deleted, group.member_joined, group.member_left]
   supported_apis:
     required: [send_message, reply_message]
-    optional: []
-  platform_specific_apis: []
+    optional: [get_group_info, get_group_list, get_group_member_list, get_group_member_info, get_user_info, call_platform_api]
+  platform_specific_apis:
+    - action: send_video
+      description: { en_US: "Send a video with its thumbnail", zh_Hans: "发送带封面的视频", zh_Hant: "傳送含封面的影片", ja_JP: "サムネイル付き動画を送信" }
+    - action: send_location
+      description: { en_US: "Share a location", zh_Hans: "分享位置", zh_Hant: "分享位置", ja_JP: "位置情報を共有" }
+    - action: send_gif
+      description: { en_US: "Send a GIF as a WeChat emoji", zh_Hans: "发送 GIF 动图表情", zh_Hant: "傳送 GIF 動圖表情", ja_JP: "GIF を WeChat の絵文字として送信" }
 execution:
   python:
     path: ./adapter.py

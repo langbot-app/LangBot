@@ -177,10 +177,125 @@ docker compose -f docker-compose.release.yml logs --tail=100 wechatpad
 
 ## 验证与排查
 
+WebSocket 保持连接时，LangBot 每 30 秒检查一次 GWPad 登录状态。退出微信后会关闭旧连接并等候重新登录。视频号下载队列满时，后续卡片先按摘要交给机器人，普通消息可继续处理。
+
 从另一个微信账号私聊机器人，再在群里 @ 机器人。确认私聊回复发回本人，群聊回复出现在原群。若迁移旧机器人，请先停用同一账号的旧连接，避免两边同时回复。
 
 - **连不上**。检查账号在线状态和令牌所属模式。本地版还需开启 WebSocket 服务和消息推送。每次连接都会重新获取短期票据。
 - **能发不能收**。确认网关推送 `wechatpad.message.v2`，反向代理允许 `/ws/sync` 升级连接，再检查 LangBot 群聊触发规则。
 - **引用失败**。启用引用回复时，首条文字或媒体消息使用原会话的 `reply_context`。媒体引用取决于 GWPad 客户端版本和原消息缓存。原生 @ 和引用不能合并在同一条文字里。发送失败不会自动重发。
 
-支持文字、群 @、图片、语音、文件、微信表情和链接卡片。图片、语音、文件可用 Base64 或公开直链发送。语音需要时长和 AMR、MP3、WAV 或 SILK 数据。远程下载采用 LangBot 的 10 MiB 响应限制。视频暂不支持收发原文件。
+## 消息与群资料
+
+- 发送文字、群 @、图片、语音、文件、微信表情、链接和小程序卡片。图片、语音、文件可用 Base64 或公开直链。普通音频默认转为微信 SILK，已有 SILK 请提供时长。
+- 长回复优先按段落和句子拆分。普通文字每段最多 6000 字符，引用首段最多 500 字符。只有第一段可带引用，每个 @ 跟随所在分段。同一会话按顺序发送，中途失败就停止，自动重发可能导致重复。
+- 收到语音时优先读取 GWPad 已完成的转写，未完成时保留语音。普通视频分片下载并校验后交给插件，组件为 `File`，文件名为 `video.mp4`。普通远程媒体沿用 LangBot 的 10 MiB 限制。视频号使用下方的独立下载流程。
+- 名片、位置、笔记、聊天记录可显示摘要。带有效原消息 ID 的撤回通知会触发 `message.deleted` 事件。
+- 默认开启「忽略公众号、服务及支付通知」。需要处理文件传输助手、公众号私聊、服务通知、红包或转账卡片时关闭此项，并检查自动回复规则。
+- 插件可用 `get_group_list`、`get_group_info`、`get_group_member_list`、`get_group_member_info`、`get_user_info` 查询群与联系人。群成员列表按账号和群缓存，成功结果保留 15 分钟。
+
+图文或语音分段发送时，若中途失败，LangBot 会报告网关已受理的段数和失败段，并停止发送剩余部分。图片回执中的 64 位消息 ID 会保留为字符串。若失败段的送达状态不明确，请先核对微信会话，再决定是否补发。
+
+### 插件调用示例
+
+把组件的 `self.plugin` 传给下方函数。使用实际机器人 UUID、群 ID 和成员微信 ID；示例音频假设为 3 秒。插件从自己生成或获准读取的文件构造消息。
+
+```python
+from base64 import b64encode
+from pathlib import Path
+
+from langbot_plugin.api.entities.builtin.platform.message import (
+    At, File, Image, MessageChain, Plain, Voice,
+)
+
+
+async def send_examples(plugin, bot_uuid, group_id, member_wxid, image: Path, audio: Path, report: Path):
+    def encode(path: Path) -> str:
+        return b64encode(path.read_bytes()).decode("ascii")
+
+    return await plugin.send_message(
+        bot_uuid=bot_uuid,
+        target_type="group",
+        target_id=group_id,
+        message_chain=MessageChain([
+            At(target=member_wxid),
+            Plain(text="报告已整理好。"),
+            Image(base64=encode(image)),
+            Voice(base64=encode(audio), length=3),
+            File(name=report.name, base64=encode(report)),
+        ]),
+    )
+
+
+async def send_gif(plugin, bot_uuid, target_id, gif: Path):
+    return await plugin.call_platform_api(
+        bot_uuid=bot_uuid,
+        action="call_platform_api",
+        params={
+            "action": "send_gif",
+            "params": {
+                "target_id": target_id,
+                "gif_base64": b64encode(gif.read_bytes()).decode("ascii"),
+            },
+        },
+    )
+```
+
+位置和视频使用相同的 `call_platform_api` 调用结构。发送视频用 `send_video`，参数为 `target_id`、`video_base64`，可选 `thumbnail_base64` 和 `duration_seconds`。缺少封面或时长时由 FFmpeg 补全。位置用 `send_location`，传 `target_id`、`latitude`、`longitude`、`label`。GIF 成功返回 `accepted` 和 `upload_complete`。客户端显示仍需核对。错误 `EMOJI_GIF_BUDGET_EXCEEDED` 表示触及网关预算，`EMOJI_SHORT_LINK_REJECTED` 表示上游拒绝。
+
+## 群成员与主动聊天
+
+进入「机器人 → 适配器配置」。先在测试群验证以下配置，保存后再扩展到其他群。
+
+| 设置 | 填写示例 | 行为 |
+| --- | --- | --- |
+| 群白名单 | `12345@chatroom,67890@chatroom` | 留空允许所有群收发，关闭成员监测。填写后，只有列出的群可以收发消息 |
+| 自动欢迎白名单群新成员 | 开启 | 默认关闭。首次读取仅建立成员列表，后续确认新增后自动 @ 新人并发送欢迎语 |
+| 欢迎语 | 欢迎加入！群公告里有常见问题。 | 不用手动输入 @昵称 |
+| 主动聊天群 | `12345@chatroom` | 必须是白名单的子集 |
+| 冷场话题 | 大家今天有什么新发现？ | 留空关闭。发送固定文案，未调用模型 |
+| 群聊空闲分钟数 | `60` | 有新群消息才开始计时，后续消息重新计时。到点只发一次，直到群里再次有人发言 |
+| 管理员微信 ID | `wxid_example` | 多个用逗号分隔，留空禁用。只接受这些账号发来的微信私聊文字指令 |
+
+成员监测按微信 ID 比对。收到进退群系统通知时刷新，在线时约每 5 分钟复查。插件可监听 `group.member_joined` 和 `group.member_left`。首次连接、重连时不补发欢迎。两个快照之间加入又退出的成员可能无法识别。退出事件不推断踢人操作。
+
+### 管理员私聊指令
+
+| 指令 | 用途 |
+| --- | --- |
+| `/gwpad help`、`/gwpad status` | 查看帮助或当前策略 |
+| `/gwpad group add 12345@chatroom` | 加入群白名单。首次添加时开始限制其他群 |
+| `/gwpad group del 12345@chatroom` | 删除群。移除最后一群后，本次运行仍拒绝所有群 |
+| `/gwpad welcome on`、`/gwpad welcome off` | 开关自动欢迎 |
+| `/gwpad proactive on`、`/gwpad proactive off` | 恢复或暂停已配置的冷场话题 |
+| `/gwpad mode at`、`/gwpad mode all`、`/gwpad mode mute` | 仅接收 @ 机器人、按原规则接收、暂停群消息及自动发言 |
+
+指令仅在本次机器人运行期间生效。重启后恢复后台配置。只处理两分钟内的新指令，群聊中的同名指令不会执行。LangBot 的事件路由与回复规则仍然生效。
+
+## 媒体工具和视频号
+
+从源码安装时，在运行 LangBot 的 Python 环境执行以下命令，安装 SILK 编码器和 FFmpeg。
+
+```bash
+python -m pip install -r src/langbot/pkg/platform/adapters/gwpad/requirements-media.txt
+```
+
+- **语音**默认自动转码，按实际音频长度每 58 秒分段，只有第一段可以引用。关闭自动转码后可直接发送 AMR、MP3、WAV、SILK，需要指定时长。缺少转码组件时，已提供时长的受支持音频也会按原格式发送。
+- **视频号**默认自动下载。适配器用卡片资料请求 GWPad 详情，只接受同一作品的单视频下载地址。支持连续的 HTTP 206 分段响应。文件按流写入磁盘，独立于普通媒体的 10 MiB 限制。校验文件大小和 MP4 结构后，通过 `File.path` 交给同机插件。视频下载期间其他消息可继续处理。
+- **缓存**位于 LangBot 数据目录下的 `temp/gwpad-channels/`。下次下载时清理超过 24 小时的缓存。磁盘空间不足或不需要下载时，请关闭「自动下载视频号完整视频」。
+- **下载失败**时保留作者与文案。当前 GWPad 的 iPad 8.0.80 会话支持详情媒体字段。Mac 会话或旧网关可能缺少该字段。仅有预览、地址过期、返回长度或分片偏移异常时，不会交付残缺文件。
+
+
+## 真机验收顺序
+
+在独立测试会话内逐项操作。GWPad 回执能确认服务端受理，微信端的播放、图片显示和引用样式需要对端检查。
+
+| 项目 | 操作与检查 |
+| --- | --- |
+| 文本、群 @ | 私聊发中文和多行文字。群里 @ 机器人并核对回复目标，验证长回复的分段顺序。 |
+| 图片、文件 | 发送图片和小文件，核对原图可打开、文件名和内容一致。 |
+| 语音 | 发送短语音并播放。启用 GWPad 转写时，再检查机器人是否收到转写。回复语音也要在接收端播放确认。 |
+| 引用 | 分别测试文字引用和媒体引用。媒体引用须由 GWPad 和当前微信设备版本支持，检查引用条是否显示且可点击。 |
+| GIF、视频、位置 | 分开调用三个动作，分别确认动图播放、视频封面和地图位置。使用同一真实目标的微信 ID。 |
+| 视频号 | 给机器人发可访问的单视频分享卡片。核对作品 ID 和文件是否完整。仅有预览的卡片应保留摘要。 |
+| 群事件与管理 | 在白名单测试群验证入群、退出、欢迎语和主动聊天。管理员命令从配置的微信账号私聊发送。 |
