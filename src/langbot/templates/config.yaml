@@ -484,7 +484,10 @@ box:
         enabled: false
         max_directories: 32
         retention_days: 30
-    backend: 'local'  # 'local' (Docker/nsjail), 'docker', 'nsjail', 'e2b', or explicit unsafe 'host'.
+    backend: 'local'  # 'local' (Docker/nsjail), 'docker', 'nsjail', 'e2b', 'opensandbox', or explicit unsafe 'host'.
+    # OpenSandbox requires local.profile: network_extended and the optional opensandbox
+    # extra. Set LANGBOT_OPENSANDBOX_URL, LANGBOT_OPENSANDBOX_API_KEY_FILE and
+    # LANGBOT_OPENSANDBOX_IMAGE on the Box Runtime only.
     runtime:
         # LANGBOT_BOX_CONTROL_TOKEN is optional for OSS external WebSocket
         # runtimes. To protect an exposed endpoint, set the same strong secret

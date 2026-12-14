@@ -43,11 +43,13 @@ from .workspace_storage import (
 )
 from .e2b_recovery import ManagedE2BRecovery
 from .nsjail_backend import NsjailBackend
+from .opensandbox_backend import OpenSandboxBackend
 from .errors import (
     BoxAdmissionError,
     BoxBackendUnavailableError,
     BoxCapacityExceededError,
     BoxError,
+    BoxExecutionInterruptedError,
     BoxManagedProcessNotFoundError,
     BoxReadinessError,
     BoxSessionConflictError,
@@ -311,6 +313,8 @@ class BoxRuntime:
                 self._create_e2b_backend(logger),
                 HostProcessBackend(logger),
             ]
+            if os.environ.get("LANGBOT_OPENSANDBOX_URL", "").strip():
+                backends.append(OpenSandboxBackend(logger, session_ttl_sec))
 
         self.backends = backends
         self.session_ttl_sec = session_ttl_sec
@@ -1695,13 +1699,22 @@ done
                     result = await session.backend.exec(session.info, spec)
                     backend_exec_ms = (time.perf_counter() - backend_started) * 1000
                     try:
-                        await self._enforce_network_workspace_quota(
-                            session, spec, "after execution"
-                        )
+                        # A timed-out OpenSandbox stream may still have a live
+                        # process. Retire it before issuing any more commands.
+                        if not (
+                            session.backend.name == "opensandbox"
+                            and result.status == BoxExecutionStatus.TIMED_OUT
+                        ):
+                            await self._enforce_network_workspace_quota(
+                                session, spec, "after execution"
+                            )
                     except BoxValidationError:
                         # A durable workspace would be just as full in a new session.
                         session.closing = session.info.durable_workspace is None
                         raise
+                except BoxExecutionInterruptedError:
+                    session.closing = True
+                    raise
                 except asyncio.CancelledError:
                     execution_cancelled = True
                     session.closing = True
@@ -1802,7 +1815,7 @@ done
             # What was kept can only be tidied up by running something; far beyond
             # the limit nothing but deleting the workspace helps.
             limit *= 2
-        if session.backend.name == "e2b":
+        if session.backend.name in ("e2b", "opensandbox"):
             await session.backend.check_workspace_quota(
                 session.info, limit, self.max_workspace_entries, phase
             )
@@ -3119,7 +3132,7 @@ done
         self, name: str, backend: BaseSandboxBackend | None = None
     ) -> dict:
         local = name in ("docker", "nsjail")
-        hard_resources = local
+        hard_resources = local or name == "opensandbox"
         if name == "nsjail" and backend is not None:
             hard_resources = bool(
                 getattr(backend, "_cgroup_v2_available", False)
@@ -3132,8 +3145,8 @@ done
             "cpus": hard_resources
             and bool(getattr(backend, "cpu_limit_enabled", True)),
             "memory_mb": hard_resources,
-            "pids_limit": hard_resources,
-            "workspace_quota_mb": local or name == "e2b",
+            "pids_limit": local and hard_resources,
+            "workspace_quota_mb": local or name in ("e2b", "opensandbox"),
         }
 
     async def _probe_backend(
@@ -3229,11 +3242,17 @@ done
         cacheable = e2b_config is None and not validate_e2b_template
 
         async def probe_all():
-            return await asyncio.gather(
+            probes = [
                 self._probe_backend("docker"),
                 self._probe_backend("e2b", e2b_config, validate=validate_e2b_template),
                 self._probe_backend("nsjail"),
-            )
+            ]
+            if not self.admission_required and (
+                self._box_config.get("backend") == "opensandbox"
+                or any(b is not None and b.name == "opensandbox" for b in self.backends)
+            ):
+                probes.append(self._probe_backend("opensandbox"))
+            return await asyncio.gather(*probes)
 
         if not cacheable:
             return await probe_all()
@@ -3594,6 +3613,8 @@ done
                                     ),
                                 }
                             )
+                            if isinstance(backend, OpenSandboxBackend):
+                                comparison.image = backend.resolve_image(spec)
                             self._assert_session_compatible(existing.info, comparison)
                             if (
                                 not backend.execution_scoped_mounts
@@ -3753,7 +3774,10 @@ done
                 runtime_idle_ttl = spec.idle_ttl_sec
                 cancelled = False
                 try:
-                    if backend.name == "e2b":
+                    if backend.name == "opensandbox":
+                        # The remote sandbox owns its workspace for the session's lifetime.
+                        backend_spec = spec
+                    elif backend.name == "e2b":
                         backend_spec = spec.model_copy(
                             update={
                                 "host_path": None,
@@ -4069,7 +4093,7 @@ done
         if self._backend is None:
             raise BoxBackendUnavailableError(
                 "LangBot Box backend unavailable. Install and start Docker or "
-                "nsjail, configure E2B, or explicitly select the unsafe host backend."
+                "nsjail, configure E2B or OpenSandbox, or explicitly select the unsafe host backend."
             )
         return self._backend
 
@@ -4079,7 +4103,7 @@ done
 
     async def _select_backend(self) -> BaseSandboxBackend | None:
         # Backend selection comes from box.backend only.
-        # Accepted values: 'local', 'docker', 'nsjail', 'e2b', 'host'. 'local'
+        # Accepted values: 'local', 'docker', 'nsjail', 'e2b', 'opensandbox', 'host'. 'local'
         # fans out to local sandbox backends. The unsafe host backend is never
         # auto-selected and must be requested explicitly.
         forced = (self._box_config.get("backend") or "").strip()
@@ -4116,7 +4140,9 @@ done
             candidates = [
                 b
                 for b in self.backends
-                if b is not None and not getattr(b, "unsafe_direct_execution", False)
+                if b is not None
+                and b.name != "opensandbox"
+                and not getattr(b, "unsafe_direct_execution", False)
             ]
 
         for backend in candidates:
@@ -4145,7 +4171,7 @@ done
 
         self.logger.warning(
             "LangBot Box backend unavailable: no supported sandbox backend "
-            "(Docker, nsjail, E2B) is ready; the unsafe host backend is "
+            "(Docker, nsjail, E2B, OpenSandbox) is ready; the unsafe host backend is "
             "available only through explicit box.backend=host configuration"
         )
         return None

@@ -76,8 +76,10 @@ async def _docker(*args):
 
 @pytest.fixture
 async def live_network_box(tmp_path, monkeypatch, request):
-    if _BACKEND not in {"docker", "nsjail", "e2b"}:
-        pytest.fail("LANGBOT_FILE_TRANSFER_BACKEND must select docker, nsjail or e2b")
+    if _BACKEND not in {"docker", "nsjail", "e2b", "opensandbox"}:
+        pytest.fail(
+            "LANGBOT_FILE_TRANSFER_BACKEND must select docker, nsjail, opensandbox or e2b"
+        )
     monkeypatch.delenv("LANGBOT_BOX_CONFIG", raising=False)
     monkeypatch.delenv("LANGBOT_BOX_INSTANCE_ID", raising=False)
     monkeypatch.setenv(PLUGIN_FILE_STORAGE_DIR_ENV, str(tmp_path / "runtime-transfers"))
@@ -102,6 +104,10 @@ async def live_network_box(tmp_path, monkeypatch, request):
             "python:3.12-alpine must already exist; this smoke never pulls images"
         )
         backend = DockerBackend(logger)
+    elif _BACKEND == "opensandbox":
+        from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
+
+        backend = OpenSandboxBackend(logger)
     elif _BACKEND == "nsjail":
         backend = NsjailBackend(logger, base_dir=str(tmp_path / "nsjail-sessions"))
         build_args = backend._build_nsjail_args
@@ -217,7 +223,8 @@ async def live_network_box(tmp_path, monkeypatch, request):
         image="python:3.12-alpine"
         if _BACKEND == "docker"
         else "rockchin/langbot-sandbox:latest",
-        network="off",
+        network="on" if _BACKEND == "opensandbox" else "off",
+        read_only_rootfs=_BACKEND != "opensandbox",
         timeout_sec=5,
         cpus=0.25,
         memory_mb=128,
@@ -311,6 +318,17 @@ async def live_network_box(tmp_path, monkeypatch, request):
                 )
                 assert code == 0, "Cannot verify cleanup against the Docker daemon"
                 assert not remaining, "The exact created Docker container still exists"
+            elif _BACKEND == "opensandbox" and info is not None:
+                from opensandbox import SandboxManager
+                from opensandbox.exceptions.sandbox import SandboxApiException
+
+                async with await SandboxManager.create(
+                    connection_config=backend._connection()
+                ) as manager:
+                    with pytest.raises(SandboxApiException) as exc:
+                        await manager.get_sandbox_info(info.backend_session_id)
+                    assert exc.value.status_code == 404
+                _event("verify_exact_session_removed", "passed")
             elif info is not None:
                 assert not Path(info.backend_session_id).exists(), (
                     "The exact nsjail session directory still exists"

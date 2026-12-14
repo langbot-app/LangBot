@@ -1,9 +1,9 @@
 ---
 title: "沙箱配置"
-description: "配置 LangBot Box Runtime，选择 Docker、nsjail、E2B，或显式启用不具备隔离能力的 Host 后端。"
+description: "配置 LangBot Box Runtime，选择 Docker、nsjail、E2B、OpenSandbox，或显式启用不具备隔离能力的 Host 后端。"
 ---
 
-Box 由 LangBot 主进程配置，Box Runtime 负责实际执行。常规部署只需要选择后端、设置工作目录和安全预设。Docker、nsjail 和 E2B 提供沙箱环境；Host 后端则直接在 Box Runtime 所在机器上执行命令。
+Box 由 LangBot 主进程配置，Box Runtime 负责实际执行。常规部署只需要选择后端、设置工作目录和安全预设。Docker、nsjail、E2B 和 OpenSandbox 提供沙箱环境；Host 后端则直接在 Box Runtime 所在机器上执行命令。
 
 <Note>
 本页所有 `box.*` 配置都写在 `data/config.yaml` 中。配置文件的位置和加载机制详见[系统环境设置](../../deploy/settings)。
@@ -49,6 +49,7 @@ Box 可以跑在**本机容器**、**云端沙箱**，也可以直接使用 **Bo
 | `local`（默认） | 本机容器 | 自动从 Docker / Nsjail 里选可用的（Docker 优先） |
 | `docker` | 本机容器 | 强制使用 Docker，需要 Docker daemon |
 | `nsjail` | 本机容器 | 强制使用 Nsjail（仅 Linux），不支持自定义镜像 |
+| `opensandbox` | 自托管服务 | 在 OpenSandbox 中运行临时会话 |
 | `e2b` | 云端 | 使用 [E2B](https://e2b.dev) 云沙箱，需要 API Key |
 | `host` | Box Runtime 主机 | 直接以 Box Runtime 用户权限启动本机进程；仅支持 POSIX 系统且需要 `sh` |
 
@@ -145,6 +146,31 @@ Host 后端不提供 cgroup 内存隔离，因此该值不能限制 Host 上的 
 | 配置项 | 默认值 | 说明 |
 |--------|--------|------|
 | `docker.cpu_limit_enabled` | `true` | 仅 Docker 后端生效。设为 `false` 时，Docker 沙箱容器启动时不会附带 `--cpus`；`--memory` 和 `--pids-limit` 仍会照常应用。 |
+
+## OpenSandbox
+
+先按[官方快速入门](https://open-sandbox.ai/getting-started/)启动 OpenSandbox 服务并启用 API Key。下面以 Box Runtime 与服务同机为例。在运行 Box 的 Python 环境中安装可选依赖，把纯文本密钥放在仅允许 Box 进程读取的文件中。启动 Box 前设置环境变量。如果由 Core 启动本地 Box，在启动 Core 前设置。YAML 配置写在 `data/config.yaml`。
+
+```bash
+uv sync --extra opensandbox
+export LANGBOT_OPENSANDBOX_URL=http://127.0.0.1:8080
+export LANGBOT_OPENSANDBOX_API_KEY_FILE=/run/secrets/opensandbox-key
+export LANGBOT_OPENSANDBOX_IMAGE=python:3.12-slim-trixie
+```
+
+```yaml
+box:
+  enabled: true
+  backend: opensandbox
+  local:
+    profile: network_extended
+```
+
+源码部署使用 `uv run --extra opensandbox main.py`。单独运行 Box 时，在 `sdk/` 下使用 `uv run --extra opensandbox lbp box`。在容器中，回环地址指向容器本身。Box 需能访问服务端和服务返回的执行端点，跨主机请用 HTTPS 并限制两者的访问范围。不要把密钥写到 `box.local.env` 或 Runner 配置。
+
+镜像由 Box 管理员指定，需使用可信的 Linux 镜像，包含 Bash、Python 3，并允许以 root 初始化。用户命令以 UID 65534 执行。`network_extended` 允许联网和写入根文件系统，会影响同一部署下其他工作区。已有离线或只读要求的环境应独立部署。
+
+可以在工作区执行环境选择 OpenSandbox，也可以设置为实例默认后端。连接检查只查询沙箱列表，第一次执行才创建沙箱。会话内可复用文件，删除会话、取消执行、命令超时或空闲过期会回收沙箱。支持只读 Skill 包和命令前后的工作区配额检查。CPU、内存由 OpenSandbox 分配，进程数上限在服务端配置。暂不支持持久工作区、托管进程（包括 stdio MCP）和 Cloud 托管准入。
 
 ## 云端后端配置（box.e2b.*）
 

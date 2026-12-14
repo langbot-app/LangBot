@@ -278,6 +278,11 @@ const viVN = {
       nsjail_missing: 'Chưa cài nsjail',
       cgroup_unavailable: 'Giới hạn cgroup nsjail chưa sẵn sàng',
       isolation_unavailable: 'Kiểm tra cách ly nsjail thất bại',
+      opensandbox_sdk_missing: 'Cài đặt OpenSandbox SDK trên Box Runtime',
+      opensandbox_authentication_failed:
+        'Xác thực OpenSandbox thất bại. Hãy kiểm tra khóa dịch vụ.',
+      opensandbox_profile:
+        'OpenSandbox yêu cầu đặt box.local.profile thành network_extended',
       sdk_missing: 'Chưa cài E2B SDK',
       missing_credentials: 'Thiếu API Key E2B',
       connection_failed: 'Không thể kết nối E2B; kiểm tra URL và mạng',

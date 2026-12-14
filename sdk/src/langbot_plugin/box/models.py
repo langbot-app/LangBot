@@ -382,7 +382,7 @@ class BoxSpec(pydantic.BaseModel):
     _workspace_start_pending: bool = pydantic.PrivateAttr(default=False)
     _local_workspace: LocalWorkspace | None = pydantic.PrivateAttr(default=None)
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)
-    backend: Literal["docker", "nsjail", "e2b", "host"] | None = None
+    backend: Literal["docker", "nsjail", "e2b", "opensandbox", "host"] | None = None
     cmd: str = ""
     workdir: str = DEFAULT_BOX_MOUNT_PATH
     timeout_sec: int = 30

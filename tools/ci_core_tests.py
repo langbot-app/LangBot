@@ -366,6 +366,11 @@ def suggest(paths):
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
             'tests/integration/box/test_outbox_export.py',
         )
+    if touches('sdk/src/langbot_plugin/box/opensandbox', 'sdk/tests/box/test_opensandbox'):
+        notes.append(
+            'Run sdk/tests/box/test_opensandbox_backend.py with SDK dev dependencies. '
+            'On a configured Linux Box, repeat network_plugin with LANGBOT_CORE_NETWORK_BACKEND=opensandbox.'
+        )
     if touches('src/langbot/pkg/box/agent_', 'sdk/src/langbot_plugin/box/juicefs_'):
         notes.append(
             'For private Agent restart and isolation, run network_plugin on Docker with '

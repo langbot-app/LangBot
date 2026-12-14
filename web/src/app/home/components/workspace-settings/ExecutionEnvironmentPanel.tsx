@@ -67,6 +67,7 @@ const SANDBOX_LABELS: Record<string, string> = {
   docker: 'Docker',
   e2b: 'E2B',
   nsjail: 'nsjail',
+  opensandbox: 'OpenSandbox',
 };
 
 const DEFAULT_E2B_API_URL = 'https://api.e2b.app';
@@ -89,6 +90,7 @@ function renderBackendIcon(name: string) {
     case 'nsjail':
       return <Shield className="size-4 shrink-0" />;
     case 'e2b':
+    case 'opensandbox':
       return <Cloud className="size-4 shrink-0" />;
     default:
       return <Container className="size-4 shrink-0" />;

@@ -100,6 +100,7 @@ def status(box, **changes):
         (lambda b: status(b, available=False, backend=None, connector_error='gone'), 'unreachable'),
         (lambda b: status(b, available=False, backend={'name': 'nsjail'}), 'backend_unavailable'),
         (lambda b: status(b, backend={'name': 'host', 'available': True}), 'unsafe'),
+        (lambda b: status(b, backend={'name': 'opensandbox', 'available': True}), 'backend_unavailable'),
         (lambda b: status(b, features=[]), 'outdated'),
         (lambda b: None, 'ready'),
     ],

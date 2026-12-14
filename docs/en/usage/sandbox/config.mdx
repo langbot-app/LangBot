@@ -1,9 +1,9 @@
 ---
 title: "Sandbox Configuration"
-description: "Configure LangBot Box Runtime with Docker, nsjail, E2B, or the explicitly enabled non-isolated Host backend."
+description: "Configure LangBot Box Runtime with Docker, nsjail, E2B, OpenSandbox, or the explicitly enabled non-isolated Host backend."
 ---
 
-Box settings are owned by the LangBot main process; Box Runtime performs the actual execution. For most deployments, you only need to choose a backend, set the workspace directory, and pick a security profile. Docker, nsjail, and E2B provide sandbox environments; the Host backend runs commands directly on the Box Runtime host.
+Box settings are owned by the LangBot main process; Box Runtime performs the actual execution. For most deployments, you only need to choose a backend, set the workspace directory, and pick a security profile. Docker, nsjail, E2B, and OpenSandbox provide sandbox environments; the Host backend runs commands directly on the Box Runtime host.
 
 <Note>
 All `box.*` settings on this page live in `data/config.yaml`. See [System Environment Settings](../../deploy/settings) for the file's location and how it's loaded.
@@ -49,6 +49,7 @@ Box can run in **local containers**, in a **cloud sandbox**, or as a **process o
 | `local` (default) | Local containers | Auto-pick from Docker / Nsjail (Docker preferred) |
 | `docker` | Local containers | Force Docker; requires the Docker daemon |
 | `nsjail` | Local containers | Force Nsjail (Linux only); no custom image support |
+| `opensandbox` | OpenSandbox | Run ephemeral sessions on a self-hosted OpenSandbox service |
 | `e2b` | Cloud | Use [E2B](https://e2b.dev) cloud sandbox; requires API key |
 | `host` | Box Runtime host | Start local processes with the Box Runtime user's permissions; requires POSIX and `sh` |
 
@@ -145,6 +146,31 @@ Can be set in config.yaml or via the `BOX__DEFAULT_MEMORY_MB` environment variab
 | Setting | Default | Notes |
 |---------|---------|-------|
 | `docker.cpu_limit_enabled` | `true` | Docker backend only. When `false`, sandbox containers start without `--cpus`; `--memory` and `--pids-limit` still apply. |
+
+## OpenSandbox
+
+Start a [self-hosted OpenSandbox service](https://open-sandbox.ai/getting-started/) and enable its API key. This example assumes Box Runtime runs on the same machine. Install the optional dependency in the environment that runs Box and give only that process access to a file containing the plain API key. Set the variables before launching Box (or Core for a locally launched Box). Set the YAML values in `data/config.yaml`.
+
+```bash
+uv sync --extra opensandbox
+export LANGBOT_OPENSANDBOX_URL=http://127.0.0.1:8080
+export LANGBOT_OPENSANDBOX_API_KEY_FILE=/run/secrets/opensandbox-key
+export LANGBOT_OPENSANDBOX_IMAGE=python:3.12-slim-trixie
+```
+
+```yaml
+box:
+  enabled: true
+  backend: opensandbox
+  local:
+    profile: network_extended
+```
+
+Use `uv run --extra opensandbox main.py` for a source deployment. For standalone Box use `uv run --extra opensandbox lbp box` in `sdk/`. In containers, loopback refers to the container itself. Box must reach both the authenticated service and the execution endpoints it returns. Protect both connections and use HTTPS across hosts. Keep credentials out of `box.local.env` and Runner settings.
+
+Use a trusted Linux image with Bash, Python 3 and a root bootstrap user. Box fixes the image at startup and runs commands as UID 65534. The `network_extended` profile enables networking and a writable root filesystem. This profile also affects other workspaces on the deployment. Keep an existing offline or read-only deployment separate.
+
+Select OpenSandbox in the workspace execution settings or set it as the instance default. The connection check only lists sandboxes. The first execution creates one. Commands and files share the session until deletion, cancellation, timeout or idle expiry. Box supports verified read-only Skill packages and before/after workspace quota checks. CPU and memory are requested from OpenSandbox. Set PID limits on the server. Durable workspaces, managed processes (including stdio MCP) and managed Cloud admission are unsupported.
 
 ## Cloud Backend Configuration (box.e2b.*)
 

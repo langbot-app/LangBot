@@ -603,10 +603,17 @@ Box can execute through multiple sandbox backends:
 - Docker/Podman through the local CLI backend path.
 - nsjail for local Linux sandboxing.
 - E2B for remote cloud sandboxes.
+- OpenSandbox for explicitly selected remote ephemeral sessions. Only Box Runtime
+  reads its service key file and resolves the image. The optional SDK streams
+  bounded command output. Timeouts, cancellation and interrupted streams retire
+  the sandbox. The provider lease bounds orphan lifetime after a crash.
+  Transfers stage bytes outside the command user's workspace and use the same
+  descriptor-relative helpers as local Box. Verified artifacts are atomically
+  published as root-owned read-only trees.
 - Host processes for explicitly opted-in, trusted local development without
   sandbox isolation.
 
-LangBot sends Box config during initialization. Backend selection is controlled by LangBot's `box.backend` config (`local`, `docker`, `nsjail`, `e2b`, `host`) and the Box runtime's backend availability probes. `host` is never auto-selected and does not participate in the `local` fallback.
+LangBot sends Box config during initialization. Backend selection is controlled by LangBot's `box.backend` config (`local`, `docker`, `nsjail`, `e2b`, `opensandbox`, `host`) and the Box runtime's backend availability probes. `host` is never auto-selected and does not participate in the `local` fallback.
 
 A false “no backend” often means Docker exists but the user cannot access the Docker socket. nsjail inside containers requires host cgroup namespace for cgroup v2 limits if hard memory/pid/cpu enforcement is expected.
 

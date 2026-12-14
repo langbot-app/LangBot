@@ -289,6 +289,11 @@ const esES = {
       nsjail_missing: 'nsjail no está instalado',
       cgroup_unavailable: 'Los límites cgroup de nsjail no están listos',
       isolation_unavailable: 'Falló el aislamiento de nsjail',
+      opensandbox_sdk_missing: 'Instala el SDK de OpenSandbox en Box Runtime',
+      opensandbox_authentication_failed:
+        'Falló la autenticación de OpenSandbox. Comprueba la clave del servicio.',
+      opensandbox_profile:
+        'OpenSandbox requiere box.local.profile en network_extended',
       sdk_missing: 'E2B SDK no está instalado',
       missing_credentials: 'Falta la clave API de E2B',
       connection_failed: 'No se puede conectar a E2B; revise URL y red',

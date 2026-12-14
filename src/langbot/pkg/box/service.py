@@ -2025,6 +2025,11 @@ class BoxService:
             self._record_managed_process_capabilities(items)
             return any(item['name'] == backend and item.get('managed_processes', False) for item in items)
 
+    def _check_backend_profile(self, item: dict) -> dict:
+        if item.get('name') == 'opensandbox' and item.get('available') and self.profile.name != 'network_extended':
+            return dict(item, available=False, reason='opensandbox_profile')
+        return item
+
     async def get_workspace_backend_settings(
         self,
         context: TenantContext,
@@ -2095,7 +2100,10 @@ class BoxService:
                 )
             backends = await self.client.get_backends(**options)
             self._record_managed_process_capabilities(backends)
-            backends = [dict(item, limit_capabilities=self._limit_capabilities(item)) for item in backends]
+            backends = [
+                dict(self._check_backend_profile(item), limit_capabilities=self._limit_capabilities(item))
+                for item in backends
+            ]
             if self._cloud_managed:
                 backends = [
                     dict(item, available=False, reason='policy_restricted')
@@ -2739,6 +2747,9 @@ class BoxService:
                 **runtime_status,
                 'capacity': {**capacity, 'limit': limit, 'remaining': max(0, limit - capacity.get('used', 0))},
             }
+        if backend_info:
+            backend_info = self._check_backend_profile(backend_info)
+            runtime_status = {**runtime_status, 'backend': backend_info}
         backend_ok = bool(backend_info and backend_info.get('available', False))
         payload = {
             **runtime_status,
@@ -2753,7 +2764,7 @@ class BoxService:
                 payload['connector_error'] = f'Configured sandbox backend "{backend_name}" is unavailable'
             else:
                 payload['connector_error'] = (
-                    'No supported sandbox backend (Docker / nsjail / E2B) is available. '
+                    'No supported sandbox backend (Docker / nsjail / E2B / OpenSandbox) is available. '
                     'Trusted local development may explicitly select the unsafe host backend.'
                 )
         self.ap.logger.info(

@@ -144,6 +144,8 @@ class AssistantSandbox:
                 'state': 'backend_unavailable' if backend.get('name') else 'unreachable',
                 'reason': str(status.get('connector_error') or '')[:300],
             }
+        if backend.get('name') == 'opensandbox':
+            return {**result, 'state': 'backend_unavailable', 'reason': 'OpenSandbox requires an ephemeral workspace'}
         if backend.get('name') == 'host':
             return {**result, 'state': 'unsafe'}
         if 'durable_workspace' not in BoxSpec.model_fields or 'durable_workspace' not in features:

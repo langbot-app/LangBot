@@ -75,6 +75,7 @@ class MountedWorkspace(DurableWorkspace):
             raise ValueError(f"{cls.label} workspaces require a Linux Box Runtime")
         if (config.get("admission") or {}).get("required") or config.get("backend") in (
             "e2b",
+            "opensandbox",
             "host",
         ):
             raise ValueError(

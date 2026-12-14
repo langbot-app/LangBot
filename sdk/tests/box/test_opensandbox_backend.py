@@ -1,0 +1,222 @@
+"""OpenSandbox provider contracts, with no external service in CI."""
+
+import asyncio
+import logging
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from opensandbox import Sandbox, SandboxManager
+from opensandbox.exceptions.sandbox import SandboxApiException
+
+from langbot_plugin.box.errors import (
+    BoxBackendUnavailableError,
+    BoxError,
+    BoxExecutionInterruptedError,
+    BoxValidationError,
+)
+from langbot_plugin.box.models import BoxExecutionStatus, BoxSpec
+from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
+from langbot_plugin.box.runtime import BoxRuntime
+from langbot_plugin.entities.io.context import ActionContext
+
+
+_CONTEXT = ActionContext(
+    instance_uuid="ci-instance", workspace_uuid="ci-workspace", placement_generation=1
+)
+_LOG = logging.getLogger(__name__)
+
+
+def spec(**kwargs):
+    return BoxSpec(
+        **{
+            "backend": "opensandbox",
+            "network": "on",
+            "read_only_rootfs": False,
+            "session_id": "ci-box",
+            "cmd": "echo ok",
+            "persistent": True,
+            **kwargs,
+        }
+    )
+
+
+@pytest.fixture
+def provider(tmp_path, monkeypatch):
+    key = tmp_path / "key"
+    key.write_text("private-service-key\n")
+    monkeypatch.setenv("LANGBOT_OPENSANDBOX_URL", "http://127.0.0.1:18089")
+    monkeypatch.setenv("LANGBOT_OPENSANDBOX_API_KEY_FILE", str(key))
+    monkeypatch.setenv("LANGBOT_OPENSANDBOX_IMAGE", "ci-python:1")
+    monkeypatch.delenv("LANGBOT_BOX_CONFIG", raising=False)
+    remote = AsyncMock()
+    remote.id = "remote-id"
+    remote.commands.run.return_value = SimpleNamespace(
+        exit_code=0, logs=SimpleNamespace(stdout=[])
+    )
+    remote.get_info.return_value = SimpleNamespace(
+        status=SimpleNamespace(state="Running")
+    )
+    monkeypatch.setattr(Sandbox, "create", AsyncMock(return_value=remote))
+    manager = AsyncMock()
+    manager.__aenter__.return_value = manager
+    monkeypatch.setattr(SandboxManager, "create", AsyncMock(return_value=manager))
+    return OpenSandboxBackend(_LOG), remote, manager
+
+
+async def test_explicit_only_and_readonly_probe(provider):
+    backend, _, manager = provider
+    runtime = BoxRuntime(_LOG, backends=[backend])
+    assert await runtime._select_backend() is None
+    runtime.init({"backend": "local"})
+    assert await runtime._select_backend() is None
+    rows = await runtime.get_backends()
+    row = next(row for row in rows if row["name"] == "opensandbox")
+    assert row["available"] and row["limit_capabilities"]["cpus"]
+    assert not row["limit_capabilities"]["pids_limit"] and not row["managed_processes"]
+    assert "private-service-key" not in str(rows)
+    manager.list_sandbox_infos.assert_awaited_once()
+    Sandbox.create.assert_not_called()
+    manager.list_sandbox_infos.side_effect = SandboxApiException(
+        status_code=401, message="private-service-key"
+    )
+    runtime.init({"backend": "opensandbox"})
+    assert await runtime._select_backend() is None
+    assert backend.unavailable_reason() == "opensandbox_authentication_failed"
+
+
+async def test_unconfigured_is_absent_and_cannot_fall_back(monkeypatch):
+    monkeypatch.delenv("LANGBOT_OPENSANDBOX_URL", raising=False)
+    monkeypatch.delenv("LANGBOT_BOX_CONFIG", raising=False)
+    runtime = BoxRuntime(_LOG)
+    assert not any(b for b in runtime.backends if b and b.name == "opensandbox")
+    runtime.init({"backend": "opensandbox"})
+    assert await runtime._select_backend() is None
+    with pytest.raises(BoxBackendUnavailableError):
+        await runtime.create_session(spec(), action_context=_CONTEXT)
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"network": "off"},
+        {"read_only_rootfs": True},
+        {"host_path_mode": "ro"},
+        {"image": "other-image"},
+        {"durable_workspace": "durable"},
+    ],
+)
+async def test_unsupported_constraints_fail_before_create(provider, override):
+    backend, _, _ = provider
+    with pytest.raises(BoxValidationError):
+        await backend.start_session(spec(**override))
+    Sandbox.create.assert_not_called()
+
+
+async def test_runtime_reuses_private_session_and_bounds_output(provider):
+    backend, remote, _ = provider
+    runtime = BoxRuntime(_LOG, backends=[backend])
+    runtime.init({"backend": "opensandbox"})
+    try:
+        info = await runtime.create_session(spec(), action_context=_CONTEXT)
+        assert info["image"] == "ci-python:1"
+        assert info.get("host_path") is None and "private-service-key" not in str(info)
+        assert Sandbox.create.call_args.kwargs["resource"] == {
+            "cpu": "1.0",
+            "memory": "512Mi",
+        }
+
+        async def run(command, *, handlers, opts):
+            assert (
+                opts.uid == opts.gid == 65534 and opts.working_directory == "/workspace"
+            )
+            assert opts.envs["X"] == "exec" and "private-service-key" not in str(
+                opts.envs
+            )
+            assert handlers.skip_accumulation
+            await handlers.on_stdout(SimpleNamespace(text="x" * (1024 * 1024 + 7)))
+            await handlers.on_stderr(SimpleNamespace(text="error\n"))
+            return SimpleNamespace(exit_code=7)
+
+        remote.commands.run.side_effect = run
+        for _ in range(2):
+            result = await runtime.execute(
+                spec(env={"X": "exec"}), action_context=_CONTEXT
+            )
+            assert result.exit_code == 7 and result.stderr == "error"
+            assert "7 bytes discarded" in result.stdout
+        Sandbox.create.assert_awaited_once()
+        remote.renew.assert_not_called()
+    finally:
+        await runtime.shutdown()
+    remote.kill.assert_awaited_once()
+    remote.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("failure", ["timeout", "cancel", "disconnect"])
+async def test_interrupted_execution_retires_remote_session(provider, failure):
+    backend, remote, _ = provider
+    runtime = BoxRuntime(_LOG, backends=[backend])
+    await runtime.create_session(spec(), action_context=_CONTEXT)
+    started = asyncio.Event()
+
+    async def delayed(*args, **kwargs):
+        started.set()
+        if failure == "disconnect":
+            raise ConnectionError("private-service-key")
+        if failure == "timeout":
+            raise asyncio.TimeoutError
+        await asyncio.Event().wait()
+
+    remote.commands.run.side_effect = delayed
+    try:
+        task = asyncio.create_task(runtime.execute(spec(), action_context=_CONTEXT))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        if failure == "timeout":
+            assert (await task).status == BoxExecutionStatus.TIMED_OUT
+        elif failure == "disconnect":
+            with pytest.raises(BoxExecutionInterruptedError) as exc:
+                await task
+            assert "private-service-key" not in str(exc.value)
+        else:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert runtime.get_sessions() == []
+        remote.kill.assert_awaited_once()
+    finally:
+        await runtime.shutdown()
+
+
+async def test_transfer_bounds_lease_and_stop_retry(provider):
+    backend, remote, _ = provider
+    info = await backend.start_session(spec())
+    with pytest.raises(ValueError):
+        await backend.upload_file(info, "/workspace/file", b"ab", 1)
+    with pytest.raises(ValueError):
+        await backend.download_file(info, "/workspace/../other", 4)
+    remote.files.write_file.assert_not_called()
+    remote.files.read_bytes_stream.assert_not_called()
+    backend._clients[remote.id].expires_at = 0
+    await backend.exec(info, spec())
+    remote.renew.assert_awaited_once()
+    remote.kill.side_effect = [
+        SandboxApiException(status_code=503),
+        SandboxApiException(status_code=404),
+    ]
+    with pytest.raises(BoxError):
+        await backend.stop_session(info)
+    remote.close.assert_not_called()
+    await backend.stop_session(info)
+    await backend.stop_session(info)
+    assert remote.kill.await_count == 2
+    remote.close.assert_awaited_once()
+
+
+async def test_bootstrap_failure_destroys_created_sandbox(provider):
+    backend, remote, _ = provider
+    remote.commands.run.side_effect = RuntimeError("private-service-key")
+    with pytest.raises(BoxError) as exc:
+        await backend.start_session(spec())
+    assert "private-service-key" not in str(exc.value)
+    remote.destroy.assert_awaited_once()

@@ -274,6 +274,11 @@ const thTH = {
       nsjail_missing: 'ไม่ได้ติดตั้ง nsjail',
       cgroup_unavailable: 'ข้อจำกัด cgroup ของ nsjail ไม่พร้อม',
       isolation_unavailable: 'การแยกสภาพแวดล้อม nsjail ไม่ผ่าน',
+      opensandbox_sdk_missing: 'ติดตั้ง OpenSandbox SDK ใน Box Runtime',
+      opensandbox_authentication_failed:
+        'การยืนยันตัวตน OpenSandbox ล้มเหลว โปรดตรวจสอบคีย์บริการ',
+      opensandbox_profile:
+        'OpenSandbox ต้องตั้งค่า box.local.profile เป็น network_extended',
       sdk_missing: 'ไม่ได้ติดตั้ง E2B SDK',
       missing_credentials: 'ยังไม่ได้ตั้งค่า E2B API Key',
       connection_failed: 'เชื่อมต่อ E2B ไม่ได้ ตรวจสอบ URL และเครือข่าย',

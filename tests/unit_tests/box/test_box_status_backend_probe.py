@@ -49,6 +49,17 @@ def status_service(monkeypatch, selected, backend, *, cloud_managed=False):
 
 
 @pytest.mark.asyncio
+async def test_opensandbox_default_status_rejects_incompatible_local_profile(monkeypatch):
+    backend = {'name': 'opensandbox', 'available': True}
+    service = status_service(monkeypatch, None, backend)
+    result = await service.get_status(_CONTEXT)
+    assert not result['available'] and result['backend']['reason'] == 'opensandbox_profile'
+    assert backend['available'], 'Profile checks must preserve the cached provider status'
+    service.profile = service.profile.model_copy(update={'name': 'network_extended'})
+    assert (await service.get_status(_CONTEXT))['available']
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('available', [True, False])
 async def test_matching_docker_uses_fresh_status_without_unrelated_probes(monkeypatch, available):
     backend = {'name': 'docker', 'available': available}

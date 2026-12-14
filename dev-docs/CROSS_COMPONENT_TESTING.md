@@ -207,6 +207,16 @@ The normal daily suite does not provision historical Core interpreters.
 
 `daily-endurance.yml` calls the same reusable persistence acceptance on GitHub-hosted Linux, with the local SDK and temporary loopback PostgreSQL/MinIO services. Only scheduled and full manual Daily runs opt in to the uploaded Artifact lane; the existing P0 persistence checks and workload-only runs keep their previous scope. The mixed media and soak lanes stay in their dedicated workflows; generic strict startup tests do not pick up their opt-in cases. The other endurance/API/provider jobs retain their existing scope.
 
+For OpenSandbox, follow the [Box setup](../docs/en/usage/sandbox/config.mdx#opensandbox)
+and run the network suite with `LANGBOT_CORE_NETWORK_BACKEND=opensandbox` and
+`LANGBOT_NETWORK_PLUGIN_E2E=1` on an authorized test service. Install the extra
+with `uv sync --dev --extra opensandbox --frozen`. Repeat
+`tests/unit_tests/box/test_network_file_transfer.py` with the same backend.
+For the SDK file smoke set `LANGBOT_FILE_TRANSFER_BACKEND=opensandbox` and run
+`pytest sdk/tests/e2e/test_box_file_transfer_live.py::test_single_sandbox_file_transfer`.
+The suite exercises an installed Runner, grants, file delivery and provider
+cleanup. The SDK dev suite runs provider contract tests without a live service.
+
 For nsjail, use an already prepared host and its delegated `LANGBOT_NSJAIL_CGROUP_V1_PARENT`. For E2B, use explicitly authorized `E2B_API_KEY`, `E2B_API_URL`, `E2B_SANDBOX_URL` and optional `E2B_TEMPLATE`. Set `LANGBOT_CORE_NETWORK_BACKEND=nsjail` or `e2b` for the same network suite. Do not add credentials, change machine configuration, or expose private development machines as runners for public PR code. These backend runs remain developer acceptance until suitable dedicated infrastructure exists.
 
 Record candidate SHA, SDK source/version, actual service/backend configuration without secrets, command and exit status, JUnit/log evidence, and unverified scope. Report environment failure separately from a product failure. Missing environment or skipped cases leave the relevant acceptance incomplete.

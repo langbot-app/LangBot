@@ -263,6 +263,10 @@ const zhHans = {
       nsjail_missing: '未安装 nsjail',
       cgroup_unavailable: 'nsjail 的 cgroup 资源限额未就绪',
       isolation_unavailable: 'nsjail 的命名空间、挂载或网络隔离检测未通过',
+      opensandbox_sdk_missing: '请在 Box Runtime 安装 OpenSandbox SDK',
+      opensandbox_authentication_failed: 'OpenSandbox 认证失败，请检查服务密钥',
+      opensandbox_profile:
+        'OpenSandbox 需要将 box.local.profile 设为 network_extended',
       sdk_missing: '未安装 E2B SDK',
       missing_credentials: '未配置 E2B API Key',
       connection_failed: '无法连接 E2B，请检查地址和网络',

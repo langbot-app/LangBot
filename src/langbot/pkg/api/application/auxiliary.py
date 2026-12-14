@@ -54,7 +54,7 @@ class SandboxDraft(Input):
 
 
 class SandboxUpdate(SandboxDraft):
-    backend: Literal['docker', 'e2b', 'nsjail']
+    backend: Literal['docker', 'e2b', 'nsjail', 'opensandbox']
     limits: dict[str, float | int | None] | None = None
 
 

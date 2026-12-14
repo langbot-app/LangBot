@@ -290,6 +290,12 @@ const jaJP = {
       cgroup_unavailable: 'nsjail cgroup の制限が未準備',
       isolation_unavailable:
         'nsjail の名前空間・マウント・ネットワーク隔離に失敗',
+      opensandbox_sdk_missing:
+        'Box Runtime に OpenSandbox SDK をインストールしてください',
+      opensandbox_authentication_failed:
+        'OpenSandbox の認証に失敗しました。サービスキーを確認してください',
+      opensandbox_profile:
+        'OpenSandbox には box.local.profile の network_extended 設定が必要です',
       sdk_missing: 'E2B SDK が未インストール',
       missing_credentials: 'E2B API キーが未設定',
       connection_failed:

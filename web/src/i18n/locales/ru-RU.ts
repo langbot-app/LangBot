@@ -284,6 +284,11 @@ const ruRU = {
       nsjail_missing: 'nsjail не установлен',
       cgroup_unavailable: 'Ограничения cgroup nsjail не готовы',
       isolation_unavailable: 'Ошибка изоляции nsjail',
+      opensandbox_sdk_missing: 'Установите OpenSandbox SDK в Box Runtime',
+      opensandbox_authentication_failed:
+        'Ошибка авторизации OpenSandbox. Проверьте ключ сервиса.',
+      opensandbox_profile:
+        'Для OpenSandbox задайте box.local.profile значение network_extended',
       sdk_missing: 'E2B SDK не установлен',
       missing_credentials: 'Не задан ключ API E2B',
       connection_failed: 'Нет соединения с E2B; проверьте URL и сеть',

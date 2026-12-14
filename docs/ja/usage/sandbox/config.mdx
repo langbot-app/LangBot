@@ -1,9 +1,9 @@
 ---
 title: "サンドボックス設定"
-description: "LangBot Box Runtime を設定し、Docker・nsjail・E2B、または明示的に有効化する非隔離 Host バックエンドを選択。"
+description: "LangBot Box Runtime を設定し、Docker・nsjail・E2B・OpenSandbox、または明示的に有効化する非隔離 Host バックエンドを選択。"
 ---
 
-Box の設定は LangBot メインプロセスが管理し、Box Runtime が実際の実行を担当します。通常のデプロイでは、バックエンド、ワークスペースディレクトリ、セキュリティプロファイルだけを決めれば十分です。Docker、nsjail、E2B はサンドボックス環境を提供し、Host バックエンドは Box Runtime のホスト上でコマンドを直接実行します。
+Box の設定は LangBot メインプロセスが管理し、Box Runtime が実際の実行を担当します。通常のデプロイでは、バックエンド、ワークスペースディレクトリ、セキュリティプロファイルだけを決めれば十分です。Docker、nsjail、E2B、OpenSandbox はサンドボックス環境を提供し、Host バックエンドは Box Runtime のホスト上でコマンドを直接実行します。
 
 <Note>
 このページの `box.*` 設定はすべて `data/config.yaml` に記述します。ファイルの場所と読み込みの仕組みは[システム環境設定](../../deploy/settings)を参照してください。
@@ -49,6 +49,7 @@ Box は**ローカルコンテナ**、**クラウドサンドボックス**、�
 | `local`（既定） | ローカルコンテナ | Docker / Nsjail から利用可能なものを自動選択（Docker 優先） |
 | `docker` | ローカルコンテナ | Docker を強制使用。Docker daemon が必要 |
 | `nsjail` | ローカルコンテナ | Nsjail を強制使用（Linux のみ）。カスタムイメージ非対応 |
+| `opensandbox` | セルフホスト | OpenSandbox で一時セッションを実行 |
 | `e2b` | クラウド | [E2B](https://e2b.dev) クラウドサンドボックスを使用。API キーが必要 |
 | `host` | Box Runtime ホスト | Box Runtime ユーザーの権限でローカルプロセスを直接起動。POSIX と `sh` が必要 |
 
@@ -125,6 +126,31 @@ Host MVP は `sh` を備えた POSIX システム（Linux / macOS）をサポー
 | 設定項目 | 既定値 | 説明 |
 |---------|--------|------|
 | `docker.cpu_limit_enabled` | `true` | Docker バックエンドのみ有効。`false` の場合、サンドボックスコンテナは `--cpus` なしで起動しますが、`--memory` と `--pids-limit` は引き続き適用されます。 |
+
+## OpenSandbox
+
+[公式ガイド](https://open-sandbox.ai/getting-started/)に従って OpenSandbox サービスを起動し、API キーを有効にします。以下は Box Runtime と同じホストで動かす例です。Box の Python 環境に追加パッケージをインストールし、API キーだけを記載したファイルを Box プロセスのみが読めるようにします。Box の起動前に環境変数を設定してください。Core が Box を起動する場合は Core の起動前に設定します。YAML は `data/config.yaml` に記載します。
+
+```bash
+uv sync --extra opensandbox
+export LANGBOT_OPENSANDBOX_URL=http://127.0.0.1:8080
+export LANGBOT_OPENSANDBOX_API_KEY_FILE=/run/secrets/opensandbox-key
+export LANGBOT_OPENSANDBOX_IMAGE=python:3.12-slim-trixie
+```
+
+```yaml
+box:
+  enabled: true
+  backend: opensandbox
+  local:
+    profile: network_extended
+```
+
+ソースからは `uv run --extra opensandbox main.py` で起動します。単独の Box は `sdk/` で `uv run --extra opensandbox lbp box` を実行します。コンテナのループバックはコンテナ自身を指します。Box からサービスと返された実行エンドポイントの両方に接続できるようにし、ホスト間では HTTPS とアクセス制限を使用してください。キーは `box.local.env` や Runner 設定に入れないでください。
+
+管理者が指定する信頼済み Linux イメージには Bash、Python 3、root で初期化できる環境が必要です。コマンドは UID 65534 で実行します。`network_extended` ではネットワークとルートファイルシステムへの書き込みが有効になり、同じ環境の他のワークスペースにも影響します。オフラインまたは読み取り専用が必要な環境は分離してください。
+
+ワークスペースの実行環境で OpenSandbox を選択するか、インスタンスの既定値に設定します。接続確認では一覧のみを取得し、初回実行時にサンドボックスを作成します。ファイルはセッション内で共有され、削除、実行のキャンセル、タイムアウト、アイドル期限で破棄されます。読み取り専用の Skill と実行前後の容量検査に対応します。CPU とメモリは OpenSandbox に要求し、プロセス数はサーバー側で制限します。永続ワークスペース、管理プロセス（stdio MCP を含む）、Cloud 管理には対応していません。
 
 ## クラウドバックエンド設定（box.e2b.*）
 

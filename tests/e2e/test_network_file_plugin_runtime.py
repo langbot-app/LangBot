@@ -1,7 +1,7 @@
 """Opt-in TCP HTTP → installed Runner → Box → HTTP file delivery acceptance.
 
 Run on Linux with LANGBOT_NETWORK_PLUGIN_E2E=1 and an in-tree SDK installed.
-LANGBOT_CORE_NETWORK_BACKEND selects host (default), docker, nsjail or e2b. The latter
+LANGBOT_CORE_NETWORK_BACKEND selects host (default), docker, nsjail, opensandbox or e2b. The latter
 uses E2B_API_KEY/API_URL/SANDBOX_URL/TEMPLATE; nsjail uses the existing delegated
 LANGBOT_NSJAIL_CGROUP_V1_PARENT. No test client or dispatcher replacement is used.
 Set LANGBOT_NETWORK_AGENT_WORKSPACES=1 with docker to also check private Agent
@@ -221,7 +221,7 @@ def _write_file_runner(plugin_root):
 def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_ports, network_process_env):
     directory = runner_e2e_tmpdir
     backend = os.environ.get('LANGBOT_CORE_NETWORK_BACKEND', 'host')
-    assert backend in {'host', 'docker', 'nsjail', 'e2b'}, 'select one supported backend'
+    assert backend in {'host', 'docker', 'nsjail', 'e2b', 'opensandbox'}, 'select one supported backend'
     path = create_minimal_config(directory, port=runner_e2e_port)
     create_test_directories(directory)
     config = yaml.safe_load(path.read_text())
@@ -236,6 +236,8 @@ def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_po
         limits={'max_sessions': 1, 'max_rpc_file_bytes': 3 * 1024 * 1024},
     )
     config['box']['local'].update(image='')
+    if backend == 'opensandbox':
+        config['box']['local']['profile'] = 'network_extended'
     if os.environ.get('LANGBOT_NETWORK_AGENT_WORKSPACES') == '1':
         assert backend == 'docker', 'the Agent workspace acceptance path requires Docker'
         config['box']['agent_workspaces'] = {'enabled': True}
@@ -271,6 +273,30 @@ def runner_e2e_config_path(runner_e2e_tmpdir, runner_e2e_port, runner_runtime_po
 def _provider_presence(info, expected, config):
     if info['backend_name'] == 'nsjail':
         assert Path(info['backend_session_id']).exists() == expected, info['session_id']
+    elif info['backend_name'] == 'opensandbox':
+        from urllib.parse import urlsplit
+
+        from opensandbox import SandboxManager
+        from opensandbox.config import ConnectionConfig
+        from opensandbox.exceptions.sandbox import SandboxApiException
+
+        async def check_opensandbox():
+            url = urlsplit(os.environ['LANGBOT_OPENSANDBOX_URL'])
+            config = ConnectionConfig(
+                domain=url.netloc,
+                protocol=url.scheme,
+                disable_metrics=True,
+                api_key=Path(os.environ['LANGBOT_OPENSANDBOX_API_KEY_FILE']).read_text().strip(),
+            )
+            async with await SandboxManager.create(connection_config=config) as manager:
+                try:
+                    remote = await manager.get_sandbox_info(info['backend_session_id'])
+                except SandboxApiException as exc:
+                    assert not expected and exc.status_code == 404
+                else:
+                    assert (remote.status.state == 'Running') == expected
+
+        asyncio.run(check_opensandbox())
     elif info['backend_name'] == 'e2b':
         from e2b import AsyncSandbox
         from e2b.sandbox.sandbox_api import SandboxQuery, SandboxState
@@ -472,6 +498,14 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
         if backend == 'e2b':
             selection['e2b'] = runner_langbot_process.e2b_config
             selection['limits']['workspace_quota_mb'] = 8
+        elif backend == 'opensandbox':
+            selection['limits'].update(cpus=0.5, memory_mb=256, workspace_quota_mb=8)
+            rejected = client.put(
+                '/api/v1/workspaces/current/sandbox',
+                headers=headers,
+                json={'backend': backend, 'limits': {'pids_limit': 32}},
+            )
+            assert rejected.status_code == 400 and 'pids_limit' in rejected.text
         else:
             selection['limits'].update(cpus=0.25, memory_mb=128, pids_limit=32)
         saved = _data(client.put('/api/v1/workspaces/current/sandbox', headers=headers, json=selection))
@@ -614,9 +648,10 @@ def test_registered_runner_persistent_grants_and_tcp_file_delivery(
     roundtrip()
     assert source_requests == ['/input.bin', '/input.bin'], source_requests
 
-    if backend == 'e2b':
+    if backend in {'e2b', 'opensandbox'}:
         sessions = _data(client.get('/api/v1/box/sessions', headers=headers))
         assert len(sessions) == 1
+        _provider_presence(sessions[0], True, runner_langbot_process.e2b_config)
         quota, files = _turn(client, bot_id, {'operation': 'exceed-quota'})
         result = quota.get('quota_result') or {}
         assert 'workspace quota exceeded' in (quota.get('error') or result.get('error', '')), quota

@@ -293,6 +293,11 @@ const ptBR = {
         'Os limites de recursos de cgroup do nsjail não estão prontos',
       isolation_unavailable:
         'Falha no isolamento de namespace, montagem ou rede do nsjail',
+      opensandbox_sdk_missing: 'Instale o SDK do OpenSandbox no Box Runtime',
+      opensandbox_authentication_failed:
+        'Falha na autenticação do OpenSandbox. Verifique a chave do serviço.',
+      opensandbox_profile:
+        'O OpenSandbox exige box.local.profile definido como network_extended',
       sdk_missing: 'O SDK do E2B não está instalado',
       missing_credentials: 'A chave de API do E2B está ausente',
       connection_failed:
