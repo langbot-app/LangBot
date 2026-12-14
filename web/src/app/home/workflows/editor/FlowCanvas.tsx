@@ -254,6 +254,7 @@ function Canvas() {
   const [nodes, setNodes] = useState<Node[]>(() => toNodes(graph, []));
   const [edgeId, setEdgeId] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tracedPort, setTracedPort] = useState<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
   // A pane below leaves too little height for the toolbar.
@@ -268,6 +269,27 @@ function Canvas() {
     position: { x: number; y: number };
     slot?: Slot;
   } | null>(null);
+
+  const onEdgeMouseEnter = useCallback((_: React.MouseEvent, edge: Edge) => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => {
+      setHovered(edge.id);
+      hoverTimer.current = null;
+    }, 100);
+  }, []);
+
+  const onEdgeMouseLeave = useCallback(() => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+    setHovered(null);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    },
+    [],
+  );
 
   // React Flow owns measuring and dragging; the graph owns what is on the canvas.
   useEffect(() => {
@@ -844,8 +866,8 @@ function Canvas() {
                 setEdgeId(null);
               }}
               onEdgeClick={(_, edge) => setEdgeId(edge.id)}
-              onEdgeMouseEnter={(_, edge) => setHovered(edge.id)}
-              onEdgeMouseLeave={() => setHovered(null)}
+              onEdgeMouseEnter={onEdgeMouseEnter}
+              onEdgeMouseLeave={onEdgeMouseLeave}
               onPaneClick={() => {
                 select(null);
                 setEdgeId(null);
