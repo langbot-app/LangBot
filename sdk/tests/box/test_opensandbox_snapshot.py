@@ -66,6 +66,26 @@ async def test_running_owner_is_reconciled_after_runtime_loss(active, tmp_path):
         await store.delete(manager, "profile")
 
 
+@pytest.mark.parametrize("warm", [0, 60])
+async def test_removal_guard_only_covers_kill_after_checkpoint(active, warm):
+    store, manager, info = active
+    guard = AsyncMock()
+
+    async def kill(sandbox_id):
+        assert sandbox_id == info.id and store.record["saved"]
+        guard.__aenter__.assert_awaited_once()
+        guard.__aexit__.assert_not_called()
+
+    manager.kill_sandbox.side_effect = kill
+    await store.finish(manager, info.id, warm, removal=guard)
+    if warm:
+        manager.kill_sandbox.assert_not_called()
+        guard.__aenter__.assert_not_called()
+    else:
+        manager.kill_sandbox.assert_awaited_once()
+        guard.__aexit__.assert_awaited_once()
+
+
 async def test_cold_restore_requires_matching_owner_network_and_service(
     active, tmp_path
 ):

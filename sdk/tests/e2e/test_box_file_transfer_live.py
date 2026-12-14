@@ -440,6 +440,21 @@ async def test_single_sandbox_file_transfer(live_network_box, monkeypatch):
 
     await _step("reject_oversize_upload", reject_oversize())
 
+    if _BACKEND == "opensandbox":
+        # Check both final chunks on a nonzero exit with no grace period or newline.
+        terminal = await client.execute(
+            box.spec.model_copy(
+                update={
+                    "cmd": 'python3 -c \'import sys; sys.stdout.write("o"*16384+"end"); '
+                    'sys.stderr.write("e"*16384+"tail"); sys.exit(17)\''
+                }
+            ),
+            action_context=context,
+        )
+        assert terminal.exit_code == 17
+        assert terminal.stdout == "o" * 16384 + "end"
+        assert terminal.stderr == "e" * 16384 + "tail"
+
 
 @pytest.mark.skipif(
     _BACKEND not in {"docker", "e2b", "opensandbox"},

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -121,6 +122,9 @@ async def test_runtime_reuses_private_session_and_bounds_output(provider):
         info = await runtime.create_session(spec(), action_context=_CONTEXT)
         assert info["image"] == "ci-python:1"
         assert info.get("host_path") is None and "private-service-key" not in str(info)
+        assert Sandbox.create.call_args.kwargs["env"] == {
+            "EXECD_API_GRACE_SHUTDOWN": "0s"
+        }
         assert Sandbox.create.call_args.kwargs["resource"] == {
             "cpu": "1.0",
             "memory": "512Mi",
@@ -188,6 +192,91 @@ async def test_interrupted_execution_retires_remote_session(provider, failure):
         await runtime.shutdown()
 
 
+async def test_command_drains_output_after_terminal_event(provider):
+    from opensandbox.models.execd import ExecutionHandlers
+
+    backend, remote, _ = provider
+    info = await backend.start_session(spec())
+
+    async def run(command, *, handlers: ExecutionHandlers, opts):
+        await handlers.on_stdout(SimpleNamespace(text="first"))
+        if handlers.on_execution_complete:
+            await handlers.on_execution_complete(
+                SimpleNamespace(execution_time_in_millis=1)
+            )
+        await asyncio.sleep(0)
+        await handlers.on_stdout(SimpleNamespace(text="last"))
+        await handlers.on_stderr(SimpleNamespace(text="tail"))
+        return SimpleNamespace(exit_code=0)
+
+    remote.commands.run.side_effect = run
+    try:
+        result = await backend.exec(info, spec())
+        assert (result.stdout, result.stderr, result.exit_code) == (
+            "firstlast",
+            "tail",
+            0,
+        )
+    finally:
+        await backend.stop_session(info)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="descriptor-relative helpers")
+def test_standalone_file_helpers_preserve_limits_and_link_checks(tmp_path):
+    from langbot_plugin.box.opensandbox_backend import _file_helper_source
+
+    ns = {}
+    exec(_file_helper_source(True), ns)
+    root = str(tmp_path)
+    name = "subdir/with 'quotes'.bin"
+    ns["write_workspace_file"](root, name, b"test", 4)
+    ns = {}
+    exec(_file_helper_source(False), ns)
+    read = ns["read_workspace_file"]
+    assert read(root, name, 4) == b"test"
+    with pytest.raises(ValueError, match="size limit"):
+        read(root, name, 3)
+    (tmp_path / "alias").symlink_to(tmp_path / name)
+    with pytest.raises(OSError):
+        read(root, "alias", 4)
+
+
+async def test_removal_waits_for_peer_streams_and_releases_cancelled_waiters(provider):
+    backend, remote, _ = provider
+    info = await backend.start_session(spec())
+    async with backend._streams.enter(backend._removals, 1):
+        # Data calls do not block each other.
+        assert (await backend.exec(info, spec())).ok
+        stopping = asyncio.create_task(backend.stop_session(info))
+        await asyncio.sleep(0)
+        remote.kill.assert_not_called()
+    await stopping
+    remote.kill.assert_awaited_once()
+    assert backend._removals.idle.is_set()
+
+    info = await backend.start_session(spec())
+    async with backend._removals.enter(backend._streams, 1):
+        remote.commands.run.reset_mock()
+        pending = asyncio.create_task(backend.exec(info, spec()))
+        await asyncio.sleep(0)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        remote.commands.run.assert_not_called()
+    assert backend._streams.idle.is_set()
+    assert (await backend.exec(info, spec())).ok
+    await backend.stop_session(info)
+
+
+async def test_interrupted_session_does_not_wait_for_peer_data(provider):
+    backend, remote, _ = provider
+    info = await backend.start_session(spec())
+    backend._clients[info.backend_session_id].interrupted = True
+    async with backend._streams.enter(backend._removals, 1):
+        await asyncio.wait_for(backend.stop_session(info), 0.25)
+    remote.kill.assert_awaited_once()
+
+
 async def test_transfer_bounds_lease_and_stop_retry(provider):
     backend, remote, _ = provider
     info = await backend.start_session(spec())
@@ -240,11 +329,19 @@ async def test_workspace_routes_are_operator_bound_and_probe_cache_is_isolated(
                     "image": "worker-image:1",
                     "egress_mode": "dns+nft",
                 },
+                "peer": {
+                    "url": "https://worker.example/",
+                    "api_key_file": str(other_key),
+                    "image": "other:1",
+                },
             }
         )
     )
     monkeypatch.setenv("LANGBOT_OPENSANDBOX_WORKSPACES_FILE", str(routes))
     backend = OpenSandboxBackend(_LOG)
+    tenant = backend.for_workspace(_CONTEXT.workspace_uuid)
+    assert backend._streams is not tenant._streams
+    assert backend.for_workspace("peer")._removals is tenant._removals
     runtime = BoxRuntime(_LOG, backends=[backend])
     runtime.init({"backend": "opensandbox"})
     try:

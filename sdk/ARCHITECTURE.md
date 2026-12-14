@@ -605,10 +605,19 @@ Box can execute through multiple sandbox backends:
 - E2B for remote cloud sandboxes.
 - OpenSandbox for explicitly selected remote sessions. Only Box Runtime
   reads its service key file and resolves the image. The optional SDK streams
-  bounded command output. Timeouts, cancellation and interrupted streams retire
-  the sandbox. The provider lease bounds orphan lifetime after a crash.
+  bounded command output. New sandboxes set `EXECD_API_GRACE_SHUTDOWN=0s`
+  to remove execd's post-command delay. Box applies a static network policy
+  before execution and still reads the entire foreground stream through EOF.
+  Within a Runtime, calls to the same service can run concurrently. For Docker
+  deployments that stall peer streams during container removal, normal removal
+  waits up to 500 ms for current data calls and incoming data calls wait up to
+  one second for active removals. These are bounded scheduling hints. They
+  never replay commands, gate warm pauses or delay an interrupted session's kill.
+  Timeouts, cancellation and interrupted streams retire the sandbox.
+  The provider lease bounds orphan lifetime after a crash.
   Transfers stage bytes outside the command user's workspace and use the same
-  descriptor-relative helpers as local Box. Verified artifacts are atomically
+  descriptor-relative helpers as local Box. Single-file transfers send only
+  the functions needed for that direction. Verified artifacts are atomically
   published as root-owned read-only trees.
   With `workspace_storage.provider=opensandbox` and the process-level
   `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1` opt-in, Box provisions one Docker

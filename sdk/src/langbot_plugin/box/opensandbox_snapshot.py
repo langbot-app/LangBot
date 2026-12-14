@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -182,7 +183,7 @@ class SnapshotStore:
             current=ref,
         )
 
-    async def _finish(self, manager, *, warm_seconds=0, purge=False):
+    async def _finish(self, manager, *, warm_seconds=0, purge=False, removal=None):
         info = await self._live(manager)
         if (
             info is None
@@ -199,7 +200,8 @@ class SnapshotStore:
                 await manager.renew_sandbox(info.id, dt.timedelta(seconds=warm_seconds))
                 await self.update(warm_until=time.time() + warm_seconds)
             else:
-                await manager.kill_sandbox(info.id)
+                async with removal or contextlib.nullcontext():
+                    await manager.kill_sandbox(info.id)
         if not warm_seconds or purge:
             await self.update(live=None, warm_until=0)
         await self._retire_previous(manager)
@@ -266,10 +268,12 @@ class SnapshotStore:
             raise BoxSessionConflictError(_CONFLICT)
         await self.update(creating=None, live=sandbox.id, saved=False)
 
-    async def finish(self, manager, sandbox_id: str, warm_seconds: int):
+    async def finish(
+        self, manager, sandbox_id: str, warm_seconds: int, *, removal=None
+    ):
         if self.record.get("live") != sandbox_id:
             raise BoxSessionConflictError(_CONFLICT)
-        await self._finish(manager, warm_seconds=warm_seconds)
+        await self._finish(manager, warm_seconds=warm_seconds, removal=removal)
 
     async def delete(self, manager, profile: str):
         self.record = await run_blocking_with_backpressure(self.load)

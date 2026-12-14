@@ -7,13 +7,13 @@ import contextlib
 import copy
 import dataclasses
 import datetime as dt
+import functools
 import hashlib
 import inspect
 import json
 import logging
 import os
 from pathlib import Path
-import shlex
 import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -60,6 +60,21 @@ _SETUP = (
 _DROP_USER = f"os.setgroups([])\nos.setgid({_UID})\nos.setuid({_UID})\n"
 
 
+@functools.lru_cache(maxsize=2)
+def _file_helper_source(write: bool) -> str:
+    """Send the same descriptor-based checks without booting the archive stack."""
+    operations = [
+        file_io._require_descriptor_io,
+        file_io._parent_directory,
+        file_io.read_workspace_file,
+    ]
+    imports = "import contextlib, os, stat\n"
+    if write:
+        imports += "import hashlib, uuid\n"
+        operations.append(file_io.write_workspace_file)
+    return imports + "\n".join(inspect.getsource(op) for op in operations) + "\n"
+
+
 @dataclasses.dataclass
 class _Remote:
     sandbox: Sandbox
@@ -102,6 +117,40 @@ class _Output:
         return BaseSandboxBackend._clip_captured_bytes(bytes(self.data), self.total)
 
 
+class _Activity:
+    """Group concurrent calls of one kind on one service within this Runtime."""
+
+    def __init__(self):
+        self.count = 0
+        self.idle = asyncio.Event()
+        self.idle.set()
+
+    @contextlib.asynccontextmanager
+    async def enter(self, other: _Activity, budget: float):
+        # Docker bridge teardown can stall an unrelated in-flight execd stream.
+        # Don't serialize peers or wait indefinitely on a long-running command.
+        if other.count and budget:
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(other.idle.wait(), budget)
+        self.count += 1
+        self.idle.clear()
+        try:
+            yield
+        finally:
+            self.count -= 1
+            if not self.count:
+                self.idle.set()
+
+
+def _data_call(method):
+    @functools.wraps(method)
+    async def wrapped(self, *args, **kwargs):
+        async with self._streams.enter(self._removals, 1.0):
+            return await method(self, *args, **kwargs)
+
+    return wrapped
+
+
 class OpenSandboxBackend(BaseSandboxBackend):
     name = "opensandbox"
     content_addressed_mounts = True
@@ -126,6 +175,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
         self._clients: dict[str, _Remote] = {}
         self._reason = "environment_unavailable"
         self._metrics = os.environ.get("LANGBOT_OPENSANDBOX_METRICS") == "1"
+        self._streams, self._removals = _Activity(), _Activity()
         self._profiles: dict[str, OpenSandboxBackend] = {}
         path = os.environ.get("LANGBOT_OPENSANDBOX_WORKSPACES_FILE")
         if path:
@@ -137,6 +187,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
             profiles = json.loads(path.read_text(encoding="utf8"))
             if not isinstance(profiles, dict):
                 raise ValueError
+            groups = {self.url.rstrip("/"): (self._streams, self._removals)}
             for workspace, entry in profiles.items():
                 if (
                     not workspace
@@ -157,6 +208,10 @@ class OpenSandboxBackend(BaseSandboxBackend):
                     entry["api_key_file"],
                     entry["image"],
                 )
+                endpoint = child.url.rstrip("/")
+                if endpoint not in groups:
+                    groups[endpoint] = _Activity(), _Activity()
+                child._streams, child._removals = groups[endpoint]
                 self._profiles[workspace] = child
         except (OSError, ValueError):
             raise BoxValidationError(
@@ -351,6 +406,10 @@ class OpenSandboxBackend(BaseSandboxBackend):
                 sandbox = await Sandbox.create(
                     None if snapshot else image,
                     snapshot_id=snapshot,
+                    # execd otherwise sleeps 200 ms after the terminal event.
+                    # Box applies a static policy before running any command.
+                    # Keep draining SSE through EOF, including trailing output.
+                    env={"EXECD_API_GRACE_SHUTDOWN": "0s"},
                     connection_config=connection,
                     volumes=volumes,
                     network_policy=network_policy,
@@ -379,7 +438,8 @@ class OpenSandboxBackend(BaseSandboxBackend):
                     raise BoxValidationError(
                         "OpenSandbox did not apply network-off policy"
                     )
-            await self._python(sandbox, _SETUP)
+            async with self._streams.enter(self._removals, 1.0):
+                await self._python(sandbox, _SETUP)
             now = dt.datetime.now(dt.timezone.utc)
             info = BoxSessionInfo(
                 session_id=spec.session_id,
@@ -494,6 +554,9 @@ class OpenSandboxBackend(BaseSandboxBackend):
             remote.sample.cancel()
             await asyncio.gather(remote.sample, return_exceptions=True)
             remote.sample = None
+        # Interrupted commands must be retired immediately. For snapshots only
+        # guard actual removal, never the checkpoint or warm pause.
+        removal = self._removals.enter(self._streams, 0 if remote.interrupted else 0.5)
         if remote.store and not session._durable_purge:
             from opensandbox import SandboxManager
 
@@ -505,6 +568,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
                         manager,
                         sandbox.id,
                         0 if remote.interrupted else self.warm_seconds,
+                        removal=removal,
                     )
             except Exception as exc:
                 self._timing("checkpoint", sandbox.id, started, type(exc).__name__)
@@ -518,7 +582,8 @@ class OpenSandboxBackend(BaseSandboxBackend):
             self._clients.pop(sandbox.id, None)
             return
         try:
-            await asyncio.wait_for(sandbox.kill(), timeout=15)
+            async with removal:
+                await asyncio.wait_for(sandbox.kill(), timeout=15)
         except Exception as exc:
             if getattr(exc, "status_code", None) != 404:
                 # Runtime fences the session and retries with the same client.
@@ -528,6 +593,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
         await sandbox.close()
         self._clients.pop(sandbox.id, None)
 
+    @_data_call
     async def exec(self, session: BoxSessionInfo, spec: BoxSpec) -> BoxExecutionResult:
         self._validate(spec)
         from opensandbox.models.execd import ExecutionHandlers, RunCommandOpts
@@ -594,7 +660,8 @@ class OpenSandboxBackend(BaseSandboxBackend):
         """Run trusted helpers with isolated imports, never interpolate shell arguments."""
         try:
             result = await asyncio.wait_for(
-                sandbox.commands.run("python3 -I -c " + shlex.quote(script)), timeout=30
+                sandbox.commands.run(["python3", "-I", "-S", "-c", script]),
+                timeout=30,
             )
         except Exception:
             raise BoxError("OpenSandbox workspace operation failed") from None
@@ -657,6 +724,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
             except Exception:
                 self.logger.warning("OpenSandbox artifact staging cleanup failed")
 
+    @_data_call
     async def check_workspace_quota(
         self, session: BoxSessionInfo, limit: int, max_entries: int, phase: str
     ) -> None:
@@ -701,6 +769,7 @@ class OpenSandboxBackend(BaseSandboxBackend):
     ) -> bytes:
         return await self._transfer(session, path, max_bytes, archive=True)
 
+    @_data_call
     async def _transfer(
         self,
         session: BoxSessionInfo,
@@ -721,12 +790,16 @@ class OpenSandboxBackend(BaseSandboxBackend):
         # Only the trusted helper and execd can access the temporary file. All
         # operations inside the workspace run as the same UID as user commands.
         staging = "/root/.langbot-transfer-" + uuid.uuid4().hex
-        script = inspect.getsource(file_io) + "\n"
+        script = (
+            inspect.getsource(file_io) + "\n"
+            if archive
+            else _file_helper_source(content is not None)
+        )
         try:
             if content is not None:
                 await sandbox.files.write_file(staging, content, mode=600)
                 script += (
-                    f"import hashlib\ncontent = read_workspace_file('/root', {os.path.basename(staging)!r}, {max_bytes})\n"
+                    f"content = read_workspace_file('/root', {os.path.basename(staging)!r}, {max_bytes})\n"
                     f"if hashlib.sha256(content).hexdigest() != {hashlib.sha256(content).hexdigest()!r}: raise ValueError()\n"
                     + _DROP_USER
                     + f"write_workspace_file({_ROOT!r}, {relative!r}, content, {max_bytes})"
