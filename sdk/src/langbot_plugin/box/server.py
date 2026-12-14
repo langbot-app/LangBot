@@ -472,6 +472,11 @@ class BoxServerHandler(Handler):
         self._register_actions()
         self._wrap_tenant_actions_with_generation_fence()
 
+    def _record_action_failure(self, action_name: str, exc: BaseException) -> None:
+        counts = getattr(self._runtime, "event_counts", None)
+        if counts is not None:
+            counts.add(f"action_failed.{action_name}.{type(exc).__name__}")
+
     def _wrap_tenant_actions_with_generation_fence(self) -> None:
         for action, action_handler in tuple(self.actions.items()):
             if (
@@ -1355,6 +1360,10 @@ async def handle_readyz(request: web.Request) -> web.Response:
     runtime: BoxRuntime = request.app[_APP_RUNTIME_KEY]
     readiness = dict(await runtime.get_readiness())
     readiness["resources"] = _runtime_resource_stats(runtime)
+    try:
+        readiness["facts"] = await runtime.get_runtime_facts()
+    except Exception as exc:  # facts are diagnostic and never decide readiness
+        readiness["facts"] = {"error": type(exc).__name__}
     return web.json_response(
         readiness,
         status=200 if readiness.get("ready") else 503,

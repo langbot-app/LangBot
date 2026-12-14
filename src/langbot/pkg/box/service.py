@@ -179,6 +179,14 @@ class BoxService:
         self._usage_report_task: asyncio.Task | None = None
         self._usage_offset = 0
         self._metering_ready = False
+        # Aggregate usage-delivery counters for the Cloud runtime ops channel.
+        self._usage_stats: dict[str, object] = {
+            'flushes': 0,
+            'acked_total': 0,
+            'failures': 0,
+            'last_acked_at': None,
+            'last_error': None,
+        }
 
     @functools.cached_property
     def assistant(self):
@@ -519,10 +527,17 @@ class BoxService:
                 await asyncio.sleep(30)
                 if self._closing:
                     break
-                await self.flush_cloud_sandbox_usage()
+                acked = await self.flush_cloud_sandbox_usage()
+                self._usage_stats['flushes'] += 1
+                self._usage_stats['last_error'] = None
+                if acked:
+                    self._usage_stats['acked_total'] += acked
+                    self._usage_stats['last_acked_at'] = _dt.datetime.now(_UTC).isoformat()
             except asyncio.CancelledError:
                 break
             except Exception as err:
+                self._usage_stats['failures'] += 1
+                self._usage_stats['last_error'] = type(err).__name__
                 self.ap.logger.warning(f'Cloud sandbox usage report failed ({type(err).__name__})')
 
     async def _require_validated_workspace_sandbox(
@@ -2584,6 +2599,39 @@ class BoxService:
         if self._cloud_managed:
             return self._admission_policy is not None and selected == self._admission_policy.required_backend
         return selected == 'docker'
+
+    def runtime_readiness_url(self) -> str | None:
+        """HTTP readiness URL of an external Box Runtime, or None for stdio."""
+
+        connector = self._runtime_connector
+        if connector is None or not self._enabled or not connector.uses_websocket():
+            return None
+        return f'{connector.ws_relay_base_url.rstrip("/")}/readyz'
+
+    def runtime_ops_summary(self) -> dict:
+        """Instance-level Core view of Box for the Cloud ops channel, without tenant data."""
+
+        error_types = collections.Counter(str(error.get('type') or 'unknown') for error in self._recent_errors)
+        backend_info = self._runtime_backend_info or {}
+        return {
+            'enabled': self._enabled,
+            'available': self._available,
+            'reconnecting': self._reconnecting,
+            'connector_error': self._connector_error[:200] if self._connector_error else None,
+            'managed_admission_required': self._cloud_managed,
+            'admission_required_backend': (
+                self._admission_policy.required_backend if self._admission_policy is not None else None
+            ),
+            'profile': getattr(self.profile, 'name', None),
+            'runtime_backend': backend_info.get('name'),
+            'runtime_max_sessions': self._runtime_max_sessions,
+            'metering_ready': self._metering_ready,
+            'usage_reporting': dict(self._usage_stats),
+            'recent_errors': {
+                'buffered': len(self._recent_errors),
+                'by_type': dict(error_types),
+            },
+        }
 
     async def get_backend_status(self) -> dict:
         """Return instance-level backend readiness without tenant resource data."""

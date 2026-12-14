@@ -76,6 +76,7 @@ from .models import (
     SandboxUsageRecord,
 )
 from .usage import SandboxUsageOutbox
+from .facts import BoundedCounter
 from .tenancy import (
     box_namespace,
     box_runtime_namespace,
@@ -444,6 +445,8 @@ class BoxRuntime:
         self._revoked_admission_revisions: dict[tuple[str, str], int] = {}
         self._readiness_cache: tuple[float, dict] | None = None
         self.event_loop_monitor = EventLoopLagMonitor()
+        self.started_at = dt.datetime.now(dt.timezone.utc)
+        self.event_counts = BoundedCounter()
         self._refresh_admission_policy()
 
     def _create_e2b_backend(self, logger: logging.Logger) -> "E2BSandboxBackend | None":
@@ -2919,6 +2922,106 @@ done
 
     # ── Observability ─────────────────────────────────────────────────
 
+    async def get_runtime_facts(self) -> dict:
+        """Return aggregate operator facts without Workspace or sandbox identifiers."""
+
+        from ..version import __version__
+
+        now = dt.datetime.now(dt.timezone.utc)
+        sessions = [session for session in self._sessions.values()]
+        by_source: collections.Counter[str] = collections.Counter()
+        by_backend: collections.Counter[str] = collections.Counter()
+        by_network: collections.Counter[str] = collections.Counter()
+        oldest_age = 0.0
+        max_idle = 0.0
+        cpus_total = 0.0
+        memory_total = 0
+        needs_resume = persistent = closing = recovering = 0
+        for session in sessions:
+            info = session.info
+            by_source[info.credential_source] += 1
+            by_backend[info.backend_name] += 1
+            by_network[str(getattr(info.network, "value", info.network))] += 1
+            oldest_age = max(oldest_age, (now - info.created_at).total_seconds())
+            max_idle = max(max_idle, (now - info.last_used_at).total_seconds())
+            cpus_total += float(info.cpus or 0)
+            memory_total += int(info.memory_mb or 0)
+            needs_resume += int(session.needs_resume)
+            persistent += int(info.persistent)
+            closing += int(session.closing)
+            recovering += int(session.recovery_owner is not None)
+
+        outbox_pending: int | None
+        outbox_error: str | None = None
+        try:
+            outbox_pending = await asyncio.to_thread(self._usage_outbox.pending_count)
+        except Exception as exc:
+            outbox_pending = None
+            outbox_error = type(exc).__name__
+
+        grant_expiries = [grant.expires_at for grant in self._admission_grants.values()]
+        policy = self._admission_policy
+        backend = self._backend
+        backend_counts = getattr(backend, "event_counts", None)
+        return {
+            "sdk_version": __version__,
+            "started_at": self.started_at.isoformat(),
+            "uptime_sec": round((now - self.started_at).total_seconds(), 1),
+            "backend": backend.name if backend is not None else None,
+            "session_ttl_sec": self.session_ttl_sec,
+            "limits": {
+                "max_sessions": self.max_sessions,
+                "max_managed_processes": self.max_managed_processes,
+                "max_completed_processes": self.max_completed_processes,
+                "max_admission_records": self.max_admission_records,
+                "max_rpc_file_bytes": self.max_rpc_file_bytes,
+                "max_workspace_entries": self.max_workspace_entries,
+            },
+            "admission": {
+                "required": bool(policy.required),
+                "required_backend": policy.required_backend
+                if policy.required
+                else None,
+                "max_sessions_per_grant": policy.max_sessions,
+                "max_managed_processes_per_grant": policy.max_managed_processes,
+                "max_grant_ttl_sec": policy.max_grant_ttl_sec,
+                "max_timeout_sec": policy.max_timeout_sec,
+                "cpus": policy.cpus,
+                "memory_mb": policy.memory_mb,
+                "pids_limit": policy.pids_limit,
+                "workspace_quota_mb": policy.workspace_quota_mb,
+                "config_error": self._admission_config_error is not None,
+                "grants": len(self._admission_grants),
+                "grants_expiring_within_60s": sum(
+                    1
+                    for expires in grant_expiries
+                    if (expires - now).total_seconds() <= 60
+                ),
+                "revoked_records": len(self._revoked_admission_revisions),
+            },
+            "sessions": {
+                "total": len(sessions),
+                "by_credential_source": dict(by_source),
+                "by_backend": dict(by_backend),
+                "by_network": dict(by_network),
+                "needs_resume": needs_resume,
+                "persistent": persistent,
+                "closing": closing,
+                "recovering": recovering,
+                "oldest_age_sec": round(oldest_age, 1),
+                "max_idle_sec": round(max_idle, 1),
+                "cpus_allocated": round(cpus_total, 3),
+                "memory_mb_allocated": memory_total,
+            },
+            "usage_outbox": {"pending": outbox_pending, "error": outbox_error},
+            "counters": self.event_counts.snapshot(),
+            "backend_counters": (
+                backend_counts.snapshot()
+                if isinstance(backend_counts, BoundedCounter)
+                else {}
+            ),
+        }
+
     async def get_readiness(self, *, force: bool = False) -> dict:
         """Return process readiness, including strict managed-mode guarantees."""
 
@@ -3795,6 +3898,9 @@ done
                                 or admission_error is not None
                             )
                             self._sessions[spec.session_id] = runtime_session
+                            self.event_counts.add(
+                                f"session.started.{runtime_session.info.credential_source}"
+                            )
                             if (
                                 not runtime_session.info.persistent
                                 or runtime_idle_ttl is not None
@@ -4068,6 +4174,9 @@ done
                 and self._session_leases.get(session_id, 0) <= 0
                 and not any(mp.is_running for mp in session.managed_processes.values())
             ):
+                self.event_counts.add(
+                    f"session.idle_expired.{session.info.credential_source}"
+                )
                 if session.info.credential_source == "platform":
                     self.logger.info(
                         "box_e2b_idle_expiry sandbox_ref=%s idle_sec=%.1f "
@@ -4268,6 +4377,10 @@ done
             return closing_task
 
         runtime_session = self._sessions.pop(session_id, None)
+        if runtime_session is not None:
+            self.event_counts.add(
+                f"session.close_started.{runtime_session.info.credential_source}"
+            )
         self._expirable_session_ids.discard(session_id)
         self._managed_process_session_ids.discard(session_id)
         if runtime_session is not None:

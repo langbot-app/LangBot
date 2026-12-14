@@ -2299,3 +2299,34 @@ async def test_bound_generation_rejects_recreated_box_with_reused_backend_name(l
         assert backend.started_sessions == 2
     finally:
         await runtime.shutdown()
+
+
+@pytest.mark.anyio
+async def test_runtime_facts_aggregate_sessions_without_identifiers(logger, tmp_path):
+    backend = FakeBackend(logger)
+    with mock.patch("os.getenv", return_value=""):
+        runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / "box")
+        await runtime.create_session(_make_spec("facts-a"), action_context=_CTX)
+        await runtime.create_session(_make_spec("facts-a"), action_context=_CTX)
+        facts = await runtime.get_runtime_facts()
+
+    assert facts["sessions"]["total"] == 1
+    assert facts["sessions"]["by_credential_source"] == {"local": 1}
+    assert facts["sessions"]["memory_mb_allocated"] > 0
+    assert facts["counters"] == {"session.started.local": 1}
+    assert facts["usage_outbox"] == {"pending": 0, "error": None}
+    assert facts["admission"]["required"] is False
+    assert facts["uptime_sec"] >= 0
+    serialized = json.dumps(facts)
+    assert "facts-a" not in serialized
+    assert "workspace" not in json.dumps(facts["sessions"])
+
+
+def test_bounded_counter_caps_distinct_keys():
+    from langbot_plugin.box.facts import BoundedCounter
+
+    counter = BoundedCounter(max_keys=2)
+    for key in ("a", "b", "c", "d", "a"):
+        counter.add(key)
+
+    assert counter.snapshot() == {"a": 2, "b": 1, "other": 2}

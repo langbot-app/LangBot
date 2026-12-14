@@ -35,6 +35,12 @@ class SandboxUsageOutbox:
                 (record.event_id, record.model_dump_json()),
             )
 
+    def pending_count(self) -> int:
+        if not self.path.exists():
+            return 0
+        with self._connection() as db:
+            return int(db.execute("SELECT count(*) FROM pending").fetchone()[0])
+
     def peek(self, limit: int, offset: int) -> list[dict]:
         with self._connection() as db:
             rows = db.execute(
