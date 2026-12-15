@@ -35,6 +35,22 @@ def _datetime_to_epoch(value: datetime.datetime | None) -> int | None:
     return int(value.timestamp())
 
 
+def _ledger_conversation_ids(conversation_id: str) -> list[str]:
+    """Return the event-log conversation IDs a run's conversation may own.
+
+    Per-member group sessions (``groupmember_<n>_<group>_<sender>``) write
+    their message rows under the shared ``group_<group>`` ledger ID (see
+    ``AgentEventEnvelope.ledger_conversation_id``), while the run keeps the
+    member-scoped ID in its authorization.
+    """
+    from ...persistence.session_summary_contract import parse_group_member_id
+
+    member = parse_group_member_id(conversation_id)
+    if member:
+        return [conversation_id, f'group_{member[0]}']
+    return [conversation_id]
+
+
 class EventLogStore:
     """Store for EventLog records.
 
@@ -426,7 +442,7 @@ class EventLogStore:
             if run_id is not None:
                 query = query.where(self._steering_field('delivery_run_id') == run_id)
             if conversation_id is not None:
-                query = query.where(EventLog.conversation_id == conversation_id)
+                query = query.where(EventLog.conversation_id.in_(_ledger_conversation_ids(conversation_id)))
             if workspace_id is not None:
                 query = query.where(EventLog.workspace_id == workspace_id)
             result = await session.execute(query)
