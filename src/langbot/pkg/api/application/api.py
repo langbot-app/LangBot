@@ -83,17 +83,18 @@ class ApplicationAPI:
     def operation_catalog(self) -> list[dict]:
         return [spec.as_dict() for spec in self._operations.values()]
 
-    def operation(self, operation_id: str, *, streaming: bool = False) -> Operation:
-        """Return a registered operation for transport-specific registration."""
-
-        return self._operation(operation_id, streaming)
-
-    def _operation(self, operation_id, streaming):
+    def lookup_operation(self, operation_id: str) -> Operation:
+        """Look up either mode without generating schemas or granting access."""
         spec = self._operations.get(operation_id)
         if spec is None:
             raise ApplicationAPIException(
                 ApplicationAPIError('unknown_operation', 'Unknown application operation', 404)
             )
+        return spec
+
+    def operation(self, operation_id: str, *, streaming: bool = False) -> Operation:
+        """Return a registered operation for the requested execution mode."""
+        spec = self.lookup_operation(operation_id)
         if spec.streaming != streaming:
             raise ApplicationAPIException(
                 ApplicationAPIError('invalid_execution_mode', 'Use the operation execution mode', 400)
@@ -156,7 +157,7 @@ class ApplicationAPI:
             ) from exc
 
     async def execute(self, operation_id: str, context: RequestContext, input: dict | Input):
-        spec = self._operation(operation_id, streaming=False)
+        spec = self.operation(operation_id, streaming=False)
         observed_at = time.monotonic()
         payload = None
         started = False
@@ -181,7 +182,7 @@ class ApplicationAPI:
             await self._record(spec, context, observed_at, payload, outcome=outcome, status=status, started=started)
 
     async def stream(self, operation_id: str, context: RequestContext, input: dict | Input):
-        spec = self._operation(operation_id, streaming=True)
+        spec = self.operation(operation_id, streaming=True)
         observed_at = time.monotonic()
 
         async def produce():

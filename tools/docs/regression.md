@@ -26,6 +26,10 @@ inbound context checks, including any executor wait. `rpc.server` starts after
 these checks. Join the receiver's spans by process, Run, direction, RPC hash
 and time window. Exclude truncated calls from whole-trip breakdowns and
 report timeouts and pairing coverage separately.
+`rpc.encode` includes executor waits or the inline path's scheduling yield.
+The nested `rpc.encode_inline` measures just the serialization of a bounded
+Core reply. Match its parent to count inline replies. Do not add its time to
+the enclosing encode span.
 `loop.ready_sample` measures how long a callback enqueued at the start of a ledger read waits
 for an event-loop turn. This is a scheduling sample. It overlaps the read and cannot be added
 to SQL time or used to estimate total suspension time.
@@ -33,6 +37,24 @@ to SQL time or used to estimate total suspension time.
 * `summary.md` and `summary.json` group measurements by phase and scenario. Failed requests and requests
   without a Run are separate, overlapping counts. Each successful, timed Run with any in-window span
   counts as matched. Check first-delta coverage, role coverage and loss markers before comparing timings.
+  Each `phases[].gc` compares LocalAgent cancellation checks that overlap a Core full collection with
+  those outside one. Compare **timeouts per check** and check P99 in the two groups. A long check is
+  more likely to overlap a pause, so overlap alone cannot establish the cause of a timeout.
+  The phase spans the first dispatch through the last response of the successful, timed Runs.
+  It counts each Core `gc.pause` (`gen2` or `maintenance`) once, even across concurrent requests.
+  A check counts once even across several pauses. Touching endpoints do not overlap.
+  Each timeout is paired to its parent `agent.cancel_poll` within the same Run. Its check ends
+  when the timeout is recorded, excluding subsequent RPC cancellation and cleanup.
+  Only checks fully covered by `gc.coverage` from one Core process enter the two groups.
+  With partial coverage, phase totals are unknown and the groups use only covered checks.
+  Missing coverage, lost records and missing checks can leave both groups unknown (`null`).
+  Check the uncovered request, check and timeout counts and the number of Runs without any observed
+  checks before comparing results. GC coverage does not change HTTP outcomes or first-delta completeness.
+  The Core health snapshot also exposes per-generation counts, reclaimed objects and elapsed
+  time in `resources.gc.process.gen0`, `gen1` and `gen2` even without tracing. These counters include
+  explicit collections. The original top-level GC counters still describe Core maintenance alone.
+  The trace records a maintenance collection once, as `maintenance`. Other generation 2 collections
+  include both interpreter-triggered and externally requested GC.
 * `runs.jsonl` stores each operation as `[calls, covered_ms]` for each successful request with a Run.
   `first_delta_ms` measures dispatch through Core receipt of the first `message.delta`. It is null unless
   Core preparation precedes invocation and that invocation contains LocalAgent assembly followed by

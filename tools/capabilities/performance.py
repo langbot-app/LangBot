@@ -1,5 +1,6 @@
 """Join opt-in local spans to measured traffic without exposing requests or SQL."""
 
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 import hashlib
 import json
@@ -76,9 +77,10 @@ def _measurements(root, warnings):
     return requests, phases
 
 
-def _spans(files, warnings):
+def _spans(files, warnings, gc_events=None):
     for path in files:
         for row in _rows(path):
+            is_gc = row.get('role') == 'core' and row.get('name') in ('gc.pause', 'gc.coverage')
             if row.get('incomplete'):
                 warnings['incomplete_stream'] += 1
             elif not (
@@ -93,7 +95,21 @@ def _spans(files, warnings):
                 and type(row.get('duration_ns')) is int
                 and row['duration_ns'] >= 0
             ):
-                warnings['invalid_span'] += 1
+                warnings['invalid_gc' if is_gc else 'invalid_span'] += 1
+            elif is_gc:
+                # Process intervals must never inherit a request through a shared trace.
+                if (
+                    type(row.get('pid')) is not int
+                    or row['pid'] <= 0
+                    or not row['duration_ns']
+                    or (
+                        row['name'] == 'gc.pause'
+                        and row.get('operation') not in ('gen0', 'gen1', 'gen2', 'maintenance')
+                    )
+                ):
+                    warnings['invalid_gc'] += 1
+                elif gc_events is not None:
+                    gc_events.append(row)
             else:
                 yield row
 
@@ -170,6 +186,77 @@ def _case(requests, data, ids):
     )
 
 
+def _gc_summary(successes, windows, polls, timeouts, core_pids, events, lost):
+    """Compare observed LocalAgent polls against the single Core process on this host."""
+    start = min((a for a, _ in windows), default=0)
+    end = max((b for _, b in windows), default=0)
+    intervals, gaps, pauses = [], [], set()
+    pids = set(core_pids)
+    for row in events:
+        left = row['start_ns']
+        right = left + row['duration_ns']
+        if left >= end or right <= start or left == right:
+            continue
+        pids.add(row['pid'])
+        if row['name'] == 'gc.coverage':
+            (intervals if row.get('outcome') == 'ok' else gaps).append((left, right))
+        elif row.get('operation') in ('gen2', 'maintenance'):
+            pauses.add((left, right))
+
+    coverage = []
+    if not lost and len(pids) == 1:
+        for left, right in sorted(intervals):
+            if coverage and left <= coverage[-1][1]:
+                coverage[-1] = (coverage[-1][0], max(coverage[-1][1], right))
+            else:
+                coverage.append((left, right))
+
+    def covered(a, b):
+        i = bisect_right(coverage, (a, math.inf)) - 1
+        return i >= 0 and coverage[i][1] >= b and not any(left < b and right > a for left, right in gaps)
+
+    complete = bool(windows) and len(windows) == successes and covered(start, end)
+    uncovered_runs = successes - sum(covered(a, b) for a, b in windows)
+    starts = sorted(a for a, _ in pauses)
+    ends = sorted(b for _, b in pauses)
+    durations = {True: [], False: []}
+    timed_out = Counter()
+    pending = {(run, parent): stop for run, parent, stop in timeouts if isinstance(parent, str) and parent}
+    for run, span, a, b in polls:
+        # The parent also includes cancelling and draining the unfinished RPC.
+        # A pause during cleanup cannot have caused the earlier timeout.
+        timeout = pending.pop((run, span), None) if isinstance(span, str) else None
+        if timeout is not None:
+            b = min(b, timeout)
+        if b <= a or a < start or b > end or not covered(a, b):
+            continue
+        # A pause ending exactly at the poll start or starting at its end is disjoint.
+        overlaps = bisect_left(starts, b) > bisect_right(ends, a)
+        durations[overlaps].append((b - a) / 1e6)
+        if timeout is not None:
+            timed_out[overlaps] += 1
+    observed = sum(map(len, durations.values()))
+
+    def group(overlaps):
+        if not observed:
+            return None
+        values = durations[overlaps]
+        return dict(checks=len(values), timeouts=timed_out[overlaps], p99_ms=_quantile(values, 99))
+
+    state = 'complete' if complete else 'partial' if observed or uncovered_runs < successes else 'unknown'
+    return dict(
+        coverage=state,
+        uncovered_runs=uncovered_runs,
+        runs_without_checks=successes - len({run for run, *_ in polls}),
+        uncovered_checks=len(polls) - observed,
+        uncovered_timeouts=len(timeouts) - sum(timed_out.values()),
+        full_pauses=len(pauses) if complete else None,
+        max_pause_ms=round(max(b - a for a, b in pauses) / 1e6, 3) if complete and pauses else None,
+        overlap=group(True),
+        no_overlap=group(False),
+    )
+
+
 def _markdown(result):
     lines = ['# Endurance performance', '', 'Stage times include children. Overlapping stages must not be added.', '']
     state = 'complete' if result['diagnostics_complete'] else 'incomplete'
@@ -180,6 +267,22 @@ def _markdown(result):
             f'- {phase["phase"]} · {phase["ok"]} successful / {phase["sent"]} sent / {phase["planned"]} planned'
             f' · {phase["failed"]} failed · {phase["without_run"]} without Run'
         )
+        gc = phase['gc']
+        pauses = 'unknown' if gc['full_pauses'] is None else str(gc['full_pauses'])
+        if gc['max_pause_ms'] is not None:
+            pauses += f' (longest {gc["max_pause_ms"]} ms)'
+        lines.append(f'  - Core GC coverage {gc["coverage"]} · full pauses {pauses}')
+        lines.append(
+            f'  - {gc["uncovered_runs"]} successful requests outside full coverage'
+            f' · {gc["runs_without_checks"]} without observed cancellation checks'
+            f' · {gc["uncovered_checks"]} checks and {gc["uncovered_timeouts"]} timeouts unclassified'
+        )
+        for key, title in (('overlap', 'Overlapping full GC'), ('no_overlap', 'Outside full GC')):
+            group = gc[key]
+            counts = 'unknown' if group is None else 'no checks'
+            if group and group['checks']:
+                counts = f'{group["timeouts"]}/{group["checks"]} checks timed out · check P99 {group["p99_ms"]} ms'
+            lines.append(f'  - {title} · {counts}')
     for row in result['cases']:
         first = f'First delta {row["first_delta_complete"]}/{row["n"]} complete'
         if row['first_delta_complete']:
@@ -226,14 +329,17 @@ def report(root: Path):
     # A connector may reuse its logging context for multiple Runs. Never
     # attribute anonymous rows on such a trace to just one of its callers.
     owner = {}
-    for row in _spans(files, warnings):
+    gc_events = []
+    for row in _spans(files, warnings, gc_events):
         if key := row.get('run_id'):
             trace = row['trace_id']
             if owner.setdefault(trace, key) != key:
                 owner[trace] = None
     groups = defaultdict(list)
+    windows = defaultdict(list)
     for key, req in requests.items():
         groups[req['phase'], req['case']].append(key)
+        windows[req['phase']].append((req['begin'], req['begin'] + round(req['http_ms'] * 1e6)))
     samples = {}
     for keys in groups.values():
         ordered = sorted(keys, key=lambda key: requests[key]['http_ms'])
@@ -242,6 +348,9 @@ def report(root: Path):
     markers = defaultdict(lambda: defaultdict(list))
     outcomes = Counter()
     terminal = defaultdict(Counter)
+    polls = defaultdict(list)
+    timeouts = defaultdict(list)
+    core_pids = defaultdict(set)
     for row in _spans(files, Counter()):
         trace = row['trace_id']
         key = row.get('run_id') or owner.get(trace)
@@ -274,10 +383,23 @@ def report(root: Path):
         if end <= 0 or start >= window:
             warnings['outside_http_window'] += 1
             continue
+        if row.get('role') == 'core' and type(row.get('pid')) is int:
+            core_pids[req['phase']].add(row['pid'])
+        elif row.get('role') == 'plugin':
+            if row['name'] == 'agent.cancel_timeout':
+                timeouts[req['phase']].append((key, row.get('parent_span_id'), req['begin'] + end))
+            elif row['name'] == 'agent.cancel_poll':
+                polls[req['phase']].append((key, row.get('span_id'), row['start_ns'], req['begin'] + end))
         data[key][label].append((max(0, start), min(end, window), row['duration_ns']))
         outcomes[row.get('outcome', 'unknown')] += 1
     for key, req in requests.items():
         req['first_delta_ms'] = _first_delta_ms(markers[key], round(req['http_ms'] * 1e6))
+    lost = bool({'incomplete_stream', 'invalid_span', 'invalid_gc'}.intersection(warnings))
+    for phase in phases:
+        name = phase['phase']
+        phase['gc'] = _gc_summary(
+            phase['ok'], windows[name], polls[name], timeouts[name], core_pids[name], gc_events, lost
+        )
     cases = []
     for (phase, case), ids in sorted(groups.items()):
         group = _case(requests, data, ids)

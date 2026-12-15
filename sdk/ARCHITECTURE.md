@@ -130,6 +130,18 @@ messages keep the bounded executor path. Other connections retain their
 existing codec policy. This changes neither the wire format nor the
 admission, installation binding, stream credit or cancellation checks.
 
+On the same connection, Core can encode a plain `ActionResponse` inline when a
+bounded walk fits the 4 KiB budget, including JSON escaping, field names and
+per-node work. This path reuses the standard serializer and yields before
+sending. Requests, custom models, deep or oversized values and reserved
+transport-control work retain their original executor paths.
+
+Opt-in local diagnostics can also record process intervals independently of
+request sampling. `utils.perf.record_process` takes a wall-clock start time and
+duration in nanoseconds and never inherits a Run, trace or parent span. Core
+uses this for full GC pauses and observation windows. Older SDKs still support
+request tracing without these process intervals.
+
 Request shape:
 
 ```json
