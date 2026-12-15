@@ -220,17 +220,26 @@ def _create_onebot_bot(
     return _data(client.post('/api/v1/platform/bots', headers=headers, json=payload))['uuid']
 
 
+@pytest.fixture
+def render_workspace(tmp_path, unused_tcp_port):
+    process = _start_langbot(tmp_path, unused_tcp_port)
+    base_url = f'http://127.0.0.1:{unused_tcp_port}'
+    try:
+        with httpx.Client(base_url=base_url, timeout=30, trust_env=False) as client:
+            yield client, base_url, _bootstrap_workspace(client, 'render-e2e@example.com')['owner_headers']
+    finally:
+        process.stop()
+
+
 @pytest.mark.skipif(not os.getenv('LANGBOT_TEST_RENDER_URL'), reason='needs a local renderer')
 @pytest.mark.parametrize('convert_node', [False, True], ids=['bot-policy', 'workflow-convert'])
 @pytest.mark.parametrize('fixed_height', [False, True], ids=['normal', 'fixed-height'])
-def test_renderer_onebot_image(
-    workflow_http_client, workflow_base_url, workflow_auth, convert_node, tmp_path, fixed_height
-):
+def test_renderer_onebot_image(render_workspace, convert_node, tmp_path, fixed_height):
     import base64
     from io import BytesIO
     from PIL import Image
 
-    client, headers = workflow_http_client, workflow_auth['owner_headers']
+    client, workflow_base_url, headers = render_workspace
     endpoint = '/api/v1/workspaces/current/services/render'
     _data(
         client.put(
