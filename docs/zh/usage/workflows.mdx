@@ -76,6 +76,10 @@ description: "按固定步骤处理消息、命令、定时任务和平台事件
 
 ## 步骤
 
+`convert` 节点的 `mode` 可选 `text_image` 或 `html`，`input` 接受表达式。在回复或发送节点的图片部分，将 `ref` 设为 `{{ card.image }}`，其中 `card` 是转换节点 ID。自定义 Jinja 模板可用 `content`、`content_html`、`data`、`time`、`bot_name` 和 `sender_name`。HTML 不执行 JavaScript，也不加载网络资源。
+
+工作流 `convert` 的原始 HTML 不会拆分：缩放系数为 1 仍超限时，节点输出原文和 `code: too_large`；`render.html` API 则返回 413。 [消息转换 / 渲染服务](/zh/usage/platforms/readme).
+
 ![添加步骤：触发事件自带的操作，以及 AI、数据和平台步骤](/images/workflows/wf-04-add-step.png)
 
 ![条件步骤：一个条件分支加「其他」分支](/images/workflows/wf-06-condition.png)

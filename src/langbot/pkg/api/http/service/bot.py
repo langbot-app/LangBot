@@ -1915,6 +1915,9 @@ class BotService:
             raise Exception(f'Invalid message_chain format: {str(e)}')
 
         # Send message via adapter
+        from ....render.references import resolve_images
+
+        await resolve_images(self.ap, context, message_chain)
         await runtime_bot.adapter.send_message(target_type, str(target_id), message_chain)
 
     async def call_platform_api(

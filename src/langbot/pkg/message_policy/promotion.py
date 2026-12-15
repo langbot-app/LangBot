@@ -6,7 +6,7 @@ def _command_policy(policy):
     return (
         *(policy['trigger'][key] for key in ('group-respond-rules', 'access-control', 'ignore-rules')),
         policy['safety'],
-        policy['output']['long-text-processing'],
+        policy['output']['message-conversion'],
         policy['output']['force-delay'],
         policy['output']['misc']['at-sender'],
         policy['output']['misc']['quote-origin'],

@@ -1,14 +1,10 @@
 """Workspace-owned search provider settings."""
 
-import base64
 import json
 from typing import Literal
 from typing_extensions import TypedDict
 
-from cryptography.fernet import Fernet
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-
+from ...utils.workspace_cipher import cipher
 from ...persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from ...i18n import t
 from ..secrets import SECRET_MASK
@@ -39,12 +35,6 @@ class ServicesView(TypedDict):
 
 class SettingsView(TypedDict):
     services: ServicesView
-
-
-def cipher(ap, workspace):
-    secret = ap.instance_config.data['system']['jwt']['secret'].encode()
-    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=workspace.encode(), info=b'services.search').derive(secret)
-    return Fernet(base64.urlsafe_b64encode(key))
 
 
 async def stored(ap, workspace):

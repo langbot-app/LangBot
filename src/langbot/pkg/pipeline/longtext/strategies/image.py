@@ -7,9 +7,9 @@ import time
 import re
 import uuid
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
-import functools
+from ....render.text_image import TextImageRenderer, _TextToImageCapacityError, _MAX_TEXT_TO_IMAGE_CHARS
 
 from .. import strategy as strategy_model
 from .forward import ForwardComponentStrategy
@@ -17,29 +17,14 @@ import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 
 
-_MAX_TEXT_TO_IMAGE_CHARS = 100000
-_MAX_TEXT_TO_IMAGE_LINES = 256
-_MAX_TEXT_TO_IMAGE_PIXELS = 8_000_000
 _MAX_RENDERED_IMAGE_BYTES = 10 * 1024 * 1024
 _DIGIT_PATTERN = re.compile(r'\d+')
 
 
-class _TextToImageCapacityError(ValueError):
-    """The requested image would exceed a deterministic resource boundary."""
-
-
 @strategy_model.strategy_class('image')
-class Text2ImageStrategy(strategy_model.LongTextStrategy):
+class Text2ImageStrategy(strategy_model.LongTextStrategy, TextImageRenderer):
     async def initialize(self):
         pass
-
-    @functools.lru_cache(maxsize=16)
-    def get_font(self, font_path: str):
-        return ImageFont.truetype(
-            font_path,
-            32,
-            encoding='utf-8',
-        )
 
     async def process(self, message: str, query: pipeline_query.Query) -> list[platform_message.MessageComponent]:
         if len(message) > _MAX_TEXT_TO_IMAGE_CHARS:
@@ -129,83 +114,3 @@ class Text2ImageStrategy(strategy_model.LongTextStrategy):
             quality -= step
             o_size = self.get_size(outfile)
         return outfile, self.get_size(outfile)
-
-    def _split_text_lines(self, text_str: str, text_width: int, font) -> list[str]:
-        """Split text while guaranteeing that every loop iteration advances."""
-
-        if len(text_str) > _MAX_TEXT_TO_IMAGE_CHARS:
-            raise _TextToImageCapacityError(f'Text-to-image input exceeds {_MAX_TEXT_TO_IMAGE_CHARS} characters')
-
-        final_lines: list[str] = []
-
-        def append_line(value: str) -> None:
-            if len(final_lines) >= _MAX_TEXT_TO_IMAGE_LINES:
-                raise _TextToImageCapacityError(f'Text-to-image output exceeds {_MAX_TEXT_TO_IMAGE_LINES} lines')
-            final_lines.append(value)
-
-        text_width = max(int(text_width), 1)
-        for line in text_str.replace('\t', '    ').split('\n'):
-            line_width = font.getlength(line)
-            if not line or line_width < text_width:
-                append_line(line)
-                continue
-
-            rest_text = line
-            while rest_text:
-                line_width = max(font.getlength(rest_text), 1)
-                point = int(len(rest_text) * (text_width / line_width))
-                point = max(1, min(point, len(rest_text)))
-
-                if 0 < point < len(rest_text) and rest_text[point - 1].isdigit() and rest_text[point].isdigit():
-                    number_start = point - 1
-                    while number_start > 0 and rest_text[number_start - 1].isdigit():
-                        number_start -= 1
-                    if number_start > 0:
-                        point = number_start
-
-                point = max(1, min(point, len(rest_text)))
-                append_line(rest_text[:point])
-                rest_text = rest_text[point:]
-                if rest_text and font.getlength(rest_text) < text_width:
-                    append_line(rest_text)
-                    break
-        return final_lines
-
-    def text_to_image(
-        self,
-        text_str: str,
-        save_as='temp.png',
-        width=800,
-        query: pipeline_query.Query = None,
-    ):
-        width = int(width)
-        if width < 1:
-            raise _TextToImageCapacityError('Text-to-image width must be positive')
-        font = self.get_font(query.pipeline_config['output']['long-text-processing']['font-path'])
-        text_width = max(width - 80, 1)
-        final_lines = self._split_text_lines(text_str, text_width, font)
-        image_height = max(280, len(final_lines) * 35 + 65)
-        if width * image_height > _MAX_TEXT_TO_IMAGE_PIXELS:
-            raise _TextToImageCapacityError(f'Text-to-image canvas exceeds the {_MAX_TEXT_TO_IMAGE_PIXELS}-pixel limit')
-        # 准备画布
-        img = Image.new('RGBA', (width, image_height), (255, 255, 255, 255))
-        try:
-            draw = ImageDraw.Draw(img, mode='RGBA')
-
-            self.ap.logger.debug('正在绘制图片...')
-            offset_x = 20
-            offset_y = 30
-            for line_number, final_line in enumerate(final_lines):
-                draw.text(
-                    (offset_x, offset_y + 35 * line_number),
-                    final_line,
-                    fill=(0, 0, 0),
-                    font=font,
-                )
-
-            self.ap.logger.debug('正在保存图片...')
-            img.save(save_as)
-        finally:
-            img.close()
-
-        return save_as

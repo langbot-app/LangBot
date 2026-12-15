@@ -379,6 +379,13 @@ def suggest(paths):
             'For private Agent restart and isolation, run network_plugin on Docker with '
             'LANGBOT_NETWORK_AGENT_WORKSPACES=1. Check real mounts in Box cold workspace recovery.'
         )
+    if touches('src/langbot/pkg/render/', 'src/langbot/pkg/api/application/render_operations.py', 'renderer/'):
+        pytest('Check rendering, fallback and migration.', 'tests/unit_tests/render')
+        pytest(
+            'Run against a local renderer with LANGBOT_TEST_RENDER_URL set.',
+            'tests/e2e/test_workflow_e2e.py::test_renderer_onebot_image',
+            'tests/e2e/test_render_plugin.py',
+        )
     if touches('src/langbot/pkg/platform/botmgr.py', 'src/langbot/pkg/workflow/'):
         pytest(
             'BotMgr routes OneBot commands into workflows. The general E2E job excludes this file.',

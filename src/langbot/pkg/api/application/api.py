@@ -35,6 +35,7 @@ class ApplicationAPI:
             from .artifact_operations import operations as artifact_operations
             from .assistant_operations import operations as assistant_operations
             from .web_operations import operations as web_operations
+            from .render_operations import operations as render_operations
 
             operations = [
                 *service_operations(),
@@ -45,6 +46,7 @@ class ApplicationAPI:
                 *workspace_streams(),
                 *artifact_operations(),
                 *web_operations(),
+                *render_operations(),
                 *assistant_operations(),
                 *reminder_operations(),
             ]

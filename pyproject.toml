@@ -56,6 +56,7 @@ dependencies = [
     "chardet>=5.2.0",
     "xxhash>=3.5.0",
     "markdown>=3.6",
+    "jinja2>=3.1.6",
     "beautifulsoup4>=4.12.3",
     "ebooklib>=0.18",
     "html2text>=2024.2.26",

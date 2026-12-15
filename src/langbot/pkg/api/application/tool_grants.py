@@ -128,7 +128,10 @@ def validate_grant_change(
 
         doc = get_operation_doc(spec.operation_id, side_effect=spec.side_effect)
         if doc.exposure != 'all' and not (
-            principal_type == PrincipalType.PLUGIN and spec.principals == frozenset({PrincipalType.PLUGIN})
+            principal_type == PrincipalType.PLUGIN
+            and spec.principals == frozenset({PrincipalType.PLUGIN})
+            or principal_type == PrincipalType.PROCESSOR
+            and op_id == 'render.convert'
         ):
             invalid_ids.append(op_id)
             continue

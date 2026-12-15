@@ -896,8 +896,10 @@ async def test_policy_drop_sends_user_notice_for_rate_limit_and_content_filter()
 
 
 @pytest.mark.asyncio
-async def test_windows_missing_font_falls_back_to_forward_strategy(monkeypatch):
+async def test_missing_windows_and_linux_fonts_preserve_chinese_reply(monkeypatch):
     from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+    from langbot.pkg.render import service
+    from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
     from tests.factories import FakeApp
 
     app = FakeApp()
@@ -906,11 +908,20 @@ async def test_windows_missing_font_falls_back_to_forward_strategy(monkeypatch):
         {'output': {'long-text-processing': {'threshold': 100, 'strategy': 'image', 'font-path': '/nonexistent.ttf'}}},
         rate_limiter=SimpleNamespace(),
     )
-    monkeypatch.setattr('langbot.pkg.message_policy.runtime.os.name', 'nt')
-    monkeypatch.setattr('langbot.pkg.message_policy.runtime.os.path.exists', lambda _p: False)
-    await runtime._initialize_long_text()
-    assert runtime.policy['output']['long-text-processing']['strategy'] == 'forward'
-    assert runtime.long_text_strategy.name == 'forward'
+    monkeypatch.setattr(service, 'connection', AsyncMock(side_effect=service.RenderError()))
+    load = Mock(side_effect=OSError('missing font'))
+    draw = Mock()
+    monkeypatch.setattr(service.TextImageRenderer, 'get_font', load)
+    monkeypatch.setattr(service.TextImageRenderer, 'text_to_image', draw)
+    text = '本周排行：第一名 小明' * 12
+    chain = MessageChain([Plain(text=text)])
+    assert await runtime.process_long_text(SimpleNamespace(_execution_context=None), chain) is chain
+    paths = [call.args[0] for call in load.call_args_list]
+    assert paths[0] == '/nonexistent.ttf' and paths[1].endswith('msyh.ttc') and 'NotoSansCJK' in paths[2]
+    with pytest.raises(service.RenderError) as error:
+        await service.pictures(app, None, text, service.Card())
+    assert error.value.code == 'render_unavailable'
+    draw.assert_not_called()
 
 
 def session_bot(kind='pipeline'):

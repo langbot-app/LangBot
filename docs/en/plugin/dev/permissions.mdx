@@ -17,6 +17,16 @@ Plugins may explicitly request `artifact.create`, `artifact.get`, `artifact.read
 
 ## Declare permissions
 
+To render a card, declare `render.html` (or `render.text`) in `spec.permissions.workspace_operations`. Granting either requires `runtime.operate`. Use the returned workspace key directly in the reply:
+
+```python
+result = await self.plugin.workspace.render_html('<b>Leaderboard</b>')
+if result['ok']:
+    await ctx.reply(MessageChain([Image(url=result['result']['image'])]))
+```
+
+Pages do not execute JavaScript. Fixed-height templates are not paginated or cropped. If the page still exceeds 8,000,000 pixels at device scale factor 1, `render.html` returns `too_large`. Maximum CSS height is `floor(8000000 / (width × DSF²))`: at width 800 and DSF 1 it is 10,000 px.
+
 Permissions belong to the plugin as a whole, so they live under the plugin-level `spec` in `manifest.yaml`, not inside a component. The same grants apply to every component of the plugin: commands, event listeners, tools, knowledge engines, parsers and Runners.
 
 ```yaml

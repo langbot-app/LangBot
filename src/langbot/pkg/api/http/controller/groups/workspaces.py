@@ -128,6 +128,18 @@ class WorkspacesRouterGroup(group.RouterGroup):
         async def test_search_settings(request_context: RequestContext):
             return await workspace_operation('services.search.test', request_context, {})
 
+        @self.route('/current/services/render', methods=['GET'], permission=Permission.WORKSPACE_VIEW)
+        async def get_render_settings(request_context: RequestContext):
+            return await workspace_operation('services.render.get', request_context, {})
+
+        @self.route('/current/services/render', methods=['PUT'], permission=Permission.WORKSPACE_UPDATE)
+        async def update_render_settings(request_context: RequestContext):
+            return await workspace_operation('services.render.update', request_context, await quart.request.get_json())
+
+        @self.route('/current/services/render/test', methods=['POST'], permission=Permission.WORKSPACE_UPDATE)
+        async def test_render_settings(request_context: RequestContext):
+            return await workspace_operation('services.render.test', request_context, {})
+
         @self.route(
             '/current/sandbox',
             methods=['GET'],
