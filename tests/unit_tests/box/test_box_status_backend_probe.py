@@ -15,7 +15,7 @@ from langbot.pkg.box.service import BoxService
 from tests.utils.box import BOX_CONTEXT as _CONTEXT, FakeBackend, InProcessBoxRuntimeClient, make_app
 
 
-def status_service(monkeypatch, selected, backend, *, cloud_managed=False):
+def status_service(monkeypatch, selected, backend, *, cloud_managed=False, writable=False):
     if not hasattr(sdk_box_errors, 'BoxArtifactNotPreparedError') or not callable(
         getattr(SkillStore, 'list_publication_manifest_resources', None)
     ):
@@ -33,6 +33,8 @@ def status_service(monkeypatch, selected, backend, *, cloud_managed=False):
         }
     )
     app = make_app(Mock(), enabled=True)
+    if writable:
+        app.instance_config.data['box']['opensandbox'] = {'allow_writable_rootfs': True}
     service = BoxService(app, client=client)
     service._available = True
     if cloud_managed:
@@ -259,8 +261,7 @@ async def test_set_backend_reads_existing_settings_once_when_updating_e2b_and_li
 def test_opensandbox_rootfs_override_never_relaxes_another_backend_or_locked_profile(monkeypatch):
     from langbot_plugin.box.models import BUILTIN_PROFILES
 
-    service = status_service(monkeypatch, None, {'name': 'opensandbox', 'available': True})
-    service._opensandbox_writable = True
+    service = status_service(monkeypatch, None, {'name': 'opensandbox', 'available': True}, writable=True)
     service.custom_image = 'local-only:latest'
     payload = {'backend': 'opensandbox', 'session_id': 'profile'}
     assert not service.build_spec(payload).read_only_rootfs
@@ -311,8 +312,7 @@ async def test_matching_opensandbox_reuses_only_a_confirmed_default_probe(monkey
         'capabilities': {'execution_probe': True},
         'workspace_scoped': scoped,
     }
-    service = status_service(monkeypatch, 'opensandbox', row)
-    service._opensandbox_writable = True
+    service = status_service(monkeypatch, 'opensandbox', row, writable=True)
     result = await service.get_status(_CONTEXT)
     if scoped:
         service.get_workspace_backend_settings.assert_awaited_once_with(_CONTEXT)

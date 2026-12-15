@@ -12,6 +12,7 @@ from langbot_plugin.api.entities.builtin.platform.events import MessageReceivedE
 from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
+from .backend_policy import AGENT_BACKENDS, agent_storage_matches
 from .connector import _get_box_config
 
 
@@ -34,11 +35,7 @@ class AgentWorkspaceTurn:
     @classmethod
     def for_run(cls, ap, query, run_id, context, event, native, binding, installation, state_context):
         """Only a bot-routed private message has a trusted, stable conversation owner."""
-        if not isinstance(native, MessageReceivedEvent) or query._sandbox_backend not in (
-            'docker',
-            'nsjail',
-            'opensandbox',
-        ):
+        if not isinstance(native, MessageReceivedEvent) or query._sandbox_backend not in AGENT_BACKENDS:
             return None
         config = _get_box_config(ap)
         if config.get('agent_workspaces', {}).get('enabled') is not True:
@@ -104,15 +101,10 @@ class AgentWorkspaceTurn:
 
         status = await box.get_status(context)
         features = set(status.get('features') or ())
-        required = {'durable_workspace', 'durable_turn_release', 'agent_workspace_turn'}
-        if self.provider == 'juicefs':
-            required.update(('juicefs_workspace', 'juicefs_auto_mount'))
         if (
             not status.get('available')
-            or not required <= features
-            or ('juicefs_workspace' in features) != (self.provider == 'juicefs')
-            or ('opensandbox_workspace' in features) != (self.provider == 'opensandbox')
-            or (self.backend == 'opensandbox') != (self.provider == 'opensandbox')
+            or not {'durable_workspace', 'durable_turn_release'} <= features
+            or not agent_storage_matches(self.backend, self.provider, features)
         ):
             raise BoxValidationError(t('Agent workspaces require a matching Box Runtime and storage provider'))
         self.quota_mb = await box.assistant._quota(context)

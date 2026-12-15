@@ -24,7 +24,7 @@ from ..runtime.bounded_executor import run_blocking_with_backpressure
 from . import file_io
 from .opensandbox_workspace import OpenSandboxWorkspace
 from .opensandbox_snapshot import SnapshotStore, snapshot_profile
-from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
+from .backend import BaseSandboxBackend, VolumeSandboxBackend, _MAX_RAW_OUTPUT_BYTES
 from .errors import (
     BoxBackendUnavailableError,
     BoxError,
@@ -152,8 +152,22 @@ def _data_call(method):
     return wrapped
 
 
-class OpenSandboxBackend(BaseSandboxBackend):
+class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
     name = "opensandbox"
+    explicit_only = True
+    check_quota_after_timeout = False
+    volume_type = OpenSandboxWorkspace
+    resource_limits = {
+        "cpus": True,
+        "memory_mb": True,
+        "pids_limit": False,
+        "workspace_quota_mb": True,
+    }
+
+    @classmethod
+    def configured(cls) -> bool:
+        return bool(os.environ.get("LANGBOT_OPENSANDBOX_URL", "").strip())
+
     content_addressed_mounts = True
 
     def __init__(self, logger: logging.Logger, session_ttl_sec: int = 300):
@@ -527,6 +541,12 @@ class OpenSandboxBackend(BaseSandboxBackend):
             result,
             (time.monotonic() - started) * 1000,
         )
+
+    async def delete_volume(self, volume: OpenSandboxWorkspace, run_blocking) -> None:
+        if volume.snapshots:
+            await self.delete_remote_workspace(volume.snapshots)
+        else:
+            await run_blocking(volume.delete)
 
     async def delete_remote_workspace(self, store: SnapshotStore) -> None:
         from opensandbox import SandboxManager

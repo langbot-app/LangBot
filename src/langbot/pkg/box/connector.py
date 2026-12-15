@@ -30,6 +30,7 @@ from langbot_plugin.entities.io.context import ActionContext
 
 from ..utils import platform
 from ..utils.managed_runtime import ManagedRuntimeConnector
+from .backend_policy import AGENT_BACKENDS, BIND_MOUNT_BACKENDS
 
 if TYPE_CHECKING:
     from ..core import app as core_app
@@ -75,7 +76,7 @@ def _get_box_config(ap) -> dict:
     if agent.get('enabled') and (
         getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False)
         or (config.get('admission') or {}).get('required')
-        or config.get('backend', 'local') not in ('local', 'docker', 'nsjail', 'opensandbox')
+        or config.get('backend', 'local') not in ('local', *AGENT_BACKENDS)
     ):
         raise BoxValidationError('Agent workspaces require a self-hosted Docker, nsjail or OpenSandbox Box')
     opensandbox = config.get('opensandbox', {})
@@ -112,7 +113,7 @@ def _get_box_config(ap) -> dict:
         admission = config.get('admission') or {}
         if getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False) or admission.get('required'):
             raise BoxValidationError('JuiceFS requires a self-hosted Box without managed admission')
-        if config.get('backend', 'local') not in ('local', 'docker', 'nsjail'):
+        if config.get('backend', 'local') not in ('local', *BIND_MOUNT_BACKENDS):
             raise BoxValidationError('JuiceFS requires a Docker or nsjail Box Runtime on Linux')
         if config.get('assistant_workspace_checkpoints'):
             raise BoxValidationError('JuiceFS cannot be combined with box.assistant_workspace_checkpoints')

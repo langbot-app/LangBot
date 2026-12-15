@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from langbot_plugin.box.errors import BoxValidationError
+from langbot_plugin.box.models import BoxSpec
 
 from langbot.pkg.box import assistant as assistant_module
 from langbot.pkg.box.assistant import LAST_USED_KEY, AssistantSandbox
@@ -45,7 +47,8 @@ def sandbox(monkeypatch):
     item = AssistantSandbox(box)
     item.state = AsyncMock(return_value={'state': 'ready'})
     item.describe = AsyncMock(return_value={'state': 'ready', 'exists': True})
-    item._spec = AsyncMock(return_value=('execution', 'spec'))
+    spec = BoxSpec(session_id='assistant', backend='docker', durable_workspace='assistant')
+    item._spec = AsyncMock(return_value=('execution', spec))
     return item, stored, client
 
 
@@ -77,12 +80,23 @@ async def test_idle_past_retention_deletes_the_files_once(sandbox):
     item, stored, client = sandbox
     stored[('ws', LAST_USED_KEY)] = (NOW - datetime.timedelta(days=31)).isoformat()
     assert await item.cleanup_idle(CTX, now=NOW) is True
-    client.delete_durable_workspace.assert_awaited_once_with('spec', action_context='action')
+    client.delete_durable_workspace.assert_awaited_once_with(item._spec.return_value[1], action_context='action')
     assert stored[('ws', LAST_USED_KEY)] == ''
     # Nothing recorded and nothing kept: the next sweep does not delete again.
     item.describe.return_value = {'state': 'ready', 'exists': False}
     assert await item.cleanup_idle(CTX, now=NOW) is False
     client.delete_durable_workspace.assert_awaited_once()
+
+
+async def test_cleanup_rechecks_storage_binding_before_deleting(sandbox):
+    item, stored, client = sandbox
+    old = (NOW - datetime.timedelta(days=31)).isoformat()
+    stored['ws', LAST_USED_KEY] = old
+    item._spec.return_value = ('execution', SimpleNamespace(backend='opensandbox'))
+    with pytest.raises(BoxValidationError, match='volume configuration mismatch'):
+        await item.cleanup_idle(CTX, now=NOW)
+    client.delete_durable_workspace.assert_not_awaited()
+    assert stored['ws', LAST_USED_KEY] == old
 
 
 async def test_zero_keeps_everything_and_custom_days_apply(sandbox):

@@ -1421,6 +1421,10 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
             )
         assert (await client.get('/api/v1/workspaces/current/sandbox', headers=headers)).status_code == 200
         assert (await client.delete('/api/v1/workspaces/current/sandbox', headers=headers)).status_code == 403
+        probe = await client.post(
+            '/api/v1/workspaces/current/sandbox/test', headers=headers, json={'backend': 'opensandbox'}
+        )
+        assert probe.status_code == 403
         assert (
             await client.put('/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'docker'})
         ).status_code == 403
@@ -1626,6 +1630,14 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     calls.clear()
     assert (await http.post('/api/v1/workspaces/current/sandbox/test', headers=headers, json={})).status_code == 200
     assert calls[0]['validate_e2b_template'] is True
+    calls.clear()
+    for extra in ({'e2b': {'api_key': 'private-draft-key'}}, {'e2b_source': 'workspace'}):
+        response = await http.post(
+            '/api/v1/workspaces/current/sandbox/test', headers=headers, json={'backend': 'opensandbox', **extra}
+        )
+        assert response.status_code == 400
+        assert 'private-draft-key' not in await response.get_data(as_text=True)
+    assert not calls
     assert await get_settings(ap, ws) != stored  # Only the confirmed limits update changed metadata.
 
 

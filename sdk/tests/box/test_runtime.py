@@ -17,7 +17,11 @@ from unittest import mock
 
 import pytest
 
-from langbot_plugin.box.backend import BaseSandboxBackend, DockerBackend
+from langbot_plugin.box.backend import (
+    BaseSandboxBackend,
+    DockerBackend,
+    VolumeSandboxBackend,
+)
 from langbot_plugin.box.errors import (
     BoxBackendUnavailableError,
     BoxCapacityExceededError,
@@ -39,6 +43,7 @@ from langbot_plugin.box.models import (
     BoxSpec,
 )
 from langbot_plugin.box.runtime import BoxRuntime, _compute_extra_mounts_key
+from langbot_plugin.box.workspace_storage import LocalWorkspace
 from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.utils import perf
 from langbot_plugin.utils.log import log_scope
@@ -1467,6 +1472,77 @@ async def test_get_status_reports_sessions_and_ttl(logger):
     assert status["session_ttl_sec"] == 42
     assert status["managed_processes"] == 0
     assert status["backend"] == {"name": "fake", "available": True}
+
+
+@pytest.mark.anyio
+async def test_optional_backend_routes_each_probe_without_local_fallback(
+    logger, monkeypatch
+):
+    class RoutedBackend(FakeBackend):
+        name = "routed"
+        explicit_only = True
+        scoped = True
+        resource_limits = {"memory_mb": True}
+
+        def for_workspace(self, workspace_uuid):
+            return alternate if workspace_uuid == "other" else self
+
+        def capabilities(self):
+            return {"network_off": self is alternate}
+
+    monkeypatch.setattr(
+        "langbot_plugin.box.runtime._OPTIONAL_BACKENDS", (RoutedBackend,)
+    )
+    primary = RoutedBackend(logger, name="routed")
+    alternate = RoutedBackend(logger, name="routed")
+    local = FakeBackend(logger, name="docker")
+    runtime = BoxRuntime(logger, backends=[primary, local])
+    assert await runtime._select_backend() is local
+    assert await runtime.get_backend_info() == {"name": "docker", "available": True}
+    for workspace in ("other", "default", "other"):
+        rows = await runtime.get_backends(workspace_uuid=workspace)
+        row = next(r for r in rows if r["name"] == "routed")
+        assert row["available"] and row["limit_capabilities"]["memory_mb"]
+        assert row["capabilities"] == {"network_off": workspace == "other"}
+
+
+@pytest.mark.anyio
+async def test_volume_lifecycle_rejects_foreign_storage_and_stops_before_reset(
+    logger, monkeypatch
+):
+    class TestVolume(LocalWorkspace):
+        pass
+
+    class RemoteBackend(FakeBackend, VolumeSandboxBackend[TestVolume]):
+        volume_type = TestVolume
+
+        async def start_volume_session(self, spec, volume, max_entries):
+            assert (
+                spec.host_path is None and max_entries == runtime.max_workspace_entries
+            )
+            events.append("start")
+            info = await super().start_session(spec)
+            info.durable_workspace = spec.durable_workspace
+            return info
+
+        async def delete_volume(self, volume, run_blocking):
+            self.stop_session.assert_awaited_once()
+            events.append("reset")
+
+    events = []
+    backend = RemoteBackend(logger, name="remote")
+    runtime = BoxRuntime(logger, backends=[backend])
+    spec = _make_spec("project", durable_workspace="assistant")
+    with pytest.raises(BoxValidationError, match="storage provider"):
+        await runtime.create_session(spec, action_context=_CTX)
+    with pytest.raises(BoxValidationError, match="storage provider"):
+        await runtime.delete_durable_workspace(spec, _CTX)
+    assert not events
+    monkeypatch.setattr(runtime, "_storage", TestVolume)
+    await runtime.create_session(spec, action_context=_CTX)
+    assert not await runtime.delete_durable_workspace(spec, _CTX, only_if_asleep=True)
+    assert await runtime.delete_durable_workspace(spec, _CTX)
+    assert events == ["start", "reset"]
 
 
 @pytest.mark.anyio

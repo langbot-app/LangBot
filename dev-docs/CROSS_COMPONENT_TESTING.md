@@ -207,6 +207,13 @@ The normal daily suite does not provision historical Core interpreters.
 
 `daily-endurance.yml` calls the same reusable persistence acceptance on GitHub-hosted Linux, with the local SDK and temporary loopback PostgreSQL/MinIO services. Only scheduled and full manual Daily runs opt in to the uploaded Artifact lane; the existing P0 persistence checks and workload-only runs keep their previous scope. The mixed media and soak lanes stay in their dedicated workflows; generic strict startup tests do not pick up their opt-in cases. The other endurance/API/provider jobs retain their existing scope.
 
+For a backend change, run `sdk/tests/box/test_runtime.py` with the SDK dev
+environment. Its synthetic providers exercise scoped probes, automatic
+selection, mismatched storage, and the order of shutdown and volume reset.
+Run the same installed Runner and file delivery suite on host and Docker
+before checking an optional provider. Run the official Runner suite with
+both the released and in-tree SDK without installing the optional provider.
+
 For OpenSandbox, follow the [Box setup](../docs/en/usage/sandbox/config.mdx#opensandbox)
 and run the network suite with `LANGBOT_CORE_NETWORK_BACKEND=opensandbox` and
 `LANGBOT_NETWORK_PLUGIN_E2E=1` on an authorized test service. Install the extra

@@ -27,6 +27,7 @@ import pydantic
 from langbot_plugin.box.client import BoxRuntimeClient
 from langbot_plugin.entities.io.context import ActionContext
 from .admission import SandboxAdmissionController
+from .backend_policy import BackendPolicy
 from ..cloud.box_policy import cloud_box_policy
 from .connector import BoxRuntimeConnector, _get_box_config
 from .export_errors import export_error, script_export_error, transport_export_error
@@ -153,7 +154,7 @@ class BoxService:
             raise BoxValidationError('Network Box execution requires an updated Core and Box SDK')
         self.output_limit_chars = output_limit_chars
         self.profile = self._load_profile()
-        self._opensandbox_writable = _get_box_config(ap).get('opensandbox', {}).get('allow_writable_rootfs') is True
+        self._backend_policy = BackendPolicy.from_config(_get_box_config(ap))
         self.custom_image = self._load_custom_image()
         self.workspace_quota_mb = self._load_workspace_quota_mb()
         self.default_env = self._load_default_env()
@@ -1667,15 +1668,7 @@ class BoxService:
         if spec_payload.get('workspace_quota_mb') in (None, '') and self.workspace_quota_mb is not None:
             spec_payload['workspace_quota_mb'] = self.workspace_quota_mb
 
-        # Global custom image overrides profile default (but not caller-specified image)
-        if spec_payload.get('backend') == 'opensandbox':
-            # A deployment opt-in changes only the default for this provider.
-            if self._opensandbox_writable and 'read_only_rootfs' not in self.profile.locked:
-                spec_payload.setdefault('read_only_rootfs', False)
-            if self.profile.network.value == 'off':
-                spec_payload['network'] = 'off'
-        elif self.custom_image and 'image' not in spec_payload:
-            spec_payload['image'] = self.custom_image
+        self._backend_policy.apply_defaults(spec_payload, self.profile, self.custom_image)
 
         effective_max_timeout = max(
             self.profile.max_timeout_sec,
@@ -2058,16 +2051,7 @@ class BoxService:
             return any(item['name'] == backend and item.get('managed_processes', False) for item in items)
 
     def _check_backend_profile(self, item: dict) -> dict:
-        if item.get('name') != 'opensandbox' or not item.get('available'):
-            return item
-        capabilities = item.get('capabilities') or {}
-        if self.profile.name != 'network_extended' and (
-            not self._opensandbox_writable or 'read_only_rootfs' in self.profile.locked
-        ):
-            return dict(item, available=False, reason='opensandbox_profile')
-        if self.profile.network.value == 'off' and not capabilities.get('network_off'):
-            return dict(item, available=False, reason='opensandbox_offline')
-        return item
+        return self._backend_policy.check_profile(item, self.profile)
 
     async def get_workspace_backend_settings(
         self,
@@ -2677,11 +2661,7 @@ class BoxService:
             return False
         if self._cloud_managed:
             return self._admission_policy is not None and selected == self._admission_policy.required_backend
-        if selected == 'opensandbox':
-            # Runtime STATUS already probes the default account. A workspace
-            # override must still probe its own endpoint and credentials.
-            return backend_info.get('workspace_scoped') is False and 'capabilities' in backend_info
-        return selected == 'docker'
+        return self._backend_policy.can_reuse_default_probe(selected, backend_info)
 
     def runtime_readiness_url(self) -> str | None:
         """HTTP readiness URL of an external Box Runtime, or None for stdio."""

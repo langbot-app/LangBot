@@ -598,6 +598,18 @@ deployment persistence, and shared-daemon upgrade requirements.
 
 ## Backend Selection
 
+The Runtime selects a `BaseSandboxBackend` and routes a trusted Workspace
+through `for_workspace`. Existing backends use the same instance and return
+no extra status fields by default. An explicit-only provider cannot join
+automatic selection. Scoped probes bypass the shared status cache. On reuse
+the Runtime compares the image resolved by the backend with the running image.
+
+`VolumeSandboxBackend` binds a provider to the storage handle it accepts.
+The Runtime checks that binding before starting a writer or resetting storage,
+keeps the owner lock and stops active writers before deletion. The backend
+owns attach, recovery and deletion through its own service or volume driver.
+Local bind mounts and managed E2B admission keep their existing lifecycles.
+
 Box can execute through multiple sandbox backends:
 
 - Docker/Podman through the local CLI backend path.

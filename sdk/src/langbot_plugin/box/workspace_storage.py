@@ -28,6 +28,7 @@ class DurableWorkspace(ABC):
     label: str
     feature: str | None = None
     supports_checkpoints = False
+    generation: int = 0
 
     @classmethod
     def features(cls) -> list[str]:
