@@ -173,6 +173,11 @@ async def test_single_operation_requests_do_not_render_the_catalog(host, monkeyp
     monkeypatch.setattr(Operation, 'as_dict', capture)
     response = await http.post('/api/v1/operations/agent.list', json={}, headers=headers)
     assert response.status_code == 200
+    assert not rendered
+    hidden = await http.get('/api/v1/operations/agent.debug.stream', headers=headers)
+    assert hidden.status_code == 404
+    assert set(rendered) <= {'agent.debug.stream'}
+    rendered.clear()
     stream = await http.post('/api/v1/operations/agent.debug.stream/stream', json={}, headers=headers)
     assert b'event: done' in await stream.get_data()
     unknown = await http.post('/api/v1/operations/missing', data=b'invalid', headers=headers)
