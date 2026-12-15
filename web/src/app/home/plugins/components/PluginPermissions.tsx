@@ -256,16 +256,28 @@ export default function PluginPermissions({
     if (!state || !state.can_manage) return;
     setBusy(true);
     try {
+      // Confirming starts the plugin, which may first build its Python
+      // environment. That can take minutes on a slow network, so the default
+      // 30 s timeout would abort a confirmation the backend is still applying.
       await backendClient.put(
         path,
         permissionGrantRequest(state, draft, confirm),
+        { timeout: 0 },
       );
       setConfirming(false);
       await load();
       onChange();
       toast.success(t('pluginPermissions.saved'));
-    } catch {
-      toast.error(t('pluginPermissions.failed'));
+    } catch (error) {
+      const reason = (error as { msg?: string } | null)?.msg;
+      toast.error(
+        reason
+          ? `${t('pluginPermissions.failed')}: ${reason}`
+          : t('pluginPermissions.failed'),
+      );
+      // The grant may have been saved before the failure; show the real state.
+      await load();
+      onChange();
     } finally {
       setBusy(false);
     }
