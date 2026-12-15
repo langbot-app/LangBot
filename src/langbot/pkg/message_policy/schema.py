@@ -218,6 +218,8 @@ def normalize_conversion(policy):
         return policy
     output = dict(policy['output'])
     old = output.pop('long-text-processing')
+    if isinstance(old, dict) and old.get('strategy', 'none') != 'none':
+        old = {'threshold': 1000, **old}
     output.setdefault('message-conversion', old)
     return {**policy, 'output': output}
 

@@ -14,6 +14,8 @@ def rename(policy, old, new):
         return policy
     output = dict(policy['output'])
     value = output.pop(old)
+    if old == 'long-text-processing' and isinstance(value, dict) and value.get('strategy', 'none') != 'none':
+        value = {'threshold': 1000, **value}
     if new == 'long-text-processing' and isinstance(value, dict):
         value = {key: val for key, val in value.items() if key != 'template'}
         if value.get('strategy') == 'html':

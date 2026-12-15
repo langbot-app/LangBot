@@ -6,7 +6,7 @@ import time as clock
 import markdown
 from jinja2 import StrictUndefined
 from markupsafe import Markup
-from ..workflow.templates import StepEnvironment, bounded_items, compile_sandboxed
+from ..utils.template_sandbox import StepEnvironment, bounded_items, compile_sandboxed
 
 _ENV = StepEnvironment(autoescape=True, undefined=StrictUndefined)
 _ENV.globals.clear()

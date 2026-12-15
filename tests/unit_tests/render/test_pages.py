@@ -6,10 +6,39 @@ import httpx
 import pytest
 
 from langbot.pkg.api.application import render_operations as renderer
-from langbot.pkg.render import client
+from langbot.pkg.render import client, service
 
 
 FIXED = '<main style="height:12000px">{{ content }}</main>'
+
+
+@pytest.mark.parametrize(
+    ('strategy', 'template', 'custom'),
+    [
+        ('html', '', False),
+        ('html', '<article>{{ content_html }}</article>', True),
+        ('image', '<article>{{ content_html }}</article>', False),
+    ],
+)
+async def test_bot_reply_is_markdown_not_html(monkeypatch, strategy, template, custom):
+    import langbot.pkg.pipeline.pipelinemgr  # noqa: F401
+    from langbot.pkg.message_policy import schema
+    from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+    from langbot_plugin.api.entities.builtin.platform.message import MessageChain, Plain
+
+    monkeypatch.setattr(service, 'connection', AsyncMock(return_value=(object(), None)))
+    request = AsyncMock(return_value=(b'png', 800, 32))
+    monkeypatch.setattr(service, 'request', request)
+    policy = schema.neutral_policy()
+    policy['output']['message-conversion'].update(strategy=strategy, template=template, threshold=0)
+    guard = MessagePolicyRuntime(SimpleNamespace(logger=Mock()), policy)
+    await guard.process_long_text(
+        SimpleNamespace(_execution_context=None), MessageChain([Plain(text='**标题**\n\n- 第一项\n- <b>第二项</b>')])
+    )
+    document = request.await_args.args[1]
+    assert '<strong>标题</strong>' in document and '<li>第一项</li>' in document
+    assert '&lt;b&gt;第二项&lt;/b&gt;' in document and '<b>' not in document
+    assert ('<article>' if custom else '<style>') in document
 
 
 @pytest.fixture
@@ -26,7 +55,7 @@ def oversized(monkeypatch):
     monkeypatch.setattr(
         client.httpx, 'AsyncClient', lambda **kw: make_client(transport=httpx.MockTransport(screenshot), **kw)
     )
-    monkeypatch.setattr(renderer, 'connection', AsyncMock(return_value=(client.Endpoint('http://renderer', ''), None)))
+    monkeypatch.setattr(service, 'connection', AsyncMock(return_value=(client.Endpoint('http://renderer', ''), None)))
     return calls
 
 
@@ -57,7 +86,7 @@ async def test_fixed_template_message_fallback(oversized, pil_fails, monkeypatch
     record = AsyncMock()
     monkeypatch.setattr(guard, 'record_output', record)
     if pil_fails:
-        monkeypatch.setattr(renderer, 'pil', Mock(side_effect=OSError('no font')))
+        monkeypatch.setattr(service, 'pil', Mock(side_effect=OSError('no font')))
     chain = MessageChain([Plain(text='abcd')])
     result = await guard.process_long_text(SimpleNamespace(_execution_context=None), chain)
     if pil_fails:
@@ -76,7 +105,7 @@ async def test_workflow_replies_with_original_when_pil_fails(oversized, monkeypa
 
     ap = SimpleNamespace(logger=Mock())
     sent = []
-    monkeypatch.setattr(renderer, 'pil', Mock(side_effect=OSError('no font')))
+    monkeypatch.setattr(service, 'pil', Mock(side_effect=OSError('no font')))
 
     async def api(action, args, message):
         if action == 'reply_message':
@@ -110,9 +139,8 @@ async def test_workflow_replies_with_original_when_pil_fails(oversized, monkeypa
     assert len(sent) == 1 and sent[0]['text'] == 'abcd'
 
 
-@pytest.mark.parametrize('html', [False, True])
-async def test_message_reduces_scale_then_reflows_without_losing_content(monkeypatch, html):
-    monkeypatch.setattr(renderer, 'connection', AsyncMock(return_value=(object(), None)))
+async def test_message_reduces_scale_then_reflows_without_losing_content(monkeypatch):
+    monkeypatch.setattr(service, 'connection', AsyncMock(return_value=(object(), None)))
     calls = []
 
     async def screenshot(endpoint, document, width, fmt, *, dsf):
@@ -121,13 +149,8 @@ async def test_message_reduces_scale_then_reflows_without_losing_content(monkeyp
             raise renderer.RenderError('too_large', 413)
         return document.encode(), width, 20
 
-    monkeypatch.setattr(renderer, 'request', screenshot)
+    monkeypatch.setattr(service, 'request', screenshot)
     text = 'abcd'
-    payload = (
-        renderer.Html(html=text, template='{{ content }}')
-        if html
-        else renderer.Text(text=text, template='{{ content }}')
-    )
-    pages = await renderer.pictures(None, None, text, payload, html=html, message=True)
+    pages = await service.pictures(None, None, text, service.Card(template='{{ content }}'), message=True)
     assert calls == [('abcd', 2), ('abcd', 1), ('ab', 1), ('cd', 1)]
     assert b''.join(page[0] for page in pages) == text.encode()

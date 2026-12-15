@@ -5,6 +5,19 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 
+def test_legacy_strategy_without_threshold_keeps_legacy_default():
+    from langbot.pkg.message_policy.schema import normalize_conversion
+
+    legacy = {'output': {'long-text-processing': {'strategy': 'image'}}}
+    expected = {'output': {'message-conversion': {'strategy': 'image', 'threshold': 1000}}}
+    migration = importlib.import_module('langbot.pkg.persistence.alembic.versions.0073_message_conversion')
+    assert (
+        migration.rename(legacy, 'long-text-processing', 'message-conversion')
+        == normalize_conversion(legacy)
+        == expected
+    )
+
+
 def test_upgrade_preserves_each_threshold_and_partial_route():
     migration = importlib.import_module('langbot.pkg.persistence.alembic.versions.0073_message_conversion')
     engine = sa.create_engine('sqlite://')

@@ -78,9 +78,7 @@ description: "按固定步骤处理消息、命令、定时任务和平台事件
 
 `convert` 节点的 `mode` 可选 `text_image` 或 `html`，`input` 接受表达式。在回复或发送节点的图片部分，将 `ref` 设为 `{{ card.image }}`，其中 `card` 是转换节点 ID。自定义 Jinja 模板可用 `content`、`content_html`、`data`、`time`、`bot_name` 和 `sender_name`。HTML 不执行 JavaScript，也不加载网络资源。
 
-机器人“消息转换”复用同一渲染服务。新策略默认不转换，阈值为 0，已有策略保留原阈值。工作区服务可选 Space、自部署或关闭。选择 Space 时，Core 使用 LangBot Models API key 将文档发送到 LangBot Models 网关（`space.models_gateway_api_url` 下的 `/tools/render`），每成功生成一张图片扣 0.01 积分，测试连接同样计费。自部署使用 `docker compose --profile all up -d`。未显式选择时，自托管 Core 先用实例地址，再用已登录的 Space；Cloud 直接走 Space。文本可回退到 PIL。
-
-固定高度模板不会自动分页，页面不执行 JavaScript。缩放系数降到 1、拆分文本后仍超出 8,000,000 像素时，消息转换和 `convert` 节点会用 PIL 将原文转为图片；PIL 也失败时，回复原文。
+工作流 `convert` 的原始 HTML 不会拆分：缩放系数为 1 仍超限时，节点输出原文和 `code: too_large`；`render.html` API 则返回 413。 [消息转换 / 渲染服务](/zh/usage/platforms/readme).
 
 ![添加步骤：触发事件自带的操作，以及 AI、数据和平台步骤](/images/workflows/wf-04-add-step.png)
 

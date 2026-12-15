@@ -290,6 +290,13 @@ def test_renderer_onebot_image(
     async def drive():
         async with _onebot_peer(workflow_base_url, bot, token, '42') as peer:
             await peer.emit(peer.message('private', 'friend'))
+            if fixed_height and convert_node:
+                item = await _wait_peer_text(peer, '<p>Workflow QA</p>', timeout=60)
+                assert any(
+                    part['type'] == 'text' and part['data']['text'] == '<p>Workflow QA</p>'
+                    for part in item['params']['message']
+                )
+                return
             item = await _wait_peer_text(peer, 'base64://', timeout=60)
             parts = item['params']['message']
             data = next(part['data']['file'] for part in parts if part['type'] == 'image')

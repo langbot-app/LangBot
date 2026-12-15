@@ -77,7 +77,7 @@ WORKFLOW_TRIGGERS_OR_TEST = {name: name for name in (*WORKFLOW_TRIGGERS, 'test')
 # Step types of the workflow catalog (workflow/graph.py CATALOG).
 WORKFLOW_STEPS = (
     'start agent tool operation call llm classify extract knowledge random code history tts asr platform '
-    'condition remember set transform reply ask send http handoff loop delay table'
+    'condition remember set transform convert reply ask send http handoff loop delay table'
 ).split()
 # What a scheduled task does when it is due (schedule/schemas.py ActionSpec types).
 SCHEDULE_ACTIONS = ('agent', 'bot_message', 'conversation', 'workflow', 'plugin_handler', 'box_script')

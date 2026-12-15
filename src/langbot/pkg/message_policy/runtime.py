@@ -326,15 +326,10 @@ class MessagePolicyRuntime:
         if len(str(message_chain)) > config['threshold']:
             text = str(message_chain)
             if config['strategy'] in ('image', 'html'):
-                from ..api.application import render_operations as renderer
+                from ..render import service
 
-                html = config['strategy'] == 'html'
-                payload = (
-                    renderer.Html(html=text, template=config['template'])
-                    if html
-                    else renderer.Text(text=text, template=config['template'])
-                )
-                pages, reason = await renderer.message_pages(
+                payload = service.Card(template=config['template'] if config['strategy'] == 'html' else '')
+                pages, reason = await service.message_pages(
                     self.ap,
                     query._execution_context,
                     text,

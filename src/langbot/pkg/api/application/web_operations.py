@@ -10,12 +10,10 @@ from typing import Any
 
 import httpx
 from cryptography.fernet import InvalidToken
-import sqlalchemy
 from pydantic import Field
 from typing_extensions import TypedDict
 
-from ...cloud.model_catalog import LANGBOT_MODELS_PROVIDER_REQUESTER
-from ...entity.persistence.model import ModelProvider
+from ...cloud.model_catalog import models_gateway
 from ...utils import httpclient
 from ...utils.web_page import WebPage, WebPageError, read_page
 from ..authz import Permission
@@ -97,17 +95,10 @@ async def _gateway(ap, context) -> tuple[str, str]:
     """Where the Workspace reaches LangBot Models, and its key there."""
     if ap.instance_config.data.get('space', {}).get('disable_models_service'):
         _fail('web_search_disabled', 'Web search is turned off on this instance', 503)
-    rows = await ap.persistence_mgr.execute_async(
-        sqlalchemy.select(ModelProvider.base_url, ModelProvider.api_keys).where(
-            ModelProvider.workspace_uuid == context.workspace_uuid,
-            ModelProvider.requester == LANGBOT_MODELS_PROVIDER_REQUESTER,
-        )
-    )
-    row = rows.first()
-    keys = [key for key in (row.api_keys or []) if key] if row else []
-    if not keys:
+    gateway = await models_gateway(ap, context.workspace_uuid)
+    if not gateway:
         _fail('web_search_needs_account', 'Web search needs a LangBot account; log in to LangBot Space', 409)
-    return row.base_url.rstrip('/'), keys[0]
+    return gateway
 
 
 async def search(ap, context, payload):
