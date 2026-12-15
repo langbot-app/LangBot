@@ -143,6 +143,115 @@ async def test_ownership_state_image_and_allocation_must_match():
     assert not await confirm(sandbox, "owner", "sandbox:qa", 1, 1024)
 
 
+CGROUP = "/sys/fs/cgroup"
+
+
+def limited_sandbox(files):
+    async def read(path, *, offset, limit):
+        assert offset == 1 and limit in (1, 256)
+        return files[path]
+
+    sandbox = SimpleNamespace(
+        id="id",
+        get_info=AsyncMock(return_value=info()),
+        files=SimpleNamespace(read_file=AsyncMock(side_effect=read)),
+        get_metrics=AsyncMock(
+            return_value=SimpleNamespace(cpu_count=1, memory_total_in_mib=1024)
+        ),
+    )
+    return sandbox
+
+
+def unified_limits():
+    return {
+        "/proc/self/cgroup": "0::/",
+        "/proc/self/mountinfo": f"20 1 0:1 / {CGROUP} ro - cgroup2 cgroup ro",
+        f"{CGROUP}/cpu.max": "100000 100000",
+        f"{CGROUP}/memory.max": str(1024**3),
+    }
+
+
+async def test_v1_limits_checked_again_without_sampling_or_rounding():
+    cpu = f"{CGROUP}/cpu,cpuacct"
+    memory = f"{CGROUP}/memory"
+    files = {
+        "/proc/self/cgroup": "9:cpu,cpuacct:/box\n5:memory:/box\n0::/",
+        "/proc/self/mountinfo": (
+            f"31 1 0:1 /box {cpu} ro,nosuid - cgroup cgroup rw,cpu,cpuacct\n"
+            f"32 1 0:2 /box {memory} ro - cgroup cgroup rw,memory"
+        ),
+        f"{cpu}/cpu.cfs_quota_us": "50000",
+        f"{cpu}/cpu.cfs_period_us": "50000",
+        f"{memory}/memory.limit_in_bytes": str(1024**3),
+    }
+    sandbox = limited_sandbox(files)
+    assert await confirm(sandbox, "owner", "sandbox:qa", 1, 1024)
+    files[f"{cpu}/cpu.cfs_quota_us"] = "49999"
+    with pytest.raises(BoxValidationError, match="size mismatch"):
+        await confirm(sandbox, "owner", "sandbox:qa", 1, 1024)
+    sandbox.get_metrics.assert_not_awaited()
+
+
+async def test_v2_limits_only_after_identity_check():
+    files = unified_limits()
+    sandbox = limited_sandbox(files)
+    with pytest.raises(BoxValidationError, match="ownership"):
+        await confirm(sandbox, "other", "sandbox:qa", 1, 1024)
+    sandbox.files.read_file.assert_not_awaited()
+    assert await confirm(sandbox, "owner", "sandbox:qa", 1, 1024)
+    files[f"{CGROUP}/memory.max"] = str(1024**3 - 1)
+    with pytest.raises(BoxValidationError, match="size mismatch"):
+        await confirm(sandbox, "owner", "sandbox:qa", 1, 1024)
+    sandbox.get_metrics.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"/proc/self/cgroup": "0::/child"},
+        {"/proc/self/mountinfo": f"20 1 0:1 / {CGROUP} rw - cgroup2 cgroup rw"},
+        {f"{CGROUP}/memory.max": "max"},
+        {f"{CGROUP}/cpu.max": "bad data"},
+        {f"{CGROUP}/cpu.max": "100000 0"},
+    ],
+)
+async def test_inconclusive_limits_require_provider_confirmation(overrides):
+    sandbox = limited_sandbox(unified_limits() | overrides)
+    assert await confirm(sandbox, "owner", "sandbox:qa", 1, 1024)
+    sandbox.get_metrics.assert_awaited_once()
+    sandbox.get_metrics.return_value.cpu_count = 2
+    with pytest.raises(BoxValidationError, match="size mismatch"):
+        await confirm(sandbox, "owner", "sandbox:qa", 1, 1024)
+
+
+async def test_slow_file_reads_are_cancelled_before_metrics_fallback():
+    pending = set()
+
+    async def read(path, **kwargs):
+        pending.add(path)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            pending.remove(path)
+
+    sandbox = limited_sandbox({})
+    sandbox.files.read_file.side_effect = read
+    assert await asyncio.wait_for(confirm(sandbox, "owner", "sandbox:qa", 1, 1024), 3)
+    assert sandbox.files.read_file.await_count == 2 and not pending
+    sandbox.get_metrics.assert_awaited_once()
+
+
+async def test_unavailable_files_preserve_metrics_failure_and_cancellation():
+    sandbox = limited_sandbox({})
+    sandbox.get_metrics.side_effect = TimeoutError
+    with pytest.raises(BoxError, match="Cannot verify"):
+        await confirm(sandbox, "owner", "sandbox:qa", 1, 1024)
+    sandbox.files.read_file.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        await confirm(sandbox, "owner", "sandbox:qa", 1, 1024)
+    sandbox.get_metrics.assert_awaited_once()
+
+
 async def test_recovery_never_kills_another_owners_sandbox(account, monkeypatch):
     manager = AsyncMock()
     manager.__aenter__.return_value = manager

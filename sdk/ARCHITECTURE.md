@@ -603,7 +603,11 @@ platform connection before startup and confirms that the allocation is running
 at the requested size. E2B advertises version 1. Managed OpenSandbox uses
 version 2 with a signed account binding and an explicit provider in each event.
 It verifies the image, ownership marker, running state, whole vCPUs and memory
-before bootstrap. Box checks the network policy again after resume.
+before bootstrap. Each size check first reads the current hard limits via
+execd's file API when the read-only cgroup v1 or v2 mount matches execd's
+own group. Missing or inconclusive limits fall back to provider metrics.
+A confirmed size mismatch fails immediately. No limits are cached across
+checks. Box checks the network policy again after resume.
 `box/managed_recovery.py` seals each attempt with its original provider.
 It retains the old journal path and reads earlier receipts as E2B. Recovery
 checks provider ownership before deleting an instance, including after a
