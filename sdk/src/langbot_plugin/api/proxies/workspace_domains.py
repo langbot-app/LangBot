@@ -971,6 +971,47 @@ ProviderUpdateArguments = TypedDict('ProviderUpdateArguments', {
     'provider_uuid': str,
 })
 
+RenderHtmlArguments = TypedDict('RenderHtmlArguments', {
+    'data': NotRequired[dict[str, JSONValue]],
+    'format': NotRequired[Literal['png', 'jpeg']],
+    'html': NotRequired[str],
+    'template': NotRequired[str],
+    'width': NotRequired[int],
+})
+
+RenderHtmlOutputImagesItemPicture = TypedDict('RenderHtmlOutputImagesItemPicture', {
+    'height': int,
+    'image': str,
+    'width': int,
+})
+
+RenderHtmlOutput = TypedDict('RenderHtmlOutput', {
+    'height': int,
+    'image': str,
+    'images': builtins.list[RenderHtmlOutputImagesItemPicture],
+    'width': int,
+})
+
+RenderTextArguments = TypedDict('RenderTextArguments', {
+    'data': NotRequired[dict[str, JSONValue]],
+    'template': NotRequired[str],
+    'text': str,
+    'width': NotRequired[int],
+})
+
+RenderTextOutputImagesItemPicture = TypedDict('RenderTextOutputImagesItemPicture', {
+    'height': int,
+    'image': str,
+    'width': int,
+})
+
+RenderTextOutput = TypedDict('RenderTextOutput', {
+    'height': int,
+    'image': str,
+    'images': builtins.list[RenderTextOutputImagesItemPicture],
+    'width': int,
+})
+
 RequesterGetArguments = TypedDict('RequesterGetArguments', {
     'requester_name': str,
 })
@@ -2164,6 +2205,24 @@ class ProviderDomain:
         arguments: ProviderUpdateArguments = {'provider_data': provider_data, 'provider_uuid': provider_uuid}
         return cast(OperationResult[None], await self._workspace.call('provider.update', **arguments))
 
+class RenderDomain:
+    def __init__(self, workspace: "WorkspaceOperationsProxy"):
+        self._workspace = workspace
+
+    async def html(self, *, data: Union[dict[str, JSONValue], _Unset] = _UNSET, format: Literal['png', 'jpeg'] = 'png', html: str = '', template: str = '', width: int = 800) -> OperationResult[RenderHtmlOutput]:
+        'render.html: Requires runtime.operate and an explicit plugin grant. Supply html or template and data. No JavaScript. Returns a workspace image key and dimensions.\nParameters (Python -> wire): data -> data, format -> format, html -> html, template -> template, width -> width.'
+        arguments: RenderHtmlArguments = {'format': format, 'html': html, 'template': template, 'width': width}
+        if not isinstance(data, _Unset):
+            arguments['data'] = data
+        return cast(OperationResult[RenderHtmlOutput], await self._workspace.call('render.html', **arguments))
+
+    async def text(self, *, data: Union[dict[str, JSONValue], _Unset] = _UNSET, template: str = '', text: str, width: int = 800) -> OperationResult[RenderTextOutput]:
+        'render.text: Requires runtime.operate and an explicit plugin grant. Returns workspace image keys, dimensions and all pages. Space charges 0.01 credits per successful page.\nParameters (Python -> wire): data -> data, template -> template, text -> text, width -> width.'
+        arguments: RenderTextArguments = {'template': template, 'text': text, 'width': width}
+        if not isinstance(data, _Unset):
+            arguments['data'] = data
+        return cast(OperationResult[RenderTextOutput], await self._workspace.call('render.text', **arguments))
+
 class RequesterDomain:
     def __init__(self, workspace: "WorkspaceOperationsProxy"):
         self._workspace = workspace
@@ -2397,6 +2456,7 @@ class WorkspaceDomains:
         self.pipeline = PipelineDomain(workspace)
         self.plugin = PluginDomain(workspace)
         self.provider = ProviderDomain(workspace)
+        self.render = RenderDomain(workspace)
         self.requester = RequesterDomain(workspace)
         self.schedule = ScheduleDomain(workspace)
         self.skill = SkillDomain(workspace)

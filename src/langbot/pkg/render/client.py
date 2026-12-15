@@ -41,7 +41,7 @@ def select_endpoint(ap, settings: dict, space_key: str) -> Endpoint:
     raise RenderError()
 
 
-async def request(endpoint: Endpoint, html: str, width: int, image_format: str, *, probe=False):
+async def request(endpoint: Endpoint, html: str, width: int, image_format: str, *, probe=False, dsf=2):
     health = probe and not endpoint.space
     url = endpoint.url if endpoint.space else endpoint.url + ('/healthz' if health else '/v1/render')
     if endpoint.validate_url:
@@ -58,10 +58,14 @@ async def request(endpoint: Endpoint, html: str, width: int, image_format: str, 
                 response = await client.get(url)
             else:
                 response = await client.post(
-                    url, headers=headers, json={'html': html, 'width': width, 'format': image_format}
+                    url,
+                    headers=headers,
+                    json={'html': html, 'width': width, 'format': image_format, 'device_scale_factor': dsf},
                 )
         if response.status_code == 402:
             raise RenderError('insufficient_credits', 402)
+        if response.status_code == 413:
+            raise RenderError('too_large', 413)
         response.raise_for_status()
         if health:
             if response.json().get('status') != 'ok':
@@ -72,5 +76,7 @@ async def request(endpoint: Endpoint, html: str, width: int, image_format: str, 
         return response.content, int(response.headers['X-Render-Width']), int(response.headers['X-Render-Height'])
     except RenderError:
         raise
+    except httpx.ConnectError as exc:
+        raise RenderError('render_connection_failed') from exc
     except (KeyError, ValueError, httpx.HTTPError) as exc:
         raise RenderError() from exc

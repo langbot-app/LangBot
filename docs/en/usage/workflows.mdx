@@ -76,6 +76,10 @@ Click a start to set its trigger:
 
 ## Steps
 
+Use `convert` with `mode: text_image` or `html` and an `input` expression. In a reply or send step, set an image part's `ref` to `{{ card.image }}` (where `card` is the conversion step ID). The optional Jinja template receives `content`, `content_html`, `data`, `time`, `bot_name` and `sender_name`. HTML runs without JavaScript or network resources.
+
+The bot's **Message conversion** policy uses the same renderer. New policies default to no conversion and threshold 0; existing thresholds are preserved. Select Space, a custom renderer or Off under Workspace services. Space sends the document to the gateway and charges 0.01 credits per successful image, including a connection test. Self-host with `docker compose --profile all up -d`. Without a workspace choice, self-hosted Core tries the instance renderer then the linked Space account; Cloud uses Space. Plain text can fall back to PIL.
+
 ![Adding a step: actions the triggering event offers, plus AI, data and platform steps](/images/workflows/wf-04-add-step.png)
 
 ![A Condition step with one case and the Other branch](/images/workflows/wf-06-condition.png)

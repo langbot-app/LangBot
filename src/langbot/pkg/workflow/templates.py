@@ -73,9 +73,13 @@ environment.filters = {
 
 @lru_cache(maxsize=256)
 def compile_template(text):
+    return compile_sandboxed(text, environment)
+
+
+def compile_sandboxed(text, sandbox):
     if len(text) > 100_000:
         raise TemplateError('Template is too long')
-    tree = environment.parse(text)
+    tree = sandbox.parse(text)
     forbidden = (
         nodes.Call,
         nodes.CallBlock,
@@ -110,7 +114,7 @@ def compile_template(text):
         if loop.recursive:
             raise TemplateError('Recursive workflow template loops are not supported')
         loop.iter = nodes.Filter(loop.iter, '_bounded_items', [], [], None, None, lineno=loop.lineno)
-    return names, refs, environment.from_string(tree)
+    return names, refs, sandbox.from_string(tree)
 
 
 def references(text):

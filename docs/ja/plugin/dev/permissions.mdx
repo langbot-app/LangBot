@@ -17,6 +17,14 @@ description: プラグインに必要な権限を宣言し、ワークスペー�
 
 ## 権限を宣言する
 
+`spec.permissions.workspace_operations` に `render.html` または `render.text` を宣言します。付与には `runtime.operate` が必要です。ワークスペースの画像キーを返信に使えます。
+
+```python
+result = await self.plugin.workspace.render_html('<b>ランキング</b>')
+if result['ok']:
+    await ctx.reply(MessageChain([Image(url=result['result']['image'])]))
+```
+
 権限はプラグイン全体に属するため、コンポーネントの中ではなく `manifest.yaml` のプラグインレベルの `spec` に記載します。同じ許可がコマンド、イベントリスナー、ツール、ナレッジエンジン、パーサー、Runner など、プラグインのすべてのコンポーネントに適用されます。
 
 ```yaml

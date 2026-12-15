@@ -220,6 +220,83 @@ def _create_onebot_bot(
     return _data(client.post('/api/v1/platform/bots', headers=headers, json=payload))['uuid']
 
 
+@pytest.mark.skipif(not os.getenv('LANGBOT_TEST_RENDER_URL'), reason='needs a local renderer')
+@pytest.mark.parametrize('convert_node', [False, True], ids=['bot-policy', 'workflow-convert'])
+def test_renderer_onebot_image(workflow_http_client, workflow_base_url, workflow_auth, convert_node, tmp_path):
+    import base64
+    from io import BytesIO
+    from PIL import Image
+
+    client, headers = workflow_http_client, workflow_auth['owner_headers']
+    endpoint = '/api/v1/workspaces/current/services/render'
+    _data(
+        client.put(
+            endpoint,
+            headers=headers,
+            json={'services': {'render': {'provider': 'custom', 'url': os.environ['LANGBOT_TEST_RENDER_URL']}}},
+        )
+    )
+    assert _data(client.post(endpoint + '/test', headers=headers))['ok']
+    nodes = [_node('start', 'start')]
+    if convert_node:
+        nodes += [
+            _node('card', 'convert', mode='html', input='<p>Workflow QA</p>'),
+            _node('reply', 'reply', content=[{'type': 'image', 'ref': '{{ card.image }}'}]),
+        ]
+    else:
+        nodes.append(_node('reply', 'reply', text='Message policy QA'))
+    graph = {
+        'nodes': nodes,
+        'edges': [{'from': first['id'], 'to': second['id']} for first, second in zip(nodes, nodes[1:])],
+    }
+    flow = _data(client.post(WORKFLOWS, headers=headers, json={'name': 'Render QA', 'graph': graph}))
+    assert not flow['issues'], flow['issues']
+    policy = (
+        {}
+        if convert_node
+        else {
+            'output': {
+                'message-conversion': {
+                    'strategy': 'html',
+                    'template': '<main style="background:#dae8ff">{{ content }}</main>',
+                }
+            }
+        }
+    )
+    token = secrets.token_urlsafe(24)
+    bot = _create_onebot_bot(
+        client,
+        headers,
+        name='Render QA',
+        self_id='42',
+        access_token=token,
+        event_bindings=[
+            {
+                'id': 'render',
+                'event_pattern': 'message.received',
+                'target_type': 'workflow',
+                'target_uuid': flow['workflow']['uuid'],
+                'enabled': True,
+                'priority': 0,
+                'policy': policy,
+            }
+        ],
+    )
+
+    async def drive():
+        async with _onebot_peer(workflow_base_url, bot, token, '42') as peer:
+            await peer.emit(peer.message('private', 'friend'))
+            item = await _wait_peer_text(peer, 'base64://', timeout=60)
+            parts = item['params']['message']
+            data = next(part['data']['file'] for part in parts if part['type'] == 'image')
+            raw = base64.b64decode(data.removeprefix('base64://'))
+            with Image.open(BytesIO(raw)) as picture:
+                assert picture.width == 1600
+            (tmp_path / 'reply.png').write_bytes(raw)
+
+    asyncio.run(drive())
+
+
 def _wait_schedule_terminal_run(
     client: httpx.Client,
     headers: dict[str, str],

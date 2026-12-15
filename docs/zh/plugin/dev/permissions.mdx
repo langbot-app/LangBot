@@ -17,6 +17,14 @@ description: 声明插件需要的权限，并了解工作区成员如何授予�
 
 ## 声明权限
 
+渲染卡片需在 `spec.permissions.workspace_operations` 声明 `render.html` 或 `render.text`。授予这些操作需要 `runtime.operate`，返回的工作区图片键可直接用于回复：
+
+```python
+result = await self.plugin.workspace.render_html('<b>排行榜</b>')
+if result['ok']:
+    await ctx.reply(MessageChain([Image(url=result['result']['image'])]))
+```
+
 权限属于整个插件，所以写在 `manifest.yaml` 插件级的 `spec` 下，而不是某个组件里。同一份授权适用于插件的所有组件：命令、事件监听器、工具、知识引擎、解析器和运行器。
 
 ```yaml

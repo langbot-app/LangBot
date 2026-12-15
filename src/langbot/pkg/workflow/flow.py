@@ -115,6 +115,11 @@ async def execute_flow(
                     if kind == 'start':
                         # Trigger settings are not run input and may hold a webhook secret.
                         inputs = {}
+                    elif kind == 'convert':
+                        inputs = render(
+                            {key: value for key, value in config.items() if key != 'template'}, results, memory, now
+                        )
+                        inputs['template'] = config.get('template', '')
                     elif kind == 'code':
                         inputs = {
                             **render(

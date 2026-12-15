@@ -177,11 +177,15 @@ class Text2ImageStrategy(strategy_model.LongTextStrategy):
         save_as='temp.png',
         width=800,
         query: pipeline_query.Query = None,
+        *,
+        font_path=None,
     ):
         width = int(width)
         if width < 1:
             raise _TextToImageCapacityError('Text-to-image width must be positive')
-        font = self.get_font(query.pipeline_config['output']['long-text-processing']['font-path'])
+        font = self.get_font(
+            font_path if font_path is not None else query.pipeline_config['output']['long-text-processing']['font-path']
+        )
         text_width = max(width - 80, 1)
         final_lines = self._split_text_lines(text_str, text_width, font)
         image_height = max(280, len(final_lines) * 35 + 65)
@@ -204,7 +208,7 @@ class Text2ImageStrategy(strategy_model.LongTextStrategy):
                 )
 
             self.ap.logger.debug('正在保存图片...')
-            img.save(save_as)
+            img.save(save_as, format='PNG')
         finally:
             img.close()
 

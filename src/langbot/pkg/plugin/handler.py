@@ -1352,6 +1352,10 @@ class RuntimeConnectionHandler(handler.Handler):
 
             self.ap.logger.debug(f'Reply message: {message_chain_obj.model_dump(serialize_as_any=False)}')
 
+            from ..render.references import resolve_images
+
+            await resolve_images(self.ap, self._execution_context(action_context), message_chain_obj)
+
             from ..pipeline.monitoring_helper import MonitoringHelper
 
             plugin = _plugin_handler_ref(plugin_identity)
@@ -1600,6 +1604,9 @@ class RuntimeConnectionHandler(handler.Handler):
 
             origin = await self._resolve_origin_query(data, action_context)
             try:
+                from ..render.references import resolve_images
+
+                await resolve_images(self.ap, execution_context, message_chain_obj)
                 result = await bot.adapter.send_message(
                     target_type,
                     target_id,

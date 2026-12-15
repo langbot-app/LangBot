@@ -207,6 +207,12 @@ STEPS: dict[str, tuple[str, str, str, dict]] = {
             'outputs': ['total'],
         },
     ),
+    'convert': (
+        'Render text or HTML as an image.',
+        'mode: text_image or html, input, template?, width?, data?',
+        'image, images, width, height',
+        {'mode': 'text_image', 'input': '{{ trigger.text }}'},
+    ),
     'tts': (
         'Read text aloud.',
         'model_uuid, text, voice?',

@@ -35,6 +35,7 @@ ROUTE_FILTER_GUIDE = (
 )
 
 DOMAINS: dict[str, dict] = {
+    'render': {'label': {'zh_Hans': '渲染', 'en_US': 'Render'}, 'summary': 'Create images from text and HTML.'},
     'web': {
         'label': {'zh_Hans': '联网', 'en_US': 'Web'},
         'summary': 'Search the web and read public pages.',
@@ -155,6 +156,30 @@ DOMAINS: dict[str, dict] = {
 
 
 OPERATION_DOCS: dict[str, OperationDoc] = {
+    'render.text': OperationDoc(
+        'render',
+        {'zh_Hans': '文本转图片', 'en_US': 'Render Text'},
+        'Render text to images.',
+        'Requires runtime.operate and an explicit plugin grant. Returns workspace image keys, dimensions and all pages. Space charges 0.01 credits per successful page.',
+        'write',
+        'all',
+    ),
+    'render.html': OperationDoc(
+        'render',
+        {'zh_Hans': 'HTML 转图片', 'en_US': 'Render HTML'},
+        'Render HTML to an image.',
+        'Requires runtime.operate and an explicit plugin grant. Supply html or template and data. No JavaScript. Returns a workspace image key and dimensions.',
+        'write',
+        'all',
+    ),
+    'services.render.test': OperationDoc(
+        'workspace',
+        {'zh_Hans': '测试渲染服务', 'en_US': 'Test Renderer'},
+        'Test the selected renderer.',
+        'Space renders a minimal page and charges 0.01 credits on success. A custom renderer uses its free health check.',
+        'write',
+        'none',
+    ),
     'artifact.publication.get': OperationDoc(
         domain='artifact',
         label={'en_US': 'Get Output Publication', 'zh_Hans': '查看产物发布授权'},

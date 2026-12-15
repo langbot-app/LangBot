@@ -76,6 +76,10 @@ description: "按固定步骤处理消息、命令、定时任务和平台事件
 
 ## 步骤
 
+`convert` 节点的 `mode` 可选 `text_image` 或 `html`，`input` 接受表达式。在回复或发送节点的图片部分，将 `ref` 设为 `{{ card.image }}`，其中 `card` 是转换节点 ID。自定义 Jinja 模板可用 `content`、`content_html`、`data`、`time`、`bot_name` 和 `sender_name`。HTML 不执行 JavaScript，也不加载网络资源。
+
+机器人“消息转换”复用同一渲染服务。新策略默认不转换，阈值为 0，已有策略保留原阈值。工作区服务可选 Space、自部署或关闭。Space 会收到待渲染文档，每成功生成一张图片扣 0.01 积分，测试连接同样计费。自部署使用 `docker compose --profile all up -d`。未显式选择时，自托管 Core 先用实例地址，再用已登录的 Space；Cloud 直接走 Space。文本可回退到 PIL。
+
 ![添加步骤：触发事件自带的操作，以及 AI、数据和平台步骤](/images/workflows/wf-04-add-step.png)
 
 ![条件步骤：一个条件分支加「其他」分支](/images/workflows/wf-06-condition.png)

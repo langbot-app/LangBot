@@ -1,13 +1,17 @@
 from datetime import datetime
 from html import escape
 from typing import Any
+import time as clock
 
 import markdown
 from jinja2 import StrictUndefined
-from jinja2.sandbox import ImmutableSandboxedEnvironment
 from markupsafe import Markup
+from ..workflow.templates import StepEnvironment, bounded_items, compile_sandboxed
 
-_ENV = ImmutableSandboxedEnvironment(autoescape=True, undefined=StrictUndefined)
+_ENV = StepEnvironment(autoescape=True, undefined=StrictUndefined)
+_ENV.globals.clear()
+_ENV.filters = {key: _ENV.filters[key] for key in ('default', 'length', 'escape')}
+_ENV.filters['_bounded_items'] = bounded_items
 _TEXT_CARD = """<!doctype html><meta charset="utf-8"><style>
 body { margin: 0; padding: 24px; color: #202124; font: 18px/1.6 sans-serif; overflow-wrap: anywhere }
 pre { white-space: pre-wrap } table { border-collapse: collapse } td, th { padding: 4px 8px }
@@ -25,7 +29,9 @@ def render_template(
     sender_name: str = '',
 ) -> str:
     body = content if html else markdown.markdown(escape(content, quote=False), extensions=['tables', 'fenced_code'])
-    return _ENV.from_string(template or (_HTML_SHELL if html else _TEXT_CARD)).render(
+    _, _, compiled = compile_sandboxed(template or (_HTML_SHELL if html else _TEXT_CARD), _ENV)
+    chunks = compiled.generate(
+        _render_budget=[10000, clock.monotonic() + 1],
         content=content,
         content_html=Markup(body),
         data=data or {},
@@ -33,3 +39,13 @@ def render_template(
         sender_name=sender_name,
         time=datetime.now().astimezone().isoformat(timespec='seconds'),
     )
+    output = []
+    size = 0
+    for chunk in chunks:
+        size += len(chunk.encode())
+        if size > 2 * 1024 * 1024:
+            from .client import RenderError
+
+            raise RenderError('too_large', 413)
+        output.append(chunk)
+    return ''.join(output)

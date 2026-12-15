@@ -41,9 +41,9 @@ class SettingsView(TypedDict):
     services: ServicesView
 
 
-def cipher(ap, workspace):
+def cipher(ap, workspace, purpose=b'services.search'):
     secret = ap.instance_config.data['system']['jwt']['secret'].encode()
-    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=workspace.encode(), info=b'services.search').derive(secret)
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=workspace.encode(), info=purpose).derive(secret)
     return Fernet(base64.urlsafe_b64encode(key))
 
 
