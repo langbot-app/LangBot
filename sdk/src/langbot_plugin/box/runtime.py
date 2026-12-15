@@ -27,7 +27,6 @@ from langbot_plugin.runtime.event_loop_monitor import EventLoopLagMonitor
 from langbot_plugin.runtime.bounded_executor import (
     blocking_work_scope,
     run_blocking_with_backpressure,
-    run_blocking_cleanup,
 )
 from langbot_plugin.utils import perf
 
@@ -35,6 +34,7 @@ from .backend import (
     BaseSandboxBackend,
     CLISandboxBackend,
     DockerBackend,
+    MeteredSandboxBackend,
     VolumeSandboxBackend,
 )
 from .artifact_cache import ArtifactCache
@@ -81,9 +81,8 @@ from .models import (
     SandboxAdmissionGrant,
     SandboxAdmissionPolicy,
     SandboxAdmissionRevocation,
-    SandboxUsageRecord,
 )
-from .usage import SandboxUsageOutbox
+from .usage import BILLING_VERSION, SandboxUsageOutbox, SessionMeter
 from .admission_queue import AdmissionQueue, platform_units
 from .errors import BoxQueueTimeoutError
 from .facts import BoundedCounter
@@ -195,13 +194,7 @@ class _RuntimeSession:
     volume: DurableWorkspace | None = None
     # Status reads must not wait for a guest command, but must finish before detach.
     volume_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
-    active_started_at: float = dataclasses.field(default_factory=time.time)
-    billed_up_to: float = 0.0
-    billing_window_index: int = 0
-    sandbox_config_revision: int | None = None
-    confirmed_at: float = 0.0
-    usage_lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
-    template: str = ""
+    meter: SessionMeter | None = None
     durable_turns: set[str] | None = None
     recovery_owner: str | None = None
     managed_turns: set[str] | None = None
@@ -777,15 +770,20 @@ class BoxRuntime:
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
     ) -> None:
-        if spec.credential_source == "platform" and (
-            spec.backend != "e2b"
-            or spec.e2b_config is None
-            or spec.sandbox_config_revision is None
-            or spec.durable_workspace is not None
-        ):
-            raise BoxAdmissionError(
-                "Platform usage requires a versioned, ephemeral E2B connection"
+        if spec.credential_source == "platform":
+            provider = next(
+                (b for b in self.backends if b is not None and b.name == spec.backend),
+                None,
             )
+            if (
+                not isinstance(provider, MeteredSandboxBackend)
+                or spec.sandbox_config_revision is None
+                or spec.durable_workspace is not None
+            ):
+                raise BoxAdmissionError(
+                    "Platform usage requires a versioned, ephemeral metered connection"
+                )
+            provider.validate_platform_connection(spec)
         if spec.durable_workspace and (self.admission_required or context is None):
             raise BoxValidationError(
                 "Durable workspaces require a self-hosted Box with private network workspaces"
@@ -1148,9 +1146,6 @@ done
             and spec.e2b_config is not None
             and spec.credential_source != "platform"
         )
-        platform_e2b = (
-            policy.required_backend == "e2b" and spec.credential_source == "platform"
-        )
         if spec.network != BoxNetworkMode.OFF and not byo_e2b:
             raise BoxAdmissionError("Managed sandbox network access is disabled")
         if spec.mount_path != DEFAULT_BOX_MOUNT_PATH:
@@ -1202,7 +1197,9 @@ done
                 "pids_limit": policy.pids_limit,
                 "read_only_rootfs": policy.read_only_rootfs,
             }
-            if not platform_e2b:
+            # Platform resources come from the pinned price revision. The
+            # provider must attest the allocation before it can be metered.
+            if spec.credential_source != "platform":
                 non_byo_update.update(
                     {
                         "cpus": policy.cpus,
@@ -2428,12 +2425,10 @@ done
                 session.needs_resume = True
                 session.liveness_checked_at = None
             try:
-                if session.info.credential_source == "platform":
-                    async with session.usage_lock:
-                        await self._confirm_usage(session, time.time())
-                        await self._emit_session_usage(
-                            session, now=session.confirmed_at, final=True
-                        )
+                if session.meter is not None:
+                    async with session.meter.lock:
+                        await session.meter.confirm(time.time())
+                        await session.meter.emit(final=True)
                 await asyncio.wait_for(
                     session.backend.pause_managed_session(session.info), timeout=35
                 )
@@ -2455,16 +2450,13 @@ done
 
     async def _connect_managed_session(self, session, context):
         sid = session.info.session_id
-        if session.info.credential_source == "platform":
-            async with session.usage_lock:
+        if session.meter is not None:
+            async with session.meter.lock:
                 # Retry a failed outbox commit before starting another window.
-                await self._emit_session_usage(
-                    session, now=session.confirmed_at, final=True
-                )
+                await session.meter.emit(final=True)
                 await session.backend.resume_managed_session(session.info)
-                if not await self._confirm_usage(session, time.time()):
+                if not await session.meter.resume(time.time()):
                     raise BoxError("Cannot verify resumed platform sandbox")
-                session.billed_up_to = session.confirmed_at
         else:
             await session.backend.resume_managed_session(session.info)
         async with self._lock:
@@ -3382,7 +3374,11 @@ done
             details = readiness.get("backend", {}).get("details", {})
             return {
                 **({"shell": details["shell"]} if "shell" in details else {}),
-                "sandbox_billing_version": 1,
+                **(
+                    {"sandbox_billing_version": BILLING_VERSION}
+                    if isinstance(self._backend, MeteredSandboxBackend)
+                    else {}
+                ),
                 "name": readiness.get("backend", {}).get("name"),
                 "available": bool(readiness.get("ready", False)),
                 "readiness": readiness,
@@ -3946,10 +3942,10 @@ done
                             await operation.enter_async_context(operation_lock)
                         elif probe_due:
                             try:
-                                if existing.info.credential_source == "platform":
-                                    async with existing.usage_lock:
-                                        alive = await self._confirm_usage(
-                                            existing, time.time()
+                                if existing.meter is not None:
+                                    async with existing.meter.lock:
+                                        alive = await existing.meter.confirm(
+                                            time.time()
                                         )
                                 else:
                                     alive = await backend.is_session_alive(
@@ -4113,6 +4109,14 @@ done
                     async def start_session():
                         nonlocal admission_error
                         if spec.credential_source == "platform":
+                            if (
+                                not isinstance(backend, MeteredSandboxBackend)
+                                or not workspace_key
+                                or not workspace_key[1]
+                            ):
+                                raise BoxAdmissionError(
+                                    "Platform sandbox metering is unavailable"
+                                )
                             if not self._identity.persistent:
                                 raise BoxError(
                                     "Platform metering requires persistent Box storage"
@@ -4155,7 +4159,6 @@ done
                         info.credential_source = spec.credential_source
                         info._admission_required = self.admission_required
                         info._runtime_workspace_owner = owned_workspace
-                        started_ts = time.time()
                         runtime_session = _RuntimeSession(
                             info=info,
                             backend=backend,
@@ -4178,16 +4181,17 @@ done
                             idle_ttl_sec=runtime_idle_ttl,
                             owned_workspace=owned_workspace,
                             volume=volume,
-                            active_started_at=started_ts,
-                            billed_up_to=started_ts,
-                            billing_window_index=0,
-                            confirmed_at=started_ts,
-                            sandbox_config_revision=spec.sandbox_config_revision,
-                            template=(
-                                spec.e2b_config.template
-                                if spec.e2b_config is not None
-                                and spec.e2b_config.template
-                                else info.image
+                            meter=(
+                                SessionMeter(
+                                    backend,
+                                    spec,
+                                    info,
+                                    workspace_key[1],
+                                    self._usage_outbox,
+                                    time.time(),
+                                )
+                                if spec.credential_source == "platform"
+                                else None
                             ),
                             durable_turns=(
                                 {spec.durable_turn_id}
@@ -4532,92 +4536,22 @@ done
                 cleanup_tasks.append(cleanup_task)
         return cleanup_tasks
 
-    async def _emit_session_usage(
-        self,
-        runtime_session: _RuntimeSession,
-        *,
-        now: float | None = None,
-        final: bool = False,
-    ) -> SandboxUsageRecord | None:
-        if runtime_session.info.credential_source != "platform":
-            return None
-        if (
-            runtime_session.workspace_key is None
-            or not runtime_session.workspace_key[1]
-        ):
-            return None
-        ts = time.time() if now is None else now
-        window_start = runtime_session.billed_up_to or runtime_session.active_started_at
-        elapsed = max(0.0, ts - window_start)
-        if final:
-            duration = int(math.ceil(elapsed)) if elapsed > 0 else 0
-            window_end = ts
-        else:
-            if elapsed < 60.0:
-                return None
-            duration = int(elapsed)
-            window_end = window_start + duration
-        if duration <= 0:
-            if final:
-                runtime_session.billed_up_to = ts
-            return None
-
-        generation = (
-            runtime_session.info.session_generation or runtime_session.info.session_id
-        )
-        window_index = runtime_session.billing_window_index
-        record = SandboxUsageRecord(
-            event_id=f"sbx:{generation}:{window_index}",
-            workspace_uuid=runtime_session.workspace_key[1],
-            session_id=runtime_session.info.session_id,
-            sandbox_id=runtime_session.info.backend_session_id,
-            template=runtime_session.template,
-            cpus=runtime_session.info.cpus,
-            memory_mb=runtime_session.info.memory_mb,
-            sandbox_config_revision=runtime_session.sandbox_config_revision,
-            duration_seconds=duration,
-            window_index=window_index,
-            credential_source="platform",
-            started_at=dt.datetime.fromtimestamp(window_start, tz=_UTC).isoformat(),
-            ended_at=dt.datetime.fromtimestamp(window_end, tz=_UTC).isoformat(),
-        )
-
-        def commit_window():
-            # The usage lock stays held through the durable commit, even on cancellation.
-            self._usage_outbox.append(record)
-            runtime_session.billing_window_index = window_index + 1
-            runtime_session.billed_up_to = window_end
-
-        await run_blocking_cleanup(commit_window)
-        return record
-
-    async def _confirm_usage(self, session: _RuntimeSession, now: float) -> bool:
-        from .e2b_backend import E2BSandboxBackend
-
-        if not isinstance(session.backend, E2BSandboxBackend):
-            raise BoxValidationError("Platform usage requires the E2B backend")
-        if not await session.backend.confirm_platform_allocation(session.info):
-            return False
-        session.confirmed_at = max(session.confirmed_at, now)
-        return True
-
     async def emit_active_usage_checkpoints(self, now: float | None = None) -> None:
         ts = time.time() if now is None else now
         sessions = [
             s
             for s in self._sessions.values()
-            if s.info.credential_source == "platform"
-            and not s.closing
-            and ts - s.billed_up_to >= 60
+            if s.meter is not None and not s.closing and s.meter.due(ts)
         ]
 
         async def checkpoint(session: _RuntimeSession):
             try:
-                async with session.usage_lock:
+                meter = session.meter
+                async with meter.lock:
                     if session.closing or session.needs_resume:
                         return
                     try:
-                        running = await self._confirm_usage(session, ts)
+                        running = await meter.confirm(ts)
                     except BoxValidationError as exc:
                         self.logger.warning(
                             "Retiring unverified sandbox %s: %s",
@@ -4626,7 +4560,7 @@ done
                         )
                         running = False
                     if running:
-                        await self._emit_session_usage(session, now=ts)
+                        await meter.emit()
                         return
                     # A missing or paused sandbox is no longer billable.
                     async with self._lock:
@@ -4774,21 +4708,18 @@ done
                     f"backend_session_id={runtime_session.info.backend_session_id} "
                     f"backend={runtime_session.info.backend_name}"
                 )
-                if runtime_session.info.credential_source == "platform":
-                    async with runtime_session.usage_lock:
+                meter = runtime_session.meter
+                if meter is not None:
+                    async with meter.lock:
                         try:
                             if not runtime_session.needs_resume:
-                                await self._confirm_usage(runtime_session, time.time())
+                                await meter.confirm(time.time())
                         except BoxError as exc:
                             self.logger.warning(
                                 "Unconfirmed sandbox stop for %s: %s", session_id, exc
                             )
                         await backend.stop_session(runtime_session.info)
-                        await self._emit_session_usage(
-                            runtime_session,
-                            now=runtime_session.confirmed_at,
-                            final=True,
-                        )
+                        await meter.emit(final=True)
                 else:
                     await backend.stop_session(runtime_session.info)
                 if process_error is not None:

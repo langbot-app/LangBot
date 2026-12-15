@@ -27,7 +27,8 @@ import pydantic
 from langbot_plugin.box.client import BoxRuntimeClient
 from langbot_plugin.entities.io.context import ActionContext
 from .admission import SandboxAdmissionController
-from .backend_policy import BackendPolicy
+from .backend_policy import BackendPolicy, E2BPlatform
+from .billing import SandboxBilling
 from ..cloud.box_policy import cloud_box_policy
 from .connector import BoxRuntimeConnector, _get_box_config
 from .export_errors import export_error, script_export_error, transport_export_error
@@ -88,7 +89,7 @@ def _validate_filename_component(value: str) -> str:
 if TYPE_CHECKING:
     from langbot_plugin.box.models import E2BConnectionConfig
 
-    from ..cloud.sandbox_config import CloudSandboxConfigSnapshot, CloudUsageReporter
+    from ..cloud.sandbox_config import CloudSandboxConfigSnapshot
     from ..core import app as core_app
     import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 
@@ -183,8 +184,7 @@ class BoxService:
         self._connector_error: str = ''
         self._reconnecting = False
         self._usage_report_task: asyncio.Task | None = None
-        self._usage_offset = 0
-        self._metering_ready = False
+        self._billing = SandboxBilling(ap, client)
         # Aggregate usage-delivery counters for the Cloud runtime ops channel.
         self._usage_stats: dict[str, object] = {
             'flushes': 0,
@@ -362,12 +362,7 @@ class BoxService:
             or backend_info['readiness'].get('mode') != 'grant_enforced'
         ):
             raise BoxValidationError(f'Cloud Box {expected_backend} isolation readiness failed')
-        self._metering_ready = (
-            expected_backend == 'e2b'
-            and backend_info.get('sandbox_billing_version') == 1
-            and 'sandbox_config_revision' in BoxSpec.model_fields
-            and getattr(self.ap, 'cloud_usage_reporter', None) is not None
-        )
+        self._billing.configure(backend_info)
 
     @property
     def available(self) -> bool:
@@ -447,85 +442,8 @@ class BoxService:
         await self._require_validated_workspace_sandbox(execution_context)
         return execution_context
 
-    def _platform_sandbox_config(self):
-        sync_service = getattr(self.ap, 'cloud_sandbox_config_service', None)
-        if sync_service is None:
-            return None
-        getter = getattr(sync_service, 'get_config', None)
-        return getter() if callable(getter) else None
-
-    async def _deliver_sandbox_usage(self, reporter: CloudUsageReporter, events: list[dict]) -> int:
-        try:
-            receipt = await reporter.report_usage_events(events)
-        except Exception as exc:
-            # Only split explicit rejections. Retrying every row on a transport outage
-            # would amplify load and delay recovery.
-            if not getattr(exc, 'batch_rejected', False):
-                raise
-            if len(events) == 1:
-                self.ap.logger.warning(
-                    f'Space rejected sandbox usage event {events[0]["event_id"]}; retained for retry'
-                )
-                return 0
-            mid = len(events) // 2
-            first = await self._deliver_sandbox_usage(reporter, events[:mid])
-            return first + await self._deliver_sandbox_usage(reporter, events[mid:])
-        if receipt.get('accepted') != len(events):
-            raise BoxError('Space did not confirm the entire sandbox usage batch')
-        return await self.client.ack_usage_records([event['event_id'] for event in events])
-
     async def flush_cloud_sandbox_usage(self) -> int:
-        """Keep unconfirmed rows durable while allowing later Workspaces to progress."""
-        reporter = getattr(self.ap, 'cloud_usage_reporter', None)
-        if reporter is None or not self._available or not self._metering_ready:
-            return 0
-        acked_total = 0
-        for _ in range(20):
-            records = await self.client.peek_usage_records(limit=200, offset=self._usage_offset)
-            if not records:
-                self._usage_offset = 0
-                break
-            events = []
-            for rec in records:
-                if (
-                    rec.get('credential_source') != 'platform'
-                    or not rec.get('workspace_uuid')
-                    or not rec.get('event_id')
-                ):
-                    self.ap.logger.warning('Invalid sandbox usage record retained for investigation')
-                    continue
-                events.append(
-                    {
-                        'event_id': rec['event_id'],
-                        'workspace_uuid': rec['workspace_uuid'],
-                        'metric': 'sandbox.compute_seconds',
-                        'quantity': rec['duration_seconds'],
-                        'occurred_at': rec['ended_at'],
-                        'attributes': {
-                            key: rec[key]
-                            for key in (
-                                'credential_source',
-                                'cpus',
-                                'memory_mb',
-                                'sandbox_id',
-                                'session_id',
-                                'template',
-                                'window_index',
-                                'started_at',
-                                'ended_at',
-                                'sandbox_config_revision',
-                            )
-                            if rec.get(key) is not None
-                        },
-                    }
-                )
-            acked = await self._deliver_sandbox_usage(reporter, events) if events else 0
-            acked_total += acked
-            self._usage_offset += len(records) - acked
-            if len(records) < 200:
-                self._usage_offset = 0
-                break
-        return acked_total
+        return await self._billing.flush() if self._available else 0
 
     async def _usage_report_loop(self) -> None:
         while not self._closing:
@@ -562,17 +480,8 @@ class BoxService:
                 raise BoxAdmissionError('Cloud Box sandbox admission is unavailable')
             if selection is None:
                 selection = await self.resolve_workspace_selection(execution_context)
-            if selection.credential_source == 'platform' and may_create:
-                if not self._metering_ready or selection.platform_config is None:
-                    raise BoxAdmissionError('Cloud sandbox usage reporting is unavailable')
-                try:
-                    credits = await self.ap.cloud_sandbox_config_service.get_balance(execution_context.workspace_uuid)
-                except Exception as exc:
-                    raise BoxAdmissionError('Cloud sandbox balance is unavailable') from exc
-                if type(credits) is not int:
-                    raise BoxAdmissionError('Cloud sandbox balance is unavailable')
-                if credits < selection.platform_config.min_balance_credits:
-                    raise BoxAdmissionError('Insufficient credits to start cloud sandbox')
+            if may_create and selection.credential_source == 'platform':
+                await self._billing.require_balance(execution_context.workspace_uuid, selection.platform_config)
             return await self._admission.require(execution_context, credential_source=selection.credential_source)
 
     async def custom_session_scope(self, context: TenantContext) -> bool:
@@ -1593,7 +1502,7 @@ class BoxService:
         if usage_task is not None and usage_task is not asyncio.current_task():
             usage_task.cancel()
             await asyncio.gather(usage_task, return_exceptions=True)
-        if self._available and self._metering_ready:
+        if self._available and self._billing.ready:
             try:
                 await self.client.finalize_usage()
             except Exception as exc:
@@ -1724,19 +1633,15 @@ class BoxService:
         platform = None
         config = None
         revision = None
-        if backend == 'e2b':
-            if e2b:
-                model = self._validate_workspace_e2b(e2b['config'])
-                config = MappingProxyType(model.model_dump())
-                revision = e2b['revision']
-                source = 'workspace'
-            else:
-                platform_cfg = self._platform_sandbox_config() if self._cloud_managed else None
-                if platform_cfg is not None and platform_cfg.is_ready():
-                    source = 'platform'
-                    platform = platform_cfg
-                elif str(self._deployment_e2b_config().get('api_key') or '').strip():
-                    source = 'deployment'
+        if backend == 'e2b' and e2b:
+            model = self._validate_workspace_e2b(e2b['config'])
+            config = MappingProxyType(model.model_dump())
+            revision = e2b['revision']
+            source = 'workspace'
+        elif self._cloud_managed and (platform := self._billing.offer(backend)) is not None:
+            source = 'platform'
+        elif backend == 'e2b' and str(self._deployment_e2b_config().get('api_key') or '').strip():
+            source = 'deployment'
         limits = {**limits, 'config': MappingProxyType(dict(limits['config']))} if limits else {}
         return WorkspaceSandboxSelection(backend, source, revision, config, MappingProxyType(limits), platform)
 
@@ -2087,21 +1992,10 @@ class BoxService:
                 options['workspace_uuid'] = context.workspace_uuid
             if model is not None:
                 options['e2b_config'] = model
-            elif (
-                self._cloud_managed
-                and (platform_cfg := self._platform_sandbox_config()) is not None
-                and platform_cfg.is_ready()
-            ):
-                from langbot_plugin.box.models import E2BConnectionConfig
-
+            elif self._cloud_allows_e2b() and (platform_cfg := self._billing.offer('e2b')) is not None:
                 # Only the Space admin test may create a chargeable probe.
                 options['validate_e2b_template'] = False
-                options['e2b_config'] = E2BConnectionConfig(
-                    api_url=platform_cfg.api_url,
-                    sandbox_url=platform_cfg.sandbox_url,
-                    api_key=platform_cfg.api_key.get_secret_value(),
-                    template=platform_cfg.default_template or 'base',
-                )
+                options['e2b_config'] = E2BPlatform.connection(platform_cfg)
             backends = await self.client.get_backends(**options)
             self._record_managed_process_capabilities(backends)
             backends = [
@@ -2138,7 +2032,7 @@ class BoxService:
             'limit_defaults': self.workspace_limit_defaults(session_ttl_sec=session_ttl_sec),
             'limit_caps': self.workspace_limit_caps(),
         }
-        if self._cloud_managed and (platform_cfg := self._platform_sandbox_config()) is not None:
+        if self._cloud_allows_e2b() and (platform_cfg := self._billing.snapshot()) is not None:
             result['platform_sandbox'] = platform_cfg.public_summary()
         return result
 
@@ -2189,13 +2083,9 @@ class BoxService:
             if e2b_source == 'platform':
                 if e2b_draft is not None:
                     raise BoxValidationError('Platform sandbox cannot include workspace credentials')
-                platform_cfg = self._platform_sandbox_config() if self._cloud_managed else None
+                platform_cfg = self._billing.offer(backend) if self._cloud_managed else None
                 has_static = bool(str(self._deployment_e2b_config().get('api_key') or '').strip())
-                if (
-                    self._cloud_managed
-                    and not (platform_cfg is not None and platform_cfg.is_ready())
-                    and not has_static
-                ):
+                if self._cloud_managed and platform_cfg is None and not has_static:
                     raise BoxValidationError('Platform sandbox is not available')
                 check_source = 'platform'
                 persisted_source = 'platform'
@@ -2246,35 +2136,14 @@ class BoxService:
         backend = selection.backend
         if backend is not None:
             payload['backend'] = backend
-        if backend == 'e2b':
+        if selection.credential_source == 'platform':
+            self._billing.bind(payload, selection.platform_config)
+        elif backend == 'e2b':
             config = selection.e2b_config
             if config is not None:
                 payload['e2b_config'] = dict(config)
             payload['image'] = (config or self._deployment_e2b_config()).get('template') or 'base'
-            if selection.credential_source == 'workspace':
-                payload['credential_source'] = 'workspace'
-            elif selection.credential_source == 'platform':
-                platform_cfg = selection.platform_config
-                current = self._platform_sandbox_config()
-                if (
-                    platform_cfg is None
-                    or current is None
-                    or current.revision != platform_cfg.revision
-                    or not current.is_ready()
-                ):
-                    raise BoxAdmissionError('Platform sandbox configuration changed; retry acquisition')
-                payload['credential_source'] = 'platform'
-                payload['sandbox_config_revision'] = platform_cfg.revision
-                payload['e2b_config'] = {
-                    'api_url': platform_cfg.api_url,
-                    'sandbox_url': platform_cfg.sandbox_url,
-                    'api_key': platform_cfg.api_key.get_secret_value(),
-                    'template': platform_cfg.default_template or 'base',
-                }
-                payload['image'] = payload['e2b_config']['template']
-                payload['cpus'], payload['memory_mb'] = platform_cfg.normalize_fixed_ratio_resources()
-            else:
-                payload['credential_source'] = 'local'
+            payload['credential_source'] = 'workspace' if selection.credential_source == 'workspace' else 'local'
         if self._cloud_managed:
             return payload
 
@@ -2667,7 +2536,7 @@ class BoxService:
             'profile': getattr(self.profile, 'name', None),
             'runtime_backend': backend_info.get('name'),
             'runtime_max_sessions': self._runtime_max_sessions,
-            'metering_ready': self._metering_ready,
+            'metering_ready': self._billing.ready,
             'usage_reporting': dict(self._usage_stats),
             'recent_errors': {
                 'buffered': len(self._recent_errors),

@@ -19,6 +19,7 @@ from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.entities.io.context import ActionContext
 
 from langbot.pkg.api.http.context import ExecutionContext
+from langbot.pkg.box.billing import SandboxBilling
 from langbot.pkg.box.service import BoxService
 from langbot.pkg.cloud.entitlements import EntitlementResolver, EntitlementSnapshot
 from langbot.pkg.cloud.sandbox_config import (
@@ -204,7 +205,7 @@ async def test_box_runtime_metering_emits_only_for_platform_and_checkpoints_with
     )
     # Periodic checkpoint at +75s emits window_index 0, then final stop at +80.4s emits window_index 1.
     plat_session = runtime._sessions['sess-platform']
-    started = plat_session.active_started_at
+    started = plat_session.meter.started_at
     await runtime.emit_active_usage_checkpoints(now=started + 75.4)
     mid_records = runtime.peek_usage_records()
     assert len(mid_records) == 1
@@ -556,7 +557,7 @@ async def test_free_plan_workspace_can_use_platform_sandbox_when_payg_ready_and_
             await service.create_session(_CONTEXT, {})
         credits_state['balance'] = 5000
         await service._require_validated_workspace_sandbox(_CONTEXT, selection, may_create=True)
-        service._metering_ready = False
+        service._billing.ready = False
         with pytest.raises(BoxAdmissionError, match='reporting is unavailable'):
             await service.create_session(_CONTEXT, {})
     finally:
@@ -595,7 +596,7 @@ async def test_unavailable_workspace_does_not_block_later_pages():
     client.peek_usage_records = AsyncMock(side_effect=lambda limit, offset: queue[offset : offset + limit])
     client.ack_usage_records = ack
     service = BoxService(app, client=client)
-    service._available = service._metering_ready = True
+    service._available = service._billing.ready = True
     assert await service.flush_cloud_sandbox_usage() == 204
     assert [r['event_id'] for r in queue] == ['0']
     app.cloud_usage_reporter.report_usage_events = AsyncMock(return_value={'accepted': 0})
@@ -669,3 +670,88 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
     finally:
         await service.shutdown()
     assert runtime.peek_usage_records() == []
+
+
+@pytest.mark.parametrize(
+    ('name', 'version', 'ready'),
+    [
+        ('e2b', 1, True),
+        ('e2b', True, False),
+        ('e2b', 2, False),
+        ('nsjail', 1, False),
+        ('opensandbox', 1, False),
+        ('docker', 1, False),
+    ],
+)
+def test_metering_requires_an_approved_backend_and_protocol(name, version, ready):
+    ap = make_app(Mock())
+    ap.cloud_usage_reporter = Mock()
+    billing = SandboxBilling(ap, Mock())
+    billing.configure({'name': name, 'sandbox_billing_version': version})
+    assert billing.ready is ready
+    ap.cloud_usage_reporter = None
+    billing.configure({'name': name, 'sandbox_billing_version': version})
+    assert not billing.ready
+
+
+def test_platform_binding_checks_backend_and_revision_before_exposing_connection():
+    ap = make_app(Mock())
+    snapshot = _platform_snapshot()
+    ap.cloud_sandbox_config_service = SimpleNamespace(get_config=lambda: snapshot)
+    billing = SandboxBilling(ap, Mock())
+    for backend, selected in [('opensandbox', snapshot), ('e2b', snapshot.model_copy(update={'revision': 99}))]:
+        payload = {'backend': backend}
+        with pytest.raises(BoxAdmissionError):
+            billing.bind(payload, selected)
+        assert payload == {'backend': backend}
+
+
+async def test_concurrent_usage_flush_waits_for_ack_and_keeps_unconfirmed_records():
+    ap = make_app(Mock())
+    first_batch = asyncio.Event()
+    release = asyncio.Event()
+
+    async def send(events):
+        first_batch.set()
+        await release.wait()
+        return {'accepted': len(events)}
+
+    reporter = AsyncMock(side_effect=send)
+    ap.cloud_usage_reporter = SimpleNamespace(report_usage_events=reporter)
+    client = Mock()
+    row = dict(
+        event_id='w',
+        workspace_uuid='ws',
+        credential_source='platform',
+        duration_seconds=9,
+        ended_at='2026-12-12T00:00:00Z',
+        api_key='should-not-export',
+    )
+    queue = [row, {**row, 'event_id': 'byo', 'credential_source': 'workspace'}]
+    client.peek_usage_records = AsyncMock(side_effect=lambda **_: list(queue))
+
+    async def ack(ids):
+        assert ids == ['w']
+        queue.remove(row)
+        return 1
+
+    client.ack_usage_records = AsyncMock(side_effect=ack)
+    billing = SandboxBilling(ap, client)
+    billing.configure({'name': 'e2b', 'sandbox_billing_version': 1})
+    first = asyncio.create_task(billing.flush())
+    await asyncio.wait_for(first_batch.wait(), 2)
+    second = asyncio.create_task(billing.flush())
+    await asyncio.sleep(0)
+    release.set()
+    assert await asyncio.gather(first, second) == [1, 0]
+    reporter.assert_awaited_once()
+    assert 'should-not-export' not in repr(reporter.await_args)
+    assert [x['event_id'] for x in queue] == ['byo']
+    client.ack_usage_records.assert_awaited_once()
+    queue.append(row)
+    reporter.side_effect = None
+    reporter.return_value = {'accepted': True}
+    with pytest.raises(RuntimeError, match='confirm'):
+        await billing.flush()
+    assert row in queue
+    client.ack_usage_records.assert_awaited_once()

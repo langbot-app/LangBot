@@ -133,6 +133,38 @@ def validate_workspace_config(config: dict, *, multi_workspace: bool) -> None:
             raise BoxValidationError(f'{policy.label} cannot be combined with box.assistant_workspace_checkpoints')
 
 
+class E2BPlatform:
+    """Provider-specific translation of a signed Space account for probes and starts."""
+
+    billing_version = 1
+    # Deployment credentials use the managed entitlement. Both other sources
+    # still require a fresh Workspace grant, even when the platform pays by usage.
+    independently_funded = frozenset({'workspace', 'platform'})
+    credential_sources = independently_funded | {'deployment'}
+    label = 'E2B'
+
+    @staticmethod
+    def connection(snapshot):
+        from langbot_plugin.box.models import E2BConnectionConfig
+
+        return E2BConnectionConfig(
+            api_url=snapshot.api_url,
+            sandbox_url=snapshot.sandbox_url,
+            api_key=snapshot.api_key.get_secret_value(),
+            template=snapshot.default_template or 'base',
+        )
+
+    @classmethod
+    def bind(cls, payload: dict, snapshot) -> None:
+        connection = cls.connection(snapshot)
+        payload['e2b_config'] = connection.model_dump()
+        payload['image'] = connection.template
+
+
+# Advertising the wire version alone cannot opt a provider into Cloud billing.
+PLATFORM_BACKENDS = {'e2b': E2BPlatform}
+
+
 @dataclass(frozen=True)
 class BackendPolicy:
     writable_opensandbox: bool

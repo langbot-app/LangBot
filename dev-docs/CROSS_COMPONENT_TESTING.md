@@ -207,6 +207,21 @@ The normal daily suite does not provision historical Core interpreters.
 
 `daily-endurance.yml` calls the same reusable persistence acceptance on GitHub-hosted Linux, with the local SDK and temporary loopback PostgreSQL/MinIO services. Only scheduled and full manual Daily runs opt in to the uploaded Artifact lane; the existing P0 persistence checks and workload-only runs keep their previous scope. The mixed media and soak lanes stay in their dedicated workflows; generic strict startup tests do not pick up their opt-in cases. The other endurance/API/provider jobs retain their existing scope.
 
+For platform sandbox metering, use the Core and SDK test roots separately.
+
+```sh
+uv run --no-sync pytest -q tests/unit_tests/box/test_cloud_sandbox_billing.py \
+  tests/unit_tests/box/test_box_admission.py tests/unit_tests/agent/test_managed_box_turn.py
+(cd sdk && uv run pytest -q tests/box/test_platform_usage.py tests/box/test_managed_e2b_recovery.py)
+```
+
+The SDK tests use a local provider API and a durable outbox. Check the original
+price revision, distinct event IDs, no charge for paused time, and no cursor
+advance on failed writes. The Core tests verify the balance gate, the credential
+source, retry after a rejected batch, and concurrent flushes. The test reporter
+never sends a debit to Space. Test real settlement separately in a designated
+billing environment before enabling any new paid provider.
+
 For a backend change, run `sdk/tests/box/test_runtime.py` with the SDK dev
 environment. Its synthetic providers exercise scoped probes, automatic
 selection, mismatched storage, and the order of shutdown and volume reset.
