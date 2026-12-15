@@ -220,13 +220,24 @@ def _create_onebot_bot(
     return _data(client.post('/api/v1/platform/bots', headers=headers, json=payload))['uuid']
 
 
-@pytest.fixture
-def render_workspace(tmp_path, unused_tcp_port):
-    process = _start_langbot(tmp_path, unused_tcp_port)
-    base_url = f'http://127.0.0.1:{unused_tcp_port}'
+@pytest.fixture(scope='module')
+def render_workspace(tmp_path_factory, unused_tcp_port_factory):
+    port = unused_tcp_port_factory()
+    process = _start_langbot(tmp_path_factory.mktemp('render-workspace'), port)
+    base_url = f'http://127.0.0.1:{port}'
     try:
         with httpx.Client(base_url=base_url, timeout=30, trust_env=False) as client:
-            yield client, base_url, _bootstrap_workspace(client, 'render-e2e@example.com')['owner_headers']
+            headers = _bootstrap_workspace(client, 'render-e2e@example.com')['owner_headers']
+            endpoint = '/api/v1/workspaces/current/services/render'
+            _data(
+                client.put(
+                    endpoint,
+                    headers=headers,
+                    json={'services': {'render': {'provider': 'custom', 'url': os.environ['LANGBOT_TEST_RENDER_URL']}}},
+                )
+            )
+            assert _data(client.post(endpoint + '/test', headers=headers))['ok']
+            yield client, base_url, headers
     finally:
         process.stop()
 
@@ -240,15 +251,6 @@ def test_renderer_onebot_image(render_workspace, convert_node, tmp_path, fixed_h
     from PIL import Image
 
     client, workflow_base_url, headers = render_workspace
-    endpoint = '/api/v1/workspaces/current/services/render'
-    _data(
-        client.put(
-            endpoint,
-            headers=headers,
-            json={'services': {'render': {'provider': 'custom', 'url': os.environ['LANGBOT_TEST_RENDER_URL']}}},
-        )
-    )
-    assert _data(client.post(endpoint + '/test', headers=headers))['ok']
     nodes = [_node('start', 'start')]
     template = '<main style="height:12000px">{{ content }}</main>' if fixed_height else '<main>{{ content }}</main>'
     if convert_node:
