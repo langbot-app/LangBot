@@ -43,8 +43,10 @@ docker.langbot.app/langbot-public/rockchin/langbot:latest
 在刚才的终端中执行：
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+需要 HTML 渲染服务时，请改用 `--profile all`。
 
 首次启动需要下载镜像。Windows / macOS 用户请保持 Docker Desktop 运行。
 
@@ -64,9 +66,11 @@ docker compose --profile all up -d
 如需试用 Beta 而非上述稳定版，请将 [dev/4.11.x 的 Compose 文件](https://raw.githubusercontent.com/langbot-app/LangBot/dev/4.11.x/docker/docker-compose.yaml)下载为 `compose.yaml`，保存到单独的可写目录。手动将**所有** `rockchin/langbot` 镜像改为 `rockchin/langbot:beta`：包括 Core（`langbot`）、插件运行时（`langbot_plugin_runtime`）和 Box（`langbot_box`，若存在）。每次发布 Beta 都会更新 `beta` 标签。在该目录执行以下命令启动或更新：
 
 ```bash
-docker compose --profile all pull
-docker compose --profile all up -d
+docker compose --profile default pull
+docker compose --profile default up -d
 ```
+
+使用旧版 Beta Compose 文件时，先运行 `docker compose config --profiles`；若没有 `default`，用 `--profile box` 启动相同服务。
 
 ## 可选向量数据库版本（可选）
 

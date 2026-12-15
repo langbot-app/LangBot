@@ -15,16 +15,18 @@ description: "收集 LangBot 本地部署和使用过程中的常见故障、症
 
 ### 启动前快速确认
 
-需要使用沙箱、stdio MCP 托管、Skill 添加/编辑等能力时，请使用 `all` profile 启动：
+需要使用沙箱、stdio MCP 托管、Skill 添加/编辑等能力时，请使用 `default` profile 启动：
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+需要 HTML 渲染服务时，请改用 `--profile all`。
 
 确认服务状态：
 
 ```bash
-docker compose --profile all ps
+docker compose --profile default ps
 ```
 
 正常情况下应看到：
@@ -62,7 +64,7 @@ Get-Process -Id <PID>
 如果确认是旧的 LangBot、插件运行时或测试进程，可以停止该进程后重新启动：
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
 
 如果不能停止占用进程，请修改 `docker-compose.yaml` 中对应端口映射，避免与现有服务冲突。
@@ -77,7 +79,7 @@ docker compose --profile all up -d
 
 #### 常见原因
 
-- 没有使用 `--profile all` 或 `--profile box` 启动。
+- 没有使用 `--profile default` 或 `--profile box` 启动。
 - `langbot_box` 没有运行。
 - 当前用户或 Docker Desktop 无法访问 Docker。
 - Linux 主机上当前用户没有 Docker socket 权限。
@@ -87,7 +89,7 @@ docker compose --profile all up -d
 确认 `langbot_box` 已启动：
 
 ```bash
-docker compose --profile all ps
+docker compose --profile default ps
 docker logs langbot_box --tail 100
 ```
 
@@ -108,7 +110,7 @@ docker info
 之后重新创建容器：
 
 ```bash
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 ### Box 根目录挂载失败
@@ -140,7 +142,7 @@ LANGBOT_BOX_ROOT=/host_mnt/c/Users/<user>/code/projects/langbot/LangBot/docker/d
 确保目录存在后重建容器：
 
 ```bash
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 Core 的 `docker/data/config.yaml` 中无需再配置 `box.local.host_root` 或 `box.local.allowed_mount_roots`（旧字段会打印弃用警告并忽略）。
@@ -172,17 +174,17 @@ box:
 Linux/macOS：
 
 ```bash
-docker compose --profile all stop langbot langbot_box
+docker compose --profile default stop langbot langbot_box
 docker rm -f $(docker ps -aq --filter "name=langbot-box-mcp-shared")
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 Windows PowerShell：
 
 ```powershell
-docker compose --profile all stop langbot langbot_box
+docker compose --profile default stop langbot langbot_box
 docker ps -a --filter "name=langbot-box-mcp-shared" --format "{{.Names}}" | ForEach-Object { docker rm -f $_ }
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 等待 MCP 冷启动完成后，在 MCP 管理页面确认状态为 `connected`，并检查工具数量是否大于 `0`。
@@ -229,7 +231,7 @@ docker logs langbot_box --tail 200
 
 ```bash
 docker pull rockchin/langbot:latest
-docker compose --profile all up -d --force-recreate
+docker compose --profile default up -d --force-recreate
 ```
 
 如果你明确需要部署其他标签，请确保 `docker-compose.yaml` 中 `langbot`、`langbot_plugin_runtime`、`langbot_box` 三处镜像同时修改。
@@ -239,7 +241,7 @@ docker compose --profile all up -d --force-recreate
 完成修复后建议做一次完整检查：
 
 ```bash
-docker compose --profile all ps
+docker compose --profile default ps
 docker inspect langbot langbot_plugin_runtime langbot_box --format '{{.Name}} {{.Config.Image}} {{.State.Status}}'
 ```
 

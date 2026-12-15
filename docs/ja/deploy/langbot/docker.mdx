@@ -43,8 +43,10 @@ docker.langbot.app/langbot-public/rockchin/langbot:latest
 同じターミナルで実行します：
 
 ```bash
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+HTML レンダリングサービスも起動するには、`--profile all` を使用してください。
 
 初回はコンテナイメージをダウンロードします。Windows / macOS では Docker Desktop を起動したままにしてください。
 
@@ -60,9 +62,11 @@ docker compose --profile all up -d
 上記の安定版の代わりに Beta を試す場合は、[dev/4.11.x の Compose ファイル](https://raw.githubusercontent.com/langbot-app/LangBot/dev/4.11.x/docker/docker-compose.yaml)を別の書き込み可能なディレクトリに `compose.yaml` として保存します。**すべての** `rockchin/langbot` イメージを手動で `rockchin/langbot:beta` に変更してください。対象は Core（`langbot`）、プラグインランタイム（`langbot_plugin_runtime`）、Box（`langbot_box` がある場合）です。`beta` タグは Beta リリースごとに更新されます。そのディレクトリで次を実行して起動・更新します：
 
 ```bash
-docker compose --profile all pull
-docker compose --profile all up -d
+docker compose --profile default pull
+docker compose --profile default up -d
 ```
+
+旧版の Beta Compose ファイルでは `docker compose config --profiles` を確認し、`default` がなければ `--profile box` で同じサービスを起動してください。
 
 ## オプションのベクトルストア版イメージ（任意）
 
