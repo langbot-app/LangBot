@@ -1,10 +1,10 @@
 from datetime import datetime
-from html import escape
 from typing import Any
 import time as clock
 
 import markdown
 from jinja2 import StrictUndefined
+from markdown.extensions import Extension
 from markupsafe import Markup
 from ..utils.template_sandbox import StepEnvironment, bounded_items, compile_sandboxed
 
@@ -28,6 +28,18 @@ footer { margin-top: 10px; color: #8b949e; font-size: 13px; text-align: right }
 _HTML_SHELL = '<!doctype html><meta charset="utf-8"><main>{{ content_html }}</main>'
 
 
+class _RawHtmlAsText(Extension):
+    """Leave raw HTML in the text for Markdown to escape like any other text.
+
+    Escaping the text before Markdown runs escapes code a second time and hides
+    the ``>`` that starts a block quote.
+    """
+
+    def extendMarkdown(self, md):
+        md.preprocessors.deregister('html_block')
+        md.inlinePatterns.deregister('html')
+
+
 def default_templates() -> dict[str, str]:
     """The built-in templates: the Markdown card for text, and the bare shell for HTML input."""
     return {'card': _TEXT_CARD, 'html': _HTML_SHELL}
@@ -42,7 +54,7 @@ def render_template(
     bot_name: str = '',
     sender_name: str = '',
 ) -> str:
-    body = content if html else markdown.markdown(escape(content, quote=False), extensions=['tables', 'fenced_code'])
+    body = content if html else markdown.markdown(content, extensions=['tables', 'fenced_code', _RawHtmlAsText()])
     _, _, compiled = compile_sandboxed(template or (_HTML_SHELL if html else _TEXT_CARD), _ENV)
     chunks = compiled.generate(
         _render_budget=[10000, clock.monotonic() + 1],

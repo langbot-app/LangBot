@@ -38,7 +38,7 @@ description: "将 LangBot 接入各消息平台：Discord、Telegram、Slack、�
 
 ### 消息转换
 
-纯文本回复超过阈值时，`image` 使用内置 Markdown 卡片；`html` 默认使用同一张卡片，也可指定 Jinja 模板，例如 `<article>{{ content_html }}</article>`。回复中的 HTML 标签先转义，再渲染 Markdown。新策略默认不转换、阈值为 0。旧策略保留阈值；旧配置启用了转换但省略阈值时，沿用 1000。
+纯文本回复超过阈值时，`image` 使用内置 Markdown 卡片；`html` 默认使用同一张卡片，也可指定 Jinja 模板，例如 `<article>{{ content_html }}</article>`。回复中的 HTML 标签按纯文本显示，Markdown（包括代码块和引用）正常渲染。新策略默认不转换、阈值为 0。旧策略保留阈值；旧配置启用了转换但省略阈值时，沿用 1000。
 
 固定高度模板不会自动分页，页面不执行 JavaScript。超限时先把缩放系数降到 1，再拆分原文重新排版。仍超过 8,000,000 像素时，先用 PIL 生成图片；PIL 失败就发送完整原文。
 
