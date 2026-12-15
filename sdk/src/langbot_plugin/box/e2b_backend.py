@@ -187,6 +187,8 @@ class E2BSandboxBackend(BaseSandboxBackend):
 
     content_addressed_mounts = True
     name = "e2b"
+    uses_runtime_directory = False
+    resource_limits = {"workspace_quota_mb": True}
     strict_readiness_checks = ("sdk_available",)
 
     def __init__(
@@ -202,6 +204,30 @@ class E2BSandboxBackend(BaseSandboxBackend):
         self._template: str | None = None
         self._config_from_langbot: dict = {}
         self.event_counts = BoundedCounter()
+
+    def session_spec(self, spec: BoxSpec) -> BoxSpec:
+        return spec.model_copy(
+            update={"host_path": None, "host_path_mode": BoxHostMountMode.NONE}
+        )
+
+    def prepare_session(
+        self, spec: BoxSpec, *, default_idle_sec: int, managed_grace_sec: int | None
+    ) -> tuple[BoxSpec, int | None]:
+        prepared = self.session_spec(spec)
+        idle = spec.idle_ttl_sec
+        if (
+            spec.credential_source == "platform"
+            and not spec.durable_workspace
+            and idle is None
+            and default_idle_sec > 0
+        ):
+            # The provider clock starts before the command. Runtime idle time
+            # starts after it, so keep one command and one reaper cycle in reserve.
+            prepared.idle_ttl_sec = default_idle_sec
+            if managed_grace_sec is not None:
+                idle = default_idle_sec
+                prepared.idle_ttl_sec = min(86400, idle + managed_grace_sec)
+        return prepared, idle
 
     def configure(self, config: dict) -> None:
         """Apply configuration from LangBot config.yaml.

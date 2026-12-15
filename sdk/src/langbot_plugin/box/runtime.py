@@ -1758,9 +1758,9 @@ done
                         perf.record("box.backend", backend_start, outcome=outcome)
                     try:
                         # Some transports cannot confirm that a timed-out command stopped.
-                        if not (
-                            not session.backend.check_quota_after_timeout
-                            and result.status == BoxExecutionStatus.TIMED_OUT
+                        if (
+                            result.status != BoxExecutionStatus.TIMED_OUT
+                            or session.backend.check_quota_after_timeout
                         ):
                             await self._enforce_network_workspace_quota(
                                 session, spec, "after execution"
@@ -3226,23 +3226,18 @@ done
     def _limit_capabilities(
         self, name: str, backend: BaseSandboxBackend | None = None
     ) -> dict:
-        local = name in ("docker", "nsjail")
-        hard_resources = local
-        if name == "nsjail" and backend is not None:
-            hard_resources = bool(
-                getattr(backend, "_cgroup_v2_available", False)
-                or getattr(backend, "_cgroup_v1_available", False)
-            )
+        # Keep the legacy response for unconfigured accounts and older
+        # injected backends. Actual enforcement is owned by each provider.
+        local = name in self._LOCAL_BACKEND_NAMES
         return {
             "timeout_sec": True,
             "idle_ttl_sec": True,
             "max_sessions": True,
-            "cpus": hard_resources
-            and bool(getattr(backend, "cpu_limit_enabled", True)),
-            "memory_mb": hard_resources,
-            "pids_limit": hard_resources,
+            "cpus": local,
+            "memory_mb": local,
+            "pids_limit": local,
             "workspace_quota_mb": local or name == "e2b",
-            **(getattr(backend, "resource_limits", None) or {}),
+            **(backend.resource_limits if backend is not None else {}),
         }
 
     async def _probe_backend(
@@ -3895,17 +3890,12 @@ done
                                     "E2B configuration cannot change after Box creation"
                                 )
                             backend = existing.backend
-                            comparison = spec.model_copy(
+                            comparison = backend.session_spec(spec).model_copy(
                                 update={
                                     "host_path": existing.info.host_path,
-                                    "host_path_mode": (
-                                        BoxHostMountMode.NONE
-                                        if backend.name == "e2b"
-                                        else spec.host_path_mode
-                                    ),
+                                    "image": backend.resolve_image(spec),
                                 }
                             )
-                            comparison.image = backend.resolve_image(spec)
                             self._assert_session_compatible(existing.info, comparison)
                             if (
                                 not backend.execution_scoped_mounts
@@ -4071,42 +4061,24 @@ done
                 owned_workspace = None
                 volume = None
                 backend_spec = None
-                runtime_idle_ttl = spec.idle_ttl_sec
                 cancelled = False
                 try:
-                    if isinstance(backend, VolumeSandboxBackend):
-                        backend_spec = spec
-                        if spec.durable_workspace:
-                            volume = self._durable_volume(
-                                context, spec.durable_workspace
-                            )
-                            backend.require_volume(volume)
-                    elif backend.name == "e2b":
-                        backend_spec = spec.model_copy(
-                            update={
-                                "host_path": None,
-                                "host_path_mode": BoxHostMountMode.NONE,
-                            }
-                        )
-                        # The provider timer can start before execution while
-                        # Runtime idle time starts after the last operation.
-                        # Leave room for a full command and one reaper cycle.
-                        if (
-                            spec.credential_source == "platform"
-                            and not spec.durable_workspace
-                            and spec.idle_ttl_sec is None
-                            and self.session_ttl_sec > 0
-                        ):
-                            backend_spec.idle_ttl_sec = self.session_ttl_sec
-                            if self.admission_required:
-                                runtime_idle_ttl = self.session_ttl_sec
-                                backend_spec.idle_ttl_sec = min(
-                                    86400,
-                                    runtime_idle_ttl
-                                    + self.admission_policy.max_timeout_sec
-                                    + _REAPER_INTERVAL_SEC,
-                                )
-                    else:
+                    backend_spec, runtime_idle_ttl = backend.prepare_session(
+                        spec,
+                        default_idle_sec=self.session_ttl_sec,
+                        managed_grace_sec=(
+                            self.admission_policy.max_timeout_sec + _REAPER_INTERVAL_SEC
+                            if self.admission_required
+                            else None
+                        ),
+                    )
+                    if (
+                        isinstance(backend, VolumeSandboxBackend)
+                        and spec.durable_workspace
+                    ):
+                        volume = self._durable_volume(context, spec.durable_workspace)
+                        backend.require_volume(volume)
+                    if backend.uses_runtime_directory:
                         if spec.host_path_mode == BoxHostMountMode.NONE:
                             raise BoxValidationError(
                                 "Network workspace mount cannot be disabled"
@@ -4128,7 +4100,7 @@ done
                             owned_workspace = self._allocate_network_workspace(
                                 context, spec.session_id
                             )
-                        backend_spec = spec.model_copy(
+                        backend_spec = backend_spec.model_copy(
                             update={"host_path": owned_workspace[0]}
                         )
                         if isinstance(volume, MountedWorkspace):

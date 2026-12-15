@@ -1682,28 +1682,7 @@ class BoxService:
             first_error = exc.errors()[0]
             raise BoxValidationError(first_error.get('msg', 'invalid box arguments')) from None
 
-        # Inherited defaults must respect explicit administrator ceilings too.
-        updates = {}
-        for key, cap_value in caps.items():
-            field = 'workspace_max_sessions' if key == 'max_sessions' else key
-            if spec.backend == 'e2b' and key not in (
-                'timeout_sec',
-                'max_sessions',
-                'idle_ttl_sec',
-                'workspace_quota_mb',
-            ):
-                continue
-            raw = getattr(spec, field)
-            if key in self.profile.locked and raw is not None and raw > cap_value:
-                raise BoxValidationError('Deployment profile exceeds workspace limit caps')
-            updates[field] = min(raw, cap_value) if raw is not None and raw > 0 else cap_value
-        spec = spec.model_copy(update=updates)
-
-        if spec.backend == 'e2b' and spec.host_path_mode == BoxHostMountMode.READ_WRITE:
-            # Network transfers own writable E2B data; a host mirror resurrects deleted files.
-            spec = spec.model_copy(update={'host_path': None, 'host_path_mode': BoxHostMountMode.NONE})
-
-        return spec
+        return self._backend_policy.apply_limits(spec, self.profile, caps)
 
     async def resolve_workspace_selection(self, context: TenantContext) -> WorkspaceSandboxSelection:
         from .settings import get_settings

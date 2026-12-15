@@ -288,6 +288,8 @@ async def test_opensandbox_requires_acknowledged_volume_support(box):
     status(box, backend={'name': 'opensandbox', 'available': True}, features=['durable_workspace'])
     sandbox = AssistantSandbox(box)
     assert (await sandbox.state(context()))['state'] == 'backend_unavailable'
+    status(box, features=['durable_workspace', 'opensandbox_workspace', 'juicefs_workspace'])
+    assert (await sandbox.state(context()))['state'] == 'backend_unavailable'
     status(box, features=['durable_workspace', 'opensandbox_workspace', 'durable_turn_release'])
     state = await sandbox.state(context())
     assert state['state'] == 'ready' and state['supports_turn_release']

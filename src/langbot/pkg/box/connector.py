@@ -30,7 +30,7 @@ from langbot_plugin.entities.io.context import ActionContext
 
 from ..utils import platform
 from ..utils.managed_runtime import ManagedRuntimeConnector
-from .backend_policy import AGENT_BACKENDS, BIND_MOUNT_BACKENDS
+from .backend_policy import AGENT_BACKENDS, validate_workspace_config
 
 if TYPE_CHECKING:
     from ..core import app as core_app
@@ -79,44 +79,9 @@ def _get_box_config(ap) -> dict:
         or config.get('backend', 'local') not in ('local', *AGENT_BACKENDS)
     ):
         raise BoxValidationError('Agent workspaces require a self-hosted Docker, nsjail or OpenSandbox Box')
-    opensandbox = config.get('opensandbox', {})
-    if (
-        not isinstance(opensandbox, dict)
-        or opensandbox.keys() - {'allow_writable_rootfs'}
-        or type(opensandbox.get('allow_writable_rootfs', False)) is not bool
-    ):
-        raise BoxValidationError('Invalid box.opensandbox settings')
-    storage = config.get('workspace_storage', {})
-    if (
-        not isinstance(storage, dict)
-        or storage.keys() - {'provider'}
-        or storage.get('provider', 'local') not in ('local', 'juicefs', 'opensandbox')
-    ):
-        raise BoxValidationError('box.workspace_storage accepts only provider: local, juicefs or opensandbox')
-    if storage.get('provider') == 'opensandbox':
-        if (
-            config.get('backend') != 'opensandbox'
-            or (config.get('admission') or {}).get('required')
-            or config.get('assistant_workspace_checkpoints')
-            or (
-                (config.get('local') or {}).get('profile') != 'network_extended'
-                and not opensandbox.get('allow_writable_rootfs')
-            )
-            or (config.get('local') or {}).get('profile') == 'offline_readonly'
-        ):
-            raise BoxValidationError(
-                'OpenSandbox storage requires self-hosted OpenSandbox, a writable root filesystem and no checkpoints'
-            )
-    elif config.get('backend') == 'opensandbox' and agent.get('enabled'):
-        raise BoxValidationError('Agent workspaces on OpenSandbox require workspace_storage.provider=opensandbox')
-    if storage.get('provider') == 'juicefs':
-        admission = config.get('admission') or {}
-        if getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False) or admission.get('required'):
-            raise BoxValidationError('JuiceFS requires a self-hosted Box without managed admission')
-        if config.get('backend', 'local') not in ('local', *BIND_MOUNT_BACKENDS):
-            raise BoxValidationError('JuiceFS requires a Docker or nsjail Box Runtime on Linux')
-        if config.get('assistant_workspace_checkpoints'):
-            raise BoxValidationError('JuiceFS cannot be combined with box.assistant_workspace_checkpoints')
+    validate_workspace_config(
+        config, multi_workspace=getattr(getattr(ap, 'deployment', None), 'multi_workspace_enabled', False)
+    )
     return config
 
 

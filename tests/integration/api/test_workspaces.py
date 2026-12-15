@@ -1340,7 +1340,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     from langbot.pkg.box.settings import get_backend
     from langbot.pkg.api.http.context import ExecutionContext
     from langbot_plugin.box.runtime import BoxRuntime
-    from langbot_plugin.box.models import BoxSpec
+    from langbot_plugin.box.models import BoxHostMountMode, BoxSpec
     from tests.utils.box import FakeBackend, InProcessBoxRuntimeClient
 
     application, client, engine, owner_token = workspace_api
@@ -1349,6 +1349,8 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     headers = _auth(owner_token, workspace_uuid)
     docker, e2b = FakeBackend(application.logger), FakeBackend(application.logger)
     docker.name, e2b.name = 'docker', 'e2b'
+    # The remote provider owns its filesystem regardless of its display name.
+    e2b.uses_runtime_directory = False
     runtime = BoxRuntime(application.logger, backends=[docker, e2b], session_ttl_sec=0, data_dir=tmp_path / 'identity')
     runtime._box_config = {'backend': 'docker'}
 
@@ -1382,6 +1384,9 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         new = await runner.acquire(context, {'reuse_key': 'shared'}, new_query)
         await runner.bind(context, new_query, 'new-run', new['id'])
         assert old['id'] != new['id']
+        assert docker.start_specs[0].host_path is not None
+        assert e2b.start_specs[0].host_path is None
+        assert e2b.start_specs[0].host_path_mode == BoxHostMountMode.NONE
         assert old_query._box_binding.spec['backend'] == 'docker'
         assert new_query._box_binding.spec['backend'] == 'e2b'
         for query, expected in [(old_query, 'docker'), (new_query, 'e2b')]:

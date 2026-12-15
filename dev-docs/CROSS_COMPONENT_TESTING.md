@@ -238,6 +238,26 @@ routing, snapshot capacity, billing compatibility or cross-host TLS.
 The suite exercises an installed Runner, grants, file delivery and provider
 cleanup. The SDK dev suite runs provider contract tests without a live service.
 
+For explicit model acceptance, use an isolated snapshot service with verified
+`dns+nft` egress controls and an approved tool-calling model. Configure the
+four live provider settings described in [Artifact QA](ARTIFACT_QA.md) and the
+OpenSandbox runtime settings above. Keep credentials outside the checkout.
+
+```sh
+LANGBOT_OPENSANDBOX_STORAGE=snapshot LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft \
+  LANGBOT_LEGACY_PLUGIN_ROOT="$PWD/plugins" LANGBOT_LIVE_LOCALAGENT_OPENSANDBOX=1 \
+  uv run --no-sync pytest -q tests/manual/local_agent_opensandbox.py --tb=short
+```
+
+The signed HTTP Bot sends synthetic inventory data to the installed LocalAgent.
+The test checks the returned CSV against an independent sum, restarts Core and
+the external Box worker, checks a second user's isolation, and reruns the saved
+script in a replacement sandbox. It verifies the three terminal ledger records,
+tool execution and workspace deletion. The test consumes model and sandbox
+resources and runs only on explicit request. A deployment-specific provider
+adapter can reuse `run_scenario` with a real model requester in place of the
+standard LiteLLM profile.
+
 For nsjail, use an already prepared host and its delegated `LANGBOT_NSJAIL_CGROUP_V1_PARENT`. For E2B, use explicitly authorized `E2B_API_KEY`, `E2B_API_URL`, `E2B_SANDBOX_URL` and optional `E2B_TEMPLATE`. Set `LANGBOT_CORE_NETWORK_BACKEND=nsjail` or `e2b` for the same network suite. Do not add credentials, change machine configuration, or expose private development machines as runners for public PR code. These backend runs remain developer acceptance until suitable dedicated infrastructure exists.
 
 Record candidate SHA, SDK source/version, actual service/backend configuration without secrets, command and exit status, JUnit/log evidence, and unverified scope. Report environment failure separately from a product failure. Missing environment or skipped cases leave the relevant acceptance incomplete.

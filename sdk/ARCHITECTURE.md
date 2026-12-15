@@ -603,6 +603,10 @@ through `for_workspace`. Existing backends use the same instance and return
 no extra status fields by default. An explicit-only provider cannot join
 automatic selection. Scoped probes bypass the shared status cache. On reuse
 the Runtime compares the image resolved by the backend with the running image.
+Each backend reports the resource limits it can enforce. Docker checks its CPU
+setting and nsjail checks cgroup delegation. The same `session_spec` rules
+apply at creation and reuse. E2B extends the provider lease where managed
+commands need headroom while retaining the Runtime's original idle deadline.
 
 `VolumeSandboxBackend` binds a provider to the storage handle it accepts.
 The Runtime checks that binding before starting a writer or resetting storage,

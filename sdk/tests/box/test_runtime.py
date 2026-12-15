@@ -2321,21 +2321,17 @@ def test_limit_capabilities_do_not_claim_unsupported_resources(logger):
         "pids_limit": False,
         "workspace_quota_mb": True,
     }
-    from types import SimpleNamespace
+    from langbot_plugin.box.nsjail_backend import NsjailBackend
 
-    assert (
-        runtime._limit_capabilities("docker", SimpleNamespace(cpu_limit_enabled=False))[
-            "cpus"
-        ]
-        is False
-    )
-    assert (
-        runtime._limit_capabilities(
-            "nsjail",
-            SimpleNamespace(_cgroup_v2_available=False, _cgroup_v1_available=False),
-        )["memory_mb"]
-        is False
-    )
+    docker = DockerBackend(logger)
+    docker.configure({"cpu_limit_enabled": False})
+    assert runtime._limit_capabilities("docker", docker)["cpus"] is False
+    jail = NsjailBackend(logger)
+    for v1, v2 in ((False, False), (True, False), (False, True)):
+        jail._cgroup_v1_available, jail._cgroup_v2_available = v1, v2
+        caps = runtime._limit_capabilities("nsjail", jail)
+        assert caps["workspace_quota_mb"]
+        assert caps["cpus"] == caps["memory_mb"] == caps["pids_limit"] == (v1 or v2)
 
 
 @pytest.mark.anyio
