@@ -1,0 +1,91 @@
+src/langbot/pkg/box/service.py
+  s_e27ad828acf609::t_d3ed0bb0aa5cb5 30,157,1671,2054,2664
+tests/unit_tests/box/test_box_status_backend_probe.py
+  s_e27ad828acf609::t_30d542015021be 18,36-37,264,315
+tests/integration/api/test_workspaces.py
+  s_e27ad828acf609::t_be2a9bde5b285b 1424-1427,1633-1640
+sdk/src/langbot_plugin/box/opensandbox_backend.py
+  s_e27ad828acf609::t_eab9cb851abf8c 27,157-159,166-169,545-549
+  s_e27ad828acf609::t_0a2ef9bf0af284 160-165,170
+  s_e27ad828acf609::t_39408e3db2aa83 155
+  s_e27ad828acf609::t_cdbbd02cab50ec 550
+src/langbot/pkg/box/backend_policy.py
+  s_e27ad828acf609::t_78d3edc06efe5a 2,5-8,11-13,35-37,39,41-50,78
+  s_e27ad828acf609::t_1780abe42b34fb 34
+  s_e27ad828acf609::t_6cdb1ff1a2d75d 72-74
+  s_e27ad828acf609::t_087023ee90d505 1,3-4,9-10,14-33,38,40,51-71,75-77,79-85
+src/langbot/pkg/box/agent_retention.py
+  s_e27ad828acf609::t_1780abe42b34fb 16,44,81-82
+src/langbot/pkg/box/assistant.py
+  s_e27ad828acf609::t_1780abe42b34fb 121,159,161-162,273,321,338,441
+  s_e27ad828acf609::t_30d542015021be 26,160,300,440
+src/langbot/pkg/box/agent_workspace.py
+  s_e27ad828acf609::t_1780abe42b34fb 15,38,106-107
+sdk/src/langbot_plugin/box/backend.py
+  s_e27ad828acf609::t_75f572525f59bc 35,59-62,71-82,253-254,256-258,262-263,267-269,271
+  s_e27ad828acf609::t_b2a9679c364f25 19,24,249-252,255,270
+  s_e27ad828acf609::t_0a2ef9bf0af284 259-261,264-266
+  s_e27ad828acf609::t_66cb5e57490ddb 272-273
+ARCHITECTURE.md
+  s_e27ad828acf609::t_866778e0aa4a0e 226
+sdk/ARCHITECTURE.md
+  s_e27ad828acf609::t_866778e0aa4a0e 601-612
+src/langbot/pkg/box/connector.py
+  s_e27ad828acf609::t_1780abe42b34fb 33,79,116
+sdk/tests/box/test_runtime.py
+  s_e27ad828acf609::t_6cdb1ff1a2d75d 20-24,1478-1480,1493-1495,1510-1512,1520-1522
+  s_e27ad828acf609::t_1cb6557a532efb 46,1477,1481-1492,1496-1509,1513-1519,1523-1545
+  s_e27ad828acf609::t_3ecd838c0a199f 1546-1547
+dev-docs/CROSS_COMPONENT_TESTING.md
+  s_e27ad828acf609::t_866778e0aa4a0e 210-216
+sdk/src/langbot_plugin/box/runtime.py
+  s_e27ad828acf609::t_0a2ef9bf0af284 34-39,272-276,330-332,1760,1762,1879-1881,2710,2746,2748,2767,2781-2782,3230,3243-3245,3283,3310-3311,3347,3357-3368,3409-3410,3775,3908,4038-4040,4077,4083,4152-4154,4481
+tests/unit_tests/box/test_assistant_sandbox_cleanup.py
+  s_e27ad828acf609::t_23c01dbddc37eb 11-12,50-51,83,91-99
+  s_323d7cd3ce097a::t_e5dbc9d2f043f1 100-101
+plugins/Runner/uv.lock
+  s_e27ad828acf609::t_674d94342d845b 756,769,774
+sdk/src/langbot_plugin/box/workspace_storage.py
+  s_e27ad828acf609::t_7fb4d5207d6cc8 31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "da4d1473c678959d79c254533c740c67b9255c42",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e27ad828acf609": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27775-15f6-7c02-b5c5-8211c1688fc4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_087023ee90d505": 2,
+    "t_0a2ef9bf0af284": 2,
+    "t_1780abe42b34fb": 2,
+    "t_1cb6557a532efb": 2,
+    "t_23c01dbddc37eb": 2,
+    "t_30d542015021be": 2,
+    "t_39408e3db2aa83": 2,
+    "t_6cdb1ff1a2d75d": 2,
+    "t_75f572525f59bc": 2,
+    "t_78d3edc06efe5a": 2,
+    "t_866778e0aa4a0e": 2,
+    "t_b2a9679c364f25": 2,
+    "t_be2a9bde5b285b": 2,
+    "t_d3ed0bb0aa5cb5": 2,
+    "t_eab9cb851abf8c": 2
+  }
+}

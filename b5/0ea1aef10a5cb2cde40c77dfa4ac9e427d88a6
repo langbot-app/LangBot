@@ -1,0 +1,148 @@
+sdk/src/langbot_plugin/box/opensandbox_workspace.py
+  s_b35d0101510cbd::t_7f9285f65b5a17 15,47-53,91-94,112-115,228-229
+  s_b35d0101510cbd::t_4808e7103d6a90 90
+docs/zh/usage/sandbox/config.mdx
+  s_b35d0101510cbd::t_0b20ab4cb5d073 52
+  s_b35d0101510cbd::t_e44bbd003d6bef 152-154,163,165-166,168,173-174,176,185-211,213
+web/src/i18n/locales/th-TH.ts
+  s_b35d0101510cbd::t_00a739a17c916d 281-283
+sdk/tests/box/test_opensandbox_snapshot.py
+  s_b35d0101510cbd::t_bfb18121491db3 1-33,36-45,47-176
+  s_b35d0101510cbd::t_3af6fbdcc48374 34-35
+  s_b35d0101510cbd::t_858753a2b68f7d 46
+  s_b35d0101510cbd::t_f941c0e13f11d7 177-179
+sdk/src/langbot_plugin/box/opensandbox_backend.py
+  s_b35d0101510cbd::t_22395c2e502ce8 7,128-143,147-153,156-157,160-173,402-403,406-409,414-418
+  s_b35d0101510cbd::t_a6793984b47128 159,330-331,333-337,344-360,362-364,366-369,372-374,376-381
+  s_b35d0101510cbd::t_02d3a38d3b4142 26,69-70,117-125,239-253,255-259,298-301,303-307,309,423-426,428,431-433,435-458,492,497-506,508-519,525,527,560-563,565,567-569,575-576,581
+  s_b35d0101510cbd::t_898a63bcd595d5 144-146,154,338-342,493-496
+  s_b35d0101510cbd::t_e32c827ceaef7f 71,419-422,472-485
+  s_b35d0101510cbd::t_c562ef596984e0 116
+  s_b35d0101510cbd::t_53008eec3ad4c0 155
+  s_b35d0101510cbd::t_b2459971302e0b 158
+  s_b35d0101510cbd::t_ca06a7b3a815f1 302
+  s_b35d0101510cbd::t_c5dfa0f87e74c0 343
+  s_b35d0101510cbd::t_8c0d35c474c173 427
+  s_b35d0101510cbd::t_4733390acee5ed 434
+  s_b35d0101510cbd::t_d169e8d343cbbe 459
+  s_b35d0101510cbd::t_8581e229355a48 486
+  s_b35d0101510cbd::t_5dba131c091cbf 507
+docs/ja/usage/sandbox/readme.mdx
+  s_b35d0101510cbd::t_ad2b8029b374c9 83,109
+src/langbot/pkg/box/connector.py
+  s_b35d0101510cbd::t_951c35472cad44 81-87,100-104,107
+sdk/src/langbot_plugin/box/opensandbox_snapshot.py
+  s_b35d0101510cbd::t_926f45dae66638 1-63,71-72,90-102,104-106,108-117,119-120,122-129,131-136,144,149-156,158,166-167,169-170,172-176,178-181,183-186,188-189,191-206,210-217,219-227,236-247,249-250,252-257,259-260,262-278,284-290
+  s_b35d0101510cbd::t_996873968235b9 64-70,73-89,130,157,159-165,177,182,207-209,228-231,233-234,248,279-283
+  s_b35d0101510cbd::t_61441e23e1d8ca 137-143,145-148,251
+  s_b35d0101510cbd::t_fd79c6fe7fe47a 103
+  s_b35d0101510cbd::t_e06851f0f667e8 107
+  s_b35d0101510cbd::t_d99b6eeab13a69 118
+  s_b35d0101510cbd::t_bb49cf232f1a7b 121
+  s_b35d0101510cbd::t_52b1a66d3f80dd 168
+  s_b35d0101510cbd::t_6baa83393d4c33 171
+  s_b35d0101510cbd::t_40e14bcfab138d 187
+  s_b35d0101510cbd::t_76542ae9cad5b9 190
+  s_b35d0101510cbd::t_6021a53ebeff32 218
+  s_b35d0101510cbd::t_6ffb049591921a 232
+  s_b35d0101510cbd::t_a488e055690fde 235
+  s_b35d0101510cbd::t_3ef8d06ffe7bd8 258
+  s_b35d0101510cbd::t_7fd70dc1404d15 261
+  s_b35d0101510cbd::t_fa003391759ea7 291-292
+sdk/src/langbot_plugin/box/runtime.py
+  s_b35d0101510cbd::t_39608bffd177a9 2642-2643,2714-2717,3171,3200-3201,3227-3231,3261,3264-3267,3279-3281,3322-3324,3776-3777
+web/src/i18n/locales/ru-RU.ts
+  s_b35d0101510cbd::t_536ec382fc97e4 291-293
+docs/en/usage/sandbox/config.mdx
+  s_b35d0101510cbd::t_be16c513aa1ac6 52
+  s_b35d0101510cbd::t_fe2b52c50e51f7 152-154,163,165-166,168,173-174,176,185-211,213
+web/src/app/infra/http/BackendClient.ts
+  s_b35d0101510cbd::t_acd57993253d5a 313,316
+docs/en/usage/sandbox/readme.mdx
+  s_b35d0101510cbd::t_3f999008ac58c6 83,109
+sdk/tests/e2e/test_box_file_transfer_live.py
+  s_b35d0101510cbd::t_8bf5c1ba7bd356 504-507,576-584,590-592,612
+  s_b35d0101510cbd::t_aeaa8a2469694e 503
+  s_b35d0101510cbd::t_1b2a0cb9d928ad 593-595,609-611
+  s_b35d0101510cbd::t_5ae372677b9bbd 613-615
+src/langbot/pkg/api/application/auxiliary.py
+  s_b35d0101510cbd::t_69dbda844500e3 13,57-60,695-698,747
+tests/e2e/test_network_file_plugin_runtime.py
+  s_b35d0101510cbd::t_ea87a85404e766 87,266-268,355-361,365-410,413-425,464-465,469,598-603
+  s_b35d0101510cbd::t_a1058977887d48 94-102
+  s_b35d0101510cbd::t_1482a0ce5680b9 85-86
+  s_b35d0101510cbd::t_43c96e7301055b 88
+  s_b35d0101510cbd::t_93d45393a9bc38 265
+src/langbot/pkg/box/service.py
+  s_b35d0101510cbd::t_eac1171257cfc1 2657-2660
+  s_b35d0101510cbd::t_746f7661987e34 152,1048,1072-1074,1086,1119-1121,1652-1658,2042-2047,2049-2050,2104-2105,2163-2187,2753-2754
+  s_b35d0101510cbd::t_8413770104f3dc 2188
+web/src/app/infra/entities/workspace.ts
+  s_b35d0101510cbd::t_906d8b3eb6b0e3 158-164
+ARCHITECTURE.md
+  s_b35d0101510cbd::t_1d7ab5dbadbf7b 256
+dev-docs/CROSS_COMPONENT_TESTING.md
+  s_b35d0101510cbd::t_46f24820e9ae46 221-230
+docs/ja/usage/sandbox/config.mdx
+  s_b35d0101510cbd::t_e6cf226987cd0f 52,132-134,143,145-146,148,153-154,156,165-191,193
+docs/zh/usage/sandbox/readme.mdx
+  s_b35d0101510cbd::t_5c22aee42ecb3e 83,109
+sdk/ARCHITECTURE.md
+  s_b35d0101510cbd::t_8194e2bdf7831b 622-631
+sdk/src/langbot_plugin/box/client.py
+  s_b35d0101510cbd::t_95588f7df7725b 77,224,511,514-515
+sdk/src/langbot_plugin/box/server.py
+  s_b35d0101510cbd::t_4b541777ca1c4c 963-964
+src/langbot/pkg/box/assistant.py
+  s_b35d0101510cbd::t_846cc0e8fa2bee 154
+src/langbot/templates/config.yaml
+  s_b35d0101510cbd::t_51dab2a71f6c1a 488-491,558-560
+tools/ci_core_tests.py
+  s_b35d0101510cbd::t_3af4f2a82fee76 374-375
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b50ea1aef10a5cb2cde40c77dfa4ac9e427d88a6",
+  "prompts": {},
+  "sessions": {
+    "s_b35d0101510cbd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2739b-aaf7-7003-ba32-bd9db8167ded",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00a739a17c916d": 15,
+    "t_02d3a38d3b4142": 15,
+    "t_0b20ab4cb5d073": 15,
+    "t_22395c2e502ce8": 15,
+    "t_39608bffd177a9": 15,
+    "t_3f999008ac58c6": 15,
+    "t_536ec382fc97e4": 15,
+    "t_61441e23e1d8ca": 15,
+    "t_69dbda844500e3": 15,
+    "t_746f7661987e34": 15,
+    "t_7f9285f65b5a17": 15,
+    "t_898a63bcd595d5": 15,
+    "t_8bf5c1ba7bd356": 15,
+    "t_906d8b3eb6b0e3": 15,
+    "t_926f45dae66638": 15,
+    "t_951c35472cad44": 15,
+    "t_996873968235b9": 15,
+    "t_a1058977887d48": 15,
+    "t_a6793984b47128": 15,
+    "t_acd57993253d5a": 15,
+    "t_ad2b8029b374c9": 15,
+    "t_be16c513aa1ac6": 15,
+    "t_bfb18121491db3": 15,
+    "t_e32c827ceaef7f": 15,
+    "t_e44bbd003d6bef": 15,
+    "t_ea87a85404e766": 15,
+    "t_eac1171257cfc1": 15,
+    "t_fe2b52c50e51f7": 15
+  }
+}

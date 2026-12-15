@@ -1,0 +1,20 @@
+sdk/tests/e2e/test_box_file_transfer_live.py
+  s_b35d0101510cbd::t_449dc3b8d9d3d3 577-582,585
+  s_b35d0101510cbd::t_342a49894a498b 586-587
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8a164870f18c74535b640abc1f411bb8e0ee9c2f",
+  "prompts": {},
+  "sessions": {
+    "s_b35d0101510cbd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2739b-aaf7-7003-ba32-bd9db8167ded",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

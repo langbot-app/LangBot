@@ -1,0 +1,40 @@
+tests/unit_tests/provider/test_mcp_box_integration.py
+  s_b35d0101510cbd::t_45510e4397c0c3 112-114
+docs/ja/usage/sandbox/config.mdx
+  s_b35d0101510cbd::t_8172b4843b61b6 165-167
+src/langbot/pkg/provider/tools/loaders/mcp_policy.py
+  s_b35d0101510cbd::t_8fb7a948097991 22-24,37-39
+docs/en/usage/sandbox/config.mdx
+  s_b35d0101510cbd::t_236a4c85476da9 185-187
+docs/zh/usage/sandbox/config.mdx
+  s_b35d0101510cbd::t_21585d4ba542a8 185-187
+src/langbot/pkg/core/stages/load_config.py
+  s_b35d0101510cbd::t_a624207016215b 77-78,112-113,281-282
+src/langbot/templates/config.yaml
+  s_b35d0101510cbd::t_b85f440b46c3b9 426-429
+tests/unit_tests/core/test_load_config.py
+  s_b35d0101510cbd::t_dec31174e14289 23-39
+tests/unit_tests/provider/test_mcp_stdio_policy.py
+  s_b35d0101510cbd::t_42374bea1dd6cc 24-34,54-55,59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4804bc8b64a689be14fd6ebf37f90df6fff931d2",
+  "prompts": {},
+  "sessions": {
+    "s_b35d0101510cbd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2739b-aaf7-7003-ba32-bd9db8167ded",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_45510e4397c0c3": 16,
+    "t_8172b4843b61b6": 16,
+    "t_8fb7a948097991": 16
+  }
+}
