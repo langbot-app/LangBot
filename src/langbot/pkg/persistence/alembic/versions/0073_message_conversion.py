@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = '0073_message_conversion'
-down_revision = '0071_operation_log_unknown'
+down_revision = '0072_merge_assistant_approval'
 branch_labels = None
 depends_on = None
 
