@@ -613,7 +613,7 @@ class AssistantService:
             opening = json.dumps({'workflow_uuid': started['uuid']})[:-1] + ','
             await on_event({'kind': 'draft', 'data': {'call': call['id'], 'delta': opening}})
         page = {'page': 'processor', 'id': started['uuid']}
-        return {**started, 'is_enabled': False, **await self._open_page(context, conversation, page, on_event)}
+        return {**started, **await self._open_page(context, conversation, page, on_event)}
 
     async def _open_page(self, context, conversation, args, on_event):
         run = self._runs.get(conversation['uuid'])
