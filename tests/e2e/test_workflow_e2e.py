@@ -301,6 +301,15 @@ def test_renderer_onebot_image(render_workspace, convert_node, tmp_path, fixed_h
     async def drive():
         async with _onebot_peer(workflow_base_url, bot, token, '42') as peer:
             await peer.emit(peer.message('private', 'friend'))
+            async with (
+                httpx.AsyncClient(base_url=workflow_base_url, headers=headers, trust_env=False) as observer,
+                asyncio.timeout(60),
+            ):
+                while True:
+                    executions = _data(await observer.get(f'{WORKFLOWS}/{flow["workflow"]["uuid"]}/executions'))
+                    if any(row['status'] == 'completed' for row in executions['executions']):
+                        break
+                    await asyncio.sleep(0.1)
             if fixed_height and convert_node:
                 item = await _wait_peer_text(peer, '<p>Workflow QA</p>', timeout=60)
                 assert any(
@@ -327,7 +336,11 @@ def test_renderer_onebot_image(render_workspace, convert_node, tmp_path, fixed_h
                     assert ImageChops.difference(first, second).getbbox()
             (tmp_path / 'reply.png').write_bytes(raw)
 
-    asyncio.run(drive())
+    try:
+        asyncio.run(drive())
+    finally:
+        _data(client.delete(f'/api/v1/platform/bots/{bot}', headers=headers))
+        _data(client.delete(f'{WORKFLOWS}/{flow["workflow"]["uuid"]}', headers=headers))
 
 
 def _wait_schedule_terminal_run(
