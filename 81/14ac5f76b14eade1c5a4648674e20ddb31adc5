@@ -1,0 +1,133 @@
+tests/unit_tests/box/test_cloud_sandbox_billing.py
+  s_e27ad828acf609::t_a8ed8635bda676 795-811,828,839,870-877
+  s_e27ad828acf609::t_d50804a4c3477c 5,276,529,645,684,760-783,790-794,812-827,829-838,840-843,850-854,857-866,879-894,896-902
+  s_e27ad828acf609::t_ccc94f4861973b 784-789,844-849,855-856,895
+  s_e27ad828acf609::t_e833df7221c45f 867-869,878
+sdk/ARCHITECTURE.md
+  s_e27ad828acf609::t_5ab3d6f1e464ab 603-610
+sdk/src/langbot_plugin/box/managed_recovery.py
+  s_e27ad828acf609::t_5bf00e644c4065 1-31,36-251,253-264
+  s_e27ad828acf609::t_a5a683e5dc82d0 32-35,252
+sdk/src/langbot_plugin/box/backend.py
+  s_e27ad828acf609::t_8dfb2154064615 268
+  s_e27ad828acf609::t_7d64123459fbdf 267,269
+Dockerfile
+  s_e27ad828acf609::t_dbaa0db21e1f7d 185,200-201
+src/langbot/pkg/box/admission.py
+  s_e27ad828acf609::t_5bf00e644c4065 174
+  s_e27ad828acf609::t_a8ed8635bda676 173
+sdk/src/langbot_plugin/box/models.py
+  s_e27ad828acf609::t_ccc94f4861973b 430-433
+  s_e27ad828acf609::t_7d64123459fbdf 158,429,434,679
+src/langbot/pkg/box/billing.py
+  s_e27ad828acf609::t_7d64123459fbdf 18,52,59,65,78,81,99-100,102
+sdk/src/langbot_plugin/box/runtime.py
+  s_e27ad828acf609::t_5bf00e644c4065 50-51
+  s_e27ad828acf609::t_4024ed187a261d 3357-3358,3363
+  s_e27ad828acf609::t_8dfb2154064615 86,431,529,778-781,786,2186,2211,2234,2288,2450,3395,3467,3516,3632-3633,3641,3667,3869,4158,4163,4763
+  s_e27ad828acf609::t_02f80558c0c154 3359-3362,3364-3370,3372
+  s_e27ad828acf609::t_ccc94f4861973b 763-767,782-785,787-789,3871-3872
+  s_e27ad828acf609::t_e91d83cf9baefc 3876-3877
+docs/en/usage/sandbox/config.mdx
+  s_e27ad828acf609::t_4096939357a5cd 189
+  s_e27ad828acf609::t_5ab3d6f1e464ab 185-188,190-191
+src/langbot/pkg/box/service.py
+  s_e27ad828acf609::t_5d39249a61a166 1976
+  s_e27ad828acf609::t_7d64123459fbdf 700,717,2055-2059
+  s_e27ad828acf609::t_a8ed8635bda676 30,1630-1648,2060-2063,2105-2110,2609
+src/langbot/pkg/cloud/box_policy.py
+  s_e27ad828acf609::t_7d64123459fbdf 37,48-51
+docs/ja/usage/sandbox/config.mdx
+  s_e27ad828acf609::t_4096939357a5cd 169
+  s_e27ad828acf609::t_5ab3d6f1e464ab 165-168,170-171
+sdk/tests/box/test_admission.py
+  s_e27ad828acf609::t_8dfb2154064615 101
+web/src/app/home/components/workspace-settings/ExecutionEnvironmentPanel.tsx
+  s_e27ad828acf609::t_5d39249a61a166 100-106,125,154-157,809,969
+  s_e27ad828acf609::t_78bdb8a68c068b 107-124,126-153,311-313,806-808
+  s_e27ad828acf609::t_a8ed8635bda676 304,307
+  s_e27ad828acf609::t_e833df7221c45f 308-309
+sdk/tests/box/test_opensandbox_managed.py
+  s_e27ad828acf609::t_976888f5030c13 1-11,13-15,22-28,37-38,40-41,52,54-55,58,67-68,92,94,102-105,107-108,112-114,116-117,125-126,140,156-157,169-173,180-181,184-186,194,200,202,206,212,216-218,220-222,226-227,229-230,232-237
+  s_e27ad828acf609::t_112a60aef08266 189
+  s_e27ad828acf609::t_4024ed187a261d 73-74,77-79,83,87-91
+  s_e27ad828acf609::t_02f80558c0c154 70-72,75-76,80-82,84-86
+  s_e27ad828acf609::t_5bf00e644c4065 12
+  s_e27ad828acf609::t_ccc94f4861973b 16-21,29-36,39,42-51,53,56-57,59-66,69,93,95-101,106,109-111,115,118-124,127-139,141-155,158-168,174-179,182-183,187-188,190-193,195-199,201,203-205,207-211,213-215,219,223-225,228,231
+src/langbot/pkg/box/backend_policy.py
+  s_e27ad828acf609::t_7d64123459fbdf 165-168,170-175,177
+  s_e27ad828acf609::t_a8ed8635bda676 145,169
+src/langbot/pkg/box/managed_turn.py
+  s_e27ad828acf609::t_7d64123459fbdf 1,12-13
+  s_e27ad828acf609::t_ccc94f4861973b 32-34
+sdk/src/langbot_plugin/box/e2b_recovery.py
+  s_e27ad828acf609::t_a5a683e5dc82d0 111-113
+  s_e27ad828acf609::t_5bf00e644c4065 1,78-82,84-88,91-95,97-101,103-110,114-115
+sdk/src/langbot_plugin/box/opensandbox_backend.py
+  s_e27ad828acf609::t_637c2d1025ff2c 1,24,34,94,165,167,192,341-352,360,363,367-369,375-383,387-396,398-401,406-407,411-421,464-465,482,484,527-528,532,581,630
+  s_e27ad828acf609::t_ccc94f4861973b 27-32,162-164,353-359,361-362,364-366,370-374,384-386,397,402-405,408-410,485-487,529-531,578-580
+  s_e27ad828acf609::t_5d39249a61a166 432
+  s_e27ad828acf609::t_8dfb2154064615 166
+web/src/app/infra/entities/workspace.ts
+  s_e27ad828acf609::t_5d39249a61a166 123
+  s_e27ad828acf609::t_a8ed8635bda676 122
+sdk/src/langbot_plugin/box/usage.py
+  s_e27ad828acf609::t_dbaa0db21e1f7d 86,91-92
+  s_e27ad828acf609::t_637c2d1025ff2c 129
+  s_e27ad828acf609::t_e91d83cf9baefc 93-96
+  s_e27ad828acf609::t_e4298a26ba6b92 97
+sdk/src/langbot_plugin/box/opensandbox_managed.py
+  s_e27ad828acf609::t_ccc94f4861973b 48-50,54-58
+  s_e27ad828acf609::t_637c2d1025ff2c 1-47,51-53,59-75
+ARCHITECTURE.md
+  s_e27ad828acf609::t_5ab3d6f1e464ab 227
+sdk/tests/box/test_managed_e2b_recovery.py
+  s_e27ad828acf609::t_8dfb2154064615 115,277,320,402,450
+docs/zh/usage/sandbox/config.mdx
+  s_e27ad828acf609::t_4096939357a5cd 189
+  s_e27ad828acf609::t_5ab3d6f1e464ab 185-188,190-191
+dev-docs/CROSS_COMPONENT_TESTING.md
+  s_e27ad828acf609::t_5ab3d6f1e464ab 225-244
+src/langbot/pkg/cloud/sandbox_config.py
+  s_e27ad828acf609::t_7d64123459fbdf 10,18-21,50-51,77,81
+sdk/tests/box/test_platform_usage.py
+  s_e27ad828acf609::t_dbaa0db21e1f7d 598
+  s_e27ad828acf609::t_e91d83cf9baefc 599-601
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "8114ac5f76b14eade1c5a4648674e20ddb31adc5",
+  "prompts": {},
+  "sessions": {
+    "s_e27ad828acf609": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27775-15f6-7c02-b5c5-8211c1688fc4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02f80558c0c154": 10,
+    "t_112a60aef08266": 10,
+    "t_4024ed187a261d": 10,
+    "t_4096939357a5cd": 10,
+    "t_5ab3d6f1e464ab": 10,
+    "t_5bf00e644c4065": 10,
+    "t_5d39249a61a166": 10,
+    "t_637c2d1025ff2c": 10,
+    "t_78bdb8a68c068b": 10,
+    "t_7d64123459fbdf": 10,
+    "t_8dfb2154064615": 10,
+    "t_976888f5030c13": 10,
+    "t_a5a683e5dc82d0": 10,
+    "t_a8ed8635bda676": 10,
+    "t_ccc94f4861973b": 10,
+    "t_d50804a4c3477c": 10,
+    "t_dbaa0db21e1f7d": 10,
+    "t_e833df7221c45f": 10,
+    "t_e91d83cf9baefc": 10
+  }
+}
