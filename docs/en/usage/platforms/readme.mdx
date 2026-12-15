@@ -39,7 +39,7 @@ Use `lbctl bot get <bot>` to find a route ID. With `lbctl bot routes bind <bot> 
 
 ### Message conversion
 
-For plain-text replies longer than the threshold, `image` renders the built-in Markdown card. `html` uses the same card unless you supply a Jinja template, for example `<article>{{ content_html }}</article>`. Reply markup is escaped before Markdown is rendered. A new policy defaults to no conversion and threshold 0. Old policies keep their threshold (1000 if an enabled legacy strategy omitted it).
+For plain-text replies longer than the threshold, `image` renders the built-in Markdown card. `html` uses the same card unless you supply a Jinja template, for example `<article>{{ content_html }}</article>`. HTML tags in the reply are shown as text; Markdown, including code blocks and block quotes, is rendered. A new policy defaults to no conversion and threshold 0. Old policies keep their threshold (1000 if an enabled legacy strategy omitted it).
 
 A fixed-height template does not paginate automatically. Pages do not run JavaScript. On a size error, Core reduces the scale to 1, then reflows smaller portions of the reply. If they still exceed 8,000,000 pixels, Core tries a PIL image, then sends the original text.
 
