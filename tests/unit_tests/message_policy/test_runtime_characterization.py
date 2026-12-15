@@ -5,7 +5,7 @@ import pytest
 
 import langbot.pkg.pipeline.pipelinemgr  # noqa: F401
 from langbot.pkg.message_policy import schema
-from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+from langbot.pkg.message_policy.runtime import FilterVerdict, MessagePolicyRuntime
 from langbot.pkg.pipeline.cntfilter import entities as filter_entities
 from langbot.pkg.pipeline import plugin_diagnostics
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
@@ -109,6 +109,35 @@ async def test_admit_releases_rate_limit_after_filter_rejection():
     assert query._policy_drop_notice == 'not allowed'
     limiter.require_access.assert_awaited_once()
     limiter.release_access.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_filter_verdicts_report_rewritten_only_when_text_changes():
+    runtime_instance = runtime()
+    passthrough = SimpleNamespace(
+        name='passthrough',
+        enable_stages={filter_entities.EnableStage.PRE, filter_entities.EnableStage.POST},
+        process=AsyncMock(
+            return_value=filter_entities.FilterResult(
+                level=filter_entities.ResultLevel.PASS,
+                replacement='fixture',
+                user_notice='',
+                console_notice='',
+            )
+        ),
+    )
+    runtime_instance.filter_chain = [passthrough]
+    query = text_query('fixture')
+
+    assert await runtime_instance.filter_inbound(query, 'fixture') == FilterVerdict(
+        allowed=True, text='fixture', rewritten=False
+    )
+    assert await runtime_instance.filter_outbound(query, 'fixture') == FilterVerdict(
+        allowed=True, text='fixture', rewritten=False
+    )
+    assert await runtime_instance.filter_outbound(query, '  fixture  ') == FilterVerdict(
+        allowed=True, text='fixture', rewritten=True
+    )
 
 
 @pytest.mark.asyncio
