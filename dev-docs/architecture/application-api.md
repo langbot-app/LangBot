@@ -23,10 +23,11 @@ bases and plugin binding. Both use assistant exposure.
 ## HTTP operation transport
 
 `OperationsRouterGroup` exposes `/api/v1/operations` with `USER_TOKEN_OR_API_KEY`
-authentication. Catalog and individual-description GETs use `operation_catalog()`,
-filter principal constraints and effective permissions with `authz.has_permission`,
-and omit `exposure: none`. Discovery is not the authorization boundary: explicit
-POSTs may invoke known IDs, including streaming operations omitted from discovery.
+authentication. Only the catalog GET uses `operation_catalog()`. An individual
+GET uses `lookup_operation()` and builds schemas for the selected operation.
+Both apply principal and permission filters and omit `exposure: none`.
+POSTs look up the requested ID without generating catalog schemas. They can
+invoke known IDs, including streaming operations omitted from discovery.
 `execute()` and `stream()` enforce their existing principal, permission, input,
 placement and audit rules. No operation handlers are duplicated in the transport.
 
