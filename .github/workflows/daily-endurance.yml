@@ -947,8 +947,11 @@ jobs:
           retention-days: 30
 
   coverage:
-    name: Daily blackbox contract coverage dashboard
+    name: Daily blackbox coverage and Endurance performance
     if: always()
+    permissions:
+      contents: read
+      actions: read
     needs:
       - endurance
       - api-contracts
@@ -956,10 +959,11 @@ jobs:
       - fuzz-contracts
       - postgres-endurance
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       WORKLOAD: ${{ github.event_name == 'schedule' && 'all' || inputs.workload }}
       RESTART_SERVICES: ${{ github.event_name == 'schedule' || inputs.restart_services }}
+      COMPARE_NIGHTLY: ${{ github.event_name == 'schedule' || (inputs.extended_load && !inputs.perf_trace) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1131,6 +1135,85 @@ jobs:
             .qa/daily-coverage/e2e-coverage-report.md
           if-no-files-found: warn
           retention-days: 30
+      - name: Download scheduled Daily baseline
+        if: always() && env.COMPARE_NIGHTLY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASELINE_PIN: ${{ vars.DAILY_PERFORMANCE_BASELINE_RUN_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p .qa/baseline
+          # A deliberate rebaseline after a contract change can use an earlier
+          # completed Daily. Its mixed business and ledger gates must still pass.
+          status=success
+          if [[ -n "$BASELINE_PIN" ]]; then status=completed; fi
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/daily-endurance.yml/runs" \
+            -f branch="$DEFAULT_BRANCH" -f event=schedule -f status="$status" -F per_page=50 \
+            --jq '.workflow_runs[] | [.id, .run_attempt, .head_sha] | @tsv' > .qa/baseline/runs.tsv
+          baseline=''
+          while read -r id attempt sha; do
+            [[ "$id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            if (( id < GITHUB_RUN_ID )) && [[ -z "$BASELINE_PIN" || "$BASELINE_PIN" == "$id" ]]; then
+              baseline="$id"
+              break
+            fi
+          done < .qa/baseline/runs.tsv
+          if [[ -z "$baseline" ]]; then
+            echo 'Endurance INCOMPLETE — no eligible previous scheduled Daily.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Baseline Daily $baseline (attempt $attempt) at $sha vs $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          # A partial rerun does not recreate artifacts from successful jobs.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$baseline/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired == false) | .name' > .qa/baseline/artifacts.txt
+          download_lane() {
+            local lane="$1" prefix="$2-$baseline-" selected=0 artifact
+            while read -r artifact; do
+              if [[ "$artifact" =~ ^${prefix}([1-9][0-9]*)$ ]] && \
+                  (( BASH_REMATCH[1] <= attempt && BASH_REMATCH[1] > selected )); then
+                selected="${BASH_REMATCH[1]}"
+              fi
+            done < .qa/baseline/artifacts.txt
+            if (( selected == 0 )); then
+              echo "Missing baseline artifact for $lane" >> "$GITHUB_STEP_SUMMARY"
+              return 1
+            fi
+            echo "Using ${prefix}$selected" >> "$GITHUB_STEP_SUMMARY"
+            gh run download "$baseline" --name "${prefix}$selected" --dir ".qa/baseline/$lane"
+          }
+          rc=0
+          download_lane pg daily-pg || rc=1
+          if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then
+            download_lane daily daily || rc=1
+          fi
+          exit "$rc"
+      - name: Gate mixed load against the previous Daily
+        if: always() && env.COMPARE_NIGHTLY == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .qa/performance
+          status=0
+          compare_lane() {
+            python -m tools.runners.endurance_baseline ".qa/baseline/$1" ".qa/artifacts/$1" \
+              --backend "$2" --hosted --output ".qa/performance/$2.json" >> "$GITHUB_STEP_SUMMARY" || status=1
+          }
+          compare_lane pg postgresql
+          if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then
+            compare_lane daily sqlite
+          fi
+          exit "$status"
+      - name: Preserve Endurance comparisons
+        if: always() && env.COMPARE_NIGHTLY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-performance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/performance/*.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Identify diagnostic workloads
+        if: always() && env.COMPARE_NIGHTLY != 'true'
+        run: echo 'Short or traced workloads have no nightly performance verdict.' >> "$GITHUB_STEP_SUMMARY"
 
   dify-cloud:
     name: Daily Dify Cloud Agent regression
