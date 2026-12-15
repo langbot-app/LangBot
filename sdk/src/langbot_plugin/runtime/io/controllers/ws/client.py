@@ -46,6 +46,7 @@ class WebSocketClientController(Controller):
                 compression=None,
                 max_size=MAX_MESSAGE_BYTES,
                 additional_headers=self.additional_headers or None,
+                **ws_connection.timing_options(client=True),
             ) as websocket:
                 connection = ws_connection.WebSocketConnection(websocket)
                 await new_connection_callback(connection)

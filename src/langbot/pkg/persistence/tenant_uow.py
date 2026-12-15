@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql.dml import OnConflictDoUpdate as PostgreSQLO
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoNothing as SQLiteOnConflictDoNothing
 from sqlalchemy.dialects.sqlite.dml import OnConflictDoUpdate as SQLiteOnConflictDoUpdate
 
+from ..utils import perf
 from .write_admission import commit_write, is_independent_write_connection
 from .media import MediaReferenceText, MediaReferenceJSON
 
@@ -1044,7 +1045,9 @@ class TenantScopedAsyncSession(sqlalchemy_asyncio.AsyncSession):
         try:
             # Give the OSS begin listener the scope of this checkout, never the pooled connection.
             options = {'langbot_explicit_workspace': setting_value} if setting_name == TENANT_SETTING else None
-            connection = await super().connection(execution_options=options)
+            # Includes checkout and any ping on first use. A second setting can reuse the connection.
+            with perf.span('db.scope_connection'):
+                connection = await super().connection(execution_options=options)
             await connection.execute(
                 sqlalchemy.text('SELECT set_config(:setting_name, :setting_value, true)'),
                 {'setting_name': setting_name, 'setting_value': setting_value},

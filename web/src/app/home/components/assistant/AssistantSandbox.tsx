@@ -68,16 +68,19 @@ export default function AssistantSandbox() {
     if (!(await apply(request))) toast.error(t('assistant.sandbox.failed'));
   };
   const usable = sandbox?.state === 'ready';
+  const ephemeral = sandbox?.ephemeral === true;
   const status = !sandbox
     ? null
     : usable
-      ? sandbox.running
-        ? 'running'
-        : sandbox.awake
-          ? 'awake'
-          : sandbox.exists
-            ? 'asleep'
-            : 'empty'
+      ? ephemeral
+        ? 'ephemeral'
+        : sandbox.running
+          ? 'running'
+          : sandbox.awake
+            ? 'awake'
+            : sandbox.exists
+              ? 'asleep'
+              : 'empty'
       : sandbox.state;
   const size = sandbox?.size_bytes;
 
@@ -144,7 +147,9 @@ export default function AssistantSandbox() {
               <p className="text-xs leading-relaxed text-muted-foreground">
                 {t(
                   usable
-                    ? 'assistant.sandbox.about'
+                    ? ephemeral
+                      ? 'assistant.sandbox.aboutEphemeral'
+                      : 'assistant.sandbox.about'
                     : `assistant.sandbox.reasons.${sandbox.state}`,
                   {
                     defaultValue: t('assistant.sandbox.reasons.unreachable'),
@@ -194,7 +199,7 @@ export default function AssistantSandbox() {
                   />
                 </div>
               ))}
-              {canManage && sandbox.exists && (
+              {canManage && sandbox.exists && !ephemeral && (
                 <Button
                   variant="outline"
                   size="sm"

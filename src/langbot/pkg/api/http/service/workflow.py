@@ -212,12 +212,9 @@ class WorkflowService:
 
     async def _create(self, context, workflow_data, action):
         workspace_uuid = require_workspace_uuid(context)
-        from .workspace_limits import workspace_limits
+        from .workspace_limits import ensure_processor_capacity
 
-        limitation = await workspace_limits(self.ap, workspace_uuid)
-        max_workflows = limitation.get('max_workflows', -1)
-        if max_workflows >= 0 and len(await self.get_workflows(context)) >= max_workflows:
-            raise ValueError(f'Maximum number of workflows ({max_workflows}) reached')
+        await ensure_processor_capacity(self.ap, context, workspace_uuid, 'workflow', self)
 
         workflow_uuid = str(uuid.uuid4())
         data = dict(workflow_data)
@@ -797,6 +794,18 @@ class WorkflowService:
                     )
         raise failure
 
+    async def _externalize_message_chain(self, workspace: str, chain):
+        """Move inline images of the trigger message into the media cache.
+
+        Persistent storage (the default) publishes media under a Workspace
+        scope. Self-hosted message handling runs without one, so bind the
+        run's Workspace here; Cloud already holds the same scope and nests.
+        """
+        tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
+        scope = tenant_scope(workspace) if callable(tenant_scope) else contextlib.nullcontext()
+        async with scope:
+            return await self.ap.storage_mgr.media_cache.externalize_chain_dump(chain)
+
     async def _execute(
         self,
         execution_context,
@@ -868,7 +877,7 @@ class WorkflowService:
         )
         chain = (trigger_data or {}).get('message_chain', [])
         if chain:
-            chain = await self.ap.storage_mgr.media_cache.externalize_chain_dump(chain)
+            chain = await self._externalize_message_chain(workspace, chain)
             message['images'] = [part['url'] for part in chain if part.get('type') == 'Image' and part.get('url')]
             message['voice'] = next(
                 (part['url'] for part in chain if part.get('type') == 'Voice' and part.get('url')), None
@@ -1152,7 +1161,7 @@ class WorkflowService:
         )
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(sqlalchemy.select(model).where(*filters), model, context)
-            .order_by(model.started_at.desc())
+            .order_by(model.started_at.desc(), model.uuid.desc())
             .limit(limit)
             .offset(offset)
         )

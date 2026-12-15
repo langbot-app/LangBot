@@ -28,7 +28,12 @@ from langbot.pkg.api.http.service.secrets import (
     redact_secrets,
     restore_secret_placeholders,
 )
-from langbot.pkg.api.http.service.workspace_limits import entitlement_limitation, workspace_limits
+from langbot.pkg.api.http.service.workflow import WorkflowService
+from langbot.pkg.api.http.service.workspace_limits import (
+    ensure_processor_capacity,
+    entitlement_limitation,
+    workspace_limits,
+)
 from langbot.pkg.cloud.entitlements import EntitlementSnapshot, EntitlementUnavailableError
 from langbot.pkg.entity.persistence.apikey import ApiKey
 from langbot.pkg.entity.persistence.totp import TotpCredential, TotpRecoveryCode
@@ -388,6 +393,38 @@ async def test_bot_pipeline_and_combined_extension_caps_at_capacity(monkeypatch)
     with pytest.raises(ValueError, match=r'Maximum number of extensions \(3\) reached'):
         await MCPService(app).create_mcp_server(context, {'name': 'test', 'mode': 'http'})
     assert counts.await_count == 2
+
+
+async def test_cloud_processor_quota_counts_pipelines_and_workflows_together():
+    context = ExecutionContext('instance-a', 'workspace-a', 2)
+    snapshot = SimpleNamespace(limit=lambda key: {'pipelines.max': 3}.get(key, -1), limits={})
+    pipelines = SimpleNamespace(get_pipelines=AsyncMock(return_value=[{}, {}]))
+    workflows = SimpleNamespace(get_workflows=AsyncMock(return_value=[{}]))
+    app = SimpleNamespace(
+        deployment=SimpleNamespace(mode='cloud'),
+        entitlement_resolver=SimpleNamespace(resolve=AsyncMock(return_value=snapshot)),
+        pipeline_service=pipelines,
+        workflow_service=workflows,
+    )
+    # Two pipelines plus one workflow fill a three-processor plan for both kinds.
+    for kind, service in (('pipeline', pipelines), ('workflow', workflows)):
+        with pytest.raises(ValueError, match=r'Maximum number of processors \(3\) reached'):
+            await ensure_processor_capacity(app, context, 'workspace-a', kind, service)
+    workflows.get_workflows.return_value = []
+    await ensure_processor_capacity(app, context, 'workspace-a', 'workflow', workflows)
+
+
+async def test_self_hosted_workflow_limit_stays_separate(monkeypatch):
+    context = ExecutionContext('instance-a', 'workspace-a', 2)
+    app = SimpleNamespace(
+        instance_config=SimpleNamespace(data={'system': {'limitation': {'max_pipelines': 1, 'max_workflows': 2}}}),
+    )
+    workflows = WorkflowService(app)
+    monkeypatch.setattr(workflows, 'get_workflows', AsyncMock(return_value=[{}]))
+    await ensure_processor_capacity(app, context, 'workspace-a', 'workflow', workflows)
+    monkeypatch.setattr(workflows, 'get_workflows', AsyncMock(return_value=[{}, {}]))
+    with pytest.raises(ValueError, match=r'Maximum number of workflows \(2\) reached'):
+        await workflows.create_workflow(context, {'name': 'test'})
 
 
 def _key_context():

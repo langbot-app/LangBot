@@ -187,6 +187,8 @@ def _translate_action_error(exc: Exception) -> BoxError:
         BoxManagedProcessConflictError,
         BoxManagedProcessNotFoundError,
         BoxCapacityExceededError,
+        BoxQueueFullError,
+        BoxQueueTimeoutError,
         BoxReadinessError,
         BoxSessionConflictError,
         BoxSessionNotFoundError,
@@ -200,6 +202,8 @@ def _translate_action_error(exc: Exception) -> BoxError:
     ):
         return BoxArtifactNotPreparedError(msg)
     _ERROR_PREFIX_MAP: list[tuple[str, type[BoxError]]] = [
+        ("BoxQueueFullError:", BoxQueueFullError),
+        ("BoxQueueTimeoutError:", BoxQueueTimeoutError),
         ("BoxAdmissionError:", BoxAdmissionError),
         ("BoxReadinessError:", BoxReadinessError),
         ("BoxCapacityExceededError:", BoxCapacityExceededError),
@@ -373,7 +377,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "size": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 },
-                timeout=60.0,
+                timeout=120.0 if self._managed_turn_release else 60.0,
                 action_context=action_context,
             )
         except Exception as exc:
@@ -408,7 +412,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "file_key": file_key,
                     **({"directory_archive": True} if directory_archive else {}),
                 },
-                timeout=60.0,
+                timeout=120.0 if self._managed_turn_release else 60.0,
                 action_context=action_context,
             )
             content = await self.handler.read_local_file(
@@ -710,7 +714,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             # Backend session startup may run a full sandbox/container create
             # path. The Docker backend itself allows up to 30s, so the RPC
             # client must wait longer than the backend's own operation limit.
-            timeout=60.0,
+            timeout=180.0,
             action_context=action_context,
         )
 
@@ -900,7 +904,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     else {}
                 ),
             },
-            timeout=45.0,
+            timeout=105.0 if self._managed_turn_release else 45.0,
             action_context=action_context,
         )
 

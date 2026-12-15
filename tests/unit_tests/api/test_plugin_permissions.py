@@ -397,6 +397,40 @@ async def test_api_key_can_confirm_an_empty_declaration(app):
 
 
 @pytest.mark.asyncio
+async def test_run_get_reads_only_live_enabled_flag_for_this_workspace(app):
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.api.application.plugin_permissions import authorize_action
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+
+    binding = SimpleNamespace(workspace_uuid='workspace', installation_uuid='install')
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(PluginSetting.__table__.create)
+            await conn.execute(
+                sa.insert(PluginSetting).values(
+                    workspace_uuid='workspace', installation_uuid='install', plugin_author='author', plugin_name='name'
+                )
+            )
+            app.persistence_mgr.execute_async = AsyncMock(wraps=conn.execute)
+            await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
+            statement = app.persistence_mgr.execute_async.await_args.args[0]
+            assert list(statement.selected_columns.keys()) == ['enabled']
+            await conn.execute(sa.update(PluginSetting).values(enabled=False))
+            with pytest.raises(ApplicationAPIException) as disabled:
+                await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
+            assert disabled.value.error.status_code == 403
+            binding.workspace_uuid = 'other'
+            with pytest.raises(ApplicationAPIException) as missing:
+                await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
+            assert missing.value.error.status_code == 404
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_protocol_capabilities_and_cross_workspace_bot_are_enforced(app, monkeypatch):
     from langbot.pkg.api.application import plugin_permissions
 

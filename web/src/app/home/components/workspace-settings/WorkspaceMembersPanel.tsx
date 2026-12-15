@@ -43,6 +43,7 @@ import {
 } from '@/app/home/components/settings-dialog/panel-layout';
 import { useWorkspaceInfo } from './WorkspaceSettingsPanel';
 
+import { uiLocale } from '@/i18n/locale';
 const ASSIGNABLE_ROLES: Exclude<WorkspaceRole, 'owner'>[] = [
   'admin',
   'developer',
@@ -419,7 +420,9 @@ export default function WorkspaceMembersPanel({ active }: { active: boolean }) {
                   <ItemDescription>
                     {t(`workspace.roles.${invitation.role}`)} ·{' '}
                     {t('workspace.expiresAt', {
-                      date: new Date(invitation.expires_at).toLocaleString(),
+                      date: new Date(invitation.expires_at).toLocaleString(
+                        uiLocale(),
+                      ),
                     })}
                   </ItemDescription>
                 </ItemContent>

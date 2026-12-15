@@ -24,6 +24,7 @@ from ..entity.persistence.workspace import (
     WorkspaceType,
 )
 from ..utils import constants
+from ..utils import perf
 from .errors import (
     WorkspaceExecutionUnavailableError,
     WorkspaceGenerationMismatchError,
@@ -241,6 +242,7 @@ class WorkspaceService:
                 self.ap.logger.warning(f'Skipping invalid Workspace execution projection {workspace_uuid!r}: {exc}')
         return bindings
 
+    @perf.timed('workspace.binding')
     async def _read_binding(
         self, workspace_uuid: str, expected_generation: int | None, require_local: bool
     ) -> WorkspaceExecutionBinding:

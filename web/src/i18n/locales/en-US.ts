@@ -58,6 +58,26 @@ const enUS = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: 'Dedicated environment',
+      description:
+        'Need an environment of your own? Subscribe to a dedicated environment in LangBot Space.',
+      isolated:
+        'Your own LangBot instance, with its database and storage isolated from other workspaces',
+      publicUrl: 'Its own public URL, processing messages 24/7',
+      business: 'Built for production and long-term operation',
+      cta: 'View dedicated plans',
+    },
+    sandboxHelp:
+      'Agents and the workspace assistant can run code and work with files in a sandbox. Each sandbox has 1 vCPU / 512 MiB and is billed in credits per second of run time; paused time is free. Bringing your own E2B uses no platform credits.',
+    sandboxScopeCustom:
+      'Set the sandbox reuse scope in each chat app, for example one sandbox per conversation.',
+    sandboxScopeGlobal:
+      'All Agents and the assistant in this workspace share one sandbox.',
+    sandboxLabel: 'Cloud sandbox',
+    sandboxNone: 'No platform cloud sandbox',
+    sandbox: 'Cloud sandbox · up to {{count}} running at once',
+    annualSave: '-17%',
     subscriptionUnavailable: 'Not available to subscribe',
     subscriptionUnavailableHint:
       'This plan is not accepting new subscriptions. Please choose another plan. Existing subscriptions and scheduled automatic renewals are unaffected.',
@@ -113,10 +133,10 @@ const enUS = {
     retentionLabel: 'Message history retention',
     retentionHelp:
       'Message history is automatically removed after this period.',
-    credits: '{{count}} model credits every month',
-    creditsLabel: 'Model credits',
+    credits: '{{count}} credits each month',
+    creditsLabel: 'Credits',
     creditsHelp:
-      'Credits are granted each subscription month, including on yearly plans. When credits run out, you can still use your own configured model providers.',
+      'Granted every subscription month, including on annual plans. Credits pay for LangBot Models, web search and the platform cloud sandbox. When they run out, top up in LangBot Space or switch models to your own provider.',
     platforms: 'Mainstream platforms supported',
     excludedPlatforms: 'Excluded: {{platforms}}',
     allPlatforms: 'All currently available platforms',
@@ -441,6 +461,34 @@ const enUS = {
     close: 'Close',
   },
   assistant: {
+    approvalMode: {
+      label: 'Approval mode',
+      current: 'Approval mode: {{mode}}',
+      default: 'Default',
+      scopeHint:
+        'Applies to this conversation. New conversations start with your last choice.',
+      auto: 'Auto',
+      autoDescription:
+        'Runs every step, including changes, and only stops when you need to choose a plan.',
+      pre_approval: 'Pre-approval',
+      pre_approvalDescription:
+        'Asks before each change. Dangerous operations need an extra confirmation.',
+      checkpoint: 'Checkpoint',
+      checkpointDescription:
+        'You approve a plan first. Changes in the plan run on their own; dangerous or unplanned steps stop for you.',
+      unsupported: 'This server does not support approval modes yet.',
+      saveFailed: 'Could not change the approval mode.',
+      autoApproved: 'Auto-run',
+      autoApprovedHint: 'Ran without asking because of the approval mode.',
+      confirmDangerous:
+        'I understand this operation is dangerous and may not be reversible.',
+      planTitle: 'Approve this plan',
+      planHint:
+        'Writes in this plan then run on their own. Dangerous or unplanned steps still stop for you.',
+      outsidePlanTitle: 'Confirm steps outside the plan',
+      outsidePlanHint:
+        'Changes in the approved plan already ran. The steps below are outside it or dangerous, so they need your confirmation.',
+    },
     feedback: {
       up: 'Helpful',
       down: 'Not helpful',
@@ -454,6 +502,8 @@ const enUS = {
       title: 'Assistant sandbox',
       about:
         'Where the assistant runs code, works with files and builds plugins. The Workspace has one; its files and installed packages are kept, and members see each other’s files.',
+      aboutEphemeral:
+        'On Cloud the assistant sandbox is temporary: it is cleared after about 5 minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
       enabled: 'Enabled',
       network: 'Network access',
       usage: 'Space used',
@@ -466,6 +516,7 @@ const enUS = {
         'The file has expired or cannot be downloaded. Ask the assistant to export it again.',
       states: {
         running: 'Running',
+        ephemeral: 'Ready (temporary)',
         awake: 'Ready',
         asleep: 'Asleep',
         empty: 'Not used yet',
@@ -1667,7 +1718,7 @@ const enUS = {
     },
     langbotModels: 'LangBot Models',
     spaceTrialTooltip:
-      'Free trial credits available! Login with LangBot Account to access cloud models with zero configuration.',
+      'Free trial credits are ready! Sign in with a LangBot account to use cloud models with zero setup. Credits also pay for web search.',
     unlockModels: 'Login to use',
     editProvider: 'Edit Provider',
     addProvider: 'Add Provider',
@@ -4279,11 +4330,11 @@ const enUS = {
     register: 'Register',
     initWithSpace: 'Initialize with LangBot Account',
     spaceRecommended:
-      'Recommended: Use official stable model APIs and cloud services',
+      'Recommended: use the official model API, web search and other cloud services',
     spaceInfoTip1:
       'Space provides unified account authentication services without uploading any of your sensitive information.',
     spaceInfoTip2:
-      'Logging in with a LangBot Account gives you access to LangBot Models and other cloud services, including free model call credits to help you get started quickly.',
+      'Sign in with a LangBot account to spend credits on LangBot Models and web search, with free credits to get you started.',
     spaceInfoTip3:
       'Your login method does not affect other features. You can configure and use models from other sources at any time.',
     registerLocal: 'Register local account',
@@ -4375,7 +4426,7 @@ const enUS = {
     spaceBound: 'Bound',
     spaceNotBound: 'Not Bound',
     spaceBoundDescription:
-      'LangBot Account bound, official model APIs and cloud services available',
+      'LangBot account bound. Official model API, web search and other cloud services are available',
     bindSpace: 'Bind LangBot Account',
     bindSpaceDescription: 'Bind to use official model APIs and cloud services',
     bindSpaceButton: 'Bind',

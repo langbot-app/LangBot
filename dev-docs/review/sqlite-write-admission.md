@@ -42,7 +42,9 @@ Both queue-on trials had higher throughput and lower read and Ledger P99 than ei
 
 ## Transaction stage diagnostics
 
-In YAML, `experimental_write_queue: false` disables admission, `artifact_ledger` queues only Artifact publication and Ledger writes, and `true` serializes those writes and monitoring together. Timing defaults to off. Set `database.sqlite.experimental_write_timing: true` to emit one `sqlite_write_timing` log line for each measured committed write scope.
+In YAML, `experimental_write_queue: false` disables admission, `artifact_ledger` queues only Artifact publication and Ledger writes, and `true` serializes those writes and monitoring together. `DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE` is parsed independently of the existing YAML type. Startup writes recognized modes in canonical form and repairs previously saved quoted Boolean aliases. Removing the environment variable does not undo the saved mode.
+
+Timing defaults to off. Set `database.sqlite.experimental_write_timing: true` to emit one `sqlite_write_timing` log line for each measured committed write scope.
 
 - `queue_ms` measures entry to acquisition of the application slot (zero when bypassed).
 - `before_write_ms` measures admission to the first successful compiled INSERT, UPDATE or DELETE on the committing connection. It includes connection checkout, preparation, reads and execution of that first DML. `first_dml_ms` is the driver-call portion; it includes scheduling, SQLite waits and SQL execution.

@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/tooltip';
 import { httpClient } from '@/app/infra/http/HttpClient';
 
+import { uiLocale } from '@/i18n/locale';
 type StatusState = 'ok' | 'disabled' | 'failed' | null;
 
 // Neutral tile: the status dots already carry the health colour, so the card's
@@ -382,7 +383,7 @@ export default function SystemStatusCard({
                                     <span className="text-foreground">
                                       {new Date(
                                         session.created_at,
-                                      ).toLocaleString()}
+                                      ).toLocaleString(uiLocale())}
                                     </span>
                                   </span>
                                 </div>
@@ -393,7 +394,7 @@ export default function SystemStatusCard({
                                     <span className="text-foreground">
                                       {new Date(
                                         session.last_used_at,
-                                      ).toLocaleString()}
+                                      ).toLocaleString(uiLocale())}
                                     </span>
                                   </span>
                                 </div>

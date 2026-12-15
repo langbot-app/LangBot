@@ -55,6 +55,23 @@ const zhHant = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: '獨立環境',
+      description: '需要獨享的執行環境？可以在 LangBot Space 訂閱獨立環境。',
+      isolated: '獨享 LangBot 執行個體，資料庫和儲存空間與其他工作區隔離',
+      publicUrl: '附帶公網存取位址，24×7 不間斷處理訊息',
+      business: '適合正式業務和長期穩定運作',
+      cta: '查看獨立環境方案',
+    },
+    sandboxHelp:
+      'Agent 和工作區助手可以在沙箱中執行程式碼、處理檔案。每個沙箱 1 vCPU / 512 MiB，依實際執行秒數扣除點數，暫停期間不計費；接入自有 E2B 時不消耗平台點數。',
+    sandboxScopeCustom:
+      '可以在聊天應用中設定沙箱重用範圍，例如每個會話一個沙箱。',
+    sandboxScopeGlobal: '工作區內所有 Agent 和助手共用一個沙箱。',
+    sandboxLabel: '雲端沙箱',
+    sandboxNone: '不含平台雲端沙箱',
+    sandbox: '雲端沙箱 · 最多同時執行 {{count}} 個',
+    annualSave: '-17%',
     subscriptionUnavailable: '暫不可訂閱',
     subscriptionUnavailableHint:
       '此方案暫不接受新訂閱，請選擇其他方案。既有訂閱和已簽約的自動續費不受影響。',
@@ -108,9 +125,10 @@ const zhHant = {
     retention: '訊息記錄保留 {{count}} 天',
     retentionLabel: '訊息記錄保留時間',
     retentionHelp: '超過保留時間的訊息記錄會自動清理。',
-    credits: '每月贈送 {{count}} 模型積分',
-    creditsLabel: '每月贈送積分',
-    creditsHelp: '每個訂閱月自動發放，年付方案同樣按月發放。',
+    credits: '每月贈送 {{count}} 點數',
+    creditsLabel: '點數',
+    creditsHelp:
+      '每個訂閱月自動發放，年繳方案同樣按月發放。點數可用於 LangBot Models 模型呼叫、聯網搜尋和平台雲端沙箱。用完後可以在 LangBot Space 儲值，模型也可以改用自行接入的供應商。',
     platforms: '支援主流平台',
     excludedPlatforms: '不支援：{{platforms}}',
     allPlatforms: '支援目前所有可用平台',
@@ -410,6 +428,31 @@ const zhHant = {
     close: '關閉',
   },
   assistant: {
+    approvalMode: {
+      label: '審批模式',
+      current: '審批模式：{{mode}}',
+      default: '預設',
+      scopeHint: '對目前對話生效，新對話會沿用你上次的選擇。',
+      auto: '自動',
+      autoDescription:
+        '自動執行所有步驟（包括修改），只在需要你決策方案時停下。',
+      pre_approval: '預先審批',
+      pre_approvalDescription: '每次修改前先徵求同意，危險操作需要再次確認。',
+      checkpoint: '檢查點',
+      checkpointDescription:
+        '先由你批准計畫。計畫內的修改自動執行，危險或計畫外的步驟會停下等你。',
+      unsupported: '目前伺服器尚不支援審批模式。',
+      saveFailed: '切換審批模式失敗。',
+      autoApproved: '已自動執行',
+      autoApprovedHint: '依審批模式未經詢問直接執行。',
+      confirmDangerous: '我了解此操作有危險，且可能無法復原。',
+      planTitle: '確認這個計畫',
+      planHint:
+        '核准後，計畫內的修改會自動執行；危險或計畫外的操作仍會暫停等你確認。',
+      outsidePlanTitle: '計畫外的步驟需要確認',
+      outsidePlanHint:
+        '計畫內的修改已自動執行。下面的步驟不在已核准的計畫中或有危險，需要你再次確認。',
+    },
     feedback: {
       up: '有幫助',
       down: '沒幫助',
@@ -423,6 +466,8 @@ const zhHant = {
       title: '助手沙盒',
       about:
         '助手在這裡執行程式碼、處理檔案、寫外掛。整個工作區共用一個，檔案和裝過的相依套件會一直保留，成員之間看得到彼此的檔案。',
+      aboutEphemeral:
+        '雲端的助手沙盒是臨時的：閒置約 5 分鐘後會清空，裡面的檔案和裝過的依賴不會保留。需要留下的結果，請讓助手匯出成檔案。',
       enabled: '啟用',
       network: '允許連網',
       usage: '已用空間',
@@ -434,6 +479,7 @@ const zhHant = {
       fileGone: '檔案已過期或無法下載，可以讓助手重新匯出。',
       states: {
         running: '執行中',
+        ephemeral: '可用（臨時）',
         awake: '就緒',
         asleep: '休眠',
         empty: '未使用',
@@ -1572,7 +1618,7 @@ const zhHant = {
     },
     langbotModels: 'LangBot 模型',
     spaceTrialTooltip:
-      '免費試用積分已就緒！使用 LangBot 帳號登入即可零設定使用雲端模型。',
+      '免費試用點數已就緒！透過 LangBot 帳號登入即可零設定使用雲端模型，點數也可用於聯網搜尋。',
     unlockModels: '登入以使用',
     editProvider: '編輯供應商',
     addProvider: '新增供應商',
@@ -4023,10 +4069,10 @@ const zhHant = {
     adminAccountNote: '您在此處初始化使用的帳號將作為管理員帳號',
     register: '註冊',
     initWithSpace: '透過 LangBot 帳號初始化',
-    spaceRecommended: '推薦：使用官方提供的穩定模型 API 和雲服務',
+    spaceRecommended: '推薦：使用官方模型 API、聯網搜尋等雲端服務',
     spaceInfoTip1: 'Space 提供統一的帳戶鑑權服務，不會上傳您的任何敏感資訊。',
     spaceInfoTip2:
-      '使用 LangBot 帳號登入可使用 LangBot Models 等雲服務，您將會獲得一定的免費模型調用額度幫助您快速起步。',
+      '使用 LangBot 帳號登入後，可以用點數呼叫 LangBot Models 和聯網搜尋，並獲得一定的免費點數協助你快速起步。',
     spaceInfoTip3:
       '登入方式不會影響其他功能，您在任何情況下都可以配置使用其他來源的模型。',
     registerLocal: '註冊本地帳號',
@@ -4111,7 +4157,8 @@ const zhHant = {
     spaceStatus: 'LangBot 帳號',
     spaceBound: '已綁定',
     spaceNotBound: '未綁定',
-    spaceBoundDescription: '已綁定 LangBot 帳號，可使用官方模型 API 和雲服務',
+    spaceBoundDescription:
+      '已綁定 LangBot 帳號，可使用官方模型 API、聯網搜尋等雲端服務',
     bindSpace: '綁定 LangBot 帳號',
     bindSpaceDescription: '綁定後可使用官方模型 API 和雲服務',
     bindSpaceButton: '綁定',

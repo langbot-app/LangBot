@@ -58,6 +58,26 @@ const jaJP = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: '専用環境',
+      description:
+        '専用の実行環境が必要ですか？LangBot Space で専用環境を申し込めます。',
+      isolated:
+        '専用の LangBot インスタンス。データベースとストレージは他のワークスペースから分離',
+      publicUrl: '専用の公開 URL で 24 時間 365 日メッセージを処理',
+      business: '本番運用と長期の安定稼働向け',
+      cta: '専用環境プランを見る',
+    },
+    sandboxHelp:
+      'Agent とワークスペースアシスタントはサンドボックスでコードを実行し、ファイルを扱えます。各サンドボックスは 1 vCPU / 512 MiB で、実行秒数に応じてクレジットを消費します。一時停止中は課金されません。独自の E2B を接続した場合はプラットフォームのクレジットを消費しません。',
+    sandboxScopeCustom:
+      'チャットアプリごとにサンドボックスの共有範囲を設定できます（例：会話ごとに 1 つ）。',
+    sandboxScopeGlobal:
+      'ワークスペース内のすべての Agent とアシスタントで 1 つのサンドボックスを共有します。',
+    sandboxLabel: 'クラウドサンドボックス',
+    sandboxNone: 'プラットフォームのクラウドサンドボックスなし',
+    sandbox: 'クラウドサンドボックス · 同時に最大 {{count}} 個',
+    annualSave: '-17%',
     subscriptionUnavailable: '現在お申し込みできません',
     subscriptionUnavailableHint:
       'このプランは新規申込を停止しています。他のプランをお選びください。既存の契約と自動更新には影響しません。',
@@ -112,10 +132,10 @@ const jaJP = {
     retention: 'メッセージ履歴 · {{count}} 日間',
     retentionLabel: 'メッセージ履歴の保存期間',
     retentionHelp: '保存期間を過ぎた履歴は自動的に削除されます。',
-    credits: '毎月 {{count}} モデルクレジット',
-    creditsLabel: 'モデルクレジット',
+    credits: '毎月 {{count}} クレジット',
+    creditsLabel: 'クレジット',
     creditsHelp:
-      '年払いでも、契約の各月にクレジットが付与されます。クレジットが不足しても、独自に設定したモデルプロバイダーを引き続き利用できます。',
+      'サブスクリプションの月ごとに付与され、年払いでも毎月付与されます。クレジットは LangBot Models、Web 検索、プラットフォームのクラウドサンドボックスに使えます。不足したら LangBot Space でチャージするか、モデルを独自のプロバイダーに切り替えられます。',
     platforms: '主要プラットフォームに対応',
     excludedPlatforms: '対象外：{{platforms}}',
     allPlatforms: '現在利用可能なすべてのプラットフォーム',
@@ -449,6 +469,33 @@ const jaJP = {
     close: '閉じる',
   },
   assistant: {
+    approvalMode: {
+      label: '承認モード',
+      current: '承認モード：{{mode}}',
+      default: 'デフォルト',
+      scopeHint: 'この会話に適用されます。新しい会話は前回の選択で始まります。',
+      auto: '自動',
+      autoDescription:
+        '変更を含むすべての手順を実行し、プランの選択が必要なときだけ停止します。',
+      pre_approval: '事前承認',
+      pre_approvalDescription:
+        '変更の前に毎回確認します。危険な操作には追加の確認が必要です。',
+      checkpoint: 'チェックポイント',
+      checkpointDescription:
+        '最初にプランを承認します。プラン内の変更は自動で実行され、危険な手順やプラン外の手順は停止します。',
+      unsupported: 'このサーバーはまだ承認モードに対応していません。',
+      saveFailed: '承認モードを変更できませんでした。',
+      autoApproved: '自動実行',
+      autoApprovedHint: '承認モードにより確認なしで実行されました。',
+      confirmDangerous:
+        'この操作が危険で、元に戻せない可能性があることを理解しました。',
+      planTitle: 'このプランを承認',
+      planHint:
+        '承認後、プラン内の変更は自動で実行されます。危険な操作やプラン外の操作は引き続き確認のため停止します。',
+      outsidePlanTitle: 'プラン外の手順を確認',
+      outsidePlanHint:
+        '承認済みプラン内の変更は自動で実行されました。以下の手順はプラン外または危険なため、確認が必要です。',
+    },
     feedback: {
       up: '役に立った',
       down: '役に立たなかった',
@@ -462,6 +509,8 @@ const jaJP = {
       title: 'アシスタントのサンドボックス',
       about:
         'アシスタントがコードの実行、ファイル処理、プラグイン作成に使います。ワークスペースに 1 つで、ファイルとインストールしたパッケージは保持され、メンバー同士でファイルが見えます。',
+      aboutEphemeral:
+        'クラウドのアシスタントサンドボックスは一時的です。約 5 分アイドルが続くと消去され、ファイルやインストールしたパッケージは残りません。残したい結果はアシスタントにファイルとして書き出させてください。',
       enabled: '有効',
       network: 'ネットワーク接続',
       usage: '使用容量',
@@ -474,6 +523,7 @@ const jaJP = {
         'ファイルの期限が切れたか、ダウンロードできません。アシスタントに再度書き出しを依頼してください。',
       states: {
         running: '実行中',
+        ephemeral: '利用可（一時）',
         awake: '準備完了',
         asleep: '休止中',
         empty: '未使用',
@@ -1677,7 +1727,7 @@ const jaJP = {
     },
     langbotModels: 'LangBot モデル',
     spaceTrialTooltip:
-      '無料トライアルクレジットが利用可能！LangBot アカウントでログインして、設定不要でクラウドモデルを使用できます。',
+      '無料トライアルクレジットを用意しました！LangBot アカウントでログインすると設定不要でクラウドモデルを使えます。クレジットは Web 検索にも使えます。',
     unlockModels: 'ログインして使用',
     editProvider: 'プロバイダーを編集',
     addProvider: 'プロバイダーを追加',
@@ -4299,11 +4349,11 @@ const jaJP = {
     register: '登録',
     initWithSpace: 'LangBot アカウントで初期化',
     spaceRecommended:
-      'おすすめ：公式の安定したモデル API とクラウドサービスを利用',
+      'おすすめ：公式モデル API や Web 検索などのクラウドサービスを利用',
     spaceInfoTip1:
       'Space は統一されたアカウント認証サービスを提供し、機密情報をアップロードすることはありません。',
     spaceInfoTip2:
-      'LangBot アカウントでログインすると、LangBot Models などのクラウドサービスを利用でき、無料のモデル呼び出しクレジットで迅速に開始できます。',
+      'LangBot アカウントでログインすると、クレジットで LangBot Models と Web 検索を利用でき、すぐ始められる無料クレジットも付与されます。',
     spaceInfoTip3:
       'ログイン方法は他の機能に影響しません。いつでも他のソースからモデルを設定して使用できます。',
     registerLocal: 'ローカルアカウントを登録',
@@ -4394,7 +4444,7 @@ const jaJP = {
     spaceBound: '連携済み',
     spaceNotBound: '未連携',
     spaceBoundDescription:
-      'LangBot アカウントと連携済み、公式モデル API とクラウドサービスが利用可能',
+      'LangBot アカウント連携済み。公式モデル API、Web 検索などのクラウドサービスを利用できます',
     bindSpace: 'LangBot アカウントを連携',
     bindSpaceDescription: '連携して公式モデル API とクラウドサービスを利用',
     bindSpaceButton: '連携',

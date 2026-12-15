@@ -74,8 +74,8 @@ async def test_plugin_cannot_supply_mount_or_limit_overrides():
             await api.acquire('ws', {'reuse_key': 'global', 'options': {field: '/etc'}})
     api.box.create_session.assert_not_called()
     api.box.managed_admission_required = True
-    with pytest.raises(BoxValidationError, match='global'):
-        await api.acquire('ws', {'reuse_key': 'other'})
+    await api.acquire('ws', {'reuse_key': 'other'})
+    assert api.box.create_session.await_args.args[1]['session_id'].startswith('runner-')
 
 
 @pytest.mark.asyncio

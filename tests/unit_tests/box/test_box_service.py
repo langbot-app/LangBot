@@ -515,6 +515,23 @@ async def test_execution_telemetry_counts_sandbox_outcomes(outcome):
 
 
 @pytest.mark.asyncio
+async def test_box_client_timings_use_only_the_bound_run_id():
+    logger = Mock()
+    runtime = BoxRuntime(logger=logger, backends=[FakeBackend(logger)])
+    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
+    await service.initialize()
+    try:
+        with patch('langbot.pkg.box.service.perf') as timing:
+            result = await service.execute_tool({'command': 'private command'}, make_query(7))
+        assert result['ok'] is True
+        assert [(call.args, call.kwargs) for call in timing.span.call_args_list] == [
+            ((stage,), {'run_id': 'run-7'}) for stage in ('box.placement', 'box.client', 'box.revalidate')
+        ]
+    finally:
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_box_service_defaults_session_id_from_query():
     logger = Mock()
     backend = FakeBackend(logger)

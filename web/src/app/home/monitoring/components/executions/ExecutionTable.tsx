@@ -28,6 +28,7 @@ import { formatDateTime } from '../../utils/dateUtils';
 import { SidebarDataContext } from '@/app/home/components/home-sidebar/sidebarDataStore';
 import { HttpStatusBadge } from './WebhookRequestView';
 
+import { uiLocale } from '@/i18n/locale';
 interface ExecutionTableProps {
   rows: ExecutionRow[];
   selectedId?: string | null;
@@ -494,7 +495,7 @@ export default function ExecutionTable({
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {row.usage?.total_tokens != null
-                    ? row.usage.total_tokens.toLocaleString()
+                    ? row.usage.total_tokens.toLocaleString(uiLocale())
                     : '—'}
                 </TableCell>
               </TableRow>

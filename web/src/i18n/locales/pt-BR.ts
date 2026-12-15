@@ -58,6 +58,26 @@ const ptBR = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: 'Ambiente dedicado',
+      description:
+        'Precisa de um ambiente só seu? Assine um ambiente dedicado no LangBot Space.',
+      isolated:
+        'Instância própria do LangBot, com banco de dados e armazenamento isolados de outros workspaces',
+      publicUrl: 'URL pública própria, processando mensagens 24/7',
+      business: 'Feito para produção e operação de longo prazo',
+      cta: 'Ver planos dedicados',
+    },
+    sandboxHelp:
+      'Agentes e o assistente podem executar código e trabalhar com arquivos em um sandbox. Cada sandbox tem 1 vCPU / 512 MiB e consome créditos por segundo de execução; o tempo pausado não é cobrado. Com seu próprio E2B, nenhum crédito da plataforma é usado.',
+    sandboxScopeCustom:
+      'Defina o escopo do sandbox em cada app de chat, por exemplo um por conversa.',
+    sandboxScopeGlobal:
+      'Todos os Agentes e o assistente do workspace compartilham um sandbox.',
+    sandboxLabel: 'Sandbox na nuvem',
+    sandboxNone: 'Sem sandbox na nuvem da plataforma',
+    sandbox: 'Sandbox na nuvem · até {{count}} ao mesmo tempo',
+    annualSave: '-17%',
     subscriptionUnavailable: 'Indisponível para assinatura',
     subscriptionUnavailableHint:
       'Este plano não está aceitando novas assinaturas. Escolha outro plano. Assinaturas existentes e renovações automáticas agendadas não são afetadas.',
@@ -112,10 +132,10 @@ const ptBR = {
     retentionLabel: 'Retenção do histórico de mensagens',
     retentionHelp:
       'O histórico de mensagens é removido automaticamente após este período.',
-    credits: '{{count}} créditos de modelo por mês',
-    creditsLabel: 'Créditos de modelo',
+    credits: '{{count}} créditos por mês',
+    creditsLabel: 'Créditos',
     creditsHelp:
-      'Os créditos são concedidos a cada mês de assinatura, inclusive nos planos anuais. Quando os créditos acabarem, você ainda poderá usar seus próprios provedores de modelo configurados.',
+      'Concedidos a cada mês de assinatura, inclusive nos planos anuais. Os créditos pagam LangBot Models, busca na web e o sandbox na nuvem da plataforma. Quando acabarem, recarregue no LangBot Space ou use seu próprio provedor de modelos.',
     platforms: 'Principais plataformas suportadas',
     excludedPlatforms: 'Excluídas: {{platforms}}',
     allPlatforms: 'Todas as plataformas disponíveis atualmente',
@@ -456,6 +476,35 @@ const ptBR = {
     close: 'Fechar',
   },
   assistant: {
+    approvalMode: {
+      label: 'Modo de aprovação',
+      current: 'Modo de aprovação: {{mode}}',
+      default: 'Padrão',
+      scopeHint:
+        'Aplica-se a esta conversa. Novas conversas começam com sua última escolha.',
+      auto: 'Automático',
+      autoDescription:
+        'Executa todas as etapas, inclusive alterações, e só para quando você precisa escolher um plano.',
+      pre_approval: 'Aprovação prévia',
+      pre_approvalDescription:
+        'Pergunta antes de cada alteração. Operações perigosas exigem confirmação extra.',
+      checkpoint: 'Ponto de verificação',
+      checkpointDescription:
+        'Você aprova um plano primeiro. Alterações do plano são executadas automaticamente; etapas perigosas ou não planejadas aguardam sua confirmação.',
+      unsupported:
+        'Este servidor ainda não oferece suporte a modos de aprovação.',
+      saveFailed: 'Não foi possível alterar o modo de aprovação.',
+      autoApproved: 'Execução automática',
+      autoApprovedHint: 'Executado sem perguntar devido ao modo de aprovação.',
+      confirmDangerous:
+        'Entendo que esta operação é perigosa e pode ser irreversível.',
+      planTitle: 'Aprovar este plano',
+      planHint:
+        'As alterações deste plano serão executadas automaticamente. Etapas perigosas ou não planejadas ainda aguardam sua confirmação.',
+      outsidePlanTitle: 'Confirmar etapas fora do plano',
+      outsidePlanHint:
+        'As alterações do plano aprovado já foram executadas. As etapas abaixo estão fora dele ou são perigosas e precisam da sua confirmação.',
+    },
     feedback: {
       up: 'Útil',
       down: 'Não foi útil',
@@ -469,6 +518,8 @@ const ptBR = {
       title: 'Sandbox do assistente',
       about:
         'Onde o assistente executa código, trabalha com arquivos e cria plugins. O espaço de trabalho tem um; seus arquivos e pacotes instalados são mantidos, e os membros veem os arquivos uns dos outros.',
+      aboutEphemeral:
+        'No Cloud o sandbox do assistente é temporário: ele é limpo após cerca de 5 minutos ocioso, e arquivos e pacotes instalados não são mantidos. Peça ao assistente para exportar o que quiser guardar.',
       enabled: 'Ativado',
       network: 'Acesso à rede',
       usage: 'Espaço usado',
@@ -481,6 +532,7 @@ const ptBR = {
         'O arquivo expirou ou não pode ser baixado. Peça ao assistente para exportá-lo novamente.',
       states: {
         running: 'Em execução',
+        ephemeral: 'Pronto (temporário)',
         awake: 'Pronto',
         asleep: 'Em repouso',
         empty: 'Ainda não usado',
@@ -1707,7 +1759,7 @@ const ptBR = {
     },
     langbotModels: 'LangBot Models',
     spaceTrialTooltip:
-      'Créditos de avaliação gratuitos disponíveis! Entre com a Conta LangBot para acessar modelos na nuvem sem nenhuma configuração.',
+      'Seus créditos de teste grátis estão prontos! Entre com uma conta LangBot para usar modelos na nuvem sem configuração. Os créditos também pagam a busca na web.',
     unlockModels: 'Entre para usar',
     editProvider: 'Editar provedor',
     addProvider: 'Adicionar provedor',
@@ -4367,11 +4419,11 @@ const ptBR = {
     register: 'Cadastrar',
     initWithSpace: 'Inicializar com a Conta LangBot',
     spaceRecommended:
-      'Recomendado: use APIs de modelos estáveis oficiais e serviços em nuvem',
+      'Recomendado: use a API de modelos oficial, a busca na web e outros serviços em nuvem',
     spaceInfoTip1:
       'A Conta LangBot oferece serviços unificados de autenticação, sem enviar nenhuma das suas informações confidenciais.',
     spaceInfoTip2:
-      'Entrar com uma Conta LangBot dá acesso aos LangBot Models e a outros serviços em nuvem, incluindo créditos gratuitos de chamadas de modelos para você começar rapidamente.',
+      'Entre com uma conta LangBot para usar créditos em LangBot Models e na busca na web, com créditos grátis para começar.',
     spaceInfoTip3:
       'O método de login não afeta os outros recursos. Você pode configurar e usar modelos de outras fontes a qualquer momento.',
     registerLocal: 'Cadastrar conta local',
@@ -4463,7 +4515,7 @@ const ptBR = {
     spaceBound: 'Vinculada',
     spaceNotBound: 'Não vinculada',
     spaceBoundDescription:
-      'Conta LangBot vinculada; APIs de modelos oficiais e serviços em nuvem disponíveis',
+      'Conta LangBot vinculada. API de modelos oficial, busca na web e outros serviços em nuvem disponíveis',
     bindSpace: 'Vincular Conta LangBot',
     bindSpaceDescription:
       'Vincule para usar APIs de modelos oficiais e serviços em nuvem',

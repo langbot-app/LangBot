@@ -225,15 +225,9 @@ class PipelineService:
             self._validate_extension_preferences(pipeline_data['extensions_preferences'])
         if 'config' in pipeline_data:
             RunnerConfigResolver.validate_pipeline_config(pipeline_data['config'])
-        # Check limitation
-        from .workspace_limits import workspace_limits
+        from .workspace_limits import ensure_processor_capacity
 
-        limitation = await workspace_limits(self.ap, workspace_uuid)
-        max_pipelines = limitation.get('max_pipelines', -1)
-        if max_pipelines >= 0:
-            existing_pipelines = await self.get_pipelines(context)
-            if len(existing_pipelines) >= max_pipelines:
-                raise ValueError(f'Maximum number of pipelines ({max_pipelines}) reached')
+        await ensure_processor_capacity(self.ap, context, workspace_uuid, 'pipeline', self)
 
         pipeline_data = pipeline_data.copy()
         # The column is NOT NULL; a caller that omits the optional description
@@ -456,15 +450,9 @@ class PipelineService:
     async def copy_pipeline_result(self, context: TenantContext, pipeline_uuid: str) -> dict:
         """Copy a pipeline with all its configurations"""
         workspace_uuid = require_workspace_uuid(context)
-        # Check limitation
-        from .workspace_limits import workspace_limits
+        from .workspace_limits import ensure_processor_capacity
 
-        limitation = await workspace_limits(self.ap, workspace_uuid)
-        max_pipelines = limitation.get('max_pipelines', -1)
-        if max_pipelines >= 0:
-            existing_pipelines = await self.get_pipelines(context)
-            if len(existing_pipelines) >= max_pipelines:
-                raise ValueError(f'Maximum number of pipelines ({max_pipelines}) reached')
+        await ensure_processor_capacity(self.ap, context, workspace_uuid, 'pipeline', self)
 
         # Get the original pipeline
         result = await self.ap.persistence_mgr.execute_async(

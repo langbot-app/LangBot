@@ -16,6 +16,7 @@ import { formatRunDuration } from '@/app/home/agents/components/processor-run-ti
 import { backendClient, useCurrentWorkspace } from '@/app/infra/http';
 import { MetricCard } from './MetricCard';
 
+import { uiLocale } from '@/i18n/locale';
 interface ExecutionOverviewCardsProps {
   summary: ExecutionSummary | null;
   loading?: boolean;
@@ -98,10 +99,12 @@ export default function ExecutionOverviewCards({
         icon={<Activity className="h-4 w-4" />}
         accent="#8b5cf6"
         loading={loading}
-        value={(overview?.total ?? 0).toLocaleString()}
+        value={(overview?.total ?? 0).toLocaleString(uiLocale())}
         hint={t('monitoring.execution.cards.bySource', {
-          agent: (overview?.by_source.agent ?? 0).toLocaleString(),
-          pipeline: (overview?.by_source.pipeline ?? 0).toLocaleString(),
+          agent: (overview?.by_source.agent ?? 0).toLocaleString(uiLocale()),
+          pipeline: (overview?.by_source.pipeline ?? 0).toLocaleString(
+            uiLocale(),
+          ),
         })}
       >
         {!!overview?.debug && (
@@ -123,8 +126,8 @@ export default function ExecutionOverviewCards({
           overview?.success_rate != null ? `${overview.success_rate}%` : '—'
         }
         hint={t('monitoring.execution.cards.denominator', {
-          completed: (overview?.completed ?? 0).toLocaleString(),
-          denominator: (overview?.denominator ?? 0).toLocaleString(),
+          completed: (overview?.completed ?? 0).toLocaleString(uiLocale()),
+          denominator: (overview?.denominator ?? 0).toLocaleString(uiLocale()),
         })}
       />
 
@@ -137,15 +140,15 @@ export default function ExecutionOverviewCards({
         <div className="grid grid-cols-3 gap-3">
           <Stat
             label={t('monitoring.execution.cards.running')}
-            value={(overview?.running ?? 0).toLocaleString()}
+            value={(overview?.running ?? 0).toLocaleString(uiLocale())}
           />
           <Stat
             label={t('monitoring.execution.cards.queued')}
-            value={(overview?.queued ?? 0).toLocaleString()}
+            value={(overview?.queued ?? 0).toLocaleString(uiLocale())}
           />
           <Stat
             label={t('monitoring.execution.cards.waiting')}
-            value={(overview?.waiting ?? 0).toLocaleString()}
+            value={(overview?.waiting ?? 0).toLocaleString(uiLocale())}
           />
         </div>
       </MetricCard>
@@ -157,10 +160,10 @@ export default function ExecutionOverviewCards({
         loading={loading}
         value={
           <span className="flex items-center gap-3">
-            {(overview?.failed ?? 0).toLocaleString()}
+            {(overview?.failed ?? 0).toLocaleString(uiLocale())}
             <Badge variant="secondary">
               {t('monitoring.execution.cards.ignored')}{' '}
-              {(overview?.ignored ?? 0).toLocaleString()}
+              {(overview?.ignored ?? 0).toLocaleString(uiLocale())}
             </Badge>
           </span>
         }
@@ -208,10 +211,10 @@ export default function ExecutionOverviewCards({
         icon={<Zap className="h-4 w-4" />}
         accent="#10b981"
         loading={loading}
-        value={(tokens?.total_tokens ?? 0).toLocaleString()}
+        value={(tokens?.total_tokens ?? 0).toLocaleString(uiLocale())}
         hint={t('monitoring.execution.cards.coverage', {
-          withUsage: (tokens?.calls_with_usage ?? 0).toLocaleString(),
-          calls: (tokens?.calls ?? 0).toLocaleString(),
+          withUsage: (tokens?.calls_with_usage ?? 0).toLocaleString(uiLocale()),
+          calls: (tokens?.calls ?? 0).toLocaleString(uiLocale()),
         })}
       />
 
@@ -220,7 +223,7 @@ export default function ExecutionOverviewCards({
         icon={<Users className="h-4 w-4" />}
         accent="#6366f1"
         loading={loading}
-        value={(activeSessions ?? 0).toLocaleString()}
+        value={(activeSessions ?? 0).toLocaleString(uiLocale())}
       />
     </>
   );

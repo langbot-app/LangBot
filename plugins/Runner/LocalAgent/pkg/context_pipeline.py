@@ -17,6 +17,7 @@ from langbot_plugin.api.entities.builtin.runner import RunnerContext
 from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.api.proxies.runner.common import PermissionDeniedError
 
+from pkg import perf
 from pkg.config import get_knowledge_base_ids, get_rerank_config, get_retrieval_top_k
 from pkg.messages import (
     REMINDER_RULE,
@@ -595,15 +596,33 @@ class ContextAssembler:
         await self.store_checkpoint(assembly)
         return assembly
 
+    async def _load_history(self):
+        with perf.span("agent.history"):
+            checkpoint = await self._load_compaction_checkpoint()
+            messages, cursors = await self._get_history_messages(checkpoint)
+            return checkpoint, messages, cursors
+
     async def load_frame(self) -> ContextFrame:
         """Fetch once per run. Every model candidate budgets this same input."""
         user_text = self.ctx.input.to_text()
-        rag_chunks = await self._retrieve_rag_chunks(user_text)
-        rag_message = build_rag_context_message(format_rag_chunks(rag_chunks))
-        checkpoint = await self._load_compaction_checkpoint()
-        history_messages, history_cursors = await self._get_history_messages(checkpoint)
+        # Only history pagination depends on the checkpoint. Keep the three
+        # independent reads within this run, including on failure or cancellation.
+        reads = (
+            asyncio.create_task(self._load_history()),
+            asyncio.create_task(self._get_prompt_config()),
+            asyncio.create_task(self._retrieve_rag_chunks(user_text)),
+        )
+        try:
+            history, prompt, rag_chunks = await asyncio.gather(*reads)
+        except BaseException:
+            for task in reads:
+                task.cancel()
+            await asyncio.gather(*reads, return_exceptions=True)
+            raise
 
-        prompt_messages = build_prompt_messages(await self._get_prompt_config())
+        checkpoint, history_messages, history_cursors = history
+        rag_message = build_rag_context_message(format_rag_chunks(rag_chunks))
+        prompt_messages = build_prompt_messages(prompt)
         prompt_messages = prune_redundant_memory_records(prompt_messages, rag_chunks)
         system_instructions = []
         if self.ctx.config.get("date-grounding", True) is not False:
@@ -693,36 +712,38 @@ class ContextAssembler:
         )
 
     async def _get_prompt_config(self) -> list[dict[str, typing.Any]]:
-        available_apis = getattr(getattr(self.ctx, "context", None), "available_apis", None)
-        prompt_get = getattr(available_apis, "prompt_get", None)
-        if bool(prompt_get) or (prompt_get is None and hasattr(self.api, "get_prompt")):
-            try:
-                prompt = await self.api.get_prompt()
-                if isinstance(prompt, list):
-                    # An empty effective prompt is an intentional Host override.
-                    return prompt
-            except Exception:
-                logger.debug("Host prompt_get failed; falling back to static prompt", exc_info=True)
-        return get_effective_prompt_config(self.ctx)
+        with perf.span("agent.prompt"):
+            available_apis = getattr(getattr(self.ctx, "context", None), "available_apis", None)
+            prompt_get = getattr(available_apis, "prompt_get", None)
+            if bool(prompt_get) or (prompt_get is None and hasattr(self.api, "get_prompt")):
+                try:
+                    prompt = await self.api.get_prompt()
+                    if isinstance(prompt, list):
+                        # An empty effective prompt is an intentional Host override.
+                        return prompt
+                except Exception:
+                    logger.debug("Host prompt_get failed; falling back to static prompt", exc_info=True)
+            return get_effective_prompt_config(self.ctx)
 
     async def _retrieve_rag_chunks(self, user_text: str) -> list[RagChunk]:
-        allowed_kb_ids = set(kb.kb_id for kb in self.api.get_allowed_knowledge_bases())
-        # TODO(agentic-rag): when AgenticRAG disables naive retrieval, Host should
-        # pass no configured KBs here, or expose an explicit retrieval mode that
-        # tells this runner to skip automatic RAG and rely on the query tool.
-        kb_ids = get_knowledge_base_ids(self.ctx.config, allowed_kb_ids)
-        if not kb_ids or not user_text:
-            return []
+        with perf.span("agent.retrieval"):
+            allowed_kb_ids = set(kb.kb_id for kb in self.api.get_allowed_knowledge_bases())
+            # TODO(agentic-rag): when AgenticRAG disables naive retrieval, Host should
+            # pass no configured KBs here, or expose an explicit retrieval mode that
+            # tells this runner to skip automatic RAG and rely on the query tool.
+            kb_ids = get_knowledge_base_ids(self.ctx.config, allowed_kb_ids)
+            if not kb_ids or not user_text:
+                return []
 
-        rerank_model_id, rerank_top_k = get_rerank_config(self.ctx.config)
-        return await retrieve_rag_chunks(
-            api=self.api,
-            kb_ids=kb_ids,
-            query_text=user_text,
-            top_k=get_retrieval_top_k(self.ctx.config),
-            rerank_model_id=rerank_model_id,
-            rerank_top_k=rerank_top_k,
-        )
+            rerank_model_id, rerank_top_k = get_rerank_config(self.ctx.config)
+            return await retrieve_rag_chunks(
+                api=self.api,
+                kb_ids=kb_ids,
+                query_text=user_text,
+                top_k=get_retrieval_top_k(self.ctx.config),
+                rerank_model_id=rerank_model_id,
+                rerank_top_k=rerank_top_k,
+            )
 
     async def _get_history_messages(
         self,

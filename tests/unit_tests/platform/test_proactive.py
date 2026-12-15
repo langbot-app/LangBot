@@ -1,13 +1,14 @@
 """Every built-in platform says whether a bot may write first."""
 
 import pathlib
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import yaml
 
 from langbot.pkg.api.application import reminders
-from langbot.pkg.platform.proactive import platform_key, proactive_info, proactive_summary
+from langbot.pkg.platform.proactive import CHECKED, platform_key, proactive_info, proactive_summary
 
 PLATFORM = pathlib.Path(__file__).resolve().parents[3] / 'src/langbot/pkg/platform'
 
@@ -46,7 +47,9 @@ def test_entries_are_complete():
         for note in info['notes']:
             assert {'en_US', 'zh_Hans', 'zh_Hant', 'ja_JP'} <= set(note), name
         assert info['source'] is None or info['source'].startswith('https://')
-    assert proactive_info('custom') == {'level': 'unknown', 'notes': [], 'source': None, 'checked': info['checked']}
+        assert date.fromisoformat(info['checked']).isoformat() == info['checked'], name
+    # Individual platforms may override the default review date.
+    assert proactive_info('custom') == {'level': 'unknown', 'notes': [], 'source': None, 'checked': CHECKED}
 
 
 def test_summary_picks_a_language_and_falls_back():

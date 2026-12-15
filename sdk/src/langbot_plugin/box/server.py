@@ -48,6 +48,7 @@ from langbot_plugin.runtime.bounded_executor import (
     configure_bounded_default_executor_from_env,
     run_blocking_with_backpressure,
 )
+from langbot_plugin.utils import perf
 from langbot_plugin.utils.log import configure_process_logging, install_loop_logging
 
 from .actions import LangBotToBoxAction
@@ -566,11 +567,6 @@ class BoxServerHandler(Handler):
 
     def _session_id(self, logical_session_id: str) -> str:
         context = self._action_context()
-        if self._runtime.admission_required:
-            canonical_id = self._runtime.admission_policy.logical_session_id
-            if str(logical_session_id or "").strip() != canonical_id:
-                raise BoxAdmissionError("Managed sandbox session_id is runtime-owned")
-            logical_session_id = canonical_id
         return namespace_session_id(context, logical_session_id)
 
     def _workspace_sessions(self) -> list[dict]:
@@ -649,10 +645,11 @@ class BoxServerHandler(Handler):
                         )
                     validate_ms = (time.perf_counter() - started) * 1000
                     runtime_started = time.perf_counter()
-                    result = await self._runtime.execute(
-                        spec,
-                        action_context=context,
-                    )
+                    with perf.span("box.execute"):
+                        result = await self._runtime.execute(
+                            spec,
+                            action_context=context,
+                        )
                     runtime_ms = (time.perf_counter() - runtime_started) * 1000
                 except BoxArtifactNotPreparedError as exc:
                     return ActionResponse.error(f"BoxArtifactNotPreparedError: {exc}")

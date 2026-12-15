@@ -33,6 +33,7 @@ def sandbox(monkeypatch):
     monkeypatch.setattr(assistant_module, 'upsert_workspace_metadata', upsert)
     client = SimpleNamespace(delete_durable_workspace=AsyncMock())
     box = SimpleNamespace(
+        managed_admission_required=False,
         client=client,
         _action_context=lambda execution: 'action',
         ap=SimpleNamespace(

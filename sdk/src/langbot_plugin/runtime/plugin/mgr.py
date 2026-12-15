@@ -28,6 +28,7 @@ import random
 import uuid
 import sys
 from langbot_plugin.utils.platform import get_platform
+from langbot_plugin.utils import perf
 from langbot_plugin.runtime.io.connection import Connection
 from langbot_plugin.runtime.io.controllers.stdio import (
     client as stdio_client_controller,
@@ -665,6 +666,7 @@ class PluginManager:
                 "PYTHONUNBUFFERED": "1",
             }
         )
+        child_env.update(perf.worker_environment())
         return child_env
 
     def get_plugin_path(self, plugin_author: str, plugin_name: str) -> str:

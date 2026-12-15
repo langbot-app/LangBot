@@ -101,6 +101,22 @@ class GateTest(unittest.TestCase):
                     self.assertEqual(result['requests'], 7)
                     self.assertEqual(persisted, result)
 
+    def test_bad_summary_cannot_pass_or_prevent_gate_evidence(self):
+        for payload in (b'{"passed":', b'["ok"]', b'\xff'):
+            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / 'gate'
+                code = (
+                    'from pathlib import Path; '
+                    f'p = Path({str(output / "suite")!r}); p.mkdir(); '
+                    f'(p / "summary.json").write_bytes({payload!r})'
+                )
+                result = supervise([sys.executable, '-c', code], output, 5, {})
+                self.assertFalse(result['passed'])
+                self.assertEqual(result['exit_code'], 0)
+                self.assertIn('summary.json', result['infrastructure_error'])
+                self.assertEqual(json.loads((output / 'gate.json').read_text()), result)
+                self.assertTrue((output / 'run-manifest.json').is_file())
+
     def test_zero_exit_without_business_verdict_is_failed(self):
         with tempfile.TemporaryDirectory() as directory:
             result = supervise([sys.executable, '-c', 'pass'], Path(directory) / 'gate', 5, {})
@@ -163,11 +179,14 @@ class GateTest(unittest.TestCase):
                 'from tools.capabilities.observability_contract import ActionWriter; '
                 f'w = ActionWriter(Path({str(actions_path)!r})); '
                 'w.begin("killed_action", trace_id="Y-9999888877776666"); '
+                f'Path({str(output / "suite" / "summary.json")!r}).write_text("{{"); '
                 'os.kill(os.getpid(), signal.SIGKILL)'
             )
             result = supervise([sys.executable, '-c', code], output, 5, {})
             self.assertFalse(result['passed'])
             self.assertEqual(result['exit_code'], -signal.SIGKILL)
+            self.assertIn('summary.json', result['infrastructure_error'])
+            self.assertEqual(json.loads((output / 'gate.json').read_text()), result)
             records = [json.loads(line) for line in actions_path.read_text().splitlines()]
             self.assertEqual(len(records), 1)
             self.assertEqual(records[0]['status'], 'interrupted')

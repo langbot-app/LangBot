@@ -116,6 +116,13 @@ export function cloudPlanCheckoutURL(
   return url.toString();
 }
 
+/** Space's dedicated environment plans, where a dedicated subscription starts. */
+export function cloudDedicatedPlansURL(base: string): string {
+  const url = spaceURL(base, '/cloud');
+  url.search = new URLSearchParams({ environment: 'dedicated' }).toString();
+  return url.toString();
+}
+
 /** Workspace navigation only; Space authenticates and authorizes independently. */
 export function cloudSubscriptionManagementURL(
   base: string,

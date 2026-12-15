@@ -44,6 +44,7 @@ import {
   SettingsGroup,
 } from '@/app/home/components/settings-dialog/panel-layout';
 
+import { uiLocale } from '@/i18n/locale';
 interface AlertsPanelProps {
   active: boolean;
 }
@@ -167,7 +168,7 @@ function SignInCta() {
 function formatTime(value: string | null): string {
   if (!value) return '—';
   const date = new Date(value.endsWith('Z') ? value : `${value}Z`);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(uiLocale());
 }
 
 export default function AlertsPanel({ active }: AlertsPanelProps) {

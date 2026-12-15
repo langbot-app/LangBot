@@ -8,6 +8,7 @@ import tempfile
 from copy import deepcopy
 
 import pytest
+import sqlalchemy
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.agent.runner.descriptor import RunnerDescriptor
@@ -222,6 +223,26 @@ class TestPersistentStateStore:
         assert snapshot['actor'] == {}
         assert snapshot['subject'] == {}
         assert snapshot['runner'] == {}
+
+    @pytest.mark.asyncio
+    async def test_snapshot_loads_enabled_scopes_once(self, persistent_store, db_engine):
+        descriptor = make_descriptor()
+        event = FakeEventEnvelope(subject=FakeSubjectContext())
+        binding = FakeBinding(state_policy=StatePolicy(state_scopes=list(VALID_STATE_SCOPES)))
+        for scope in VALID_STATE_SCOPES:
+            success, _ = await persistent_store.apply_update_from_event(event, binding, descriptor, scope, 'key', scope)
+            assert success
+        reads = []
+
+        @sqlalchemy.event.listens_for(db_engine.sync_engine, 'before_cursor_execute')
+        def observe(conn, cursor, statement, params, context, many):
+            if 'runner_state.state_key,' in statement:
+                reads.append(statement)
+
+        binding.state_policy.state_scopes = ['actor', 'runner']
+        snapshot = await persistent_store.build_snapshot_from_event(event, binding, descriptor)
+        assert snapshot == {'conversation': {}, 'actor': {'key': 'actor'}, 'subject': {}, 'runner': {'key': 'runner'}}
+        assert len(reads) == 1
 
     @pytest.mark.asyncio
     async def test_state_set_and_get(self, persistent_store):

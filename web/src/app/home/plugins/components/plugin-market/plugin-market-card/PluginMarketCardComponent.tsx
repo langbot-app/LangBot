@@ -28,6 +28,7 @@ import {
   toggleMarketplaceExtensionLike,
 } from '../marketplace-likes';
 
+import { uiLocale } from '@/i18n/locale';
 export default function PluginMarketCardComponent({
   cardVO,
   onInstall,
@@ -390,7 +391,7 @@ export default function PluginMarketCardComponent({
                   <line x1="12" y1="15" x2="12" y2="3" />
                 </svg>
                 <div className="text-xs sm:text-sm font-medium whitespace-nowrap text-[#2563eb] dark:text-[#5b8def]">
-                  {cardVO.installCount?.toLocaleString() ?? '0'}
+                  {cardVO.installCount?.toLocaleString(uiLocale()) ?? '0'}
                 </div>
               </div>
             )}

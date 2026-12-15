@@ -19,6 +19,10 @@ on:
         description: 'Add sustained pressure and recovery to both database workloads'
         type: boolean
         default: false
+      perf_trace:
+        description: 'Collect local performance spans for the mixed workloads (adds diagnostic overhead)'
+        type: boolean
+        default: false
       workload:
         description: 'Run all three lanes (mixed, contracts, faults), or a single lane (both aliases all)'
         type: choice
@@ -168,6 +172,7 @@ jobs:
         env:
           LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
           EXTENDED_LOAD: ${{ github.event_name == 'schedule' || inputs.extended_load }}
+          PERF_TRACE: ${{ github.event_name == 'workflow_dispatch' && inputs.perf_trace }}
         run: |
           case "$WORKLOAD" in
             all|both|mixed|contracts|faults) ;;
@@ -180,6 +185,9 @@ jobs:
             mkdir -p .qa/daily/mixed
             printf 'mixed\n' > .qa/daily/mixed/daily-workload.txt
             load_args=()
+            if [[ "$PERF_TRACE" == true ]]; then
+              load_args+=(--perf-trace)
+            fi
             if [[ "$EXTENDED_LOAD" == true ]]; then
               load_args+=(--load-profile tools/profiles/nightly-pressure.json --budget-seconds 2400)
             fi
@@ -406,6 +414,9 @@ jobs:
             .qa/daily/*/run/gate/suite/cleanup-checks.json
             .qa/daily/*/run/gate/suite/resources.jsonl
             .qa/daily/*/run/gate/suite/*/summary.json
+            .qa/daily/mixed/run/perf/summary.*
+            .qa/daily/mixed/run/perf/waterfall.json
+            .qa/daily/mixed/run/perf/runs.jsonl
             .qa/daily/*/run/gate/suite/*/requests.jsonl
             .qa/daily/*/run/gate/suite/*/resources.jsonl
             .qa/daily/*/run/gate/suite/profile.json
@@ -774,6 +785,7 @@ jobs:
         env:
           LBCTL_BIN: ${{ steps.lbctl.outputs.binary }}
           EXTENDED_LOAD: ${{ github.event_name == 'schedule' || inputs.extended_load }}
+          PERF_TRACE: ${{ github.event_name == 'workflow_dispatch' && inputs.perf_trace }}
         run: |
           lanes=(mixed state)
           mkdir -p .qa/daily-pg
@@ -783,6 +795,9 @@ jobs:
           mkdir -p .qa/daily-pg/mixed
           printf 'mixed\n' > .qa/daily-pg/mixed/daily-workload.txt
           load_args=()
+          if [[ "$PERF_TRACE" == true ]]; then
+            load_args+=(--perf-trace)
+          fi
           if [[ "$EXTENDED_LOAD" == true ]]; then
             load_args+=(--load-profile tools/profiles/nightly-pressure.json --budget-seconds 2400)
           fi
@@ -911,6 +926,9 @@ jobs:
             .qa/daily-pg/*/run/gate/suite/cleanup-checks.json
             .qa/daily-pg/*/run/gate/suite/resources.jsonl
             .qa/daily-pg/*/run/gate/suite/*/summary.json
+            .qa/daily-pg/mixed/run/perf/summary.*
+            .qa/daily-pg/mixed/run/perf/waterfall.json
+            .qa/daily-pg/mixed/run/perf/runs.jsonl
             .qa/daily-pg/*/run/gate/suite/*/requests.jsonl
             .qa/daily-pg/*/run/gate/suite/*/resources.jsonl
             .qa/daily-pg/*/run/gate/suite/profile.json

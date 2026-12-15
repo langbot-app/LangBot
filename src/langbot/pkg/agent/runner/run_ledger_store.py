@@ -9,9 +9,10 @@ import uuid
 
 import sqlalchemy
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import defer, sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
+from ...utils import perf
 from ...persistence.dialect import PersistenceWriteTimeoutError, is_unique_violation, reserve_write_lock
 from ...persistence.repositories import run_ledger
 from ...persistence.write_admission import run_write_transaction
@@ -862,9 +863,31 @@ class RunLedgerStore:
 
     async def get_run(self, run_id: str) -> dict[str, typing.Any] | None:
         """Get one run by run_id."""
-        async with self._session_factory() as session:
-            row = await self._get_run_row(session, run_id)
-            return self._run_to_dict(row) if row is not None else None
+        with perf.span('ledger.get', run_id=run_id):
+            perf.sample_ready_delay()
+            async with self._session_factory() as session:
+                row = await session.scalar(
+                    sqlalchemy.select(AgentRun)
+                    .options(
+                        defer(AgentRun.authorization_json, raiseload=True), defer(AgentRun.claim_token, raiseload=True)
+                    )
+                    .where(AgentRun.run_id == run_id)
+                )
+                return self._run_to_dict(row) if row is not None else None
+
+    async def get_cancel_reason(self, run_id: str) -> str | None:
+        """Read a fresh cancellation marker without hydrating the whole run."""
+        with perf.span('ledger.cancel_read', run_id=run_id):
+            async with self._session_factory() as session:
+                result = await session.execute(
+                    sqlalchemy.select(AgentRun.status_reason).where(
+                        AgentRun.run_id == run_id, AgentRun.cancel_requested_at.is_not(None)
+                    )
+                )
+                row = result.first()
+                if row is None:
+                    return None
+                return row.status_reason or 'cancel_requested'
 
     async def register_runtime(
         self,
