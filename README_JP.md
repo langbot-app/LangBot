@@ -96,7 +96,7 @@ HTML レンダリングサービスも起動するには、`--profile all` を�
 [![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/ja-JP/templates/ZKTBDH)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-ほかの方法はドキュメントを参照してください： [Docker](https://langbot.app/docs/ja/deploy/langbot/docker) · [手動デプロイ](https://langbot.app/docs/ja/deploy/langbot/manual) · [宝塔パネル](https://langbot.app/docs/ja/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/ja/deploy/langbot/kubernetes)
+ほかの方法はドキュメントを参照してください： [Docker](https://langbot.app/docs/ja/deploy/langbot/docker) · [手動デプロイ](https://langbot.app/docs/ja/deploy/langbot/manual) · [宝塔パネル](https://langbot.app/docs/ja/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/ja/deploy/langbot/kubernetes) · [fnOS](https://langbot.app/docs/ja/deploy/langbot/one-click/fnos)
 
 ---
 
