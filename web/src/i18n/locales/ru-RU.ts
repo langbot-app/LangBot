@@ -328,6 +328,11 @@ const ruRU = {
     saveFailed: 'Не удалось сохранить язык',
   },
   workspaceSettings: {
+    services: {
+      title: 'Сервисы',
+      description:
+        'Внешние сервисы, которые использует рабочее пространство, например веб-поиск',
+    },
     preferences: 'Настройки',
     seats: '{{used}} / {{max}} мест',
     memberCount: 'Участников: {{count}}',
@@ -418,6 +423,34 @@ const ruRU = {
     exportFailed: 'Не удалось выполнить экспорт',
     keepHelp: 'Старые диалоги и записи удаляются каждый час.',
     exportLabel: 'Экспорт записей',
+  },
+  workspaceServices: {
+    loadFailed: 'Не удалось загрузить настройки сервисов',
+    saved: 'Сохранено',
+    saveFailed: 'Не удалось сохранить',
+    saveBeforeTest: 'Сначала сохраните, затем проверьте',
+    search: {
+      title: 'Веб-поиск',
+      description:
+        'Сервис, через который ассистент, агенты и рабочие процессы ищут в интернете',
+      provider: 'Сервис поиска',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'Нужен аккаунт LangBot; каждый поиск списывает кредиты',
+      deepseekHelp:
+        'Используется собственный API-ключ DeepSeek рабочего пространства; кредиты LangBot не списываются',
+      apiKey: 'API-ключ',
+      apiKeyHelp: 'Ваш API-ключ платформы DeepSeek',
+      apiKeySaved: 'Ключ сохранён; новый ключ заменит его',
+      apiKeyKeep: 'Оставьте пустым, чтобы не менять',
+      test: 'Проверка подключения',
+      testButton: 'Проверить',
+      testHelp: 'Выполняет один реальный поиск с сохранёнными настройками',
+      testSpaceHelp:
+        'Выполняет один реальный поиск с сохранёнными настройками и списывает кредиты за один поиск',
+      testPassed: 'Сервис поиска работает',
+      testFailed: 'Проверка не удалась',
+    },
   },
   workspaceTimezone: {
     label: 'Часовой пояс рабочего пространства',
@@ -5201,6 +5234,7 @@ const ruRU = {
   settingsDialog: {
     title: 'Настройки',
     nav: {
+      services: 'Сервисы',
       workspace: 'Рабочее пространство',
       operationTrace: 'Журнал',
       alerts: 'Оповещения',

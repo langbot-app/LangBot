@@ -333,6 +333,11 @@ const esES = {
     saveFailed: 'No se pudo guardar el idioma',
   },
   workspaceSettings: {
+    services: {
+      title: 'Servicios',
+      description:
+        'Servicios externos que usa este espacio de trabajo, como la búsqueda web',
+    },
     preferences: 'Preferencias',
     seats: '{{used}} / {{max}} puestos',
     memberCount: '{{count}} miembros',
@@ -425,6 +430,36 @@ const esES = {
     keepHelp:
       'Las conversaciones y los registros antiguos se eliminan cada hora.',
     exportLabel: 'Exportar registros',
+  },
+  workspaceServices: {
+    loadFailed: 'No se pudo cargar la configuración de servicios',
+    saved: 'Guardado',
+    saveFailed: 'No se pudo guardar',
+    saveBeforeTest: 'Guarda antes de probar',
+    search: {
+      title: 'Búsqueda web',
+      description:
+        'El servicio que usan el asistente, los Agents y los flujos de trabajo para buscar en la web',
+      provider: 'Servicio de búsqueda',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp:
+        'Requiere una cuenta de LangBot; cada búsqueda consume créditos',
+      deepseekHelp:
+        'Usa la clave de API de DeepSeek propia del espacio de trabajo; no consume créditos de LangBot',
+      apiKey: 'Clave de API',
+      apiKeyHelp: 'Tu clave de API de la plataforma DeepSeek',
+      apiKeySaved:
+        'Hay una clave guardada; si escribes una nueva, la reemplaza',
+      apiKeyKeep: 'Déjalo vacío para conservarla',
+      test: 'Probar conexión',
+      testButton: 'Probar',
+      testHelp: 'Hace una búsqueda real con la configuración guardada',
+      testSpaceHelp:
+        'Hace una búsqueda real con la configuración guardada y consume los créditos de una búsqueda',
+      testPassed: 'El servicio de búsqueda funciona',
+      testFailed: 'La prueba falló',
+    },
   },
   workspaceTimezone: {
     label: 'Zona horaria del espacio de trabajo',
@@ -5254,6 +5289,7 @@ const esES = {
   settingsDialog: {
     title: 'Configuración',
     nav: {
+      services: 'Servicios',
       workspace: 'Espacio de trabajo',
       operationTrace: 'Registro',
       alerts: 'Alertas',

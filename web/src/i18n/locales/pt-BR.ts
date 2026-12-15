@@ -339,6 +339,11 @@ const ptBR = {
     saveFailed: 'Falha ao salvar o idioma',
   },
   workspaceSettings: {
+    services: {
+      title: 'Serviços',
+      description:
+        'Serviços externos que este espaço de trabalho usa, como a busca na web',
+    },
     preferences: 'Preferências',
     seats: '{{used}} / {{max}} vagas',
     memberCount: '{{count}} membros',
@@ -431,6 +436,34 @@ const ptBR = {
     exportFailed: 'Falha na exportação',
     keepHelp: 'Conversas e registros mais antigos são excluídos a cada hora.',
     exportLabel: 'Exportar registros',
+  },
+  workspaceServices: {
+    loadFailed: 'Não foi possível carregar as configurações de serviços',
+    saved: 'Salvo',
+    saveFailed: 'Não foi possível salvar',
+    saveBeforeTest: 'Salve antes de testar',
+    search: {
+      title: 'Busca na web',
+      description:
+        'O serviço que o assistente, os Agents e os fluxos de trabalho usam para buscar na web',
+      provider: 'Serviço de busca',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'Requer uma conta LangBot; cada busca consome créditos',
+      deepseekHelp:
+        'Usa a chave de API da DeepSeek do próprio espaço de trabalho; não consome créditos da LangBot',
+      apiKey: 'Chave de API',
+      apiKeyHelp: 'Sua chave de API da plataforma DeepSeek',
+      apiKeySaved: 'Há uma chave salva; digitar uma nova a substitui',
+      apiKeyKeep: 'Deixe em branco para mantê-la',
+      test: 'Testar conexão',
+      testButton: 'Testar',
+      testHelp: 'Faz uma busca real com as configurações salvas',
+      testSpaceHelp:
+        'Faz uma busca real com as configurações salvas e consome os créditos de uma busca',
+      testPassed: 'O serviço de busca está funcionando',
+      testFailed: 'O teste falhou',
+    },
   },
   workspaceTimezone: {
     label: 'Fuso horário do espaço de trabalho',
@@ -5267,6 +5300,7 @@ const ptBR = {
   settingsDialog: {
     title: 'Configurações',
     nav: {
+      services: 'Serviços',
       workspace: 'Espaço de trabalho',
       operationTrace: 'Log de operações',
       alerts: 'Alertas',

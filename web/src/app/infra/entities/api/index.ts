@@ -1577,6 +1577,15 @@ export type {
 } from './monitoring-executions';
 
 /** How long the Workspace keeps assistant conversations and their turn records. */
+export type SearchServiceProvider = 'space' | 'deepseek';
+
+/** Where the Workspace's web search goes; the key is never returned, only `***`. */
+export interface SearchServiceSettings {
+  services: {
+    search: { provider: SearchServiceProvider; api_key: string };
+  };
+}
+
 export interface AssistantRecordSettings {
   /** 0 keeps them until they are deleted. */
   retention_days: number;

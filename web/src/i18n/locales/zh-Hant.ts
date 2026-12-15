@@ -301,6 +301,10 @@ const zhHant = {
     saveFailed: '語言設定儲存失敗',
   },
   workspaceSettings: {
+    services: {
+      title: '服務',
+      description: '工作區呼叫的外部服務，例如聯網搜尋',
+    },
     preferences: '偏好',
     seats: '已用 {{used}} / {{max}} 席位',
     memberCount: '{{count}} 位成員',
@@ -385,6 +389,31 @@ const zhHant = {
     exportFailed: '導出失敗',
     keepHelp: '超期的會話和記錄每小時清理一次。',
     exportLabel: '導出記錄',
+  },
+  workspaceServices: {
+    loadFailed: '無法載入服務設定',
+    saved: '已儲存',
+    saveFailed: '儲存失敗',
+    saveBeforeTest: '請先儲存，再測試連線',
+    search: {
+      title: '聯網搜尋',
+      description: '助手、Agent 和工作流程聯網搜尋時使用的服務',
+      provider: '搜尋服務',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: '需要登入 LangBot 帳號，按次扣點數',
+      deepseekHelp: '使用工作區自己的 DeepSeek API key，不扣 LangBot 點數',
+      apiKey: 'API key',
+      apiKeyHelp: '填寫 DeepSeek 開放平台的 API key',
+      apiKeySaved: '已儲存一個 key；填寫新的 key 會取代它',
+      apiKeyKeep: '留空則保持不變',
+      test: '測試連線',
+      testButton: '測試',
+      testHelp: '會用已儲存的設定實際搜尋一次',
+      testSpaceHelp: '會用已儲存的設定實際搜尋一次，按一次搜尋扣點數',
+      testPassed: '搜尋服務可用',
+      testFailed: '測試失敗',
+    },
   },
   workspaceTimezone: {
     label: '工作區時區',
@@ -4875,6 +4904,7 @@ const zhHant = {
   settingsDialog: {
     title: '設定',
     nav: {
+      services: '服務',
       workspace: '工作區',
       operationTrace: '操作日誌',
       alerts: '告警',

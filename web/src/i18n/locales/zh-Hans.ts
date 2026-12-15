@@ -301,6 +301,10 @@ const zhHans = {
     saveFailed: '语言设置保存失败',
   },
   workspaceSettings: {
+    services: {
+      title: '服务',
+      description: '工作区调用的外部服务，例如联网搜索',
+    },
     preferences: '偏好',
     seats: '已用 {{used}} / {{max}} 席位',
     memberCount: '{{count}} 位成员',
@@ -385,6 +389,31 @@ const zhHans = {
     exportFailed: '导出失败',
     keepHelp: '超期的会话和记录每小时清理一次。',
     exportLabel: '导出记录',
+  },
+  workspaceServices: {
+    loadFailed: '无法加载服务设置',
+    saved: '已保存',
+    saveFailed: '保存失败',
+    saveBeforeTest: '请先保存，再测试连接',
+    search: {
+      title: '联网搜索',
+      description: '助手、Agent 和工作流联网搜索时使用的服务',
+      provider: '搜索服务',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: '需要登录 LangBot 账号，按次扣积分',
+      deepseekHelp: '使用工作区自己的 DeepSeek API key，不扣 LangBot 积分',
+      apiKey: 'API key',
+      apiKeyHelp: '填写 DeepSeek 开放平台的 API key',
+      apiKeySaved: '已保存一个 key；填写新的 key 会替换它',
+      apiKeyKeep: '留空则保持不变',
+      test: '测试连接',
+      testButton: '测试',
+      testHelp: '会用已保存的设置真实搜索一次',
+      testSpaceHelp: '会用已保存的设置真实搜索一次，按一次搜索扣积分',
+      testPassed: '搜索服务可用',
+      testFailed: '测试失败',
+    },
   },
   workspaceTimezone: {
     label: '工作区时区',
@@ -4879,6 +4908,7 @@ const zhHans = {
   settingsDialog: {
     title: '设置',
     nav: {
+      services: '服务',
       workspace: '工作区',
       operationTrace: '操作日志',
       alerts: '告警',
