@@ -1,0 +1,15 @@
+id: personal-agent
+order: 1
+label: {en_US: Personal agent, zh_Hans: 个人助理, zh_Hant: 個人助理, ja_JP: 個人アシスタント}
+description: {en_US: Manage your workspace in private chat., zh_Hans: 在私聊中管理工作区。, zh_Hant: 在私聊中管理工作區。, ja_JP: 個人チャットでワークスペースを管理します。}
+highlights:
+  - {en_US: Only the owner can chat. Resource deletion is allowed., zh_Hans: 仅主人可私聊，允许删除资源。, zh_Hant: 僅主人可私聊，允許刪除資源。, ja_JP: 所有者のみ利用でき、リソースの削除も可能です。}
+chat_types: [person]
+requires: {owner_binding: true, knowledge_base: none}
+questions: []
+prompt_template: {en_US: Help your owner manage their workspace., zh_Hans: 帮助主人管理工作区。, zh_Hant: 幫助主人管理工作區。, ja_JP: 所有者のワークスペース管理を手伝ってください。}
+runner_config: {box-enabled: true}
+extensions: {enable_all_plugins: true, enable_all_mcp_servers: true, enable_all_skills: true, allow_reminders: true}
+workspace_operations: {max_risk: dangerous}
+output_misc: {}
+message_policy: {}

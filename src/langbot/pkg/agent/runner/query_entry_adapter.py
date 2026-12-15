@@ -161,6 +161,15 @@ class QueryEntryAdapter:
             allowed_platform_tool_names=platform_tool_names,
         )
 
+        if (pipeline_config.get('onboarding') or {}).get('knowledge_only') is True:
+            resource_policy.knowledge_only = True
+            resource_policy.allow_all_tools = False
+            resource_policy.allowed_tool_names = []
+            resource_policy.allowed_tool_sources = {}
+            resource_policy.allowed_platform_tool_names = []
+            resource_policy.allowed_workspace_operations = []
+            resource_policy.allowed_skill_names = []
+
         # Build state policy
         state_policy = StatePolicy(
             enable_state=True,
@@ -171,7 +180,7 @@ class QueryEntryAdapter:
         delivery_policy = DeliveryPolicy(
             enable_streaming=True,
             enable_reply=True,
-            enable_interactions=True,
+            enable_interactions=not resource_policy.knowledge_only,
         )
         return AgentConfig(
             agent_id=agent_id,

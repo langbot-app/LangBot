@@ -1,0 +1,20 @@
+id: companion
+order: 2
+label: {en_US: Chat companion, zh_Hans: 角色陪聊, zh_Hant: 角色陪聊, ja_JP: 会話パートナー}
+description: {en_US: Chat in character privately or in a group., zh_Hans: 在私聊或群聊中扮演指定角色。, zh_Hant: 在私聊或群聊中扮演指定角色。, ja_JP: 個人やグループで指定の役を演じます。}
+highlights:
+  - {en_US: Replies to mentions in groups., zh_Hans: 群里被提及时才回复。, zh_Hant: 群裡被提及時才回覆。, ja_JP: グループではメンションに返信します。}
+chat_types: [person, group]
+requires: {owner_binding: false, knowledge_base: none}
+questions:
+  - key: persona
+    type: textarea
+    required: true
+    label: {en_US: 'Who should the bot play?', zh_Hans: 你希望它扮演谁？, zh_Hant: 你希望它扮演誰？, ja_JP: どんな役を演じますか？}
+  - {key: name_keyword, type: text, required: false, default: '', label: {en_US: Optional group nickname trigger, zh_Hans: 群聊称呼（可选）, zh_Hant: 群聊稱呼（選填）, ja_JP: グループでの呼び名（任意）}}
+prompt_template: {en_US: 'Role: {persona}. Use short plain-text replies.', zh_Hans: '扮演 {persona}，用纯文本短句回答。', zh_Hant: '扮演 {persona}，用純文字短句回答。', ja_JP: '{persona} として短いプレーンテキストで答えてください。'}
+runner_config: {box-enabled: false}
+extensions: {enable_all_plugins: false, enable_all_mcp_servers: false, enable_all_skills: false, allow_reminders: false}
+workspace_operations: null
+output_misc: {}
+message_policy: {}

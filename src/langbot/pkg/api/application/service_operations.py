@@ -55,6 +55,36 @@ _PLUGIN_RESOURCE = replace(_PLUGIN, adapt_result=_require_resource)
 # Only these service methods are public. Adding a service method never exposes it.
 _BINDINGS = (
     (
+        'onboarding.scenario.list',
+        'onboarding_service',
+        'onboarding',
+        'OnboardingService',
+        'list_scenarios',
+        'RESOURCE_VIEW',
+        False,
+        _MEMBER,
+    ),
+    (
+        'onboarding.scenario.preview',
+        'onboarding_service',
+        'onboarding',
+        'OnboardingService',
+        'preview_scenario',
+        'RESOURCE_MANAGE',
+        False,
+        _MEMBER,
+    ),
+    (
+        'onboarding.scenario.apply',
+        'onboarding_service',
+        'onboarding',
+        'OnboardingService',
+        'apply_scenario',
+        'RESOURCE_MANAGE',
+        True,
+        _MEMBER,
+    ),
+    (
         'schedule.self.upsert',
         'schedule_service',
         'schedule',

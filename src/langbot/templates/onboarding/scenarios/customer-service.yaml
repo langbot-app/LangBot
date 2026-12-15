@@ -1,0 +1,23 @@
+id: customer-service
+order: 4
+label: {en_US: Customer service, zh_Hans: 对外客服, zh_Hant: 對外客服, ja_JP: カスタマーサポート}
+description: {en_US: Answer customer questions within your business scope., zh_Hans: 在业务范围内回答客户问题。, zh_Hant: 在業務範圍內回答客戶問題。, ja_JP: 業務の範囲内でお問い合わせに答えます。}
+highlights:
+  - {en_US: Uses only knowledge retrieval. Filters and rate limits are on., zh_Hans: 仅检索知识库，开启过滤和限流。, zh_Hant: 僅檢索知識庫，開啟過濾和限流。, ja_JP: ナレッジ検索のみ使用し、フィルターと利用制限を有効にします。}
+chat_types: [person, group]
+requires: {owner_binding: false, knowledge_base: recommended}
+questions:
+  - {key: business_name, type: text, required: true, label: {en_US: Business name, zh_Hans: 业务名称, zh_Hant: 業務名稱, ja_JP: 事業名}}
+  - {key: scope, type: textarea, required: true, label: {en_US: Supported topics, zh_Hans: 服务范围, zh_Hant: 服務範圍, ja_JP: 対応範囲}}
+  - {key: handoff_contact, type: text, required: true, label: {en_US: Human support contact, zh_Hans: 人工联系方式, zh_Hant: 人工聯絡方式, ja_JP: 担当者の連絡先}}
+prompt_template: {en_US: 'Represent {business_name}. Answer only about {scope}. Refer other questions to {handoff_contact}.', zh_Hans: '你代表{business_name}。只回答{scope}范围的问题，其他问题转给{handoff_contact}。', zh_Hant: '你代表{business_name}。只回答{scope}範圍的問題，其他問題轉給{handoff_contact}。', ja_JP: '{business_name} の担当者として {scope} のみに答え、それ以外は {handoff_contact} に案内してください。'}
+runner_config: {box-enabled: false}
+extensions: {enable_all_plugins: false, enable_all_mcp_servers: false, enable_all_skills: false, allow_reminders: false}
+workspace_operations: null
+output_misc: {tool-call-hint: '', knowledge-retrieval-hint: '', activity-enabled: false, activity-tool: false, activity-knowledge: false}
+message_policy:
+  plugins: {enable_all: false, plugins: []}
+  safety:
+    rate-limit: {enabled: true}
+    content-filter: {scope: all, check-sensitive-words: true}
+  output: {misc: {exception-handling: show-hint}}

@@ -24,7 +24,8 @@ def test_im_bot_setup_carries_the_setup_playbook():
 def test_assistant_skill_catalog_is_bundled_and_paginated():
     names = {item['name'] for item in list_builtin_skills()}
     # Only playbooks for tasks inside the product; developer skills live in skills/skills/ (LANG-871).
-    assert names == {'im-bot-setup', 'langbot-docs', 'langbot-plugin-dev'}
+    assert names == {'im-bot-setup', 'scenario-setup', 'langbot-docs', 'langbot-plugin-dev'}
+    assert 'onboarding.scenario.preview' in read_builtin_skill('scenario-setup')['content']
 
     first = read_builtin_skill('im-bot-setup', 1, 20)
     assert first['start_line'] == 1

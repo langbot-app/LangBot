@@ -202,6 +202,15 @@ class TestQueryToEventEnvelope:
 class TestQueryConfigToAgentConfig:
     """Test current config projection and single-Agent binding resolution."""
 
+    def test_customer_service_keeps_knowledge_without_action_tools(self, mock_query):
+        mock_query.pipeline_config['onboarding'] = {'knowledge_only': True}
+        config = QueryEntryAdapter.config_to_agent_config(mock_query, 'plugin:author/plugin/runner')
+        assert config.resource_policy.knowledge_only
+        assert not config.resource_policy.allow_all_tools
+        assert config.resource_policy.allowed_tool_names == []
+        assert config.resource_policy.allowed_platform_tool_names == []
+        assert not config.delivery_policy.enable_interactions
+
     def test_config_to_agent_config_runner_id(self, mock_query):
         """Test AgentConfig runner_id extraction."""
         agent_config = QueryEntryAdapter.config_to_agent_config(mock_query, 'plugin:author/plugin/runner')

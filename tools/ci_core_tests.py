@@ -110,6 +110,13 @@ def select_core_tests(paths, full, root):
         if path.is_absolute() or '..' in path.parts:
             return FULL
         name = path.as_posix()
+        if name in {
+            'plugins/Runner/LocalAgent/components/runner/default.yaml',
+            'plugins/Runner/LocalAgent/manifest.yaml',
+            'src/langbot/templates/metadata/pipeline/output.yaml',
+        } or name.startswith('src/langbot/templates/onboarding/'):
+            unit.add('tests/unit_tests/api/test_onboarding_presets.py')
+            integration.add('tests/integration/api/test_onboarding_scenarios.py')
         if name in {'tools/base/observations.py', 'scripts/probes/cloud_runtime_soak.py'}:
             unit.add('tests/unit_tests/utils/test_cloud_runtime_soak.py')
         elif name.startswith('src/langbot/'):

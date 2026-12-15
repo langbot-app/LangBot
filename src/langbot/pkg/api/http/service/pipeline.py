@@ -12,6 +12,7 @@ from ....agent.runner.config_resolver import RunnerConfigResolver
 from ....agent.runner.errors import RunnerNotFoundError
 from ....entity.persistence import pipeline as persistence_pipeline
 from ....message_policy import schema as message_policy_schema
+from ....pipeline.onboarding import personal_owner
 from ....pipeline.extension_preferences import (
     normalize_extension_preferences,
     validate_extension_preferences,
@@ -225,6 +226,8 @@ class PipelineService:
             self._validate_extension_preferences(pipeline_data['extensions_preferences'])
         if 'config' in pipeline_data:
             RunnerConfigResolver.validate_pipeline_config(pipeline_data['config'])
+            if default and personal_owner(pipeline_data['config']):
+                raise ValueError('personal_pipeline_cannot_be_default')
         from .workspace_limits import ensure_processor_capacity
 
         await ensure_processor_capacity(self.ap, context, workspace_uuid, 'pipeline', self)
@@ -345,12 +348,17 @@ class PipelineService:
     async def update_pipeline(self, context: TenantContext, pipeline_uuid: str, pipeline_data: dict) -> None:
         workspace_uuid = require_workspace_uuid(context)
         pipeline_data = pipeline_data.copy()
+        requested_default = pipeline_data.get('is_default') is True
         for protected_field in ('uuid', 'workspace_uuid', 'for_version', 'stages', 'is_default'):
             pipeline_data.pop(protected_field, None)
 
         current_pipeline = await self.get_pipeline(context, pipeline_uuid, include_secret=True)
         if current_pipeline is None:
             raise WorkspaceNotFoundError('Pipeline not found')
+        if (requested_default or current_pipeline.get('is_default')) and (
+            personal_owner(current_pipeline.get('config')) or personal_owner(pipeline_data.get('config'))
+        ):
+            raise ValueError('personal_pipeline_cannot_be_default')
         if 'config' in pipeline_data:
             config = pipeline_data['config']
             if not isinstance(config, dict):

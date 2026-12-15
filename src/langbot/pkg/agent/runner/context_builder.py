@@ -588,9 +588,9 @@ class RunnerContextBuilder:
                 'reason': 'current_event_only',
             },
             'available_apis': {
-                'box': True,
-                'input_attachments': True,
-                'input_attachment_chunks': True,
+                'box': binding is None or not binding.resource_policy.knowledge_only,
+                'input_attachments': binding is None or not binding.resource_policy.knowledge_only,
+                'input_attachment_chunks': binding is None or not binding.resource_policy.knowledge_only,
                 'prompt_get': False,
                 'history_page': history_page_enabled,
                 'history_search': history_search_enabled,

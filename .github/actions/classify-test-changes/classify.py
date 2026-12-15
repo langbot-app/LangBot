@@ -134,6 +134,11 @@ def _is_valid_sha(value):
 def classify(paths):
     lanes = set()
     for path in paths:
+        if (
+            under(path, 'src/langbot/templates/onboarding/')
+            or path == 'tests/integration/api/test_onboarding_scenarios.py'
+        ):
+            lanes |= {'core', 'permissions', 'persistence'}
         if under(path, 'sdk/', 'docker/', 'packaging/') or path in {
             'Dockerfile',
             '.dockerignore',

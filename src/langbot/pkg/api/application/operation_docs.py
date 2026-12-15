@@ -155,6 +155,30 @@ DOMAINS: dict[str, dict] = {
 
 
 OPERATION_DOCS: dict[str, OperationDoc] = {
+    'onboarding.scenario.list': OperationDoc(
+        'workspace',
+        {'en_US': 'List bot scenarios', 'zh_Hans': '列出机器人的使用场景'},
+        'Discover scenario questions and capabilities.',
+        'List the available setup choices before gathering answers from the user.',
+        'read',
+        'assistant',
+    ),
+    'onboarding.scenario.preview': OperationDoc(
+        'workspace',
+        {'en_US': 'Preview bot setup', 'zh_Hans': '预览场景配置'},
+        'Explain the proposed bot and pipeline changes without saving.',
+        'Use the selected bot and pipeline UUIDs, answers and concrete test session IDs. Show the owner, high-risk permissions, warnings and whether a private pipeline is needed.',
+        'read',
+        'assistant',
+    ),
+    'onboarding.scenario.apply': OperationDoc(
+        'workspace',
+        {'en_US': 'Apply bot setup', 'zh_Hans': '应用场景配置'},
+        'Apply the reviewed scenario to the bot.',
+        'Confirm the preview with the user. Apply the same inputs, then retain the returned pipeline_uuid for future edits.',
+        'write',
+        'assistant',
+    ),
     'artifact.publication.get': OperationDoc(
         domain='artifact',
         label={'en_US': 'Get Output Publication', 'zh_Hans': '查看产物发布授权'},

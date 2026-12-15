@@ -1,0 +1,15 @@
+id: team-assistant
+order: 3
+label: {en_US: Team assistant, zh_Hans: 团队助手, zh_Hant: 團隊助手, ja_JP: チームアシスタント}
+description: {en_US: Answer questions for your team., zh_Hans: 解答团队成员的问题。, zh_Hant: 解答團隊成員的問題。, ja_JP: チームの質問に答えます。}
+highlights:
+  - {en_US: Uses team knowledge and reminders., zh_Hans: 支持团队知识库和提醒。, zh_Hant: 支援團隊知識庫和提醒。, ja_JP: チームのナレッジとリマインダーを利用します。}
+chat_types: [person, group]
+requires: {owner_binding: false, knowledge_base: optional}
+questions: []
+prompt_template: {en_US: Answer team questions using the available knowledge base., zh_Hans: 结合可用知识库回答团队问题。, zh_Hant: 結合可用知識庫回答團隊問題。, ja_JP: ナレッジを参照してチームの質問に答えてください。}
+runner_config: {box-enabled: false}
+extensions: {enable_all_plugins: false, enable_all_mcp_servers: false, enable_all_skills: false, allow_reminders: true}
+workspace_operations: null
+output_misc: {}
+message_policy: {}

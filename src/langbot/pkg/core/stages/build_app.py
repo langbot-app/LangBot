@@ -24,6 +24,7 @@ from ...api.http.service import totp as totp_service
 from ...api.http.service import model as model_service
 from ...api.http.service import provider as provider_service
 from ...api.http.service import pipeline as pipeline_service
+from ...api.http.service.onboarding import OnboardingService
 from ...api.http.service import workflow as workflow_service
 from ...api.http.service import agent as agent_service
 from ...api.http.service import schedule as schedule_service
@@ -137,6 +138,7 @@ class BuildAppStage(stage.BootingStage):
 
         pipeline_service_inst = pipeline_service.PipelineService(ap)
         ap.pipeline_service = pipeline_service_inst
+        ap.onboarding_service = OnboardingService(ap)
         ap.workflow_service = workflow_service.WorkflowService(ap)
         from ...workflow.scheduler import WorkflowScheduler
 
