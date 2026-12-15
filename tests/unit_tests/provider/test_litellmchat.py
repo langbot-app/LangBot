@@ -1633,3 +1633,80 @@ class TestStreamingThinkFilter:
         assert state.feed('ng>') == '<thing>'
         assert state.feed(' <') == ' '
         assert state.flush() == '<'
+
+
+class TestGeminiNativeRouting:
+    """The Gemini preset stores the OpenAI-compatible root; native calls must not use it."""
+
+    @pytest.mark.parametrize(
+        ('base_url', 'expected'),
+        [
+            (
+                'https://generativelanguage.googleapis.com/v1beta/openai',
+                'https://generativelanguage.googleapis.com/v1beta',
+            ),
+            (
+                'https://generativelanguage.googleapis.com/v1beta/openai/',
+                'https://generativelanguage.googleapis.com/v1beta',
+            ),
+            ('https://generativelanguage.googleapis.com/v1beta', 'https://generativelanguage.googleapis.com/v1beta'),
+            ('https://generativelanguage.googleapis.com/v1beta/', 'https://generativelanguage.googleapis.com/v1beta'),
+            ('https://generativelanguage.googleapis.com', 'https://generativelanguage.googleapis.com/v1beta'),
+            ('https://gemini-proxy.example.com/google/v1beta', 'https://gemini-proxy.example.com/google/v1beta'),
+        ],
+    )
+    def test_common_args_use_native_gemini_root(self, base_url, expected):
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(), config={'base_url': base_url, 'custom_llm_provider': 'gemini'}
+        )
+        assert requester._build_common_args({})['api_base'] == expected
+
+    def test_other_providers_keep_openai_suffix(self):
+        base_url = 'https://generativelanguage.googleapis.com/v1beta/openai/'
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(), config={'base_url': base_url, 'custom_llm_provider': 'openai'}
+        )
+        assert requester._build_common_args({})['api_base'] == base_url
+
+    def test_gemini_model_name_drops_models_prefix(self):
+        requester = litellmchat.LiteLLMRequester(ap=Mock(), config={'custom_llm_provider': 'gemini'})
+        assert requester._build_litellm_model_name('models/gemini-2.5-flash') == 'gemini/gemini-2.5-flash'
+        assert requester._build_litellm_model_name('gemini-2.5-flash') == 'gemini/gemini-2.5-flash'
+
+    def test_openai_model_name_keeps_models_prefix(self):
+        requester = litellmchat.LiteLLMRequester(ap=Mock(), config={'custom_llm_provider': 'openai'})
+        assert requester._build_litellm_model_name('models/gemini-2.5-flash') == 'openai/models/gemini-2.5-flash'
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        'base_url',
+        [
+            'https://generativelanguage.googleapis.com/v1beta/openai',
+            'https://generativelanguage.googleapis.com/v1beta',
+            'https://generativelanguage.googleapis.com',
+        ],
+    )
+    async def test_scan_uses_openai_compatible_list_and_bare_ids(self, base_url):
+        requester = litellmchat.LiteLLMRequester(
+            ap=Mock(),
+            config={
+                'base_url': base_url,
+                'requester_name': 'gemini-chat-completions',
+                'custom_llm_provider': 'gemini',
+            },
+        )
+        mock_response = Mock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {'data': [{'id': 'models/gemini-2.5-flash', 'object': 'model'}]}
+        mock_client = Mock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+
+        with patch('httpx.AsyncClient') as client:
+            client.return_value.__aenter__ = AsyncMock(return_value=mock_client)
+            result = await requester.scan_models(api_key='test-key')
+
+        mock_client.get.assert_awaited_once_with(
+            'https://generativelanguage.googleapis.com/v1beta/openai/models',
+            headers={'Authorization': 'Bearer test-key'},
+        )
+        assert [model['id'] for model in result['models']] == ['gemini-2.5-flash']
