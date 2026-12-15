@@ -332,7 +332,8 @@ const enUS = {
   workspaceSettings: {
     services: {
       title: 'Services',
-      description: 'External services this Workspace calls, such as web search',
+      description:
+        'External services this Workspace calls, such as web search and message rendering',
     },
     preferences: 'Preferences',
     seats: '{{used}} / {{max}} seats',
@@ -422,11 +423,19 @@ const enUS = {
     keepHelp: 'Older conversations and records are deleted every hour.',
     exportLabel: 'Export records',
   },
+  renderTemplate: {
+    label: 'Template',
+    builtIn: 'Built-in',
+    custom: 'Custom',
+    reset: 'Restore built-in template',
+    help: 'Variables: {{variables}}. Pages run no JavaScript and cannot load external resources; fixed-height templates are not split into pages.',
+  },
   workspaceServices: {
     loadFailed: 'Could not load service settings',
     saved: 'Saved',
     saveFailed: 'Could not save',
     saveBeforeTest: 'Save before testing',
+    testButton: 'Test',
     search: {
       title: 'Web search',
       description:
@@ -442,12 +451,51 @@ const enUS = {
       apiKeySaved: 'A key is saved; entering a new one replaces it',
       apiKeyKeep: 'Leave empty to keep it',
       test: 'Test connection',
-      testButton: 'Test',
       testHelp: 'Runs one real search with the saved settings',
       testSpaceHelp:
         'Runs one real search with the saved settings and uses credits for one search',
       testPassed: 'Search service is working',
       testFailed: 'Test failed',
+    },
+    render: {
+      title: 'Message rendering',
+      description:
+        'The service bot message conversion, workflows and plugins use to render text or HTML as images',
+      provider: 'Render service',
+      auto: 'Automatic',
+      space: 'LangBot Space',
+      custom: 'Self-hosted',
+      off: 'Off',
+      autoHelp:
+        'Uses the instance renderer if one is configured, otherwise Space once a LangBot account is logged in',
+      spaceHelp:
+        'Renders through the LangBot Models gateway; each image uses 0.01 credits and needs a LangBot account',
+      customHelp:
+        'Uses your own langbot-renderer, such as the one started by docker compose --profile all',
+      offHelp:
+        'No render service: text-to-image falls back to built-in drawing and HTML rendering is unavailable',
+      url: 'Service URL',
+      urlHelp: 'Base URL of the renderer, without /v1/render',
+      token: 'Access token',
+      tokenHelp: 'Required if the renderer sets RENDERER_TOKEN',
+      tokenSaved:
+        'A token is saved; changing the URL or entering a new token replaces it',
+      tokenOptional: 'Optional',
+      test: 'Test connection',
+      testSpaceHelp:
+        'Renders one small image through Space and uses 0.01 credits',
+      testCustomHelp: 'Calls /healthz on the saved service',
+      testOffHelp: 'There is no service to test while it is off',
+      testPassed: 'Render service is working',
+      testFailed: 'Test failed',
+      errors: {
+        needsAccount:
+          'Log in to a LangBot account under Account to render with Space',
+        noCredits: 'The LangBot account does not have enough credits',
+        unavailable:
+          'The render service is unavailable; check the URL or try again later',
+        unauthorized: 'The render service rejected the access token',
+      },
     },
   },
   workspaceTimezone: {
@@ -2017,18 +2065,29 @@ const enUS = {
           wait: 'Wait',
         },
         long: {
-          title: 'Long text',
+          title: 'Message conversion',
           none: 'Unchanged',
           summary: 'Over {{threshold}} characters: {{strategy}}',
+          summaryAll: 'All text replies: {{strategy}}',
           when: 'Over',
-          chars: 'characters:',
+          chars: 'characters',
+          zeroMeansAll: '0 converts every text reply',
           strategy: {
             none: 'Unchanged',
-            forward: 'Merged forward',
             image: 'Image',
+            html: 'HTML template',
+            forward: 'Merged forward',
           },
-          font: 'Image font path',
-          fontPlaceholder: 'Leave empty for the default font',
+          hint: {
+            image:
+              'Renders the reply Markdown as a card image with the render service from workspace settings',
+            html: 'Renders the reply as an image with an HTML template you can replace',
+            forward:
+              'Sends a merged forward message; some platforms do not support it',
+          },
+          font: 'Fallback font path',
+          fontPlaceholder:
+            'Used for built-in drawing when the render service is unavailable; leave empty for the default font',
         },
         errors: {
           title: 'When something fails',
@@ -5929,6 +5988,7 @@ const enUS = {
       loop: 'Loop',
       delay: 'Wait',
       table: 'Data table',
+      convert: 'Message conversion',
     },
     stepDesc: {
       start: 'When this flow runs',
@@ -5958,6 +6018,7 @@ const enUS = {
       loop: 'Run the next steps once for every item of a list',
       delay: 'Pause for a while, then go on',
       table: 'Add, find, update or delete rows of a data table',
+      convert: 'Render text or HTML as images',
     },
     picker: {
       search: 'Search steps',
@@ -6008,6 +6069,7 @@ const enUS = {
       is_group: 'Is group chat',
       group_id: 'Group ID',
       platform: 'Platform',
+      image: 'First image',
       images: 'Images',
       voice: 'Voice',
       args: 'Command arguments',
@@ -6404,6 +6466,18 @@ const enUS = {
       codeHint: 'Runs in the sandbox for up to 10 seconds; return a dict',
       outputs: 'Results',
       outputsHint: 'Keys of the returned dict, so later steps can insert them',
+    },
+    convert: {
+      mode: 'Conversion',
+      modes: {
+        text_image: 'Text to image',
+        html: 'HTML rendering',
+      },
+      inputText: 'Text to convert',
+      inputHtml: 'HTML to render',
+      hint: "Put the result's image into a Reply step image. If rendering fails, text holds the original so you can still reply. Through LangBot Space each image uses 0.01 credits.",
+      width: 'Width',
+      widthHint: 'Page width in CSS pixels; default 800',
     },
     tts: {
       text: 'Text to read',

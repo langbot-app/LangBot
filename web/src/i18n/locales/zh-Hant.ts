@@ -303,7 +303,7 @@ const zhHant = {
   workspaceSettings: {
     services: {
       title: '服務',
-      description: '工作區呼叫的外部服務，例如聯網搜尋',
+      description: '工作區呼叫的外部服務，例如聯網搜尋和訊息渲染',
     },
     preferences: '偏好',
     seats: '已用 {{used}} / {{max}} 席位',
@@ -390,11 +390,19 @@ const zhHant = {
     keepHelp: '超期的會話和記錄每小時清理一次。',
     exportLabel: '導出記錄',
   },
+  renderTemplate: {
+    label: '範本',
+    builtIn: '內建',
+    custom: '自訂',
+    reset: '還原內建範本',
+    help: '可用變數：{{variables}}。頁面不執行 JS，也不能載入外部資源；固定高度的範本不會自動分頁。',
+  },
   workspaceServices: {
     loadFailed: '無法載入服務設定',
     saved: '已儲存',
     saveFailed: '儲存失敗',
     saveBeforeTest: '請先儲存，再測試連線',
+    testButton: '測試',
     search: {
       title: '聯網搜尋',
       description: '助手、Agent 和工作流程聯網搜尋時使用的服務',
@@ -408,11 +416,45 @@ const zhHant = {
       apiKeySaved: '已儲存一個 key；填寫新的 key 會取代它',
       apiKeyKeep: '留空則保持不變',
       test: '測試連線',
-      testButton: '測試',
       testHelp: '會用已儲存的設定實際搜尋一次',
       testSpaceHelp: '會用已儲存的設定實際搜尋一次，按一次搜尋扣點數',
       testPassed: '搜尋服務可用',
       testFailed: '測試失敗',
+    },
+    render: {
+      title: '訊息渲染',
+      description:
+        '機器人「訊息轉換」、工作流程和外掛把文字或 HTML 渲染成圖片時使用的服務',
+      provider: '渲染服務',
+      auto: '自動',
+      space: 'LangBot Space',
+      custom: '自行部署',
+      off: '關閉',
+      autoHelp: '實例設定了渲染服務時用它，否則在登入 LangBot 帳號後使用 Space',
+      spaceHelp:
+        '透過 LangBot Models 閘道渲染，每張圖扣 0.01 點數，需要登入 LangBot 帳號',
+      customHelp:
+        '使用自行部署的 langbot-renderer，例如 docker compose --profile all 啟動的服務',
+      offHelp: '不使用渲染服務：文字轉圖片改用內建繪製，HTML 渲染不可用',
+      url: '服務位址',
+      urlHelp: 'renderer 的根位址，不含 /v1/render',
+      token: '存取權杖',
+      tokenHelp: 'renderer 設定了 RENDERER_TOKEN 時填寫',
+      tokenSaved: '已儲存一個權杖；修改位址或填寫新權杖會取代它',
+      tokenOptional: '選填',
+      test: '測試連線',
+      testSpaceHelp: '會用 Space 渲染一張小圖，扣 0.01 點數',
+      testCustomHelp: '會請求已儲存服務的 /healthz',
+      testOffHelp: '關閉時沒有可測試的服務',
+      testPassed: '渲染服務可用',
+      testFailed: '測試失敗',
+      errors: {
+        needsAccount:
+          '需要先在「帳戶」中登入 LangBot 帳號，才能使用 Space 渲染',
+        noCredits: 'LangBot 帳號點數不足',
+        unavailable: '渲染服務暫時無法使用，請檢查位址或稍後再試',
+        unauthorized: '渲染服務拒絕了存取權杖',
+      },
     },
   },
   workspaceTimezone: {
@@ -1909,18 +1951,27 @@ const zhHant = {
           wait: '等待',
         },
         long: {
-          title: '長文本',
-          none: '不處理',
+          title: '訊息轉換',
+          none: '不轉換',
           summary: '超過 {{threshold}} 字時{{strategy}}',
+          summaryAll: '所有文字回覆{{strategy}}',
           when: '超過',
-          chars: '字時',
+          chars: '字時轉換',
+          zeroMeansAll: '填 0 表示所有文字回覆都轉換',
           strategy: {
-            none: '不處理',
-            forward: '轉為合併轉發',
+            none: '不轉換',
             image: '轉為圖片',
+            html: 'HTML 範本渲染',
+            forward: '轉為合併轉發',
           },
-          font: '圖片字型路徑',
-          fontPlaceholder: '留空使用預設字型',
+          hint: {
+            image:
+              '把回覆的 Markdown 渲染成卡片圖片，使用工作區設定裡的渲染服務',
+            html: '用 HTML 範本把回覆渲染成圖片，可以換成自己的範本',
+            forward: '轉為合併轉發訊息，部分平台不支援',
+          },
+          font: '備用字型路徑',
+          fontPlaceholder: '渲染服務無法使用時用於內建繪製，留空使用預設字型',
         },
         errors: {
           title: '出錯時',
@@ -5589,6 +5640,7 @@ const zhHant = {
       loop: '迴圈',
       delay: '等待',
       table: '資料表',
+      convert: '訊息轉換',
     },
     stepDesc: {
       start: '這條流程什麼時候執行',
@@ -5618,6 +5670,7 @@ const zhHant = {
       loop: '對清單中的每一項各執行一次後面的步驟',
       delay: '暫停一段時間再繼續',
       table: '在資料表中新增、尋找、修改或刪除列',
+      convert: '把文字或 HTML 渲染成圖片',
     },
     picker: {
       search: '搜尋步驟',
@@ -5666,6 +5719,7 @@ const zhHant = {
       is_group: '是否群聊',
       group_id: '群 ID',
       platform: '平台',
+      image: '第一張圖片',
       images: '圖片',
       voice: '語音',
       args: '命令參數',
@@ -6052,6 +6106,18 @@ const zhHant = {
       codeHint: '在沙箱裡執行，最長 10 秒，最後 return 一個字典',
       outputs: '結果欄位',
       outputsHint: '回傳字典裡的鍵名，填了後面步驟才能插入',
+    },
+    convert: {
+      mode: '轉換方式',
+      modes: {
+        text_image: '文字轉圖片',
+        html: 'HTML 渲染',
+      },
+      inputText: '要轉換的文字',
+      inputHtml: '要渲染的 HTML',
+      hint: '結果裡的 image 可以放進「回覆訊息」的圖片；渲染失敗時 text 是原文，可以照常回覆。走 LangBot Space 時每張圖扣 0.01 點數。',
+      width: '寬度',
+      widthHint: '頁面寬度（CSS 像素），預設 800',
     },
     tts: {
       text: '要朗讀的文字',

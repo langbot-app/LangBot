@@ -10,6 +10,7 @@ from typing_extensions import TypedDict
 from ...persistence.workspace_metadata import upsert_workspace_metadata
 from ...render.client import RenderError, request
 from ...render import service
+from ...render.templates import default_templates
 from ...utils.outbound_url import assert_safe_outbound_url
 from ..authz import Permission
 from ..context import PrincipalType
@@ -117,6 +118,15 @@ async def update_settings(ap, context, payload):
     return view(config)
 
 
+class TemplatesView(TypedDict):
+    card: str
+    html: str
+
+
+async def get_templates(ap, context, payload):
+    return default_templates()
+
+
 async def test_connection(ap, context, payload):
     endpoint, _ = await service.connection(ap, context)
     await request(endpoint, '<p>OK</p>', 64, 'png', probe=True)
@@ -178,6 +188,14 @@ def operations():
             Input,
             dict[str, bool],
             True,
+            principals=accounts,
+        ),
+        Operation(
+            'services.render.templates',
+            Permission.WORKSPACE_VIEW,
+            get_templates,
+            Input,
+            TemplatesView,
             principals=accounts,
         ),
         Operation('render.text', Permission.RUNTIME_OPERATE, render, Text, Result, True),

@@ -134,6 +134,8 @@ import {
   AssistantRecordSettings,
   SearchServiceProvider,
   SearchServiceSettings,
+  RenderServiceProvider,
+  RenderServiceSettings,
   AssistantSandboxState,
   CreateWorkflowRequest,
   UpdateWorkflowRequest,
@@ -3359,6 +3361,30 @@ export class BackendClient extends BaseHttpClient {
   /** Runs one real, uncached search with the saved provider. */
   public testSearchService(): Promise<{ ok: boolean }> {
     return this.post('/api/v1/workspaces/current/services/search/test', {});
+  }
+  public getRenderServiceSettings(): Promise<RenderServiceSettings> {
+    return this.get('/api/v1/workspaces/current/services/render');
+  }
+  /** Leave `token` undefined (or `***`) to keep the saved token; changing the URL clears it. */
+  public setRenderServiceSettings(
+    provider: RenderServiceProvider,
+    url: string,
+    token?: string,
+  ): Promise<RenderServiceSettings> {
+    return this.put('/api/v1/workspaces/current/services/render', {
+      services: {
+        render:
+          token === undefined ? { provider, url } : { provider, url, token },
+      },
+    });
+  }
+  /** The built-in templates: `card` for Markdown text, `html` for raw HTML input. */
+  public getRenderTemplates(): Promise<{ card: string; html: string }> {
+    return this.get('/api/v1/workspaces/current/services/render/templates');
+  }
+  /** Space renders one small image (0.01 credits); a custom renderer is probed at /healthz. */
+  public testRenderService(): Promise<{ ok: boolean }> {
+    return this.post('/api/v1/workspaces/current/services/render/test', {});
   }
   public getAssistantRecordSettings(): Promise<AssistantRecordSettings> {
     return this.get('/api/v1/assistant/records/settings');
