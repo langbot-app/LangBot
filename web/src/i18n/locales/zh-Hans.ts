@@ -280,6 +280,11 @@ const zhHans = {
       nsjail_missing: '未安装 nsjail',
       cgroup_unavailable: 'nsjail 的 cgroup 资源限额未就绪',
       isolation_unavailable: 'nsjail 的命名空间、挂载或网络隔离检测未通过',
+      opensandbox_sdk_missing: '请在 Box Runtime 安装 OpenSandbox SDK',
+      opensandbox_authentication_failed: 'OpenSandbox 认证失败，请检查服务密钥',
+      opensandbox_profile:
+        'OpenSandbox 需要可写根文件系统，请检查 box.opensandbox.allow_writable_rootfs',
+      opensandbox_offline: 'Box 未确认 OpenSandbox 的出站阻断能力',
       sdk_missing: '未安装 E2B SDK',
       missing_credentials: '未配置 E2B API Key',
       connection_failed: '无法连接 E2B，请检查地址和网络',

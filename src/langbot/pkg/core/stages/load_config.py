@@ -74,7 +74,8 @@ _RUNTIME_POLICY_DEFAULTS = {
             'workspaces': [],
         },
     },
-    'mcp': {'stdio': {'enabled': True}},
+    # Keep an omitted switch unset across config dumps. Its default follows box.backend.
+    'mcp': {'stdio': {}},
     'alerts': {'enabled': True, 'tick_seconds': 30},
     'monitoring': {
         'query_limits': {
@@ -108,7 +109,8 @@ def _complete_runtime_policy_defaults(cfg: dict) -> dict:
     The historic config loader intentionally does not deep-complete the whole
     template.  These fields are different: their native env overrides must
     retain boolean/numeric types on upgraded instances, so their defaults must
-    exist before ``CLOUD__...``, ``PLUGIN__...`` and ``MCP__...`` are parsed.
+    exist before ``CLOUD__...`` and ``PLUGIN__...`` are parsed. Backend-dependent
+    settings use explicit conversion in the override parser.
     """
 
     def merge(target: dict, defaults: dict, path: tuple[str, ...] = ()) -> None:
@@ -279,6 +281,8 @@ def _apply_env_overrides_to_config(cfg: dict) -> dict:
                         # Valid scalar value - convert and set it
                         converted_value = convert_value(env_value, current[key])
                         current[key] = converted_value
+                elif env_key == 'MCP__STDIO__ENABLED':
+                    current[key] = convert_value(env_value, False)
                 elif env_key in ('DATABASE__POSTGRESQL__POOL_SIZE', 'DATABASE__POSTGRESQL__MAX_OVERFLOW'):
                     # Pool defaults depend on the deployment mode, resolved after config loading.
                     current[key] = convert_value(env_value, 0)

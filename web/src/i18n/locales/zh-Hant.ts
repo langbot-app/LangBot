@@ -280,6 +280,11 @@ const zhHant = {
       nsjail_missing: '未安裝 nsjail',
       cgroup_unavailable: 'nsjail 的 cgroup 資源限制未就緒',
       isolation_unavailable: 'nsjail 命名空間、掛載或網路隔離偵測未通過',
+      opensandbox_sdk_missing: '請在 Box Runtime 安裝 OpenSandbox SDK',
+      opensandbox_authentication_failed: 'OpenSandbox 驗證失敗，請檢查服務金鑰',
+      opensandbox_profile:
+        'OpenSandbox 需要可寫入的根檔案系統，請檢查 box.opensandbox.allow_writable_rootfs',
+      opensandbox_offline: 'Box 尚未確認 OpenSandbox 可封鎖對外連線',
       sdk_missing: '未安裝 E2B SDK',
       missing_credentials: '未設定 E2B API Key',
       connection_failed: '無法連線 E2B，請檢查位址和網路',

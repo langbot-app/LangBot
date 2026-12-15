@@ -45,6 +45,34 @@ def backend(logger):
     return b
 
 
+@pytest.mark.parametrize(
+    "requested,grace,provider_idle,runtime_idle",
+    [
+        (None, None, 300, None),
+        (None, 65, 365, 300),
+        (None, 86400, 86400, 300),
+        (45, 65, 45, 45),
+    ],
+)
+def test_managed_lease_does_not_extend_runtime_idle_deadline(
+    backend, requested, grace, provider_idle, runtime_idle
+):
+    original = BoxSpec(session_id="test", idle_ttl_sec=requested).model_copy(
+        update={"credential_source": "platform"}
+    )
+    prepared, idle = backend.prepare_session(
+        original, default_idle_sec=300, managed_grace_sec=grace
+    )
+    assert (prepared.idle_ttl_sec, idle) == (provider_idle, runtime_idle)
+    assert original.idle_ttl_sec == requested
+    assert (
+        prepared.host_path_mode
+        == backend.session_spec(original).host_path_mode
+        == BoxHostMountMode.NONE
+    )
+    assert prepared.host_path is None and not backend.uses_runtime_directory
+
+
 @pytest.fixture
 def mock_e2b_module():
     """Mock the e2b module for tests."""

@@ -22,6 +22,23 @@ def get_load_config_module():
     return import_module('langbot.pkg.core.stages.load_config')
 
 
+def test_stdio_default_follows_box_backend_after_env_overrides():
+    from types import SimpleNamespace
+    from langbot.pkg.provider.tools.loaders.mcp_policy import stdio_mcp_enabled
+
+    module = get_load_config_module()
+    cfg = module._complete_runtime_policy_defaults({'box': {'backend': 'docker'}})
+    ap = SimpleNamespace(instance_config=SimpleNamespace(data=cfg))
+    with patch.dict(os.environ, {'BOX__BACKEND': 'opensandbox'}, clear=True):
+        module._apply_env_overrides_to_config(cfg)
+    assert 'enabled' not in cfg['mcp']['stdio']
+    assert not stdio_mcp_enabled(ap)
+    with patch.dict(os.environ, {'MCP__STDIO__ENABLED': 'true'}, clear=True):
+        module._apply_env_overrides_to_config(cfg)
+    assert cfg['mcp']['stdio']['enabled'] is True
+    assert stdio_mcp_enabled(ap)
+
+
 def test_content_defaults_preserve_old_config_and_explicit_choices():
     module = get_load_config_module()
     complete = module._complete_content_defaults

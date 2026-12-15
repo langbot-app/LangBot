@@ -5,6 +5,10 @@ class BoxError(RuntimeError):
     """Base error for LangBot Box failures."""
 
 
+class BoxExecutionInterruptedError(BoxError):
+    """The provider lost the command stream and cannot confirm termination."""
+
+
 class BoxValidationError(BoxError):
     """Raised when exec tool arguments are invalid."""
 

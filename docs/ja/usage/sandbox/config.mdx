@@ -1,9 +1,9 @@
 ---
 title: "サンドボックス設定"
-description: "LangBot Box Runtime を設定し、Docker・nsjail・E2B、または明示的に有効化する非隔離 Host バックエンドを選択。"
+description: "LangBot Box Runtime を設定し、Docker・nsjail・E2B・OpenSandbox、または明示的に有効化する非隔離 Host バックエンドを選択。"
 ---
 
-Box の設定は LangBot メインプロセスが管理し、Box Runtime が実際の実行を担当します。通常のデプロイでは、バックエンド、ワークスペースディレクトリ、セキュリティプロファイルだけを決めれば十分です。Docker、nsjail、E2B はサンドボックス環境を提供し、Host バックエンドは Box Runtime のホスト上でコマンドを直接実行します。
+Box の設定は LangBot メインプロセスが管理し、Box Runtime が実際の実行を担当します。通常のデプロイでは、バックエンド、ワークスペースディレクトリ、セキュリティプロファイルだけを決めれば十分です。Docker、nsjail、E2B、OpenSandbox はサンドボックス環境を提供し、Host バックエンドは Box Runtime のホスト上でコマンドを直接実行します。
 
 <Note>
 このページの `box.*` 設定はすべて `data/config.yaml` に記述します。ファイルの場所と読み込みの仕組みは[システム環境設定](../../deploy/settings)を参照してください。
@@ -49,6 +49,7 @@ Box は**ローカルコンテナ**、**クラウドサンドボックス**、�
 | `local`（既定） | ローカルコンテナ | Docker / Nsjail から利用可能なものを自動選択（Docker 優先） |
 | `docker` | ローカルコンテナ | Docker を強制使用。Docker daemon が必要 |
 | `nsjail` | ローカルコンテナ | Nsjail を強制使用（Linux のみ）。カスタムイメージ非対応 |
+| `opensandbox` | セルフホスト | 一時セッション、リモートスナップショット、単一ホストの Docker ボリュームに対応 |
 | `e2b` | クラウド | [E2B](https://e2b.dev) クラウドサンドボックスを使用。API キーが必要 |
 | `host` | Box Runtime ホスト | Box Runtime ユーザーの権限でローカルプロセスを直接起動。POSIX と `sh` が必要 |
 
@@ -125,6 +126,73 @@ Host MVP は `sh` を備えた POSIX システム（Linux / macOS）をサポー
 | 設定項目 | 既定値 | 説明 |
 |---------|--------|------|
 | `docker.cpu_limit_enabled` | `true` | Docker バックエンドのみ有効。`false` の場合、サンドボックスコンテナは `--cpus` なしで起動しますが、`--memory` と `--pids-limit` は引き続き適用されます。 |
+
+## OpenSandbox
+
+[公式ガイド](https://open-sandbox.ai/getting-started/)に従い、API キー認証を有効にした OpenSandbox サービスを用意します。Bash と Python 3 を含む信頼できる Linux イメージを使います。初期化は root、ユーザーコマンドは UID 65534 で実行します。
+
+**Box Runtime** の Python 環境で追加パッケージをインストールし、以下の環境変数を設定します。キーだけを書いたファイルをサービス実行ユーザーのみが読めるようにします。Core がローカルの Box を起動する場合は Core 起動前に設定してください。
+
+```bash
+uv sync --extra opensandbox
+export LANGBOT_OPENSANDBOX_URL=http://127.0.0.1:8080
+export LANGBOT_OPENSANDBOX_API_KEY_FILE=/run/secrets/opensandbox-key
+export LANGBOT_OPENSANDBOX_IMAGE=python:3.12-slim-trixie
+```
+
+ソースからの起動には `uv run --extra opensandbox main.py` を使います。独立した Box は `sdk/` で `uv run --extra opensandbox lbp box` を実行し、Core に `box.runtime.endpoint` を設定します。強いランダム値を `LANGBOT_BOX_CONTROL_TOKEN` として両プロセスに設定し、ホスト間の通信を暗号化してアクセスを制限してください。
+
+- **同一ホスト**。Core は Box にだけ接続します。サービスと実行ポートはループバックに制限できます。コンテナ内のループバックはそのコンテナ自身です。
+- **別ホスト**。Box からサービスと返された実行エンドポイントの両方に接続する必要があります。一覧の取得だけで実行可否は分かりません。ワークスペースの接続テストで一時サンドボックスの作成、実行、削除を確認します。更新と保存では作成しません。
+
+以下を Core の `data/config.yaml` にマージします。一時セッションだけを使う場合は `workspace_storage` と `agent_workspaces` を省略します。アシスタントのみ永続化する場合は `agent_workspaces` を省略します。永続化する場合は次の保存方式も選んでください。
+
+```yaml
+box:
+  backend: opensandbox
+  opensandbox:
+    allow_writable_rootfs: true
+  local:
+    profile: default
+  workspace_storage:
+    provider: opensandbox
+  agent_workspaces:
+    enabled: true
+    max_directories: 32
+    retention_days: 30
+```
+
+`allow_writable_rootfs` は OpenSandbox にだけ適用されます。既存の `network_extended` も使用できます。読み取り専用のルートやワークスペースを要求すると拒否されます。容量はコマンドの実行前後に確認し、プロセス数はサーバー側で制限します。Cloud 管理の課金、稼働中セッションのサービス間移行は未対応です。
+
+`box.backend: opensandbox` では、stdio MCP はデフォルトで無効です。以前の設定に `mcp.stdio.enabled: true` が残っている場合は `false` に変更するか、`MCP__STDIO__ENABLED=false` を設定してください。インスタンスで明示的に有効にしても、OpenSandbox は stdio プロセスを管理できません。HTTP と SSE の MCP および Core とローカル Box 間の stdio 通信には影響しません。
+
+### 永続化と復元
+
+Box のデータディレクトリ、インスタンス ID、サービス側のデータを保持してください。Box はワークスペースと個人チャットの所有者を基にリソースを割り当て、リセットと期限切れの際に所有権を確認して削除します。
+
+- **リモートスナップショット**。Box に `LANGBOT_OPENSANDBOX_STORAGE=snapshot` を設定します。Docker 版 OpenSandbox 1.3.1 で確認済みで、Box に Docker 権限は不要です。終了時に一時停止してスナップショットを確認し、次回 API で復元します。Docker では `/tmp` を含む書き込み可能なファイルシステム全体が残り、メモリと外部ボリュームは含まれません。秘密情報を保存しないでください。既定ではコンテナを解放します。`LANGBOT_OPENSANDBOX_PAUSE_SECONDS=60` なら 60 秒間は一時停止中のコンテナの再開を優先します。一時停止中もメモリを消費し得ます。キャンセルやタイムアウトのコマンドは再開しません。保存確認前にコンテナが消失した場合は手動で確認してください。
+- **Docker 名前付きボリューム**。Box とサービスが同じ Docker デーモンを使う場合は代わりに `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1` を設定します。`/workspace` だけを保持します。信頼済みの Box に Docker CLI と管理権限が必要です。ユーザーのサンドボックスには Docker ソケットを渡さないでください。二つの方式は同時に有効化できず、既存データは自動移行されません。
+
+プロジェクトと仮想環境は `/workspace` に置きます。例として `python3 -m venv /workspace/.venv` を使用できます。サービス、イメージ、ネットワーク設定の変更前にファイルをエクスポートしてください。CubeSandbox のスナップショットは直接取り込めません。
+
+### ネットワークとワークスペース設定
+
+外向き通信を制限する場合はサーバーで [dns+nft](https://open-sandbox.ai/guides/network-security) を設定して検証します。DNS フィルタのみでは IP への直接接続を防げません。確認後に Box へ `LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft`、Core へ `box.local.profile: offline` を設定します。Box は既定拒否を要求し、適用されたポリシーを確認します。ネットワークインターフェイスは残ります。
+
+管理者は Box で `LANGBOT_OPENSANDBOX_WORKSPACES_FILE` にワークスペース UUID 別の JSON ファイルを指定できます。未指定の場合は既定の設定です。各サービスで外向き通信の制限を確認し、未対応の場合は `egress_mode` を省略してください。変更後は Box を再起動します。キーは `box.local.env` や Runner に渡さないでください。
+
+```json
+{
+  "WORKSPACE_UUID": {
+    "url": "https://sandbox.example.com",
+    "api_key_file": "/run/secrets/workspace-key",
+    "image": "python:3.12-slim-trixie",
+    "egress_mode": "dns+nft"
+  }
+}
+```
+
+`box_provider` ログに各処理の所要時間と結果が記録されます。`LANGBOT_OPENSANDBOX_METRICS=1` で起動後に CPU とメモリを非同期でサンプリングします。診断用の値です。
 
 ## クラウドバックエンド設定（box.e2b.*）
 

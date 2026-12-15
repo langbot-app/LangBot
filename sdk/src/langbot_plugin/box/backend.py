@@ -16,11 +16,12 @@ import shlex
 import shutil
 import uuid
 import tempfile
+from typing import Generic, TypeVar
 
 from ..artifact import materialize_tree
 from ..runtime import bounded_executor
 
-from .errors import BoxError
+from .errors import BoxError, BoxValidationError
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -31,6 +32,7 @@ from .models import (
     BoxSpec,
 )
 from .security import validate_sandbox_security
+from .workspace_storage import DurableWorkspace
 
 # Hard cap on raw subprocess output to prevent unbounded memory usage.
 # Container timeout already bounds duration, but fast commands can still
@@ -54,6 +56,10 @@ class BaseSandboxBackend(abc.ABC):
     instance_id: str = ""
     execution_scoped_mounts: bool = False
     content_addressed_mounts: bool = False
+    uses_runtime_directory = True
+    explicit_only = False
+    scoped = False
+    check_quota_after_timeout = True
 
     # A backend must declare the checks it can attest before accepting grants.
     strict_readiness_checks: tuple[str, ...] = ()
@@ -61,6 +67,33 @@ class BaseSandboxBackend(abc.ABC):
 
     def __init__(self, logger: logging.Logger):
         self.logger = logger
+
+    def for_workspace(self, workspace_uuid: str | None) -> BaseSandboxBackend:
+        """Select operator-owned settings for a trusted workspace."""
+        return self
+
+    @property
+    def resource_limits(self) -> dict[str, bool]:
+        """Report only controls this backend can enforce on the execution host."""
+        return {}
+
+    def capabilities(self) -> dict:
+        """Optional provider details. Existing backends keep their wire format."""
+        return {}
+
+    def resolve_image(self, spec: BoxSpec) -> str:
+        """Effective image for validating reuse of a previously started session."""
+        return spec.image
+
+    def session_spec(self, spec: BoxSpec) -> BoxSpec:
+        """Normalize the requested mounts consistently for startup and reuse."""
+        return spec
+
+    def prepare_session(
+        self, spec: BoxSpec, *, default_idle_sec: int, managed_grace_sec: int | None
+    ) -> tuple[BoxSpec, int | None]:
+        """Keep the provider lease separate from the Runtime idle deadline."""
+        return self.session_spec(spec), spec.idle_ttl_sec
 
     async def initialize(self):
         return None
@@ -226,6 +259,32 @@ class BaseSandboxBackend(abc.ABC):
             except ProcessLookupError:
                 pass
             await process.wait()
+
+
+_Volume = TypeVar("_Volume", bound=DurableWorkspace)
+
+
+class VolumeSandboxBackend(BaseSandboxBackend, Generic[_Volume]):
+    """Backend that attaches a provider-owned volume without a host bind mount."""
+
+    uses_runtime_directory = False
+    volume_type: type[_Volume]
+
+    def require_volume(self, volume: DurableWorkspace) -> None:
+        if not isinstance(volume, self.volume_type):
+            raise BoxValidationError(
+                f"{self.name} requires its own workspace storage provider"
+            )
+
+    @abc.abstractmethod
+    async def start_volume_session(
+        self, spec: BoxSpec, volume: _Volume, max_entries: int
+    ) -> BoxSessionInfo:
+        """Start a writer under the Runtime's existing owner lock."""
+
+    @abc.abstractmethod
+    async def delete_volume(self, volume: _Volume, run_blocking) -> None:
+        """Remove a verified volume after the Runtime has stopped every writer."""
 
 
 class CLISandboxBackend(BaseSandboxBackend):
@@ -1196,6 +1255,15 @@ class CLISandboxBackend(BaseSandboxBackend):
 
 
 class DockerBackend(CLISandboxBackend):
+    @property
+    def resource_limits(self) -> dict[str, bool]:
+        return {
+            "cpus": self.cpu_limit_enabled,
+            "memory_mb": True,
+            "pids_limit": True,
+            "workspace_quota_mb": True,
+        }
+
     def __init__(self, logger: logging.Logger):
         super().__init__(logger=logger, command="docker", backend_name="docker")
 

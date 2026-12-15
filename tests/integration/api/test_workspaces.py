@@ -1340,7 +1340,7 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     from langbot.pkg.box.settings import get_backend
     from langbot.pkg.api.http.context import ExecutionContext
     from langbot_plugin.box.runtime import BoxRuntime
-    from langbot_plugin.box.models import BoxSpec
+    from langbot_plugin.box.models import BoxHostMountMode, BoxSpec
     from tests.utils.box import FakeBackend, InProcessBoxRuntimeClient
 
     application, client, engine, owner_token = workspace_api
@@ -1349,6 +1349,8 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
     headers = _auth(owner_token, workspace_uuid)
     docker, e2b = FakeBackend(application.logger), FakeBackend(application.logger)
     docker.name, e2b.name = 'docker', 'e2b'
+    # The remote provider owns its filesystem regardless of its display name.
+    e2b.uses_runtime_directory = False
     runtime = BoxRuntime(application.logger, backends=[docker, e2b], session_ttl_sec=0, data_dir=tmp_path / 'identity')
     runtime._box_config = {'backend': 'docker'}
 
@@ -1382,6 +1384,9 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
         new = await runner.acquire(context, {'reuse_key': 'shared'}, new_query)
         await runner.bind(context, new_query, 'new-run', new['id'])
         assert old['id'] != new['id']
+        assert docker.start_specs[0].host_path is not None
+        assert e2b.start_specs[0].host_path is None
+        assert e2b.start_specs[0].host_path_mode == BoxHostMountMode.NONE
         assert old_query._box_binding.spec['backend'] == 'docker'
         assert new_query._box_binding.spec['backend'] == 'e2b'
         for query, expected in [(old_query, 'docker'), (new_query, 'e2b')]:
@@ -1421,6 +1426,10 @@ async def test_workspace_sandbox_setting_routes_new_boxes_and_preserves_old(work
             )
         assert (await client.get('/api/v1/workspaces/current/sandbox', headers=headers)).status_code == 200
         assert (await client.delete('/api/v1/workspaces/current/sandbox', headers=headers)).status_code == 403
+        probe = await client.post(
+            '/api/v1/workspaces/current/sandbox/test', headers=headers, json={'backend': 'opensandbox'}
+        )
+        assert probe.status_code == 403
         assert (
             await client.put('/api/v1/workspaces/current/sandbox', headers=headers, json={'backend': 'docker'})
         ).status_code == 403
@@ -1626,6 +1635,14 @@ async def test_workspace_limits_and_explicit_test_run_are_separate(workspace_api
     calls.clear()
     assert (await http.post('/api/v1/workspaces/current/sandbox/test', headers=headers, json={})).status_code == 200
     assert calls[0]['validate_e2b_template'] is True
+    calls.clear()
+    for extra in ({'e2b': {'api_key': 'private-draft-key'}}, {'e2b_source': 'workspace'}):
+        response = await http.post(
+            '/api/v1/workspaces/current/sandbox/test', headers=headers, json={'backend': 'opensandbox', **extra}
+        )
+        assert response.status_code == 400
+        assert 'private-draft-key' not in await response.get_data(as_text=True)
+    assert not calls
     assert await get_settings(ap, ws) != stored  # Only the confirmed limits update changed metadata.
 
 

@@ -310,8 +310,10 @@ export class BackendClient extends BaseHttpClient {
   public testWorkspaceSandbox(
     e2b?: E2BConfigInput,
     e2bSource?: E2BSourceMode,
+    backend?: 'opensandbox',
   ): Promise<WorkspaceSandboxSettings> {
     return this.post('/api/v1/workspaces/current/sandbox/test', {
+      ...(backend ? { backend } : {}),
       ...(e2b ? { e2b } : {}),
       ...(e2bSource ? { e2b_source: e2bSource } : {}),
     });

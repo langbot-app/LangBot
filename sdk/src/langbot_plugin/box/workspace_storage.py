@@ -28,6 +28,7 @@ class DurableWorkspace(ABC):
     label: str
     feature: str | None = None
     supports_checkpoints = False
+    generation: int = 0
 
     @classmethod
     def features(cls) -> list[str]:
@@ -49,8 +50,8 @@ class DurableWorkspace(ABC):
         """Construct a handle without claiming a writer or creating files."""
 
     @abstractmethod
-    def acquire(self, quota_mb: int, max_entries: int) -> tuple[str, int, int]:
-        """Return the owned directory path, device and inode."""
+    def acquire(self, quota_mb: int, max_entries: int) -> tuple[str, int, int] | None:
+        """Return directory identity for bind mounts. Provider-owned volumes have no host path."""
 
     @abstractmethod
     def describe(self, max_entries: int) -> dict:
@@ -75,6 +76,7 @@ class MountedWorkspace(DurableWorkspace):
             raise ValueError(f"{cls.label} workspaces require a Linux Box Runtime")
         if (config.get("admission") or {}).get("required") or config.get("backend") in (
             "e2b",
+            "opensandbox",
             "host",
         ):
             raise ValueError(
@@ -98,7 +100,9 @@ class MountedWorkspace(DurableWorkspace):
             raise BoxValidationError(
                 f"{cls.label} requires a locked self-hosted Runtime"
             )
-        if os.path.lexists(local_path):
+        if os.path.lexists(local_path) or os.path.lexists(
+            local_path.with_suffix(".opensandbox")
+        ):
             raise BoxSessionConflictError(
                 f"Migrate the existing local workspace before selecting {cls.label}"
             )
@@ -125,6 +129,13 @@ class LocalWorkspace(DurableWorkspace):
     label = "Local"
     supports_checkpoints = True
 
+    @classmethod
+    def require_backend(cls, backend: str) -> None:
+        if backend == "opensandbox":
+            raise BoxValidationError(
+                "OpenSandbox requires workspace_storage.provider=opensandbox for persistence"
+            )
+
     def __init__(self, path: Path, checkpoints: bool):
         self.path = path
         self.checkpoints = checkpoints
@@ -148,6 +159,10 @@ class LocalWorkspace(DurableWorkspace):
                 "Runtime workspace directory escapes its configured root"
             )
         path = resolved / path.name
+        if os.path.lexists(path.with_suffix(".opensandbox")):
+            raise BoxSessionConflictError(
+                "Migrate the existing OpenSandbox volume before selecting local storage"
+            )
         if os.path.lexists(path.with_suffix(".docker-start")):
             raise BoxSessionConflictError(
                 "Local workspace fenced by an unconfirmed Docker start. Verify the "
@@ -209,7 +224,9 @@ class LocalWorkspace(DurableWorkspace):
 def _providers() -> tuple[type[DurableWorkspace], ...]:
     from .juicefs_workspace import JuiceFSWorkspace
 
-    return LocalWorkspace, JuiceFSWorkspace
+    from .opensandbox_workspace import OpenSandboxWorkspace
+
+    return LocalWorkspace, JuiceFSWorkspace, OpenSandboxWorkspace
 
 
 def workspace_provider(config: dict) -> type[DurableWorkspace]:

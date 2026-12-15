@@ -27,6 +27,7 @@ import pydantic
 from langbot_plugin.box.client import BoxRuntimeClient
 from langbot_plugin.entities.io.context import ActionContext
 from .admission import SandboxAdmissionController
+from .backend_policy import BackendPolicy
 from ..cloud.box_policy import cloud_box_policy
 from .connector import BoxRuntimeConnector, _get_box_config
 from .export_errors import export_error, script_export_error, transport_export_error
@@ -153,6 +154,7 @@ class BoxService:
             raise BoxValidationError('Network Box execution requires an updated Core and Box SDK')
         self.output_limit_chars = output_limit_chars
         self.profile = self._load_profile()
+        self._backend_policy = BackendPolicy.from_config(_get_box_config(ap))
         self.custom_image = self._load_custom_image()
         self.workspace_quota_mb = self._load_workspace_quota_mb()
         self.default_env = self._load_default_env()
@@ -1063,6 +1065,7 @@ class BoxService:
         action_context: ActionContext,
         *,
         timeout_sec: float = 15.0,
+        require_confirmation: bool = False,
     ) -> asyncio.CancelledError | None:
         deferred_cancel: asyncio.CancelledError | None = None
         deadline = asyncio.get_running_loop().time() + timeout_sec
@@ -1086,7 +1089,9 @@ class BoxService:
         except Exception as exc:
             logger = getattr(self.ap, 'logger', None)
             if logger is not None:
-                logger.warning(f'Failed to clean up ephemeral Box session {session_id}: {exc}')
+                logger.warning(f'Failed to clean up ephemeral Box session {session_id}: {type(exc).__name__}')
+            if require_confirmation and deferred_cancel is None:
+                raise BoxError('Box session cleanup was not confirmed') from None
         return deferred_cancel
 
     async def execute_in_context(
@@ -1098,6 +1103,7 @@ class BoxService:
         selected_e2b_config: dict | None = None,
         selected_limits: dict | None = None,
         ephemeral: bool = False,
+        require_cleanup: bool = False,
         on_session_resolved: Callable[[str], None] | None = None,
     ) -> BoxExecutionResult:
         """Execute trusted internal Box work inside one Workspace namespace."""
@@ -1130,7 +1136,9 @@ class BoxService:
             result = await self.client.execute(spec, action_context=action_context)
         finally:
             if ephemeral and not self._cloud_managed:
-                deferred_cancel = await self._cleanup_ephemeral_session(spec.session_id, action_context)
+                deferred_cancel = await self._cleanup_ephemeral_session(
+                    spec.session_id, action_context, require_confirmation=require_cleanup
+                )
                 if deferred_cancel is not None:
                     raise deferred_cancel
         await self._validated_execution_context(execution_context)
@@ -1660,9 +1668,7 @@ class BoxService:
         if spec_payload.get('workspace_quota_mb') in (None, '') and self.workspace_quota_mb is not None:
             spec_payload['workspace_quota_mb'] = self.workspace_quota_mb
 
-        # Global custom image overrides profile default (but not caller-specified image)
-        if self.custom_image and 'image' not in spec_payload:
-            spec_payload['image'] = self.custom_image
+        self._backend_policy.apply_defaults(spec_payload, self.profile, self.custom_image)
 
         effective_max_timeout = max(
             self.profile.max_timeout_sec,
@@ -1676,28 +1682,7 @@ class BoxService:
             first_error = exc.errors()[0]
             raise BoxValidationError(first_error.get('msg', 'invalid box arguments')) from None
 
-        # Inherited defaults must respect explicit administrator ceilings too.
-        updates = {}
-        for key, cap_value in caps.items():
-            field = 'workspace_max_sessions' if key == 'max_sessions' else key
-            if spec.backend == 'e2b' and key not in (
-                'timeout_sec',
-                'max_sessions',
-                'idle_ttl_sec',
-                'workspace_quota_mb',
-            ):
-                continue
-            raw = getattr(spec, field)
-            if key in self.profile.locked and raw is not None and raw > cap_value:
-                raise BoxValidationError('Deployment profile exceeds workspace limit caps')
-            updates[field] = min(raw, cap_value) if raw is not None and raw > 0 else cap_value
-        spec = spec.model_copy(update=updates)
-
-        if spec.backend == 'e2b' and spec.host_path_mode == BoxHostMountMode.READ_WRITE:
-            # Network transfers own writable E2B data; a host mirror resurrects deleted files.
-            spec = spec.model_copy(update={'host_path': None, 'host_path_mode': BoxHostMountMode.NONE})
-
-        return spec
+        return self._backend_policy.apply_limits(spec, self.profile, caps)
 
     async def resolve_workspace_selection(self, context: TenantContext) -> WorkspaceSandboxSelection:
         from .settings import get_settings
@@ -2044,6 +2029,9 @@ class BoxService:
             self._record_managed_process_capabilities(items)
             return any(item['name'] == backend and item.get('managed_processes', False) for item in items)
 
+    def _check_backend_profile(self, item: dict) -> dict:
+        return self._backend_policy.check_profile(item, self.profile)
+
     async def get_workspace_backend_settings(
         self,
         context: TenantContext,
@@ -2095,6 +2083,8 @@ class BoxService:
         backends = []
         if self._available:
             options = {'refresh': refresh, 'validate_e2b_template': validate_e2b_template}
+            if getattr(self.client, 'supports_workspace_probes', False) is True:
+                options['workspace_uuid'] = context.workspace_uuid
             if model is not None:
                 options['e2b_config'] = model
             elif (
@@ -2114,7 +2104,10 @@ class BoxService:
                 )
             backends = await self.client.get_backends(**options)
             self._record_managed_process_capabilities(backends)
-            backends = [dict(item, limit_capabilities=self._limit_capabilities(item)) for item in backends]
+            backends = [
+                dict(self._check_backend_profile(item), limit_capabilities=self._limit_capabilities(item))
+                for item in backends
+            ]
             if self._cloud_managed:
                 backends = [
                     dict(item, available=False, reason='policy_restricted')
@@ -2148,6 +2141,32 @@ class BoxService:
         if self._cloud_managed and (platform_cfg := self._platform_sandbox_config()) is not None:
             result['platform_sandbox'] = platform_cfg.public_summary()
         return result
+
+    async def test_workspace_backend(self, context: TenantContext, backend: str) -> dict:
+        """Check the selected image via the authenticated, quota-bound execution path."""
+        if self._cloud_managed:
+            raise BoxValidationError('This deployment does not allow workspace execution probes')
+        settings = await self.get_workspace_backend_settings(context, refresh=True)
+        item = next((row for row in settings['backends'] if row['name'] == backend), None)
+        if not item or not item['available'] or not (item.get('capabilities') or {}).get('execution_probe'):
+            raise BoxValidationError('The selected sandbox backend is unavailable')
+        marker = uuid.uuid4().hex
+        start = time.monotonic()
+        try:
+            result = await self.execute_in_context(
+                context,
+                {'cmd': 'printf ' + marker, 'timeout_sec': 8},
+                selected_backend=backend,
+                ephemeral=True,
+                require_cleanup=True,
+            )
+            ok = result.ok and result.stdout == marker and result.backend_name == backend
+        except BoxError:
+            ok = False
+        item['probe'] = {'ok': ok, 'duration_ms': int((time.monotonic() - start) * 1000)}
+        if not ok:
+            item.update(available=False, reason='probe_failed')
+        return settings
 
     async def set_workspace_backend(
         self,
@@ -2621,7 +2640,7 @@ class BoxService:
             return False
         if self._cloud_managed:
             return self._admission_policy is not None and selected == self._admission_policy.required_backend
-        return selected == 'docker'
+        return self._backend_policy.can_reuse_default_probe(selected, backend_info)
 
     def runtime_readiness_url(self) -> str | None:
         """HTTP readiness URL of an external Box Runtime, or None for stdio."""
@@ -2713,6 +2732,8 @@ class BoxService:
         backend_info = runtime_status.get('backend') if isinstance(runtime_status, dict) else None
         self._sync_runtime_backend_info(backend_info)
         selected = saved.get('backend')
+        if selected is None and isinstance(backend_info, dict) and backend_info.get('workspace_scoped'):
+            selected = backend_info.get('name')
         probe_mode = 'default_only'
         probe_ms = 0.0
         post_placement_ms = 0.0
@@ -2762,6 +2783,9 @@ class BoxService:
                 **runtime_status,
                 'capacity': {**capacity, 'limit': limit, 'remaining': max(0, limit - capacity.get('used', 0))},
             }
+        if backend_info:
+            backend_info = self._check_backend_profile(backend_info)
+            runtime_status = {**runtime_status, 'backend': backend_info}
         backend_ok = bool(backend_info and backend_info.get('available', False))
         payload = {
             **runtime_status,
@@ -2776,7 +2800,7 @@ class BoxService:
                 payload['connector_error'] = f'Configured sandbox backend "{backend_name}" is unavailable'
             else:
                 payload['connector_error'] = (
-                    'No supported sandbox backend (Docker / nsjail / E2B) is available. '
+                    'No supported sandbox backend (Docker / nsjail / E2B / OpenSandbox) is available. '
                     'Trusted local development may explicitly select the unsafe host backend.'
                 )
         self.ap.logger.info(

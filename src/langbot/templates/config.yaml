@@ -423,10 +423,10 @@ mcp:
     # Bound instance-wide MCP startup and shutdown bursts. Supports
     # MCP__LIFECYCLE_CONCURRENCY and is clamped to a maximum of 128.
     lifecycle_concurrency: 16
-    stdio:
-        # Independent gate for local stdio MCP transports. Cloud v2 sets
-        # MCP__STDIO__ENABLED=false even when Box Runtime is available.
-        enabled: true
+    # Stdio MCP defaults off for box.backend=opensandbox and on otherwise.
+    # Cloud v2 requires an explicit false. HTTP and SSE are independent.
+    # stdio:
+    #     enabled: false
 monitoring:
     query_limits:
         # Maximum records materialized by one paginated monitoring request.
@@ -484,7 +484,11 @@ box:
         enabled: false
         max_directories: 32
         retention_days: 30
-    backend: 'local'  # 'local' (Docker/nsjail), 'docker', 'nsjail', 'e2b', or explicit unsafe 'host'.
+    backend: 'local'  # 'local' (Docker/nsjail), 'docker', 'nsjail', 'e2b', 'opensandbox', or explicit unsafe 'host'.
+    # OpenSandbox uses the optional opensandbox extra. Set its URL, key file and
+    # image on Box Runtime. Local Docker/nsjail policies stay unchanged.
+    opensandbox:
+        allow_writable_rootfs: false  # Required unless the selected profile already permits it.
     runtime:
         # LANGBOT_BOX_CONTROL_TOKEN is optional for OSS external WebSocket
         # runtimes. To protect an exposed endpoint, set the same strong secret
@@ -554,11 +558,14 @@ box:
     assistant_sandbox_retention_days: 30
     # Enable private checkpoints and restore on first access after a placement hand-off.
     assistant_workspace_checkpoints: false
-    # Storage for the self-hosted assistant's persistent workspace only.
+    # Storage for the self-hosted assistant and private Agent workspaces.
     # 'juicefs' requires a prepared Linux Docker or nsjail Box Runtime and no checkpoints.
     # Mounts and credentials belong on the Runtime. Set BOX__WORKSPACE_STORAGE__PROVIDER to override.
     workspace_storage:
-        provider: local  # 'local' or 'juicefs'
+        # For OpenSandbox persistence, select one option on Box Runtime:
+        # LANGBOT_OPENSANDBOX_STORAGE=snapshot for API-only Docker checkpoints
+        # or LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1 for a shared Docker daemon.
+        provider: local  # 'local', 'juicefs' or 'opensandbox'
     local:
         profile: 'default'  # Network enabled by default. Use 'offline' to disable network by default.
         image: ''  # Custom local sandbox image. Leave empty to use the profile default.

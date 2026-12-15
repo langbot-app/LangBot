@@ -223,6 +223,7 @@ Box is the optional sandbox subsystem used by native execution tools, stdio MCP 
 In this repo:
 
 - `pkg/box/service.py` is the application-facing facade for exec, sessions, managed processes, status, reconnects, and sandbox profiles.
+- `pkg/box/backend_policy.py` applies deployment defaults and checks Runtime capabilities for the selected Workspace. Assistant and private Agent operations share the storage policy for backend compatibility, SDK support and mount requirements. A conflicting storage advertisement blocks acquisition and retirement. Core retains control of authorization and Cloud admission. Runners keep the existing Box calls.
 - Its internal `prepare_skill_artifact` seam checks a pinned repository publication and prepares the Runtime's own verified cache over authenticated RPC. Each execution composes artifact references from authorized run pins; user execution payloads cannot choose cache digests or host mounts. See [Runtime artifact cache](dev-docs/BOX_ARTIFACT_CACHE.md).
 - [Outbox export failures](dev-docs/BOX_OUTBOX_EXPORT.md) documents bounded reads, permission fallback, and cleanup after Runner acceptance.
 - `pkg/box/connector.py` connects to the Box Runtime over stdio when Core launches it (Windows, Linux and macOS alike), or over WebSocket for Docker, `--standalone-box`, or an explicit `box.runtime.endpoint`. The rule is shared with the Plugin Runtime connector through `ManagedRuntimeConnector.select_runtime_transport()`.
@@ -253,7 +254,7 @@ In `sdk/`:
 
 - `src/langbot_plugin/box/server.py` implements `lbp box` and the WebSocket endpoints on `:5410`.
 - `src/langbot_plugin/box/runtime.py` owns sandbox sessions, Runtime-private workspaces, artifact cache mounts, quotas, and managed processes.
-- `backend.py`, `nsjail_backend.py`, and `e2b_backend.py` implement sandbox backends.
+- `backend.py`, `nsjail_backend.py`, `e2b_backend.py` and `opensandbox_backend.py` implement sandbox backends. OpenSandbox uses Runtime-owned connection settings. Assistant and private Agent workspaces can use Docker named volumes or remote lifecycle API snapshots. Only Box resolves the service account and image for the trusted Workspace. Network policy and storage capabilities travel through Box RPC.
 - `src/langbot_plugin/skill_store.py` is consumed by Core, not Box. Activation
   pins the first revision for a run in Host-owned run ledger metadata; instructions,
   resource reads, execution mounts, and revision-scoped dependency state use that

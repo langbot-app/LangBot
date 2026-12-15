@@ -31,7 +31,12 @@ from langbot_plugin.runtime.bounded_executor import (
 )
 from langbot_plugin.utils import perf
 
-from .backend import BaseSandboxBackend, CLISandboxBackend, DockerBackend
+from .backend import (
+    BaseSandboxBackend,
+    CLISandboxBackend,
+    DockerBackend,
+    VolumeSandboxBackend,
+)
 from .artifact_cache import ArtifactCache
 from .host_backend import HostProcessBackend
 from .identity import BoxIdentity
@@ -44,11 +49,13 @@ from .workspace_storage import (
 )
 from .e2b_recovery import E2BCreateBusy, E2BCreateUnconfirmed, ManagedE2BRecovery
 from .nsjail_backend import NsjailBackend
+from .opensandbox_backend import OpenSandboxBackend
 from .errors import (
     BoxAdmissionError,
     BoxBackendUnavailableError,
     BoxCapacityExceededError,
     BoxError,
+    BoxExecutionInterruptedError,
     BoxManagedProcessNotFoundError,
     BoxReadinessError,
     BoxSessionConflictError,
@@ -262,6 +269,11 @@ def _compute_extra_mounts_key(
     return frozenset(key)
 
 
+# Optional providers remain invisible unless installed and configured or
+# explicitly selected. Local auto-detection and managed admission stay separate.
+_OPTIONAL_BACKENDS = (OpenSandboxBackend,)
+
+
 class BoxRuntime:
     def __init__(
         self,
@@ -315,6 +327,9 @@ class BoxRuntime:
                 self._create_e2b_backend(logger),
                 HostProcessBackend(logger),
             ]
+            for provider in _OPTIONAL_BACKENDS:
+                if provider.configured():
+                    backends.append(provider(logger, session_ttl_sec))
 
         self.backends = backends
         self.session_ttl_sec = session_ttl_sec
@@ -1742,13 +1757,21 @@ done
                             outcome = "timeout"
                         perf.record("box.backend", backend_start, outcome=outcome)
                     try:
-                        await self._enforce_network_workspace_quota(
-                            session, spec, "after execution"
-                        )
+                        # Some transports cannot confirm that a timed-out command stopped.
+                        if (
+                            result.status != BoxExecutionStatus.TIMED_OUT
+                            or session.backend.check_quota_after_timeout
+                        ):
+                            await self._enforce_network_workspace_quota(
+                                session, spec, "after execution"
+                            )
                     except BoxValidationError:
                         # A durable workspace would be just as full in a new session.
                         session.closing = session.info.durable_workspace is None
                         raise
+                except BoxExecutionInterruptedError:
+                    session.closing = True
+                    raise
                 except asyncio.CancelledError:
                     execution_cancelled = True
                     session.closing = True
@@ -1853,7 +1876,9 @@ done
             # What was kept can only be tidied up by running something; far beyond
             # the limit nothing but deleting the workspace helps.
             limit *= 2
-        if session.backend.name == "e2b":
+        if session.owned_workspace is None and hasattr(
+            session.backend, "check_workspace_quota"
+        ):
             await session.backend.check_workspace_quota(
                 session.info, limit, self.max_workspace_entries, phase
             )
@@ -2682,6 +2707,7 @@ done
         self._validate_network_spec(spec, action_context)
         context = ActionContext.model_validate(action_context).without_installation()
         backend = await self._get_backend(spec.backend, spec.e2b_config)
+        backend = backend.for_workspace(context.workspace_uuid)
         owner_key = self._durable_owner_key(backend, context, spec.durable_workspace)
         async with self._durable_owner_lock(owner_key):
             if only_if_asleep and any(
@@ -2716,7 +2742,12 @@ done
             volume = self._durable_volume(context, spec.durable_workspace)
             if not await self._artifact_work(volume.needs_reset):
                 return
+        remote_volume = None
+        if isinstance(backend, VolumeSandboxBackend):
+            remote_volume = self._durable_volume(context, spec.durable_workspace)
+            backend.require_volume(remote_volume)
         delete_workspace = getattr(backend, "delete_durable_workspace", None)
+        delete_after_stop = remote_volume is not None or delete_workspace is not None
         async with self._lock:
             matching = {
                 session_id: session
@@ -2733,20 +2764,23 @@ done
                 == owner_key
             }
             if any(
-                isinstance(s.volume, MountedWorkspace)
+                s.volume is not None
                 and s.volume.generation > context.placement_generation
                 for s in matching.values()
             ):
                 raise BoxSessionConflictError(
                     f"Cannot reset a newer {self._storage.label} placement"
                 )
-            if delete_workspace is not None:
+            if delete_after_stop:
                 for session in matching.values():
                     session.info._durable_purge = True
         for session_id in matching:
-            if delete_workspace is not None or session_id != spec.session_id:
+            if delete_after_stop or session_id != spec.session_id:
                 with contextlib.suppress(BoxSessionNotFoundError):
                     await self.delete_session(session_id)
+        if remote_volume is not None:
+            await backend.delete_volume(remote_volume, self._artifact_work)
+            return
         if delete_workspace is not None:
             await delete_workspace(self._durable_owner(context, spec.durable_workspace))
             return
@@ -3192,22 +3226,18 @@ done
     def _limit_capabilities(
         self, name: str, backend: BaseSandboxBackend | None = None
     ) -> dict:
-        local = name in ("docker", "nsjail")
-        hard_resources = local
-        if name == "nsjail" and backend is not None:
-            hard_resources = bool(
-                getattr(backend, "_cgroup_v2_available", False)
-                or getattr(backend, "_cgroup_v1_available", False)
-            )
+        # Keep the legacy response for unconfigured accounts and older
+        # injected backends. Actual enforcement is owned by each provider.
+        local = name in self._LOCAL_BACKEND_NAMES
         return {
             "timeout_sec": True,
             "idle_ttl_sec": True,
             "max_sessions": True,
-            "cpus": hard_resources
-            and bool(getattr(backend, "cpu_limit_enabled", True)),
-            "memory_mb": hard_resources,
-            "pids_limit": hard_resources,
+            "cpus": local,
+            "memory_mb": local,
+            "pids_limit": local,
             "workspace_quota_mb": local or name == "e2b",
+            **(backend.resource_limits if backend is not None else {}),
         }
 
     async def _probe_backend(
@@ -3216,6 +3246,7 @@ done
         e2b_config: E2BConnectionConfig | None = None,
         *,
         validate: bool = False,
+        workspace_uuid: str | None = None,
     ) -> dict:
         if self.admission_required and name != self.admission_policy.required_backend:
             return {
@@ -3244,6 +3275,7 @@ done
             async def check():
                 nonlocal backend
                 backend = await self._get_backend(name, e2b_config)
+                backend = backend.for_workspace(workspace_uuid)
                 if hasattr(backend, "inspect_template") and (
                     e2b_config is not None or not self.admission_required
                 ):
@@ -3269,6 +3301,11 @@ done
                 "name": name,
                 "available": available,
                 "reason": None if available else backend.unavailable_reason(),
+                **(
+                    {"capabilities": capabilities}
+                    if (capabilities := backend.capabilities())
+                    else {}
+                ),
                 "limit_capabilities": self._limit_capabilities(name, backend),
                 "managed_processes": type(backend).start_managed_process
                 is not BaseSandboxBackend.start_managed_process,
@@ -3298,16 +3335,33 @@ done
         refresh: bool = False,
         e2b_config: E2BConnectionConfig | None = None,
         validate_e2b_template: bool = False,
+        workspace_uuid: str | None = None,
     ) -> list[dict]:
         """Probe on the execution host; draft E2B config never changes live backends."""
-        cacheable = e2b_config is None and not validate_e2b_template
+        scoped = workspace_uuid and any(
+            b is not None and b.scoped for b in self.backends
+        )
+        cacheable = e2b_config is None and not validate_e2b_template and not scoped
 
         async def probe_all():
-            return await asyncio.gather(
+            probes = [
                 self._probe_backend("docker"),
                 self._probe_backend("e2b", e2b_config, validate=validate_e2b_template),
                 self._probe_backend("nsjail"),
-            )
+            ]
+            if not self.admission_required:
+                registered = {b.name for b in self.backends if b is not None}
+                for provider in _OPTIONAL_BACKENDS:
+                    if (
+                        provider.name in registered
+                        or self._box_config.get("backend") == provider.name
+                    ):
+                        probes.append(
+                            self._probe_backend(
+                                provider.name, workspace_uuid=workspace_uuid
+                            )
+                        )
+            return await asyncio.gather(*probes)
 
         if not cacheable:
             return await probe_all()
@@ -3347,6 +3401,9 @@ done
         result = {"name": backend.name, "available": available}
         if getattr(backend, "unsafe_direct_execution", False):
             result["unsafe_direct_execution"] = True
+        if capabilities := backend.capabilities():
+            result["capabilities"] = capabilities
+            result["workspace_scoped"] = backend.scoped
         if isinstance(backend, HostProcessBackend):
             result["shell"] = (await backend.get_readiness())["shell"]
         return result
@@ -3710,6 +3767,7 @@ done
                 owner_backend = existing_session.backend
             else:
                 owner_backend = await self._get_backend(spec.backend, spec.e2b_config)
+                owner_backend = owner_backend.for_workspace(context.workspace_uuid)
             self._storage.require_backend(owner_backend.name)
             owner_key = self._durable_owner_key(
                 owner_backend, context, spec.durable_workspace
@@ -3832,14 +3890,10 @@ done
                                     "E2B configuration cannot change after Box creation"
                                 )
                             backend = existing.backend
-                            comparison = spec.model_copy(
+                            comparison = backend.session_spec(spec).model_copy(
                                 update={
                                     "host_path": existing.info.host_path,
-                                    "host_path_mode": (
-                                        BoxHostMountMode.NONE
-                                        if backend.name == "e2b"
-                                        else spec.host_path_mode
-                                    ),
+                                    "image": backend.resolve_image(spec),
                                 }
                             )
                             self._assert_session_compatible(existing.info, comparison)
@@ -3971,6 +4025,9 @@ done
 
                 if backend is None:
                     backend = await self._get_backend(spec.backend, spec.e2b_config)
+                backend = backend.for_workspace(
+                    context.workspace_uuid if context else None
+                )
                 if self.admission_required:
                     deadline = await self._reserve_managed_start(spec, context)
                 else:
@@ -4004,35 +4061,24 @@ done
                 owned_workspace = None
                 volume = None
                 backend_spec = None
-                runtime_idle_ttl = spec.idle_ttl_sec
                 cancelled = False
                 try:
-                    if backend.name == "e2b":
-                        backend_spec = spec.model_copy(
-                            update={
-                                "host_path": None,
-                                "host_path_mode": BoxHostMountMode.NONE,
-                            }
-                        )
-                        # The provider timer can start before execution while
-                        # Runtime idle time starts after the last operation.
-                        # Leave room for a full command and one reaper cycle.
-                        if (
-                            spec.credential_source == "platform"
-                            and not spec.durable_workspace
-                            and spec.idle_ttl_sec is None
-                            and self.session_ttl_sec > 0
-                        ):
-                            backend_spec.idle_ttl_sec = self.session_ttl_sec
-                            if self.admission_required:
-                                runtime_idle_ttl = self.session_ttl_sec
-                                backend_spec.idle_ttl_sec = min(
-                                    86400,
-                                    runtime_idle_ttl
-                                    + self.admission_policy.max_timeout_sec
-                                    + _REAPER_INTERVAL_SEC,
-                                )
-                    else:
+                    backend_spec, runtime_idle_ttl = backend.prepare_session(
+                        spec,
+                        default_idle_sec=self.session_ttl_sec,
+                        managed_grace_sec=(
+                            self.admission_policy.max_timeout_sec + _REAPER_INTERVAL_SEC
+                            if self.admission_required
+                            else None
+                        ),
+                    )
+                    if (
+                        isinstance(backend, VolumeSandboxBackend)
+                        and spec.durable_workspace
+                    ):
+                        volume = self._durable_volume(context, spec.durable_workspace)
+                        backend.require_volume(volume)
+                    if backend.uses_runtime_directory:
                         if spec.host_path_mode == BoxHostMountMode.NONE:
                             raise BoxValidationError(
                                 "Network workspace mount cannot be disabled"
@@ -4054,7 +4100,7 @@ done
                             owned_workspace = self._allocate_network_workspace(
                                 context, spec.session_id
                             )
-                        backend_spec = spec.model_copy(
+                        backend_spec = backend_spec.model_copy(
                             update={"host_path": owned_workspace[0]}
                         )
                         if isinstance(volume, MountedWorkspace):
@@ -4075,7 +4121,13 @@ done
                                 self._usage_outbox.ensure_writable
                             )
                         recovery_owner = None
-                        if spec.durable_workspace:
+                        if volume is not None and isinstance(
+                            backend, VolumeSandboxBackend
+                        ):
+                            info = await backend.start_volume_session(
+                                backend_spec, volume, self.max_workspace_entries
+                            )
+                        elif spec.durable_workspace:
                             info = await backend.start_durable_session(
                                 backend_spec,
                                 self._durable_owner(context, spec.durable_workspace),
@@ -4350,7 +4402,7 @@ done
         if self._backend is None:
             raise BoxBackendUnavailableError(
                 "LangBot Box backend unavailable. Install and start Docker or "
-                "nsjail, configure E2B, or explicitly select the unsafe host backend."
+                "nsjail, configure E2B or OpenSandbox, or explicitly select the unsafe host backend."
             )
         return self._backend
 
@@ -4360,7 +4412,7 @@ done
 
     async def _select_backend(self) -> BaseSandboxBackend | None:
         # Backend selection comes from box.backend only.
-        # Accepted values: 'local', 'docker', 'nsjail', 'e2b', 'host'. 'local'
+        # Accepted values: 'local', 'docker', 'nsjail', 'e2b', 'opensandbox', 'host'. 'local'
         # fans out to local sandbox backends. The unsafe host backend is never
         # auto-selected and must be requested explicitly.
         forced = (self._box_config.get("backend") or "").strip()
@@ -4397,7 +4449,9 @@ done
             candidates = [
                 b
                 for b in self.backends
-                if b is not None and not getattr(b, "unsafe_direct_execution", False)
+                if b is not None
+                and not b.explicit_only
+                and not getattr(b, "unsafe_direct_execution", False)
             ]
 
         for backend in candidates:
@@ -4426,7 +4480,7 @@ done
 
         self.logger.warning(
             "LangBot Box backend unavailable: no supported sandbox backend "
-            "(Docker, nsjail, E2B) is ready; the unsafe host backend is "
+            "(Docker, nsjail, E2B, OpenSandbox) is ready; the unsafe host backend is "
             "available only through explicit box.backend=host configuration"
         )
         return None
