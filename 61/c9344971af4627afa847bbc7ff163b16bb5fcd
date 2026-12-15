@@ -1,0 +1,41 @@
+tools/runners/endurance_baseline.py
+  s_323d7cd3ce097a::t_dea392ca221727 20
+  s_323d7cd3ce097a::t_21bc8099f2eb83 1-19,21-29
+tools/tests/test_endurance_baseline.py
+  s_323d7cd3ce097a::t_a3aba67e6a4ffd 122,142
+  s_323d7cd3ce097a::t_feeeff0311093a 205-215
+  s_323d7cd3ce097a::t_848a85ccee3d86 265-267,302-305
+  s_323d7cd3ce097a::t_dea392ca221727 17-19,39-87,90-92,94-101,190-196,220-232
+  s_323d7cd3ce097a::t_aa1af2909b0f08 257-264,268-301
+  s_323d7cd3ce097a::t_a3feb5a07d6424 1-16,20-38,88-89,93,102-121,123-141,143-189,197-204,216-219,233-256
+tools/capabilities/endurance_baseline.py
+  s_323d7cd3ce097a::t_848a85ccee3d86 210-215
+  s_323d7cd3ce097a::t_feeeff0311093a 69-71,78,85-87,164
+  s_323d7cd3ce097a::t_dea392ca221727 181-188,218-220
+  s_323d7cd3ce097a::t_ae8440ce3cd049 1-68,72-77,79-84,88-163,165-180,189-209,216-217,221-222,227-230,232-234,237-243
+  s_323d7cd3ce097a::t_a3aba67e6a4ffd 223-226,231,235-236
+tools/README.md
+  s_323d7cd3ce097a::t_46a906d20e636b 21-22
+.github/workflows/daily-endurance.yml
+  s_323d7cd3ce097a::t_5cf2dfd3f2a5e5 1138,1147-1150,1152,1163,1185,1190
+  s_323d7cd3ce097a::t_278706b1830d13 950,952-954,962,966,1139-1146,1151,1153-1162,1164-1166,1187,1189,1191-1216
+  s_323d7cd3ce097a::t_848a85ccee3d86 1167-1184,1186,1188
+tools/docs/agent-regressions.md
+  s_323d7cd3ce097a::t_78b1e07c55a05d 1-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "61c9344971af4627afa847bbc7ff163b16bb5fcd",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
