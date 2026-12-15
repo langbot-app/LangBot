@@ -96,15 +96,19 @@ async def execute(service, workflow_uuid, trigger='message'):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_run_reports_its_steps_but_none_of_its_content(service):
+@pytest.mark.parametrize('elapsed, bucket', [(0.5, '<1s'), (1.0, '<10s')])
+async def test_a_failed_run_reports_its_steps_but_none_of_its_content(service, monkeypatch, elapsed, bucket):
     service, ap, counters = service
     workflow_uuid = await service.create_workflow('ws', {'name': 'SECRET', 'graph': graph(*STEPS)})
     usage._workspaces.clear()
+    # Control only the workflow timer, leaving the event loop's monotonic clock untouched.
+    ticks = iter((100.0, 100.0 + elapsed))
+    monkeypatch.setattr(workflow_module, 'time', SimpleNamespace(monotonic=lambda: next(ticks)))
     with pytest.raises(Exception, match='SECRET'):
         await execute(service, workflow_uuid)
     counts = counted()
     assert counts[('workflow.run', 'message', 'failed')] == 1
-    assert counts[('workflow.size', '<=3', '<1s')] == 1
+    assert counts[('workflow.size', '<=3', bucket)] == 1
     assert counts[('workflow.step', 'random', 'ok')] == 1
     assert counts[('workflow.step', 'transform', 'failed')] == 1
     assert counts[('workflow.step.detail', 'start', 'message', 'ok')] == 1
