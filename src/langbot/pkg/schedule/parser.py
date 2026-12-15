@@ -40,7 +40,8 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
         if not item:
             raise ValueError('cron contains an empty list item')
         step = 1
-        if '/' in item:
+        has_step = '/' in item
+        if has_step:
             item, step_raw = item.split('/', 1)
             try:
                 step = int(step_raw)
@@ -58,7 +59,8 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
                 raise ValueError('cron ranges must be ascending')
         else:
             start = _field_value(item, index)
-            end = start
+            # 5/15 starts at 5 and repeats to the end of the field, as cron does.
+            end = high if has_step else start
         if start < low or end > high:
             raise ValueError(f'cron value {start}-{end} outside {low}-{high}')
         values.update(range(start, end + 1, step))
