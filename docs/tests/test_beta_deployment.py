@@ -23,9 +23,9 @@ class BetaDeploymentTests(unittest.TestCase):
                 self.assertIn("`rockchin/langbot:beta`", beta)
                 for service in ("langbot", "langbot_plugin_runtime", "langbot_box"):
                     self.assertIn(f"`{service}`", beta)
-                self.assertIn("docker compose --profile all pull\ndocker compose --profile all up -d", beta)
+                self.assertIn("docker compose --profile default pull\ndocker compose --profile default up -d", beta)
                 self.assertLess(beta.index(COMPOSE_URL), beta.index("`rockchin/langbot:beta`"))
-                self.assertLess(beta.index("`rockchin/langbot:beta`"), beta.index("docker compose --profile all pull"))
+                self.assertLess(beta.index("`rockchin/langbot:beta`"), beta.index("docker compose --profile default pull"))
 
     def test_uvx_beta_allows_transitive_prereleases_and_refreshes(self):
         for locale in LOCALES:

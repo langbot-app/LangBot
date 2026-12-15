@@ -123,6 +123,13 @@ application code processing a yielded value.
 
 The runtime protocol is a bidirectional action RPC protocol over stdio or WebSocket. It is implemented by `runtime/io/handler.py` and data models under `entities/io/`.
 
+Core opts into inline JSON decoding and envelope validation for ASCII text
+messages up to 4 KiB on its Runtime control WebSocket. The reader yields
+after each such message, including malformed input. Larger or non-ASCII
+messages keep the bounded executor path. Other connections retain their
+existing codec policy. This changes neither the wire format nor the
+admission, installation binding, stream credit or cancellation checks.
+
 Request shape:
 
 ```json
@@ -595,6 +602,22 @@ or persisted instance ID and holds its local ownership lock. Startup cleanup
 only removes resources owned by that ID; RPC initialization cannot change it.
 See [Box instance identity](docs/box-instance-identity.md) for configuration,
 deployment persistence, and shared-daemon upgrade requirements.
+
+## Platform compute metering
+
+Only a `MeteredSandboxBackend` can advertise the usage protocol. It checks the
+platform connection before startup and confirms that the allocation is running
+at the requested size. E2B currently implements that contract. A healthy Box
+or a usable self-hosted sandbox alone is insufficient for metering.
+
+`box/usage.py` creates a `SessionMeter` only for a versioned, ephemeral
+platform session. It retains the original config revision across reuse. Each
+checkpoint commits whole seconds through the last confirmed timestamp. Pause
+and stop round up the remaining fraction once. Resume resets the time origin
+after confirmation and keeps the same event sequence. A session lock protects
+confirmation and the durable outbox commit. Failed writes leave the cursor in
+place. Core forwards the existing event ID and resource fields to Space,
+which applies the price, minimum charge and ledger deduplication.
 
 ## Backend Selection
 

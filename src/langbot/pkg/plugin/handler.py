@@ -22,6 +22,7 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from langbot_plugin.runtime.io import handler
 from langbot_plugin.runtime.io.connection import Connection
+from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.entities.io.context import (
     ActionContext,
     ApplyPluginInstallationRequest,
@@ -1188,6 +1189,7 @@ class RuntimeConnectionHandler(handler.Handler):
         ap: app.Application,
     ):
         super().__init__(connection, disconnect_callback, cancel_active_tasks_on_close=True)
+        self.inline_small_messages = isinstance(connection, WebSocketConnection)
         self.ap = ap
         self.supports_event_batch = False
         self._outbound_installation_context: contextvars.ContextVar[InstallationBinding | None | object] = (

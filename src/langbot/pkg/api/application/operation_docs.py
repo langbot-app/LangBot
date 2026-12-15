@@ -35,7 +35,10 @@ ROUTE_FILTER_GUIDE = (
 )
 
 DOMAINS: dict[str, dict] = {
-    'services': {'label': {'zh_Hans': '服务', 'en_US': 'Services'}, 'summary': 'Workspace service configuration.'},
+    'services': {
+        'label': {'zh_Hans': '服务', 'en_US': 'Services'},
+        'summary': 'Choose the external services this workspace uses, such as web search and rendering.',
+    },
     'render': {'label': {'zh_Hans': '渲染', 'en_US': 'Render'}, 'summary': 'Create images from text and HTML.'},
     'web': {
         'label': {'zh_Hans': '联网', 'en_US': 'Web'},

@@ -86,8 +86,10 @@ irm https://langbot.app/install.ps1 | iex
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+HTML 렌더링 서비스도 시작하려면 `--profile all`을 사용하세요.
 
 ### 다른 배포 방법
 

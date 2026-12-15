@@ -67,8 +67,18 @@ async def test_timing_pairs_frames_using_existing_wire_trace(timings, action):
         "rpc.encode",
         "rpc.send",
         "rpc.decode",
+        "rpc.dispatch_wait",
+        "rpc.request_validate",
     }
     assert sum(row["name"] == "rpc.decode" for row in rows) == 2
+    stages = {row["name"]: row for row in rows}
+    for name in ("rpc.dispatch_wait", "rpc.request_validate"):
+        assert stages[name]["run_id"] == perf._digest("one")
+        assert stages[name]["duration_ns"] >= 0
+    assert (
+        stages["rpc.dispatch_wait"]["start_ns"]
+        <= stages["rpc.request_validate"]["start_ns"]
+    )
     assert {row["trace_id"] for row in rows} == {perf._digest(TRACE)}
     assert {row["rpc_id"] for row in rows} == {perf._digest(request["seq_id"], 8)}
     for row in rows:
@@ -103,6 +113,9 @@ async def test_queue_measurements_belong_to_the_run_without_a_wire_trace(
     assert "log_trace_id" not in json.loads(conn.sent[0])
     waits = [row for row in timings if row["name"] == "rpc.receive_queue"]
     assert [row["operation"] for row in waits] == ["request", "response"]
+    assert {
+        row["name"] for row in timings if row.get("run_id") == perf._digest("test-run")
+    } >= {"rpc.dispatch_wait", "rpc.request_validate"}
     assert {row["duration_ns"] for row in waits} == {500}
     assert {row["run_id"] for row in waits} == {perf._digest("test-run")}
     assert len({row["rpc_id"] for row in waits}) == 1

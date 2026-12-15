@@ -261,6 +261,21 @@ class BaseSandboxBackend(abc.ABC):
             await process.wait()
 
 
+class MeteredSandboxBackend(BaseSandboxBackend):
+    """Explicit opt-in for providers that can attest a platform allocation."""
+
+    @abc.abstractmethod
+    def validate_platform_connection(self, spec: BoxSpec) -> None:
+        """Reject unsupported or incomplete platform settings before allocating."""
+
+    @abc.abstractmethod
+    async def confirm_platform_allocation(self, session: BoxSessionInfo) -> bool:
+        """Confirm running state and resource size. Never infer usage from liveness."""
+
+    def billing_template(self, spec: BoxSpec, session: BoxSessionInfo) -> str:
+        return session.image
+
+
 _Volume = TypeVar("_Volume", bound=DurableWorkspace)
 
 

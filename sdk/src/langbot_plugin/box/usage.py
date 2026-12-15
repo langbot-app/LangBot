@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import datetime as dt
+import math
 import json
 from pathlib import Path
 import sqlite3
 
-from .models import SandboxUsageRecord
+from ..runtime.bounded_executor import run_blocking_cleanup
+from .backend import MeteredSandboxBackend
+from .models import BoxSessionInfo, BoxSpec, SandboxUsageRecord
+
+BILLING_VERSION = 1
+CHECKPOINT_SECONDS = 60
 
 
 class SandboxUsageOutbox:
@@ -56,3 +64,79 @@ class SandboxUsageOutbox:
             return db.executemany(
                 "DELETE FROM pending WHERE event_id = ?", ((key,) for key in event_ids)
             ).rowcount
+
+
+class SessionMeter:
+    """Keep one confirmed timeline per platform allocation, independent of pricing."""
+
+    def __init__(
+        self,
+        backend: MeteredSandboxBackend,
+        spec: BoxSpec,
+        info: BoxSessionInfo,
+        workspace_uuid: str,
+        outbox: SandboxUsageOutbox,
+        now: float,
+    ):
+        self.lock = asyncio.Lock()
+        self.backend = backend
+        self.info = info
+        self.workspace_uuid = workspace_uuid
+        self.outbox = outbox
+        self.revision = spec.sandbox_config_revision
+        self.template = backend.billing_template(spec, info)
+        self.started_at = self.confirmed_at = self.billed_up_to = now
+        self.window_index = 0
+
+    def due(self, now: float) -> bool:
+        return now - self.billed_up_to >= CHECKPOINT_SECONDS
+
+    async def confirm(self, now: float) -> bool:
+        if not await self.backend.confirm_platform_allocation(self.info):
+            return False
+        self.confirmed_at = max(self.confirmed_at, now)
+        return True
+
+    async def resume(self, now: float) -> bool:
+        if not await self.confirm(now):
+            return False
+        # Resume starts a new interval. Time spent paused is never charged.
+        self.billed_up_to = self.confirmed_at
+        return True
+
+    async def emit(self, *, final: bool = False) -> None:
+        """Commit whole seconds periodically, rounding up only on pause or stop.
+
+        The caller holds the meter lock across the provider operation and this
+        commit. A failed write leaves the same event ID and interval for retry.
+        """
+        start = self.billed_up_to
+        elapsed = self.confirmed_at - start
+        if elapsed <= 0 or (not final and not self.due(self.confirmed_at)):
+            return
+        duration = math.ceil(elapsed) if final else int(elapsed)
+        end = self.confirmed_at if final else start + duration
+        info = self.info
+        generation = info.session_generation or info.session_id
+        record = SandboxUsageRecord(
+            event_id=f"sbx:{generation}:{self.window_index}",
+            workspace_uuid=self.workspace_uuid,
+            session_id=info.session_id,
+            sandbox_id=info.backend_session_id,
+            template=self.template,
+            cpus=info.cpus,
+            memory_mb=info.memory_mb,
+            sandbox_config_revision=self.revision,
+            duration_seconds=duration,
+            window_index=self.window_index,
+            credential_source="platform",
+            started_at=dt.datetime.fromtimestamp(start, tz=dt.timezone.utc).isoformat(),
+            ended_at=dt.datetime.fromtimestamp(end, tz=dt.timezone.utc).isoformat(),
+        )
+
+        def commit():
+            self.outbox.append(record)
+            self.window_index += 1
+            self.billed_up_to = end
+
+        await run_blocking_cleanup(commit)

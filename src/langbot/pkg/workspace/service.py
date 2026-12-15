@@ -59,7 +59,8 @@ class WorkspaceService:
         self._instance_uuid = instance_uuid
         self._inbound_recorded: dict[str, datetime.datetime] = {}
         self._pending_bindings: dict[
-            tuple[str, int | None, bool], asyncio.Future[WorkspaceExecutionBinding | None]
+            tuple[asyncio.AbstractEventLoop, str, int | None, bool],
+            list[asyncio.Future[WorkspaceExecutionBinding | None]],
         ] = {}
         self._startup_execution_bindings: (
             tuple[
@@ -248,19 +249,23 @@ class WorkspaceService:
     ) -> WorkspaceExecutionBinding:
         """Group independent checks during checkout only. Never cache a completed read."""
         manager = self.ap.persistence_mgr
-        key = (workspace_uuid, expected_generation, require_local)
+        loop = asyncio.get_running_loop()
+        key = (loop, workspace_uuid, expected_generation, require_local)
         pending = None
         can_group = getattr(manager, 'can_group_workspace_reads', None)
         if callable(can_group) and can_group(workspace_uuid) is True:
             existing = self._pending_bindings.get(key)
             if existing is not None:
-                binding = await asyncio.shield(existing)
+                # Each caller owns its cancellation and wakes directly on publication.
+                waiter = loop.create_future()
+                existing.append(waiter)
+                binding = await waiter
                 if binding is not None:
                     self._require_directory_projection()
                     self._require_deployment_admission()
                     return binding
             else:
-                pending = asyncio.get_running_loop().create_future()
+                pending = []
                 self._pending_bindings[key] = pending
 
         result = None
@@ -283,7 +288,9 @@ class WorkspaceService:
                 if self._pending_bindings.get(key) is pending:
                     del self._pending_bindings[key]
                 # On leader cancellation or failure, waiters read independently.
-                pending.set_result(result)
+                for waiter in pending:
+                    if not waiter.done():
+                        waiter.set_result(result)
 
     async def get_execution_binding(
         self,

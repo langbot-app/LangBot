@@ -20,8 +20,13 @@ import httpx
 
 from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
-from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
-from .errors import BoxError, BoxSessionNotFoundError, BoxValidationError
+from .backend import MeteredSandboxBackend, _MAX_RAW_OUTPUT_BYTES
+from .errors import (
+    BoxAdmissionError,
+    BoxError,
+    BoxSessionNotFoundError,
+    BoxValidationError,
+)
 from .facts import BoundedCounter
 from .e2b_recovery import (
     E2BCreateBusy,
@@ -176,7 +181,7 @@ def _drop_shield_exception_log(operation: "asyncio.Future") -> None:
         operation.remove_done_callback(logger)
 
 
-class E2BSandboxBackend(BaseSandboxBackend):
+class E2BSandboxBackend(MeteredSandboxBackend):
     """E2B/CubeSandbox sandbox backend.
 
     Supports both E2B cloud service and self-hosted CubeSandbox.
@@ -1928,6 +1933,15 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             raise BoxError(
                 f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"
             ) from None
+
+    def validate_platform_connection(self, spec: BoxSpec) -> None:
+        if spec.e2b_config is None:
+            raise BoxAdmissionError("Platform usage requires an E2B connection")
+
+    def billing_template(self, spec: BoxSpec, session: BoxSessionInfo) -> str:
+        if spec.e2b_config and spec.e2b_config.template:
+            return spec.e2b_config.template
+        return session.image
 
     async def confirm_platform_allocation(self, session: BoxSessionInfo) -> bool:
         """Only attest running time for the requested, provider-confirmed size."""

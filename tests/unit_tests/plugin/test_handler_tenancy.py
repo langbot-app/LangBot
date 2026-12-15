@@ -13,6 +13,8 @@ from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.entities.io.context import ActionContext, InstallationBinding, PluginWorkerPolicy, RuntimeIdentity
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.runtime.io.connection import Connection
+from langbot_plugin.runtime.io.connections.stdio import StdioConnection
+from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 
 from langbot.pkg.plugin.handler import RuntimeConnectionHandler
 from langbot.pkg.api.http.context import ExecutionContext
@@ -53,7 +55,7 @@ def workspace_context(workspace_uuid: str = 'workspace-a') -> ActionContext:
     )
 
 
-def make_handler(workspace_uuid: str = 'workspace-a'):
+def make_handler(workspace_uuid: str = 'workspace-a', *, connection: Connection | None = None):
     context = workspace_context(workspace_uuid)
     app = SimpleNamespace(
         deployment=SimpleNamespace(mode='cloud'),
@@ -70,7 +72,7 @@ def make_handler(workspace_uuid: str = 'workspace-a'):
         ),
     )
     runtime_handler = RuntimeConnectionHandler(
-        Mock(),
+        connection if connection is not None else Mock(),
         AsyncMock(return_value=True),
         app,
     )
@@ -316,6 +318,48 @@ async def test_legacy_query_id_fallback_is_workspace_scoped():
 def test_runtime_connection_is_instance_scoped_and_unbound():
     runtime_handler, _app, _installation_context = make_handler()
     assert runtime_handler.bound_action_context is None
+
+
+@pytest.mark.parametrize('connection', [RecordingConnection(), StdioConnection(Mock(), Mock())])
+def test_non_websocket_runtime_connections_keep_worker_decoding(connection):
+    runtime_handler, _, _ = make_handler(connection=connection)
+    assert runtime_handler.inline_small_messages is False
+
+
+@pytest.mark.asyncio
+async def test_websocket_inline_messages_still_require_current_installation():
+    incoming = asyncio.Queue()
+    replies = asyncio.Queue()
+
+    async def receive(*, decode):
+        yield await incoming.get()
+
+    async def send(message, **kwargs):
+        replies.put_nowait(json.loads(message))
+
+    connection = WebSocketConnection(SimpleNamespace(recv_streaming=receive, send=send))
+    runtime_handler, _, binding = make_handler(connection=connection)
+    assert runtime_handler.inline_small_messages is True
+
+    async def request(seq_id, context):
+        action = PluginToRuntimeAction.GET_LANGBOT_VERSION.value
+        frame = {'seq_id': seq_id, 'action': action, 'data': {}, 'context': context}
+        incoming.put_nowait(json.dumps(frame))
+        reply = await asyncio.wait_for(replies.get(), timeout=2)
+        assert reply['seq_id'] == seq_id
+        return reply
+
+    task = asyncio.create_task(runtime_handler.run())
+    try:
+        missing = await request(1, None)
+        assert missing['code'] != 0 and 'complete InstallationBinding' in missing['message']
+        stale = await request(2, {**binding.model_dump(), 'runtime_revision': 2})
+        assert stale['code'] != 0 and 'revision or artifact is stale' in stale['message']
+        assert (await request(3, binding.model_dump()))['code'] == 0
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 def test_explicit_installation_scope_overrides_nested_inbound_context():
