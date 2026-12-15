@@ -1,10 +1,14 @@
 import asyncio
+from importlib import resources
 from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+import yaml
 
+from langbot.pkg.config.manager import load_yaml_config
 from langbot.pkg.core import app  # noqa: F401 - initialize manager registration before database imports
+from langbot.pkg.core.stages.load_config import _apply_env_overrides_to_config
 from langbot.pkg.persistence.databases.sqlite import SQLiteDatabaseManager
 from langbot.pkg.persistence.write_admission import write_slot
 
@@ -34,6 +38,53 @@ async def test_sqlite_write_admission_defaults_and_overrides(tmp_path, options, 
         assert (settings.get('langbot_status_queue') is not None) is (not options)
     finally:
         await engine.dispose()
+
+
+@pytest.mark.parametrize('existing', [False, 'split', None])
+@pytest.mark.parametrize(
+    'override,expected,monitoring,separate_status',
+    [
+        ('true', True, True, False),
+        ('on', True, True, False),
+        ('false', False, False, False),
+        ('split', 'split', True, True),
+        ('artifact_ledger', 'artifact_ledger', False, False),
+    ],
+)
+async def test_sqlite_queue_override_survives_config_reload(
+    tmp_path, monkeypatch, existing, override, expected, monitoring, separate_status
+):
+    template = resources.files('langbot.templates').joinpath('config.yaml').read_text(encoding='utf-8')
+    data = yaml.safe_load(template)
+    sqlite = data['database']['sqlite']
+    sqlite['path'] = str(tmp_path / 'queue-config.db')
+    if existing is None:
+        sqlite.pop('experimental_write_queue')
+    else:
+        sqlite['experimental_write_queue'] = existing
+    path = tmp_path / 'config.yaml'
+    path.write_text(yaml.safe_dump(data), encoding='utf-8')
+
+    key = 'DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE'
+    monkeypatch.setenv(key, override)
+    for _ in range(2):
+        config = await load_yaml_config(str(path), 'config.yaml', completion=False)
+        config.data = _apply_env_overrides_to_config(config.data)
+        await config.dump_config()
+        saved = yaml.safe_load(path.read_text(encoding='utf-8'))['database']['sqlite']['experimental_write_queue']
+        assert type(saved) is type(expected)
+        assert saved == expected
+        manager = SQLiteDatabaseManager(SimpleNamespace(instance_config=config))
+        await manager.initialize()
+        engine = manager.get_engine()
+        try:
+            settings = engine.sync_engine.get_execution_options()
+            assert ('langbot_sqlite_write_queue' in settings) is (expected is not False)
+            assert settings.get('langbot_queue_monitoring', False) is monitoring
+            assert (settings.get('langbot_status_queue') is not None) is separate_status
+        finally:
+            await engine.dispose()
+        monkeypatch.delenv(key, raising=False)
 
 
 async def test_status_updates_can_progress_while_ledger_slot_is_taken(tmp_path):

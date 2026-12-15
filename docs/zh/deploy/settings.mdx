@@ -446,6 +446,8 @@ space:
 
 启动时，LangBot 会读取环境变量、应用对应配置，并写入 `data/config.yaml`。
 
+SQLite 的 `DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE` 支持 `split`（独立状态队列）、`artifact_ledger`（仅 Artifact 和 Ledger）、`true`（共享队列）和 `false`（关闭），不受原 YAML 值类型影响。要修改已保存的模式，请设置新的覆盖值，或移除环境变量后编辑 YAML；只移除环境变量会保留上次保存的模式。
+
 <Note>
 Docker 部署中，统一把 `BOX__*` 环境变量设置在 `langbot` 服务上。LangBot 会通过 INIT RPC 将 Box 配置传给 `langbot_box`；直接在 `langbot_box` 服务上设置 `LANGBOT_BOX_*` 或 `BOX__*` 不会被读取。
 </Note>
