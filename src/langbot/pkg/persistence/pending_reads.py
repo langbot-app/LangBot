@@ -1,19 +1,27 @@
 """Share only the checkout preceding a fresh Workspace point lookup."""
 
 import asyncio
-from collections.abc import Callable
 from typing import Any
 
+from sqlalchemy import Select, bindparam
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
 
 UNGROUPED = object()
 _MAX_READERS = 32
 
 
-async def read_pending(manager, workspace_uuid: str, statement: Callable, key: str, *, ledger_engine=None) -> Any:
+def workspace_lookup(statement: Select, workspace_column, key_column) -> Select:
+    """Build a reusable lookup. Only the parameters belong to a particular group."""
+    return statement.where(
+        workspace_column == bindparam('read_workspace'),
+        key_column.in_(bindparam('read_keys', expanding=True)),
+    )
+
+
+async def read_pending(manager, workspace_uuid: str, statement: Select, key: str, *, ledger_engine=None) -> Any:
     """Read one row keyed by its first column, or ask the caller to use its usual path.
 
-    Each reader must have its own permission to do the lookup. The factory
+    Each reader must have its own permission to do the lookup. The statement
     identifies the projection and must depend only on the Workspace and keys.
     Only the leader owns a transaction. There is no timer or completed cache.
     """
@@ -59,7 +67,7 @@ async def read_pending(manager, workspace_uuid: str, statement: Callable, key: s
             if pending.get(group) is readers:
                 del pending[group]
             keys = {item for item, waiter in readers if waiter is None or not waiter.cancelled()}
-            result = await uow.execute(statement(workspace_uuid, keys))
+            result = await uow.execute(statement, {'read_workspace': workspace_uuid, 'read_keys': tuple(keys)})
             rows = {row[0]: row for row in result}
         published = rows
         return rows.get(key)

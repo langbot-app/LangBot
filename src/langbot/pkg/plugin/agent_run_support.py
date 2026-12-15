@@ -312,13 +312,11 @@ async def _load_persistent_agent_run_session(
     """Load an expired run session from the AgentRun authorization snapshot."""
     try:
         from sqlalchemy.ext.asyncio import AsyncSession
-        from sqlalchemy.orm import sessionmaker
 
         from ..entity.persistence.agent_run import AgentRun
 
         engine = ap.persistence_mgr.get_db_engine()
-        session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-        async with session_factory() as db_session:
+        async with AsyncSession(engine, expire_on_commit=False) as db_session:
             result = await db_session.execute(sqlalchemy.select(AgentRun).where(AgentRun.run_id == run_id))
             run = result.scalars().first()
     except Exception as e:

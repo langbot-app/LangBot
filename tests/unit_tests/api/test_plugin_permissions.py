@@ -502,6 +502,26 @@ async def test_run_get_coalesces_live_checks_without_reusing_revoked_access(app,
                 )
             )
         await verify(403, trace.OPERATION_LEVEL_READ)
+
+        # Reuse the same query across differently sized batches and scopes.
+        key = trace.OPERATION_LEVEL_KEY
+        read = manager.read_workspace_metadata
+        level = str(trace.OPERATION_LEVEL_READ)
+        async with engine.begin() as conn:
+            await conn.execute(sa.insert(WorkspaceMetadata).values(workspace_uuid='other', key=key, value='other'))
+        reads.clear()
+        assert await asyncio.gather(read('ws', key), read('ws', 'missing')) == [level, None]
+        assert len(reads) == 1
+        assert await read('other', key) == 'other'
+        assert await read('ws', key) == level
+        async with manager.tenant_uow('ws') as uow:
+            # An active transaction must see its own uncommitted edit.
+            await uow.execute(
+                sa.update(WorkspaceMetadata)
+                .where(WorkspaceMetadata.workspace_uuid == 'ws', WorkspaceMetadata.key == key)
+                .values(value='new')
+            )
+            assert await read('ws', key) == 'new'
     finally:
         await engine.dispose()
 

@@ -5,13 +5,13 @@ from contextlib import asynccontextmanager
 from unittest.mock import Mock
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
 
-from langbot.pkg.persistence.pending_reads import UNGROUPED, read_pending
+from langbot.pkg.persistence.pending_reads import UNGROUPED, read_pending, workspace_lookup
 
 
-def lookup(workspace, keys):
-    return workspace, tuple(sorted(keys))
+lookup = workspace_lookup(sa.select(sa.column('key')), sa.column('workspace'), sa.column('key'))
 
 
 class Manager:
@@ -34,14 +34,15 @@ class Manager:
         await self.checkout.wait()
         yield self
 
-    async def execute(self, statement):
-        self.calls.append(statement)
+    async def execute(self, statement, params):
+        keys = tuple(sorted(params['read_keys']))
+        self.calls.append((params['read_workspace'], keys))
         version = len(self.calls)
         self.sent.set()
         await self.release.wait()
         if self.error:
             raise self.error
-        return [(key, version) for key in reversed(statement[1]) if key != 'missing']
+        return [(key, version) for key in reversed(keys) if key != 'missing']
 
     async def start(self, key, workspace='ws', statement=lookup):
         task = asyncio.create_task(read_pending(self, workspace, statement, key))
@@ -77,7 +78,7 @@ async def test_read_group_closes_before_select_and_dispatches_by_key(reads):
 async def test_workspace_and_statement_partition_read_groups(reads):
     await reads.start('a')
     await reads.start('b', workspace='other')
-    await reads.start('c', statement=lambda ws, keys: lookup(ws, keys))
+    await reads.start('c', statement=lookup.where(sa.true()))
     reads.checkout.set()
     reads.release.set()
     await asyncio.gather(*reads.tasks)
