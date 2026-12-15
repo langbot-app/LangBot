@@ -1,0 +1,24 @@
+tests/manual/local_agent_opensandbox.py
+  s_e27ad828acf609::t_3a7aa56ba7641c 5,189,202-209,217-218,249,290-293
+  s_e27ad828acf609::t_cc4ae291d291fd 210-216,219-224,294-295
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f3e2bbc57fdfff703e332102a27f16a9b4e29056",
+  "prompts": {},
+  "sessions": {
+    "s_e27ad828acf609": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27775-15f6-7c02-b5c5-8211c1688fc4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3a7aa56ba7641c": 5,
+    "t_cc4ae291d291fd": 5
+  }
+}
