@@ -14,6 +14,7 @@ import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 import sqlalchemy
 
 from . import database
+from .pending_reads import UNGROUPED, read_pending
 from .dialect import table_exists_query
 from .write_admission import write_slot
 from ..entity.persistence import base, metadata, model as persistence_model
@@ -160,6 +161,11 @@ class PersistenceMode(enum.StrEnum):
     RELEASE_MIGRATION = 'release_migration'
 
 
+def _metadata_values(workspace_uuid, keys):
+    table = metadata.WorkspaceMetadata
+    return sqlalchemy.select(table.key, table.value).where(table.workspace_uuid == workspace_uuid, table.key.in_(keys))
+
+
 class PersistenceManager:
     """Persistence module manager"""
 
@@ -190,6 +196,7 @@ class PersistenceManager:
         self.meta = base.Base.metadata
         self.mode = mode
         self._database_url_override = database_url
+        self._pending_workspace_reads: dict[tuple, list] = {}
         self._active_transaction: contextvars.ContextVar[ActiveScopedTransaction | None] = contextvars.ContextVar(
             f'langbot_persistence_scope_{id(self)}',
             default=None,
@@ -1800,6 +1807,13 @@ class PersistenceManager:
 
     def push_token_uow(self, token: str) -> TenantUnitOfWork:
         return self._scoped_uow(PersistenceScope.push_token(token))
+
+    async def read_workspace_metadata(self, workspace_uuid: str, key: str) -> str | None:
+        """Return the current metadata value inside the caller's scope."""
+        row = await read_pending(self, workspace_uuid, _metadata_values, key)
+        if row is UNGROUPED:
+            row = (await self.execute_async(_metadata_values(workspace_uuid, [key]))).one_or_none()
+        return row[1] if row is not None else None
 
     def can_group_workspace_reads(self, workspace_uuid: str) -> bool:
         """Only independent OSS PostgreSQL reads can share a pending lookup."""
