@@ -8,9 +8,6 @@ from ..utils.httpclient import httpx_response_limit_hooks
 from ..utils.outbound_url import assert_safe_outbound_url
 
 
-SPACE_RENDER = 'https://space.langbot.app/api/v1/gateway-tools/render'
-
-
 class RenderError(ValueError):
     def __init__(self, code='render_unavailable', status=503):
         super().__init__(code)
@@ -26,6 +23,11 @@ class Endpoint:
     validate_url: bool = False
 
 
+def space_endpoint(ap, key: str) -> Endpoint:
+    base = ap.instance_config.data.get('space', {}).get('models_gateway_api_url', 'https://api.langbot.cloud/v1')
+    return Endpoint(base.rstrip('/') + '/tools/render', key, space=True)
+
+
 def select_endpoint(ap, settings: dict, space_key: str) -> Endpoint:
     cloud = getattr(getattr(ap, 'deployment', None), 'mode', 'oss') == 'cloud'
     provider = settings.get('provider')
@@ -37,7 +39,7 @@ def select_endpoint(ap, settings: dict, space_key: str) -> Endpoint:
         if url:
             return Endpoint(url.rstrip('/'), config.get('token') or '')
     if provider in (None, 'space') and space_key:
-        return Endpoint(SPACE_RENDER, space_key, space=True)
+        return space_endpoint(ap, space_key)
     raise RenderError()
 
 

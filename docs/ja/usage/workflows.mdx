@@ -78,7 +78,7 @@ description: "メッセージ・コマンド・定期実行・プラットフォ
 
 `convert` の `mode` は `text_image` または `html` で、`input` に式を指定します。返信・送信ステップの画像の `ref` に `{{ card.image }}`（`card` は変換ステップの ID）を指定します。Jinja テンプレートでは `content`、`content_html`、`data`、`time`、`bot_name`、`sender_name` を使えます。JavaScript とネットワークアクセスは無効です。
 
-ボットの「メッセージ変換」も同じサービスを使います。新規設定は変換なし、しきい値 0 で、既存設定のしきい値は維持します。ワークスペースで Space、独自サービス、無効のいずれかを選びます。Space に文書を送信すると、接続テストを含め、画像生成の成功ごとに 0.01 クレジットかかります。セルフホストには `docker compose --profile all up -d` を使います。未選択時はインスタンスの URL、連携済み Space の順で、Cloud は Space を使います。テキストは PIL にフォールバックできます。
+ボットの「メッセージ変換」も同じサービスを使います。新規設定は変換なし、しきい値 0 で、既存設定のしきい値は維持します。ワークスペースで Space、独自サービス、無効のいずれかを選びます。Space を選ぶと、Core は LangBot Models API キーを使い、LangBot Models ゲートウェイ（`space.models_gateway_api_url` 配下の `/tools/render`）に文書を送信します。接続テストを含め、画像生成に成功するたびに 0.01 クレジットかかります。セルフホストには `docker compose --profile all up -d` を使います。未選択時はインスタンスの URL、連携済み Space の順で、Cloud は Space を使います。テキストは PIL にフォールバックできます。
 
 ![手順の追加：トリガーイベントが提供する操作と、AI・データ・プラットフォームの手順](/images/workflows/wf-04-add-step.png)
 

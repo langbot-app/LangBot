@@ -11,9 +11,18 @@ def app(mode):
     return SimpleNamespace(deployment=SimpleNamespace(mode=mode), instance_config=SimpleNamespace(data={}))
 
 
-async def test_cloud_does_not_use_instance_on_payment_required(monkeypatch):
+@pytest.mark.parametrize(
+    ('space', 'expected'),
+    [
+        ({}, 'https://api.langbot.cloud/v1/tools/render'),
+        ({'models_gateway_api_url': 'https://models.example/api/v2/'}, 'https://models.example/api/v2/tools/render'),
+    ],
+)
+async def test_cloud_does_not_use_instance_on_payment_required(monkeypatch, space, expected):
     monkeypatch.setenv('RENDER__URL', 'http://langbot_renderer:8000')
-    endpoint = client.select_endpoint(app('cloud'), {}, 'test-key')
+    cloud = app('cloud')
+    cloud.instance_config.data['space'] = space
+    endpoint = client.select_endpoint(cloud, {}, 'test-key')
     calls = []
 
     def gateway(request):
@@ -28,7 +37,7 @@ async def test_cloud_does_not_use_instance_on_payment_required(monkeypatch):
     with pytest.raises(client.RenderError) as error:
         await client.request(endpoint, '<p>test</p>', 800, 'png')
     assert error.value.status == 402
-    assert calls == [client.SPACE_RENDER]
+    assert calls == [expected]
 
 
 @pytest.mark.parametrize('probe', [False, True])

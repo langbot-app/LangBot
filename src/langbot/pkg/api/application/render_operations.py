@@ -10,7 +10,7 @@ from PIL import Image
 from typing_extensions import TypedDict
 
 from ...persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
-from ...render.client import Endpoint, RenderError, SPACE_RENDER, request, select_endpoint
+from ...render.client import RenderError, request, select_endpoint, space_endpoint
 from ...render.templates import render_template
 from ...utils.outbound_url import assert_safe_outbound_url
 from ..authz import Permission
@@ -135,9 +135,7 @@ async def connection(ap, context):
         )
     key = await account_key(ap, context) if settings['provider'] in (None, 'space') else ''
     endpoint = select_endpoint(ap, settings, key)
-    alternate = (
-        Endpoint(SPACE_RENDER, key, space=True) if key and settings['provider'] is None and not endpoint.space else None
-    )
+    alternate = space_endpoint(ap, key) if key and settings['provider'] is None and not endpoint.space else None
     return endpoint, alternate
 
 
