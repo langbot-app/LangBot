@@ -170,6 +170,8 @@ class SandboxAdmissionController:
                 raise
 
             provider = PLATFORM_BACKENDS.get(self.policy.required_backend)
+            if provider is not None and provider.platform_only and credential_source != 'platform':
+                raise BoxAdmissionError(f'Platform {provider.label} configuration is unavailable')
             if provider is None or credential_source not in provider.independently_funded:
                 try:
                     self._require_managed_sandbox(snapshot)

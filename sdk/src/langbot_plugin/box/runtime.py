@@ -47,7 +47,8 @@ from .workspace_storage import (
     durable_owner,
     workspace_provider,
 )
-from .e2b_recovery import E2BCreateBusy, E2BCreateUnconfirmed, ManagedE2BRecovery
+from .e2b_recovery import E2BCreateBusy, E2BCreateUnconfirmed
+from .managed_recovery import ManagedSandboxRecovery
 from .nsjail_backend import NsjailBackend
 from .opensandbox_backend import OpenSandboxBackend
 from .errors import (
@@ -82,7 +83,7 @@ from .models import (
     SandboxAdmissionPolicy,
     SandboxAdmissionRevocation,
 )
-from .usage import BILLING_VERSION, SandboxUsageOutbox, SessionMeter
+from .usage import SandboxUsageOutbox, SessionMeter
 from .admission_queue import AdmissionQueue, platform_units
 from .errors import BoxQueueTimeoutError
 from .facts import BoundedCounter
@@ -427,7 +428,7 @@ class BoxRuntime:
             data_dir,
         )
         self.instance_id = self._identity.instance_id
-        self._e2b_recovery = ManagedE2BRecovery(
+        self._managed_recovery = ManagedSandboxRecovery(
             self._identity.data_dir, self.instance_id, logger
         )
         self._usage_outbox = SandboxUsageOutbox(
@@ -525,7 +526,7 @@ class BoxRuntime:
 
         if self._can_cleanup_orphans:
             try:
-                await self._e2b_recovery.restore()
+                await self._managed_recovery.restore()
             except BaseException:
                 self._identity.release()
                 raise
@@ -759,7 +760,11 @@ class BoxRuntime:
     def managed_turn_release(self) -> bool:
         return (
             self.admission_required
-            and self.admission_policy.required_backend == "e2b"
+            and any(
+                isinstance(b, MeteredSandboxBackend)
+                and b.name == self.admission_policy.required_backend
+                for b in self.backends
+            )
             and self._box_config.get("managed_turn_idle_sec", 2) >= 0
         )
 
@@ -770,11 +775,19 @@ class BoxRuntime:
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
     ) -> None:
+        provider = next(
+            (b for b in self.backends if b is not None and b.name == spec.backend),
+            None,
+        )
+        if (
+            isinstance(provider, MeteredSandboxBackend)
+            and provider.requires_platform_account
+        ):
+            if self.admission_required != (spec.credential_source == "platform"):
+                raise BoxAdmissionError(
+                    "Platform sandbox requires a versioned, ephemeral metered connection"
+                )
         if spec.credential_source == "platform":
-            provider = next(
-                (b for b in self.backends if b is not None and b.name == spec.backend),
-                None,
-            )
             if (
                 not isinstance(provider, MeteredSandboxBackend)
                 or spec.sandbox_config_revision is None
@@ -2170,7 +2183,7 @@ done
         if (
             self.session_ttl_sec <= 0
             and not self.admission_required
-            and not self._e2b_recovery.pending_count
+            and not self._managed_recovery.pending_count
             and self._artifact_cache is None
             and not any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
@@ -2195,7 +2208,7 @@ done
         while (
             self.session_ttl_sec > 0
             or self.admission_required
-            or self._e2b_recovery.pending_count
+            or self._managed_recovery.pending_count
             or self._artifact_cache is not None
             or any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
@@ -2218,7 +2231,7 @@ done
             except asyncio.TimeoutError:
                 pass
             try:
-                self._e2b_recovery.retry()
+                self._managed_recovery.retry()
                 cleanup_tasks: list[asyncio.Task[None]]
                 async with self._lock:
                     cleanup_tasks = self._reap_expired_admissions_locked()
@@ -2272,7 +2285,7 @@ done
             self._background_tasks.clear()
         finally:
             if release_identity:
-                await self._e2b_recovery.stop()
+                await self._managed_recovery.stop()
                 self._identity.release()
             self._shutdown_in_progress = False
 
@@ -2434,7 +2447,7 @@ done
                 )
             except Exception as exc:
                 self.logger.warning(
-                    "Managed E2B pause unconfirmed, retaining slot (%s)",
+                    "Managed sandbox pause unconfirmed, retaining slot (%s)",
                     type(exc).__name__,
                 )
                 return
@@ -3341,18 +3354,22 @@ done
                 self._probe_backend("e2b", e2b_config, validate=validate_e2b_template),
                 self._probe_backend("nsjail"),
             ]
-            if not self.admission_required:
-                registered = {b.name for b in self.backends if b is not None}
-                for provider in _OPTIONAL_BACKENDS:
-                    if (
-                        provider.name in registered
-                        or self._box_config.get("backend") == provider.name
-                    ):
-                        probes.append(
-                            self._probe_backend(
-                                provider.name, workspace_uuid=workspace_uuid
-                            )
+            registered = {b.name for b in self.backends if b is not None}
+            for provider in _OPTIONAL_BACKENDS:
+                if (
+                    self.admission_required
+                    and self.admission_policy.required_backend != provider.name
+                ):
+                    continue
+                if (
+                    provider.name in registered
+                    or self._box_config.get("backend") == provider.name
+                ):
+                    probes.append(
+                        self._probe_backend(
+                            provider.name, workspace_uuid=workspace_uuid
                         )
+                    )
             return await asyncio.gather(*probes)
 
         if not cacheable:
@@ -3375,7 +3392,7 @@ done
             return {
                 **({"shell": details["shell"]} if "shell" in details else {}),
                 **(
-                    {"sandbox_billing_version": BILLING_VERSION}
+                    {"sandbox_billing_version": self._backend.billing_version}
                     if isinstance(self._backend, MeteredSandboxBackend)
                     else {}
                 ),
@@ -3447,7 +3464,7 @@ done
             - len(self._paused_session_ids)
             + len(self._closing_session_tasks)
             + len(self._failed_start_workspaces)
-            + self._e2b_recovery.pending_count
+            + self._managed_recovery.pending_count
             + starting
         )
 
@@ -3496,7 +3513,7 @@ done
                     return True, None
             reserved = self._workspace_reserved_sessions.get(key, ())
             count_full = resume is None and (
-                len(reserved) + self._e2b_recovery.workspace_slots(key)
+                len(reserved) + self._managed_recovery.workspace_slots(key)
                 >= grant.max_sessions
             )
             units_full = units > 0 and self._units_used(key) + units > grant.max_units
@@ -3612,8 +3629,8 @@ done
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise BoxQueueTimeoutError("Sandbox is busy; try again later")
-            if uncertain and self._e2b_recovery.pending_owner(uncertain):
-                self._e2b_recovery.retry()
+            if uncertain and self._managed_recovery.pending_owner(uncertain):
+                self._managed_recovery.retry()
                 await asyncio.sleep(min(remaining, delay))
                 continue
             cooldown = self._provider_open_until - time.monotonic()
@@ -3621,7 +3638,7 @@ done
                 await asyncio.sleep(min(cooldown, remaining, 0.25))
                 continue
             try:
-                result = await self._e2b_recovery.start(backend, spec, context)
+                result = await self._managed_recovery.start(backend, spec, context)
             except (E2BCreateBusy, E2BCreateUnconfirmed) as exc:
                 uncertain = getattr(exc, "owner", None)
                 self._provider_failures += 1
@@ -3647,7 +3664,7 @@ done
             used = (
                 len(reserved)
                 - len(self._paused_session_ids.intersection(reserved))
-                + self._e2b_recovery.workspace_slots(workspace)
+                + self._managed_recovery.workspace_slots(workspace)
             )
             limit = self.max_sessions
             if self.admission_required:
@@ -3849,15 +3866,15 @@ done
                         elif (
                             existing is not None
                             and self.admission_required
-                            and existing.backend.name == "e2b"
+                            and isinstance(existing.backend, MeteredSandboxBackend)
                             and (
-                                existing.backend.connection_config != spec.e2b_config
+                                getattr(existing.backend, "connection_config", None)
+                                != spec.e2b_config
                                 or existing.info.credential_source
                                 != spec.credential_source
                                 or (
-                                    spec.credential_source == "platform"
-                                    and (existing.info.cpus, existing.info.memory_mb)
-                                    != (spec.cpus, spec.memory_mb)
+                                    existing.meter is not None
+                                    and not existing.meter.matches(spec)
                                 )
                             )
                         ):
@@ -4138,12 +4155,12 @@ done
                             )
                         elif (
                             self.admission_required
-                            and backend.name == "e2b"
+                            and isinstance(backend, MeteredSandboxBackend)
                             and hasattr(backend, "start_managed_session")
                         ):
                             if not self._can_cleanup_orphans:
                                 raise BoxRuntimeUnavailableError(
-                                    "Managed E2B requires a locked Box data directory"
+                                    "Managed sandbox requires a locked Box data directory"
                                 )
                             info, recovery_owner = await self._start_managed_provider(
                                 backend,
@@ -4743,7 +4760,7 @@ done
                 if runtime_session.volume is not None:
                     await self._artifact_work(runtime_session.volume.close)
                 if runtime_session.recovery_owner is not None:
-                    await self._e2b_recovery.confirm_stopped(
+                    await self._managed_recovery.confirm_stopped(
                         runtime_session.recovery_owner, runtime_session.workspace_key
                     )
                 cleaned_up = True

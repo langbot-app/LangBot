@@ -119,6 +119,8 @@ export type WorkspaceLimits = Partial<
 export type E2BSourceMode = 'platform' | 'workspace';
 
 export interface PlatformSandboxSummary {
+  requires_confirmation?: boolean;
+  backend?: 'e2b' | 'opensandbox';
   enabled: boolean;
   ready: boolean;
   revision: number;

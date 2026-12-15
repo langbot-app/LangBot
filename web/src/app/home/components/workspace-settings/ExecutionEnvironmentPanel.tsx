@@ -97,6 +97,64 @@ function renderBackendIcon(name: string) {
   }
 }
 
+function PlatformPricing({
+  ps,
+}: {
+  ps: NonNullable<WorkspaceSandboxSettings['platform_sandbox']>;
+}) {
+  const { t } = useTranslation();
+  const memoryMb = Math.max(
+    256,
+    Math.round(ps.default_cpus * ps.memory_mb_per_vcpu),
+  );
+  const gib = memoryMb / 1024;
+  const rate =
+    (ps.default_cpus * ps.credits_per_vcpu_second +
+      gib * ps.credits_per_gib_second) /
+    CREDITS_PER_DISPLAY_CREDIT;
+  const perSec = Number(rate.toPrecision(6));
+  const perHour = (rate * 3600).toFixed(2);
+  const minBalance = ps.min_balance_credits / CREDITS_PER_DISPLAY_CREDIT;
+  const notice = ps.display_notice?.trim() || '';
+  const rulesUrl = ps.billing_rules_url?.trim() || '';
+  const safeRulesUrl =
+    rulesUrl.startsWith('https://') || rulesUrl.startsWith('http://')
+      ? rulesUrl
+      : '';
+  return (
+    <div className="space-y-1.5 rounded-md border bg-muted/30 p-3 text-xs">
+      <div className="font-medium text-foreground">
+        {t('workspaceSandbox.e2bModes.platformSummary', {
+          cpus: ps.default_cpus,
+          gib: Number(gib.toFixed(3)),
+          perSec,
+          perHour,
+        })}
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        {t('workspaceSandbox.e2bModes.platformPolicy', {
+          minSeconds: ps.min_charge_seconds,
+          minBalance,
+        })}
+      </p>
+      {notice && <p className="text-[11px] text-muted-foreground">{notice}</p>}
+      {safeRulesUrl && (
+        <div>
+          <a
+            href={safeRulesUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+          >
+            {t('workspaceSandbox.e2bModes.billingRulesLink')}
+            <ExternalLink className="size-3" />
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function ExecutionEnvironmentPanel({
   active,
 }: ExecutionEnvironmentPanelProps) {
@@ -243,11 +301,16 @@ export default function ExecutionEnvironmentPanel({
     return true;
   });
 
+  const platform = sandbox?.platform_sandbox;
   const switchingBackend =
     Boolean(draftBackend) &&
-    draftBackend !== (sandbox?.effective_backend || '');
+    (draftBackend !== (sandbox?.effective_backend || '') ||
+      (platform?.backend === draftBackend &&
+        platform.requires_confirmation === true));
 
-  const platformReady = Boolean(sandbox?.platform_sandbox?.ready);
+  const platformReady = Boolean(
+    platform?.ready && (platform.backend ?? 'e2b') === 'e2b',
+  );
   const activeE2bMode = activeSource(sandbox);
   const platformSelected = e2bMode === 'platform' && platformReady;
   const targetSource =
@@ -740,6 +803,10 @@ export default function ExecutionEnvironmentPanel({
           </div>
         </section>
 
+        {platform?.ready &&
+          platform.backend === selectedEnvironment?.name &&
+          platform.backend !== 'e2b' && <PlatformPricing ps={platform} />}
+
         {selectedEnvironment?.capabilities?.execution_probe && (
           <section className="flex flex-wrap items-center gap-3 rounded-lg border p-4">
             <Button
@@ -899,69 +966,7 @@ export default function ExecutionEnvironmentPanel({
                 </div>
 
                 {e2bMode === 'platform' && (
-                  <div className="space-y-1.5 rounded-md border bg-muted/30 p-3 text-xs">
-                    {(() => {
-                      const ps = sandbox.platform_sandbox;
-                      const memoryMb = Math.max(
-                        256,
-                        Math.round(ps.default_cpus * ps.memory_mb_per_vcpu),
-                      );
-                      const gib = memoryMb / 1024;
-                      const rate =
-                        (ps.default_cpus * ps.credits_per_vcpu_second +
-                          gib * ps.credits_per_gib_second) /
-                        CREDITS_PER_DISPLAY_CREDIT;
-                      const perSec = Number(rate.toPrecision(6));
-                      const perHour = (rate * 3600).toFixed(2);
-                      const minBalance =
-                        ps.min_balance_credits / CREDITS_PER_DISPLAY_CREDIT;
-                      const notice = ps.display_notice?.trim() || '';
-                      const rulesUrl = ps.billing_rules_url?.trim() || '';
-                      const safeRulesUrl =
-                        rulesUrl.startsWith('https://') ||
-                        rulesUrl.startsWith('http://')
-                          ? rulesUrl
-                          : '';
-                      return (
-                        <>
-                          <div className="font-medium text-foreground">
-                            {t('workspaceSandbox.e2bModes.platformSummary', {
-                              cpus: ps.default_cpus,
-                              gib: Number(gib.toFixed(3)),
-                              perSec,
-                              perHour,
-                            })}
-                          </div>
-                          <p className="text-[11px] text-muted-foreground">
-                            {t('workspaceSandbox.e2bModes.platformPolicy', {
-                              minSeconds: ps.min_charge_seconds,
-                              minBalance,
-                            })}
-                          </p>
-                          {notice && (
-                            <p className="text-[11px] text-muted-foreground">
-                              {notice}
-                            </p>
-                          )}
-                          {safeRulesUrl && (
-                            <div>
-                              <a
-                                href={safeRulesUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                              >
-                                {t(
-                                  'workspaceSandbox.e2bModes.billingRulesLink',
-                                )}
-                                <ExternalLink className="size-3" />
-                              </a>
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </div>
+                  <PlatformPricing ps={sandbox.platform_sandbox} />
                 )}
               </div>
             )}

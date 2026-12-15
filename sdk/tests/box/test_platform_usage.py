@@ -595,6 +595,10 @@ async def test_meter_uses_only_confirmed_time_and_preserves_window_identity(tmp_
     )
     outbox = SandboxUsageOutbox(tmp_path, "instance")
     meter = SessionMeter(provider, spec, info, "workspace", outbox, 10.0)
+    assert meter.matches(spec.model_copy(update={"sandbox_config_revision": 99}))
+    assert not meter.matches(
+        spec.model_copy(update={"platform_connection_id": "a" * 64})
+    )
     async with meter.lock:
         assert await meter.confirm(69.9)
         await meter.emit()

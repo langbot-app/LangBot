@@ -142,6 +142,7 @@ class E2BPlatform:
     independently_funded = frozenset({'workspace', 'platform'})
     credential_sources = independently_funded | {'deployment'}
     label = 'E2B'
+    platform_only = False
 
     @staticmethod
     def connection(snapshot):
@@ -161,8 +162,19 @@ class E2BPlatform:
         payload['image'] = connection.template
 
 
+class OpenSandboxPlatform:
+    billing_version = 2
+    independently_funded = credential_sources = frozenset({'platform'})
+    label = 'OpenSandbox'
+    platform_only = True
+
+    @staticmethod
+    def bind(payload: dict, snapshot) -> None:
+        payload['platform_connection_id'] = snapshot.connection_id
+
+
 # Advertising the wire version alone cannot opt a provider into Cloud billing.
-PLATFORM_BACKENDS = {'e2b': E2BPlatform}
+PLATFORM_BACKENDS = {'e2b': E2BPlatform, 'opensandbox': OpenSandboxPlatform}
 
 
 @dataclass(frozen=True)

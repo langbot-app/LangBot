@@ -155,7 +155,7 @@ class SandboxAdmissionPolicy(pydantic.BaseModel):
 
     required: bool = False
     logical_session_id: Literal["global"] = "global"
-    required_backend: Literal["nsjail", "e2b"] = "nsjail"
+    required_backend: Literal["nsjail", "e2b", "opensandbox"] = "nsjail"
     max_sessions: int = 16
     max_managed_processes: int = 0
     max_grant_ttl_sec: int = 300
@@ -426,6 +426,12 @@ class BoxSpec(pydantic.BaseModel):
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
     sandbox_config_revision: int | None = pydantic.Field(default=None, ge=1)
+    platform_connection_id: str | None = pydantic.Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        repr=False,
+        exclude_if=lambda v: v is None,
+    )
     credential_source: Literal["platform", "workspace", "local"] = "local"
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -670,6 +676,7 @@ class BoxSessionInfo(pydantic.BaseModel):
 
 
 class SandboxUsageRecord(pydantic.BaseModel):
+    backend: str | None = pydantic.Field(default=None, exclude_if=lambda v: v is None)
     event_id: str
     workspace_uuid: str
     session_id: str

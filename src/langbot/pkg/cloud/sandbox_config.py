@@ -7,7 +7,7 @@ import datetime as dt
 import math
 import time
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import pydantic
 
@@ -15,6 +15,10 @@ import pydantic
 class CloudSandboxConfigSnapshot(pydantic.BaseModel):
     instance_uuid: str
     revision: int = pydantic.Field(ge=1)
+    backend: Literal['e2b', 'opensandbox'] = 'e2b'
+    # A signed binding to the operator-installed connection. No OpenSandbox
+    # endpoint or key crosses the Core-to-Box RPC.
+    connection_id: str = pydantic.Field(default='', repr=False, pattern=r'^(?:[0-9a-f]{64})?$')
     enabled: bool = False
     api_url: str = ''
     sandbox_url: str = ''
@@ -43,6 +47,8 @@ class CloudSandboxConfigSnapshot(pydantic.BaseModel):
         return self
 
     def is_ready(self) -> bool:
+        if self.backend == 'opensandbox':
+            return bool(self.enabled and self.connection_id and self.default_cpus.is_integer())
         return bool(
             self.enabled
             and self.api_url.strip()
@@ -68,10 +74,11 @@ class CloudSandboxConfigSnapshot(pydantic.BaseModel):
         if not (rules_url.startswith('https://') or rules_url.startswith('http://')):
             rules_url = ''
         return {
+            'backend': self.backend,
             'enabled': self.enabled,
             'ready': self.is_ready(),
             'revision': self.revision,
-            'default_template': self.default_template,
+            'default_template': self.default_template if self.backend == 'e2b' else '',
             'default_cpus': self.default_cpus,
             'min_cpus': self.min_cpus,
             'max_cpus': self.max_cpus,

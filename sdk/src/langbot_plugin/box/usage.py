@@ -14,7 +14,6 @@ from ..runtime.bounded_executor import run_blocking_cleanup
 from .backend import MeteredSandboxBackend
 from .models import BoxSessionInfo, BoxSpec, SandboxUsageRecord
 
-BILLING_VERSION = 1
 CHECKPOINT_SECONDS = 60
 
 
@@ -84,9 +83,17 @@ class SessionMeter:
         self.workspace_uuid = workspace_uuid
         self.outbox = outbox
         self.revision = spec.sandbox_config_revision
+        self.connection_id = spec.platform_connection_id
         self.template = backend.billing_template(spec, info)
         self.started_at = self.confirmed_at = self.billed_up_to = now
         self.window_index = 0
+
+    def matches(self, spec: BoxSpec) -> bool:
+        # Repricing alone never starts a new window or changes a pinned revision.
+        return self.connection_id == spec.platform_connection_id and (
+            self.info.cpus,
+            self.info.memory_mb,
+        ) == (spec.cpus, spec.memory_mb)
 
     def due(self, now: float) -> bool:
         return now - self.billed_up_to >= CHECKPOINT_SECONDS
@@ -119,6 +126,7 @@ class SessionMeter:
         info = self.info
         generation = info.session_generation or info.session_id
         record = SandboxUsageRecord(
+            backend=info.backend_name if self.backend.billing_version == 2 else None,
             event_id=f"sbx:{generation}:{self.window_index}",
             workspace_uuid=self.workspace_uuid,
             session_id=info.session_id,

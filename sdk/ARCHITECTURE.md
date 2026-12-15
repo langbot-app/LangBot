@@ -600,8 +600,14 @@ deployment persistence, and shared-daemon upgrade requirements.
 
 Only a `MeteredSandboxBackend` can advertise the usage protocol. It checks the
 platform connection before startup and confirms that the allocation is running
-at the requested size. E2B currently implements that contract. A healthy Box
-or a usable self-hosted sandbox alone is insufficient for metering.
+at the requested size. E2B advertises version 1. Managed OpenSandbox uses
+version 2 with a signed account binding and an explicit provider in each event.
+It verifies the image, ownership marker, running state, whole vCPUs and memory
+before bootstrap. Box checks the network policy again after resume.
+`box/managed_recovery.py` seals each attempt with its original provider.
+It retains the old journal path and reads earlier receipts as E2B. Recovery
+checks provider ownership before deleting an instance, including after a
+backend switch. A self-hosted OpenSandbox account cannot accept a Cloud grant.
 
 `box/usage.py` creates a `SessionMeter` only for a versioned, ephemeral
 platform session. It retains the original config revision across reuse. Each

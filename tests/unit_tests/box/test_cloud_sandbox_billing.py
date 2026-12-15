@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -272,7 +273,7 @@ async def test_box_service_cloud_platform_config_balance_gate_and_usage_flush(mo
     logger = Mock()
     runtime = BoxRuntime(logger, backends=[e2b_backend.E2BSandboxBackend(logger)], data_dir=tmp_path / 'box')
     runtime.init(config)
-    monkeypatch.setattr(runtime._e2b_recovery, '_owned_ids', AsyncMock(return_value=set()))
+    monkeypatch.setattr(runtime._managed_recovery, '_owned_ids', AsyncMock(return_value=set()))
     client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
@@ -525,7 +526,7 @@ async def test_free_plan_workspace_can_use_platform_sandbox_when_payg_ready_and_
     logger = Mock()
     runtime = BoxRuntime(logger, backends=[e2b_backend.E2BSandboxBackend(logger)], data_dir=tmp_path / 'box')
     runtime.init(config)
-    monkeypatch.setattr(runtime._e2b_recovery, '_owned_ids', AsyncMock(return_value=set()))
+    monkeypatch.setattr(runtime._managed_recovery, '_owned_ids', AsyncMock(return_value=set()))
     client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
@@ -641,7 +642,7 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
     logger = Mock()
     runtime = BoxRuntime(logger, backends=[backend(logger)], data_dir=tmp_path / 'box')
     runtime.init(config)
-    monkeypatch.setattr(runtime._e2b_recovery, '_owned_ids', AsyncMock(return_value=set()))
+    monkeypatch.setattr(runtime._managed_recovery, '_owned_ids', AsyncMock(return_value=set()))
     client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.get_backends = runtime.get_backends
@@ -680,6 +681,7 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
         ('e2b', 2, False),
         ('nsjail', 1, False),
         ('opensandbox', 1, False),
+        ('opensandbox', 2, True),
         ('docker', 1, False),
     ],
 )
@@ -755,3 +757,146 @@ async def test_concurrent_usage_flush_waits_for_ack_and_keeps_unconfirmed_record
         await billing.flush()
     assert row in queue
     client.ack_usage_records.assert_awaited_once()
+
+
+def test_signed_provider_limits_offer_and_binding():
+    from langbot.pkg.cloud.box_policy import cloud_box_policy
+
+    config = _opensandbox_config()
+    assert cloud_box_policy(config).required_backend == 'opensandbox'
+    config['admission']['read_only_rootfs'] = True
+    with pytest.raises(BoxAdmissionError):
+        cloud_box_policy(config)
+    app = make_app(Mock())
+    snap = _platform_snapshot()
+    app.cloud_sandbox_config_service = SimpleNamespace(get_config=lambda: snap)
+    billing = SandboxBilling(app, Mock())
+    assert billing.offer('opensandbox') is None
+    snap = CloudSandboxConfigSnapshot(
+        instance_uuid='i', revision=5, backend='opensandbox', enabled=True, connection_id='a' * 64
+    )
+    assert billing.offer('e2b') is None
+    assert billing.offer('opensandbox') is snap
+    assert 'connection_id' not in snap.public_summary()
+    payload = {'backend': 'opensandbox'}
+    billing.bind(payload, snap)
+    assert payload == {
+        'backend': 'opensandbox',
+        'credential_source': 'platform',
+        'sandbox_config_revision': 5,
+        'cpus': 1,
+        'memory_mb': 2048,
+        'platform_connection_id': 'a' * 64,
+    }
+    snap.default_cpus = 0.5
+    assert billing.offer('opensandbox') is None
+
+
+def test_cloud_switch_preserves_byo_until_workspace_chooses_platform():
+    app = make_app(Mock())
+    app.deployment = SimpleNamespace(multi_workspace_enabled=True)
+    app.instance_config = SimpleNamespace(data={'box': _opensandbox_config()})
+    snapshot = CloudSandboxConfigSnapshot(
+        instance_uuid='instance-a', revision=5, backend='opensandbox', enabled=True, connection_id='a' * 64
+    )
+    app.cloud_sandbox_config_service = SimpleNamespace(get_config=lambda: snapshot)
+    service = BoxService(app, client=Mock())
+    saved = {'backend': 'e2b', 'e2b': {'config': {}}, 'limits': None}
+    with pytest.raises(BoxAdmissionError, match='Workspace settings'):
+        service._saved_selection('opensandbox', saved)
+    assert service._saved_selection('opensandbox', {**saved, 'e2b_source': 'platform'}).credential_source == 'platform'
+    assert service._saved_selection('opensandbox', {**saved, 'backend': 'opensandbox'}).credential_source == 'platform'
+    assert service._saved_selection('opensandbox', {}).credential_source == 'platform'
+
+
+def _opensandbox_config():
+    return {
+        'enabled': True,
+        'backend': 'opensandbox',
+        'opensandbox': {'allow_writable_rootfs': True},
+        'runtime': {'endpoint': 'ws://box:5410'},
+        'admission': SandboxAdmissionPolicy(
+            required=True, required_backend='opensandbox', workspace_quota_mb=32, read_only_rootfs=False
+        ).model_dump(),
+    }
+
+
+@pytest.mark.skipif(os.getenv('LANGBOT_TEST_OPENSANDBOX_BILLING') != '1', reason='requires isolated OpenSandbox')
+async def test_live_opensandbox_platform_metering(tmp_path, artifact_store):
+    from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
+    from langbot_plugin.box.opensandbox_managed import connection_id
+    from langbot.pkg.box.settings import set_backend, get_settings
+    from langbot.pkg.box.runner import RunnerBoxService
+
+    config = _opensandbox_config()
+    logger = Mock()
+    backend = OpenSandboxBackend(logger)
+    runtime = BoxRuntime(logger, backends=[backend], data_dir=tmp_path / 'box')
+    runtime.init(config)
+    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
+    client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
+    client.get_backends = runtime.get_backends
+    client.peek_usage_records = AsyncMock(side_effect=runtime.peek_usage_records)
+    client.ack_usage_records = AsyncMock(side_effect=runtime.ack_usage_records)
+    client.finalize_usage = runtime.finalize_usage
+    snapshot = CloudSandboxConfigSnapshot(
+        instance_uuid=_CONTEXT.instance_uuid,
+        revision=17,
+        backend='opensandbox',
+        enabled=True,
+        connection_id=connection_id(backend._connection(), backend.image),
+        memory_mb_per_vcpu=1024,
+    )
+    balance = AsyncMock(return_value=0)
+    reporter = AsyncMock(return_value={'accepted': 1})
+    provider = SimpleNamespace(get_workspace_entitlement=AsyncMock(return_value=_entitlement_snapshot(managed=False)))
+    app = SimpleNamespace(
+        logger=logger,
+        deployment=SimpleNamespace(multi_workspace_enabled=True),
+        instance_config=SimpleNamespace(data={'box': config}),
+        directory_projection_service=SimpleNamespace(require_ready=Mock()),
+        entitlement_resolver=EntitlementResolver(_CONTEXT.instance_uuid, provider),
+        cloud_sandbox_config_service=SimpleNamespace(get_config=lambda: snapshot, get_balance=balance),
+        cloud_usage_reporter=SimpleNamespace(report_usage_events=reporter),
+    )
+    await artifact_store(app, _CONTEXT)
+    service = BoxService(app, client=client)
+    await service.initialize()
+    try:
+        await set_backend(
+            app, _CONTEXT.workspace_uuid, 'e2b', e2b_config={'api_key': 'test-byo'}, e2b_source='workspace'
+        )
+        with pytest.raises(BoxAdmissionError, match='Workspace settings'):
+            await service.create_session(_CONTEXT, {})
+        balance.assert_not_awaited()
+        current = await service.get_workspace_backend_settings(_CONTEXT)
+        assert current['platform_sandbox']['requires_confirmation']
+        assert 'test-byo' not in str(current)
+        switched = await service.set_workspace_backend(_CONTEXT, 'opensandbox')
+        assert not switched['platform_sandbox'].get('requires_confirmation')
+        assert (await get_settings(app, _CONTEXT.workspace_uuid))['e2b']['config']['api_key'] == 'test-byo'
+        with pytest.raises(BoxAdmissionError, match='Insufficient'):
+            await service.create_session(_CONTEXT, {})
+        assert not backend._clients
+        balance.return_value = 10000
+        runner = RunnerBoxService(service)
+        query = SimpleNamespace(_execution_context=_CONTEXT, query_id=1, variables={})
+        box = await runner.acquire(_CONTEXT, {'reuse_key': 'global'}, query)
+        await runner.bind(_CONTEXT, query, 'test-run', box['id'])
+        result = await service.execute_tool({'command': 'echo metered'}, query)
+        assert result['stdout'] == 'metered'
+        assert len(backend._clients) == 1
+        for physical_id in list(runtime._sessions):
+            await runtime.delete_session(physical_id)
+        assert not backend._clients
+        assert await service.flush_cloud_sandbox_usage() == 1
+        assert not runtime.peek_usage_records()
+        (event,) = reporter.await_args.args[0]
+        attrs = event['attributes']
+        assert event['quantity'] > 0 and event['metric'] == 'sandbox.compute_seconds'
+        assert (attrs['backend'], attrs['cpus'], attrs['memory_mb']) == ('opensandbox', 1, 1024)
+        assert (attrs['sandbox_config_revision'], attrs['window_index']) == (17, 0)
+        assert 'platform_connection_id' not in attrs and 'api_key' not in attrs
+    finally:
+        await service.shutdown()

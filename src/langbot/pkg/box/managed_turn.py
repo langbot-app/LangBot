@@ -1,4 +1,4 @@
-"""Cooperative ownership of a managed E2B session by an active Runner invocation."""
+"""Cooperative ownership of a managed sandbox session by an active Runner invocation."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import logging
 import uuid
 
 from langbot_plugin.box.errors import BoxValidationError
+
+from .backend_policy import PLATFORM_BACKENDS
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +29,9 @@ class ManagedBoxTurn:
 
     @classmethod
     def for_run(cls, box, query, run_id, context):
-        if getattr(query, '_sandbox_backend', None) != 'e2b' or not getattr(box, 'managed_admission_required', False):
+        if getattr(query, '_sandbox_backend', None) not in PLATFORM_BACKENDS or not getattr(
+            box, 'managed_admission_required', False
+        ):
             return None
         if not all(
             callable(getattr(box.client, method, None)) for method in ('retain_managed_turn', 'finish_managed_turn')
