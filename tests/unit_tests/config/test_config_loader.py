@@ -84,3 +84,17 @@ async def test_manager_load_save_round_trip(config_format, sync):
     fresh = ConfigManager(config_type(str(path), template_data={}))
     await fresh.load_config()
     assert fresh.data == replacement
+
+
+@pytest.mark.parametrize('content', ['', '# comment only\n'])
+async def test_empty_yaml_config_loads_as_dict_and_completes_template(tmp_path, content):
+    path = tmp_path / 'config.yaml'
+    path.write_text(content, encoding='utf-8')
+    template = {'name': 'default', 'settings': {'port': 5000}}
+    config = YAMLConfigFile(str(path), template_data=template)
+
+    assert await config.load(completion=False) == {}
+    assert await config.load(completion=True) == template
+
+    no_template = YAMLConfigFile(str(path))
+    assert await no_template.load(completion=True) == {}
