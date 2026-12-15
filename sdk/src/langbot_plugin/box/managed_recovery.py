@@ -24,6 +24,7 @@ from ..runtime.bounded_executor import (
 )
 from ..workspace import workspace_namespace
 from . import e2b_recovery, opensandbox_managed
+from .admission_queue import platform_units
 from .e2b_recovery import E2BCreateBusy, E2BCreateRejected, E2BCreateUnconfirmed
 from .errors import BoxError
 from .security import BOX_CONTROL_TOKEN_ENV
@@ -61,6 +62,7 @@ class ManagedSandboxRecovery:
         self.db = self.root / "sessions.sqlite3"
         self.logger = logger
         self._pending: dict[str, str] = {}
+        self._pending_units: dict[str, int] = {}
         self._slots: Counter[str] = Counter()
         self._worker: asyncio.Task[None] | None = None
         self._key_lock = threading.Lock()
@@ -142,11 +144,20 @@ class ManagedSandboxRecovery:
     def pending_count(self) -> int:
         return len(self._pending)
 
+    @property
+    def pending_opensandbox_units(self) -> int | None:
+        # Restored receipts predate resource accounting. Do not guess their size
+        # or allow a new allocation to consume their memory during recovery.
+        if len(self._pending_units) != self.pending_count:
+            return None
+        return sum(self._pending_units.values())
+
     def workspace_slots(self, workspace: tuple[str, str]) -> int:
         return self._slots[workspace_namespace(*workspace)] if self._pending else 0
 
     async def restore(self) -> None:
         self._pending = await run_blocking_with_backpressure(self._owners)
+        self._pending_units.clear()
         self._slots = Counter(self._pending.values())
         self.retry()
 
@@ -173,6 +184,9 @@ class ManagedSandboxRecovery:
             raise BoxError(str(exc)) from None
         except BaseException as exc:
             self._pending[receipt.owner] = receipt.scope
+            self._pending_units[receipt.owner] = (
+                platform_units(spec) if backend.name == "opensandbox" else 0
+            )
             self._slots[receipt.scope] += 1
             self.retry()
             if isinstance(exc, E2BCreateUnconfirmed):
@@ -197,6 +211,7 @@ class ManagedSandboxRecovery:
 
     async def forget(self, owner: str) -> None:
         await run_blocking_cleanup(self._forget, owner)
+        self._pending_units.pop(owner, None)
         scope = self._pending.pop(owner, None)
         if scope is not None:
             self._slots[scope] -= 1
@@ -218,6 +233,7 @@ class ManagedSandboxRecovery:
             await asyncio.gather(self._worker, return_exceptions=True)
             self._worker = None
         self._pending.clear()
+        self._pending_units.clear()
         self._slots.clear()
         self._retry_at = 0.0
 

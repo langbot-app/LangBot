@@ -132,10 +132,12 @@ function PlatformPricing({
         })}
       </div>
       <p className="text-[11px] text-muted-foreground">
-        {t('workspaceSandbox.e2bModes.platformPolicy', {
-          minSeconds: ps.min_charge_seconds,
-          minBalance,
-        })}
+        {t(
+          ps.backend === 'opensandbox'
+            ? 'workspaceSandbox.e2bModes.openSandboxPolicy'
+            : 'workspaceSandbox.e2bModes.platformPolicy',
+          { minSeconds: ps.min_charge_seconds, minBalance },
+        )}
       </p>
       {notice && <p className="text-[11px] text-muted-foreground">{notice}</p>}
       {safeRulesUrl && (

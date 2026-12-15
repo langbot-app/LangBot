@@ -233,6 +233,8 @@ const enUS = {
         'Use your own E2B / CubeSandbox endpoint and key; no credits billed.',
       platformSummary:
         'Default spec: {{cpus}} vCPU / {{gib}} GiB · Rate: {{perSec}} credits/s ({{perHour}} credits/hr)',
+      openSandboxPolicy:
+        'Minimum {{minSeconds}}s per sandbox across all runs. Pauses are free. Resuming only charges the difference. Minimum balance {{minBalance}} credits.',
       platformPolicy:
         'Minimum charge: {{minSeconds}}s on initial window · Minimum balance: {{minBalance}} credits',
       billingRulesLink: 'View sandbox billing rules',

@@ -21,6 +21,8 @@ _ATTRIBUTES = (
     'memory_mb',
     'sandbox_id',
     'session_id',
+    'session_generation',
+    'cumulative_active_ms',
     'template',
     'window_index',
     'started_at',

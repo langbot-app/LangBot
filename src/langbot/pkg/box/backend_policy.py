@@ -209,6 +209,9 @@ class BackendPolicy:
             ):
                 continue
             raw = getattr(spec, field)
+            if spec.credential_source == 'platform' and key in ('cpus', 'memory_mb') and raw > cap_value:
+                # A smaller allocation would no longer match the signed price revision.
+                raise BoxValidationError(f'Platform sandbox allocation exceeds the deployment {key} limit')
             if key in profile.locked and raw is not None and raw > cap_value:
                 raise BoxValidationError('Deployment profile exceeds workspace limit caps')
             updates[field] = min(raw, cap_value) if raw is not None and raw > 0 else cap_value

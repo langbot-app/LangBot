@@ -641,6 +641,15 @@ confirmation and the durable outbox commit. Failed writes leave the cursor in
 place. Core forwards the existing event ID and resource fields to Space,
 which applies the price, minimum charge and ledger deduplication.
 
+For managed OpenSandbox, each receipt also carries the allocation's
+`session_generation` and `cumulative_active_ms`. Box sums confirmed intervals
+before rounding the running total up to milliseconds. Each successful outbox
+commit advances both the window index and that total. Space charges the
+difference against the highest cumulative amount settled for that generation.
+A paused allocation keeps its global memory reservation until removal is
+confirmed. The retention limit is `limits.opensandbox_pause_ttl_sec` (120 by
+default), subject to earlier idle expiry or capacity reclamation.
+
 ## Backend Selection
 
 The Runtime selects a `BaseSandboxBackend` and routes a trusted Workspace

@@ -234,6 +234,8 @@ const ptBR = {
         'Use seu próprio endpoint e chave do E2B / CubeSandbox; nenhum crédito é cobrado.',
       platformSummary:
         'Especificação padrão: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
+      openSandboxPolicy:
+        'Mínimo de {{minSeconds}} s por sandbox no total. Pausas são gratuitas e ao retomar só se cobra a diferença. Saldo mínimo de {{minBalance}} créditos.',
       platformPolicy:
         'Cobrança mínima: {{minSeconds}}s na janela inicial · Saldo mínimo: {{minBalance}} créditos',
       billingRulesLink: 'Ver regras de cobrança do sandbox',

@@ -821,6 +821,65 @@ def _opensandbox_config():
     }
 
 
+@pytest.mark.parametrize('caps', [{'cpus': 0.5}, {'memory_mb': 512}])
+def test_opensandbox_rejects_caps_that_would_change_the_signed_size(caps):
+    app = make_app(Mock())
+    app.deployment = SimpleNamespace(multi_workspace_enabled=True)
+    config = _opensandbox_config()
+    config['workspace_limit_caps'] = caps
+    app.instance_config = SimpleNamespace(data={'box': config})
+    snapshot = CloudSandboxConfigSnapshot(
+        instance_uuid=_CONTEXT.instance_uuid,
+        revision=17,
+        backend='opensandbox',
+        enabled=True,
+        connection_id='a' * 64,
+        memory_mb_per_vcpu=1024,
+    )
+    app.cloud_sandbox_config_service = SimpleNamespace(get_config=lambda: snapshot)
+    service = BoxService(app, client=Mock())
+    payload = {'backend': 'opensandbox', 'session_id': 'global'}
+    service._billing.bind(payload, snapshot)
+    with pytest.raises(BoxValidationError, match='Platform sandbox allocation exceeds'):
+        service.build_spec(payload)
+    config['workspace_limit_caps'] = {'cpus': 1, 'memory_mb': 1024, 'timeout_sec': 10}
+    spec = service.build_spec(payload)
+    assert (spec.cpus, spec.memory_mb, spec.timeout_sec) == (1, 1024, 10)
+    assert spec.sandbox_config_revision == 17
+
+
+async def test_opensandbox_forwards_cumulative_metering_after_provider_change():
+    generation = 'e' * 32
+    row = {
+        'backend': 'opensandbox',
+        'event_id': f'sbx:{generation}:1',
+        'workspace_uuid': _CONTEXT.workspace_uuid,
+        'session_id': 'global',
+        'session_generation': generation,
+        'window_index': 1,
+        'cumulative_active_ms': 10000,
+        'credential_source': 'platform',
+        'sandbox_config_revision': 17,
+        'ended_at': '2026-12-15T12:00:00Z',
+        'duration_seconds': 9,
+    }
+    app = make_app(Mock())
+    reporter = AsyncMock(return_value={'accepted': 1})
+    app.cloud_usage_reporter = SimpleNamespace(report_usage_events=reporter)
+    client = Mock()
+    client.peek_usage_records = AsyncMock(return_value=[row])
+    client.ack_usage_records = AsyncMock(return_value=1)
+    billing = SandboxBilling(app, client)
+    billing.configure({'name': 'e2b', 'sandbox_billing_version': 1})
+    assert await billing.flush() == 1
+    (event,) = reporter.await_args.args[0]
+    assert event['event_id'] == row['event_id'] and event['quantity'] == 9
+    assert event['attributes']['session_generation'] == generation
+    assert event['attributes']['cumulative_active_ms'] == 10000
+    assert event['attributes']['backend'] == 'opensandbox'
+    client.ack_usage_records.assert_awaited_once_with([row['event_id']])
+
+
 @pytest.mark.skipif(os.getenv('LANGBOT_TEST_OPENSANDBOX_BILLING') != '1', reason='requires isolated OpenSandbox')
 async def test_live_opensandbox_platform_metering(tmp_path, artifact_store):
     from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
@@ -897,6 +956,8 @@ async def test_live_opensandbox_platform_metering(tmp_path, artifact_store):
         assert event['quantity'] > 0 and event['metric'] == 'sandbox.compute_seconds'
         assert (attrs['backend'], attrs['cpus'], attrs['memory_mb']) == ('opensandbox', 1, 1024)
         assert (attrs['sandbox_config_revision'], attrs['window_index']) == (17, 0)
+        assert event['event_id'] == f'sbx:{attrs["session_generation"]}:0'
+        assert (attrs['cumulative_active_ms'] + 999) // 1000 == event['quantity']
         assert 'platform_connection_id' not in attrs and 'api_key' not in attrs
     finally:
         await service.shutdown()

@@ -232,6 +232,8 @@ const jaJP = {
         '独自の E2B / CubeSandbox エンドポイントとキーを使用（課金なし）。',
       platformSummary:
         '標準仕様: {{cpus}} vCPU / {{gib}} GiB · 料金: {{perSec}} クレジット/秒 ({{perHour}} クレジット/時)',
+      openSandboxPolicy:
+        '同じサンドボックスの累計稼働時間に対して最低 {{minSeconds}} 秒分を課金します。一時停止中は無料で、再開後は差額のみ精算します。必要な最低残高は {{minBalance}} クレジットです。',
       platformPolicy:
         '初回最小課金: {{minSeconds}}秒 · 最小残高: {{minBalance}} クレジット',
       billingRulesLink: 'サンドボックス課金ルールを見る',

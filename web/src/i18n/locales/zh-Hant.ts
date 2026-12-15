@@ -217,6 +217,8 @@ const zhHant = {
       customDesc: '使用自有 E2B / CubeSandbox 位址與金鑰，不消耗平台積分。',
       platformSummary:
         '預設規格：{{cpus}} 核 / {{gib}} GiB · 費率：{{perSec}} 積分/秒（{{perHour}} 積分/小時）',
+      openSandboxPolicy:
+        '同一沙箱累計執行至少按 {{minSeconds}} 秒計費，暫停免費，恢復後只補差額 · 最低啟動餘額 {{minBalance}} 積分',
       platformPolicy:
         '首次啟動最低計費 {{minSeconds}} 秒（續計按實際秒數） · 最低啟動餘額 {{minBalance}} 積分',
       billingRulesLink: '檢視沙箱計費規則',

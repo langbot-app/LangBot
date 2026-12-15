@@ -236,7 +236,9 @@ python -m pytest tests/unit_tests/box/test_cloud_sandbox_billing.py -k live_open
 ```
 
 Require a rejected underfunded start, a real Runner command, a confirmed
-usage event, non-overlapping windows across pause and resume, and deletion
+usage event, non-overlapping windows across pause and resume, a stable
+`session_generation`, cumulative active milliseconds excluding the paused
+interval, a bounded paused allocation count under memory pressure, and deletion
 of only the recorded sandbox on restart. Verify that no test sandbox remains.
 The Core fixture uses a test reporter. The Space repository owns the opt-in
 signed HTTP settlement test with isolated PostgreSQL. Unset the Cloud flag

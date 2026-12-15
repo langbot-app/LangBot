@@ -224,6 +224,8 @@ const thTH = {
       customDesc: 'ใช้ URL และคีย์ E2B ของคุณเอง โดยไม่หักเครดิต',
       platformSummary:
         'สเปกเริ่มต้น: {{cpus}} vCPU / {{gib}} GiB · อัตรา: {{perSec}} เครดิต/วินาที ({{perHour}} เครดิต/ชม.)',
+      openSandboxPolicy:
+        'คิดค่าบริการจากเวลารวมของแต่ละแซนด์บ็อกซ์ขั้นต่ำ {{minSeconds}} วินาที หยุดชั่วคราวฟรี เมื่อทำงานต่อจะคิดเฉพาะส่วนต่าง ยอดคงเหลือขั้นต่ำ {{minBalance}} เครดิต',
       platformPolicy:
         'ขั้นต่ำรอบแรก: {{minSeconds}} วินาที · ยอดขั้นต่ำ: {{minBalance}} เครดิต',
       billingRulesLink: 'ดูเงื่อนไขการคิดค่าบริการแซนด์บ็อกซ์',

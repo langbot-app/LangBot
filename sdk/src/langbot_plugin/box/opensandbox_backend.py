@@ -389,6 +389,23 @@ class OpenSandboxBackend(
         remote = self._clients[session.backend_session_id]
         try:
             await remote.sandbox.pause()
+            # The lifecycle API accepts a pause asynchronously. The Runtime
+            # bounds the entire transition and holds the running slot until
+            # this exact allocation is observed in the Paused state.
+            while True:
+                info = await remote.sandbox.get_info()
+                if (
+                    info.id != session.backend_session_id
+                    or (info.metadata or {}).get(managed.OWNER) != remote.owner
+                ):
+                    raise BoxError("OpenSandbox pause ownership mismatch")
+                if info.status.state == "Paused":
+                    return
+                if info.status.state not in ("Running", "Pausing"):
+                    raise BoxError("OpenSandbox did not pause")
+                await asyncio.sleep(0.25)
+        except BoxError:
+            raise
         except Exception:
             raise BoxError("OpenSandbox pause failed") from None
 

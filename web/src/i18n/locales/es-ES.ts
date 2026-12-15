@@ -233,6 +233,8 @@ const esES = {
         'Usa tu propio endpoint y clave E2B; sin consumo de créditos.',
       platformSummary:
         'Especificación base: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
+      openSandboxPolicy:
+        'Mínimo de {{minSeconds}} s por sandbox en total. Las pausas son gratuitas y al reanudar solo se cobra la diferencia. Saldo mínimo de {{minBalance}} créditos.',
       platformPolicy:
         'Mínimo inicial: {{minSeconds}}s · Saldo mínimo: {{minBalance}} créditos',
       billingRulesLink: 'Ver reglas de facturación del sandbox',

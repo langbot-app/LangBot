@@ -680,6 +680,12 @@ class SandboxUsageRecord(pydantic.BaseModel):
     event_id: str
     workspace_uuid: str
     session_id: str
+    session_generation: str | None = pydantic.Field(
+        default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda v: v is None
+    )
+    cumulative_active_ms: int | None = pydantic.Field(
+        default=None, gt=0, exclude_if=lambda v: v is None
+    )
     sandbox_id: str
     template: str = ""
     cpus: float
