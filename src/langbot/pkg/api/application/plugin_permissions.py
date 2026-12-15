@@ -9,6 +9,7 @@ import sqlalchemy
 from langbot_plugin.api.entities.permissions import PluginPermissions
 
 from ...entity.persistence.plugin import PluginSetting
+from ...persistence.pending_reads import UNGROUPED, read_pending
 from ...utils import constants
 from ..authz import Permission, has_permission, require_permission
 from ..context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
@@ -138,8 +139,20 @@ async def workspace_operation_grants(ap, context) -> dict[str, list[str]]:
     return grants
 
 
+def _installation_flags(workspace_uuid, ids):
+    return sqlalchemy.select(PluginSetting.installation_uuid, PluginSetting.enabled).where(
+        PluginSetting.workspace_uuid == workspace_uuid, PluginSetting.installation_uuid.in_(ids)
+    )
+
+
 async def load_installation(ap, workspace_uuid: str, installation_uuid: str, *, enabled_only: bool = False):
     """Read current installation state. Only the enabled field is available in the narrow projection."""
+    if enabled_only:
+        flag = await read_pending(ap.persistence_mgr, workspace_uuid, _installation_flags, installation_uuid)
+        if flag is not UNGROUPED:
+            if flag is None:
+                fail('not_found', 'Plugin installation not found')
+            return flag
     result = await ap.persistence_mgr.execute_async(
         sqlalchemy.select(PluginSetting.enabled if enabled_only else PluginSetting).where(
             PluginSetting.workspace_uuid == workspace_uuid,

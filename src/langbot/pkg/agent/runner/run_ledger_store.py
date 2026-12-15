@@ -9,9 +9,10 @@ import uuid
 
 import sqlalchemy
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import defer, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
+from ...persistence.pending_reads import UNGROUPED, read_pending
 from ...utils import perf
 from ...persistence.dialect import PersistenceWriteTimeoutError, is_unique_violation, reserve_write_lock
 from ...persistence.repositories import run_ledger
@@ -121,6 +122,16 @@ def _claim_is_active(
         return False
     lease_expires_at = _as_utc(run.claim_lease_expires_at)
     return lease_expires_at is not None and lease_expires_at > now
+
+
+_RUN_READ = sqlalchemy.select(
+    AgentRun.run_id,
+    *(c for c in AgentRun.__table__.columns if c.key not in {'run_id', 'authorization_json', 'claim_token'}),
+)
+
+
+def _pending_runs(workspace_uuid, run_ids):
+    return _RUN_READ.where(AgentRun.workspace_id == workspace_uuid, AgentRun.run_id.in_(run_ids))
 
 
 class RunLedgerStore:
@@ -861,19 +872,22 @@ class RunLedgerStore:
             inflight_hub.notify_run(run_id, event_type)
         return self._run_to_dict(run) if run is not None else None
 
-    async def get_run(self, run_id: str) -> dict[str, typing.Any] | None:
+    async def get_run(
+        self, run_id: str, *, manager=None, workspace_uuid: str | None = None
+    ) -> dict[str, typing.Any] | None:
         """Get one run by run_id."""
         with perf.span('ledger.get', run_id=run_id):
             perf.sample_ready_delay()
-            async with self._session_factory() as session:
-                row = await session.scalar(
-                    sqlalchemy.select(AgentRun)
-                    .options(
-                        defer(AgentRun.authorization_json, raiseload=True), defer(AgentRun.claim_token, raiseload=True)
-                    )
-                    .where(AgentRun.run_id == run_id)
-                )
-                return self._run_to_dict(row) if row is not None else None
+            row = UNGROUPED
+            if workspace_uuid is not None and manager is not None:
+                row = await read_pending(manager, workspace_uuid, _pending_runs, run_id, ledger_engine=self.engine)
+            if row is UNGROUPED:
+                statement = _RUN_READ.where(AgentRun.run_id == run_id)
+                if workspace_uuid is not None:
+                    statement = statement.where(AgentRun.workspace_id == workspace_uuid)
+                async with self._session_factory() as session:
+                    row = (await session.execute(statement)).first()
+            return self._run_to_dict(row) if row is not None else None
 
     async def get_cancel_reason(self, run_id: str) -> str | None:
         """Read a fresh cancellation marker without hydrating the whole run."""

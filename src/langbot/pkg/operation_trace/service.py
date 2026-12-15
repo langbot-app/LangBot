@@ -1354,7 +1354,10 @@ class WorkspaceSettingsService:
             # Resolved outside the request scope when the route wrapper records a
             # request, so the read has to carry the Workspace itself.
             async with self._workspace_scope(workspace_uuid):
-                result = await self.ap.persistence_mgr.execute_async(
+                manager = self.ap.persistence_mgr
+                if key == OPERATION_LEVEL_KEY and callable(getattr(type(manager), 'read_workspace_metadata', None)):
+                    return await manager.read_workspace_metadata(workspace_uuid, key)
+                result = await manager.execute_async(
                     sqlalchemy.select(persistence_metadata.WorkspaceMetadata.value).where(
                         persistence_metadata.WorkspaceMetadata.workspace_uuid == workspace_uuid,
                         persistence_metadata.WorkspaceMetadata.key == key,
