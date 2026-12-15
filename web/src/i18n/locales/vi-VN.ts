@@ -226,6 +226,8 @@ const viVN = {
       customDesc: 'Dùng endpoint và key E2B riêng; không tiêu tốn credit.',
       platformSummary:
         'Cấu hình mặc định: {{cpus}} vCPU / {{gib}} GiB · Giá: {{perSec}} credit/giây ({{perHour}} credit/giờ)',
+      openSandboxPolicy:
+        'Tính tối thiểu {{minSeconds}} giây trên tổng thời gian chạy của mỗi sandbox. Tạm dừng miễn phí, khi tiếp tục chỉ tính phần chênh lệch. Số dư tối thiểu {{minBalance}} tín dụng.',
       platformPolicy:
         'Tối thiểu lần đầu: {{minSeconds}} giây · Số dư tối thiểu: {{minBalance}} credit',
       billingRulesLink: 'Xem quy tắc tính phí sandbox',

@@ -142,6 +142,7 @@ class E2BPlatform:
     independently_funded = frozenset({'workspace', 'platform'})
     credential_sources = independently_funded | {'deployment'}
     label = 'E2B'
+    platform_only = False
 
     @staticmethod
     def connection(snapshot):
@@ -161,8 +162,19 @@ class E2BPlatform:
         payload['image'] = connection.template
 
 
+class OpenSandboxPlatform:
+    billing_version = 2
+    independently_funded = credential_sources = frozenset({'platform'})
+    label = 'OpenSandbox'
+    platform_only = True
+
+    @staticmethod
+    def bind(payload: dict, snapshot) -> None:
+        payload['platform_connection_id'] = snapshot.connection_id
+
+
 # Advertising the wire version alone cannot opt a provider into Cloud billing.
-PLATFORM_BACKENDS = {'e2b': E2BPlatform}
+PLATFORM_BACKENDS = {'e2b': E2BPlatform, 'opensandbox': OpenSandboxPlatform}
 
 
 @dataclass(frozen=True)
@@ -197,6 +209,9 @@ class BackendPolicy:
             ):
                 continue
             raw = getattr(spec, field)
+            if spec.credential_source == 'platform' and key in ('cpus', 'memory_mb') and raw > cap_value:
+                # A smaller allocation would no longer match the signed price revision.
+                raise BoxValidationError(f'Platform sandbox allocation exceeds the deployment {key} limit')
             if key in profile.locked and raw is not None and raw > cap_value:
                 raise BoxValidationError('Deployment profile exceeds workspace limit caps')
             updates[field] = min(raw, cap_value) if raw is not None and raw > 0 else cap_value

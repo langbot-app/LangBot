@@ -15,11 +15,14 @@ if TYPE_CHECKING:
 
 _PAGE_SIZE = 200
 _ATTRIBUTES = (
+    'backend',
     'credential_source',
     'cpus',
     'memory_mb',
     'sandbox_id',
     'session_id',
+    'session_generation',
+    'cumulative_active_ms',
     'template',
     'window_index',
     'started_at',
@@ -48,17 +51,20 @@ class SandboxBilling:
         self.ap = ap
         self.client = client
         self.ready = False
+        self.backend: str | None = None
         self._offset = 0
         self._flush_lock = asyncio.Lock()
 
     def configure(self, backend: dict) -> None:
         provider = PLATFORM_BACKENDS.get(backend.get('name'))
         version = backend.get('sandbox_billing_version')
+        self.backend = backend.get('name')
         self.ready = (
             provider is not None
             and type(version) is int
             and provider.billing_version == version
             and 'sandbox_config_revision' in BoxSpec.model_fields
+            and (version == 1 or 'platform_connection_id' in BoxSpec.model_fields)
             and getattr(self.ap, 'cloud_usage_reporter', None) is not None
         )
 
@@ -71,10 +77,10 @@ class SandboxBilling:
         if backend not in PLATFORM_BACKENDS:
             return None
         snapshot = self.snapshot()
-        return snapshot if snapshot is not None and snapshot.is_ready() else None
+        return snapshot if snapshot is not None and snapshot.backend == backend and snapshot.is_ready() else None
 
     async def require_balance(self, workspace_uuid: str, snapshot: CloudSandboxConfigSnapshot | None) -> None:
-        if not self.ready or snapshot is None:
+        if not self.ready or snapshot is None or snapshot.backend != self.backend:
             raise BoxAdmissionError('Cloud sandbox usage reporting is unavailable')
         try:
             credits = await self.ap.cloud_sandbox_config_service.get_balance(workspace_uuid)
@@ -92,7 +98,10 @@ class SandboxBilling:
             provider is None
             or snapshot is None
             or current is None
+            or snapshot.backend != payload['backend']
+            or current.backend != snapshot.backend
             or current.revision != snapshot.revision
+            or current.connection_id != snapshot.connection_id
             or not current.is_ready()
         ):
             raise BoxAdmissionError('Platform sandbox configuration changed; retry acquisition')

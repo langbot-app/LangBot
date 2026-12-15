@@ -27,7 +27,7 @@ import pydantic
 from langbot_plugin.box.client import BoxRuntimeClient
 from langbot_plugin.entities.io.context import ActionContext
 from .admission import SandboxAdmissionController
-from .backend_policy import BackendPolicy, E2BPlatform
+from .backend_policy import PLATFORM_BACKENDS, BackendPolicy, E2BPlatform
 from .billing import SandboxBilling
 from ..cloud.box_policy import cloud_box_policy
 from .connector import BoxRuntimeConnector, _get_box_config
@@ -697,6 +697,7 @@ class BoxService:
         if not self._cloud_managed:
             payload.pop('credential_source', None)
             payload.pop('sandbox_config_revision', None)
+            payload.pop('platform_connection_id', None)
             return payload
         policy = self._admission_policy
         if policy is None:
@@ -713,6 +714,7 @@ class BoxService:
             'backend',
             'credential_source',
             'sandbox_config_revision',
+            'platform_connection_id',
         }
         submitted_forged_fields = sorted(forged_fields.intersection(payload))
         if submitted_forged_fields:
@@ -1625,7 +1627,25 @@ class BoxService:
             f'backend_cache_hit={backend_cache_hit} '
             f'total_ms={(time.perf_counter() - timing_started) * 1000:.3f}'
         )
-        e2b = None if saved.get('e2b_source') == 'platform' else saved['e2b']
+        return self._saved_selection(backend, saved)
+
+    def _requires_platform_choice(self, backend, saved: dict) -> bool:
+        # A deployment switch must not silently turn a Workspace's own
+        # provider account into a charge against the Workspace owner.
+        provider = PLATFORM_BACKENDS.get(backend)
+        return bool(
+            self._cloud_managed
+            and provider is not None
+            and provider.platform_only
+            and saved.get('backend') != backend
+            and saved.get('e2b_source') != 'platform'
+            and (saved.get('e2b') or saved.get('e2b_source') == 'workspace')
+        )
+
+    def _saved_selection(self, backend, saved: dict) -> WorkspaceSandboxSelection:
+        if self._requires_platform_choice(backend, saved):
+            raise BoxAdmissionError('Select the platform sandbox in Workspace settings before using paid compute')
+        e2b = None if saved.get('e2b_source') == 'platform' else saved.get('e2b')
         return self._selection(backend, e2b, saved.get('limits'))
 
     def _selection(self, backend, e2b, limits) -> WorkspaceSandboxSelection:
@@ -1953,7 +1973,7 @@ class BoxService:
         if 'backend' not in BoxSpec.model_fields:
             raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
         saved = await get_settings(self.ap, context.workspace_uuid)
-        entry = saved['e2b']
+        entry = saved['e2b'] if not self._cloud_managed or self._cloud_allows_e2b() else None
         requested_platform = e2b_source == 'platform' or (
             e2b_source is None and e2b_draft is None and e2b_model is None and saved.get('e2b_source') == 'platform'
         )
@@ -2032,8 +2052,15 @@ class BoxService:
             'limit_defaults': self.workspace_limit_defaults(session_ttl_sec=session_ttl_sec),
             'limit_caps': self.workspace_limit_caps(),
         }
-        if self._cloud_allows_e2b() and (platform_cfg := self._billing.snapshot()) is not None:
-            result['platform_sandbox'] = platform_cfg.public_summary()
+        if self._cloud_managed and self._admission_policy is not None:
+            required = self._admission_policy.required_backend
+            result['effective_backend'] = required
+            platform_cfg = self._billing.snapshot()
+            if platform_cfg is not None and platform_cfg.backend == required:
+                summary = platform_cfg.public_summary()
+                if self._requires_platform_choice(required, saved):
+                    summary['requires_confirmation'] = True
+                result['platform_sandbox'] = summary
         return result
 
     async def test_workspace_backend(self, context: TenantContext, backend: str) -> dict:
@@ -2075,6 +2102,12 @@ class BoxService:
 
         if backend not in SELECTABLE_BACKENDS:
             raise BoxValidationError('Unsupported sandbox backend')
+        provider = PLATFORM_BACKENDS.get(backend)
+        if self._cloud_managed and provider and provider.platform_only:
+            if e2b_source is not None or e2b_draft is not None:
+                raise BoxValidationError('Platform sandbox does not accept workspace credentials')
+            if not self._billing.ready or self._billing.offer(backend) is None:
+                raise BoxValidationError('Platform sandbox is not available')
         model = None
         e2b_to_save: dict | None = None
         persisted_source: Literal['platform', 'workspace'] | None = e2b_source
@@ -2573,8 +2606,7 @@ class BoxService:
         saved = await get_settings(self.ap, execution_context.workspace_uuid)
         settings_uow_ms = (time.perf_counter() - settings_started) * 1000
         if self._cloud_managed:
-            e2b = None if saved.get('e2b_source') == 'platform' else saved.get('e2b')
-            selection = self._selection(self._admission_policy.required_backend, e2b, saved.get('limits'))
+            selection = self._saved_selection(self._admission_policy.required_backend, saved)
             await self._require_validated_workspace_sandbox(execution_context, selection)
         runtime_rpc_started = time.perf_counter()
         try:

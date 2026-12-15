@@ -1,4 +1,4 @@
-"""Optional OpenSandbox backend for explicitly configured, self-hosted Box runtimes."""
+"""Optional OpenSandbox backend for explicitly configured Box runtimes."""
 
 from __future__ import annotations
 
@@ -21,11 +21,17 @@ import uuid
 
 from .. import artifact
 from ..runtime.bounded_executor import run_blocking_with_backpressure
-from . import file_io
+from . import file_io, opensandbox_managed as managed
 from .opensandbox_workspace import OpenSandboxWorkspace
 from .opensandbox_snapshot import SnapshotStore, snapshot_profile
-from .backend import BaseSandboxBackend, VolumeSandboxBackend, _MAX_RAW_OUTPUT_BYTES
+from .backend import (
+    BaseSandboxBackend,
+    MeteredSandboxBackend,
+    VolumeSandboxBackend,
+    _MAX_RAW_OUTPUT_BYTES,
+)
 from .errors import (
+    BoxAdmissionError,
     BoxBackendUnavailableError,
     BoxError,
     BoxExecutionInterruptedError,
@@ -85,6 +91,7 @@ class _Remote:
     store: SnapshotStore | None = None
     interrupted: bool = False
     sample: asyncio.Task | None = None
+    owner: str = ""
 
     async def ensure_lease(self, timeout: int) -> None:
         # No lifecycle round trip on warm commands with sufficient time left.
@@ -152,7 +159,12 @@ def _data_call(method):
     return wrapped
 
 
-class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
+class OpenSandboxBackend(
+    VolumeSandboxBackend[OpenSandboxWorkspace], MeteredSandboxBackend
+):
+    billing_version = 2
+    requires_platform_account = True
+    strict_readiness_checks = ("platform_account", "network_off")
     name = "opensandbox"
     explicit_only = True
     check_quota_after_timeout = False
@@ -177,6 +189,7 @@ class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
         self.image = os.environ.get("LANGBOT_OPENSANDBOX_IMAGE", "").strip()
         self._key_file = os.environ.get("LANGBOT_OPENSANDBOX_API_KEY_FILE", "").strip()
         self._ttl = session_ttl_sec
+        self._platform = os.environ.get("LANGBOT_OPENSANDBOX_CLOUD") == "1"
         self.egress_enforced = (
             os.environ.get("LANGBOT_OPENSANDBOX_EGRESS_MODE") == "dns+nft"
         )
@@ -325,6 +338,104 @@ class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
                 self._reason = "opensandbox_authentication_failed"
             return False
 
+    async def get_readiness(self, *, workspace_path=None, strict=False) -> dict:
+        if not strict:
+            return await super().get_readiness(workspace_path=workspace_path)
+        account = self._platform and not self.scoped
+        return {
+            "available": account and self.egress_enforced and await self.is_available(),
+            "platform_account": account,
+            "network_off": self.egress_enforced,
+        }
+
+    def validate_platform_connection(self, spec: BoxSpec) -> None:
+        if (
+            not self._platform
+            or self.scoped
+            or not self.egress_enforced
+            or spec.network != BoxNetworkMode.OFF
+            or spec.read_only_rootfs
+            or spec.credential_source != "platform"
+            or not spec.cpus.is_integer()
+            or not spec.platform_connection_id
+            or managed.connection_id(self._connection(), self.image)
+            != spec.platform_connection_id
+        ):
+            raise BoxAdmissionError(
+                "OpenSandbox platform account or isolation policy mismatch"
+            )
+
+    def recovery_connection(self) -> dict[str, str]:
+        config = self._connection()
+        return {
+            "domain": config.domain,
+            "protocol": config.protocol,
+            "api_key": config.api_key,
+        }
+
+    async def start_managed_session(self, spec: BoxSpec, owner: str) -> BoxSessionInfo:
+        self.validate_platform_connection(spec)
+        return await self._start(spec, owner=owner)
+
+    async def confirm_platform_allocation(self, session: BoxSessionInfo) -> bool:
+        remote = self._clients.get(session.backend_session_id)
+        if not remote or not remote.owner:
+            return False
+        return await managed.confirm(
+            remote.sandbox, remote.owner, session.image, session.cpus, session.memory_mb
+        )
+
+    async def pause_managed_session(self, session: BoxSessionInfo):
+        remote = self._clients[session.backend_session_id]
+        try:
+            await remote.sandbox.pause()
+            # The lifecycle API accepts a pause asynchronously. The Runtime
+            # bounds the entire transition and holds the running slot until
+            # this exact allocation is observed in the Paused state.
+            while True:
+                info = await remote.sandbox.get_info()
+                if (
+                    info.id != session.backend_session_id
+                    or (info.metadata or {}).get(managed.OWNER) != remote.owner
+                ):
+                    raise BoxError("OpenSandbox pause ownership mismatch")
+                if info.status.state == "Paused":
+                    return
+                if info.status.state not in ("Running", "Pausing"):
+                    raise BoxError("OpenSandbox did not pause")
+                await asyncio.sleep(0.25)
+        except BoxError:
+            raise
+        except Exception:
+            raise BoxError("OpenSandbox pause failed") from None
+
+    async def resume_managed_session(self, session: BoxSessionInfo):
+        from opensandbox import Sandbox
+
+        remote = self._clients[session.backend_session_id]
+        old = remote.sandbox
+        try:
+            info = await old.get_info()
+            if (
+                info.id != old.id
+                or (info.metadata or {}).get(managed.OWNER) != remote.owner
+            ):
+                raise BoxError("OpenSandbox resume ownership mismatch")
+            if info.status.state == "Paused":
+                remote.sandbox = await Sandbox.resume(
+                    old.id, connection_config=old.connection_config
+                )
+                await old.close()
+            elif info.status.state != "Running":
+                raise BoxError("OpenSandbox cannot resume")
+            policy = await remote.sandbox.get_egress_policy()
+            if policy.default_action != "deny" or policy.egress:
+                raise BoxError("OpenSandbox network policy changed")
+            remote.expires_at = 0
+            await remote.ensure_lease(30)
+        except Exception:
+            raise BoxError("OpenSandbox resume failed") from None
+
     def resolve_image(self, spec: BoxSpec) -> str:
         if spec.image not in (DEFAULT_BOX_IMAGE, self.image):
             raise BoxValidationError("OpenSandbox uses the Runtime-configured image")
@@ -335,7 +446,7 @@ class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
             "network_off": self.egress_enforced,
             "read_only_rootfs": False,
             "managed_processes": False,
-            "execution_probe": True,
+            "execution_probe": not self._platform,
             "workspace_persistence": "snapshot"
             if os.environ.get("LANGBOT_OPENSANDBOX_STORAGE") == "snapshot"
             else "docker"
@@ -367,6 +478,8 @@ class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
             raise BoxValidationError("OpenSandbox requires a writable /workspace")
 
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
+        if self._platform or spec.credential_source == "platform":
+            raise BoxAdmissionError("Platform OpenSandbox requires managed admission")
         if spec.durable_workspace:
             raise BoxValidationError("OpenSandbox requires a Runtime-owned volume")
         return await self._start(spec)
@@ -383,7 +496,12 @@ class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
         spec: BoxSpec,
         volume: OpenSandboxWorkspace | None = None,
         max_entries: int = 0,
+        owner: str = "",
     ) -> BoxSessionInfo:
+        if self._platform and not owner:
+            raise BoxAdmissionError(
+                "OpenSandbox platform account requires a managed session"
+            )
         self._validate(spec)
         image = self.resolve_image(spec)
         connection = self._connection(streaming=True)
@@ -423,6 +541,12 @@ class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
         expires_at = time.monotonic() + lease
         snapshot = resume = None
         metadata = {"langbot-instance": self.instance_id}
+        if owner:
+            if managed.connection_id(connection, image) != spec.platform_connection_id:
+                raise BoxAdmissionError(
+                    "OpenSandbox platform account rotated during startup"
+                )
+            metadata[managed.OWNER] = owner
         try:
             if store:
                 async with await SandboxManager.create(
@@ -468,6 +592,10 @@ class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
                     await run_blocking_with_backpressure(volume.confirm_rejection)
             raise BoxError("Failed to create OpenSandbox session") from None
         try:
+            if owner and not await managed.confirm(
+                sandbox, owner, image, spec.cpus, spec.memory_mb
+            ):
+                raise BoxValidationError("OpenSandbox allocation is not running")
             if store:
                 await store.confirm(sandbox)
             elif volume is not None:
@@ -516,7 +644,7 @@ class OpenSandboxBackend(VolumeSandboxBackend[OpenSandboxWorkspace]):
             ):
                 raise
             raise BoxError("OpenSandbox startup verification failed") from None
-        remote = _Remote(sandbox, expires_at, idle, store=store)
+        remote = _Remote(sandbox, expires_at, idle, store=store, owner=owner)
         self._clients[sandbox.id] = remote
         if self._metrics:
             remote.sample = asyncio.create_task(self._sample_resources(sandbox))

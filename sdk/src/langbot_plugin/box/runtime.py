@@ -47,7 +47,8 @@ from .workspace_storage import (
     durable_owner,
     workspace_provider,
 )
-from .e2b_recovery import E2BCreateBusy, E2BCreateUnconfirmed, ManagedE2BRecovery
+from .e2b_recovery import E2BCreateBusy, E2BCreateUnconfirmed
+from .managed_recovery import ManagedSandboxRecovery
 from .nsjail_backend import NsjailBackend
 from .opensandbox_backend import OpenSandboxBackend
 from .errors import (
@@ -82,7 +83,7 @@ from .models import (
     SandboxAdmissionPolicy,
     SandboxAdmissionRevocation,
 )
-from .usage import BILLING_VERSION, SandboxUsageOutbox, SessionMeter
+from .usage import SandboxUsageOutbox, SessionMeter
 from .admission_queue import AdmissionQueue, platform_units
 from .errors import BoxQueueTimeoutError
 from .facts import BoundedCounter
@@ -199,6 +200,9 @@ class _RuntimeSession:
     recovery_owner: str | None = None
     managed_turns: set[str] | None = None
     pause_timer: asyncio.TimerHandle | None = None
+    # OpenSandbox retains the allocation while paused. Wall-clock changes
+    # must not extend its retention deadline.
+    paused_at: float | None = None
     # Also true on an ambiguous provider response, when the slot remains charged.
     needs_resume: bool = False
 
@@ -405,6 +409,13 @@ class BoxRuntime:
         self._provider_open_until = 0.0
         self._provider_retries = 0
         self._configure_queue(limits, self.max_sessions)
+        # Keep the operator's explicit ceilings separate from Core's INIT
+        # payload. Each connecting Core sends a full set of its own defaults.
+        self._opensandbox_ceilings = {
+            name: limits[name]
+            for name in ("max_units", "max_sessions", "opensandbox_pause_ttl_sec")
+            if name in limits
+        }
         self._failed_start_workspaces: dict[
             str, tuple[tuple[str, int, int], tuple[str, str]]
         ] = {}
@@ -427,7 +438,7 @@ class BoxRuntime:
             data_dir,
         )
         self.instance_id = self._identity.instance_id
-        self._e2b_recovery = ManagedE2BRecovery(
+        self._managed_recovery = ManagedSandboxRecovery(
             self._identity.data_dir, self.instance_id, logger
         )
         self._usage_outbox = SandboxUsageOutbox(
@@ -525,7 +536,7 @@ class BoxRuntime:
 
         if self._can_cleanup_orphans:
             try:
-                await self._e2b_recovery.restore()
+                await self._managed_recovery.restore()
             except BaseException:
                 self._identity.release()
                 raise
@@ -553,6 +564,19 @@ class BoxRuntime:
         limits = candidate_config.get("limits") or {}
         if not isinstance(limits, dict):
             raise ValueError("box.limits must be an object")
+        admission = candidate_config.get("admission") or {}
+        if (
+            isinstance(admission, dict)
+            and admission.get("required")
+            and admission.get("required_backend") == "opensandbox"
+        ):
+            limits = dict(limits)
+            for name, ceiling in self._opensandbox_ceilings.items():
+                requested = _bounded_runtime_limit(
+                    limits, name, ceiling, minimum=0, maximum=65536
+                )
+                limits[name] = min(ceiling, requested)
+            candidate_config["limits"] = limits
         max_sessions = _bounded_runtime_limit(
             limits,
             "max_sessions",
@@ -658,6 +682,8 @@ class BoxRuntime:
             )
         self._readiness_cache = None
         self._backends_cache = None
+        if self._managed_opensandbox and self._paused_session_ids:
+            self._reaper_wakeup.set()
         self._warn_legacy_shared_workspace_once()
         if not self._sessions:
             self._backend = None
@@ -756,10 +782,21 @@ class BoxRuntime:
         return bool(self._admission_policy.required)
 
     @property
+    def _managed_opensandbox(self) -> bool:
+        return (
+            self.admission_required
+            and self.admission_policy.required_backend == "opensandbox"
+        )
+
+    @property
     def managed_turn_release(self) -> bool:
         return (
             self.admission_required
-            and self.admission_policy.required_backend == "e2b"
+            and any(
+                isinstance(b, MeteredSandboxBackend)
+                and b.name == self.admission_policy.required_backend
+                for b in self.backends
+            )
             and self._box_config.get("managed_turn_idle_sec", 2) >= 0
         )
 
@@ -770,11 +807,19 @@ class BoxRuntime:
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
     ) -> None:
+        provider = next(
+            (b for b in self.backends if b is not None and b.name == spec.backend),
+            None,
+        )
+        if (
+            isinstance(provider, MeteredSandboxBackend)
+            and provider.requires_platform_account
+        ):
+            if self.admission_required != (spec.credential_source == "platform"):
+                raise BoxAdmissionError(
+                    "Platform sandbox requires a versioned, ephemeral metered connection"
+                )
         if spec.credential_source == "platform":
-            provider = next(
-                (b for b in self.backends if b is not None and b.name == spec.backend),
-                None,
-            )
             if (
                 not isinstance(provider, MeteredSandboxBackend)
                 or spec.sandbox_config_revision is None
@@ -2170,7 +2215,7 @@ done
         if (
             self.session_ttl_sec <= 0
             and not self.admission_required
-            and not self._e2b_recovery.pending_count
+            and not self._managed_recovery.pending_count
             and self._artifact_cache is None
             and not any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
@@ -2195,14 +2240,14 @@ done
         while (
             self.session_ttl_sec > 0
             or self.admission_required
-            or self._e2b_recovery.pending_count
+            or self._managed_recovery.pending_count
             or self._artifact_cache is not None
             or any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
             )
         ):
             self._reaper_wakeup.clear()
-            intervals = [_REAPER_INTERVAL_SEC]
+            intervals: list[float] = [_REAPER_INTERVAL_SEC]
             if self._artifact_cache is not None:
                 intervals.append(self.artifact_cache_ttl_sec)
             if self.session_ttl_sec > 0:
@@ -2212,13 +2257,21 @@ done
                 for session in self._sessions.values()
                 if session.idle_ttl_sec is not None
             )
+            intervals.extend(
+                max(0.1, self._pause_remaining(session))
+                for sid in self._paused_session_ids
+                if (session := self._sessions.get(sid))
+                and session.paused_at is not None
+                and not session.closing
+                and not session.managed_turns
+            )
             interval = min(intervals)
             try:
                 await asyncio.wait_for(self._reaper_wakeup.wait(), timeout=interval)
             except asyncio.TimeoutError:
                 pass
             try:
-                self._e2b_recovery.retry()
+                self._managed_recovery.retry()
                 cleanup_tasks: list[asyncio.Task[None]]
                 async with self._lock:
                     cleanup_tasks = self._reap_expired_admissions_locked()
@@ -2272,7 +2325,7 @@ done
             self._background_tasks.clear()
         finally:
             if release_identity:
-                await self._e2b_recovery.stop()
+                await self._managed_recovery.stop()
                 self._identity.release()
             self._shutdown_in_progress = False
 
@@ -2379,6 +2432,8 @@ done
             ):
                 return False
             session.managed_turns.remove(turn_id)
+            if session.paused_at is not None:
+                self._reaper_wakeup.set()
             self._schedule_managed_pause(session)
             return True
 
@@ -2413,6 +2468,7 @@ done
 
     async def _pause_managed_session(self, session: _RuntimeSession) -> None:
         sid = session.info.session_id
+        opensandbox = session.info.backend_name == "opensandbox"
         async with session.lock:
             async with self._lock:
                 grant = self._admission_grants.get(session.workspace_key)
@@ -2422,25 +2478,57 @@ done
                     or grant.is_expired()
                 ):
                     return
+                if opensandbox and not self.opensandbox_pause_ttl_sec:
+                    self._drop_session_locked(sid)
+                    return
                 session.needs_resume = True
                 session.liveness_checked_at = None
             try:
                 if session.meter is not None:
                     async with session.meter.lock:
-                        await session.meter.confirm(time.time())
+                        running = await session.meter.confirm(time.time())
+                        if opensandbox and not running:
+                            raise BoxError("Cannot confirm OpenSandbox before pause")
                         await session.meter.emit(final=True)
                 await asyncio.wait_for(
                     session.backend.pause_managed_session(session.info), timeout=35
                 )
-            except Exception as exc:
+            except (Exception, asyncio.CancelledError) as exc:
+                if opensandbox:
+                    await self._retire_unconfirmed_session(session)
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
                 self.logger.warning(
-                    "Managed E2B pause unconfirmed, retaining slot (%s)",
+                    "Managed sandbox pause unconfirmed, retaining slot (%s)",
                     type(exc).__name__,
                 )
                 return
             async with self._lock:
                 if self._sessions.get(sid) is session and not session.closing:
                     self._paused_session_ids.add(sid)
+                    if opensandbox:
+                        session.paused_at = time.monotonic()
+                        self._expirable_session_ids.add(sid)
+                        self._reaper_wakeup.set()
+
+    async def _retire_unconfirmed_session(self, session: _RuntimeSession) -> None:
+        # A lost pause or resume response may leave compute running outside a
+        # verified billing interval. Fence it until provider deletion succeeds.
+        async with self._lock:
+            sid = session.info.session_id
+            if self._sessions.get(sid) is session:
+                self._drop_session_locked(sid)
+
+    def _pause_remaining(self, session: _RuntimeSession) -> float:
+        assert session.paused_at is not None
+        remaining = (
+            session.paused_at + self.opensandbox_pause_ttl_sec - time.monotonic()
+        )
+        ttl = session.idle_ttl_sec or self.session_ttl_sec
+        if ttl > 0:
+            idle = (dt.datetime.now(_UTC) - session.info.last_used_at).total_seconds()
+            remaining = min(remaining, ttl - idle)
+        return remaining
 
     async def _resume_managed_session(
         self, session: _RuntimeSession, context: ActionContext
@@ -3102,7 +3190,9 @@ done
                 "max_idle_sec": round(max_idle, 1),
                 "cpus_allocated": round(cpus_total, 3),
                 "memory_mb_allocated": memory_total,
-                "platform_units_used": platform_units,
+                "platform_units_used": self._units_used()
+                if self._managed_opensandbox
+                else platform_units,
                 "platform_units_limit": self.max_units,
             },
             "queues": {
@@ -3341,18 +3431,22 @@ done
                 self._probe_backend("e2b", e2b_config, validate=validate_e2b_template),
                 self._probe_backend("nsjail"),
             ]
-            if not self.admission_required:
-                registered = {b.name for b in self.backends if b is not None}
-                for provider in _OPTIONAL_BACKENDS:
-                    if (
-                        provider.name in registered
-                        or self._box_config.get("backend") == provider.name
-                    ):
-                        probes.append(
-                            self._probe_backend(
-                                provider.name, workspace_uuid=workspace_uuid
-                            )
+            registered = {b.name for b in self.backends if b is not None}
+            for provider in _OPTIONAL_BACKENDS:
+                if (
+                    self.admission_required
+                    and self.admission_policy.required_backend != provider.name
+                ):
+                    continue
+                if (
+                    provider.name in registered
+                    or self._box_config.get("backend") == provider.name
+                ):
+                    probes.append(
+                        self._probe_backend(
+                            provider.name, workspace_uuid=workspace_uuid
                         )
+                    )
             return await asyncio.gather(*probes)
 
         if not cacheable:
@@ -3375,7 +3469,7 @@ done
             return {
                 **({"shell": details["shell"]} if "shell" in details else {}),
                 **(
-                    {"sandbox_billing_version": BILLING_VERSION}
+                    {"sandbox_billing_version": self._backend.billing_version}
                     if isinstance(self._backend, MeteredSandboxBackend)
                     else {}
                 ),
@@ -3447,7 +3541,7 @@ done
             - len(self._paused_session_ids)
             + len(self._closing_session_tasks)
             + len(self._failed_start_workspaces)
-            + self._e2b_recovery.pending_count
+            + self._managed_recovery.pending_count
             + starting
         )
 
@@ -3458,6 +3552,9 @@ done
             )
 
         self.max_units = setting("max_units", max_sessions, 0)
+        self.opensandbox_pause_ttl_sec = _bounded_runtime_limit(
+            limits, "opensandbox_pause_ttl_sec", 120, minimum=0, maximum=3600
+        )
         self.create_limit = setting("create_concurrency", 8)
         self.queue_timeout = setting("queue_wait_sec", 60)
         self.reclaim_idle_sec = setting("reclaim_idle_sec", 30)
@@ -3466,11 +3563,36 @@ done
         self.provider_cooldown = setting("provider_cooldown_sec", 10)
 
     def _units_used(self, key=None):
+        if key is None and self._managed_opensandbox:
+            # Grants cover active compute. The operator's global ceiling also
+            # covers retained memory, pending starts and unconfirmed deletion.
+            pending = self._managed_recovery.pending_opensandbox_units
+            if pending is None:
+                return self.max_units
+            return pending + sum(units for _, units in self._unit_reservations.values())
         return sum(
             units
             for sid, (owner, units) in self._unit_reservations.items()
             if sid not in self._paused_session_ids and (key is None or key == owner)
         )
+
+    def _reclaim_paused_locked(self, shortage: int) -> asyncio.Task | None:
+        # Wait for an in-flight cleanup before evicting another Workspace.
+        if self._closing_session_tasks:
+            return None
+        candidates = [
+            session
+            for sid in self._paused_session_ids
+            if (session := self._sessions.get(sid))
+            and session.paused_at is not None
+            and not session.closing
+            and not session.managed_turns
+            and not self._durable_session_busy(session)
+        ]
+        if sum(platform_units(s.info) for s in candidates) < shortage:
+            return None
+        oldest = min(candidates, key=lambda s: s.paused_at or 0.0)
+        return self._drop_session_locked(oldest.info.session_id)
 
     async def _reserve_managed_start(self, spec, context, *, resume=None):
         ticket = (time.monotonic(), object())
@@ -3494,9 +3616,12 @@ done
                     )
                 if spec.session_id not in self._paused_session_ids:
                     return True, None
+            # A cold start may be waiting for this retained allocation to
+            # finish. A resume uses no extra memory and must not wait behind it.
+            retained = self._managed_opensandbox and resume is not None
             reserved = self._workspace_reserved_sessions.get(key, ())
             count_full = resume is None and (
-                len(reserved) + self._e2b_recovery.workspace_slots(key)
+                len(reserved) + self._managed_recovery.workspace_slots(key)
                 >= grant.max_sessions
             )
             units_full = units > 0 and self._units_used(key) + units > grant.max_units
@@ -3506,6 +3631,7 @@ done
                 or count_full
                 or (
                     local
+                    and not retained
                     and local[0] != ticket
                     and ticket not in shared.waiters.get(key, ())
                 )
@@ -3547,31 +3673,46 @@ done
                 workspace.leave(key, ticket)
                 if (
                     (
-                        not shared.rotation
+                        retained
+                        or not shared.rotation
                         or (
                             shared.rotation[0] == key
                             and shared.waiters[key][0] == ticket
                         )
                     )
                     and self._occupied_session_slots() < self.max_sessions
-                    and (not units or self._units_used() + units <= self.max_units)
                     and (
                         resume is not None
                         or len(self._creating_session_tasks) < self.create_limit
                     )
                 ):
-                    shared.leave(key, ticket, served=True)
-                    if resume is not None:
-                        self._paused_session_ids.remove(spec.session_id)
+                    shortage = self._units_used() + units - self.max_units
+                    if retained or not units or shortage <= 0:
+                        shared.leave(key, ticket, served=True)
+                        if resume is not None:
+                            self._paused_session_ids.remove(spec.session_id)
+                            if resume.paused_at is not None:
+                                resume.paused_at = None
+                                if (
+                                    resume.info.persistent
+                                    and resume.idle_ttl_sec is None
+                                ):
+                                    self._expirable_session_ids.discard(spec.session_id)
+                            return True, None
+                        self._unit_reservations[spec.session_id] = key, units
+                        self._workspace_reserved_sessions.setdefault(key, set()).add(
+                            spec.session_id
+                        )
+                        self._creating_session_tasks[spec.session_id] = (
+                            asyncio.current_task()
+                        )
                         return True, None
-                    self._unit_reservations[spec.session_id] = key, units
-                    self._workspace_reserved_sessions.setdefault(key, set()).add(
-                        spec.session_id
-                    )
-                    self._creating_session_tasks[spec.session_id] = (
-                        asyncio.current_task()
-                    )
-                    return True, None
+                    if (
+                        self._managed_opensandbox
+                        and self._managed_recovery.pending_opensandbox_units is not None
+                    ):
+                        shared.enter(key, ticket, self.queue_length)
+                        cleanup = self._reclaim_paused_locked(shortage)
             remaining = self.queue_timeout - (time.monotonic() - ticket[0])
             if remaining <= 0:
                 layer.counts["timeout"] += 1
@@ -3589,7 +3730,12 @@ done
                         admitted, cleanup = try_admit_locked()
                     if admitted:
                         if resume is not None and resume.needs_resume:
-                            await self._connect_managed_session(resume, context)
+                            try:
+                                await self._connect_managed_session(resume, context)
+                            except BaseException:
+                                if resume.info.backend_name == "opensandbox":
+                                    await self._retire_unconfirmed_session(resume)
+                                raise
                         return ticket[0] + self.queue_timeout
                 remaining = max(0, ticket[0] + self.queue_timeout - time.monotonic())
                 if cleanup is None:
@@ -3612,8 +3758,8 @@ done
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise BoxQueueTimeoutError("Sandbox is busy; try again later")
-            if uncertain and self._e2b_recovery.pending_owner(uncertain):
-                self._e2b_recovery.retry()
+            if uncertain and self._managed_recovery.pending_owner(uncertain):
+                self._managed_recovery.retry()
                 await asyncio.sleep(min(remaining, delay))
                 continue
             cooldown = self._provider_open_until - time.monotonic()
@@ -3621,7 +3767,7 @@ done
                 await asyncio.sleep(min(cooldown, remaining, 0.25))
                 continue
             try:
-                result = await self._e2b_recovery.start(backend, spec, context)
+                result = await self._managed_recovery.start(backend, spec, context)
             except (E2BCreateBusy, E2BCreateUnconfirmed) as exc:
                 uncertain = getattr(exc, "owner", None)
                 self._provider_failures += 1
@@ -3647,7 +3793,7 @@ done
             used = (
                 len(reserved)
                 - len(self._paused_session_ids.intersection(reserved))
-                + self._e2b_recovery.workspace_slots(workspace)
+                + self._managed_recovery.workspace_slots(workspace)
             )
             limit = self.max_sessions
             if self.admission_required:
@@ -3849,15 +3995,15 @@ done
                         elif (
                             existing is not None
                             and self.admission_required
-                            and existing.backend.name == "e2b"
+                            and isinstance(existing.backend, MeteredSandboxBackend)
                             and (
-                                existing.backend.connection_config != spec.e2b_config
+                                getattr(existing.backend, "connection_config", None)
+                                != spec.e2b_config
                                 or existing.info.credential_source
                                 != spec.credential_source
                                 or (
-                                    spec.credential_source == "platform"
-                                    and (existing.info.cpus, existing.info.memory_mb)
-                                    != (spec.cpus, spec.memory_mb)
+                                    existing.meter is not None
+                                    and not existing.meter.matches(spec)
                                 )
                             )
                         ):
@@ -4138,12 +4284,12 @@ done
                             )
                         elif (
                             self.admission_required
-                            and backend.name == "e2b"
+                            and isinstance(backend, MeteredSandboxBackend)
                             and hasattr(backend, "start_managed_session")
                         ):
                             if not self._can_cleanup_orphans:
                                 raise BoxRuntimeUnavailableError(
-                                    "Managed E2B requires a locked Box data directory"
+                                    "Managed sandbox requires a locked Box data directory"
                                 )
                             info, recovery_owner = await self._start_managed_provider(
                                 backend,
@@ -4501,6 +4647,15 @@ done
             if session.closing and session.recovery_owner is not None:
                 expired_session_ids.append(session_id)
                 continue
+            if session.paused_at is not None:
+                if (
+                    self._pause_remaining(session) <= 0
+                    and not session.managed_turns
+                    and not self._durable_session_busy(session)
+                ):
+                    self.event_counts.add("session.idle_expired.platform")
+                    expired_session_ids.append(session_id)
+                continue
             ttl = (
                 session.idle_ttl_sec
                 if session.idle_ttl_sec is not None
@@ -4743,7 +4898,7 @@ done
                 if runtime_session.volume is not None:
                     await self._artifact_work(runtime_session.volume.close)
                 if runtime_session.recovery_owner is not None:
-                    await self._e2b_recovery.confirm_stopped(
+                    await self._managed_recovery.confirm_stopped(
                         runtime_session.recovery_owner, runtime_session.workspace_key
                     )
                 cleaned_up = True

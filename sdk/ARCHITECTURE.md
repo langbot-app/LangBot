@@ -619,8 +619,18 @@ deployment persistence, and shared-daemon upgrade requirements.
 
 Only a `MeteredSandboxBackend` can advertise the usage protocol. It checks the
 platform connection before startup and confirms that the allocation is running
-at the requested size. E2B currently implements that contract. A healthy Box
-or a usable self-hosted sandbox alone is insufficient for metering.
+at the requested size. E2B advertises version 1. Managed OpenSandbox uses
+version 2 with a signed account binding and an explicit provider in each event.
+It verifies the image, ownership marker, running state, whole vCPUs and memory
+before bootstrap. Each size check first reads the current hard limits via
+execd's file API when the read-only cgroup v1 or v2 mount matches execd's
+own group. Missing or inconclusive limits fall back to provider metrics.
+A confirmed size mismatch fails immediately. No limits are cached across
+checks. Box checks the network policy again after resume.
+`box/managed_recovery.py` seals each attempt with its original provider.
+It retains the old journal path and reads earlier receipts as E2B. Recovery
+checks provider ownership before deleting an instance, including after a
+backend switch. A self-hosted OpenSandbox account cannot accept a Cloud grant.
 
 `box/usage.py` creates a `SessionMeter` only for a versioned, ephemeral
 platform session. It retains the original config revision across reuse. Each
@@ -630,6 +640,15 @@ after confirmation and keeps the same event sequence. A session lock protects
 confirmation and the durable outbox commit. Failed writes leave the cursor in
 place. Core forwards the existing event ID and resource fields to Space,
 which applies the price, minimum charge and ledger deduplication.
+
+For managed OpenSandbox, each receipt also carries the allocation's
+`session_generation` and `cumulative_active_ms`. Box sums confirmed intervals
+before rounding the running total up to milliseconds. Each successful outbox
+commit advances both the window index and that total. Space charges the
+difference against the highest cumulative amount settled for that generation.
+A paused allocation keeps its global memory reservation until removal is
+confirmed. The retention limit is `limits.opensandbox_pause_ttl_sec` (120 by
+default), subject to earlier idle expiry or capacity reclamation.
 
 ## Backend Selection
 

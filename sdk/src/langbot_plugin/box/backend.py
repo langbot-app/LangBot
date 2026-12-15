@@ -264,6 +264,9 @@ class BaseSandboxBackend(abc.ABC):
 class MeteredSandboxBackend(BaseSandboxBackend):
     """Explicit opt-in for providers that can attest a platform allocation."""
 
+    billing_version = 1
+    requires_platform_account = False
+
     @abc.abstractmethod
     def validate_platform_connection(self, spec: BoxSpec) -> None:
         """Reject unsupported or incomplete platform settings before allocating."""

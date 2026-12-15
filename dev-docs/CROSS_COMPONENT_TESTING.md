@@ -222,6 +222,28 @@ source, retry after a rejected batch, and concurrent flushes. The test reporter
 never sends a debit to Space. Test real settlement separately in a designated
 billing environment before enabling any new paid provider.
 
+For managed OpenSandbox, provision a disposable account with network-off
+enforcement, a trusted image and a persistent private Box data directory. Set
+the three operator connection variables in the [Box setup](../docs/en/usage/sandbox/config.mdx#opensandbox).
+Keep the self-hosted volume and workspace-profile flags unset. Use the
+development environment with the OpenSandbox extra installed.
+
+```sh
+export LANGBOT_OPENSANDBOX_CLOUD=1 LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft
+export LANGBOT_TEST_OPENSANDBOX_BILLING=1
+python -m pytest tests/unit_tests/box/test_cloud_sandbox_billing.py -k live_opensandbox -q
+(cd sdk && python -m pytest tests/box/test_opensandbox_managed.py -q)
+```
+
+Require a rejected underfunded start, a real Runner command, a confirmed
+usage event, non-overlapping windows across pause and resume, a stable
+`session_generation`, cumulative active milliseconds excluding the paused
+interval, a bounded paused allocation count under memory pressure, and deletion
+of only the recorded sandbox on restart. Verify that no test sandbox remains.
+The Core fixture uses a test reporter. The Space repository owns the opt-in
+signed HTTP settlement test with isolated PostgreSQL. Unset the Cloud flag
+before exercising the self-hosted backend.
+
 For a backend change, run `sdk/tests/box/test_runtime.py` with the SDK dev
 environment. Its synthetic providers exercise scoped probes, automatic
 selection, mismatched storage, and the order of shutdown and volume reset.

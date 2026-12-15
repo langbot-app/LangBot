@@ -182,7 +182,13 @@ box:
     retention_days: 30
 ```
 
-`allow_writable_rootfs` only applies to OpenSandbox. Existing `network_extended` configurations still work. Requests requiring a read-only root or workspace fail closed. Workspace quotas are checked before and after commands. Set PID limits on the server. Cloud billing and live session migration between providers are unsupported.
+`allow_writable_rootfs` only applies to OpenSandbox. Existing `network_extended` configurations still work. Requests requiring a read-only root or workspace fail closed. Workspace quotas are checked before and after commands. Set PID limits on the server. Live sessions cannot move between providers.
+
+### Managed Cloud sessions
+
+Self-hosted OpenSandbox sessions do not generate platform charges. On a deployment that offers managed OpenSandbox, the workspace shows its resource size, price, minimum charge and minimum balance. Charges apply to the current workspace owner. If the workspace used its own E2B credentials, select and save the platform sandbox in workspace settings to confirm the switch. Until then, paid sessions are blocked and the previous credentials stay saved. Paused time is excluded. Managed sessions use the operator's image with networking disabled and a writable, temporary workspace. They require whole vCPUs and confirmed memory limits. Self-hosted volumes, snapshots and per-workspace provider profiles stay separate.
+
+For a Box container with the optional client, build with `docker build --target langbot-extra --build-arg LANGBOT_EXTRA=opensandbox .`. Cloud operators must also configure matching Space, Core and Box versions, a dedicated service account and grant enforcement. Installing the client alone leaves billing disabled.
 
 With `box.backend: opensandbox`, stdio MCP defaults to off. If an earlier configuration explicitly sets `mcp.stdio.enabled: true`, change it to `false` or set `MCP__STDIO__ENABLED=false`. Enabling this instance switch does not add managed process support to OpenSandbox. HTTP and SSE MCP servers and the local Core-to-Box stdio channel are unaffected.
 
@@ -248,7 +254,7 @@ Box reclaims a standard platform sandbox after 300 idle seconds by default. Unre
 
 If the provider cannot confirm the requested CPU and memory at startup, the session generates no sandbox usage charges.
 
-Space charges the owner for CPU and memory per second of runtime. The execution environment panel shows the configured resources, estimated rate and minimum duration. The default allocation is 2 GiB per vCPU. The minimum duration applies only to the first billing window of each session. Later windows use elapsed seconds. BYO and self-hosted open-source deployments do not incur Space sandbox charges.
+Space charges the owner for CPU and memory per second of runtime. The execution environment panel shows the configured resources, estimated rate and minimum duration. The default allocation is 2 GiB per vCPU. Managed E2B applies the minimum to the first window. Managed OpenSandbox applies it once to the total active time of each sandbox. Pauses are free and only the difference is charged after resuming. With a 10-second minimum, running for 1 second and then another 9 after a pause costs 10 seconds in total. A paused sandbox is retained for up to 120 seconds by default and may be reclaimed sooner under capacity pressure. A new allocation starts a new minimum. BYO and self-hosted open-source deployments do not incur Space sandbox charges.
 
 ## Network-Only Transfer and Upgrades
 
