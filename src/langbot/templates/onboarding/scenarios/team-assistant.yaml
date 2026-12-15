@@ -1,13 +1,37 @@
 id: team-assistant
 order: 3
 label: {en_US: Team assistant, zh_Hans: 团队助手, zh_Hant: 團隊助手, ja_JP: チームアシスタント}
-description: {en_US: Answer questions for your team., zh_Hans: 解答团队成员的问题。, zh_Hant: 解答團隊成員的問題。, ja_JP: チームの質問に答えます。}
+description:
+  en_US: Answers your team's questions in group chats, based on your own documents.
+  zh_Hans: 在团队群里解答问题，可以依据你们自己的资料回答。
+  zh_Hant: 在團隊群裡解答問題，可以依據你們自己的資料回答。
+  ja_JP: チームのグループで、自分たちの資料に基づいて質問に答えます。
 highlights:
-  - {en_US: Uses team knowledge and reminders., zh_Hans: 支持团队知识库和提醒。, zh_Hant: 支援團隊知識庫和提醒。, ja_JP: チームのナレッジとリマインダーを利用します。}
+  - {en_US: Answers from your knowledge base (optional), zh_Hans: 可依据团队知识库回答, zh_Hant: 可依據團隊知識庫回答, ja_JP: チームのナレッジから回答（任意）}
+  - {en_US: 'In groups, replies only when @-mentioned', zh_Hans: 群里只在被 @ 时回复, zh_Hant: 群裡只在被 @ 時回覆, ja_JP: グループではメンションされたときだけ返信}
+  - {en_US: Cannot change any LangBot settings, zh_Hans: 不能修改任何 LangBot 配置, zh_Hant: 不能修改任何 LangBot 設定, ja_JP: LangBot の設定は変更できません}
 chat_types: [person, group]
 requires: {owner_binding: false, knowledge_base: optional}
-questions: []
-prompt_template: {en_US: Answer team questions using the available knowledge base., zh_Hans: 结合可用知识库回答团队问题。, zh_Hant: 結合可用知識庫回答團隊問題。, ja_JP: ナレッジを参照してチームの質問に答えてください。}
+questions:
+  - key: team_name
+    type: text
+    required: true
+    label: {en_US: Team name, zh_Hans: 团队名称, zh_Hant: 團隊名稱, ja_JP: チーム名}
+    placeholder: {en_US: Product team, zh_Hans: 产品研发部, zh_Hant: 產品研發部, ja_JP: プロダクトチーム}
+  - key: purpose
+    type: textarea
+    required: true
+    label: {en_US: 'What should it help with?', zh_Hans: 它主要帮团队做什么？, zh_Hant: 它主要幫團隊做什麼？, ja_JP: 何を手伝いますか？}
+    placeholder:
+      en_US: 'e.g. answer questions about our processes and tools, help write and translate'
+      zh_Hans: 例如：解答公司制度和工具使用问题，帮忙写文案、做翻译
+      zh_Hant: 例如：解答公司制度和工具使用問題，幫忙寫文案、做翻譯
+      ja_JP: 例：社内の手続きやツールの質問に答え、文章作成や翻訳を手伝う
+prompt_template:
+  en_US: "You are the team assistant for {team_name}. Your job: {purpose}. Prefer the knowledge base; when it has no answer, say that you are giving general advice. If you are unsure, say so. Keep replies short and easy to read in a group chat."
+  zh_Hans: "你是{team_name}的团队助手，主要负责：{purpose}。优先依据知识库回答；知识库里没有的内容，要说明这是一般性建议。不确定时直接说明。回答简洁，适合在群聊里阅读。"
+  zh_Hant: "你是{team_name}的團隊助手，主要負責：{purpose}。優先依據知識庫回答；知識庫裡沒有的內容，要說明這是一般性建議。不確定時直接說明。回答簡潔，適合在群聊裡閱讀。"
+  ja_JP: "あなたは{team_name}のチームアシスタントです。担当：{purpose}。ナレッジを優先し、載っていない内容は一般的な助言だと伝えてください。不確かなときはそう言い、グループで読みやすいよう簡潔に答えてください。"
 runner_config: {box-enabled: false}
 extensions: {enable_all_plugins: false, enable_all_mcp_servers: false, enable_all_skills: false, allow_reminders: true}
 workspace_operations: null

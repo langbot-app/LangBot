@@ -88,7 +88,7 @@ async def test_scenario_http_journey(writes, monkeypatch):  # noqa: F811
         )
     for scenario, answers in [
         ('companion', {'persona': 'Cat'}),
-        ('team-assistant', {}),
+        ('team-assistant', {'team_name': 'Ops', 'purpose': 'Runbooks'}),
         ('customer-service', {'business_name': 'Shop', 'scope': 'Orders', 'handoff_contact': 'Support'}),
     ]:
         body['answers'] = answers

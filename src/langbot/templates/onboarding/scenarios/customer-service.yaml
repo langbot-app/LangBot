@@ -1,16 +1,42 @@
 id: customer-service
 order: 4
 label: {en_US: Customer service, zh_Hans: 对外客服, zh_Hant: 對外客服, ja_JP: カスタマーサポート}
-description: {en_US: Answer customer questions within your business scope., zh_Hans: 在业务范围内回答客户问题。, zh_Hant: 在業務範圍內回答客戶問題。, ja_JP: 業務の範囲内でお問い合わせに答えます。}
+description:
+  en_US: Serves your customers, answers only within your business and hands over to a human when needed.
+  zh_Hans: 面向你的客户，只回答业务范围内的问题，必要时转给人工。
+  zh_Hant: 面向你的客戶，只回答業務範圍內的問題，必要時轉給人工。
+  ja_JP: お客様対応用。業務の範囲内だけで答え、必要なら担当者に引き継ぎます。
 highlights:
-  - {en_US: Uses only knowledge retrieval. Filters and rate limits are on., zh_Hans: 仅检索知识库，开启过滤和限流。, zh_Hant: 僅檢索知識庫，開啟過濾和限流。, ja_JP: ナレッジ検索のみ使用し、フィルターと利用制限を有効にします。}
+  - {en_US: Answers only from your knowledge base, zh_Hans: 只依据知识库回答，不调用其他工具, zh_Hant: 只依據知識庫回答，不呼叫其他工具, ja_JP: ナレッジだけで回答し、他のツールは使わない}
+  - {en_US: Stays on topic and hands over to a human, zh_Hans: 超出范围就引导联系人工, zh_Hant: 超出範圍就引導聯絡人工, ja_JP: 範囲外は担当者へ案内}
+  - {en_US: Content filter and rate limit on, zh_Hans: 开启敏感词过滤和限流, zh_Hant: 開啟敏感詞過濾和限流, ja_JP: 不適切語フィルターと利用制限を有効化}
 chat_types: [person, group]
 requires: {owner_binding: false, knowledge_base: recommended}
 questions:
-  - {key: business_name, type: text, required: true, label: {en_US: Business name, zh_Hans: 业务名称, zh_Hant: 業務名稱, ja_JP: 事業名}}
-  - {key: scope, type: textarea, required: true, label: {en_US: Supported topics, zh_Hans: 服务范围, zh_Hant: 服務範圍, ja_JP: 対応範囲}}
-  - {key: handoff_contact, type: text, required: true, label: {en_US: Human support contact, zh_Hans: 人工联系方式, zh_Hant: 人工聯絡方式, ja_JP: 担当者の連絡先}}
-prompt_template: {en_US: 'Represent {business_name}. Answer only about {scope}. Refer other questions to {handoff_contact}.', zh_Hans: '你代表{business_name}。只回答{scope}范围的问题，其他问题转给{handoff_contact}。', zh_Hant: '你代表{business_name}。只回答{scope}範圍的問題，其他問題轉給{handoff_contact}。', ja_JP: '{business_name} の担当者として {scope} のみに答え、それ以外は {handoff_contact} に案内してください。'}
+  - key: business_name
+    type: text
+    required: true
+    label: {en_US: Business name, zh_Hans: 你的店铺 / 品牌名称, zh_Hant: 你的店鋪 / 品牌名稱, ja_JP: 店舗・ブランド名}
+    placeholder: {en_US: Corner Coffee, zh_Hans: 小满咖啡, zh_Hant: 小滿咖啡, ja_JP: コーナーコーヒー}
+  - key: scope
+    type: textarea
+    required: true
+    label: {en_US: 'What can customers ask about?', zh_Hans: 客户可以问哪些问题？, zh_Hant: 客戶可以問哪些問題？, ja_JP: お客様が質問できる内容}
+    placeholder:
+      en_US: Opening hours, menu and prices, membership points, delivery
+      zh_Hans: 营业时间、菜单和价格、会员积分、外卖配送
+      zh_Hant: 營業時間、菜單和價格、會員積分、外送配送
+      ja_JP: 営業時間、メニューと価格、ポイント、デリバリー
+  - key: handoff_contact
+    type: text
+    required: true
+    label: {en_US: How to reach a human, zh_Hans: 人工客服联系方式, zh_Hant: 人工客服聯絡方式, ja_JP: 担当者の連絡先}
+    placeholder: {en_US: 'Call 555-0100 (9:00–18:00)', zh_Hans: 电话 400-000-0000（9:00–18:00）, zh_Hant: 電話 02-0000-0000（9:00–18:00）, ja_JP: '03-0000-0000（9:00〜18:00）'}
+prompt_template:
+  en_US: "You are the customer service agent for {business_name}. Only answer questions about: {scope}. Answer from the knowledge base and never make up prices, policies or other facts. When a question is out of scope or you are not sure, politely ask the customer to contact a human: {handoff_contact}. Be friendly and brief."
+  zh_Hans: "你是{business_name}的客服。只回答与以下范围相关的问题：{scope}。依据知识库回答，不要编造价格、政策等信息。超出范围或无法确定时，礼貌地请客户联系人工：{handoff_contact}。语气友好、简洁。"
+  zh_Hant: "你是{business_name}的客服。只回答與以下範圍相關的問題：{scope}。依據知識庫回答，不要編造價格、政策等資訊。超出範圍或無法確定時，禮貌地請客戶聯絡人工：{handoff_contact}。語氣友善、簡潔。"
+  ja_JP: "あなたは{business_name}のカスタマーサポートです。次の範囲の質問だけに答えてください：{scope}。ナレッジに基づいて答え、価格や規約などを作らないでください。範囲外や不確かな場合は、丁寧に担当者への連絡を案内してください：{handoff_contact}。親しみやすく簡潔に。"
 runner_config: {box-enabled: false}
 extensions: {enable_all_plugins: false, enable_all_mcp_servers: false, enable_all_skills: false, allow_reminders: false}
 workspace_operations: null

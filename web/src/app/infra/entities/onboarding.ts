@@ -36,6 +36,8 @@ export interface OnboardingScenarioRequest {
   owner_session_id?: string;
   group_session_ids?: string[];
   knowledge_base_uuids?: string[];
+  /** Locale of the generated prompt, e.g. `zh_Hans`; defaults to the Workspace's. */
+  language?: string;
 }
 
 export interface OnboardingSummaryItem {

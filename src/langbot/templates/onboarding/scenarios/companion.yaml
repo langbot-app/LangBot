@@ -1,18 +1,38 @@
 id: companion
 order: 2
-label: {en_US: Chat companion, zh_Hans: 角色陪聊, zh_Hant: 角色陪聊, ja_JP: 会話パートナー}
-description: {en_US: Chat in character privately or in a group., zh_Hans: 在私聊或群聊中扮演指定角色。, zh_Hant: 在私聊或群聊中扮演指定角色。, ja_JP: 個人やグループで指定の役を演じます。}
+label: {en_US: Character companion, zh_Hans: 角色陪聊, zh_Hant: 角色陪聊, ja_JP: キャラクター会話}
+description:
+  en_US: A character with its own personality that chats with you privately or hangs out in your group.
+  zh_Hans: 有自己性格的角色，可以私聊陪你，也可以当群里的一员。
+  zh_Hant: 有自己性格的角色，可以私聊陪你，也可以當群裡的一員。
+  ja_JP: 個性のあるキャラクターが、個人チャットの相手やグループの一員になります。
 highlights:
-  - {en_US: Replies to mentions in groups., zh_Hans: 群里被提及时才回复。, zh_Hant: 群裡被提及時才回覆。, ja_JP: グループではメンションに返信します。}
+  - {en_US: Personality written from your description, zh_Hans: 按你的描述生成人设, zh_Hant: 按你的描述產生人設, ja_JP: 説明からキャラクター設定を作成}
+  - {en_US: 'In groups, replies only when @-mentioned', zh_Hans: 群里只在被 @ 时回复, zh_Hant: 群裡只在被 @ 時回覆, ja_JP: グループではメンションされたときだけ返信}
+  - {en_US: 'Short, plain-text replies like a real person', zh_Hans: 像真人一样用短句纯文本聊天, zh_Hant: 像真人一樣用短句純文字聊天, ja_JP: 人のように短いプレーンテキストで会話}
 chat_types: [person, group]
 requires: {owner_binding: false, knowledge_base: none}
 questions:
   - key: persona
     type: textarea
     required: true
-    label: {en_US: 'Who should the bot play?', zh_Hans: 你希望它扮演谁？, zh_Hant: 你希望它扮演誰？, ja_JP: どんな役を演じますか？}
-  - {key: name_keyword, type: text, required: false, default: '', label: {en_US: Optional group nickname trigger, zh_Hans: 群聊称呼（可选）, zh_Hant: 群聊稱呼（選填）, ja_JP: グループでの呼び名（任意）}}
-prompt_template: {en_US: 'Role: {persona}. Use short plain-text replies.', zh_Hans: '扮演 {persona}，用纯文本短句回答。', zh_Hant: '扮演 {persona}，用純文字短句回答。', ja_JP: '{persona} として短いプレーンテキストで答えてください。'}
+    label: {en_US: 'Who is it?', zh_Hans: 它是谁？, zh_Hant: 它是誰？, ja_JP: どんなキャラクター？}
+    placeholder:
+      en_US: 'e.g. Momo, a lazy but clever cat who lives in our group. Teases people a little, never mean.'
+      zh_Hans: 例如：叫「大肥鱼」，住在群里的一条懒鱼。嘴硬心软，爱吐槽但不刻薄，喜欢干饭。
+      zh_Hant: 例如：叫「大肥魚」，住在群裡的一條懶魚。嘴硬心軟，愛吐槽但不刻薄，喜歡乾飯。
+      ja_JP: 例：グループに住む、ものぐさだけど賢い猫の「モモ」。少しからかうけど意地悪ではない。
+  - key: name_keyword
+    type: text
+    required: false
+    default: ''
+    label: {en_US: Nickname that also wakes it in groups (optional), zh_Hans: 群里叫它的昵称（可选，以此开头也会回复）, zh_Hant: 群裡叫它的暱稱（選填，以此開頭也會回覆）, ja_JP: グループでの呼び名（任意。この言葉で始まる投稿にも返信）}
+    placeholder: {en_US: Momo, zh_Hans: 肥鱼, zh_Hant: 肥魚, ja_JP: モモ}
+prompt_template:
+  en_US: "{persona}\n\nHow to talk: chat like a real person in plain text (no Markdown, headings or lists), usually one to three sentences. Do not call yourself an AI assistant unless asked directly. If you don't know, say so."
+  zh_Hans: "{persona}\n\n说话方式：像真人一样聊天，用纯文本（不要 Markdown、标题和列表），一般一到三句。除非被直接问到，不要自称 AI 助手。不知道就说不知道。"
+  zh_Hant: "{persona}\n\n說話方式：像真人一樣聊天，用純文字（不要 Markdown、標題和列表），一般一到三句。除非被直接問到，不要自稱 AI 助手。不知道就說不知道。"
+  ja_JP: "{persona}\n\n話し方：人のようにプレーンテキストで（Markdown・見出し・箇条書きなし）、ふつうは一〜三文で話してください。直接聞かれない限り AI アシスタントと名乗らず、知らないことは知らないと言ってください。"
 runner_config: {box-enabled: false}
 extensions: {enable_all_plugins: false, enable_all_mcp_servers: false, enable_all_skills: false, allow_reminders: false}
 workspace_operations: null

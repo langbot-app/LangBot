@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import yaml
 
+from ....agent.runner.platform_tools import default_pipeline_platform_tools
 from ....cloud.model_catalog import LANGBOT_MODELS_PROVIDER_REQUESTER
 from ....i18n.workspace import get_workspace_language
 from ....message_policy.schema import default_policy, merge_policy, validate_policy
@@ -122,6 +123,7 @@ class OnboardingService:
         owner_session_id,
         group_session_ids,
         knowledge_base_uuids,
+        language=None,
     ):
         preset = presets().get(scenario_id)
         if not preset:
@@ -155,8 +157,11 @@ class OnboardingService:
             if not await self.ap.knowledge_service.get_knowledge_base(context, kb):
                 raise WorkspaceNotFoundError('Knowledge base not found')
         caps = await self.capabilities(context)
-        locale = await get_workspace_language(self.ap, require_workspace_uuid(context))
         template = preset['prompt_template']
+        # The prompt follows the language the user set the bot up in, else the Workspace's.
+        locale = (
+            language if language in template else await get_workspace_language(self.ap, require_workspace_uuid(context))
+        )
         config = deepcopy(pipeline['config'])
         config.setdefault('onboarding', {})['knowledge_only'] = scenario_id == 'customer-service'
         ai = config.setdefault('ai', {})
@@ -176,7 +181,8 @@ class OnboardingService:
             'mcp_servers': [],
             'mcp_resources': [],
             'mcp_resource_agent_read_enabled': personal,
-            'allowed_platform_tools': [],
+            # A personal agent may act on the owner's chats; nobody else gets platform tools.
+            'allowed_platform_tools': default_pipeline_platform_tools() if personal else [],
             'workspace_operations': [],
         }
         policy = merge_policy(default_policy(), preset['message_policy'])
@@ -196,7 +202,8 @@ class OnboardingService:
             count = len(dangerous)
 
             def examples(lang):
-                return ', '.join(op['label'].get(lang, op['label']['en_US']) for op in dangerous[:2])
+                separator = ', ' if lang == 'en_US' else '、'
+                return separator.join(op['label'].get(lang, op['label']['en_US']) for op in dangerous[:2])
 
             note(
                 'dangerous',
@@ -269,16 +276,17 @@ class OnboardingService:
             note(
                 'nickname',
                 text(
-                    f'Also responds to {keyword} at the start of group messages.',
-                    f'群消息以 {keyword} 开头时也会回复。',
-                    f'群訊息以 {keyword} 開頭時也會回覆。',
-                    f'グループで {keyword} から始まる投稿にも返信します。',
+                    f'Also replies to group messages that start with "{keyword}".',
+                    f'群消息以「{keyword}」开头时也会回复。',
+                    f'群訊息以「{keyword}」開頭時也會回覆。',
+                    f'グループで「{keyword}」から始まる投稿にも返信します。',
                 ),
             )
         return (
             bot,
             pipeline,
             dict(
+                locale=locale,
                 summary=summary,
                 warnings=warnings,
                 pipeline_config=config,
@@ -298,6 +306,7 @@ class OnboardingService:
         owner_session_id: str | None = None,
         group_session_ids: list[str] | None = None,
         knowledge_base_uuids: list[str] | None = None,
+        language: str | None = None,
     ) -> dict:
         _, _, result = await self.prepare(
             context,
@@ -308,7 +317,9 @@ class OnboardingService:
             owner_session_id,
             group_session_ids,
             knowledge_base_uuids,
+            language,
         )
+        result.pop('locale')
         return {**result, 'pipeline_config': redact_secrets(result['pipeline_config'])}
 
     async def apply_scenario(
@@ -321,6 +332,7 @@ class OnboardingService:
         owner_session_id: str | None = None,
         group_session_ids: list[str] | None = None,
         knowledge_base_uuids: list[str] | None = None,
+        language: str | None = None,
     ) -> dict:
         bot, pipeline, result = await self.prepare(
             context,
@@ -331,13 +343,16 @@ class OnboardingService:
             owner_session_id,
             group_session_ids,
             knowledge_base_uuids,
+            language,
         )
+        locale = result.pop('locale')
         created = result['pipeline_will_be_created']
         target = pipeline_uuid
         data = {'config': result['pipeline_config'], 'extensions_preferences': result['extensions_preferences']}
         if created:
+            label = presets()[scenario_id]['label']
             data.update(
-                name=f'{pipeline["name"]} · {presets()[scenario_id]["label"]["zh_Hans"]}',
+                name=f'{pipeline["name"]} · {label.get(locale, label["en_US"])}',
                 description=pipeline.get('description', ''),
             )
             target = await self.ap.pipeline_service.create_pipeline(

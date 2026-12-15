@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import i18n from 'i18next';
 import {
   AlertTriangle,
   BookOpen,
@@ -269,6 +270,8 @@ export function scenarioRequest(
     bot_uuid: botUuid,
     pipeline_uuid: pipelineUuid,
     answers,
+    // The prompt is written in the language the bot is being set up in.
+    language: i18n.language.replace('-', '_'),
     ...(scenario.requires.owner_binding && value.owner_session_id
       ? { owner_session_id: value.owner_session_id }
       : {}),

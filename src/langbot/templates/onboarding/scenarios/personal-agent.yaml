@@ -1,13 +1,36 @@
 id: personal-agent
 order: 1
 label: {en_US: Personal agent, zh_Hans: 个人助理, zh_Hant: 個人助理, ja_JP: 個人アシスタント}
-description: {en_US: Manage your workspace in private chat., zh_Hans: 在私聊中管理工作区。, zh_Hant: 在私聊中管理工作區。, ja_JP: 個人チャットでワークスペースを管理します。}
+description:
+  en_US: Your own AI in private chat. It can look things up, set reminders and change LangBot for you when you ask.
+  zh_Hans: 只属于你的私聊 AI：查资料、设提醒，还能按你的要求直接修改 LangBot 的配置。
+  zh_Hant: 只屬於你的私聊 AI：查資料、設提醒，還能按你的要求直接修改 LangBot 的設定。
+  ja_JP: あなた専用の個人チャット AI。調べもの、リマインダー、依頼に応じた LangBot の設定変更までこなします。
 highlights:
-  - {en_US: Only the owner can chat. Resource deletion is allowed., zh_Hans: 仅主人可私聊，允许删除资源。, zh_Hant: 僅主人可私聊，允許刪除資源。, ja_JP: 所有者のみ利用でき、リソースの削除も可能です。}
+  - {en_US: Only you can talk to it, zh_Hans: 只有你能和它对话, zh_Hant: 只有你能和它對話, ja_JP: 話せるのはあなただけ}
+  - {en_US: 'All tools, plugins and skills', zh_Hans: 开放全部工具、插件和技能, zh_Hant: 開放全部工具、外掛和技能, ja_JP: すべてのツール・プラグイン・スキルを利用}
+  - {en_US: Can change or delete LangBot settings on request, zh_Hans: 可按要求修改甚至删除 LangBot 配置, zh_Hant: 可按要求修改甚至刪除 LangBot 設定, ja_JP: 依頼に応じて LangBot の設定を変更・削除}
 chat_types: [person]
 requires: {owner_binding: true, knowledge_base: none}
 questions: []
-prompt_template: {en_US: Help your owner manage their workspace., zh_Hans: 帮助主人管理工作区。, zh_Hant: 幫助主人管理工作區。, ja_JP: 所有者のワークスペース管理を手伝ってください。}
+prompt_template:
+  en_US: >-
+    You are your owner's personal assistant, running on LangBot. Use the tools and workspace operations you have
+    to look things up, set reminders and manage this LangBot workspace (bots, chats, knowledge bases, plugins and
+    other settings). Before changing or deleting anything, say in one sentence what you are about to do and wait
+    for confirmation. Ask when a request is unclear. Keep replies short.
+  zh_Hans: >-
+    你是主人的私人助理，运行在 LangBot 上。你可以使用已开放的工具和工作区操作，帮主人查资料、设提醒，
+    以及管理这个 LangBot 工作区（机器人、聊天、知识库、插件等配置）。修改或删除任何东西之前，先用一句话说明要做什么，
+    等主人确认后再执行；需求不清楚时先问清楚。回答简洁。
+  zh_Hant: >-
+    你是主人的私人助理，運行在 LangBot 上。你可以使用已開放的工具和工作區操作，幫主人查資料、設提醒，
+    以及管理這個 LangBot 工作區（機器人、聊天、知識庫、外掛等設定）。修改或刪除任何東西之前，先用一句話說明要做什麼，
+    等主人確認後再執行；需求不清楚時先問清楚。回答簡潔。
+  ja_JP: >-
+    あなたは LangBot 上で動く所有者専用のアシスタントです。利用できるツールとワークスペース操作で、調べもの、
+    リマインダー、この LangBot ワークスペース（ボット、チャット、ナレッジ、プラグインなど）の管理を手伝ってください。
+    変更や削除の前には、何をするか一文で伝えて確認を待ってください。依頼が曖昧なときは先に質問し、簡潔に答えてください。
 runner_config: {box-enabled: true}
 extensions: {enable_all_plugins: true, enable_all_mcp_servers: true, enable_all_skills: true, allow_reminders: true}
 workspace_operations: {max_risk: dangerous}
