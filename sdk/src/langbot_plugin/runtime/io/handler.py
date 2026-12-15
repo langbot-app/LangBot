@@ -145,6 +145,43 @@ _TRANSFER_LOCKS: dict[tuple[str, str], tuple[threading.RLock, int]] = {}
 _ACTIVE_TRANSFER_HANDLERS: dict[tuple[str, str], weakref.ReferenceType[Any]] = {}
 
 
+def _inline_budget(value: Any, remaining: int, depth: int = 8) -> int:
+    """Conservatively bound both JSON bytes and work before running a serializer."""
+    # Charge every node for separators and traversal, even empty containers.
+    remaining -= 12
+    if remaining < 0 or depth == 0:
+        return -1
+    kind = type(value)
+    if value is None or kind is bool:
+        return remaining
+    if kind is str:
+        if len(value) > remaining:
+            return -1
+        return remaining - len(json.encoder.encode_basestring_ascii(value))
+    if kind is float or (kind is int and value.bit_length() <= 63):
+        return remaining - 24
+    if kind is ChunkStatus:
+        return remaining - 12
+    if kind is not list and kind is not dict:
+        return -1
+    if len(value) * 12 > remaining:
+        return -1
+    if kind is dict:
+        for key, item in value.items():
+            if type(key) is not str:
+                return -1
+            remaining = _inline_budget(key, remaining, depth - 1)
+            remaining = _inline_budget(item, remaining, depth - 1)
+            if remaining < 0:
+                return -1
+    else:
+        for item in value:
+            remaining = _inline_budget(item, remaining, depth - 1)
+            if remaining < 0:
+                return -1
+    return remaining
+
+
 class _StreamQueue(asyncio.Queue):
     """Bound legacy and negotiated streams by bytes as well as frame count."""
 
@@ -1088,13 +1125,25 @@ class Handler(abc.ABC):
         action_context: ActionEnvelopeContext | None = None,
         blocking_scope: str | None = None,
     ) -> str:
-        """Serialize protocol JSON outside the shared event loop."""
+        """Offload serialization unless a plain Core reply has bounded work."""
 
         serialize = lambda: json.dumps(  # noqa: E731
             payload.model_dump() if hasattr(payload, "model_dump") else payload
         )
         if blocking_scope == TRANSPORT_CONTROL_SCOPE:
             return await run_transport_control_work(serialize)
+        if (
+            self.inline_small_messages
+            and type(payload) is ActionResponse
+            and _inline_budget(vars(payload), _INLINE_MESSAGE_BYTES) >= 0
+        ):
+            started = perf.start()
+            encoded = serialize()
+            if started:
+                perf.record("rpc.encode_inline", started, rpc_id=payload.seq_id)
+            # A stream producer and a writable socket might never suspend.
+            await asyncio.sleep(0)
+            return encoded
         with blocking_work_scope(
             blocking_scope or self._message_blocking_scope(action_context),
         ):

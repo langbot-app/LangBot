@@ -1,4 +1,4 @@
-"""Opt-in decoding must preserve the bidirectional action protocol."""
+"""Opt-in codecs must preserve the bidirectional action protocol."""
 
 import asyncio
 import json
@@ -11,6 +11,71 @@ from langbot_plugin.entities.io.req import ActionRequest
 from langbot_plugin.entities.io.resp import ActionResponse
 from langbot_plugin.runtime.io import handler as rpc
 from tests.helpers.protocol import ProtocolConnection, ProtocolSession
+
+
+async def test_small_core_replies_preserve_wire_bytes_and_yield(monkeypatch):
+    handler = rpc.Handler(ProtocolConnection())
+    handler.inline_small_messages = True
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Small reply was sent to the executor")
+
+    monkeypatch.setattr(rpc, "run_blocking_with_backpressure", unexpected)
+    intervals = []
+    monkeypatch.setattr(rpc.perf, "start", lambda: 1)
+    monkeypatch.setattr(
+        rpc.perf, "record", lambda name, start, **kw: intervals.append(name)
+    )
+    reply = ActionResponse.success({"items": ["聊天", None, False, 1.5, 42, {}]})
+    for index in (None, 1):
+        reply.stream_index = index
+        ready = asyncio.Event()
+        asyncio.get_running_loop().call_soon(ready.set)
+        encoded = await handler._encode_message(reply)
+        assert ready.is_set()
+        assert encoded == json.dumps(reply.model_dump())
+        assert len(encoded.encode()) <= rpc._INLINE_MESSAGE_BYTES
+    assert intervals == ["rpc.encode_inline", "rpc.encode_inline"]
+
+
+async def test_unbounded_or_custom_messages_stay_off_the_event_loop(monkeypatch):
+    handler = rpc.Handler(ProtocolConnection())
+
+    async def offloaded(fn):
+        return "offloaded"
+
+    class CustomResponse(ActionResponse):
+        pass
+
+    monkeypatch.setattr(rpc, "run_blocking_with_backpressure", offloaded)
+    assert await handler._encode_message(ActionResponse.success({})) == "offloaded"
+    handler.inline_small_messages = True
+    cycle = []
+    cycle.append(cycle)
+    for message in (
+        ActionRequest.make_request(1, "test", {}),
+        CustomResponse.success({}),
+        ActionResponse.success({"v": "a" * 4096}),
+        ActionResponse.success({"v": "🥝" * 400}),
+        ActionResponse.success({"v": [None] * 512}),
+        ActionResponse.success({"v": 1 << 4096}),
+        ActionResponse.success({"v": object()}),
+        ActionResponse.success({"v": cycle}),
+        ActionResponse.error("a" * 4096),
+    ):
+        assert await handler._encode_message(message) == "offloaded"
+
+
+async def test_cancellation_at_inline_yield_does_not_send_a_frame():
+    conn = ProtocolConnection()
+    handler = rpc.Handler(conn)
+    handler.inline_small_messages = True
+    task = asyncio.create_task(handler._send_message(ActionResponse.success({})))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not conn.sent
 
 
 @pytest.mark.parametrize(

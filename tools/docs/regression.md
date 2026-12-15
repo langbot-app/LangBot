@@ -26,6 +26,10 @@ inbound context checks, including any executor wait. `rpc.server` starts after
 these checks. Join the receiver's spans by process, Run, direction, RPC hash
 and time window. Exclude truncated calls from whole-trip breakdowns and
 report timeouts and pairing coverage separately.
+`rpc.encode` includes executor waits or the inline path's scheduling yield.
+The nested `rpc.encode_inline` measures just the serialization of a bounded
+Core reply. Match its parent to count inline replies. Do not add its time to
+the enclosing encode span.
 `loop.ready_sample` measures how long a callback enqueued at the start of a ledger read waits
 for an event-loop turn. This is a scheduling sample. It overlaps the read and cannot be added
 to SQL time or used to estimate total suspension time.
