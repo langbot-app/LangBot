@@ -117,20 +117,27 @@ jobs:
           path: renderer-source
           sparse-checkout: renderer
           persist-credentials: false
+      - name: Run workflow full-stack tests
+        run: |
+          uv run --no-sync pytest tests/e2e/test_workflow_e2e.py \
+            --deselect=tests/e2e/test_workflow_e2e.py::test_renderer_onebot_image \
+            -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=workflow-e2e.xml
+          python tools/verify_junit.py workflow-e2e.xml
       - name: Start test renderer
+        id: renderer-start
         run: |
           source=renderer
           if [ ! -f "$source/Dockerfile" ]; then source=renderer-source/renderer; fi
           docker build -t workflow-test-renderer "$source"
           docker run -d --name workflow-test-renderer -p 127.0.0.1:18080:8080 workflow-test-renderer
           curl --fail --retry 15 --retry-all-errors --retry-delay 1 "$LANGBOT_TEST_RENDER_URL/healthz"
-      - name: Run Workflow and render full-stack E2E suite
+      - name: Run renderer full-stack tests
         run: |
-          uv run --no-sync pytest tests/e2e/test_workflow_e2e.py tests/e2e/test_render_plugin.py \
-            -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=workflow-e2e.xml
-          python tools/verify_junit.py workflow-e2e.xml
+          uv run --no-sync pytest tests/e2e/test_workflow_e2e.py::test_renderer_onebot_image tests/e2e/test_render_plugin.py \
+            -o xfail_strict=true -q --tb=short -rs --durations=10 --junitxml=renderer-e2e.xml
+          python tools/verify_junit.py renderer-e2e.xml
       - name: Check renderer logs
-        if: always()
+        if: ${{ !cancelled() && steps.renderer-start.outcome == 'success' }}
         run: |
           docker logs workflow-test-renderer > renderer.log 2>&1
           uv run --no-sync python -m tools.runners.log_scan --input renderer.log --allowlist tools/log_scan_allowlist.yaml --output .qa/renderer-log-scan
@@ -138,7 +145,9 @@ jobs:
         if: always()
         with:
           name: workflow-e2e
-          path: workflow-e2e.xml
+          path: |
+            workflow-e2e.xml
+            renderer-e2e.xml
           if-no-files-found: warn
 
   workflow-webui-e2e:
