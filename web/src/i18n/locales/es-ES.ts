@@ -348,7 +348,8 @@ const esES = {
     },
     members: {
       title: 'Miembros',
-      description: 'Invita a personas y elige qué puede hacer cada una',
+      description:
+        'Servicios externos que usa este espacio de trabajo, como la búsqueda web y el renderizado de mensajes',
     },
     sandbox: {
       title: 'Entorno de ejecución',
@@ -436,6 +437,7 @@ const esES = {
     saved: 'Guardado',
     saveFailed: 'No se pudo guardar',
     saveBeforeTest: 'Guarda antes de probar',
+    testButton: 'Probar',
     search: {
       title: 'Búsqueda web',
       description:
@@ -453,12 +455,52 @@ const esES = {
         'Hay una clave guardada; si escribes una nueva, la reemplaza',
       apiKeyKeep: 'Déjalo vacío para conservarla',
       test: 'Probar conexión',
-      testButton: 'Probar',
       testHelp: 'Hace una búsqueda real con la configuración guardada',
       testSpaceHelp:
         'Hace una búsqueda real con la configuración guardada y consume los créditos de una búsqueda',
       testPassed: 'El servicio de búsqueda funciona',
       testFailed: 'La prueba falló',
+    },
+    render: {
+      title: 'Renderizado de mensajes',
+      description:
+        'El servicio que usan la conversión de mensajes del bot, los flujos de trabajo y los plugins para convertir texto o HTML en imágenes',
+      provider: 'Servicio de renderizado',
+      auto: 'Automático',
+      space: 'LangBot Space',
+      custom: 'Autoalojado',
+      off: 'Desactivado',
+      autoHelp:
+        'Usa el renderizador de la instancia si hay uno configurado; si no, Space cuando hay una cuenta de LangBot iniciada',
+      spaceHelp:
+        'Renderiza a través de la pasarela de LangBot Models; cada imagen consume 0,01 créditos y requiere una cuenta de LangBot',
+      customHelp:
+        'Usa tu propio langbot-renderer, como el que inicia docker compose --profile all',
+      offHelp:
+        'Sin servicio de renderizado: el texto a imagen usa el dibujo integrado y el renderizado HTML no está disponible',
+      url: 'URL del servicio',
+      urlHelp: 'URL base del renderizador, sin /v1/render',
+      token: 'Token de acceso',
+      tokenHelp: 'Obligatorio si el renderizador define RENDERER_TOKEN',
+      tokenSaved:
+        'Hay un token guardado; cambiar la URL o escribir uno nuevo lo reemplaza',
+      tokenOptional: 'Opcional',
+      test: 'Probar conexión',
+      testSpaceHelp:
+        'Renderiza una imagen pequeña con Space y consume 0,01 créditos',
+      testCustomHelp: 'Llama a /healthz del servicio guardado',
+      testOffHelp:
+        'No hay ningún servicio que probar mientras está desactivado',
+      testPassed: 'El servicio de renderizado funciona',
+      testFailed: 'La prueba falló',
+      errors: {
+        needsAccount:
+          'Inicia sesión con una cuenta de LangBot en Cuenta para renderizar con Space',
+        noCredits: 'La cuenta de LangBot no tiene créditos suficientes',
+        unavailable:
+          'El servicio de renderizado no está disponible; revisa la URL o inténtalo más tarde',
+        unauthorized: 'El servicio de renderizado rechazó el token de acceso',
+      },
     },
   },
   workspaceTimezone: {

@@ -303,7 +303,7 @@ const zhHans = {
   workspaceSettings: {
     services: {
       title: '服务',
-      description: '工作区调用的外部服务，例如联网搜索',
+      description: '工作区调用的外部服务，例如联网搜索和消息渲染',
     },
     preferences: '偏好',
     seats: '已用 {{used}} / {{max}} 席位',
@@ -395,6 +395,7 @@ const zhHans = {
     saved: '已保存',
     saveFailed: '保存失败',
     saveBeforeTest: '请先保存，再测试连接',
+    testButton: '测试',
     search: {
       title: '联网搜索',
       description: '助手、Agent 和工作流联网搜索时使用的服务',
@@ -408,11 +409,44 @@ const zhHans = {
       apiKeySaved: '已保存一个 key；填写新的 key 会替换它',
       apiKeyKeep: '留空则保持不变',
       test: '测试连接',
-      testButton: '测试',
       testHelp: '会用已保存的设置真实搜索一次',
       testSpaceHelp: '会用已保存的设置真实搜索一次，按一次搜索扣积分',
       testPassed: '搜索服务可用',
       testFailed: '测试失败',
+    },
+    render: {
+      title: '消息渲染',
+      description:
+        '机器人“消息转换”、工作流和插件把文字或 HTML 渲染成图片时使用的服务',
+      provider: '渲染服务',
+      auto: '自动',
+      space: 'LangBot Space',
+      custom: '自部署',
+      off: '关闭',
+      autoHelp: '实例配置了渲染服务时用它，否则在登录 LangBot 账号后使用 Space',
+      spaceHelp:
+        '通过 LangBot Models 网关渲染，每张图扣 0.01 积分，需要登录 LangBot 账号',
+      customHelp:
+        '使用自己部署的 langbot-renderer，例如 docker compose --profile all 启动的服务',
+      offHelp: '不使用渲染服务：文本转图片改用内置绘制，HTML 渲染不可用',
+      url: '服务地址',
+      urlHelp: 'renderer 的根地址，不含 /v1/render',
+      token: '访问令牌',
+      tokenHelp: 'renderer 设置了 RENDERER_TOKEN 时填写',
+      tokenSaved: '已保存一个令牌；修改地址或填写新令牌会替换它',
+      tokenOptional: '可选',
+      test: '测试连接',
+      testSpaceHelp: '会用 Space 渲染一张小图，扣 0.01 积分',
+      testCustomHelp: '会请求已保存服务的 /healthz',
+      testOffHelp: '关闭时没有可测试的服务',
+      testPassed: '渲染服务可用',
+      testFailed: '测试失败',
+      errors: {
+        needsAccount: '需要先在“账户”中登录 LangBot 账号，才能使用 Space 渲染',
+        noCredits: 'LangBot 账号积分不足',
+        unavailable: '渲染服务暂时不可用，请检查地址或稍后再试',
+        unauthorized: '渲染服务拒绝了访问令牌',
+      },
     },
   },
   workspaceTimezone: {

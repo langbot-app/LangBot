@@ -338,7 +338,8 @@ const jaJP = {
   workspaceSettings: {
     services: {
       title: 'サービス',
-      description: 'ワークスペースが呼び出す外部サービス（Web 検索など）',
+      description:
+        'ワークスペースが呼び出す外部サービス（Web 検索やメッセージのレンダリングなど）',
     },
     preferences: '基本設定',
     seats: '{{used}} / {{max}} 席使用中',
@@ -435,6 +436,7 @@ const jaJP = {
     saved: '保存しました',
     saveFailed: '保存できませんでした',
     saveBeforeTest: 'テストの前に保存してください',
+    testButton: 'テスト',
     search: {
       title: 'Web 検索',
       description: 'アシスタント、Agent、ワークフローが Web 検索に使うサービス',
@@ -449,12 +451,51 @@ const jaJP = {
       apiKeySaved: 'キーは保存済みです。新しいキーを入力すると置き換わります',
       apiKeyKeep: '空欄のままなら変更しません',
       test: '接続テスト',
-      testButton: 'テスト',
       testHelp: '保存済みの設定で実際に 1 回検索します',
       testSpaceHelp:
         '保存済みの設定で実際に 1 回検索し、1 回分のクレジットを消費します',
       testPassed: '検索サービスは利用可能です',
       testFailed: 'テストに失敗しました',
+    },
+    render: {
+      title: 'メッセージのレンダリング',
+      description:
+        'ボットのメッセージ変換、ワークフロー、プラグインがテキストや HTML を画像にするときに使うサービス',
+      provider: 'レンダリングサービス',
+      auto: '自動',
+      space: 'LangBot Space',
+      custom: 'セルフホスト',
+      off: 'オフ',
+      autoHelp:
+        'インスタンスにレンダラーが設定されていればそれを使い、なければ LangBot アカウントにログインしている場合に Space を使います',
+      spaceHelp:
+        'LangBot Models ゲートウェイでレンダリングし、画像 1 枚ごとに 0.01 クレジットを消費します。LangBot アカウントが必要です',
+      customHelp:
+        '自分でデプロイした langbot-renderer（docker compose --profile all で起動したものなど）を使います',
+      offHelp:
+        'レンダリングサービスを使いません。テキストの画像化は組み込みの描画になり、HTML のレンダリングは使えません',
+      url: 'サービス URL',
+      urlHelp: 'レンダラーのベース URL（/v1/render は含めない）',
+      token: 'アクセストークン',
+      tokenHelp: 'レンダラーで RENDERER_TOKEN を設定している場合に入力します',
+      tokenSaved:
+        'トークンは保存済みです。URL を変えるか新しいトークンを入力すると置き換わります',
+      tokenOptional: '任意',
+      test: '接続テスト',
+      testSpaceHelp:
+        'Space で小さな画像を 1 枚レンダリングし、0.01 クレジットを消費します',
+      testCustomHelp: '保存済みサービスの /healthz を呼び出します',
+      testOffHelp: 'オフの間はテストするサービスがありません',
+      testPassed: 'レンダリングサービスは利用可能です',
+      testFailed: 'テストに失敗しました',
+      errors: {
+        needsAccount:
+          'Space でレンダリングするには「アカウント」で LangBot アカウントにログインしてください',
+        noCredits: 'LangBot アカウントのクレジットが不足しています',
+        unavailable:
+          'レンダリングサービスを利用できません。URL を確認するか、しばらくしてから再試行してください',
+        unauthorized: 'レンダリングサービスがアクセストークンを拒否しました',
+      },
     },
   },
   workspaceTimezone: {

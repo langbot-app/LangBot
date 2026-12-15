@@ -338,7 +338,8 @@ const viVN = {
     },
     members: {
       title: 'Thành viên',
-      description: 'Mời mọi người và chọn quyền của từng người',
+      description:
+        'Các dịch vụ bên ngoài mà không gian làm việc gọi đến, ví dụ tìm kiếm web và kết xuất tin nhắn',
     },
     sandbox: {
       title: 'Môi trường thực thi',
@@ -425,6 +426,7 @@ const viVN = {
     saved: 'Đã lưu',
     saveFailed: 'Không lưu được',
     saveBeforeTest: 'Hãy lưu trước khi kiểm tra',
+    testButton: 'Kiểm tra',
     search: {
       title: 'Tìm kiếm web',
       description:
@@ -440,12 +442,50 @@ const viVN = {
       apiKeySaved: 'Đã lưu một key; nhập key mới sẽ thay thế key đó',
       apiKeyKeep: 'Để trống để giữ nguyên',
       test: 'Kiểm tra kết nối',
-      testButton: 'Kiểm tra',
       testHelp: 'Tìm kiếm thật một lần với cài đặt đã lưu',
       testSpaceHelp:
         'Tìm kiếm thật một lần với cài đặt đã lưu và trừ tín dụng cho một lần tìm kiếm',
       testPassed: 'Dịch vụ tìm kiếm hoạt động',
       testFailed: 'Kiểm tra thất bại',
+    },
+    render: {
+      title: 'Kết xuất tin nhắn',
+      description:
+        'Dịch vụ mà tính năng chuyển đổi tin nhắn của bot, quy trình làm việc và plugin dùng để chuyển văn bản hoặc HTML thành hình ảnh',
+      provider: 'Dịch vụ kết xuất',
+      auto: 'Tự động',
+      space: 'LangBot Space',
+      custom: 'Tự triển khai',
+      off: 'Tắt',
+      autoHelp:
+        'Dùng trình kết xuất của phiên bản nếu đã cấu hình, nếu không thì dùng Space khi đã đăng nhập tài khoản LangBot',
+      spaceHelp:
+        'Kết xuất qua cổng LangBot Models; mỗi ảnh trừ 0,01 tín dụng và cần tài khoản LangBot',
+      customHelp:
+        'Dùng langbot-renderer do bạn tự triển khai, ví dụ dịch vụ khởi động bằng docker compose --profile all',
+      offHelp:
+        'Không dùng dịch vụ kết xuất: chuyển văn bản thành ảnh dùng cách vẽ tích hợp, không kết xuất được HTML',
+      url: 'URL dịch vụ',
+      urlHelp: 'URL gốc của trình kết xuất, không gồm /v1/render',
+      token: 'Token truy cập',
+      tokenHelp: 'Cần điền nếu trình kết xuất đặt RENDERER_TOKEN',
+      tokenSaved:
+        'Đã lưu một token; đổi URL hoặc nhập token mới sẽ thay thế nó',
+      tokenOptional: 'Không bắt buộc',
+      test: 'Kiểm tra kết nối',
+      testSpaceHelp: 'Kết xuất một ảnh nhỏ qua Space và trừ 0,01 tín dụng',
+      testCustomHelp: 'Gọi /healthz của dịch vụ đã lưu',
+      testOffHelp: 'Không có dịch vụ nào để kiểm tra khi đang tắt',
+      testPassed: 'Dịch vụ kết xuất hoạt động',
+      testFailed: 'Kiểm tra thất bại',
+      errors: {
+        needsAccount:
+          'Hãy đăng nhập tài khoản LangBot trong mục Tài khoản để kết xuất bằng Space',
+        noCredits: 'Tài khoản LangBot không đủ tín dụng',
+        unavailable:
+          'Dịch vụ kết xuất hiện không khả dụng; hãy kiểm tra URL hoặc thử lại sau',
+        unauthorized: 'Dịch vụ kết xuất đã từ chối token truy cập',
+      },
     },
   },
   workspaceTimezone: {

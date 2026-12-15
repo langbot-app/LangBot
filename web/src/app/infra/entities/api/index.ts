@@ -1586,6 +1586,16 @@ export interface SearchServiceSettings {
   };
 }
 
+/** `null` lets Core choose: the instance renderer, else Space when logged in (always Space on Cloud). */
+export type RenderServiceProvider = 'space' | 'custom' | 'off' | null;
+
+/** The renderer the Workspace uses; the token is never returned, only `***`. */
+export interface RenderServiceSettings {
+  services: {
+    render: { provider: RenderServiceProvider; url: string; token: string };
+  };
+}
+
 export interface AssistantRecordSettings {
   /** 0 keeps them until they are deleted. */
   retention_days: number;

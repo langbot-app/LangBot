@@ -303,7 +303,7 @@ const zhHant = {
   workspaceSettings: {
     services: {
       title: '服務',
-      description: '工作區呼叫的外部服務，例如聯網搜尋',
+      description: '工作區呼叫的外部服務，例如聯網搜尋和訊息渲染',
     },
     preferences: '偏好',
     seats: '已用 {{used}} / {{max}} 席位',
@@ -395,6 +395,7 @@ const zhHant = {
     saved: '已儲存',
     saveFailed: '儲存失敗',
     saveBeforeTest: '請先儲存，再測試連線',
+    testButton: '測試',
     search: {
       title: '聯網搜尋',
       description: '助手、Agent 和工作流程聯網搜尋時使用的服務',
@@ -408,11 +409,45 @@ const zhHant = {
       apiKeySaved: '已儲存一個 key；填寫新的 key 會取代它',
       apiKeyKeep: '留空則保持不變',
       test: '測試連線',
-      testButton: '測試',
       testHelp: '會用已儲存的設定實際搜尋一次',
       testSpaceHelp: '會用已儲存的設定實際搜尋一次，按一次搜尋扣點數',
       testPassed: '搜尋服務可用',
       testFailed: '測試失敗',
+    },
+    render: {
+      title: '訊息渲染',
+      description:
+        '機器人「訊息轉換」、工作流程和外掛把文字或 HTML 渲染成圖片時使用的服務',
+      provider: '渲染服務',
+      auto: '自動',
+      space: 'LangBot Space',
+      custom: '自行部署',
+      off: '關閉',
+      autoHelp: '實例設定了渲染服務時用它，否則在登入 LangBot 帳號後使用 Space',
+      spaceHelp:
+        '透過 LangBot Models 閘道渲染，每張圖扣 0.01 點數，需要登入 LangBot 帳號',
+      customHelp:
+        '使用自行部署的 langbot-renderer，例如 docker compose --profile all 啟動的服務',
+      offHelp: '不使用渲染服務：文字轉圖片改用內建繪製，HTML 渲染不可用',
+      url: '服務位址',
+      urlHelp: 'renderer 的根位址，不含 /v1/render',
+      token: '存取權杖',
+      tokenHelp: 'renderer 設定了 RENDERER_TOKEN 時填寫',
+      tokenSaved: '已儲存一個權杖；修改位址或填寫新權杖會取代它',
+      tokenOptional: '選填',
+      test: '測試連線',
+      testSpaceHelp: '會用 Space 渲染一張小圖，扣 0.01 點數',
+      testCustomHelp: '會請求已儲存服務的 /healthz',
+      testOffHelp: '關閉時沒有可測試的服務',
+      testPassed: '渲染服務可用',
+      testFailed: '測試失敗',
+      errors: {
+        needsAccount:
+          '需要先在「帳戶」中登入 LangBot 帳號，才能使用 Space 渲染',
+        noCredits: 'LangBot 帳號點數不足',
+        unavailable: '渲染服務暫時無法使用，請檢查位址或稍後再試',
+        unauthorized: '渲染服務拒絕了存取權杖',
+      },
     },
   },
   workspaceTimezone: {

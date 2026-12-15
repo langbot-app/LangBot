@@ -332,7 +332,8 @@ const enUS = {
   workspaceSettings: {
     services: {
       title: 'Services',
-      description: 'External services this Workspace calls, such as web search',
+      description:
+        'External services this Workspace calls, such as web search and message rendering',
     },
     preferences: 'Preferences',
     seats: '{{used}} / {{max}} seats',
@@ -427,6 +428,7 @@ const enUS = {
     saved: 'Saved',
     saveFailed: 'Could not save',
     saveBeforeTest: 'Save before testing',
+    testButton: 'Test',
     search: {
       title: 'Web search',
       description:
@@ -442,12 +444,51 @@ const enUS = {
       apiKeySaved: 'A key is saved; entering a new one replaces it',
       apiKeyKeep: 'Leave empty to keep it',
       test: 'Test connection',
-      testButton: 'Test',
       testHelp: 'Runs one real search with the saved settings',
       testSpaceHelp:
         'Runs one real search with the saved settings and uses credits for one search',
       testPassed: 'Search service is working',
       testFailed: 'Test failed',
+    },
+    render: {
+      title: 'Message rendering',
+      description:
+        'The service bot message conversion, workflows and plugins use to render text or HTML as images',
+      provider: 'Render service',
+      auto: 'Automatic',
+      space: 'LangBot Space',
+      custom: 'Self-hosted',
+      off: 'Off',
+      autoHelp:
+        'Uses the instance renderer if one is configured, otherwise Space once a LangBot account is logged in',
+      spaceHelp:
+        'Renders through the LangBot Models gateway; each image uses 0.01 credits and needs a LangBot account',
+      customHelp:
+        'Uses your own langbot-renderer, such as the one started by docker compose --profile all',
+      offHelp:
+        'No render service: text-to-image falls back to built-in drawing and HTML rendering is unavailable',
+      url: 'Service URL',
+      urlHelp: 'Base URL of the renderer, without /v1/render',
+      token: 'Access token',
+      tokenHelp: 'Required if the renderer sets RENDERER_TOKEN',
+      tokenSaved:
+        'A token is saved; changing the URL or entering a new token replaces it',
+      tokenOptional: 'Optional',
+      test: 'Test connection',
+      testSpaceHelp:
+        'Renders one small image through Space and uses 0.01 credits',
+      testCustomHelp: 'Calls /healthz on the saved service',
+      testOffHelp: 'There is no service to test while it is off',
+      testPassed: 'Render service is working',
+      testFailed: 'Test failed',
+      errors: {
+        needsAccount:
+          'Log in to a LangBot account under Account to render with Space',
+        noCredits: 'The LangBot account does not have enough credits',
+        unavailable:
+          'The render service is unavailable; check the URL or try again later',
+        unauthorized: 'The render service rejected the access token',
+      },
     },
   },
   workspaceTimezone: {
