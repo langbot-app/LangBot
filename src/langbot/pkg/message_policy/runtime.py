@@ -267,6 +267,7 @@ class MessagePolicyRuntime:
             return FilterVerdict(allowed=True)
         if not message.strip():
             return FilterVerdict(allowed=True)
+        original = message
         for content_filter in self.filter_chain:
             if filter_entities.EnableStage.PRE not in content_filter.enable_stages:
                 continue
@@ -282,7 +283,7 @@ class MessagePolicyRuntime:
                 )
             if result.level == filter_entities.ResultLevel.PASS:
                 message = result.replacement
-        return FilterVerdict(allowed=True, text=message, rewritten=True)
+        return FilterVerdict(allowed=True, text=message, rewritten=message != original)
 
     async def filter_outbound(self, query: pipeline_query.Query, message: str) -> FilterVerdict:
         """Check an outgoing text. Masked text passes; only a BLOCK stops it."""
@@ -290,6 +291,7 @@ class MessagePolicyRuntime:
 
         if self.policy['safety']['content-filter']['scope'] == 'income-msg':
             return FilterVerdict(allowed=True)
+        original = message
         message = message.strip()
         for content_filter in self.filter_chain:
             if filter_entities.EnableStage.POST not in content_filter.enable_stages:
@@ -304,7 +306,7 @@ class MessagePolicyRuntime:
                 )
             if result.level in (filter_entities.ResultLevel.PASS, filter_entities.ResultLevel.MASKED):
                 message = result.replacement
-        return FilterVerdict(allowed=True, text=message, rewritten=True)
+        return FilterVerdict(allowed=True, text=message, rewritten=message != original)
 
     # ---------------------------------------------------------------- long text
 
