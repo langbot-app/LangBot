@@ -154,6 +154,7 @@ class RepositoryTests(unittest.TestCase):
             # Core-side integration surface, not all unrelated Core modules.
             consumer_paths = {
                 'plugins-runner-tests.yml': {
+                    'scripts/gates/check_agent_mutations.py',
                     'src/langbot/pkg/agent/**',
                     'src/langbot/pkg/box/**',
                     'src/langbot/pkg/pipeline/**',
