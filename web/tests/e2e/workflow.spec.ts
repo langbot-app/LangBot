@@ -74,7 +74,6 @@ async function mockWorkflow(page: Page, graph: object) {
     uuid: 'workflow-1',
     name: 'Community helper',
     description: '',
-    is_enabled: true,
     timezone: 'UTC',
     graph,
   };

@@ -1524,7 +1524,6 @@ test('the open page goes along with a message, and a draft grows on the canvas',
     uuid: 'wf-1',
     name: 'Customer flow',
     emoji: '🧭',
-    is_enabled: false,
     timezone: 'UTC',
     graph: {
       nodes: [
@@ -1697,7 +1696,6 @@ test('what the assistant built is shown whole, and stopping always frees the can
     uuid: 'wf-1',
     name: 'Customer flow',
     emoji: '🧭',
-    is_enabled: false,
     timezone: 'UTC',
     graph: { nodes: [start], edges: [] as object[] },
   };
@@ -1832,7 +1830,6 @@ test('the canvas is free again even when stopping fails', async ({ page }) => {
           workflow: {
             uuid: 'wf-1',
             name: 'Customer flow',
-            is_enabled: false,
             timezone: 'UTC',
             graph: {
               nodes: [

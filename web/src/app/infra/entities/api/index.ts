@@ -1348,7 +1348,6 @@ export interface Workflow {
   name: string;
   description?: string | null;
   emoji?: string | null;
-  is_enabled?: boolean;
   timezone?: string;
   triggers?: WorkflowTrigger[];
   graph: WorkflowGraph;
@@ -1361,7 +1360,6 @@ export interface WorkflowSummary {
   name: string;
   description?: string | null;
   emoji?: string | null;
-  is_enabled?: boolean;
   /** Event patterns a bot route can send to this workflow. */
   event_patterns?: string[];
   step_count?: number;
@@ -1525,7 +1523,6 @@ export interface CreateWorkflowRequest {
   name: string;
   description?: string;
   emoji?: string;
-  is_enabled?: boolean;
   timezone?: string;
   graph?: WorkflowGraph;
 }
@@ -1534,7 +1531,6 @@ export interface UpdateWorkflowRequest {
   name?: string;
   description?: string;
   emoji?: string;
-  is_enabled?: boolean;
   graph?: WorkflowGraph;
   triggers?: WorkflowTrigger[];
   timezone?: string;

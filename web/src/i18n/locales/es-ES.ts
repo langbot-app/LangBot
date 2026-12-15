@@ -6024,7 +6024,7 @@ const esES = {
       share: 'Compartir en el mercado de plantillas',
       useTitle: 'Usar una plantilla de flujo',
       useHint:
-        'Crea un flujo desactivado en este espacio de trabajo con los modelos ya elegidos. Revísalo y actívalo.',
+        'Crea un flujo en este espacio de trabajo con los modelos ya elegidos. Revísalo y vincúlalo a un bot.',
       createFromTemplate: 'Crear flujo',
       created: 'Flujo «{{name}}» creado',
       notFound: 'La plantilla no existe o fue retirada',

@@ -810,12 +810,6 @@ def test_workflow_command_and_webhook_triggers(
                     assert ok['status'] == 'completed', ok
                     await _wait_peer_text(peer, 'hook Release 1.0', actions=('send_group_msg', 'send_msg'))
 
-                    # Disabling the workflow immediately turns off its webhook endpoint.
-                    _data(await aclient.put(f'{WORKFLOWS}/{hook_uuid}', headers=owner, json={'is_enabled': False}))
-                    assert (
-                        await aclient.post(f'{hook_path}/{hook_secret}', json={'title': 'After disable'})
-                    ).status_code == 404
-
         asyncio.run(_drive())
     finally:
         for wf_uuid in created_workflows:
@@ -908,17 +902,7 @@ def test_workflow_schedule_trigger_bridge_e2e(
         wf_execs = _data(client.get(f'{WORKFLOWS}/{bot_wf_uuid}/executions', headers=owner))['executions']
         assert any(row['status'] == 'completed' and row['trigger'] == 'schedule' for row in wf_execs), wf_execs
 
-        # Disabling archives the projected schedule; re-enabling reactivates it; deleting archives it.
-        _data(client.put(f'{WORKFLOWS}/{bot_wf_uuid}', headers=owner, json={'is_enabled': False}))
-        active_ids = {row['uuid'] for row in _data(client.get(SCHEDULES, headers=owner))['schedules']}
-        assert schedule_uuid not in active_ids
-        archived = _data(client.get(f'{SCHEDULES}/{schedule_uuid}', headers=owner))
-        assert archived['status'] == 'archived', archived
-
-        _data(client.put(f'{WORKFLOWS}/{bot_wf_uuid}', headers=owner, json={'is_enabled': True}))
-        reactivated = _data(client.get(f'{SCHEDULES}/{schedule_uuid}', headers=owner))
-        assert reactivated['status'] == 'active', reactivated
-
+        # Deleting the workflow archives its projected schedule.
         _data(client.delete(f'{WORKFLOWS}/{bot_wf_uuid}', headers=owner))
         bot_wf_uuid = None
         after_delete = _data(client.get(f'{SCHEDULES}/{schedule_uuid}', headers=owner))

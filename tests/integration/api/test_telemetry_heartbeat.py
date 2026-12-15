@@ -39,19 +39,13 @@ async def test_scoped_heartbeat_counts_at_receiver(manager_pair, monkeypatch):  
     for ws, kind in ((WORKSPACE_A, 'agent'), (WORKSPACE_B, 'event_processor')):
         async with writer.tenant_uow(ws) as uow:
             await uow.execute(sa.insert(Agent).values(uuid=ws, workspace_uuid=ws, name='same', kind=kind))
-            await uow.execute(
-                sa.insert(Workflow).values(
-                    uuid=ws, workspace_uuid=ws, name='same', graph={}, is_enabled=ws == WORKSPACE_A
-                )
-            )
+            await uow.execute(sa.insert(Workflow).values(uuid=ws, workspace_uuid=ws, name='same', graph={}))
     received = await _deliver_heartbeats(monkeypatch, reader)
     for payload in received:
         features = payload['features']
-        observed = tuple(
-            features[key]
-            for key in ('agent_count', 'event_processor_count', 'workflow_count', 'workflow_enabled_count')
-        )
-        assert observed == ((1, 0, 1, 1) if payload['workspace_uuid'] == WORKSPACE_A else (0, 1, 1, 0))
+        observed = tuple(features[key] for key in ('agent_count', 'event_processor_count', 'workflow_count'))
+        assert observed == ((1, 0, 1) if payload['workspace_uuid'] == WORKSPACE_A else (0, 1, 1))
+        assert 'workflow_enabled_count' not in features
 
 
 async def _deliver_heartbeats(monkeypatch, persistence):

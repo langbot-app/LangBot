@@ -2800,7 +2800,7 @@ class RuntimeBot:
         from ..workflow.triggers import accepts_event
 
         workflow = await self.ap.workflow_service.get_workflow(self.execution_context, workflow_uuid)
-        if not workflow or not workflow.get('is_enabled', True) or not accepts_event(workflow, event.type):
+        if not workflow or not accepts_event(workflow, event.type):
             return None
         return await self._dispatch_eba_workflow(
             event,
@@ -2830,8 +2830,8 @@ class RuntimeBot:
         reason = None
         is_message = isinstance(event, platform_events.MessageReceivedEvent)
         workflow = await self.ap.workflow_service.get_workflow(self.execution_context, target_uuid)
-        if not workflow or not workflow.get('is_enabled', True):
-            failure_code, reason = 'processor_not_found', 'Workflow not found or disabled'
+        if not workflow:
+            failure_code, reason = 'processor_not_found', 'Workflow not found'
         elif command is None and not accepts_event(workflow, event.type):
             failure_code, reason = 'processor_incompatible', 'Workflow has no trigger for this event'
         if failure_code is None:

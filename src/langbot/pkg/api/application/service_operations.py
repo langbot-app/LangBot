@@ -1254,7 +1254,7 @@ class WorkflowGetInput(WorkflowInput):
 
 
 class WorkflowCreateInput(Input):
-    workflow_data: dict = Field(description='name, description, emoji, graph, timezone and is_enabled; all optional')
+    workflow_data: dict = Field(description='name, description, emoji, graph and timezone; all optional')
     include_secret: bool = False
 
 

@@ -164,12 +164,12 @@ async def test_saving_reports_who_changed_which_step_types(service):
     }
     usage._workspaces.clear()
 
-    await service.update_workflow(person, workflow_uuid, {'is_enabled': False})
+    # A legacy on/off field is ignored and saves nothing.
     await service.update_workflow(person, workflow_uuid, {'is_enabled': False})
     await service.copy_workflow(person, workflow_uuid)
     await service.delete_workflow(person, workflow_uuid)
     saves = {key[1:]: count for key, count in counted('workspace-a').items() if key[0] == 'workflow.save'}
-    assert saves == {('disable', 'webui'): 1, ('copy', 'webui'): 1, ('delete', 'webui'): 1}
+    assert saves == {('copy', 'webui'): 1, ('delete', 'webui'): 1}
 
 
 def test_step_details_are_known_codes_only():

@@ -5894,7 +5894,7 @@ const viVN = {
       share: 'Chia sẻ lên chợ mẫu',
       useTitle: 'Dùng mẫu quy trình',
       useHint:
-        'Tạo một quy trình đang tắt trong không gian làm việc này, mô hình đã được chọn sẵn. Kiểm tra rồi bật lên.',
+        'Tạo một quy trình trong không gian làm việc này, mô hình đã được chọn sẵn. Kiểm tra rồi gắn vào bot.',
       createFromTemplate: 'Tạo quy trình',
       created: 'Đã tạo quy trình “{{name}}”',
       notFound: 'Mẫu không tồn tại hoặc đã bị gỡ',

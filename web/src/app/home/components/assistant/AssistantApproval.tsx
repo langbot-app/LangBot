@@ -32,7 +32,7 @@ interface PreviewStep {
 export interface WorkflowPreviewData {
   name: string;
   updates: boolean;
-  is_enabled: boolean;
+  in_use?: boolean;
   operations: string[];
   steps: PreviewStep[];
 }
@@ -108,7 +108,7 @@ export function WorkflowPreview({
         <Badge variant="secondary" className="font-normal">
           {t(
             data.updates
-              ? data.is_enabled
+              ? data.in_use
                 ? 'assistant.workflow.updatesLive'
                 : 'assistant.workflow.updates'
               : 'assistant.workflow.creates',

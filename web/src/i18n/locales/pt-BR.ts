@@ -6027,7 +6027,7 @@ const ptBR = {
       share: 'Compartilhar na loja de templates',
       useTitle: 'Usar um template de fluxo de trabalho',
       useHint:
-        'Cria um fluxo de trabalho desativado neste espaço de trabalho com os modelos escolhidos para você. Revise e depois ative.',
+        'Cria um fluxo de trabalho neste espaço de trabalho com os modelos escolhidos para você. Revise e depois vincule a um bot.',
       createFromTemplate: 'Criar fluxo de trabalho',
       created: 'Fluxo de trabalho “{{name}}” criado',
       notFound: 'Este template não existe ou foi removido',

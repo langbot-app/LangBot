@@ -46,7 +46,6 @@ async def _workspace_agent_kind_counts(persistence: PersistenceManager, workspac
         workflows = persistence_workflow.Workflow
         for key, model, condition in (
             ('workflow', workflows, sqlalchemy.true()),
-            ('workflow_enabled', workflows, workflows.is_enabled.is_(True)),
             ('workflow_table', persistence_workflow.WorkflowTable, sqlalchemy.true()),
         ):
             statement = sqlalchemy.select(sqlalchemy.func.count()).select_from(model).where(condition)
@@ -101,7 +100,6 @@ async def workspace_counts(persistence: PersistenceManager, workspace_uuid: str)
             ('agent', 0),
             ('event_processor', 0),
             ('workflow', -1),
-            ('workflow_enabled', -1),
             ('workflow_table', -1),
             *((key, -1) for key in _SCHEDULE_COUNTS),
         )
