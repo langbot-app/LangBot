@@ -421,6 +421,13 @@ const viVN = {
     keepHelp: 'Các cuộc hội thoại và bản ghi cũ hơn sẽ bị xóa mỗi giờ.',
     exportLabel: 'Xuất bản ghi',
   },
+  renderTemplate: {
+    label: 'Mẫu',
+    builtIn: 'Tích hợp',
+    custom: 'Tùy chỉnh',
+    reset: 'Khôi phục mẫu tích hợp',
+    help: 'Biến: {{variables}}. Trang không chạy JavaScript và không tải được tài nguyên bên ngoài; mẫu có chiều cao cố định sẽ không được chia trang.',
+  },
   workspaceServices: {
     loadFailed: 'Không tải được cài đặt dịch vụ',
     saved: 'Đã lưu',
@@ -2058,18 +2065,29 @@ const viVN = {
           wait: 'Chờ',
         },
         long: {
-          title: 'Văn bản dài',
-          none: 'Giữ nguyên',
+          title: 'Chuyển đổi tin nhắn',
+          none: 'Không đổi',
           summary: 'Trên {{threshold}} ký tự: {{strategy}}',
+          summaryAll: 'Mọi câu trả lời văn bản: {{strategy}}',
           when: 'Trên',
-          chars: 'ký tự:',
+          chars: 'ký tự',
+          zeroMeansAll: 'Nhập 0 để chuyển đổi mọi câu trả lời văn bản',
           strategy: {
-            none: 'Giữ nguyên',
-            forward: 'Chuyển tiếp gộp',
-            image: 'Chuyển thành ảnh',
+            none: 'Không đổi',
+            image: 'Hình ảnh',
+            html: 'Mẫu HTML',
+            forward: 'Gộp chuyển tiếp',
           },
-          font: 'Đường dẫn phông chữ ảnh',
-          fontPlaceholder: 'Để trống dùng phông mặc định',
+          hint: {
+            image:
+              'Kết xuất Markdown của câu trả lời thành thẻ hình ảnh bằng dịch vụ kết xuất trong cài đặt không gian làm việc',
+            html: 'Kết xuất câu trả lời thành ảnh bằng mẫu HTML mà bạn có thể thay thế',
+            forward:
+              'Gửi dưới dạng tin nhắn chuyển tiếp gộp; một số nền tảng không hỗ trợ',
+          },
+          font: 'Đường dẫn phông dự phòng',
+          fontPlaceholder:
+            'Dùng cho cách vẽ tích hợp khi dịch vụ kết xuất không khả dụng; để trống để dùng phông mặc định',
         },
         errors: {
           title: 'Khi có lỗi',
@@ -5948,6 +5966,7 @@ const viVN = {
       loop: 'Vòng lặp',
       delay: 'Chờ',
       table: 'Bảng dữ liệu',
+      convert: 'Chuyển đổi tin nhắn',
     },
     stepDesc: {
       start: 'Khi nào luồng này chạy',
@@ -5977,6 +5996,7 @@ const viVN = {
       loop: 'Chạy các bước tiếp theo một lần cho mỗi mục trong danh sách',
       delay: 'Tạm dừng một lúc rồi tiếp tục',
       table: 'Thêm, tìm, cập nhật hoặc xóa hàng trong bảng dữ liệu',
+      convert: 'Kết xuất văn bản hoặc HTML thành hình ảnh',
     },
     picker: {
       search: 'Tìm bước',
@@ -6025,6 +6045,7 @@ const viVN = {
       is_group: 'Là nhóm',
       group_id: 'ID nhóm',
       platform: 'Nền tảng',
+      image: 'Ảnh đầu tiên',
       images: 'Hình ảnh',
       voice: 'Giọng nói',
       args: 'Tham số lệnh',
@@ -6414,6 +6435,18 @@ const viVN = {
       codeHint: 'Chạy trong sandbox tối đa 10 giây; trả về dict',
       outputs: 'Kết quả',
       outputsHint: 'Các khóa của dict để bước sau dùng',
+    },
+    convert: {
+      mode: 'Cách chuyển đổi',
+      modes: {
+        text_image: 'Văn bản thành ảnh',
+        html: 'Kết xuất HTML',
+      },
+      inputText: 'Văn bản cần chuyển',
+      inputHtml: 'HTML cần kết xuất',
+      hint: 'Dùng image trong kết quả làm ảnh ở bước trả lời. Nếu thất bại, text chứa nội dung gốc để vẫn trả lời được. Qua LangBot Space mỗi ảnh trừ 0,01 tín dụng.',
+      width: 'Chiều rộng',
+      widthHint: 'Chiều rộng trang (pixel CSS); mặc định 800',
     },
     tts: {
       text: 'Văn bản cần đọc',

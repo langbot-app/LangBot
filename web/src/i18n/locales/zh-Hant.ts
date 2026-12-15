@@ -390,6 +390,13 @@ const zhHant = {
     keepHelp: '超期的會話和記錄每小時清理一次。',
     exportLabel: '導出記錄',
   },
+  renderTemplate: {
+    label: '範本',
+    builtIn: '內建',
+    custom: '自訂',
+    reset: '還原內建範本',
+    help: '可用變數：{{variables}}。頁面不執行 JS，也不能載入外部資源；固定高度的範本不會自動分頁。',
+  },
   workspaceServices: {
     loadFailed: '無法載入服務設定',
     saved: '已儲存',
@@ -1944,18 +1951,27 @@ const zhHant = {
           wait: '等待',
         },
         long: {
-          title: '長文本',
-          none: '不處理',
+          title: '訊息轉換',
+          none: '不轉換',
           summary: '超過 {{threshold}} 字時{{strategy}}',
+          summaryAll: '所有文字回覆{{strategy}}',
           when: '超過',
-          chars: '字時',
+          chars: '字時轉換',
+          zeroMeansAll: '填 0 表示所有文字回覆都轉換',
           strategy: {
-            none: '不處理',
-            forward: '轉為合併轉發',
+            none: '不轉換',
             image: '轉為圖片',
+            html: 'HTML 範本渲染',
+            forward: '轉為合併轉發',
           },
-          font: '圖片字型路徑',
-          fontPlaceholder: '留空使用預設字型',
+          hint: {
+            image:
+              '把回覆的 Markdown 渲染成卡片圖片，使用工作區設定裡的渲染服務',
+            html: '用 HTML 範本把回覆渲染成圖片，可以換成自己的範本',
+            forward: '轉為合併轉發訊息，部分平台不支援',
+          },
+          font: '備用字型路徑',
+          fontPlaceholder: '渲染服務無法使用時用於內建繪製，留空使用預設字型',
         },
         errors: {
           title: '出錯時',
@@ -5624,6 +5640,7 @@ const zhHant = {
       loop: '迴圈',
       delay: '等待',
       table: '資料表',
+      convert: '訊息轉換',
     },
     stepDesc: {
       start: '這條流程什麼時候執行',
@@ -5653,6 +5670,7 @@ const zhHant = {
       loop: '對清單中的每一項各執行一次後面的步驟',
       delay: '暫停一段時間再繼續',
       table: '在資料表中新增、尋找、修改或刪除列',
+      convert: '把文字或 HTML 渲染成圖片',
     },
     picker: {
       search: '搜尋步驟',
@@ -5701,6 +5719,7 @@ const zhHant = {
       is_group: '是否群聊',
       group_id: '群 ID',
       platform: '平台',
+      image: '第一張圖片',
       images: '圖片',
       voice: '語音',
       args: '命令參數',
@@ -6087,6 +6106,18 @@ const zhHant = {
       codeHint: '在沙箱裡執行，最長 10 秒，最後 return 一個字典',
       outputs: '結果欄位',
       outputsHint: '回傳字典裡的鍵名，填了後面步驟才能插入',
+    },
+    convert: {
+      mode: '轉換方式',
+      modes: {
+        text_image: '文字轉圖片',
+        html: 'HTML 渲染',
+      },
+      inputText: '要轉換的文字',
+      inputHtml: '要渲染的 HTML',
+      hint: '結果裡的 image 可以放進「回覆訊息」的圖片；渲染失敗時 text 是原文，可以照常回覆。走 LangBot Space 時每張圖扣 0.01 點數。',
+      width: '寬度',
+      widthHint: '頁面寬度（CSS 像素），預設 800',
     },
     tts: {
       text: '要朗讀的文字',

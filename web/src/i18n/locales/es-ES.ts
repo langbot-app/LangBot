@@ -432,6 +432,13 @@ const esES = {
       'Las conversaciones y los registros antiguos se eliminan cada hora.',
     exportLabel: 'Exportar registros',
   },
+  renderTemplate: {
+    label: 'Plantilla',
+    builtIn: 'Integrada',
+    custom: 'Personalizada',
+    reset: 'Restaurar la plantilla integrada',
+    help: 'Variables: {{variables}}. Las páginas no ejecutan JavaScript ni cargan recursos externos; las plantillas de altura fija no se dividen en páginas.',
+  },
   workspaceServices: {
     loadFailed: 'No se pudo cargar la configuración de servicios',
     saved: 'Guardado',
@@ -2098,18 +2105,29 @@ const esES = {
           wait: 'Esperar',
         },
         long: {
-          title: 'Texto largo',
+          title: 'Conversión de mensajes',
           none: 'Sin cambios',
           summary: 'Más de {{threshold}} caracteres: {{strategy}}',
+          summaryAll: 'Todas las respuestas de texto: {{strategy}}',
           when: 'Más de',
-          chars: 'caracteres:',
+          chars: 'caracteres',
+          zeroMeansAll: '0 convierte todas las respuestas de texto',
           strategy: {
             none: 'Sin cambios',
-            forward: 'Reenvío combinado',
             image: 'Imagen',
+            html: 'Plantilla HTML',
+            forward: 'Reenvío combinado',
           },
-          font: 'Ruta de la fuente de la imagen',
-          fontPlaceholder: 'Vacío para la fuente predeterminada',
+          hint: {
+            image:
+              'Convierte el Markdown de la respuesta en una tarjeta de imagen con el servicio de renderizado de la configuración del espacio de trabajo',
+            html: 'Convierte la respuesta en imagen con una plantilla HTML que puedes reemplazar',
+            forward:
+              'Envía un mensaje de reenvío combinado; algunas plataformas no lo admiten',
+          },
+          font: 'Ruta de fuente de respaldo',
+          fontPlaceholder:
+            'Se usa en el dibujo integrado si el servicio de renderizado no está disponible; vacío para la fuente predeterminada',
         },
         errors: {
           title: 'Si algo falla',
@@ -6079,6 +6097,7 @@ const esES = {
       loop: 'Bucle',
       delay: 'Esperar',
       table: 'Tabla de datos',
+      convert: 'Conversión de mensajes',
     },
     stepDesc: {
       start: 'Cuándo se ejecuta este flujo',
@@ -6109,6 +6128,7 @@ const esES = {
       loop: 'Ejecuta los pasos siguientes una vez por cada elemento de una lista',
       delay: 'Hace una pausa y luego continúa',
       table: 'Añade, busca, actualiza o elimina filas de una tabla de datos',
+      convert: 'Convierte texto o HTML en imágenes',
     },
     picker: {
       search: 'Buscar pasos',
@@ -6158,6 +6178,7 @@ const esES = {
       is_group: 'Es grupo',
       group_id: 'ID del grupo',
       platform: 'Plataforma',
+      image: 'Primera imagen',
       images: 'Imágenes',
       voice: 'Voz',
       args: 'Argumentos',
@@ -6549,6 +6570,18 @@ const esES = {
       codeHint: 'Se ejecuta en el sandbox hasta 10 s; devuelve un dict',
       outputs: 'Resultados',
       outputsHint: 'Claves del dict devuelto para usarlas después',
+    },
+    convert: {
+      mode: 'Conversión',
+      modes: {
+        text_image: 'Texto a imagen',
+        html: 'Renderizar HTML',
+      },
+      inputText: 'Texto a convertir',
+      inputHtml: 'HTML a renderizar',
+      hint: 'Usa el image del resultado como imagen en un paso de respuesta. Si falla, text contiene el original para responder igualmente. Con LangBot Space cada imagen consume 0,01 créditos.',
+      width: 'Ancho',
+      widthHint: 'Ancho de página en píxeles CSS; 800 por defecto',
     },
     tts: {
       text: 'Texto a leer',

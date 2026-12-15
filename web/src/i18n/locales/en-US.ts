@@ -423,6 +423,13 @@ const enUS = {
     keepHelp: 'Older conversations and records are deleted every hour.',
     exportLabel: 'Export records',
   },
+  renderTemplate: {
+    label: 'Template',
+    builtIn: 'Built-in',
+    custom: 'Custom',
+    reset: 'Restore built-in template',
+    help: 'Variables: {{variables}}. Pages run no JavaScript and cannot load external resources; fixed-height templates are not split into pages.',
+  },
   workspaceServices: {
     loadFailed: 'Could not load service settings',
     saved: 'Saved',
@@ -2058,18 +2065,29 @@ const enUS = {
           wait: 'Wait',
         },
         long: {
-          title: 'Long text',
+          title: 'Message conversion',
           none: 'Unchanged',
           summary: 'Over {{threshold}} characters: {{strategy}}',
+          summaryAll: 'All text replies: {{strategy}}',
           when: 'Over',
-          chars: 'characters:',
+          chars: 'characters',
+          zeroMeansAll: '0 converts every text reply',
           strategy: {
             none: 'Unchanged',
-            forward: 'Merged forward',
             image: 'Image',
+            html: 'HTML template',
+            forward: 'Merged forward',
           },
-          font: 'Image font path',
-          fontPlaceholder: 'Leave empty for the default font',
+          hint: {
+            image:
+              'Renders the reply Markdown as a card image with the render service from workspace settings',
+            html: 'Renders the reply as an image with an HTML template you can replace',
+            forward:
+              'Sends a merged forward message; some platforms do not support it',
+          },
+          font: 'Fallback font path',
+          fontPlaceholder:
+            'Used for built-in drawing when the render service is unavailable; leave empty for the default font',
         },
         errors: {
           title: 'When something fails',
@@ -5970,6 +5988,7 @@ const enUS = {
       loop: 'Loop',
       delay: 'Wait',
       table: 'Data table',
+      convert: 'Message conversion',
     },
     stepDesc: {
       start: 'When this flow runs',
@@ -5999,6 +6018,7 @@ const enUS = {
       loop: 'Run the next steps once for every item of a list',
       delay: 'Pause for a while, then go on',
       table: 'Add, find, update or delete rows of a data table',
+      convert: 'Render text or HTML as images',
     },
     picker: {
       search: 'Search steps',
@@ -6049,6 +6069,7 @@ const enUS = {
       is_group: 'Is group chat',
       group_id: 'Group ID',
       platform: 'Platform',
+      image: 'First image',
       images: 'Images',
       voice: 'Voice',
       args: 'Command arguments',
@@ -6445,6 +6466,18 @@ const enUS = {
       codeHint: 'Runs in the sandbox for up to 10 seconds; return a dict',
       outputs: 'Results',
       outputsHint: 'Keys of the returned dict, so later steps can insert them',
+    },
+    convert: {
+      mode: 'Conversion',
+      modes: {
+        text_image: 'Text to image',
+        html: 'HTML rendering',
+      },
+      inputText: 'Text to convert',
+      inputHtml: 'HTML to render',
+      hint: "Put the result's image into a Reply step image. If rendering fails, text holds the original so you can still reply. Through LangBot Space each image uses 0.01 credits.",
+      width: 'Width',
+      widthHint: 'Page width in CSS pixels; default 800',
     },
     tts: {
       text: 'Text to read',

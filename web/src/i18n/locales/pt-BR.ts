@@ -438,6 +438,13 @@ const ptBR = {
     keepHelp: 'Conversas e registros mais antigos são excluídos a cada hora.',
     exportLabel: 'Exportar registros',
   },
+  renderTemplate: {
+    label: 'Modelo',
+    builtIn: 'Embutido',
+    custom: 'Personalizado',
+    reset: 'Restaurar o modelo embutido',
+    help: 'Variáveis: {{variables}}. As páginas não executam JavaScript nem carregam recursos externos; modelos de altura fixa não são divididos em páginas.',
+  },
   workspaceServices: {
     loadFailed: 'Não foi possível carregar as configurações de serviços',
     saved: 'Salvo',
@@ -2102,18 +2109,29 @@ const ptBR = {
           wait: 'Aguardar',
         },
         long: {
-          title: 'Texto longo',
-          none: 'Inalterado',
+          title: 'Conversão de mensagens',
+          none: 'Sem alteração',
           summary: 'Acima de {{threshold}} caracteres: {{strategy}}',
+          summaryAll: 'Todas as respostas de texto: {{strategy}}',
           when: 'Acima de',
-          chars: 'caracteres:',
+          chars: 'caracteres',
+          zeroMeansAll: '0 converte todas as respostas de texto',
           strategy: {
-            none: 'Inalterado',
-            forward: 'Encaminhamento mesclado',
+            none: 'Sem alteração',
             image: 'Imagem',
+            html: 'Modelo HTML',
+            forward: 'Encaminhamento combinado',
           },
-          font: 'Caminho da fonte da imagem',
-          fontPlaceholder: 'Deixe vazio para usar a fonte padrão',
+          hint: {
+            image:
+              'Transforma o Markdown da resposta em um cartão de imagem com o serviço de renderização das configurações do espaço de trabalho',
+            html: 'Transforma a resposta em imagem com um modelo HTML que você pode substituir',
+            forward:
+              'Envia uma mensagem de encaminhamento combinado; algumas plataformas não suportam',
+          },
+          font: 'Caminho da fonte reserva',
+          fontPlaceholder:
+            'Usada no desenho embutido quando o serviço de renderização está indisponível; vazio para a fonte padrão',
         },
         errors: {
           title: 'Quando algo falha',
@@ -6083,6 +6101,7 @@ const ptBR = {
       loop: 'Repetição',
       delay: 'Aguardar',
       table: 'Tabela de dados',
+      convert: 'Conversão de mensagens',
     },
     stepDesc: {
       start: 'Quando este fluxo é executado',
@@ -6115,6 +6134,7 @@ const ptBR = {
       delay: 'Pausa por um tempo e depois continua',
       table:
         'Adiciona, encontra, atualiza ou exclui linhas de uma tabela de dados',
+      convert: 'Transforma texto ou HTML em imagens',
     },
     picker: {
       search: 'Pesquisar etapas',
@@ -6166,6 +6186,7 @@ const ptBR = {
       is_group: 'É chat em grupo',
       group_id: 'ID do grupo',
       platform: 'Plataforma',
+      image: 'Primeira imagem',
       images: 'Imagens',
       voice: 'Voz',
       args: 'Argumentos do comando',
@@ -6577,6 +6598,18 @@ const ptBR = {
       outputs: 'Resultados',
       outputsHint:
         'Chaves do dict retornado, para que as etapas seguintes possam inseri-las',
+    },
+    convert: {
+      mode: 'Conversão',
+      modes: {
+        text_image: 'Texto para imagem',
+        html: 'Renderizar HTML',
+      },
+      inputText: 'Texto a converter',
+      inputHtml: 'HTML a renderizar',
+      hint: 'Use o image do resultado como imagem em uma etapa de resposta. Se falhar, text traz o original para você responder mesmo assim. Pelo LangBot Space cada imagem consome 0,01 crédito.',
+      width: 'Largura',
+      widthHint: 'Largura da página em pixels CSS; padrão 800',
     },
     tts: {
       text: 'Texto a ler',

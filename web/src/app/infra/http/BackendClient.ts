@@ -3378,6 +3378,10 @@ export class BackendClient extends BaseHttpClient {
       },
     });
   }
+  /** The built-in templates: `card` for Markdown text, `html` for raw HTML input. */
+  public getRenderTemplates(): Promise<{ card: string; html: string }> {
+    return this.get('/api/v1/workspaces/current/services/render/templates');
+  }
   /** Space renders one small image (0.01 credits); a custom renderer is probed at /healthz. */
   public testRenderService(): Promise<{ ok: boolean }> {
     return this.post('/api/v1/workspaces/current/services/render/test', {});

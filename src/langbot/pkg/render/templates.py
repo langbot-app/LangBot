@@ -13,10 +13,24 @@ _ENV.globals.clear()
 _ENV.filters = {key: _ENV.filters[key] for key in ('default', 'length', 'escape')}
 _ENV.filters['_bounded_items'] = bounded_items
 _TEXT_CARD = """<!doctype html><meta charset="utf-8"><style>
-body { margin: 0; padding: 24px; color: #202124; font: 18px/1.6 sans-serif; overflow-wrap: anywhere }
-pre { white-space: pre-wrap } table { border-collapse: collapse } td, th { padding: 4px 8px }
-</style><main>{{ content_html }}</main>"""
+body { margin: 0; padding: 24px; background: #f3f4f6; color: #1f2328;
+  font: 17px/1.65 -apple-system, "Noto Sans CJK SC", "Noto Sans", sans-serif }
+main { background: #fff; border-radius: 14px; padding: 22px 26px; overflow-wrap: anywhere;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .08) }
+main > :first-child { margin-top: 0 } main > :last-child { margin-bottom: 0 }
+h1, h2, h3 { line-height: 1.3 }
+pre { white-space: pre-wrap; background: #f6f8fa; border-radius: 8px; padding: 12px 14px; font-size: 14px }
+code { font-family: ui-monospace, "Noto Sans Mono", monospace; font-size: .9em }
+table { border-collapse: collapse } td, th { border: 1px solid #e5e7eb; padding: 6px 10px }
+blockquote { margin: 0; padding-left: 12px; border-left: 3px solid #d0d7de; color: #57606a }
+footer { margin-top: 10px; color: #8b949e; font-size: 13px; text-align: right }
+</style><main>{{ content_html }}</main>{% if bot_name %}<footer>{{ bot_name }}</footer>{% endif %}"""
 _HTML_SHELL = '<!doctype html><meta charset="utf-8"><main>{{ content_html }}</main>'
+
+
+def default_templates() -> dict[str, str]:
+    """The built-in templates: the Markdown card for text, and the bare shell for HTML input."""
+    return {'card': _TEXT_CARD, 'html': _HTML_SHELL}
 
 
 def render_template(

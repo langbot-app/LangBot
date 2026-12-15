@@ -1291,6 +1291,7 @@ export type WorkflowStepType =
   | 'knowledge'
   | 'tts'
   | 'asr'
+  | 'convert'
   | 'random'
   | 'code'
   | 'history'

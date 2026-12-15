@@ -431,6 +431,13 @@ const jaJP = {
     keepHelp: '期限を過ぎた会話と記録は 1 時間ごとに削除されます。',
     exportLabel: '記録をエクスポート',
   },
+  renderTemplate: {
+    label: 'テンプレート',
+    builtIn: '組み込み',
+    custom: 'カスタム',
+    reset: '組み込みテンプレートに戻す',
+    help: '使える変数：{{variables}}。ページでは JS は実行されず、外部リソースも読み込めません。高さ固定のテンプレートは自動でページ分割されません。',
+  },
   workspaceServices: {
     loadFailed: 'サービス設定を読み込めませんでした',
     saved: '保存しました',
@@ -2067,18 +2074,29 @@ const jaJP = {
           wait: '待機',
         },
         long: {
-          title: '長文',
-          none: 'そのまま',
+          title: 'メッセージ変換',
+          none: '変換しない',
           summary: '{{threshold}} 文字を超えたら{{strategy}}',
+          summaryAll: 'すべてのテキスト返信を{{strategy}}',
           when: '',
-          chars: '文字を超えたら',
+          chars: '文字を超えたら変換',
+          zeroMeansAll: '0 にするとすべてのテキスト返信を変換します',
           strategy: {
-            none: 'そのまま',
-            forward: 'まとめて転送',
+            none: '変換しない',
             image: '画像に変換',
+            html: 'HTML テンプレートで描画',
+            forward: '転送メッセージにまとめる',
           },
-          font: '画像のフォントパス',
-          fontPlaceholder: '空欄で既定のフォント',
+          hint: {
+            image:
+              '返信の Markdown をカード画像にします。ワークスペース設定のレンダリングサービスを使います',
+            html: 'HTML テンプレートで返信を画像にします。テンプレートは置き換えられます',
+            forward:
+              '転送メッセージにまとめます。対応していないプラットフォームもあります',
+          },
+          font: '予備フォントのパス',
+          fontPlaceholder:
+            'レンダリングサービスが使えないときの組み込み描画用。空欄なら既定のフォント',
         },
         errors: {
           title: 'エラー時',
@@ -5989,6 +6007,7 @@ const jaJP = {
       loop: 'ループ',
       delay: '待機',
       table: 'データテーブル',
+      convert: 'メッセージ変換',
     },
     stepDesc: {
       start: 'この流れが実行される条件',
@@ -6018,6 +6037,7 @@ const jaJP = {
       loop: 'リストの項目ごとに、後続のステップを1回ずつ実行します',
       delay: 'しばらく待ってから続行します',
       table: 'データテーブルの行を追加・検索・更新・削除します',
+      convert: 'テキストや HTML を画像にする',
     },
     picker: {
       search: '手順を検索',
@@ -6068,6 +6088,7 @@ const jaJP = {
       is_group: 'グループか',
       group_id: 'グループ ID',
       platform: 'プラットフォーム',
+      image: '最初の画像',
       images: '画像',
       voice: '音声',
       args: 'コマンド引数',
@@ -6458,6 +6479,18 @@ const jaJP = {
       codeHint: 'サンドボックスで最大10秒実行。dict を return します',
       outputs: '結果の項目',
       outputsHint: '返す dict のキー。後の手順で挿入できます',
+    },
+    convert: {
+      mode: '変換方法',
+      modes: {
+        text_image: 'テキストを画像に',
+        html: 'HTML をレンダリング',
+      },
+      inputText: '変換するテキスト',
+      inputHtml: 'レンダリングする HTML',
+      hint: '結果の image は「メッセージを返信」の画像に使えます。失敗した場合は text に元の文が入るので、そのまま返信できます。LangBot Space 経由では 1 枚ごとに 0.01 クレジットを消費します。',
+      width: '幅',
+      widthHint: 'ページ幅（CSS ピクセル）。既定は 800',
     },
     tts: {
       text: '読み上げる文章',

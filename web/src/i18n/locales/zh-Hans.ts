@@ -390,6 +390,13 @@ const zhHans = {
     keepHelp: '超期的会话和记录每小时清理一次。',
     exportLabel: '导出记录',
   },
+  renderTemplate: {
+    label: '模板',
+    builtIn: '内置',
+    custom: '自定义',
+    reset: '恢复内置模板',
+    help: '可用变量：{{variables}}。页面不执行 JS，也不能加载外部资源；固定高度的模板不会自动分页。',
+  },
   workspaceServices: {
     loadFailed: '无法加载服务设置',
     saved: '已保存',
@@ -1947,18 +1954,27 @@ const zhHans = {
           wait: '等待',
         },
         long: {
-          title: '长文本',
-          none: '不处理',
+          title: '消息转换',
+          none: '不转换',
           summary: '超过 {{threshold}} 字时{{strategy}}',
+          summaryAll: '所有文字回复{{strategy}}',
           when: '超过',
-          chars: '字时',
+          chars: '字时转换',
+          zeroMeansAll: '填 0 表示所有文字回复都转换',
           strategy: {
-            none: '不处理',
-            forward: '转为合并转发',
+            none: '不转换',
             image: '转为图片',
+            html: 'HTML 模板渲染',
+            forward: '转为合并转发',
           },
-          font: '图片字体路径',
-          fontPlaceholder: '留空使用默认字体',
+          hint: {
+            image:
+              '把回复的 Markdown 渲染成卡片图片，使用工作区设置里的渲染服务',
+            html: '用 HTML 模板把回复渲染成图片，可以替换成自己的模板',
+            forward: '转为合并转发消息，部分平台不支持',
+          },
+          font: '备用字体路径',
+          fontPlaceholder: '渲染服务不可用时用于内置绘制，留空使用默认字体',
         },
         errors: {
           title: '出错时',
@@ -5627,6 +5643,7 @@ const zhHans = {
       loop: '循环',
       delay: '等待',
       table: '数据表',
+      convert: '消息转换',
     },
     stepDesc: {
       start: '这条流程什么时候运行',
@@ -5656,6 +5673,7 @@ const zhHans = {
       loop: '对列表里的每一项各运行一遍后面的步骤',
       delay: '停一段时间再继续',
       table: '在数据表里新增、查找、修改或删除行',
+      convert: '把文字或 HTML 渲染成图片',
     },
     picker: {
       search: '搜索步骤',
@@ -5704,6 +5722,7 @@ const zhHans = {
       is_group: '是否群聊',
       group_id: '群 ID',
       platform: '平台',
+      image: '第一张图片',
       images: '图片',
       voice: '语音',
       args: '命令参数',
@@ -6090,6 +6109,18 @@ const zhHans = {
       codeHint: '在沙箱里运行，最长 10 秒，最后 return 一个字典',
       outputs: '结果字段',
       outputsHint: '返回字典里的键名，填了后面步骤才能插入',
+    },
+    convert: {
+      mode: '转换方式',
+      modes: {
+        text_image: '文本转图片',
+        html: 'HTML 渲染',
+      },
+      inputText: '要转换的文字',
+      inputHtml: '要渲染的 HTML',
+      hint: '结果里的 image 可以放进「回复消息」的图片；渲染失败时 text 是原文，可以照常回复。走 LangBot Space 时每张图扣 0.01 积分。',
+      width: '宽度',
+      widthHint: '页面宽度（CSS 像素），默认 800',
     },
     tts: {
       text: '要朗读的文字',
