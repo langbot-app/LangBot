@@ -272,9 +272,9 @@ test('a personal agent binds its owner and keeps the returned processor', async 
     .click();
   await apply.click();
 
-  await expect(page.getByTestId('wizard-done-summary')).toContainText(
-    'Only person_owner-1 can chat.',
-  );
+  const done = page.getByTestId('wizard-done-summary');
+  await expect(done).toContainText('Only you');
+  await expect(done).toContainText('Allows 2 high-risk operations');
   expect(applied).toMatchObject({
     pipeline_uuid: 'pipeline-1',
     owner_session_id: 'person_owner-1',

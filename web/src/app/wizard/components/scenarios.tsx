@@ -5,15 +5,12 @@ import {
   AlertTriangle,
   BookOpen,
   Check,
-  Headset,
-  HeartHandshake,
   Info,
   Loader2,
+  MessageCircle,
   ShieldAlert,
   SlidersHorizontal,
-  UserRound,
   Users,
-  type LucideIcon,
 } from 'lucide-react';
 
 import { httpClient } from '@/app/infra/http';
@@ -33,7 +30,6 @@ import {
   invalidateSessionCandidates,
   useSessionCandidates,
 } from '@/app/home/components/session-select/useSessionCandidates';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -50,15 +46,11 @@ import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 
+import { BotProfileCard } from './bot-profile';
+import { OwnerArt, SCENARIO_TEXT, ScenarioArt } from './scenario-art';
+
 /** ``custom`` skips the scenario step: only the platform and the model are set up. */
 export const CUSTOM_SCENARIO = 'custom';
-
-const SCENARIO_ICONS: Record<string, LucideIcon> = {
-  'personal-agent': UserRound,
-  companion: HeartHandshake,
-  'team-assistant': Users,
-  'customer-service': Headset,
-};
 
 export function useOnboardingScenarios() {
   const [scenarios, setScenarios] = useState<OnboardingScenario[] | null>(null);
@@ -82,23 +74,28 @@ export function useOnboardingScenarios() {
   return { scenarios, error, retry: () => setAttempt((n) => n + 1) };
 }
 
-function ChatTypeBadges({
-  types,
-}: {
-  types: OnboardingScenario['chat_types'];
-}) {
+function ChatTypeIcons({ types }: { types: OnboardingScenario['chat_types'] }) {
   const { t } = useTranslation();
   return (
-    <span className="flex flex-wrap gap-1">
-      {types.map((type) => (
-        <Badge key={type} variant="secondary" className="font-normal">
-          {t(
-            type === 'person'
-              ? 'wizard.scenario.chatPerson'
-              : 'wizard.scenario.chatGroup',
-          )}
-        </Badge>
-      ))}
+    <span className="flex items-center gap-1 text-muted-foreground">
+      {types.map((type) => {
+        const Icon = type === 'person' ? MessageCircle : Users;
+        const name = t(
+          type === 'person'
+            ? 'wizard.scenario.chatPerson'
+            : 'wizard.scenario.chatGroup',
+        );
+        return (
+          <span
+            key={type}
+            title={name}
+            className="inline-flex items-center gap-0.5 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-normal"
+          >
+            <Icon className="size-3" />
+            {name}
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -123,8 +120,9 @@ export function StepScenario({
   assistantHint?: ReactNode;
 }) {
   const { t } = useTranslation();
-  const itemClass =
-    'h-auto w-full items-start justify-start gap-3 rounded-lg border px-4 py-4 text-left whitespace-normal shadow-none hover:bg-muted/40 data-[state=on]:border-[#2288ee]/50 data-[state=on]:bg-blue-50/60 data-[state=on]:text-foreground data-[state=on]:shadow-none dark:data-[state=on]:border-blue-500/50 dark:data-[state=on]:bg-blue-500/10';
+  const chosen = scenarios?.find((scenario) => scenario.id === selected);
+  const cardClass =
+    'group h-auto w-full flex-col items-stretch justify-start gap-0 overflow-hidden rounded-xl border p-0 text-left whitespace-normal shadow-none transition-[box-shadow,border-color] hover:bg-transparent hover:shadow-sm data-[state=on]:border-[#2288ee] data-[state=on]:bg-transparent data-[state=on]:text-foreground data-[state=on]:shadow-none data-[state=on]:ring-2 data-[state=on]:ring-[#2288ee]/20';
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -134,8 +132,6 @@ export function StepScenario({
           {t('wizard.scenario.description')}
         </p>
       </div>
-
-      {assistantHint}
 
       {loadError && (
         <div className="flex items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-950/30">
@@ -154,14 +150,13 @@ export function StepScenario({
         aria-label={t('wizard.scenario.title')}
         variant="outline"
         spacing={3}
-        className="grid w-full grid-cols-1 items-stretch gap-3 md:grid-cols-2"
+        className="grid w-full grid-cols-1 items-stretch gap-4 sm:grid-cols-2"
       >
         {scenarios === null
           ? Array.from({ length: 4 }, (_, i) => (
-              <Skeleton key={i} className="h-36 w-full" />
+              <Skeleton key={i} className="h-60 w-full rounded-xl" />
             ))
           : scenarios.map((scenario) => {
-              const Icon = SCENARIO_ICONS[scenario.id] ?? SlidersHorizontal;
               const label = extractI18nObject(scenario.label);
               return (
                 <ToggleGroupItem
@@ -169,30 +164,27 @@ export function StepScenario({
                   value={scenario.id}
                   aria-label={label}
                   data-testid={`wizard-scenario-${scenario.id}`}
-                  className={cn(itemClass, 'min-h-36')}
+                  className={cardClass}
                 >
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-background text-[#2288ee] shadow-xs">
-                    <Icon className="size-4" />
-                  </span>
-                  <span className="min-w-0 flex-1 space-y-2">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-foreground">
-                        {label}
+                  <ScenarioArt id={scenario.id} className="h-28 sm:h-32" />
+                  <span className="flex items-start gap-3 px-4 py-3.5">
+                    <span className="min-w-0 flex-1 space-y-1">
+                      <span className="flex items-center gap-2">
+                        <span className="text-[15px] font-semibold text-foreground">
+                          {label}
+                        </span>
+                        <ChatTypeIcons types={scenario.chat_types} />
                       </span>
-                      <ChatTypeBadges types={scenario.chat_types} />
-                    </span>
-                    <span className="block text-sm font-normal leading-relaxed text-muted-foreground">
-                      {extractI18nObject(scenario.description)}
-                    </span>
-                    {scenario.highlights.map((highlight, index) => (
-                      <span
-                        key={index}
-                        className="flex items-start gap-1.5 text-xs font-normal text-muted-foreground"
-                      >
-                        <Check className="mt-0.5 size-3 shrink-0 text-green-600" />
-                        {extractI18nObject(highlight)}
+                      <span className="block text-sm font-normal leading-relaxed text-muted-foreground">
+                        {extractI18nObject(scenario.description)}
                       </span>
-                    ))}
+                    </span>
+                    <span
+                      aria-hidden
+                      className="mt-1 grid size-5 shrink-0 place-items-center rounded-full border transition-colors group-data-[state=on]:border-[#2288ee] group-data-[state=on]:bg-[#2288ee]"
+                    >
+                      <Check className="size-3 text-white opacity-0 group-data-[state=on]:opacity-100" />
+                    </span>
                   </span>
                 </ToggleGroupItem>
               );
@@ -201,21 +193,55 @@ export function StepScenario({
           value={CUSTOM_SCENARIO}
           aria-label={t('wizard.scenario.customTitle')}
           data-testid="wizard-scenario-custom"
-          className={cn(itemClass, 'md:col-span-2 py-3')}
+          className={cn(
+            cardClass,
+            'flex-row items-center gap-3 px-4 py-3 sm:col-span-2',
+          )}
         >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground shadow-xs">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
             <SlidersHorizontal className="size-4" />
           </span>
-          <span className="min-w-0 space-y-1">
+          <span className="min-w-0 flex-1 space-y-0.5">
             <span className="block text-sm font-medium text-foreground">
               {t('wizard.scenario.customTitle')}
             </span>
-            <span className="block text-sm font-normal text-muted-foreground">
+            <span className="block text-xs font-normal text-muted-foreground">
               {t('wizard.scenario.customDescription')}
             </span>
           </span>
+          <span
+            aria-hidden
+            className="grid size-5 shrink-0 place-items-center rounded-full border transition-colors group-data-[state=on]:border-[#2288ee] group-data-[state=on]:bg-[#2288ee]"
+          >
+            <Check className="size-3 text-white opacity-0 group-data-[state=on]:opacity-100" />
+          </span>
         </ToggleGroupItem>
       </ToggleGroup>
+
+      {/* What the chosen one sets up; same height whatever is chosen. */}
+      <div
+        data-testid="wizard-scenario-highlights"
+        className="flex min-h-12 flex-wrap items-center justify-center gap-x-5 gap-y-2 rounded-lg bg-muted/40 px-4 py-3 text-sm"
+      >
+        {chosen ? (
+          chosen.highlights.map((highlight, index) => (
+            <span key={index} className="flex items-center gap-1.5">
+              <Check
+                className={cn('size-4 shrink-0', SCENARIO_TEXT[chosen.id])}
+              />
+              {extractI18nObject(highlight)}
+            </span>
+          ))
+        ) : (
+          <span className="text-muted-foreground">
+            {selected === CUSTOM_SCENARIO
+              ? t('wizard.scenario.customDescription')
+              : t('wizard.scenario.pickHint')}
+          </span>
+        )}
+      </div>
+
+      {assistantHint}
     </div>
   );
 }
@@ -226,9 +252,9 @@ export function OwnerMessageHint() {
   return (
     <div
       data-testid="wizard-owner-hint"
-      className="flex items-start gap-3 rounded-md border bg-muted/40 px-4 py-3"
+      className="flex items-center gap-4 rounded-xl border bg-card p-3 pr-4"
     >
-      <UserRound className="mt-0.5 size-4 shrink-0 text-primary" />
+      <OwnerArt className="h-16 w-auto shrink-0" />
       <div className="min-w-0 text-sm">
         <p className="font-medium">{t('wizard.scenario.ownerHintTitle')}</p>
         <p className="text-muted-foreground mt-0.5">
@@ -659,7 +685,7 @@ function ScenarioPreviewPanel({
   return (
     <div
       data-testid="wizard-scenario-preview"
-      className="space-y-3 rounded-lg border bg-muted/30 p-4 sm:p-5"
+      className="space-y-3 lg:sticky lg:top-2"
     >
       <div className="flex items-center gap-2">
         <h3 className="text-sm font-medium">
@@ -688,7 +714,7 @@ function ScenarioPreviewPanel({
         </div>
       )}
       {state.status === 'ready' && (
-        <ScenarioSummaryList
+        <BotProfileCard
           scenario={scenario}
           preview={state.preview}
           groups={groups}

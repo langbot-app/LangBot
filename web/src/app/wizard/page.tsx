@@ -95,6 +95,7 @@ import {
   useAssistantReady,
 } from '@/app/wizard/components/onboarding';
 import { leaveWizard } from '@/app/wizard/leave';
+import { BotProfileCard } from '@/app/wizard/components/bot-profile';
 import {
   CUSTOM_SCENARIO,
   OwnerMessageHint,
@@ -111,6 +112,7 @@ import type { WizardScenarioAnswers } from '@/app/infra/entities/api';
 import type {
   OnboardingScenario,
   OnboardingScenarioApplyResult,
+  OnboardingScenarioPreview,
 } from '@/app/infra/entities/onboarding';
 import { queueAssistantRequest } from '@/app/home/components/assistant/assistant-bridge';
 import type { LibraryWorkflow } from '@/app/infra/entities/space-share';
@@ -1524,6 +1526,12 @@ export default function WizardPage() {
             scenario={usesScenario ? scenario : null}
             applied={appliedScenario}
             scenarioAnswers={scenarioAnswers}
+            preview={
+              scenarioPreview.status === 'ready'
+                ? scenarioPreview.preview
+                : null
+            }
+            botName={botName}
           />
         )}
       </div>
@@ -2834,12 +2842,17 @@ function StepDone({
   scenario,
   applied,
   scenarioAnswers,
+  preview,
+  botName,
 }: {
   botUuid: string | null;
   assistantReady: boolean;
   scenario: OnboardingScenario | null;
   applied: OnboardingScenarioApplyResult | null;
   scenarioAnswers: WizardScenarioAnswers;
+  /** What was applied, as last previewed; gone after a reload. */
+  preview: OnboardingScenarioPreview | null;
+  botName: string;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -2928,14 +2941,29 @@ function StepDone({
       {scenario && applied && (
         <div
           data-testid="wizard-done-summary"
-          className="relative mt-6 w-full max-w-md rounded-lg border bg-card p-4 text-left"
+          className="relative mt-6 w-full max-w-md text-left"
         >
-          <ScenarioSummaryList
-            scenario={scenario}
-            preview={{ summary: applied.summary }}
-            groups={scenarioAnswers.group_session_ids ?? []}
-            knowledgeCount={scenarioAnswers.knowledge_base_uuids?.length ?? 0}
-          />
+          {preview ? (
+            <BotProfileCard
+              scenario={scenario}
+              preview={preview}
+              groups={scenarioAnswers.group_session_ids ?? []}
+              knowledgeCount={scenarioAnswers.knowledge_base_uuids?.length ?? 0}
+              botName={botName}
+              artClassName="h-20"
+            />
+          ) : (
+            <div className="rounded-lg border bg-card p-4">
+              <ScenarioSummaryList
+                scenario={scenario}
+                preview={{ summary: applied.summary }}
+                groups={scenarioAnswers.group_session_ids ?? []}
+                knowledgeCount={
+                  scenarioAnswers.knowledge_base_uuids?.length ?? 0
+                }
+              />
+            </div>
+          )}
         </div>
       )}
       <Button className="mt-6" onClick={handleBack} disabled={isCompleting}>
