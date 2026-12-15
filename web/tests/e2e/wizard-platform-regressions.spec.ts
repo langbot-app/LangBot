@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { installLangBotApiMocks } from './fixtures/langbot-api';
+import { chooseWizardScenario } from './fixtures/wizard';
 
 const qrPlatforms = [
   {
@@ -131,9 +132,7 @@ test.describe('wizard and QR platform regressions', () => {
       });
     });
     await page.goto('/wizard');
-    await expect(
-      page.getByRole('heading', { name: 'Select a Platform' }),
-    ).toBeVisible();
+    await chooseWizardScenario(page);
     await expect(
       page.getByRole('button', {
         name: /Reply to messages|Welcome new members/,
@@ -187,9 +186,11 @@ test.describe('wizard and QR platform regressions', () => {
       }
     });
     await page.goto('/wizard');
+    // A retired-scenario draft is dropped; the wizard starts over.
     await expect(
-      page.getByRole('heading', { name: 'Select a Platform' }),
+      page.getByRole('heading', { name: 'What should your bot do?' }),
     ).toBeVisible();
+    await chooseWizardScenario(page);
     await expect(
       page.getByRole('button', { name: 'Confirm, Create Bot' }),
     ).toBeDisabled();
@@ -298,6 +299,7 @@ test.describe('wizard and QR platform regressions', () => {
     });
 
     await page.goto('/wizard');
+    await chooseWizardScenario(page);
     await page.getByText('Page Bot', { exact: true }).click();
     await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
 
@@ -506,6 +508,7 @@ test.describe('wizard and QR platform regressions', () => {
     );
 
     await page.goto('/wizard');
+    await chooseWizardScenario(page);
     await page.getByText('HTTP Bot', { exact: true }).click();
     await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
     await page
@@ -648,6 +651,7 @@ test.describe('wizard and QR platform regressions', () => {
       });
 
       await page.goto('/wizard');
+      await chooseWizardScenario(page);
       await page.getByText('Playwright Adapter', { exact: true }).click();
       await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
       await page.getByRole('button', { name: 'Save & Enable Bot' }).click();

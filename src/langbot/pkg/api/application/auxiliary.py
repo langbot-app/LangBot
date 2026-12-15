@@ -150,8 +150,12 @@ class WizardProgress(Input):
     selected_scenario: str | None = None
     selected_adapter: str | None = None
     created_bot_uuid: str | None = None
+    created_pipeline_uuid: str | None = None
     bot_saved: bool = False
+    message_received: bool = False
     selected_runner: str | None = None
+    flow: str | None = None
+    scenario_answers: dict | None = None
 
 
 def _workspace(row):

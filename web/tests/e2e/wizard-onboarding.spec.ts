@@ -31,7 +31,7 @@ async function freshWorkspace(page: Page) {
   return endings;
 }
 
-test('the platform step hands the setup to the workspace assistant', async ({
+test('the scenario step hands the setup to the workspace assistant', async ({
   page,
 }) => {
   await installLangBotApiMocks(page, {
@@ -42,7 +42,7 @@ test('the platform step hands the setup to the workspace assistant', async ({
 
   await page.goto('/wizard');
   await expect(
-    page.getByRole('heading', { name: 'Select a Platform' }),
+    page.getByRole('heading', { name: 'What should your bot do?' }),
   ).toBeVisible();
   const hint = page.getByTestId('wizard-assistant-hint');
   await expect(hint).toBeVisible();
@@ -96,8 +96,194 @@ test('the assistant shortcut stays hidden without a tool-calling model', async (
   const models = page.waitForResponse('**/api/v1/provider/models/llm');
   await page.goto('/wizard');
   await expect(
-    page.getByRole('heading', { name: 'Select a Platform' }),
+    page.getByRole('heading', { name: 'What should your bot do?' }),
   ).toBeVisible();
   await models;
   await expect(page.getByTestId('wizard-assistant-hint')).toHaveCount(0);
+});
+
+/** Resume a scenario draft at ``step`` for the fixture bot and processor. */
+async function scenarioDraft(page: Page, scenario: string, step: number) {
+  const saved: Record<string, unknown>[] = [];
+  await page.route('**/api/v1/system/info', async (route) => {
+    await route.fulfill({
+      contentType: 'application/json',
+      body: ok({
+        version: 'frontend-smoke',
+        edition: 'community',
+        wizard_status: 'none',
+        cloud_service_url: 'https://space.langbot.app',
+        enable_marketplace: true,
+        wizard_progress: {
+          flow: 'scenarios',
+          step,
+          selected_scenario: scenario,
+          scenario_answers: { answers: {} },
+          created_bot_uuid: 'bot-1',
+          created_pipeline_uuid: 'pipeline-1',
+          selected_adapter: 'test',
+          bot_saved: true,
+          message_received: true,
+          selected_runner: null,
+        },
+      }),
+    });
+  });
+  await page.route('**/api/v1/system/wizard/progress', async (route) => {
+    saved.push(route.request().postDataJSON());
+    await route.fulfill({ contentType: 'application/json', body: ok({}) });
+  });
+  return saved;
+}
+
+test('lists the scenarios and keeps a custom setup', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await freshWorkspace(page);
+  await page.goto('/wizard');
+  for (const id of [
+    'personal-agent',
+    'companion',
+    'team-assistant',
+    'customer-service',
+    'custom',
+  ])
+    await expect(page.getByTestId(`wizard-scenario-${id}`)).toBeVisible();
+  const next = page.getByRole('button', { name: 'Next' });
+  await expect(next).toBeDisabled();
+  await page.getByTestId('wizard-scenario-custom').click();
+  await next.click();
+  await expect(
+    page.getByRole('heading', { name: 'Select a Platform' }),
+  ).toBeVisible();
+  // The custom setup has no scenario step in the stepper.
+  await expect(page.getByText('Setup', { exact: true })).toHaveCount(0);
+});
+
+test('scenario presets offer only the built-in agent', async ({ page }) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await scenarioDraft(page, 'companion', 3);
+  await page.goto('/wizard');
+  await expect(
+    page.getByRole('radio', { name: 'Use My Own Model', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('radio', { name: 'Connect an External Agent' }),
+  ).toHaveCount(0);
+});
+
+test('a personal agent binds its owner and keeps the returned processor', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const saved = await scenarioDraft(page, 'personal-agent', 4);
+  await page.route('**/api/v1/monitoring/session-candidates**', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: ok({
+        candidates: [
+          {
+            bot_uuid: 'bot-1',
+            bot_name: 'Bot',
+            platform: 'test',
+            session: 'person_owner-1',
+            type: 'person',
+            id: 'owner-1',
+            display_name: 'Owner',
+            last_sender_name: 'Owner',
+            last_active: null,
+            message_count: 1,
+          },
+        ],
+        total: 1,
+        limit: 200,
+        offset: 0,
+      }),
+    }),
+  );
+  const previews: Record<string, unknown>[] = [];
+  const text = (en: string) => ({ en_US: en, zh_Hans: en });
+  await page.route(
+    '**/api/v1/onboarding/scenarios/*/preview',
+    async (route) => {
+      previews.push(route.request().postDataJSON());
+      await route.fulfill({
+        contentType: 'application/json',
+        body: ok({
+          summary: [
+            {
+              kind: 'dangerous',
+              label: text('Personal agent'),
+              detail: text('Allows 2 high-risk operations: Delete Bot'),
+            },
+            {
+              kind: 'owner',
+              label: text('Personal agent'),
+              detail: text('Only person_owner-1 can chat.'),
+            },
+          ],
+          warnings: [text('Sandbox unavailable.')],
+          pipeline_config: {},
+          extensions_preferences: { workspace_operations: ['bot.delete'] },
+          message_policy: {},
+          pipeline_will_be_created: true,
+        }),
+      });
+    },
+  );
+  let applied: Record<string, unknown> | null = null;
+  await page.route('**/api/v1/onboarding/scenarios/*/apply', async (route) => {
+    applied = route.request().postDataJSON();
+    await route.fulfill({
+      contentType: 'application/json',
+      body: ok({
+        pipeline_uuid: 'pipeline-personal',
+        bot_uuid: 'bot-1',
+        pipeline_created: true,
+        summary: [
+          {
+            kind: 'owner',
+            label: text('Personal agent'),
+            detail: text('Only person_owner-1 can chat.'),
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto('/wizard');
+  await expect(
+    page.getByRole('heading', { name: 'Set up Personal agent' }),
+  ).toBeVisible();
+  const preview = page.getByTestId('wizard-scenario-preview');
+  await expect(preview).toContainText('Allows 2 high-risk operations');
+  await expect(preview).toContainText('Sandbox unavailable.');
+  expect(previews.at(-1)).toMatchObject({
+    bot_uuid: 'bot-1',
+    pipeline_uuid: 'pipeline-1',
+    owner_session_id: 'person_owner-1',
+  });
+
+  // High-risk operations need an explicit acknowledgement.
+  const apply = page.getByTestId('wizard-scenario-apply');
+  await expect(apply).toBeDisabled();
+  await page
+    .getByTestId('wizard-scenario-acknowledge')
+    .getByRole('checkbox')
+    .click();
+  await apply.click();
+
+  await expect(page.getByTestId('wizard-done-summary')).toContainText(
+    'Only person_owner-1 can chat.',
+  );
+  expect(applied).toMatchObject({
+    pipeline_uuid: 'pipeline-1',
+    owner_session_id: 'person_owner-1',
+  });
+  // Later steps and a refresh use the dedicated copy, not the source.
+  expect(saved.at(-1)).toMatchObject({
+    step: 5,
+    flow: 'scenarios',
+    created_pipeline_uuid: 'pipeline-personal',
+    scenario_answers: { applied: true, owner_session_id: 'person_owner-1' },
+  });
 });

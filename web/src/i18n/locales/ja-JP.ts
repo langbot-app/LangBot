@@ -5522,9 +5522,11 @@ const jaJP = {
     skipSaveError: 'スキップ状態の保存に失敗しました。もう一度お試しください。',
     completeSaveError: '完了状態の保存に失敗しました。もう一度お試しください。',
     step: {
+      scenario: 'シナリオ',
       platform: 'プラットフォーム',
       botConfig: 'ボット設定',
       aiEngine: 'AIエンジン',
+      setup: 'シナリオ設定',
       done: '完了',
     },
     platform: {
@@ -5620,6 +5622,7 @@ const jaJP = {
       backToList: '一覧に戻る',
       createExternal: '作成して関連付ける',
       finishWithModel: '選択したモデルを使用して完了',
+      useModelAndContinue: '選択したモデルを使用して続行',
       openWorkbench: 'ワークベンチを開く',
       loadingCatalog: 'Runner 拡張機能を読み込んでいます...',
       catalogUnavailable: 'Runner カタログを読み込めません',
@@ -5656,6 +5659,64 @@ const jaJP = {
       description:
         'ボットが作成され、チャットに接続されました。ワークベンチから管理できます。',
       backToWorkbench: 'ワークベンチに戻る',
+    },
+    scenario: {
+      title: 'ボットに何をさせますか？',
+      description:
+        '一番近い用途を選ぶと、誰に・どこで返信し・何ができるかを LangBot が設定します。後からすべて変更できます。',
+      loadError: 'シナリオを読み込めませんでした。',
+      chatPerson: '個人チャット',
+      chatGroup: 'グループチャット',
+      customTitle: '自分で設定する',
+      customDescription:
+        'プラットフォームとモデルだけを接続し、返信範囲と権限は後で自分で設定します。',
+      ownerHintTitle:
+        '自分のアカウントからボットに個人メッセージを送ってください',
+      ownerHintDescription:
+        '個人アシスタントは所有者とだけ会話します。保存後、自分のアカウントからボットに個人メッセージを送ると、LangBot はそのチャットを所有者として扱います。',
+      setupTitle: '{{scenario}}を設定',
+      setupDescription:
+        'いくつかの質問に答えると、右側に LangBot が行う変更が表示されます。内容を確認してから適用してください。',
+      optional: '（任意）',
+      ownerLabel: '所有者',
+      ownerHint:
+        '最後にボットへ個人メッセージを送った人が選択されています。所有者だけが会話できます。',
+      ownerEmpty:
+        'まだ個人メッセージがありません。先に自分のアカウントからボットに送るか、person_<ユーザー ID> を入力してください。',
+      ownerPlaceholder: '自分の個人チャットを選択',
+      groupsLabel: '返信するグループ',
+      groupsHint:
+        '空欄ならすべてのグループで使えます（@ が必要）。選ぶと、選んだグループでのみ返信し、個人チャットには返信しません。',
+      groupsAdd: 'グループを追加',
+      knowledgeLabel: 'ナレッジベース',
+      knowledgeEmpty:
+        'ナレッジベースがまだありません。ここは飛ばして、後でナレッジページから関連付けられます。',
+      knowledgeRecommended:
+        '自分の資料をもとに答えられるよう、ナレッジベースを選ぶことをおすすめします。',
+      noQuestions: 'このシナリオでは追加の情報は不要です。',
+      previewTitle: '変更内容',
+      previewIncomplete: '必須項目を入力すると、ここに変更内容が表示されます。',
+      dangerAcknowledge:
+        '個人アシスタントは私の依頼で LangBot のリソース（ボット、処理設定、ナレッジベースなど）を変更・削除でき、会話できるのは私だけであることを理解しました。',
+      apply: '適用',
+      applyError: 'シナリオを適用できませんでした',
+      doneDescription:
+        'ボットを「{{scenario}}」として設定しました。さっそくチャットで試してみましょう。',
+      factNoOperations: 'LangBot の設定は変更できません。',
+      factOperations:
+        '依頼に応じて LangBot を操作できます（{{count}} 件の操作）。',
+      factGroupAt: 'グループでは @ されたときだけ返信します。',
+      factGroupsOnly:
+        '選択した {{count}} 個のグループでのみ返信し、個人チャットには返信しません。',
+      factKnowledge:
+        '選択した {{count}} 個のナレッジベースを参照して答えます。',
+      factKnowledgeOnly: 'ナレッジ検索のみを使い、他のツールは使いません。',
+      errors: {
+        owner: '所有者の個人チャットを選択してください。',
+        groups: '具体的なグループを選択してください。',
+        answer: '「{{field}}」を入力してください。',
+        generic: 'プレビューを作成できませんでした。',
+      },
     },
     onboarding: {
       askTitle: '迷ったらアシスタントにおまかせ',

@@ -871,6 +871,19 @@ export interface WizardProgress {
   bot_saved: boolean;
   message_received?: boolean;
   selected_runner: string | null;
+  /** Set by the scenario-first wizard; older drafts have no flow. */
+  flow?: 'scenarios';
+  scenario_answers?: WizardScenarioAnswers | null;
+}
+
+/** Answers on the wizard's scenario step, kept so a refresh can resume. */
+export interface WizardScenarioAnswers {
+  answers: Record<string, string>;
+  owner_session_id?: string;
+  group_session_ids?: string[];
+  knowledge_base_uuids?: string[];
+  /** Set once the scenario was applied. */
+  applied?: boolean;
 }
 
 export interface ApiRespCloudBanner {

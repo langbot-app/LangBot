@@ -523,6 +523,7 @@
                 "group": "Quick Start",
                 "pages": [
                   "en/insight/guide",
+                  "en/insight/quick-start-wizard",
                   "en/insight/troubleshooting",
                   "en/insight/features",
                   "en/insight/community",
@@ -1026,6 +1027,7 @@
                 "group": "快速开始",
                 "pages": [
                   "zh/insight/guide",
+                  "zh/insight/quick-start-wizard",
                   "zh/insight/troubleshooting",
                   "zh/insight/features",
                   "zh/insight/community",
@@ -1556,6 +1558,7 @@
                 "group": "クイックスタート",
                 "pages": [
                   "ja/insight/guide",
+                  "ja/insight/quick-start-wizard",
                   "ja/insight/troubleshooting",
                   "ja/insight/features",
                   "ja/insight/community",

@@ -5211,9 +5211,11 @@ const zhHans = {
     skipSaveError: '保存跳过状态失败，请重试。',
     completeSaveError: '保存完成状态失败，请重试。',
     step: {
+      scenario: '选择场景',
       platform: '平台接入',
       botConfig: '机器人配置',
       aiEngine: 'AI 引擎',
+      setup: '场景设置',
       done: '完成',
     },
     platform: {
@@ -5290,6 +5292,7 @@ const zhHans = {
       backToList: '返回列表',
       createExternal: '创建并绑定',
       finishWithModel: '使用所选模型并完成',
+      useModelAndContinue: '使用所选模型并继续',
       openWorkbench: '进入工作台',
       loadingCatalog: '正在加载运行器扩展...',
       catalogUnavailable: '无法加载运行器目录',
@@ -5322,6 +5325,56 @@ const zhHans = {
       title: '一切就绪！',
       description: '机器人已创建并连接到聊天。你现在可以在工作台中管理它。',
       backToWorkbench: '返回工作台',
+    },
+    scenario: {
+      title: '你想让机器人做什么？',
+      description:
+        '选一个最接近的用途，LangBot 会替你配置它回复谁、在哪里回复、能做什么。之后都可以修改。',
+      loadError: '场景列表加载失败。',
+      chatPerson: '私聊',
+      chatGroup: '群聊',
+      customTitle: '自己配置',
+      customDescription: '只接通平台和模型，回复范围和权限之后再自己设置。',
+      ownerHintTitle: '请用你自己的账号私聊机器人',
+      ownerHintDescription:
+        '个人助理只和主人对话。保存后，用你自己的账号给机器人发一条私聊消息，LangBot 会把这个私聊认作主人。',
+      setupTitle: '设置{{scenario}}',
+      setupDescription:
+        '回答几个问题，右侧会显示 LangBot 将要做的改动。确认无误后再应用。',
+      optional: '（可选）',
+      ownerLabel: '主人',
+      ownerHint: '默认选中最近一次私聊机器人的人。只有主人能和它对话。',
+      ownerEmpty:
+        '还没有收到私聊消息。请先用你自己的账号私聊机器人，或手动输入 person_<你的用户 ID>。',
+      ownerPlaceholder: '选择你的私聊',
+      groupsLabel: '只在这些群里回复',
+      groupsHint:
+        '不选则所有群都可用（需要 @ 它）。选了以后，只在所选的群里回复，私聊也不再回复。',
+      groupsAdd: '添加群',
+      knowledgeLabel: '知识库',
+      knowledgeEmpty: '还没有知识库。可以先跳过，之后在知识库页面创建再关联。',
+      knowledgeRecommended: '建议选择知识库，让它按你的资料回答。',
+      noQuestions: '这个场景不需要额外信息。',
+      previewTitle: '将要做的改动',
+      previewIncomplete: '填完必填项后，这里会显示具体改动。',
+      dangerAcknowledge:
+        '我知道个人助理可以按我的要求修改和删除 LangBot 里的资源（例如机器人、处理器、知识库），并且只有我能和它对话。',
+      apply: '应用设置',
+      applyError: '应用场景失败',
+      doneDescription:
+        '机器人已按「{{scenario}}」配置好，现在就可以去聊天里试试。',
+      factNoOperations: '不能修改 LangBot 设置。',
+      factOperations: '可以按你的要求操作 LangBot（共 {{count}} 项操作）。',
+      factGroupAt: '在群里需要 @ 它才会回复。',
+      factGroupsOnly: '只在所选的 {{count}} 个群里回复，私聊不回复。',
+      factKnowledge: '回答时参考所选的 {{count}} 个知识库。',
+      factKnowledgeOnly: '只使用知识库检索，不调用其他工具。',
+      errors: {
+        owner: '请选择主人的私聊。',
+        groups: '请选择具体的群。',
+        answer: '请填写「{{field}}」。',
+        generic: '无法生成预览。',
+      },
     },
     onboarding: {
       askTitle: '不确定怎么选？让助手带你接入',

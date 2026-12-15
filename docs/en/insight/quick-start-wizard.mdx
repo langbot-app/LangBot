@@ -1,0 +1,47 @@
+---
+title: "Quick Start Wizard"
+description: "On your first visit, pick what the bot is for, then connect a platform and a model. LangBot sets reply rules and permissions for that use."
+---
+
+The first time you open a workspace, LangBot starts the Quick Start wizard. You can open it again later from "Quick Start" in the sidebar. It has six steps: Scenario, Platform, Bot Setup, AI Engine, Setup and Done.
+
+![The scenario step of the Quick Start wizard](/images/en/insight/wizard-scenarios.png)
+
+## Pick a scenario
+
+Pick the closest use. LangBot then sets who the bot replies to, where it replies and which capabilities it may use. You can change every setting later on the bot and processor pages.
+
+| Scenario | For | What the wizard sets |
+|---|---|---|
+| Personal agent | Only you, in private chat, asking it to change LangBot for you | Replies only in private chat and only to the owner; enables all plugins, MCP servers and skills; grants every grantable workspace operation, including deleting resources; turns on the sandbox when available; can set reminders |
+| Chat companion | Playing a character in private or group chats | Writes a prompt from the character you describe; in groups replies when @-mentioned, and optionally when a message starts with a nickname you choose; no plugins, MCP or sandbox, and cannot change LangBot |
+| Team assistant | Answering questions in team groups | Can use knowledge bases; in groups replies when @-mentioned; can be limited to chosen groups; can set reminders; cannot change LangBot |
+| Customer service | Answering customers about your business | Writes a prompt from your business name, supported topics and human contact; a knowledge base is recommended; uses knowledge retrieval only, no other tools; hides tool-call hints; cannot change LangBot |
+| Set it up myself | Choosing every setting yourself | Connects the platform and a model only and skips the Setup step |
+
+When the workspace assistant is available, the scenario step also lets you hand the whole setup to it.
+
+## Connect the platform and verify a message
+
+Choose a chat platform, fill in its settings, save, and verify the connection with a real message. For a **personal agent**, send the bot a private message from your own account. LangBot treats that chat as the owner.
+
+## Choose the AI engine
+
+With a LangBot account you can keep the default setup (LocalAgent with the recommended model). With a local account, choose "Use My Own Model", add a model provider and pick a model. Scenarios configure the built-in LocalAgent, so this step offers no external Agent when a scenario is selected. To connect an external Agent such as Dify, n8n or Coze, choose "Set it up myself".
+
+## Setup
+
+Answer the scenario's questions. The panel on the right shows what LangBot will change and which capabilities are unavailable, for example when the deployment has no sandbox or web search. Nothing is saved until you click "Apply".
+
+![The Setup step for a personal agent](/images/en/insight/wizard-personal-agent.png)
+
+- **Personal agent**: the person who last messaged the bot privately is selected as the owner. You can also pick another chat or enter `person_<user ID>`. After applying, the bot replies only to the owner, and the owner becomes a bot admin. A personal agent can delete bots, processors, knowledge bases and other resources, so you must tick the confirmation first. To keep other bots that share a processor unaffected, LangBot creates a dedicated processor for the personal agent and keeps the model you chose. New bots never pick this processor automatically.
+- **Team assistant**: you can choose the groups it replies in. Once you choose groups, it replies only there and no longer in private chats.
+- **Customer service**: pick a knowledge base so it answers from your own material. You can also apply without one and link it to the processor later.
+- Other scenarios change the bot's current processor in place. If other bots use the same processor, the panel warns that they change too.
+
+Applying the same scenario again replaces its earlier settings instead of adding to them. Switching to another scenario withdraws the workspace operations the previous one granted.
+
+## After the wizard
+
+The Done step lists the settings that were applied. Try the bot in your real chat app, ask the [workspace assistant](/en/usage/workspace-assistant) to refine it, or start from a workflow in the template market. The workspace assistant uses the same scenarios, so you can simply ask it to "set this bot up for customer service".

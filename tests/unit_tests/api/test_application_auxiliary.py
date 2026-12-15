@@ -196,6 +196,18 @@ async def test_language_wizard_and_governance_persist_without_http(foundation):
     assert (await api.execute('workspace.language.get', context, {}))['language'] == 'zh_Hans'
     await api.execute('system.wizard.progress.update', context, {'step': 2, 'bot_saved': True})
     assert (await api.execute('system.wizard.get', context, {}))['progress']['step'] == 2
+    # The scenario-first wizard stores its scenario answers alongside the step.
+    scenario_draft = {
+        'step': 4,
+        'flow': 'scenarios',
+        'selected_scenario': 'personal-agent',
+        'created_pipeline_uuid': 'pipeline-a',
+        'message_received': True,
+        'scenario_answers': {'answers': {}, 'owner_session_id': 'person_1'},
+    }
+    await api.execute('system.wizard.progress.update', context, scenario_draft)
+    progress = (await api.execute('system.wizard.get', context, {}))['progress']
+    assert {key: progress[key] for key in scenario_draft} == scenario_draft
     await api.execute('system.wizard.complete', context, {})
     assert await api.execute('system.wizard.get', context, {}) == {'status': 'completed', 'progress': None}
     updated = await api.execute('settings.governance.update', context, {'level': 1, 'retention_days': 30})

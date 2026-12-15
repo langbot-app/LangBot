@@ -1,4 +1,11 @@
 import type {
+  OnboardingScenario,
+  OnboardingScenarioApplyResult,
+  OnboardingScenarioPreview,
+  OnboardingScenarioRequest,
+} from '@/app/infra/entities/onboarding';
+import type { WizardScenarioAnswers } from '@/app/infra/entities/api';
+import type {
   AlertDelivery,
   AlertIncident,
   AlertSettings,
@@ -2010,8 +2017,38 @@ export class BackendClient extends BaseHttpClient {
     bot_saved: boolean;
     message_received?: boolean;
     selected_runner: string | null;
+    flow?: 'scenarios';
+    scenario_answers?: WizardScenarioAnswers | null;
   }): Promise<void> {
     return this.put('/api/v1/system/wizard/progress', progress);
+  }
+
+  public getOnboardingScenarios(): Promise<{
+    scenarios: OnboardingScenario[];
+  }> {
+    return this.get('/api/v1/onboarding/scenarios');
+  }
+
+  /** What applying a scenario would change; writes nothing. */
+  public previewOnboardingScenario(
+    scenarioId: string,
+    request: OnboardingScenarioRequest,
+  ): Promise<OnboardingScenarioPreview> {
+    return this.post(
+      `/api/v1/onboarding/scenarios/${encodeURIComponent(scenarioId)}/preview`,
+      request,
+    );
+  }
+
+  /** Apply a scenario. Keep the returned pipeline_uuid: it may be a new dedicated copy. */
+  public applyOnboardingScenario(
+    scenarioId: string,
+    request: OnboardingScenarioRequest,
+  ): Promise<OnboardingScenarioApplyResult> {
+    return this.post(
+      `/api/v1/onboarding/scenarios/${encodeURIComponent(scenarioId)}/apply`,
+      request,
+    );
   }
 
   public getWizardRecommendedModel(): Promise<{

@@ -689,6 +689,74 @@ function mockAdapters(withAdapterEvents = false) {
   ];
 }
 
+/** The four scenario presets, trimmed to what the wizard renders. */
+export function onboardingScenarios() {
+  const text = (en: string) => ({ en_US: en, zh_Hans: en });
+  const capabilities = { box: false, web_search: false, langbot_models: true };
+  return [
+    {
+      id: 'personal-agent',
+      order: 1,
+      label: text('Personal agent'),
+      description: text('Manage your workspace in private chat.'),
+      highlights: [text('Only the owner can chat.')],
+      chat_types: ['person'],
+      requires: { owner_binding: true, knowledge_base: 'none' },
+      questions: [],
+      capabilities,
+    },
+    {
+      id: 'companion',
+      order: 2,
+      label: text('Chat companion'),
+      description: text('Chat in character privately or in a group.'),
+      highlights: [text('Replies to mentions in groups.')],
+      chat_types: ['person', 'group'],
+      requires: { owner_binding: false, knowledge_base: 'none' },
+      questions: [
+        {
+          key: 'persona',
+          type: 'textarea',
+          required: true,
+          label: text('Who should the bot play?'),
+        },
+      ],
+      capabilities,
+    },
+    {
+      id: 'team-assistant',
+      order: 3,
+      label: text('Team assistant'),
+      description: text('Answer questions for your team.'),
+      highlights: [text('Uses team knowledge and reminders.')],
+      chat_types: ['person', 'group'],
+      requires: { owner_binding: false, knowledge_base: 'optional' },
+      questions: [],
+      capabilities,
+    },
+    {
+      id: 'customer-service',
+      order: 4,
+      label: text('Customer service'),
+      description: text(
+        'Answer customer questions within your business scope.',
+      ),
+      highlights: [text('Uses only knowledge retrieval.')],
+      chat_types: ['person', 'group'],
+      requires: { owner_binding: false, knowledge_base: 'recommended' },
+      questions: [
+        {
+          key: 'business_name',
+          type: 'text',
+          required: true,
+          label: text('Business name'),
+        },
+      ],
+      capabilities,
+    },
+  ];
+}
+
 async function handleBackendApi(route: Route, state: LangBotApiMockState) {
   const request = route.request();
   const url = new URL(request.url());
@@ -697,6 +765,9 @@ async function handleBackendApi(route: Route, state: LangBotApiMockState) {
 
   if (path === '/api/v1/workflows') {
     return fulfillJson(route, { workflows: [] });
+  }
+  if (path === '/api/v1/onboarding/scenarios') {
+    return fulfillJson(route, { scenarios: onboardingScenarios() });
   }
 
   if (path === '/api/v1/system/info') {

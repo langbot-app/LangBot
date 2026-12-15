@@ -5482,9 +5482,11 @@ const viVN = {
     skipSaveError: 'Lưu trạng thái bỏ qua thất bại. Vui lòng thử lại.',
     completeSaveError: 'Lưu trạng thái hoàn tất thất bại. Vui lòng thử lại.',
     step: {
+      scenario: 'Kịch bản',
       platform: 'Nền tảng',
       botConfig: 'Thiết lập Bot',
       aiEngine: 'Công cụ AI',
+      setup: 'Thiết lập',
       done: 'Hoàn tất',
     },
     platform: {
@@ -5575,6 +5577,7 @@ const viVN = {
       backToList: 'Quay lại danh sách',
       createExternal: 'Tạo và liên kết',
       finishWithModel: 'Sử dụng mô hình đã chọn và hoàn tất',
+      useModelAndContinue: 'Dùng mô hình đã chọn và tiếp tục',
       openWorkbench: 'Mở bàn làm việc',
       loadingCatalog: 'Đang tải tiện ích trình chạy...',
       catalogUnavailable: 'Danh mục trình chạy không khả dụng',
@@ -5610,6 +5613,62 @@ const viVN = {
       description:
         'Bot của bạn đã được tạo và kết nối với Chat AI. Bạn có thể quản lý nó từ bàn làm việc.',
       backToWorkbench: 'Quay lại bàn làm việc',
+    },
+    scenario: {
+      title: 'Bạn muốn bot làm gì?',
+      description:
+        'Chọn mục đích gần nhất. LangBot sẽ thiết lập bot trả lời ai, ở đâu và được làm gì. Bạn có thể đổi tất cả về sau.',
+      loadError: 'Không tải được danh sách kịch bản.',
+      chatPerson: 'Trò chuyện riêng',
+      chatGroup: 'Trò chuyện nhóm',
+      customTitle: 'Tự thiết lập',
+      customDescription:
+        'Chỉ kết nối nền tảng và mô hình. Quy tắc trả lời và quyền hạn tự thiết lập sau.',
+      ownerHintTitle: 'Nhắn riêng cho bot từ tài khoản của chính bạn',
+      ownerHintDescription:
+        'Trợ lý cá nhân chỉ trò chuyện với chủ nhân. Sau khi lưu, hãy nhắn riêng cho bot từ tài khoản của bạn. LangBot sẽ coi cuộc trò chuyện đó là của chủ nhân.',
+      setupTitle: 'Thiết lập {{scenario}}',
+      setupDescription:
+        'Trả lời vài câu hỏi. Bảng bên phải cho thấy LangBot sẽ thay đổi những gì. Áp dụng khi đã đúng.',
+      optional: ' (không bắt buộc)',
+      ownerLabel: 'Chủ nhân',
+      ownerHint:
+        'Người nhắn riêng cho bot gần nhất đã được chọn. Chỉ chủ nhân có thể trò chuyện với bot.',
+      ownerEmpty:
+        'Chưa có tin nhắn riêng. Hãy nhắn cho bot từ tài khoản của bạn trước, hoặc nhập person_<ID người dùng của bạn>.',
+      ownerPlaceholder: 'Chọn cuộc trò chuyện riêng của bạn',
+      groupsLabel: 'Chỉ trả lời trong các nhóm này',
+      groupsHint:
+        'Để trống để cho phép mọi nhóm (khi được @). Khi đã chọn nhóm, bot chỉ trả lời trong các nhóm đó và không trả lời trò chuyện riêng nữa.',
+      groupsAdd: 'Thêm nhóm',
+      knowledgeLabel: 'Cơ sở tri thức',
+      knowledgeEmpty:
+        'Chưa có cơ sở tri thức. Bỏ qua bước này và liên kết sau ở trang Tri thức.',
+      knowledgeRecommended:
+        'Nên chọn cơ sở tri thức để bot trả lời theo tài liệu của bạn.',
+      noQuestions: 'Kịch bản này không cần thêm thông tin.',
+      previewTitle: 'Những gì sẽ thay đổi',
+      previewIncomplete: 'Điền các trường bắt buộc để xem thay đổi tại đây.',
+      dangerAcknowledge:
+        'Tôi hiểu rằng trợ lý cá nhân có thể thay đổi và xóa tài nguyên LangBot (như bot, bộ xử lý, cơ sở tri thức) khi tôi yêu cầu, và chỉ tôi có thể trò chuyện với nó.',
+      apply: 'Áp dụng',
+      applyError: 'Không áp dụng được kịch bản',
+      doneDescription:
+        'Bot đã được thiết lập theo “{{scenario}}”. Hãy thử ngay trong cuộc trò chuyện.',
+      factNoOperations: 'Không thể thay đổi cài đặt LangBot.',
+      factOperations:
+        'Có thể thao tác LangBot khi bạn yêu cầu ({{count}} thao tác).',
+      factGroupAt: 'Trong nhóm chỉ trả lời khi được @.',
+      factGroupsOnly:
+        'Chỉ trả lời trong {{count}} nhóm đã chọn, không trả lời trò chuyện riêng.',
+      factKnowledge: 'Trả lời dựa trên {{count}} cơ sở tri thức đã chọn.',
+      factKnowledgeOnly: 'Chỉ dùng tìm kiếm tri thức, không dùng công cụ khác.',
+      errors: {
+        owner: 'Chọn cuộc trò chuyện riêng của chủ nhân.',
+        groups: 'Chọn các nhóm cụ thể.',
+        answer: 'Điền “{{field}}”.',
+        generic: 'Không tạo được bản xem trước.',
+      },
     },
     onboarding: {
       askTitle: 'Chưa biết bắt đầu từ đâu? Để trợ lý thiết lập giúp',

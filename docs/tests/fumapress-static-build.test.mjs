@@ -11,7 +11,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const articleManifest = JSON.parse(await readFile(path.join(root, "scripts/blog-articles-manifest.json"), "utf8"));
 // The fixed documentation baseline excludes synchronized Blog pages.
 const recipeDocuments = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
-const expectedDocuments = 345 + articleManifest.articles.length + recipeDocuments;
+const expectedDocuments = 348 + articleManifest.articles.length + recipeDocuments;
 
 const publicRoot = path.join(root, "dist/public");
 
@@ -211,6 +211,7 @@ test("canonical sitemap preserves legacy routes and includes current documents",
   for (const locale of ["en", "zh", "ja"]) {
     legacy.add(`/${locale}/usage/platforms/mattermost`);
     legacy.add(`/${locale}/usage/platforms/zalo`);
+    legacy.add(`/${locale}/insight/quick-start-wizard`);
     legacy.add(`/${locale}/plugin/certified-plugins`);
   }
   for (const route of zhOnlyArticleRoutes) legacy.add(`/zh/${route}`);

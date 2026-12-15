@@ -3,6 +3,7 @@ import {
   installLangBotApiMocks,
   pipelineMetadata,
 } from './fixtures/langbot-api';
+import { chooseWizardScenario } from './fixtures/wizard';
 
 const runnerId = 'plugin:langbot-team/LocalAgent/default';
 const ok = (data: unknown) => JSON.stringify({ code: 0, message: 'ok', data });
@@ -134,6 +135,7 @@ for (const failsFirst of [false, true]) {
         order.push('enable');
     });
     await page.goto('/wizard');
+    await chooseWizardScenario(page);
     await page.getByText('Playwright Adapter', { exact: true }).click();
     await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
     await page.getByRole('button', { name: 'Save & Enable Bot' }).click();
@@ -248,6 +250,7 @@ test('uses a custom model in the existing Local Agent pipeline', async ({
     await route.fallback();
   });
   await page.goto('/wizard');
+  await chooseWizardScenario(page);
   await page.getByText('Playwright Adapter', { exact: true }).click();
   await page.getByRole('button', { name: 'Confirm, Create Bot' }).click();
   await page.getByRole('button', { name: 'Save & Enable Bot' }).click();

@@ -95,6 +95,23 @@ import {
   useAssistantReady,
 } from '@/app/wizard/components/onboarding';
 import { leaveWizard } from '@/app/wizard/leave';
+import {
+  CUSTOM_SCENARIO,
+  OwnerMessageHint,
+  ScenarioSummaryList,
+  StepScenario,
+  StepScenarioSetup,
+  missingScenarioInput,
+  previewHasDangerous,
+  scenarioRequest,
+  useOnboardingScenarios,
+  type ScenarioPreviewState,
+} from '@/app/wizard/components/scenarios';
+import type { WizardScenarioAnswers } from '@/app/infra/entities/api';
+import type {
+  OnboardingScenario,
+  OnboardingScenarioApplyResult,
+} from '@/app/infra/entities/onboarding';
 import { queueAssistantRequest } from '@/app/home/components/assistant/assistant-bridge';
 import type { LibraryWorkflow } from '@/app/infra/entities/space-share';
 import {
@@ -142,7 +159,16 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 
-const TOTAL_STEPS = 4;
+/** Step indexes; ``setup`` is skipped for the custom scenario. */
+const STEP = {
+  scenario: 0,
+  platform: 1,
+  botConfig: 2,
+  aiEngine: 3,
+  setup: 4,
+  done: 5,
+} as const;
+const EMPTY_ANSWERS: WizardScenarioAnswers = { answers: {} };
 const WIZARD_RUNNER_INSTALL_SCOPE = 'wizard';
 
 function adapterSupportsMessages(adapter: Adapter) {
@@ -214,6 +240,27 @@ export default function WizardPage() {
   const [botSaved, setBotSaved] = useState(false);
   const [pageBotPreviewRequest, setPageBotPreviewRequest] = useState(0);
   const [messageReceived, setMessageReceived] = useState(false);
+  const [selectedScenario, setSelectedScenario] = useState<string | null>(null);
+  const [scenarioAnswers, setScenarioAnswers] =
+    useState<WizardScenarioAnswers>(EMPTY_ANSWERS);
+  const [scenarioPreview, setScenarioPreview] = useState<ScenarioPreviewState>({
+    status: 'incomplete',
+  });
+  const [dangerAcknowledged, setDangerAcknowledged] = useState(false);
+  const [isApplyingScenario, setIsApplyingScenario] = useState(false);
+  const [appliedScenario, setAppliedScenario] =
+    useState<OnboardingScenarioApplyResult | null>(null);
+  const {
+    scenarios,
+    error: scenariosError,
+    retry: retryScenarios,
+  } = useOnboardingScenarios();
+  const scenario: OnboardingScenario | null = useMemo(
+    () => scenarios?.find((item) => item.id === selectedScenario) ?? null,
+    [scenarios, selectedScenario],
+  );
+  const usesScenario =
+    selectedScenario !== null && selectedScenario !== CUSTOM_SCENARIO;
 
   const loadRunnerCatalog = useCallback(async () => {
     setIsRunnerCatalogLoading(true);
@@ -231,7 +278,7 @@ export default function WizardPage() {
   }, []);
 
   useEffect(() => {
-    if (currentStep !== 2 || aiChoice !== 'external') return;
+    if (currentStep !== STEP.aiEngine || aiChoice !== 'external') return;
     void loadRunnerCatalog();
     let cancelled = false;
     // Local status remains available even when the marketplace cannot be reached.
@@ -275,7 +322,15 @@ export default function WizardPage() {
     (overrides: Partial<WizardProgress> = {}) => {
       const progress: WizardProgress = {
         step: overrides.step ?? currentStep,
-        selected_scenario: null,
+        flow: 'scenarios',
+        selected_scenario:
+          overrides.selected_scenario !== undefined
+            ? overrides.selected_scenario
+            : selectedScenario,
+        scenario_answers:
+          overrides.scenario_answers !== undefined
+            ? overrides.scenario_answers
+            : scenarioAnswers,
         selected_adapter:
           overrides.selected_adapter !== undefined
             ? overrides.selected_adapter
@@ -301,6 +356,8 @@ export default function WizardPage() {
     },
     [
       currentStep,
+      selectedScenario,
+      scenarioAnswers,
       selectedAdapter,
       createdBotUuid,
       createdPipelineUuid,
@@ -337,12 +394,23 @@ export default function WizardPage() {
 
         // Restore wizard progress if available
         const progress = systemInfo.wizard_progress;
+        // Drafts without a flow come from the platform-first wizard: no
+        // scenario step, and every later step sat one index lower.
+        const scenarioFlow = progress?.flow === 'scenarios';
+        if (progress && scenarioFlow && !progress.created_bot_uuid) {
+          if (progress.selected_scenario) {
+            setSelectedScenario(progress.selected_scenario);
+            setScenarioAnswers(progress.scenario_answers ?? EMPTY_ANSWERS);
+            setCurrentStep(Math.min(progress.step, STEP.platform));
+          }
+        }
         if (progress && progress.created_bot_uuid) {
           // Verify the bot still exists before restoring
           try {
-            // Scenario-based drafts may point at Agents. Leave those resources
-            // untouched and start a new message-only setup instead.
+            // Drafts of the retired Agent-based scenarios may point at
+            // Agents. Leave those resources untouched and start over.
             if (
+              !scenarioFlow &&
               progress.selected_scenario &&
               progress.selected_scenario !== 'message_reply'
             ) {
@@ -350,6 +418,19 @@ export default function WizardPage() {
                 'Scenario-based wizard draft is no longer supported',
               );
             }
+            // Old drafts have no Setup step: their last step (3) is Done.
+            const restoredStep = scenarioFlow
+              ? progress.step
+              : progress.step >= 3
+                ? STEP.done
+                : progress.step + 1;
+            setSelectedScenario(
+              scenarioFlow
+                ? (progress.selected_scenario ?? CUSTOM_SCENARIO)
+                : CUSTOM_SCENARIO,
+            );
+            if (scenarioFlow && progress.scenario_answers)
+              setScenarioAnswers(progress.scenario_answers);
             const botData = await httpClient.getBot(progress.created_bot_uuid);
             if (cancelled) return;
 
@@ -423,14 +504,20 @@ export default function WizardPage() {
               (runtimeValues?.extra_webhook_full_url as string) || '',
             );
 
-            // Step 3 is resumable so a refresh cannot create a duplicate processor.
-            setCurrentStep(pipelineReady ? Math.min(progress.step, 3) : 1);
+            // Later steps are resumable so a refresh cannot create a duplicate processor.
+            setCurrentStep(
+              pipelineReady
+                ? Math.min(restoredStep, STEP.done)
+                : STEP.botConfig,
+            );
           } catch {
             // Clear stale or unsupported progress without modifying its resources.
             httpClient
               .saveWizardProgress({
                 step: 0,
+                flow: 'scenarios',
                 selected_scenario: null,
+                scenario_answers: null,
                 selected_adapter: null,
                 created_bot_uuid: null,
                 created_pipeline_uuid: null,
@@ -542,7 +629,7 @@ export default function WizardPage() {
           )
         : {};
       setRunnerConfig(defaults);
-      saveProgress({ step: 2, selected_runner: runner });
+      saveProgress({ step: STEP.aiEngine, selected_runner: runner });
     },
     [aiConfigTab, saveProgress],
   );
@@ -686,20 +773,37 @@ export default function WizardPage() {
 
   const canProceed = useCallback((): boolean => {
     switch (currentStep) {
-      case 0:
+      case STEP.scenario:
+        return (
+          selectedScenario === CUSTOM_SCENARIO ||
+          (selectedScenario !== null && scenario !== null)
+        );
+      case STEP.platform:
         return selectedAdapter !== null;
-      case 1:
+      case STEP.botConfig:
         return createdBotUuid !== null && botSaved && messageReceived;
-      case 2:
+      case STEP.aiEngine:
         if (aiChoice === 'own-model') return ownModelSelection !== null;
         if (aiChoice === 'external')
           return selectedRunner !== null && isRunnerConfigComplete;
         return createdPipelineUuid !== null;
+      case STEP.setup:
+        return (
+          scenario !== null &&
+          !missingScenarioInput(scenario, scenarioAnswers) &&
+          scenarioPreview.status === 'ready' &&
+          (!previewHasDangerous(scenarioPreview.preview) || dangerAcknowledged)
+        );
       default:
         return false;
     }
   }, [
     currentStep,
+    selectedScenario,
+    scenario,
+    scenarioAnswers,
+    scenarioPreview,
+    dangerAcknowledged,
     aiChoice,
     ownModelSelection,
     createdPipelineUuid,
@@ -712,7 +816,7 @@ export default function WizardPage() {
   ]);
 
   const goNext = useCallback(() => {
-    if (currentStep < TOTAL_STEPS - 1 && canProceed()) {
+    if (currentStep < STEP.done && canProceed()) {
       const nextStep = currentStep + 1;
       setCurrentStep(nextStep);
       saveProgress({ step: nextStep });
@@ -720,7 +824,7 @@ export default function WizardPage() {
   }, [currentStep, canProceed, saveProgress]);
 
   const goPrev = useCallback(() => {
-    if (currentStep > 0) {
+    if (currentStep > STEP.scenario) {
       const prevStep = currentStep - 1;
       setCurrentStep(prevStep);
       saveProgress({ step: prevStep });
@@ -740,8 +844,8 @@ export default function WizardPage() {
         const existing = (await httpClient.getBot(createdBotUuid)).bot;
         if (existing.adapter === selectedAdapter) {
           // Returning to the platform step must retain unsaved form values too.
-          setCurrentStep(1);
-          saveProgress({ step: 1 });
+          setCurrentStep(STEP.botConfig);
+          saveProgress({ step: STEP.botConfig });
           return;
         }
       }
@@ -805,13 +909,12 @@ export default function WizardPage() {
         // Non-critical — webhook URL display is optional
       }
 
-      // Advance to Step 1
-      setCurrentStep(1);
+      // Advance to the bot step
+      setCurrentStep(STEP.botConfig);
 
       // Persist progress
       saveProgress({
-        step: 1,
-        selected_scenario: null,
+        step: STEP.botConfig,
         selected_adapter: selectedAdapter,
         created_bot_uuid: resp.uuid,
         created_pipeline_uuid: botDraft.current.pipelineUuid,
@@ -978,7 +1081,7 @@ export default function WizardPage() {
 
       // Persist progress
       saveProgress({
-        step: 1,
+        step: STEP.botConfig,
         created_pipeline_uuid: previewPipelineUuid,
         bot_saved: true,
         message_received: false,
@@ -1014,7 +1117,7 @@ export default function WizardPage() {
   const handleMessageReceived = useCallback(() => {
     if (messageReceived) return;
     setMessageReceived(true);
-    saveProgress({ step: 1, message_received: true });
+    saveProgress({ step: STEP.botConfig, message_received: true });
   }, [messageReceived, saveProgress]);
 
   // ---- Create Pipeline & Link (Step 2 finish) ----
@@ -1065,8 +1168,12 @@ export default function WizardPage() {
         });
         modelBound = true;
       }
-      setCurrentStep(3);
-      saveProgress({ step: 3, created_pipeline_uuid: createdPipelineUuid });
+      const nextStep = usesScenario ? STEP.setup : STEP.done;
+      setCurrentStep(nextStep);
+      saveProgress({
+        step: nextStep,
+        created_pipeline_uuid: createdPipelineUuid,
+      });
     } catch (err) {
       if (createdModelUuid && !modelBound) {
         try {
@@ -1087,6 +1194,76 @@ export default function WizardPage() {
     ownModelSelection,
     selectedRunner,
     runnerConfig,
+    usesScenario,
+    saveProgress,
+    t,
+  ]);
+
+  // ---- Scenario selection and application ----
+
+  const handleSelectScenario = useCallback(
+    (id: string) => {
+      if (id === selectedScenario) return;
+      setSelectedScenario(id);
+      setScenarioAnswers(EMPTY_ANSWERS);
+      setScenarioPreview({ status: 'incomplete' });
+      setDangerAcknowledged(false);
+      setAppliedScenario(null);
+      // Presets configure the built-in agent, so an external Runner no longer fits.
+      if (id !== CUSTOM_SCENARIO && aiChoice === 'external')
+        setAiChoice('more-features');
+      saveProgress({ selected_scenario: id, scenario_answers: EMPTY_ANSWERS });
+    },
+    [selectedScenario, aiChoice, saveProgress],
+  );
+
+  const handleScenarioAnswersChange = useCallback(
+    (value: WizardScenarioAnswers) => {
+      setScenarioAnswers(value);
+      setDangerAcknowledged(false);
+      saveProgress({ scenario_answers: value });
+    },
+    [saveProgress],
+  );
+
+  const handleApplyScenario = useCallback(async () => {
+    if (!scenario || !createdBotUuid || !createdPipelineUuid || !canProceed())
+      return;
+    setIsApplyingScenario(true);
+    try {
+      const result = await httpClient.applyOnboardingScenario(
+        scenario.id,
+        scenarioRequest(
+          scenario,
+          scenarioAnswers,
+          createdBotUuid,
+          createdPipelineUuid,
+        ),
+      );
+      // A personal agent may get a dedicated copy; later steps must use it.
+      setCreatedPipelineUuid(result.pipeline_uuid);
+      setAppliedScenario(result);
+      const answers = { ...scenarioAnswers, applied: true };
+      setScenarioAnswers(answers);
+      setCurrentStep(STEP.done);
+      saveProgress({
+        step: STEP.done,
+        created_pipeline_uuid: result.pipeline_uuid,
+        scenario_answers: answers,
+      });
+    } catch (err) {
+      toast.error(
+        `${t('wizard.scenario.applyError')}: ${getErrorMessage(err)}`,
+      );
+    } finally {
+      setIsApplyingScenario(false);
+    }
+  }, [
+    scenario,
+    createdBotUuid,
+    createdPipelineUuid,
+    canProceed,
+    scenarioAnswers,
     saveProgress,
     t,
   ]);
@@ -1137,11 +1314,15 @@ export default function WizardPage() {
     );
   }
 
-  const stepLabels = [
-    t('wizard.step.platform'),
-    t('wizard.step.botConfig'),
-    t('wizard.step.aiEngine'),
-    t('wizard.step.done'),
+  const stepItems = [
+    { step: STEP.scenario, label: t('wizard.step.scenario') },
+    { step: STEP.platform, label: t('wizard.step.platform') },
+    { step: STEP.botConfig, label: t('wizard.step.botConfig') },
+    { step: STEP.aiEngine, label: t('wizard.step.aiEngine') },
+    ...(selectedScenario === CUSTOM_SCENARIO
+      ? []
+      : [{ step: STEP.setup, label: t('wizard.step.setup') }]),
+    { step: STEP.done, label: t('wizard.step.done') },
   ];
 
   return (
@@ -1159,7 +1340,7 @@ export default function WizardPage() {
         </div>
         <div className="flex items-center gap-2">
           <LanguageSelector />
-          {currentStep < 3 && (
+          {currentStep < STEP.done && (
             <Button
               variant="ghost"
               size="sm"
@@ -1175,7 +1356,7 @@ export default function WizardPage() {
       {/* Stepper header */}
       <div className="shrink-0 py-3 sm:py-4 px-4 sm:px-6">
         <div className="flex items-center justify-center gap-1.5 sm:gap-2">
-          {stepLabels.map((label, idx) => (
+          {stepItems.map(({ step: idx, label }, position) => (
             <div key={label} className="flex items-center gap-1.5 sm:gap-2">
               <div className="flex items-center gap-1 sm:gap-1.5">
                 <div
@@ -1191,7 +1372,7 @@ export default function WizardPage() {
                   {idx < currentStep ? (
                     <Check className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                   ) : (
-                    idx + 1
+                    position + 1
                   )}
                 </div>
                 <span
@@ -1205,7 +1386,7 @@ export default function WizardPage() {
                   {label}
                 </span>
               </div>
-              {idx < TOTAL_STEPS - 1 && (
+              {position < stepItems.length - 1 && (
                 <div
                   className={cn(
                     'w-4 sm:w-8 h-px',
@@ -1222,13 +1403,20 @@ export default function WizardPage() {
       <div
         className={cn(
           'flex-1 min-h-0 px-4 sm:px-6 pb-4 sm:pb-6',
-          currentStep === 2 && aiChoice === 'external' && selectedRunner
+          currentStep === STEP.aiEngine &&
+            aiChoice === 'external' &&
+            selectedRunner
             ? 'lg:flex lg:flex-col lg:overflow-hidden overflow-y-auto'
             : 'overflow-y-auto',
         )}
       >
-        {currentStep === 0 && (
-          <StepPlatform
+        {currentStep === STEP.scenario && (
+          <StepScenario
+            scenarios={scenarios}
+            loadError={scenariosError}
+            onRetry={retryScenarios}
+            selected={selectedScenario}
+            onSelect={handleSelectScenario}
             assistantHint={
               assistantReady && !createdBotUuid ? (
                 <AssistantSetupHint
@@ -1237,13 +1425,20 @@ export default function WizardPage() {
                 />
               ) : null
             }
+          />
+        )}
+        {currentStep === STEP.platform && (
+          <StepPlatform
             adapters={adapters}
             selected={selectedAdapter}
             onSelect={setSelectedAdapter}
           />
         )}
-        {currentStep === 1 && (
+        {currentStep === STEP.botConfig && (
           <StepBotConfig
+            hint={
+              scenario?.requires.owner_binding ? <OwnerMessageHint /> : null
+            }
             adapterConfigItems={selectedAdapterConfig}
             adapterConfigValues={adapterConfig}
             onAdapterConfigChange={setAdapterConfig}
@@ -1263,8 +1458,9 @@ export default function WizardPage() {
             extraWebhookUrl={extraWebhookUrl}
           />
         )}
-        {currentStep === 2 && (
+        {currentStep === STEP.aiEngine && (
           <StepAIEngine
+            allowExternal={!usesScenario}
             choice={aiChoice}
             onChoiceChange={setAiChoice}
             onOwnModelSelectionChange={setOwnModelSelection}
@@ -1292,26 +1488,81 @@ export default function WizardPage() {
             onRunnerConfigChange={setRunnerConfig}
           />
         )}
-        {currentStep === 3 && (
-          <StepDone botUuid={createdBotUuid} assistantReady={assistantReady} />
+        {currentStep === STEP.setup &&
+          scenario &&
+          createdBotUuid &&
+          createdPipelineUuid && (
+            <StepScenarioSetup
+              scenario={scenario}
+              botUuid={createdBotUuid}
+              pipelineUuid={createdPipelineUuid}
+              value={scenarioAnswers}
+              onChange={handleScenarioAnswersChange}
+              previewState={scenarioPreview}
+              onPreviewStateChange={setScenarioPreview}
+              acknowledged={dangerAcknowledged}
+              onAcknowledgedChange={setDangerAcknowledged}
+            />
+          )}
+        {currentStep === STEP.setup &&
+          !scenario &&
+          (scenarios === null ? (
+            <LoadingSpinner text={t('wizard.loading')} />
+          ) : (
+            <div className="mx-auto flex max-w-md flex-col items-center gap-3 py-10 text-center text-sm">
+              <CircleAlert className="size-5 text-destructive" />
+              <p>{t('wizard.scenario.loadError')}</p>
+              <Button variant="outline" size="sm" onClick={retryScenarios}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ))}
+        {currentStep === STEP.done && (
+          <StepDone
+            botUuid={createdBotUuid}
+            assistantReady={assistantReady}
+            scenario={usesScenario ? scenario : null}
+            applied={appliedScenario}
+            scenarioAnswers={scenarioAnswers}
+          />
         )}
       </div>
 
       {/* Footer navigation */}
-      {currentStep < 3 && (
+      {currentStep < STEP.done && (
         <div className="shrink-0 flex justify-between items-center px-4 sm:px-6 py-3 sm:py-4 border-t">
           <Button
             variant="outline"
             onClick={goPrev}
             disabled={
-              currentStep === 0 || isSavingBot || isSubmitting || isCreatingBot
+              currentStep === STEP.scenario ||
+              isSavingBot ||
+              isSubmitting ||
+              isCreatingBot ||
+              isApplyingScenario
             }
           >
             <ArrowLeft className="w-4 h-4 mr-1.5" />
             {t('wizard.prev')}
           </Button>
 
-          {currentStep === 0 ? (
+          {currentStep === STEP.scenario ? (
+            <Button onClick={goNext} disabled={!canProceed()}>
+              {t('wizard.next')}
+              <ArrowRight className="w-4 h-4 ml-1.5" />
+            </Button>
+          ) : currentStep === STEP.setup ? (
+            <Button
+              onClick={() => void handleApplyScenario()}
+              disabled={!canProceed() || isApplyingScenario}
+              data-testid="wizard-scenario-apply"
+            >
+              {isApplyingScenario && (
+                <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+              )}
+              {t('wizard.scenario.apply')}
+            </Button>
+          ) : currentStep === STEP.platform ? (
             <Button
               onClick={handleCreateBot}
               disabled={!canProceed() || isCreatingBot}
@@ -1322,7 +1573,7 @@ export default function WizardPage() {
               {t('wizard.confirmCreateBot')}
               <ArrowRight className="w-4 h-4 ml-1.5" />
             </Button>
-          ) : currentStep === 1 ? (
+          ) : currentStep === STEP.botConfig ? (
             <Button onClick={goNext} disabled={!canProceed()}>
               {t('wizard.next')}
               <ArrowRight className="w-4 h-4 ml-1.5" />
@@ -1335,11 +1586,15 @@ export default function WizardPage() {
               {isSubmitting && (
                 <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
               )}
-              {aiChoice === 'more-features'
-                ? t('wizard.step.done')
-                : aiChoice === 'own-model'
-                  ? t('wizard.aiEngine.finishWithModel')
-                  : t('wizard.finish')}
+              {usesScenario
+                ? aiChoice === 'own-model'
+                  ? t('wizard.aiEngine.useModelAndContinue')
+                  : t('wizard.next')
+                : aiChoice === 'more-features'
+                  ? t('wizard.step.done')
+                  : aiChoice === 'own-model'
+                    ? t('wizard.aiEngine.finishWithModel')
+                    : t('wizard.finish')}
             </Button>
           )}
         </div>
@@ -1380,12 +1635,10 @@ export default function WizardPage() {
 // ---------------------------------------------------------------------------
 
 function StepPlatform({
-  assistantHint,
   adapters,
   selected,
   onSelect,
 }: {
-  assistantHint: ReactNode;
   adapters: Adapter[];
   selected: string | null;
   onSelect: (name: string) => void;
@@ -1426,7 +1679,6 @@ function StepPlatform({
             {t('wizard.platform.description')}
           </p>
         </div>
-        {assistantHint}
         {groupedAdapters.map((group) => (
           <div key={group.categoryId ?? 'uncategorized'} className="space-y-3">
             {group.categoryId && (
@@ -1614,6 +1866,7 @@ function PageBotFloatingWidget({
 }
 
 function StepBotConfig({
+  hint,
   adapterConfigItems,
   adapterConfigValues,
   onAdapterConfigChange,
@@ -1632,6 +1885,7 @@ function StepBotConfig({
   webhookUrl,
   extraWebhookUrl,
 }: {
+  hint?: ReactNode;
   adapterConfigItems: IDynamicFormItemSchema[];
   adapterConfigValues: Record<string, unknown>;
   onAdapterConfigChange: (v: Record<string, unknown>) => void;
@@ -1724,6 +1978,8 @@ function StepBotConfig({
           {t('wizard.botConfig.description')}
         </p>
       </div>
+
+      {hint}
 
       {botSaved && requiresMessageVerification && (
         <div
@@ -2022,6 +2278,7 @@ function InstalledRunnerIcon({
 }
 
 function StepAIEngine({
+  allowExternal,
   choice,
   onChoiceChange,
   onOwnModelSelectionChange,
@@ -2043,6 +2300,7 @@ function StepAIEngine({
   runnerConfigValues,
   onRunnerConfigChange,
 }: {
+  allowExternal: boolean;
   choice: AIChoice;
   onChoiceChange: (choice: AIChoice) => void;
   onOwnModelSelectionChange: (selection: OwnModelSelection | null) => void;
@@ -2127,7 +2385,7 @@ function StepAIEngine({
     runnerOptions,
   ]);
 
-  const choices = [
+  const allChoices = [
     {
       id: 'more-features' as const,
       icon: Blocks,
@@ -2147,6 +2405,10 @@ function StepAIEngine({
       description: t('wizard.aiEngine.ownModelDescription'),
     },
   ];
+  // Scenario presets configure the built-in agent; external Runners skip them.
+  const choices = allowExternal
+    ? allChoices
+    : allChoices.filter((item) => item.id !== 'external');
 
   if (choice === 'own-model') {
     return (
@@ -2185,7 +2447,10 @@ function StepAIEngine({
           aria-label={t('wizard.aiEngine.title')}
           variant="outline"
           spacing={3}
-          className="grid w-full grid-cols-1 items-stretch gap-3 md:grid-cols-3"
+          className={cn(
+            'grid w-full grid-cols-1 items-stretch gap-3',
+            choices.length === 3 ? 'md:grid-cols-3' : 'md:grid-cols-2',
+          )}
         >
           {choices.map((item) => {
             const Icon = item.icon;
@@ -2566,9 +2831,15 @@ function StepAIEngine({
 function StepDone({
   botUuid,
   assistantReady,
+  scenario,
+  applied,
+  scenarioAnswers,
 }: {
   botUuid: string | null;
   assistantReady: boolean;
+  scenario: OnboardingScenario | null;
+  applied: OnboardingScenarioApplyResult | null;
+  scenarioAnswers: WizardScenarioAnswers;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -2648,8 +2919,25 @@ function StepDone({
       <PartyPopper className="w-16 h-16 text-primary mb-4" />
       <h2 className="text-2xl font-bold">{t('wizard.done.title')}</h2>
       <p className="text-muted-foreground mt-2 text-center max-w-md">
-        {t('wizard.done.description')}
+        {scenario
+          ? t('wizard.scenario.doneDescription', {
+              scenario: extractI18nObject(scenario.label),
+            })
+          : t('wizard.done.description')}
       </p>
+      {scenario && applied && (
+        <div
+          data-testid="wizard-done-summary"
+          className="relative mt-6 w-full max-w-md rounded-lg border bg-card p-4 text-left"
+        >
+          <ScenarioSummaryList
+            scenario={scenario}
+            preview={{ summary: applied.summary }}
+            groups={scenarioAnswers.group_session_ids ?? []}
+            knowledgeCount={scenarioAnswers.knowledge_base_uuids?.length ?? 0}
+          />
+        </div>
+      )}
       <Button className="mt-6" onClick={handleBack} disabled={isCompleting}>
         {isCompleting && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
         {t('wizard.done.backToWorkbench')}

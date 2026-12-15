@@ -5609,9 +5609,11 @@ const ptBR = {
     completeSaveError:
       'Falha ao salvar o status de conclusão. Tente novamente.',
     step: {
+      scenario: 'Cenário',
       platform: 'Plataforma',
       botConfig: 'Configuração do bot',
       aiEngine: 'Motor de IA',
+      setup: 'Configuração',
       done: 'Concluído',
     },
     platform: {
@@ -5707,6 +5709,7 @@ const ptBR = {
       backToList: 'Voltar à lista',
       createExternal: 'Criar e vincular',
       finishWithModel: 'Usar o modelo selecionado e concluir',
+      useModelAndContinue: 'Usar o modelo selecionado e continuar',
       openWorkbench: 'Abrir a bancada de trabalho',
       loadingCatalog: 'Carregando extensões Runner...',
       catalogUnavailable: 'O catálogo de Runners está indisponível',
@@ -5743,6 +5746,66 @@ const ptBR = {
       description:
         'Seu bot foi criado e conectado ao chat. Agora você pode gerenciá-lo pela bancada de trabalho.',
       backToWorkbench: 'Voltar à bancada de trabalho',
+    },
+    scenario: {
+      title: 'O que o seu bot deve fazer?',
+      description:
+        'Escolha o uso mais próximo. O LangBot define a quem ele responde, onde responde e o que pode fazer. Você pode mudar tudo depois.',
+      loadError: 'Não foi possível carregar os cenários.',
+      chatPerson: 'Chat privado',
+      chatGroup: 'Chat em grupo',
+      customTitle: 'Configurar eu mesmo',
+      customDescription:
+        'Conecte só a plataforma e um modelo. Defina depois as regras de resposta e as permissões.',
+      ownerHintTitle:
+        'Envie uma mensagem privada ao bot pela sua própria conta',
+      ownerHintDescription:
+        'Um assistente pessoal só conversa com o dono. Depois de salvar, envie uma mensagem privada ao bot pela sua conta. O LangBot considera esse chat como o do dono.',
+      setupTitle: 'Configurar {{scenario}}',
+      setupDescription:
+        'Responda a algumas perguntas. O painel à direita mostra o que o LangBot vai mudar. Aplique quando estiver certo.',
+      optional: ' (opcional)',
+      ownerLabel: 'Dono',
+      ownerHint:
+        'Quem enviou a última mensagem privada ao bot fica selecionado. Só o dono pode conversar com ele.',
+      ownerEmpty:
+        'Ainda não há mensagens privadas. Envie uma mensagem ao bot pela sua conta ou digite person_<seu ID de usuário>.',
+      ownerPlaceholder: 'Escolha o seu chat privado',
+      groupsLabel: 'Responder só nestes grupos',
+      groupsHint:
+        'Deixe vazio para permitir todos os grupos (com @). Ao escolher grupos, ele responde só neles e não mais em chats privados.',
+      groupsAdd: 'Adicionar grupo',
+      knowledgeLabel: 'Bases de conhecimento',
+      knowledgeEmpty:
+        'Ainda não há base de conhecimento. Pule esta etapa e vincule uma depois na página Conhecimento.',
+      knowledgeRecommended:
+        'Escolha uma base de conhecimento para ele responder com o seu material.',
+      noQuestions: 'Este cenário não precisa de informações extras.',
+      previewTitle: 'O que vai mudar',
+      previewIncomplete:
+        'Preencha os campos obrigatórios para ver as mudanças aqui.',
+      dangerAcknowledge:
+        'Entendo que o assistente pessoal pode alterar e excluir recursos do LangBot (como bots, processadores e bases de conhecimento) quando eu pedir, e que só eu posso conversar com ele.',
+      apply: 'Aplicar',
+      applyError: 'Não foi possível aplicar o cenário',
+      doneDescription:
+        'Seu bot está configurado como “{{scenario}}”. Experimente agora em um chat.',
+      factNoOperations: 'Não pode alterar as configurações do LangBot.',
+      factOperations:
+        'Pode operar o LangBot quando você pedir ({{count}} operações).',
+      factGroupAt: 'Em grupos, responde só quando mencionado com @.',
+      factGroupsOnly:
+        'Responde só nos {{count}} grupo(s) escolhido(s), não em chats privados.',
+      factKnowledge:
+        'Responde com base em {{count}} base(s) de conhecimento escolhida(s).',
+      factKnowledgeOnly:
+        'Usa só a busca no conhecimento, sem outras ferramentas.',
+      errors: {
+        owner: 'Escolha o chat privado do dono.',
+        groups: 'Escolha grupos específicos.',
+        answer: 'Preencha “{{field}}”.',
+        generic: 'Não foi possível gerar a prévia.',
+      },
     },
     onboarding: {
       askTitle: 'Não sabe por onde começar? Deixe o assistente configurar',

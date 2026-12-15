@@ -5501,9 +5501,11 @@ const enUS = {
     skipSaveError: 'Failed to save skip status. Please try again.',
     completeSaveError: 'Failed to save completion status. Please try again.',
     step: {
+      scenario: 'Scenario',
       platform: 'Platform',
       botConfig: 'Bot Setup',
       aiEngine: 'AI Engine',
+      setup: 'Setup',
       done: 'Done',
     },
     platform: {
@@ -5597,6 +5599,7 @@ const enUS = {
       backToList: 'Back to list',
       createExternal: 'Create and Bind',
       finishWithModel: 'Use Selected Model & Finish',
+      useModelAndContinue: 'Use Selected Model & Continue',
       openWorkbench: 'Open Workbench',
       loadingCatalog: 'Loading Runner extensions...',
       catalogUnavailable: 'Runner catalog is unavailable',
@@ -5633,6 +5636,62 @@ const enUS = {
       description:
         'Your bot has been created and connected to its chat. You can now manage it from the workbench.',
       backToWorkbench: 'Back to Workbench',
+    },
+    scenario: {
+      title: 'What should your bot do?',
+      description:
+        'Pick the closest use. LangBot sets who it replies to, where it replies and what it may do. You can change all of it later.',
+      loadError: 'Could not load the scenarios.',
+      chatPerson: 'Private chat',
+      chatGroup: 'Group chat',
+      customTitle: 'Set it up myself',
+      customDescription:
+        'Connect the platform and a model only. Set reply rules and permissions yourself later.',
+      ownerHintTitle: 'Message the bot privately from your own account',
+      ownerHintDescription:
+        'A personal agent only talks to its owner. After saving, send the bot a private message from your own account. LangBot treats that chat as the owner.',
+      setupTitle: 'Set up {{scenario}}',
+      setupDescription:
+        'Answer a few questions. The panel on the right shows what LangBot will change. Apply when it looks right.',
+      optional: ' (optional)',
+      ownerLabel: 'Owner',
+      ownerHint:
+        'The person who last messaged the bot privately is selected. Only the owner can talk to it.',
+      ownerEmpty:
+        'No private message yet. Message the bot from your own account first, or enter person_<your user ID>.',
+      ownerPlaceholder: 'Choose your private chat',
+      groupsLabel: 'Only reply in these groups',
+      groupsHint:
+        'Leave empty to allow every group (when @-mentioned). Once you pick groups, it replies only there and no longer in private chats.',
+      groupsAdd: 'Add group',
+      knowledgeLabel: 'Knowledge bases',
+      knowledgeEmpty:
+        'No knowledge base yet. Skip this and link one later from the Knowledge page.',
+      knowledgeRecommended:
+        'Pick a knowledge base so it answers from your own material.',
+      noQuestions: 'This scenario needs no extra information.',
+      previewTitle: 'What will change',
+      previewIncomplete: 'Fill in the required fields to see the changes here.',
+      dangerAcknowledge:
+        'I understand that the personal agent can change and delete LangBot resources (such as bots, processors and knowledge bases) when I ask, and that only I can talk to it.',
+      apply: 'Apply',
+      applyError: 'Could not apply the scenario',
+      doneDescription:
+        'Your bot is set up as “{{scenario}}”. Try it in a chat now.',
+      factNoOperations: 'Cannot change LangBot settings.',
+      factOperations:
+        'Can operate LangBot when you ask ({{count}} operations).',
+      factGroupAt: 'Replies in groups only when @-mentioned.',
+      factGroupsOnly:
+        'Replies only in the {{count}} selected group(s), not in private chats.',
+      factKnowledge: 'Answers from {{count}} selected knowledge base(s).',
+      factKnowledgeOnly: 'Uses knowledge retrieval only, no other tools.',
+      errors: {
+        owner: 'Choose the owner’s private chat.',
+        groups: 'Choose specific groups.',
+        answer: 'Fill in “{{field}}”.',
+        generic: 'Could not build the preview.',
+      },
     },
     onboarding: {
       askTitle: 'Not sure where to start? Let the assistant set it up',
