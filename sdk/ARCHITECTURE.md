@@ -130,6 +130,12 @@ messages keep the bounded executor path. Other connections retain their
 existing codec policy. This changes neither the wire format nor the
 admission, installation binding, stream credit or cancellation checks.
 
+Opt-in local diagnostics can also record process intervals independently of
+request sampling. `utils.perf.record_process` takes a wall-clock start time and
+duration in nanoseconds and never inherits a Run, trace or parent span. Core
+uses this for full GC pauses and observation windows. Older SDKs still support
+request tracing without these process intervals.
+
 Request shape:
 
 ```json
