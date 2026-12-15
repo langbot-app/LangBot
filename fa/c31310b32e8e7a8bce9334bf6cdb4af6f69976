@@ -1,0 +1,24 @@
+tests/unit_tests/persistence/test_write_admission.py
+  s_323d7cd3ce097a::t_cb3a31bcc8e26c 118,120-121,123
+  s_323d7cd3ce097a::t_490dbd09907680 3,15,119,122,124-128
+  s_323d7cd3ce097a::t_5920a07e1e7ad5 131-148
+  s_323d7cd3ce097a::t_867fb03ae4e1a5 129-130,149-150
+src/langbot/pkg/persistence/write_admission.py
+  s_323d7cd3ce097a::t_cdbd53c60bcaed 196-201,239-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fac31310b32e8e7a8bce9334bf6cdb4af6f69976",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

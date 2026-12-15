@@ -1,0 +1,61 @@
+src/langbot/pkg/agent/runner/event_log_store.py
+  s_323d7cd3ce097a::t_653c891486d240 12,52
+src/langbot/pkg/persistence/mgr.py
+  s_323d7cd3ce097a::t_89adcd715f3f75 17,164-168,1822,1824-1825
+tests/unit_tests/agent/test_run_ledger_store.py
+  s_323d7cd3ce097a::t_1eccb4d8d468d2 15-16,18,59-73
+  s_323d7cd3ce097a::t_8beeba6a70e2da 74-75
+src/langbot/pkg/agent/runner/run_ledger_store.py
+  s_323d7cd3ce097a::t_653c891486d240 11,140
+  s_323d7cd3ce097a::t_89adcd715f3f75 14,130,879
+tests/unit_tests/api/test_execution_application_api.py
+  s_323d7cd3ce097a::t_34b4cf3618bc29 333-335
+  s_323d7cd3ce097a::t_aaf6957674fdc8 316-332,336-347
+  s_323d7cd3ce097a::t_fccbc5b640e3d4 315
+src/langbot/pkg/api/application/execution.py
+  s_323d7cd3ce097a::t_653c891486d240 93-97,112,1046,1078
+src/langbot/pkg/api/application/plugin_permissions.py
+  s_323d7cd3ce097a::t_89adcd715f3f75 12,142-146,152
+src/langbot/pkg/agent/runner/transcript_store.py
+  s_323d7cd3ce097a::t_653c891486d240 11,52
+src/langbot/pkg/agent/runner/interaction_store.py
+  s_323d7cd3ce097a::t_653c891486d240 15,109
+tests/unit_tests/persistence/test_pending_reads.py
+  s_323d7cd3ce097a::t_89adcd715f3f75 8,11,14,37-39,45,81
+src/langbot/pkg/plugin/agent_run_support.py
+  s_323d7cd3ce097a::t_653c891486d240 319
+tests/unit_tests/api/test_plugin_permissions.py
+  s_323d7cd3ce097a::t_6fe2f8b6261208 519-523
+  s_323d7cd3ce097a::t_9e56b9f59f0c33 505-518,524
+src/langbot/pkg/persistence/pending_reads.py
+  s_323d7cd3ce097a::t_89adcd715f3f75 6,13-21,24,70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "693323b13161803e9668127d120280e8cf659c88",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1eccb4d8d468d2": 3,
+    "t_34b4cf3618bc29": 26,
+    "t_490dbd09907680": 26,
+    "t_5920a07e1e7ad5": 26,
+    "t_653c891486d240": 26,
+    "t_6fe2f8b6261208": 26,
+    "t_89adcd715f3f75": 26,
+    "t_9e56b9f59f0c33": 26,
+    "t_aaf6957674fdc8": 3,
+    "t_cb3a31bcc8e26c": 26,
+    "t_cdbd53c60bcaed": 26
+  }
+}
