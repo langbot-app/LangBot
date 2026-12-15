@@ -1,0 +1,26 @@
+tests/unit_tests/api/test_operations_controller.py
+  s_323d7cd3ce097a::t_5093692563655a 177-178,180
+  s_323d7cd3ce097a::t_e6279acdc69f5a 176,179
+sdk/tests/runtime/io/test_stream_flow_control.py
+  s_323d7cd3ce097a::t_5093692563655a 35,39,52-54,89,91-92,125,129-131,155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "487689ae8eaffce6831657157301ca897a6a9c79",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5093692563655a": 29,
+    "t_e6279acdc69f5a": 29
+  }
+}
