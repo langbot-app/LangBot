@@ -1,0 +1,54 @@
+src/langbot/pkg/persistence/mgr.py
+  s_323d7cd3ce097a::t_8c37c5efa95b4d 199,345-346,349,368-369,1812,1814,1816
+  s_323d7cd3ce097a::t_288764c9d8c55d 360,366
+  s_323d7cd3ce097a::t_dcb1353de497ae 1811,1813,1815,1817
+tests/unit_tests/persistence/test_pending_reads.py
+  s_323d7cd3ce097a::t_08c937771035e7 177-179
+  s_323d7cd3ce097a::t_ede5c7b2d76fd0 8,157-176,180-184
+src/langbot/pkg/workspace/service.py
+  s_323d7cd3ce097a::t_bb305413ad1b56 62-63
+  s_323d7cd3ce097a::t_1eeccedc9a37a3 252-253,259-262,268,291-293
+tests/unit_tests/persistence/test_postgresql_database.py
+  s_323d7cd3ce097a::t_2a272790307dca 3-4,6,28-70
+  s_323d7cd3ce097a::t_4541a2a5e282ed 71-72
+tests/unit_tests/workspace/test_workspace_service.py
+  s_323d7cd3ce097a::t_1eeccedc9a37a3 197,214-215,242,264-265,267,273-296,298-299
+src/langbot/pkg/persistence/databases/postgresql.py
+  s_323d7cd3ce097a::t_288764c9d8c55d 3-6,163-164,167-197
+  s_323d7cd3ce097a::t_b58941213e1416 198
+src/langbot/pkg/persistence/pending_reads.py
+  s_323d7cd3ce097a::t_dcb1353de497ae 53-55
+  s_323d7cd3ce097a::t_288764c9d8c55d 7,67-70
+tests/integration/persistence/test_migrations_postgres.py
+  s_323d7cd3ce097a::t_dd06c955f31da7 996-1011,1015
+  s_323d7cd3ce097a::t_e4d79493a57023 977-982,988-992
+  s_323d7cd3ce097a::t_ede5c7b2d76fd0 962-976,983-987,993-995,1012-1014
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6331f6ae4fe668a497c036d4a1a86fb2366049c2",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08c937771035e7": 25,
+    "t_1eeccedc9a37a3": 2,
+    "t_288764c9d8c55d": 25,
+    "t_2a272790307dca": 25,
+    "t_8c37c5efa95b4d": 25,
+    "t_bb305413ad1b56": 2,
+    "t_dcb1353de497ae": 25,
+    "t_dd06c955f31da7": 25,
+    "t_e4d79493a57023": 25,
+    "t_ede5c7b2d76fd0": 25
+  }
+}
