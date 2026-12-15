@@ -5773,6 +5773,24 @@ const viVN = {
     dismiss: 'Đóng',
   },
   workflows: {
+    batchModels: {
+      skipped: 'Đã bỏ qua {{count}} bước',
+      unsupported: 'Bước không hỗ trợ mô hình',
+      unselected: 'Chưa chọn mô hình',
+      configured: 'Đã được đặt',
+      unchanged: 'Đang dùng mô hình này',
+      title: 'Đổi mô hình quy trình',
+      description:
+        'Chọn mô hình và xem các bước bị ảnh hưởng trước khi áp dụng.',
+      scope: 'Phạm vi',
+      all: 'Tất cả bước',
+      empty: 'Chỉ bước chưa đặt',
+      affected: 'Số bước thay đổi: {{count}}',
+      excluded:
+        'Không thay đổi bước Agent, gọi và chuyển tiếp; bỏ qua mô hình chưa chọn hoặc không đổi.',
+      cancel: 'Hủy',
+      apply: 'Áp dụng',
+    },
     market: {
       title: 'Chợ mẫu',
       hint: 'Quy trình làm sẵn được chia sẻ trên LangBot Space — chọn và dùng ngay',

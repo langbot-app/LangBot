@@ -5465,6 +5465,22 @@ const zhHant = {
     dismiss: '關閉橫幅',
   },
   workflows: {
+    batchModels: {
+      skipped: '略過 {{count}} 個步驟',
+      unsupported: '不是支援的模型步驟',
+      unselected: '未選擇目標模型',
+      configured: '已設定模型',
+      unchanged: '已使用此模型',
+      title: '統一工作流程模型',
+      description: '選擇目標模型，確認受影響的步驟後套用。',
+      scope: '範圍',
+      all: '所有步驟',
+      empty: '僅未設定',
+      affected: '將修改 {{count}} 個步驟',
+      excluded: 'Agent、呼叫和移交步驟不會修改；未選擇或相同模型的步驟會略過。',
+      cancel: '取消',
+      apply: '套用',
+    },
     market: {
       title: '範本市集',
       hint: 'LangBot Space 上社群分享的現成工作流程，選一個直接用',

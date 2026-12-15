@@ -5813,6 +5813,23 @@ const jaJP = {
     dismiss: '閉じる',
   },
   workflows: {
+    batchModels: {
+      skipped: 'スキップしたステップ: {{count}}',
+      unsupported: '対象モデルのステップではありません',
+      unselected: '変更先が未選択',
+      configured: '設定済み',
+      unchanged: '同じモデルを使用中',
+      title: 'ワークフローのモデルを一括変更',
+      description: '変更先のモデルと対象ステップを確認してください。',
+      scope: '対象',
+      all: 'すべて',
+      empty: '未設定のみ',
+      affected: '変更するステップ: {{count}}',
+      excluded:
+        'Agent・呼び出し・引き継ぎは変更せず、未選択または同じモデルはスキップします。',
+      cancel: 'キャンセル',
+      apply: '適用',
+    },
     market: {
       title: 'テンプレートマーケット',
       hint: 'LangBot Space で共有されたワークフロー。選んですぐ使えます',
