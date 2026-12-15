@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy.exc import TimeoutError as PoolTimeout
+from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
 
 from langbot.pkg.persistence.pending_reads import UNGROUPED, read_pending
 
@@ -154,3 +154,31 @@ async def test_ineligible_or_snapshot_reads_do_not_enter_group(reads):
     del reads.get_db_engine().sync_engine.dialect.default_isolation_level
     assert await read_pending(reads, 'ws', lookup, 'c') is UNGROUPED
     assert reads.calls == []
+
+
+@pytest.mark.parametrize('invalidated', [True, False])
+async def test_ledger_only_retries_a_disconnected_scope_setup(reads, monkeypatch, invalidated):
+    failure = DBAPIError(None, None, RuntimeError('failed to set scope'), connection_invalidated=invalidated)
+
+    @asynccontextmanager
+    async def disconnected():
+        await reads.checkout.wait()
+        raise failure
+        yield
+
+    monkeypatch.setattr(reads, '_ledger_read_transaction', disconnected, raising=False)
+    first, second = [
+        asyncio.create_task(read_pending(reads, 'ws', lookup, 'same', ledger_engine=reads.get_db_engine()))
+        for _ in range(2)
+    ]
+    reads.tasks.extend([first, second])
+    await asyncio.sleep(0)
+    reads.checkout.set()
+    if invalidated:
+        assert await first is UNGROUPED
+    else:
+        with pytest.raises(DBAPIError) as exc:
+            await first
+        assert exc.value is failure
+    assert await second is UNGROUPED
+    assert not reads.calls

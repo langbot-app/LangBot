@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy.exc import TimeoutError as PoolTimeout
+from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
 
 UNGROUPED = object()
 _MAX_READERS = 32
@@ -50,7 +50,9 @@ async def read_pending(manager, workspace_uuid: str, statement: Callable, key: s
         # The host ledger uses the same OSS begin hook as its standalone
         # session, plus an explicit Workspace predicate. All tenant lookups
         # retain the scoped session and its statement validation.
-        transaction = engine.begin() if ledger_engine is not None else manager.tenant_uow(workspace_uuid)
+        transaction = (
+            manager._ledger_read_transaction() if ledger_engine is not None else manager.tenant_uow(workspace_uuid)
+        )
         async with transaction as uow:
             # Seal before SELECT. A later cancellation or revocation check
             # must never join a query that could already have a snapshot.
@@ -62,6 +64,10 @@ async def read_pending(manager, workspace_uuid: str, statement: Callable, key: s
         published = rows
         return rows.get(key)
     except Exception as exc:
+        if not keys and ledger_engine is not None and isinstance(exc, DBAPIError) and exc.connection_invalidated:
+            # Lost during checkout or scope setup, before any business SQL.
+            # Retry each independent read once through the normal pre-ping.
+            return UNGROUPED
         if not keys and isinstance(exc, PoolTimeout):
             # A second checkout would restart the timeout for every waiter.
             # Preserve the owner's error without sharing its traceback.

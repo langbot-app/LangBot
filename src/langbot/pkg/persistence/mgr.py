@@ -196,6 +196,7 @@ class PersistenceManager:
         self.meta = base.Base.metadata
         self.mode = mode
         self._database_url_override = database_url
+        self._oss_scope_engine: sqlalchemy_asyncio.AsyncEngine | None = None
         self._pending_workspace_reads: dict[tuple, list] = {}
         self._active_transaction: contextvars.ContextVar[ActiveScopedTransaction | None] = contextvars.ContextVar(
             f'langbot_persistence_scope_{id(self)}',
@@ -341,10 +342,11 @@ class PersistenceManager:
 
     async def _install_oss_postgres_tenant_scope(self) -> None:
         """Default every OSS PostgreSQL transaction to its singleton Workspace."""
-        if getattr(self, '_oss_tenant_scope_listener_installed', False):
+        engine = self.get_db_engine()
+        if self._oss_scope_engine is engine:
             return
 
-        async with self.get_db_engine().connect() as conn:
+        async with engine.connect() as conn:
             workspace_uuid = await conn.scalar(
                 sqlalchemy.select(metadata.Metadata.value).where(
                     metadata.Metadata.key == _OSS_WORKSPACE_METADATA_KEY,
@@ -355,18 +357,16 @@ class PersistenceManager:
                 'PostgreSQL OSS mode requires exactly one local Workspace recorded before tenant RLS is enabled'
             )
         workspace_uuid = workspace_uuid.strip()
+        set_workspace = sqlalchemy.text(f"SELECT set_config('{TENANT_SETTING}', :workspace_uuid, true)")
 
         def set_oss_tenant_scope(conn: sqlalchemy.Connection) -> None:
             # A workspace UoW sets this value itself before yielding its session.
             if conn.get_execution_options().get('langbot_explicit_workspace') == workspace_uuid:
                 return
-            conn.execute(
-                sqlalchemy.text(f"SELECT set_config('{TENANT_SETTING}', :workspace_uuid, true)"),
-                {'workspace_uuid': workspace_uuid},
-            )
+            conn.execute(set_workspace, {'workspace_uuid': workspace_uuid})
 
-        sqlalchemy.event.listen(self.get_db_engine().sync_engine, 'begin', set_oss_tenant_scope)
-        self._oss_tenant_scope_listener_installed = True
+        sqlalchemy.event.listen(engine.sync_engine, 'begin', set_oss_tenant_scope)
+        self._oss_scope_engine = engine
 
     async def _enable_sqlite_foreign_keys_after_migration(self) -> None:
         await self._database_manager().enable_foreign_keys_after_migration()
@@ -1807,6 +1807,13 @@ class PersistenceManager:
 
     def push_token_uow(self, token: str) -> TenantUnitOfWork:
         return self._scoped_uow(PersistenceScope.push_token(token))
+
+    def _ledger_read_transaction(self):
+        engine = self.get_db_engine()
+        begin = getattr(self.db, 'ledger_transaction', None)
+        if self._oss_scope_engine is engine and callable(begin):
+            return begin()
+        return engine.begin()
 
     async def read_workspace_metadata(self, workspace_uuid: str, key: str) -> str | None:
         """Return the current metadata value inside the caller's scope."""
