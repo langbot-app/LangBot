@@ -49,7 +49,7 @@ CATALOG = {
     'code': _step('logic', '', 'language code inputs outputs'),
     'history': _step('logic', 'messages text count', 'scope limit since_hours'),
     'tts': _step('ai', 'voice', 'model_uuid text voice'),
-    'convert': _step('action', 'image images width height', 'mode input template width data'),
+    'convert': _step('action', 'image images width height text code reason', 'mode input template width data'),
     'asr': _step('ai', 'text', 'model_uuid voice'),
     'platform': _step('action', 'result error', 'bot_uuid action params on_error'),
     'condition': _step('logic', 'matched error', 'cases', 'cases'),

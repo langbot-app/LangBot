@@ -334,25 +334,19 @@ class MessagePolicyRuntime:
                     if html
                     else renderer.Text(text=text, template=config['template'])
                 )
-                try:
-                    pages = await renderer.pictures(
-                        self.ap,
-                        query._execution_context,
-                        text,
-                        payload,
-                        html=html,
-                        message=True,
-                        font_path=config['font-path'],
-                        bot_name=getattr(query, 'bot_name', ''),
-                        sender_name=getattr(query, 'sender_name', ''),
-                    )
-                except Exception:
-                    try:
-                        pages = [
-                            await asyncio.to_thread(renderer.pil, self.ap, text, payload.width, config['font-path'])
-                        ]
-                    except Exception:
-                        return message_chain
+                pages, reason = await renderer.message_pages(
+                    self.ap,
+                    query._execution_context,
+                    text,
+                    payload,
+                    font_path=config['font-path'],
+                    bot_name=getattr(query, 'bot_name', ''),
+                    sender_name=getattr(query, 'sender_name', ''),
+                )
+                if reason:
+                    await self.record_output(query, [{'kind': 'too_large', 'reason': reason}])
+                if not pages:
+                    return message_chain
                 converted = platform_message.MessageChain(
                     [platform_message.Image(base64=base64.b64encode(page[0]).decode()) for page in pages]
                 )

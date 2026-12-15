@@ -156,6 +156,14 @@ DOMAINS: dict[str, dict] = {
 
 
 OPERATION_DOCS: dict[str, OperationDoc] = {
+    'render.convert': OperationDoc(
+        'render',
+        {'zh_Hans': '消息转换', 'en_US': 'Convert message'},
+        'Convert a workflow message.',
+        'Returns rendered pages or the original text when rendering fails.',
+        'write',
+        'all',
+    ),
     'render.text': OperationDoc(
         'render',
         {'zh_Hans': '文本转图片', 'en_US': 'Render Text'},

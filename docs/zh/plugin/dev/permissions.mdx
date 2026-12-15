@@ -25,6 +25,8 @@ if result['ok']:
     await ctx.reply(MessageChain([Image(url=result['result']['image'])]))
 ```
 
+页面不执行 JavaScript。固定高度模板不会自动分页或裁剪。缩放系数降到 1 后仍超过 8,000,000 像素时，`render.html` 返回 `too_large`。最大 CSS 高度为 `floor(8000000 / (宽度 × DSF²))`；宽 800、DSF 为 1 时，上限为 10,000 px。
+
 权限属于整个插件，所以写在 `manifest.yaml` 插件级的 `spec` 下，而不是某个组件里。同一份授权适用于插件的所有组件：命令、事件监听器、工具、知识引擎、解析器和运行器。
 
 ```yaml

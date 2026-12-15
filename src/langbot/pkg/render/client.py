@@ -9,8 +9,8 @@ from ..utils.outbound_url import assert_safe_outbound_url
 
 
 class RenderError(ValueError):
-    def __init__(self, code='render_unavailable', status=503):
-        super().__init__(code)
+    def __init__(self, code='render_unavailable', status=503, message=None):
+        super().__init__(message or code)
         self.code = code
         self.status = status
 
@@ -67,7 +67,12 @@ async def request(endpoint: Endpoint, html: str, width: int, image_format: str, 
         if response.status_code == 402:
             raise RenderError('insufficient_credits', 402)
         if response.status_code == 413:
-            raise RenderError('too_large', 413)
+            max_height = 8_000_000 // (width * dsf**2)
+            raise RenderError(
+                'too_large',
+                413,
+                f'Render limit: 8,000,000 pixels; at width {width} CSS px and DSF {dsf}, maximum height is {max_height:,} CSS px.',
+            )
         response.raise_for_status()
         if health:
             if response.json().get('status') != 'ok':

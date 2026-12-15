@@ -246,15 +246,13 @@ async def run_step(
     if kind in API_STEPS:
         return await via_api(kind, step_id, config, message, ap, runtime), None
     if kind == 'convert':
-        args = {key: config[key] for key in ('template', 'width', 'data') if key in config}
-        if config['mode'] == 'text_image':
-            name, args['text'] = 'render.text', config['input']
-        elif config['mode'] == 'html':
-            name, args['html'] = 'render.html', config['input']
-        else:
-            raise ValueError('Unknown message conversion mode')
+        args = {key: config[key] for key in ('mode', 'input', 'template', 'width', 'data') if key in config}
         response = await access.invoke(
-            ap, runtime, 'call_application_operation', {'operation_id': name, 'arguments': args}, message=message
+            ap,
+            runtime,
+            'call_application_operation',
+            {'operation_id': 'render.convert', 'arguments': args},
+            message=message,
         )
         if not response['ok']:
             raise ValueError(response['error']['message'])

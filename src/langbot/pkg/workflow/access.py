@@ -19,7 +19,7 @@ def workspace_operations(graph) -> frozenset[str]:
         if not isinstance(config, dict):
             continue
         if node.get('type') == 'convert':
-            used.add('render.html' if config.get('mode') == 'html' else 'render.text')
+            used.add('render.convert')
         elif node.get('type') == 'operation':
             name = config.get('operation')
             if isinstance(name, str) and name and not name.startswith('execution.'):

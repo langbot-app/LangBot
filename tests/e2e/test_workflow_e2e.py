@@ -222,7 +222,10 @@ def _create_onebot_bot(
 
 @pytest.mark.skipif(not os.getenv('LANGBOT_TEST_RENDER_URL'), reason='needs a local renderer')
 @pytest.mark.parametrize('convert_node', [False, True], ids=['bot-policy', 'workflow-convert'])
-def test_renderer_onebot_image(workflow_http_client, workflow_base_url, workflow_auth, convert_node, tmp_path):
+@pytest.mark.parametrize('fixed_height', [False, True], ids=['normal', 'fixed-height'])
+def test_renderer_onebot_image(
+    workflow_http_client, workflow_base_url, workflow_auth, convert_node, tmp_path, fixed_height
+):
     import base64
     from io import BytesIO
     from PIL import Image
@@ -238,9 +241,10 @@ def test_renderer_onebot_image(workflow_http_client, workflow_base_url, workflow
     )
     assert _data(client.post(endpoint + '/test', headers=headers))['ok']
     nodes = [_node('start', 'start')]
+    template = '<main style="height:12000px">{{ content }}</main>' if fixed_height else '<main>{{ content }}</main>'
     if convert_node:
         nodes += [
-            _node('card', 'convert', mode='html', input='<p>Workflow QA</p>'),
+            _node('card', 'convert', mode='html', input='<p>Workflow QA</p>', template=template),
             _node('reply', 'reply', content=[{'type': 'image', 'ref': '{{ card.image }}'}]),
         ]
     else:
@@ -258,7 +262,7 @@ def test_renderer_onebot_image(workflow_http_client, workflow_base_url, workflow
             'output': {
                 'message-conversion': {
                     'strategy': 'html',
-                    'template': '<main style="background:#dae8ff">{{ content }}</main>',
+                    'template': template,
                 }
             }
         }
@@ -291,7 +295,7 @@ def test_renderer_onebot_image(workflow_http_client, workflow_base_url, workflow
             data = next(part['data']['file'] for part in parts if part['type'] == 'image')
             raw = base64.b64decode(data.removeprefix('base64://'))
             with Image.open(BytesIO(raw)) as picture:
-                assert picture.width == 1600
+                assert picture.width == (800 if fixed_height else 1600)
             (tmp_path / 'reply.png').write_bytes(raw)
 
     asyncio.run(drive())

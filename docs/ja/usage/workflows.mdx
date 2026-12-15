@@ -80,6 +80,8 @@ description: "メッセージ・コマンド・定期実行・プラットフォ
 
 ボットの「メッセージ変換」も同じサービスを使います。新規設定は変換なし、しきい値 0 で、既存設定のしきい値は維持します。ワークスペースで Space、独自サービス、無効のいずれかを選びます。Space を選ぶと、Core は LangBot Models API キーを使い、LangBot Models ゲートウェイ（`space.models_gateway_api_url` 配下の `/tools/render`）に文書を送信します。接続テストを含め、画像生成に成功するたびに 0.01 クレジットかかります。セルフホストには `docker compose --profile all up -d` を使います。未選択時はインスタンスの URL、連携済み Space の順で、Cloud は Space を使います。テキストは PIL にフォールバックできます。
 
+固定高のテンプレートは自動でページ分割されず、ページ内の JavaScript は実行されません。スケールを 1 に下げてテキストを分割しても 8,000,000 ピクセルを超える場合、メッセージ変換と `convert` ステップは PIL で原文を画像にします。PIL でも失敗した場合は原文を返信します。
+
 ![手順の追加：トリガーイベントが提供する操作と、AI・データ・プラットフォームの手順](/images/workflows/wf-04-add-step.png)
 
 ![条件手順：1 つのケースと「その他」の分岐](/images/workflows/wf-06-condition.png)

@@ -70,6 +70,11 @@ class Picture(TypedDict):
     height: int
 
 
+class Conversion(Common):
+    mode: Literal['html', 'text_image']
+    input: str
+
+
 class Result(Picture):
     images: list[Picture]
 
@@ -194,7 +199,7 @@ async def pictures(
 
         return await pages(content, 2, 0)
     except RenderError:
-        if html:
+        if html or message:
             raise
         return [await asyncio.to_thread(pil, ap, content, payload.width, font_path)]
 
@@ -204,13 +209,49 @@ async def render(ap, context, payload):
     if html and not (payload.html or payload.template):
         raise ValueError('Supply html or template')
     fmt = payload.format if html else 'png'
+    pages = await pictures(ap, context, payload.html if html else payload.text, payload, html=html)
+    return await store_pages(ap, context, pages, fmt)
+
+
+async def store_pages(ap, context, pages, fmt):
     output = []
-    for data, width, height in await pictures(ap, context, payload.html if html else payload.text, payload, html=html):
+    for data, width, height in pages:
         key = await ap.storage_mgr.save_scoped(
             context, owner_type='upload_image', owner='render', key=f'{uuid.uuid4()}.{fmt}', value=data
         )
         output.append({'image': key, 'width': width, 'height': height})
     return {**output[0], 'images': output}
+
+
+async def message_pages(ap, context, content, payload, **kwargs):
+    reason = ''
+    try:
+        pages = await pictures(ap, context, content, payload, html=isinstance(payload, Html), message=True, **kwargs)
+    except Exception as exc:
+        if isinstance(exc, RenderError) and exc.code == 'too_large':
+            reason = str(exc)
+            ap.logger.warning('Message conversion too_large after scale reduction and text reflow: %s', reason)
+        try:
+            pages = [await asyncio.to_thread(pil, ap, content, payload.width, kwargs.get('font_path', ''))]
+        except Exception:
+            pages = []
+    return pages, reason
+
+
+class ConversionResult(Result):
+    text: str
+    reason: str
+    code: str
+
+
+async def convert(ap, context, payload):
+    args = payload.model_dump(exclude={'mode', 'input'})
+    card = Html(html=payload.input, **args) if payload.mode == 'html' else Text(text=payload.input, **args)
+    pages, reason = await message_pages(ap, context, payload.input, card)
+    result = (
+        await store_pages(ap, context, pages, 'png') if pages else {'image': '', 'width': 0, 'height': 0, 'images': []}
+    )
+    return {**result, 'text': '' if pages else payload.input, 'reason': reason, 'code': 'too_large' if reason else ''}
 
 
 def operations():
@@ -237,4 +278,13 @@ def operations():
         ),
         Operation('render.text', Permission.RUNTIME_OPERATE, render, Text, Result, True),
         Operation('render.html', Permission.RUNTIME_OPERATE, render, Html, Result, True),
+        Operation(
+            'render.convert',
+            Permission.RUNTIME_OPERATE,
+            convert,
+            Conversion,
+            ConversionResult,
+            True,
+            principals=frozenset({PrincipalType.PROCESSOR}),
+        ),
     ]

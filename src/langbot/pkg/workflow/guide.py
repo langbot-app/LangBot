@@ -210,7 +210,7 @@ STEPS: dict[str, tuple[str, str, str, dict]] = {
     'convert': (
         'Render text or HTML as an image.',
         'mode: text_image or html, input, template?, width?, data?',
-        'image, images, width, height',
+        'image, images, width, height, text (original if PIL fails), code and reason (size fallback)',
         {'mode': 'text_image', 'input': '{{ trigger.text }}'},
     ),
     'tts': (

@@ -80,6 +80,8 @@ Use `convert` with `mode: text_image` or `html` and an `input` expression. In a 
 
 The bot's **Message conversion** policy uses the same renderer. New policies default to no conversion and threshold 0; existing thresholds are preserved. Select Space, a custom renderer or Off under Workspace services. With Space selected, Core sends the document to the LangBot Models gateway at `/tools/render` under `space.models_gateway_api_url`, using the LangBot Models API key. The service charges 0.01 credits per successful image, including a connection test. Self-host with `docker compose --profile all up -d`. Without a workspace choice, self-hosted Core tries the instance renderer then the linked Space account; Cloud uses Space. Plain text can fall back to PIL.
 
+Fixed-height templates do not paginate automatically. Pages run without JavaScript. If reducing the device scale factor to 1 and splitting the text still exceeds the 8,000,000-pixel limit, message conversion and the `convert` step use a PIL image of the original text. If PIL fails, the reply contains the original text instead.
+
 ![Adding a step: actions the triggering event offers, plus AI, data and platform steps](/images/workflows/wf-04-add-step.png)
 
 ![A Condition step with one case and the Other branch](/images/workflows/wf-06-condition.png)

@@ -46,6 +46,6 @@ def render_template(
         if size > 2 * 1024 * 1024:
             from .client import RenderError
 
-            raise RenderError('too_large', 413)
+            raise RenderError('too_large', 413, 'Rendered HTML exceeds the 2 MiB document limit.')
         output.append(chunk)
     return ''.join(output)
