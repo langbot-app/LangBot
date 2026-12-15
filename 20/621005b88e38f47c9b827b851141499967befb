@@ -1,0 +1,77 @@
+tests/unit_tests/persistence/test_persistence_manager_boundaries.py
+  s_323d7cd3ce097a::t_6e891c7c6b23f4 177,182-187
+tests/integration/persistence/test_migrations_postgres.py
+  s_323d7cd3ce097a::t_4e3743bc89b682 1040-1043
+  s_323d7cd3ce097a::t_bfc0cd2e17fa2b 1016-1039,1044-1050
+src/langbot/pkg/persistence/mgr.py
+  s_323d7cd3ce097a::t_ae827e5cd3a329 1820-1842,1857-1863
+  s_323d7cd3ce097a::t_122036c3c9f30b 1864
+tests/unit_tests/persistence/test_pending_reads.py
+  s_323d7cd3ce097a::t_6e891c7c6b23f4 31,150,164
+  s_323d7cd3ce097a::t_3328fa5789cdbc 12,76-94
+  s_a620d1b9d1cbc2::t_4434c0044e59d7 95-96
+src/langbot/pkg/persistence/pending_reads.py
+  s_323d7cd3ce097a::t_8803ddaf0341df 61-63
+  s_323d7cd3ce097a::t_3328fa5789cdbc 47-49,104
+  s_323d7cd3ce097a::t_ae827e5cd3a329 9-10,45-46,50,65,71-72,76-78,101
+src/langbot/pkg/persistence/databases/postgresql.py
+  s_323d7cd3ce097a::t_4e0a7d30f35226 169,173-174,193-194
+  s_323d7cd3ce097a::t_ae827e5cd3a329 5,163,168,170-172,177-188,192
+tests/unit_tests/workspace/test_workspace_service.py
+  s_323d7cd3ce097a::t_6e891c7c6b23f4 217-218
+src/langbot/pkg/workspace/service.py
+  s_323d7cd3ce097a::t_ae827e5cd3a329 273-274
+tests/unit_tests/persistence/test_postgresql_database.py
+  s_323d7cd3ce097a::t_affa31940d5be4 9,51-54,71,76-126
+  s_a620d1b9d1cbc2::t_af6caa06239fc7 127-128
+tools/docs/regression.md
+  s_323d7cd3ce097a::t_3328fa5789cdbc 85-96
+tests/unit_tests/test_operation_trace_tenant_scope.py
+  s_323d7cd3ce097a::t_d228cbcb2d51ff 25,118,120-123,144-173,176-197
+  s_323d7cd3ce097a::t_5c09b70e7d5668 115-116,174-175
+  s_8378de77556127::t_ec0ca1a281568a 198-199
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "20621005b88e38f47c9b827b851141499967befb",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_8378de77556127": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27986-c296-7162-9ce3-c3d4ddec9d8e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_a620d1b9d1cbc2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27904-0e81-7a41-98bb-2921e00dfa0a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3328fa5789cdbc": 30,
+    "t_4e0a7d30f35226": 30,
+    "t_4e3743bc89b682": 30,
+    "t_5c09b70e7d5668": 1,
+    "t_6e891c7c6b23f4": 30,
+    "t_8803ddaf0341df": 30,
+    "t_ae827e5cd3a329": 30,
+    "t_affa31940d5be4": 30,
+    "t_bfc0cd2e17fa2b": 30,
+    "t_d228cbcb2d51ff": 1
+  }
+}
