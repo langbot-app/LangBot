@@ -1,0 +1,3 @@
+cmd/* text eol=lf
+*.sh text eol=lf
+manifest text eol=lf
