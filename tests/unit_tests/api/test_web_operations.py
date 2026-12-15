@@ -171,6 +171,11 @@ async def test_direct_search_and_mask_roundtrip(monkeypatch):
     (request,) = seen
     assert str(request.url) == 'https://api.deepseek.com/v1/tools/search'
     assert json.loads(request.content) == query.model_dump() and request.headers['Authorization'] == 'Bearer test-key'
+    ap.instance_config.data['system']['jwt']['secret'] = 'rotated-test-secret'
+    with pytest.raises(ApplicationAPIException) as failed:
+        await web_operations.search(ap, ctx, query)
+    assert failed.value.error.code == 'web_search_invalid_key' and failed.value.error.status_code == 401
+    assert len(seen) == 1
 
 
 @pytest.mark.parametrize('status,code', [(401, 'web_search_invalid_key'), (500, 'web_search_provider_error')])

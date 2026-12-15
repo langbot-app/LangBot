@@ -1,4 +1,5 @@
 {
+  "Re-enter the DeepSeek search API key in Workspace settings": "Повторно введите ключ API поиска DeepSeek в настройках рабочего пространства",
   "DeepSeek API key is required": "Требуется ключ API DeepSeek",
   "DeepSeek rejected the search API key": "DeepSeek отклонил ключ API поиска",
   "DeepSeek search did not answer": "Поиск DeepSeek не ответил",

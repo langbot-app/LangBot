@@ -1,4 +1,5 @@
 {
+  "Re-enter the DeepSeek search API key in Workspace settings": "请在工作区设置中重新填写 DeepSeek 搜索 API 密钥",
   "DeepSeek API key is required": "需要 DeepSeek API 密钥",
   "DeepSeek rejected the search API key": "DeepSeek 拒绝了搜索 API 密钥",
   "DeepSeek search did not answer": "DeepSeek 搜索未能返回结果",

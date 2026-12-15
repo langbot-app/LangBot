@@ -1,4 +1,5 @@
 {
+  "Re-enter the DeepSeek search API key in Workspace settings": "ワークスペース設定で DeepSeek 検索 API キーを再入力してください",
   "DeepSeek API key is required": "DeepSeek API キーが必要です",
   "DeepSeek rejected the search API key": "DeepSeek が検索 API キーを拒否しました",
   "DeepSeek search did not answer": "DeepSeek 検索から応答がありません",
