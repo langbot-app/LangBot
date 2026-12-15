@@ -1,0 +1,23 @@
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
+  s_493720a1c19d57::t_3aa59621f33e49 38,568-569,571-573
+  s_493720a1c19d57::t_dc0c2d79ee2d48 3-4,36-37,39-56,570,574-575
+plugins/KnowledgeEngine/LangRAG/tests/test_langrag.py
+  s_493720a1c19d57::t_3aa59621f33e49 167-175
+  s_493720a1c19d57::t_dc0c2d79ee2d48 176-193
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "58df78569ce58e8b13f3e0547e2e81b057ee7796",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

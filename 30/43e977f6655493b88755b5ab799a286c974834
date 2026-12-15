@@ -1,0 +1,111 @@
+tests/integration/persistence/test_rag_document_identity.py
+  s_493720a1c19d57::t_255bf5326763b2 685-686
+  s_493720a1c19d57::t_c76795af370b7d 662-664,703,725-727,734-740,743-750,756-760
+  s_493720a1c19d57::t_1db1293ab4b7a8 712-713
+  s_493720a1c19d57::t_868afb3377ed3e 717-724,728-733,741-742,751-755,761-768
+  s_493720a1c19d57::t_7d562471d66b96 634-661,665-684,687-702,704-711,714-716
+src/langbot/pkg/entity/persistence/rag.py
+  s_493720a1c19d57::t_15c32ed258be86 103
+  s_493720a1c19d57::t_2705c94a03b6f8 104,124-139
+  s_493720a1c19d57::t_79d7fd21ada269 140-142
+src/langbot/pkg/rag/service/text_store.py
+  s_493720a1c19d57::t_70663b95c8ff6a 358-362,371-373
+  s_493720a1c19d57::t_1db1293ab4b7a8 354-357,363,370,374
+  s_493720a1c19d57::t_c76795af370b7d 6,34-53,129-130,186,203,230,256,318,323-346
+  s_493720a1c19d57::t_37514ab598a828 347
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
+  s_493720a1c19d57::t_868afb3377ed3e 131,264,465,536-542,548,626
+src/langbot/pkg/rag/knowledge/document_versions.py
+  s_493720a1c19d57::t_4cbc7ab92a0357 8-10,16-24,30-32
+  s_493720a1c19d57::t_15c32ed258be86 1-4,6-7,12-14,27-29
+  s_493720a1c19d57::t_40341a6f1689be 5,11,15,25-26,33-35
+src/langbot/pkg/rag/service/runtime.py
+  s_493720a1c19d57::t_c76795af370b7d 189,255
+  s_493720a1c19d57::t_5224316d453685 136-148,173-174,187-188,190-206,245,247,253-254,256,258
+tests/integration/storage/test_knowledge_versions.py
+  s_493720a1c19d57::t_cdf2ddd56efa15 1-49,51-61,63-79,94-106,108-165,167,169-188,190-198
+  s_493720a1c19d57::t_40341a6f1689be 81-90,189
+  s_493720a1c19d57::t_3eef59a1df0473 50,62,80,91-93,107,166,168
+src/langbot/pkg/api/http/controller/groups/knowledge/base.py
+  s_493720a1c19d57::t_304153234c7ff2 149-219,221-224
+  s_493720a1c19d57::t_46f4e7ac1a04c0 220,225-228
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_493720a1c19d57::t_868afb3377ed3e 756-762
+  s_493720a1c19d57::t_ffe0e67700f87b 226,893,899-902
+  s_493720a1c19d57::t_5224316d453685 824-835,839-841,903,907-908
+  s_493720a1c19d57::t_c76795af370b7d 746-750,836-838,842-844,904-906
+  s_493720a1c19d57::t_5bee3e944f2182 22,27,251,305,325-328,744-745,751-755,763-823,845-848
+  s_493720a1c19d57::t_2bc5fc932f3d86 849
+src/langbot/pkg/persistence/tenant_uow.py
+  s_493720a1c19d57::t_2705c94a03b6f8 90
+src/langbot/pkg/persistence/mgr.py
+  s_493720a1c19d57::t_2705c94a03b6f8 103
+src/langbot/pkg/api/application/operation_docs.py
+  s_493720a1c19d57::t_304153234c7ff2 681-728
+src/langbot/pkg/api/http/service/knowledge.py
+  s_493720a1c19d57::t_15c32ed258be86 18,23
+  s_493720a1c19d57::t_cdf2ddd56efa15 506
+  s_493720a1c19d57::t_99a71666fc453c 507-509,516
+src/langbot/pkg/api/http/service/knowledge_documents.py
+  s_493720a1c19d57::t_2e3f65891620fa 130-133
+  s_493720a1c19d57::t_350d46fcc2017c 3,257-263
+  s_493720a1c19d57::t_a02f51ed3c4107 62-67,151
+  s_493720a1c19d57::t_15c32ed258be86 1-2,4-11,13-61,68-85,87-107,126-129,134-141,144-147,149-150,152-157,160-186,188-193,196-198,200,202-208,212-248,250-256,264-270
+  s_493720a1c19d57::t_40341a6f1689be 12,108-125,142-143,148,158-159,187,194-195,199,201,209
+  s_493720a1c19d57::t_73305f484dcd81 86,210-211,249
+plugins/KnowledgeEngine/LangRAG/tests/test_langrag.py
+  s_493720a1c19d57::t_7d562471d66b96 186-207
+src/langbot/pkg/persistence/alembic/versions/0071_knowledge_file_versions.py
+  s_493720a1c19d57::t_15c32ed258be86 17-20,54-58
+  s_493720a1c19d57::t_2705c94a03b6f8 1-16,21-53
+  s_493720a1c19d57::t_892c778e1a94db 59-60
+src/langbot/pkg/api/application/service_operations.py
+  s_493720a1c19d57::t_304153234c7ff2 520-573,1085-1087,1146-1151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3043e977f6655493b88755b5ab799a286c974834",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_15c32ed258be86": 8,
+    "t_1db1293ab4b7a8": 8,
+    "t_1ff896db590194": 8,
+    "t_255bf5326763b2": 8,
+    "t_2705c94a03b6f8": 8,
+    "t_2e3f65891620fa": 8,
+    "t_304153234c7ff2": 8,
+    "t_350d46fcc2017c": 8,
+    "t_40341a6f1689be": 8,
+    "t_4cbc7ab92a0357": 8,
+    "t_5224316d453685": 8,
+    "t_531a35fe3f3b3f": 8,
+    "t_5bee3e944f2182": 8,
+    "t_667a1a9af896e0": 8,
+    "t_70663b95c8ff6a": 8,
+    "t_71b7d5ffd931dd": 8,
+    "t_77ed67afdeaae5": 15,
+    "t_7d562471d66b96": 8,
+    "t_868afb3377ed3e": 8,
+    "t_9555215685f80a": 8,
+    "t_a02f51ed3c4107": 8,
+    "t_b266fb3e97b643": 8,
+    "t_b5686e22382d4c": 15,
+    "t_c76795af370b7d": 8,
+    "t_cdf2ddd56efa15": 8,
+    "t_cf72a4efe3447c": 8,
+    "t_ec160e36b58ee8": 8,
+    "t_f7c0255f53b923": 8,
+    "t_ffe0e67700f87b": 8
+  }
+}

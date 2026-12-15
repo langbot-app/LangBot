@@ -1,0 +1,21 @@
+tests/e2e/test_scheduled_tasks_e2e.py
+  s_cdaf578751bc14::t_025457f39e265c 1-6,8-35,38-76,84-90,113-125,127-147,150-198,201,203-206,208-217,219-227,231-244,250-261,264-270,276-290,293-299,305-308,320-325,329-336,338-343
+  s_cdaf578751bc14::t_72078728a9a7cb 7,36-37,91-112,126,148-149,199-200,207,218,291-292,326,337
+  s_cdaf578751bc14::t_052b0ce751d411 77-83,202,228-230,245-249,262-263,271-275,300-304,309-319,327-328
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3f9cc2641a86a1587b6f6aa7b7ddfc0959c5cd41",
+  "prompts": {},
+  "sessions": {
+    "s_cdaf578751bc14": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22d0c-18f4-7003-b49e-e90d0aa67edf",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

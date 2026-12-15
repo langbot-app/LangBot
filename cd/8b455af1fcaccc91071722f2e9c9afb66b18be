@@ -1,0 +1,30 @@
+web/src/i18n/locales/pt-BR.ts
+  h_646b9ba2de3fc4 3045-3049,4225-4278,4280-4303,4307,4309-4317,4378-4404,4408-4410,4426-4428
+src/langbot/pkg/persistence/alembic/versions/0072_knowledge_full_text.py
+  h_646b9ba2de3fc4 6-7
+src/langbot/pkg/persistence/alembic/versions/0076_knowledge_retain_originals.py
+  h_646b9ba2de3fc4 6-7
+src/langbot/pkg/i18n/locales/pt_BR.json
+  h_646b9ba2de3fc4 5-11
+src/langbot/pkg/persistence/alembic/versions/0073_knowledge_file_names.py
+  h_646b9ba2de3fc4 6-7
+src/langbot/pkg/persistence/alembic/versions/0074_knowledge_file_versions.py
+  h_646b9ba2de3fc4 6-7
+src/langbot/pkg/persistence/alembic/versions/0075_knowledge_vector_index.py
+  h_646b9ba2de3fc4 6-7
+tests/integration/persistence/test_rag_document_identity.py
+  h_646b9ba2de3fc4 458-462,479-485,512-514,520,570-571,619-620,626,638-639,713-714,827-828,912-913,944,950,963-964,1034-1035
+tests/integration/plugin/test_execution_api_routing.py
+  h_646b9ba2de3fc4 312-313,406-410
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cd8b455af1fcaccc91071722f2e9c9afb66b18be",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

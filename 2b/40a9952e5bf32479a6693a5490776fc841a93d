@@ -1,0 +1,220 @@
+.github/workflows/core-smoke.yml
+  h_646b9ba2de3fc4 120-121,146
+.github/workflows/daily-endurance.yml
+  h_646b9ba2de3fc4 175-176,274-288,325-326,351-354,366,506-507,540,708-709,743
+.github/workflows/live-adapters-nightly.yml
+  h_646b9ba2de3fc4 101,148,236,287
+.github/workflows/long-soak.yml
+  h_646b9ba2de3fc4 186,216
+.github/workflows/persistence-acceptance.yml
+  h_646b9ba2de3fc4 169-170
+docs/en/deploy/settings.mdx
+  h_646b9ba2de3fc4 97
+docs/en/insight/guide.mdx
+  h_646b9ba2de3fc4 17-24
+docs/ja/insight/guide.mdx
+  h_646b9ba2de3fc4 17-24
+docs/zh/deploy/settings.mdx
+  h_646b9ba2de3fc4 374
+docs/zh/insight/guide.mdx
+  h_646b9ba2de3fc4 17-24
+plugins/Runner/LocalAgent/pkg/workspace_tools.py
+  h_646b9ba2de3fc4 41-42,77-78,88-89,99-100,109-110,148,152-153,157
+plugins/Runner/LocalAgent/tests/test_workspace_tools.py
+  h_646b9ba2de3fc4 29-30,206-236
+scripts/storage_boundaries_readiness.json
+  h_646b9ba2de3fc4 158,164-165,167,175-176,180,228-229,233-234,236,243-245,251,258-259,265,271-273,276-277,279
+sdk/src/langbot_plugin/api/entities/builtin/runner/resources.py
+  h_646b9ba2de3fc4 125-130
+sdk/src/langbot_plugin/cli/run/handler.py
+  h_646b9ba2de3fc4 19,730-735
+sdk/src/langbot_plugin/runtime/io/connections/stdio.py
+  h_646b9ba2de3fc4 151-152,156-161,179-180
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  h_646b9ba2de3fc4 959-965,997,1905,2340,3256
+sdk/src/langbot_plugin/runtime/plugin/worker_launcher.py
+  h_646b9ba2de3fc4 4,14,405-409,411-428,498-511
+sdk/tests/api/test_workspace_operations.py
+  h_646b9ba2de3fc4 71-72,81-82
+sdk/tests/cli/run/test_runtime_handler.py
+  h_646b9ba2de3fc4 39,98-103,833-853
+sdk/tests/runtime/io/test_stdio_encoding.py
+  h_646b9ba2de3fc4 5,56-163
+sdk/tests/runtime/plugin/test_installation_manager.py
+  h_646b9ba2de3fc4 3393-3443
+sdk/tests/runtime/plugin/test_worker_launcher.py
+  h_646b9ba2de3fc4 616,620,639-643,675-679,690-692,695-696
+skills/skills/langbot-mcp-ops/SKILL.md
+  h_646b9ba2de3fc4 9-12,163,166-167,227-230,235-236
+src/langbot/pkg/agent/runner/resource_builder.py
+  h_646b9ba2de3fc4 75-99,115,230,243-244,255,261,268-278
+src/langbot/pkg/api/application/api.py
+  h_646b9ba2de3fc4 52-56
+src/langbot/pkg/api/application/auxiliary.py
+  h_646b9ba2de3fc4 34,192-205,722
+src/langbot/pkg/api/application/granted_operations.py
+  h_646b9ba2de3fc4 39-40,54-55,79-80,100,114-115
+src/langbot/pkg/api/application/operation_docs.py
+  h_646b9ba2de3fc4 492-507,1316-1331,1372-1379,1740-1747,1820-1835
+src/langbot/pkg/api/application/plugin_operations.py
+  h_646b9ba2de3fc4 414
+src/langbot/pkg/api/application/service_operations.py
+  h_646b9ba2de3fc4 1082-1123,1226-1259
+src/langbot/pkg/api/http/controller/groups/assistant.py
+  h_646b9ba2de3fc4 26-27,75-82,90-91,105-112
+src/langbot/pkg/api/http/service/assistant.py
+  h_646b9ba2de3fc4 12,16-17,118-119,207,259,287,308-310,317,343-354,356,362-379,382-388,411,413,423-429,449-452,454-471,474-486,492,501,509-519,521-524,529-559,566,570-573,581-596,599-615,618,620,622,642-644,673-677
+src/langbot/pkg/api/http/service/assistant_context.py
+  h_646b9ba2de3fc4 1-121
+src/langbot/pkg/api/http/service/assistant_disclosure.py
+  h_646b9ba2de3fc4 6-7,9,84-116,195-325,342-357,362,394-400,403-404,406,411-505
+src/langbot/pkg/api/http/service/assistant_tools.py
+  h_646b9ba2de3fc4 7,11,15,24,32-34,190-197,318-335,337-352,354-362,365-376
+src/langbot/pkg/api/http/service/knowledge.py
+  h_646b9ba2de3fc4 40-52
+src/langbot/pkg/api/mcp/declarative.py
+  h_646b9ba2de3fc4 1-245
+src/langbot/pkg/api/mcp/server.py
+  h_646b9ba2de3fc4 1,3-5,10,13,15,19,21,23-24,31-33,35-37,46,50-53,63-64,66-68,70-73,82-83,87,94-96,99,108-110,120-121,134,143-151,160
+src/langbot/pkg/cloud/directory.py
+  h_646b9ba2de3fc4 11,13
+src/langbot/pkg/plugin/connector.py
+  h_646b9ba2de3fc4 7-8,118-142,660-678,1634-1637,1899,1913,1935,1962-1973,2013,2023-2167,2683-2685,2692,2739-2750,2752-2768,2776-2785,2789-2794
+src/langbot/pkg/plugin/handler.py
+  h_646b9ba2de3fc4 61,2168-2169,2171-2174
+src/langbot/pkg/provider/tools/loader.py
+  h_646b9ba2de3fc4 4,18-27
+src/langbot/pkg/provider/tools/loaders/platform.py
+  h_646b9ba2de3fc4 1-123
+src/langbot/pkg/provider/tools/toolmgr.py
+  h_646b9ba2de3fc4 47,52-93,102,114,156-159,169-171,187-189,201-203,238-241,366-368,382-387,403,405,407,425,427,429,447-448,462-466,660,692-697,715-716,781-783
+src/langbot/pkg/telemetry/execution.py
+  h_646b9ba2de3fc4 614-618,623,635,649-653,662-666
+src/langbot/templates/config.yaml
+  h_646b9ba2de3fc4 75
+tests/e2e/test_local_agent_workspace_ops_e2e.py
+  h_646b9ba2de3fc4 1-272
+tests/e2e/test_mcp_server_e2e.py
+  h_646b9ba2de3fc4 1-199
+tests/e2e/test_platform_tools_e2e.py
+  h_646b9ba2de3fc4 1-354
+tests/integration/api/test_granted_operations_processor_sweep.py
+  h_646b9ba2de3fc4 58-59,95-96,119,201,211,218,238,256,261,300
+tests/integration/storage/test_artifact_mcp.py
+  h_646b9ba2de3fc4 37-38
+tests/unit_tests/agent/test_resource_builder.py
+  h_646b9ba2de3fc4 125-149
+tests/unit_tests/agent/test_run_ledger_write_admission_boundaries.py
+  h_646b9ba2de3fc4 1-417
+tests/unit_tests/agent/test_run_recovery.py
+  h_646b9ba2de3fc4 559-599
+tests/unit_tests/api/http/test_internal_error_responses.py
+  h_646b9ba2de3fc4 3,13,16-17,23-24,320,349,352,354-355,385-447
+tests/unit_tests/api/service/test_knowledge_service.py
+  h_646b9ba2de3fc4 75-99
+tests/unit_tests/api/service/test_monitoring_summary_writer_boundary.py
+  h_646b9ba2de3fc4 1-31
+tests/unit_tests/api/service/test_pipeline_migration_pending_interactions.py
+  h_646b9ba2de3fc4 218-357
+tests/unit_tests/api/service/test_runner_extension_boundary.py
+  h_646b9ba2de3fc4 24,60,87,91
+tests/unit_tests/api/test_assistant_context.py
+  h_646b9ba2de3fc4 1-37
+tests/unit_tests/api/test_assistant_disclosure.py
+  h_646b9ba2de3fc4 6,25,75,96,111,114,153-173,205,207-314
+tests/unit_tests/api/test_execution_application_api.py
+  h_646b9ba2de3fc4 638-640,647-671,677-681
+tests/unit_tests/api/test_granted_operations.py
+  h_646b9ba2de3fc4 25,499-511
+tests/unit_tests/api/test_knowledge_artifact_mcp.py
+  h_646b9ba2de3fc4 20,24,29-30,32,47,51
+tests/unit_tests/api/test_management_assistant.py
+  h_646b9ba2de3fc4 6,18,55-81,113-352,458,471-526,808-857
+tests/unit_tests/api/test_mcp_declarative.py
+  h_646b9ba2de3fc4 1-119
+tests/unit_tests/api/test_mcp_server.py
+  h_646b9ba2de3fc4 85,91,93-95,112-115
+tests/unit_tests/api/test_operation_docs.py
+  h_646b9ba2de3fc4 48,221-226
+tests/unit_tests/api/test_plugin_marketplace_operations.py
+  h_646b9ba2de3fc4 39,97,99,101-102
+tests/unit_tests/box/test_box_context_errors.py
+  h_646b9ba2de3fc4 1-116
+tests/unit_tests/cloud/test_directory_projection.py
+  h_646b9ba2de3fc4 1375-1414
+tests/unit_tests/command/test_builtin_plugin_help.py
+  h_646b9ba2de3fc4 1-62
+tests/unit_tests/message_policy/test_runtime_characterization.py
+  h_646b9ba2de3fc4 1-252
+tests/unit_tests/pipeline/test_pipeline_context_errors.py
+  h_646b9ba2de3fc4 1-427
+tests/unit_tests/platform/test_platform_shutdown_characterization.py
+  h_646b9ba2de3fc4 1-291
+tests/unit_tests/plugin/test_connector_reconcile.py
+  h_646b9ba2de3fc4 10,22,158-210,838-1213
+tests/unit_tests/plugin/test_plugin_api_boundary_characterization.py
+  h_646b9ba2de3fc4 1-376
+tests/unit_tests/provider/test_mcp_host_and_session_boundary.py
+  h_646b9ba2de3fc4 1-387
+tests/unit_tests/provider/test_tool_manager.py
+  h_646b9ba2de3fc4 246-301
+tests/unit_tests/survey/test_survey_manager_characterization.py
+  h_646b9ba2de3fc4 1-143
+tests/unit_tests/telemetry/test_handoff.py
+  h_646b9ba2de3fc4 230-292
+tests/unit_tests/utils/test_version_and_discover.py
+  h_646b9ba2de3fc4 1-162
+tools/entrypoints/e2e_coverage_report.py
+  h_646b9ba2de3fc4 1-449
+tools/entrypoints/log_scan.py
+  h_646b9ba2de3fc4 5,31-166,201-202,223-224,271,293-296,311-326,349,382-386
+tools/entrypoints/regression_ci.py
+  h_646b9ba2de3fc4 6,221-297,364,380,384,422,620-630,800,813-817,867-871
+tools/entrypoints/regression_report.py
+  h_646b9ba2de3fc4 138-142
+tools/regression/evidence.py
+  h_646b9ba2de3fc4 4,8-93
+tools/regression/regression_plugin_lifecycle.py
+  h_646b9ba2de3fc4 5,15,24,160-192,358,361
+tools/tests/test_e2e_coverage_report.py
+  h_646b9ba2de3fc4 1-375
+tools/tests/test_log_scan_strict.py
+  h_646b9ba2de3fc4 8,273-667
+tools/tests/test_regression_ci.py
+  h_646b9ba2de3fc4 6,11,18,28-62
+tools/tests/test_regression_plugin_lifecycle.py
+  h_646b9ba2de3fc4 9,25-32,102,105,138,225-237,250-279
+web/src/app/home/components/AssistantToolResult.tsx
+  h_646b9ba2de3fc4 40-45,63-71,90
+web/src/app/home/components/WorkspaceAssistant.tsx
+  h_646b9ba2de3fc4 1-8,17,19-21,71-81,85,88,100-268,437-459,487-542,604-615,790-796,800-801,804-806,809,833,835-844,1327-1363,1423-1427,1458,1481-1529,1547,1551-1561,1636-1638,1668-1670,1684-1689
+web/src/i18n/locales/en-US.ts
+  h_646b9ba2de3fc4 274-275,312,324-332,340-348
+web/src/i18n/locales/es-ES.ts
+  h_646b9ba2de3fc4 270-271,308,318,321-329,337-345
+web/src/i18n/locales/ja-JP.ts
+  h_646b9ba2de3fc4 275-276,313,325-333,341-349
+web/src/i18n/locales/ru-RU.ts
+  h_646b9ba2de3fc4 268-269,306,318-326,334-342
+web/src/i18n/locales/th-TH.ts
+  h_646b9ba2de3fc4 260-261,297,309-317,325-333
+web/src/i18n/locales/vi-VN.ts
+  h_646b9ba2de3fc4 264-265,303,315-323,331-339
+web/src/i18n/locales/zh-Hans.ts
+  h_646b9ba2de3fc4 253-254,288,300-307,315-322
+web/src/i18n/locales/zh-Hant.ts
+  h_646b9ba2de3fc4 252-253,287,299-306,314-321
+web/tests/e2e/workspace-assistant.spec.ts
+  h_646b9ba2de3fc4 15-177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2b40a9952e5bf32479a6693a5490776fc841a93d",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

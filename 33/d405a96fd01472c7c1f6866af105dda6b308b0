@@ -1,0 +1,22 @@
+src/langbot/pkg/vector/vdbs/chroma.py
+  h_646b9ba2de3fc4 2,4,6-7,9-11,13-14,17,24-26,108-131,137-138,140-141,144,147-152,162,165-169,172-410,416-417,420-421,428-429,447-480,494-509,566-569,571-572,574-577,579-582,584,586-618,620-639,762-763,768-771,773-774,816-818
+src/langbot/pkg/vector/vdbs/seekdb.py
+  h_646b9ba2de3fc4 187-202,304-305,309,328-329,340
+tests/integration/vector/test_chroma_fulltext_hybrid.py
+  h_646b9ba2de3fc4 1,4,6,26-119,123-124,126-155,157-170,172-183,186-208
+tests/integration/vector/test_seekdb.py
+  h_646b9ba2de3fc4 170-215
+tests/unit_tests/vector/test_seekdb.py
+  h_646b9ba2de3fc4 97-155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "33d405a96fd01472c7c1f6866af105dda6b308b0",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

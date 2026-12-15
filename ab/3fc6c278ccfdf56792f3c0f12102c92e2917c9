@@ -1,0 +1,183 @@
+docs/zh/plugin/dev/basic-info.mdx
+  s_8a9e489fd30dca::t_3ecf44cf535708 197,207,217
+docs/ja/tags/readme.mdx
+  s_8a9e489fd30dca::t_3ecf44cf535708 44-45
+docs/en/plugin/dev/basic-info.mdx
+  s_8a9e489fd30dca::t_3ecf44cf535708 197,207,217
+docs/zh/tags/readme.mdx
+  s_8a9e489fd30dca::t_3ecf44cf535708 44-45
+scripts/gates/check_module_graph.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 1,8-9,28,30,394-440,552,554,587,603
+web/src/app/home/components/dynamic-form/DynamicFormSaveValues.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 32-94,107-117,211-214,224-229
+plugins/misc/GroupChatSummary/tests/test_installation_scoped_state.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 329-421
+tests/unit_tests/pipeline/test_controller.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 284,355,417
+tests/integration/api/test_application_resources.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 99-102,137-145
+  s_8a9e489fd30dca::t_d504461f95e55f 146-147
+tests/integration/api/test_plugin_permission_lifecycle.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 479-517
+  s_8a9e489fd30dca::t_61bbb5c321f62b 478
+src/langbot/pkg/core/stages/build_app.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 434,444-446
+src/langbot/pkg/agent/runner/run_ledger_store.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 16,399-400,403-405,408,410-412,432-433
+web/src/app/home/components/dynamic-form/DynamicFormItemConfig.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 67-70
+src/langbot/pkg/persistence/repositories/run_ledger.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 1-73
+web/src/i18n/locales/es-ES.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 5268
+src/langbot/pkg/entity/persistence/operation_log.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 104,176
+web/src/i18n/locales/th-TH.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 5079
+web/src/i18n/locales/zh-Hant.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 4899
+web/tests/unit/dynamic-form-item-type.test.mjs
+  s_8a9e489fd30dca::t_3ecf44cf535708 1-57
+tests/unit_tests/api/test_plugin_audit_chain.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 429-430
+tests/unit_tests/plugin/test_plugin_config_coercion.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 1-317
+plugins/Runner/LocalAgent/tests/test_token_count_reuse.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 9,80-115
+tests/unit_tests/telemetry/test_heartbeat.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 187-189,197-199,202-206,209-212,216-222,226,229,231,251,253-255,257-259,269-270
+web/src/i18n/locales/en-US.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 5180
+src/langbot/pkg/plugin/config_coercion.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 1-187
+src/langbot/pkg/api/http/controller/groups/plugins.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 33,165-166,707
+src/langbot/pkg/api/application/service_operations.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 8,18-53,65,75,85,95,105,115,125,135,145,148-157,193-232,261,272-281,290-300,365,375,385,431,441,451,489-508,555,563-574,577,605-614,626,636,691,748,775-785,794,804,852,856-866,1082-1083,1199,1201-1202,1207,1210,1213-1220,1227,1230
+src/langbot/pkg/persistence/alembic/versions/0071_operation_log_unknown.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 1-48
+tests/integration/persistence/test_migration_branch_convergence.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 459-531
+web/tests/unit/dynamic-form-save-values.test.mjs
+  s_8a9e489fd30dca::t_3ecf44cf535708 75-232
+tests/unit_tests/api/test_application_auxiliary.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 125,152-159,172-189
+  s_8a9e489fd30dca::t_def132bd27f72d 190-191
+src/langbot/pkg/api/http/service/monitoring.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 215-238
+tests/integration/persistence/test_runner_timestamps_postgres.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 183-203
+  s_8a9e489fd30dca::t_15508d4b7c0f25 182
+src/langbot/pkg/telemetry/heartbeat.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 20,40,200-206,221,244-245,266-292,294,297,348-359,362-363,365-370,372-373,375-385,387-393,395-400,411-416,418-420
+tests/unit_tests/pipeline/test_controller_tenancy.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 51,205
+web/src/app/infra/entities/operation-log.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 66
+tests/unit_tests/api/test_application_audit.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 169-176,178-180,182-196,198-217
+tests/unit_tests/core/test_app_resource_maintenance.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 5,38,40-43,48,95-97,131-132,134
+scripts/gates/module_graph.json
+  s_8a9e489fd30dca::t_3ecf44cf535708 351,830
+plugins/misc/GroupChatSummary/main.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 6,8,22-25,51-93,250,254-262,306-307
+src/langbot/pkg/api/application/reminders.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 143,146-152,162
+src/langbot/pkg/persistence/session_summary_backfill.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 27,40,54-57,244
+src/langbot/pkg/api/application/contracts.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 6-7,35-37,49-51
+src/langbot/pkg/plugin/connector.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 38,394-397,3353-3354
+src/langbot/pkg/plugin/schedule_executor.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 10,55
+tests/unit_tests/pipeline/test_controller_aggregator_hypothesis.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 41
+web/src/app/home/components/dynamic-form/DynamicFormItemComponent.tsx
+  s_8a9e489fd30dca::t_3ecf44cf535708 8,161-164
+docs/en/tags/readme.mdx
+  s_8a9e489fd30dca::t_3ecf44cf535708 65-66
+web/src/i18n/locales/vi-VN.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 5160
+web/src/i18n/locales/ja-JP.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 5203
+src/langbot/pkg/core/app.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 411-412
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 13,251-263,282,286-290
+scripts/gates/test_check_module_graph.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 1,5,21-106,164-216
+  s_8a9e489fd30dca::t_525d3b6a4ab429 217
+tests/unit_tests/provider/test_session_manager.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 591-613
+  s_8a9e489fd30dca::t_0b1fa791c0b05e 590
+tests/unit_tests/plugin/test_handler_actions.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 642-688
+tests/unit_tests/agent/test_run_ledger_write_admission_boundaries.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 17,56-128
+  s_8a9e489fd30dca::t_ec67fb8d80ca36 129-130
+tests/unit_tests/telemetry/test_usage.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 229-236
+src/langbot/pkg/provider/session/sessionmgr.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 272-279,294,316-317,319-323,325-329,351,375-376
+tests/unit_tests/api/test_execution_application_api.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 433-449,481-503,640-653,655-657
+src/langbot/pkg/box/schedule_executor.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 9,22-23,34-48,52,55,123,138
+tests/unit_tests/schedule/test_pr6_box_mcp_workflow.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 9,39-42,46-73,110-112
+src/langbot/pkg/api/application/execution.py
+  s_8a9e489fd30dca::t_902a55d50ead9e 985
+  s_8a9e489fd30dca::t_3ecf44cf535708 13,15,42-49,83,88-89,110-179,279,312,346,546,625-630,668-669,680-681,690,692,701,703,713,715,725,727,744,746,761,763,768,778,780,784,786,797,801,803,813-814,824,834,836,840,842,852,948-949,1027
+src/langbot/pkg/skill/manager.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 3-4,129-133
+web/src/i18n/locales/zh-Hans.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 4904
+web/tests/e2e/operation-trace.spec.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 1-56
+tests/unit_tests/api/test_application_plugins.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 68-111
+  s_8a9e489fd30dca::t_99f28fc1892ceb 67
+src/langbot/pkg/plugin/handler.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 64,68,1297-1301,2836
+src/langbot/pkg/api/application/auxiliary.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 756,759-766,784,796-804
+dev-docs/architecture/application-api.md
+  s_8a9e489fd30dca::t_3ecf44cf535708 56-84,152-157
+  s_8a9e489fd30dca::t_fec21257c9feac 158
+AGENTS.md
+  s_8a9e489fd30dca::t_3ecf44cf535708 96-97
+src/langbot/pkg/api/application/api.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 24-25,27,67,113-115,126-127,257
+docs/ja/plugin/dev/basic-info.mdx
+  s_8a9e489fd30dca::t_3ecf44cf535708 197,207,217
+src/langbot/pkg/api/application/plugin_operations.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 27,266-267,305
+web/src/i18n/locales/ru-RU.ts
+  s_8a9e489fd30dca::t_3ecf44cf535708 5216
+tests/unit_tests/pipeline/test_pipeline_context_errors.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 296,335,360
+src/langbot/pkg/pipeline/controller.py
+  s_8a9e489fd30dca::t_3ecf44cf535708 211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ab3fc6c278ccfdf56792f3c0f12102c92e2917c9",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3ecf44cf535708": 20,
+    "t_902a55d50ead9e": 20
+  }
+}

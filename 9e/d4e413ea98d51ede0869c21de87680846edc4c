@@ -1,0 +1,25 @@
+docs/zh/deploy/settings.mdx
+  s_323d7cd3ce097a::t_12b27337074a45 157-158
+docs/ja/deploy/settings.mdx
+  s_323d7cd3ce097a::t_05cc6857e2baa3 157-158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9ed4e413ea98d51ede0869c21de87680846edc4c",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05cc6857e2baa3": 14,
+    "t_12b27337074a45": 14
+  }
+}

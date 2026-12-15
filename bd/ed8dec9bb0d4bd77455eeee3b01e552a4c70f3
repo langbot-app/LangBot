@@ -1,0 +1,29 @@
+src/langbot/pkg/workflow/schedule_executor.py
+  s_5244855292f238::t_8993accdb65ed0 85-91,116-118
+tests/unit_tests/workflow/test_workflow_schedule_bridge.py
+  s_444720d778bc36::t_e6544e04b143fd 187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bded8dec9bb0d4bd77455eeee3b01e552a4c70f3",
+  "prompts": {},
+  "sessions": {
+    "s_444720d778bc36": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ec9-ebde-7e81-b121-12cd598bef59",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_5244855292f238": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22edc-d4f4-7fd3-874b-82ff0037dec3",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

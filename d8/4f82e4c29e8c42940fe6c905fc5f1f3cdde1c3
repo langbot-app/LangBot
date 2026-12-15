@@ -1,0 +1,56 @@
+dev-docs/review/issue-3438-filter-hypothesis.md
+  h_646b9ba2de3fc4 1-93
+dev-docs/review/issue-3438-phase2-state-machines.md
+  h_646b9ba2de3fc4 1-48
+dev-docs/review/issue-3438-phase3-faults-rag.md
+  h_646b9ba2de3fc4 1-187
+dev-docs/review/issue-3438-phase4-fuzz-mutation.md
+  h_646b9ba2de3fc4 1-149
+docs/en/plugin/dev/apis/common.mdx
+  h_646b9ba2de3fc4 799-800
+docs/ja/plugin/dev/apis/common.mdx
+  h_646b9ba2de3fc4 799-800
+docs/zh/plugin/dev/apis/common.mdx
+  h_646b9ba2de3fc4 799-800
+scripts/targeted_mutation_check.py
+  h_646b9ba2de3fc4 1-147
+src/langbot/pkg/agent/runner/run_ledger_store.py
+  h_646b9ba2de3fc4 674-677
+src/langbot/pkg/api/http/controller/groups/user.py
+  h_646b9ba2de3fc4 125-129,140-141
+src/langbot/pkg/cloud/quota_warning.py
+  h_646b9ba2de3fc4 143
+src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py
+  h_646b9ba2de3fc4 27,38-53,2051-2054,2061-2099
+src/langbot/pkg/vector/vdbs/chroma.py
+  h_646b9ba2de3fc4 12,27-51,161-163,167,170,174,409-411,413-426,429,431,444-446,453-454,472
+src/langbot/pkg/vector/vdbs/qdrant.py
+  h_646b9ba2de3fc4 11-16,24-33
+src/langbot/pkg/vector/vdbs/valkey_search.py
+  h_646b9ba2de3fc4 286-289,305,310,326-327,331-332,494-496,678-680,707-709,715
+tests/unit_tests/agent/test_async_state_machines_hypothesis.py
+  h_646b9ba2de3fc4 1-818
+tests/unit_tests/api/test_api_contract_fuzz_hypothesis.py
+  h_646b9ba2de3fc4 1-209
+tests/unit_tests/persistence/test_skewed_load_guard.py
+  h_646b9ba2de3fc4 1-110
+tests/unit_tests/provider/test_embedding_retry_forwarding.py
+  h_646b9ba2de3fc4 1-128
+tests/unit_tests/provider/test_mock_llm_fault_amplification.py
+  h_646b9ba2de3fc4 1-276
+tests/unit_tests/rag/test_rag_edge_files_hypothesis.py
+  h_646b9ba2de3fc4 1-170
+tests/unit_tests/vector/test_vdb_filter_hypothesis.py
+  h_646b9ba2de3fc4 1-410
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d84f82e4c29e8c42940fe6c905fc5f1f3cdde1c3",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

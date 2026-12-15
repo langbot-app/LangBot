@@ -1,0 +1,21 @@
+src/langbot/pkg/api/http/controller/groups/schedules.py
+  s_dd0d6670b462bf::t_2dca3f2c5b9f31 17-19,31,35,42,46,52,69-71,73,77-82
+src/langbot/pkg/api/http/controller/groups/system.py
+  s_dd0d6670b462bf::t_aab0f56ec1ce97 128-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "db5affad902fd93a1690153fb201fc9eea88eaf2",
+  "prompts": {},
+  "sessions": {
+    "s_dd0d6670b462bf": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22d01-a1bd-7213-b8b4-e0487d302eeb",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

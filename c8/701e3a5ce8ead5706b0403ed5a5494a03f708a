@@ -1,0 +1,79 @@
+src/langbot/pkg/plugin/connector.py
+  s_51176b01dff67f::t_2171df9f27c6a7 76,471-506
+  s_51176b01dff67f::t_36675bf101da70 508-535
+  s_51176b01dff67f::t_ea40f1702a9ff4 2615-2618
+  s_51176b01dff67f::t_009ab9c3adc84f 507
+sdk/tests/api/test_scheduled_tasks.py
+  s_51176b01dff67f::t_86e8560a18c652 1-2,8-10,12,14-17,20,23-29
+  s_51176b01dff67f::t_c4e0048c2ef0f4 7,22
+  s_51176b01dff67f::t_68f3fcef84bb08 21
+  s_51176b01dff67f::t_761ce0fd2d465e 3-6,11,13,18-19,30
+src/langbot/pkg/api/http/service/schedule.py
+  s_51176b01dff67f::t_7ce76dda4781bf 269-275,345-354,389-391,409-411
+  s_51176b01dff67f::t_6b8b28e31ef73e 13,276,283-344,355-388,392-408,412
+  s_51176b01dff67f::t_ef3939d0b04552 413
+src/langbot/pkg/api/application/operation_docs.py
+  s_51176b01dff67f::t_7ce76dda4781bf 135-138,141-143,147-155
+  s_51176b01dff67f::t_c88814200c3670 132-134,139-140,144-146,156-157
+src/langbot/pkg/plugin/handler.py
+  s_51176b01dff67f::t_f3478b79923e58 3178-3192,3196-3203
+  s_51176b01dff67f::t_855c9bfcbe0290 3193-3195
+sdk/src/langbot_plugin/api/entities/context.py
+  s_51176b01dff67f::t_fd28e3f6f636d1 14-28
+src/langbot/pkg/plugin/schedule_executor.py
+  s_51176b01dff67f::t_7ce76dda4781bf 48-56,93
+  s_51176b01dff67f::t_761ce0fd2d465e 70-78
+  s_51176b01dff67f::t_922d58b2c338e4 1-5,7-8,10-13,19-38,40-47,57-59,62,79-92,94-123,125-137
+  s_51176b01dff67f::t_b4f421e894f499 9,124
+  s_51176b01dff67f::t_855c9bfcbe0290 6,14-18,39,60-61,63-69
+src/langbot/pkg/core/stages/build_app.py
+  s_51176b01dff67f::t_5bcfdb2510579b 402,406
+src/langbot/pkg/persistence/repositories/schedule.py
+  s_51176b01dff67f::t_ea40f1702a9ff4 250-278
+  s_51176b01dff67f::t_3c88738a58b28e 163-177
+sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py
+  s_51176b01dff67f::t_fd28e3f6f636d1 1-12,16-19,23-42
+  s_51176b01dff67f::t_7ce76dda4781bf 13-15,20-22,43-45
+sdk/src/langbot_plugin/api/proxies/langbot_api.py
+  s_51176b01dff67f::t_fd28e3f6f636d1 72-80
+sdk/src/langbot_plugin/api/proxies/workspace_domains.py
+  s_51176b01dff67f::t_a86e69b83db75d 448-487,1363-1411,1795-1799,1886
+sdk/src/langbot_plugin/cli/run/handler.py
+  s_51176b01dff67f::t_fd28e3f6f636d1 49-50,295-307,321-325
+  s_51176b01dff67f::t_7ce76dda4781bf 308-320
+  s_51176b01dff67f::t_5d475355a83fbd 326
+tests/unit_tests/schedule/test_pr4_plugin.py
+  s_51176b01dff67f::t_d3178161d920ad 5
+  s_51176b01dff67f::t_86e8560a18c652 1-4,12-13,35-102,104-123
+  s_51176b01dff67f::t_3d807a4026c965 103
+  s_51176b01dff67f::t_cd784504cb8d1b 6-11,14-34
+sdk/src/langbot_plugin/runtime/plugin/container.py
+  s_51176b01dff67f::t_fd28e3f6f636d1 61,70,72-74,86,98
+  s_51176b01dff67f::t_7ce76dda4781bf 71
+sdk/src/langbot_plugin/api/definition/plugin.py
+  s_51176b01dff67f::t_fd28e3f6f636d1 4,46-77
+  s_51176b01dff67f::t_900afd914a8af9 78
+src/langbot/pkg/api/application/service_operations.py
+  s_51176b01dff67f::t_7ce76dda4781bf 19-99
+  s_51176b01dff67f::t_c88814200c3670 1045-1047
+sdk/src/langbot_plugin/entities/io/actions/enums.py
+  s_51176b01dff67f::t_fd28e3f6f636d1 164
+sdk/src/langbot_plugin/api/entities/schedule.py
+  s_51176b01dff67f::t_fd28e3f6f636d1 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c8701e3a5ce8ead5706b0403ed5a5494a03f708a",
+  "prompts": {},
+  "sessions": {
+    "s_51176b01dff67f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22aaa-dbf8-7302-a97f-b681c4ef82ca",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

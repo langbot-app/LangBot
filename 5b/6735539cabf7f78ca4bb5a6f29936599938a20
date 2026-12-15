@@ -1,0 +1,121 @@
+sdk/src/langbot_plugin/utils/perf.py
+  s_323d7cd3ce097a::t_1c2ac4401b0c0b 1-223
+sdk/src/langbot_plugin/runtime/io/connections/ws.py
+  s_323d7cd3ce097a::t_a130ef2cde4877 4,6-8,10,20-62,90,152,161-162
+src/langbot/pkg/utils/perf.py
+  s_323d7cd3ce097a::t_1c2ac4401b0c0b 1-50
+src/langbot/pkg/agent/runner/run_ledger_store.py
+  s_323d7cd3ce097a::t_1c2ac4401b0c0b 15,866-870
+sdk/src/langbot_plugin/runtime/io/controllers/ws/server.py
+  s_323d7cd3ce097a::t_a130ef2cde4877 109
+sdk/tests/runtime/io/test_rpc_timing.py
+  s_323d7cd3ce097a::t_4ddadb52407fbe 1-156
+sdk/src/langbot_plugin/runtime/io/controllers/ws/client.py
+  s_323d7cd3ce097a::t_a130ef2cde4877 49
+tools/capabilities/performance.py
+  s_323d7cd3ce097a::t_0af739f6bf2d73 1-328
+tests/unit_tests/persistence/test_perf.py
+  s_323d7cd3ce097a::t_4ddadb52407fbe 1-135
+tools/tests/test_performance.py
+  s_323d7cd3ce097a::t_0af739f6bf2d73 1-153
+sdk/tests/runtime/io/test_ws_timing.py
+  s_323d7cd3ce097a::t_cf6dfe74fdd4cf 1-28,32-33,35-37,58-122
+  s_323d7cd3ce097a::t_7ac156c61d1872 29-31,34,38-57
+tools/docs/regression.md
+  s_323d7cd3ce097a::t_0af739f6bf2d73 5-18,26-76
+  s_323d7cd3ce097a::t_4ddadb52407fbe 19-25
+sdk/src/langbot_plugin/runtime/io/handler.py
+  s_323d7cd3ce097a::t_1c2ac4401b0c0b 33,46-53,69-114,875-877,1197-1203,1213-1214,1267,1322-1351,1550,1580-1583,1764-1770,1787-1788,1796-1797,1818,1898-1903,1915-1916,1945,1959-1961,1963-1973
+.github/workflows/daily-endurance.yml
+  s_323d7cd3ce097a::t_28d9fe0ae1b49c 22-25,175,188-190,417-419,788,798-800,929-931
+plugins/Runner/LocalAgent/components/runner/default.py
+  s_323d7cd3ce097a::t_da21259a0fa97c 26,101-102,107-108,111,118,125,212-213
+plugins/Runner/LocalAgent/pkg/agent_core/loop.py
+  s_323d7cd3ce097a::t_8b01e3ea6256de 13,87-88,259-261,268-269,274
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_323d7cd3ce097a::t_127ede1c8d1524 20,602-603,605-607,609-610
+plugins/Runner/LocalAgent/pkg/perf.py
+  s_323d7cd3ce097a::t_a8c19938f4a979 1-19
+plugins/Runner/LocalAgent/tests/test_run_controls.py
+  s_323d7cd3ce097a::t_2209d746163e8b 14-34
+sdk/src/langbot_plugin/box/runtime.py
+  s_323d7cd3ce097a::t_85665eb575c42f 32,1654-1659,1670,1674-1676,1701-1709,1711-1715,1749-1752,2237-2240
+sdk/src/langbot_plugin/box/server.py
+  s_323d7cd3ce097a::t_49e275d802ddc0 51,653-657
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  s_323d7cd3ce097a::t_e50e51c5537600 31,669
+sdk/src/langbot_plugin/runtime/plugin/worker_launcher.py
+  s_323d7cd3ce097a::t_7189819e7e75d7 42,340
+sdk/tests/box/test_runtime.py
+  s_323d7cd3ce097a::t_8b878c1724bb55 43-44,774-817,1149,1176-1177
+sdk/tests/utils/test_perf_spans.py
+  s_323d7cd3ce097a::t_851126d16531c9 1-83
+src/langbot/pkg/agent/runner/context_builder.py
+  s_323d7cd3ce097a::t_b8e21aec9b544a 11,255
+src/langbot/pkg/agent/runner/orchestrator.py
+  s_323d7cd3ce097a::t_f052dd0b14ca10 23,239,472-473,576,587,604,606,610-615,725
+src/langbot/pkg/agent/runner/resource_builder.py
+  s_323d7cd3ce097a::t_e44a0f92ecbe53 8,63
+src/langbot/pkg/api/application/execution.py
+  s_323d7cd3ce097a::t_675cf433dbf931 25,1013-1014,1086-1098
+src/langbot/pkg/api/application/plugin_audit.py
+  s_323d7cd3ce097a::t_b6d1dfa944443c 16,115,127-128
+src/langbot/pkg/api/http/controller/main.py
+  s_323d7cd3ce097a::t_154daf76d181bb 179,183-185
+src/langbot/pkg/box/service.py
+  s_323d7cd3ce097a::t_9a7c529e4d717f 34,908-909,968-972,982-983,985-986,993-994
+src/langbot/pkg/persistence/databases/postgresql.py
+  s_323d7cd3ce097a::t_867c748cc75988 6-7,24-25,160
+src/langbot/pkg/persistence/databases/sqlite.py
+  s_323d7cd3ce097a::t_8ae5f328b2a4d7 6,54
+src/langbot/pkg/persistence/perf_events.py
+  s_323d7cd3ce097a::t_70f48564b8546f 1-63
+src/langbot/pkg/persistence/tenant_uow.py
+  s_323d7cd3ce097a::t_906a0ffe101ef7 21,1048-1050
+src/langbot/pkg/persistence/write_admission.py
+  s_323d7cd3ce097a::t_fcac2e8a95551f 19-20,28-29,108-119
+src/langbot/pkg/pipeline/controller.py
+  s_323d7cd3ce097a::t_93e03d53aae3b2 9,245-248
+src/langbot/pkg/pipeline/monitoring_helper.py
+  s_323d7cd3ce097a::t_8ed5af4902d280 323-324,329-337
+src/langbot/pkg/pipeline/pipelinemgr.py
+  s_323d7cd3ce097a::t_c87743496fb166 13,547-548,557-558,585-586,597-598,671
+src/langbot/pkg/pipeline/pool.py
+  s_323d7cd3ce097a::t_6d60b2800fe17f 16,322-323,352-353
+src/langbot/pkg/workspace/service.py
+  s_323d7cd3ce097a::t_5ee0b5a326c1d7 27,245
+tests/unit_tests/box/test_box_service.py
+  s_323d7cd3ce097a::t_7d2cebdb260004 517-533
+tools/base/env.py
+  s_323d7cd3ce097a::t_3fbfd4687dcf32 208-210,212
+tools/runners/ci_engine.py
+  s_323d7cd3ce097a::t_68620ff97dba49 650-661,704-711
+tools/runners/regression_ci.py
+  s_323d7cd3ce097a::t_3c23d88647af67 28-32
+tools/runners/regression_report.py
+  s_323d7cd3ce097a::t_6bd3aab7a9e7cb 15-17,28-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5b6735539cabf7f78ca4bb5a6f29936599938a20",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0af739f6bf2d73": 2,
+    "t_1c2ac4401b0c0b": 22,
+    "t_4ddadb52407fbe": 22,
+    "t_7ac156c61d1872": 2,
+    "t_a130ef2cde4877": 2,
+    "t_cf6dfe74fdd4cf": 2
+  }
+}

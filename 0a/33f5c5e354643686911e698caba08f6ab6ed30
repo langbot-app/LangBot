@@ -1,0 +1,20 @@
+pyproject.toml
+  h_646b9ba2de3fc4 253
+scripts/check_storage_boundaries.py
+  h_646b9ba2de3fc4 56
+scripts/test_check_storage_boundaries.py
+  h_646b9ba2de3fc4 341
+src/langbot/pkg/vector/vdbs/chroma.py
+  h_646b9ba2de3fc4 18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0a33f5c5e354643686911e698caba08f6ab6ed30",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

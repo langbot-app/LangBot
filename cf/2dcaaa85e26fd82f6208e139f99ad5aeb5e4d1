@@ -1,0 +1,31 @@
+src/langbot/pkg/persistence/dialect.py
+  s_b2b5d23837497a::t_b229f3782add42 208,224-227,232-233
+  s_b2b5d23837497a::t_7dcf0ea51cdb73 191-194,196-198,200,203-205,228-231
+tests/integration/persistence/test_runner_steering_and_state_postgres.py
+  s_b2b5d23837497a::t_7dcf0ea51cdb73 728-734,743
+tests/unit_tests/api/service/test_pipeline_migration_pending_interactions.py
+  s_b2b5d23837497a::t_404d3967860fbe 208-218
+  s_b2b5d23837497a::t_e4d52f12df1dd0 207
+src/langbot/pkg/api/http/service/pipeline_migration.py
+  s_b2b5d23837497a::t_7dcf0ea51cdb73 323,892
+tests/unit_tests/persistence/test_dialect_and_boundaries.py
+  s_b2b5d23837497a::t_7dcf0ea51cdb73 129-131,136,139,181-183,188-189,206-208
+  s_b2b5d23837497a::t_048d324e5c7db1 184-187
+  s_b2b5d23837497a::t_b229f3782add42 118,123,152-157,191,193-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cf2dcaaa85e26fd82f6208e139f99ad5aeb5e4d1",
+  "prompts": {},
+  "sessions": {
+    "s_b2b5d23837497a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a234e5-b723-7e52-a0a1-171941466c6f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

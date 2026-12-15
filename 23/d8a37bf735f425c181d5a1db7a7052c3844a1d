@@ -1,0 +1,30 @@
+dev-docs/architecture/application-api.md
+  s_8a9e489fd30dca::t_eb52c9e119da4e 158-161
+src/langbot/pkg/api/application/execution.py
+  s_8a9e489fd30dca::t_eb52c9e119da4e 895-901
+tests/unit_tests/api/test_plugin_audit_chain.py
+  s_8a9e489fd30dca::t_aaebda9680ec91 317-318
+  s_8a9e489fd30dca::t_af6be8f4bc755c 289-316,319-325
+  s_8a9e489fd30dca::t_1ba59a1efe554a 288
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "23d8a37bf735f425c181d5a1db7a7052c3844a1d",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_aaebda9680ec91": 3,
+    "t_af6be8f4bc755c": 3,
+    "t_eb52c9e119da4e": 20
+  }
+}

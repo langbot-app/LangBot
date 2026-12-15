@@ -1,0 +1,14 @@
+src/langbot/pkg/api/application/tool_grants.py
+  h_646b9ba2de3fc4 130-132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d0ff43d69b0a54c1a09b6fcdec4e8810ef662283",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

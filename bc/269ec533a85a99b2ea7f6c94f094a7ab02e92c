@@ -1,0 +1,118 @@
+sdk/tests/box/test_durable_workspace.py
+  s_fded1dbcb5b640::t_501f2a29ae8cc6 1073-1075
+  s_fded1dbcb5b640::t_a5b2ad556ac0d1 1043-1072,1076-1080
+dev-docs/review/box-architecture.md
+  s_fded1dbcb5b640::t_aa2cad8662dea8 22-27
+src/langbot/pkg/platform/adapters/telegram/event_converter.py
+  s_fded1dbcb5b640::t_163db0b39a1e7d 18,147,159
+tests/unit_tests/box/test_agent_retention.py
+  s_fded1dbcb5b640::t_243ab5cd1ada29 78-93
+src/langbot/pkg/platform/adapters/__init__.py
+  s_fded1dbcb5b640::t_163db0b39a1e7d 1-9
+src/langbot/pkg/box/agent_workspace.py
+  s_fded1dbcb5b640::t_163db0b39a1e7d 64,73-77
+docs/zh/usage/sandbox/readme.mdx
+  s_fded1dbcb5b640::t_bd4156ce38068e 93
+  s_fded1dbcb5b640::t_aa2cad8662dea8 111-113,153
+  s_a6324909fcf950::t_6ea8cbd5f7897e 154
+tests/unit_tests/platform/test_telegram_eba_adapter.py
+  s_fded1dbcb5b640::t_0274ce65b89f2e 359
+  s_fded1dbcb5b640::t_ca361868d39b3b 347-349
+sdk/src/langbot_plugin/box/juicefs_workspace.py
+  s_fded1dbcb5b640::t_7a0ad9208d028c 99-111,113-120,188,219,260,324-328
+  s_fded1dbcb5b640::t_501f2a29ae8cc6 112
+sdk/src/langbot_plugin/box/models.py
+  s_fded1dbcb5b640::t_295fc098f0986a 7,11-13,383
+sdk/src/langbot_plugin/box/backend.py
+  s_fded1dbcb5b640::t_7a84ad8f4606b2 363-364,367-371,374,376-387,417-435,542-561,601
+  s_fded1dbcb5b640::t_b2951576f463b6 412-414
+sdk/tests/box/test_local_docker_start.py
+  s_fded1dbcb5b640::t_b2951576f463b6 96,108-109,114-115,124-127
+  s_fded1dbcb5b640::t_b13c215ec33236 1-95,97-107,110-113,116-123,128-138
+sdk/src/langbot_plugin/box/juicefs_mount.py
+  s_fded1dbcb5b640::t_2c7e8a1ae7103a 21,216,220-221
+  s_fded1dbcb5b640::t_9f983cd2c9e7af 103-127,254-255,269-275
+sdk/tests/box/test_juicefs_mount.py
+  s_fded1dbcb5b640::t_261d626776824d 123-138
+  s_fded1dbcb5b640::t_b5d78e417b87e7 3,249-320
+  s_fded1dbcb5b640::t_40cd8d623be844 321-322
+sdk/src/langbot_plugin/box/runtime.py
+  s_fded1dbcb5b640::t_42c976fa7b7105 184-185,2392-2400,2418,2734-2738,3280,3287-3288,3290-3312,3317-3321,4268
+  s_fded1dbcb5b640::t_501f2a29ae8cc6 3313-3316,3356-3358
+  s_fded1dbcb5b640::t_295fc098f0986a 3673-3674,3820-3823,3825,3829-3832
+tests/unit_tests/box/test_agent_workspace.py
+  s_fded1dbcb5b640::t_501f2a29ae8cc6 149-150
+  s_fded1dbcb5b640::t_ca361868d39b3b 156-158
+  s_fded1dbcb5b640::t_0274ce65b89f2e 130-148,151-155,159-165
+sdk/tests/box/test_juicefs_workspace.py
+  s_fded1dbcb5b640::t_a5b2ad556ac0d1 6,104-132
+  s_a6324909fcf950::t_066600b81ac571 133-134
+docs/ja/usage/sandbox/readme.mdx
+  s_fded1dbcb5b640::t_bd4156ce38068e 93
+  s_fded1dbcb5b640::t_aa2cad8662dea8 111-113,153
+  s_a6324909fcf950::t_30efa2f31766ff 154
+sdk/tests/e2e/test_juicefs_workspace_live.py
+  s_fded1dbcb5b640::t_a5b2ad556ac0d1 499-500
+  s_fded1dbcb5b640::t_95f1ccc68dab10 8,407-430
+  s_a6324909fcf950::t_8a21cf3d2dc4da 431-432
+src/langbot/pkg/platform/adapters/lark/event_converter.py
+  s_fded1dbcb5b640::t_163db0b39a1e7d 11,161,173
+src/langbot/pkg/box/agent_retention.py
+  s_fded1dbcb5b640::t_243ab5cd1ada29 70,72,91,103
+docs/en/usage/sandbox/readme.mdx
+  s_fded1dbcb5b640::t_bd4156ce38068e 93
+  s_fded1dbcb5b640::t_aa2cad8662dea8 111-113,153
+  s_a6324909fcf950::t_b71b30ea732e41 154
+tests/unit_tests/platform/test_lark_eba_adapter.py
+  s_fded1dbcb5b640::t_0274ce65b89f2e 348-350,358,360-362,366
+sdk/src/langbot_plugin/box/workspace_storage.py
+  s_fded1dbcb5b640::t_b2951576f463b6 167-169,176-178
+  s_fded1dbcb5b640::t_295fc098f0986a 131,150-166,170-175,179-184
+src/langbot/pkg/platform/adapters/slack/event_converter.py
+  s_fded1dbcb5b640::t_163db0b39a1e7d 7,170,182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bc269ec533a85a99b2ea7f6c94f094a7ab02e92c",
+  "prompts": {},
+  "sessions": {
+    "s_a6324909fcf950": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2697f-4161-7a21-be39-b1c50aed51c6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_fded1dbcb5b640": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26af8-c5d4-7153-a505-dcdc15d3a5de",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0274ce65b89f2e": 1,
+    "t_163db0b39a1e7d": 1,
+    "t_243ab5cd1ada29": 1,
+    "t_261d626776824d": 1,
+    "t_295fc098f0986a": 1,
+    "t_2c7e8a1ae7103a": 1,
+    "t_42c976fa7b7105": 2,
+    "t_501f2a29ae8cc6": 2,
+    "t_7a0ad9208d028c": 2,
+    "t_7a84ad8f4606b2": 1,
+    "t_95f1ccc68dab10": 1,
+    "t_9f983cd2c9e7af": 1,
+    "t_a5b2ad556ac0d1": 2,
+    "t_aa2cad8662dea8": 2,
+    "t_b13c215ec33236": 1,
+    "t_b2951576f463b6": 1,
+    "t_b5d78e417b87e7": 1,
+    "t_bd4156ce38068e": 1,
+    "t_ca361868d39b3b": 1
+  }
+}

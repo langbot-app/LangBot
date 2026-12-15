@@ -1,0 +1,19 @@
+tests/e2e/utils/external_runner_simulators.py
+  s_493720a1c19d57::t_660407e86ddbd7 42-45,486-494,575
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4a6b84454d383df7e56cdd7bc3b8dd8f2eb7400a",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

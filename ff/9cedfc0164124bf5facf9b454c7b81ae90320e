@@ -1,0 +1,31 @@
+src/langbot/pkg/pipeline/controller.py
+  s_a6324909fcf950::t_1c6db8ebf334e0 211
+src/langbot/pkg/provider/session/sessionmgr.py
+  s_a6324909fcf950::t_291d14b4c05e4c 272-279,294,316-317,319-323,325-329,351,375-376
+tests/unit_tests/pipeline/test_controller.py
+  s_a6324909fcf950::t_7fce3d81a35d14 284,355,417
+tests/unit_tests/pipeline/test_controller_aggregator_hypothesis.py
+  s_a6324909fcf950::t_53f2c9cf73e69a 41
+tests/unit_tests/pipeline/test_controller_tenancy.py
+  s_a6324909fcf950::t_f42fee552db764 51,205
+tests/unit_tests/pipeline/test_pipeline_context_errors.py
+  s_a6324909fcf950::t_f04a673ebcc429 296,335,360
+tests/unit_tests/provider/test_session_manager.py
+  s_a6324909fcf950::t_320b29f3a11d98 590-613
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ff9cedfc0164124bf5facf9b454c7b81ae90320e",
+  "prompts": {},
+  "sessions": {
+    "s_a6324909fcf950": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2697f-4161-7a21-be39-b1c50aed51c6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

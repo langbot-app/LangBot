@@ -1,0 +1,23 @@
+tools/ci_core_tests.py
+  s_e5109e149e533b::t_2d7b0b51575ce4 288-298,300
+tools/tests/test_ci_suggest.py
+  s_e5109e149e533b::t_c1e70a75db8b2f 81-90
+tools/tests/test_regression_selection.py
+  s_e5109e149e533b::t_f536a4cd287199 78-99,102,108-112,117-121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9ad6601f00040b3f1ce4882a67ea9142d7c3b673",
+  "prompts": {},
+  "sessions": {
+    "s_e5109e149e533b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a268e6-245c-71f3-8be5-5cc1c35096cc",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

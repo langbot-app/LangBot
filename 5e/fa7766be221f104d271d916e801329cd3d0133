@@ -1,0 +1,20 @@
+src/langbot/pkg/agent/runner/orchestrator.py
+  h_646b9ba2de3fc4 701-703,883-887,889,912,914,918-922,925-928
+src/langbot/pkg/utils/execution_lease.py
+  h_646b9ba2de3fc4 74-80
+tests/unit_tests/agent/test_orchestrator_integration.py
+  h_646b9ba2de3fc4 2505-2666
+tests/unit_tests/test_execution_lease.py
+  h_646b9ba2de3fc4 31,466-509
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5efa7766be221f104d271d916e801329cd3d0133",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

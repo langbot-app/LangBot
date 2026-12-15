@@ -1,0 +1,173 @@
+tests/unit_tests/telemetry/test_heartbeat.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 16-17,22-23,39-43,45-48,100,118,128,136,144,147-149,158,160,187,194,255-259,305-320,325
+src/langbot/pkg/plugin/connector.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 16,328-341,388,415-417,483-485,487-488
+sdk/tests/api/entities/test_events.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 44,380-393
+  s_fded1dbcb5b640::t_789c4f5f88ac56 394-395
+tests/integration/api/test_telemetry_heartbeat.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 1-122
+src/langbot/pkg/schedule/parser.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 56,71,73-79
+README_RU.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8
+tests/unit_tests/plugin/test_connector_reconcile.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 9,1680-1759
+  s_fded1dbcb5b640::t_da2ef1a41f2c52 1760-1761
+docs/zh/usage/sandbox/config.mdx
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 151-152
+docs/en/usage/sandbox/readme.mdx
+  s_fded1dbcb5b640::t_6563ec0319a603 93
+scripts/gates/test_check_module_graph.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 64-76,142-173
+  s_fded1dbcb5b640::t_90f715c1e5235d 174
+dev-docs/event-based-agents/01-event-system.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 90-92,97-98,483
+  s_fded1dbcb5b640::t_d1e9ee9756ece4 484
+README_ES.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8
+tools/tests/test_ci_workflows.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 416-417,437-440
+dev-docs/event-based-agents/adapters/lark.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 52-53
+tests/unit_tests/box/test_agent_workspace.py
+  s_fded1dbcb5b640::t_aea68ad7184584 41-47
+  s_fded1dbcb5b640::t_6563ec0319a603 40,48-50,139-141,143-148
+sdk/tests/box/test_e2b_backend.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 1578-1581,1615-1616,1620-1628,1658-1660
+docs/ja/plugin/dev/apis/common.mdx
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 266
+README_FR.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8
+src/langbot/pkg/telemetry/heartbeat.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 16,19-20,22,31-33,35-37,40-41,43-44,46,48,105-115,119-122,127,142,160-161,164-166,172,179,185,195,201
+src/langbot/pkg/core/app.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 75,267-290,539-541
+sdk/src/langbot_plugin/api/entities/events.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 63,89
+tools/capabilities/report.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 59-153,177,347
+dev-docs/review/box-architecture.md
+  s_fded1dbcb5b640::t_6563ec0319a603 22
+docs/ja/plugin/dev/apis/platform.mdx
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 37-42
+docs/en/usage/sandbox/config.mdx
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 151-152
+README_CN.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8-11
+src/langbot/pkg/platform/adapters/telegram/event_converter.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 146-150,155
+tests/unit_tests/telemetry/test_usage.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8-9,228-242,257,265,267,296-300,308,315-319,324-325,330
+docs/ja/usage/sandbox/readme.mdx
+  s_fded1dbcb5b640::t_6563ec0319a603 93
+dev-docs/event-based-agents/adapters/telegram.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 44-45
+README_VI.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8
+tests/unit_tests/platform/test_slack_eba_adapter.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 5,17,214,226-241
+  s_fded1dbcb5b640::t_9dbfdbe17d383c 242-243
+docs/zh/plugin/dev/apis/platform.mdx
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 37-42
+tests/unit_tests/telemetry/test_http_usage.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 174-176
+docs/ja/usage/sandbox/config.mdx
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 131-132
+tools/tests/test_observations.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 23,34-41
+docs/zh/usage/sandbox/readme.mdx
+  s_fded1dbcb5b640::t_6563ec0319a603 93
+README_JP.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8
+sdk/src/langbot_plugin/box/e2b_backend.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 413-418
+tests/unit_tests/telemetry/test_schedule_usage.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 20,25,238
+tools/ci_core_tests.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 167-177,210,223
+tests/unit_tests/test_workspace_alerts.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 21,532-539
+src/langbot/pkg/platform/adapters/slack/event_converter.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 169-170,174
+tests/unit_tests/platform/test_lark_eba_adapter.py
+  s_fded1dbcb5b640::t_22bcccd700bb91 348,357-360
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 367-375
+  s_fded1dbcb5b640::t_843e2b89e18f2d 364-366
+tools/tests/test_regression_ci.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 434-519
+docs/en/plugin/dev/apis/common.mdx
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 266
+README.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8
+README_TR.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8
+src/langbot/pkg/platform/adapters/lark/event_converter.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 160-161,165
+sdk/tests/api/test_runner_handlers.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 11,155-166
+  s_fded1dbcb5b640::t_20e88976de96b7 167-168
+tests/unit_tests/platform/test_telegram_eba_adapter.py
+  s_fded1dbcb5b640::t_22bcccd700bb91 362
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 343-356,372
+  s_fded1dbcb5b640::t_43b0d18cf0c2ff 342
+tests/e2e/test_message_policy_telemetry.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 25,30,33-70,126-127,129
+src/langbot/pkg/core/heartbeat.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 1-172
+tools/base/observations.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 101-102,105,108-109,112-114,140-141,150-157,169-170
+docs/en/plugin/dev/apis/platform.mdx
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 37-42
+tests/unit_tests/schedule/test_clock_parser.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 21-48
+src/langbot/pkg/box/agent_workspace.py
+  s_fded1dbcb5b640::t_6563ec0319a603 73-75
+tools/docs/regression.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 691-699
+src/langbot/pkg/alerts/service.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 527-537
+scripts/gates/check_module_graph.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 21-22,68-72,365-392,587-600
+  s_fded1dbcb5b640::t_6aecf27ba037c0 601
+scripts/gates/module_graph.json
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 245-247
+src/langbot/pkg/persistence/heartbeat.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 1-136
+dev-docs/architecture/usage-telemetry.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 11-16
+docs/zh/plugin/dev/apis/common.mdx
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 266
+README_TW.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8
+sdk/src/langbot_plugin/api/entities/builtin/platform/events.py
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 254-256
+README_KO.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 8
+.github/workflows/run-tests.yml
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 41,156-162,175
+dev-docs/event-based-agents/adapters/slack.md
+  s_fded1dbcb5b640::t_51e3a86dc78ccb 53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e0824100456552e9eba01552909064e1b07d590c",
+  "prompts": {},
+  "sessions": {
+    "s_fded1dbcb5b640": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26af8-c5d4-7153-a505-dcdc15d3a5de",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_22bcccd700bb91": 7,
+    "t_51e3a86dc78ccb": 7,
+    "t_6563ec0319a603": 7,
+    "t_aea68ad7184584": 7
+  }
+}

@@ -1,0 +1,93 @@
+docs/en/deploy/langbot/kubernetes.mdx
+  s_1baf96ed8350bf::t_12e17101c2985c 75,89
+docs/en/develop/plugin-runtime.mdx
+  s_1baf96ed8350bf::t_ff6425909a4d23 137,141
+docs/en/insight/troubleshooting.mdx
+  s_86028de09dca69::t_a7c3b80ced9476 118,124,128,146
+docs/en/usage/mcp/readme.mdx
+  s_86028de09dca69::t_3152838d697928 65-66,68,74-75,90-91,96,114-115
+docs/en/usage/sandbox/config.mdx
+  s_1baf96ed8350bf::t_f69b45ef9f392f 31,72,80,152,154,156-158,162,173-174,182,187,214
+docs/en/usage/sandbox/runtime-relationships.mdx
+  s_1baf96ed8350bf::t_9a4eb28b3e9afe 44-47
+docs/en/usage/skills/readme.mdx
+  s_1baf96ed8350bf::t_81e7a4c19a3c21 44,56,73
+docs/ja/deploy/langbot/kubernetes.mdx
+  s_1baf96ed8350bf::t_5dff01b5250a65 84
+docs/ja/deploy/settings.mdx
+  s_86028de09dca69::t_1ae4cd17b8c972 314,383
+docs/ja/develop/plugin-runtime.mdx
+  s_1baf96ed8350bf::t_ff91dada4a466c 137,141
+docs/ja/usage/mcp/readme.mdx
+  s_1baf96ed8350bf::t_55099e7f8f7981 65-66,68,74-75,90-91,93,96,114-115
+docs/ja/usage/sandbox/runtime-relationships.mdx
+  s_1baf96ed8350bf::t_344b5b17f8d075 44-47
+docs/ja/usage/skills/readme.mdx
+  s_1baf96ed8350bf::t_cbe524a53f16d2 56,68,85
+docs/zh/deploy/langbot/kubernetes.mdx
+  s_1baf96ed8350bf::t_52d653d80a037e 84
+docs/zh/deploy/settings.mdx
+  s_1baf96ed8350bf::t_494ca6df9fffa5 314,414
+docs/zh/develop/plugin-runtime.mdx
+  s_86028de09dca69::t_07f4cd9911912b 137,141
+docs/zh/usage/mcp/readme.mdx
+  s_86028de09dca69::t_4bb63fcb1c28b1 65-66,68,74-75,90-91,96,114-115
+docs/zh/usage/sandbox/runtime-relationships.mdx
+  s_1baf96ed8350bf::t_d2d15758882623 44-47
+docs/zh/usage/skills/readme.mdx
+  s_1baf96ed8350bf::t_54c5ca57482046 56,68,85
+sdk/src/langbot_plugin/box/runtime.py
+  s_1baf96ed8350bf::t_2b1a2acfdd077c 93-103,223-226,230-234,240,358-359,384-385,434,436-441,525,535,539-622,629,651,709-712,714-716,718,720,741-743,924-927,933,953,956,1252,1298-1299,1418,1442,1577,1905,2243,2572-2581,2699-2709,2711-2716,2749-2755,3341
+sdk/tests/box/test_admission.py
+  s_1baf96ed8350bf::t_d6ed71d8ee52cb 29-30,146,159-177,179,273-276,279,321,331-350
+sdk/tests/box/test_runtime.py
+  s_1baf96ed8350bf::t_8fd282e78e0a92 31,45-54,76-117,119,145-146,148-153,157,160-162,164-166,168-170,191-192,358,475-477,479-507,510-516,518-519,521-527,529-531,545-547,550,559,568,571,597-598,609,613,642,656-657,671,673,684,687,714,716-718,731-733,735-736,751,759-761,777,779,792-794,807,811,825,831,845-847,881-883,886-888,906,926,963,973-975,980-982,1031-1033,1087-1089,1117-1119,1122-1124,1161-1164,1167-1169,1197-1199,1214,1223,1225-1227,1234,1252-1254,1269,1296,1350,1362-1365,1384,1390,1414-1415,1451,1589,1637,1662,1680,1700,1720,1741,1762-1764,1766-1768,1772,1781-1783,1785-1788,1796,1798,1815,1820,1824,1848-1853,1875,1909,1932-1933,1960,2016,2018-2021,2023,2026-2027,2032-2033,2036,2108-2116,2119-2121,2240-2241,2245-2246,2259-2262,2272-2274,2276-2278,2288-2289,2295-2296
+sdk/tests/box/test_storage_analysis.py
+  s_1baf96ed8350bf::t_050989ac06ccf5 4,7,10,13-18,24-58
+sdk/tests/e2e/test_box_socket_mounts.py
+  s_1baf96ed8350bf::t_34066e4a5cbe7d 17-18,24,29-34,36,44-80,91-95,97,104,115,120-122,130-131,137,140,143-161
+src/langbot/pkg/box/runner.py
+  s_1baf96ed8350bf::t_c364403dd59bb3 243,245,247-249,302-306,350
+src/langbot/pkg/box/service.py
+  s_1baf96ed8350bf::t_9fad8dc76f59a7 6,44-57,85-86,88-97,163,485,546-547,550-551,597,599,620,652,673,760,783,790-793,850,853,864,964,968,1047,1147,1266,1268-1269,1297-1301,1310,1418-1419,1623,1811-1812,2067
+src/langbot/pkg/cloud/bootstrap.py
+  s_1baf96ed8350bf::t_7b5f41c9ee56cb 7,177-193
+src/langbot/pkg/provider/tools/loaders/skill_authoring.py
+  s_1baf96ed8350bf::t_958570d9cceae5 6,85,87,215-219,238,255,455-461,469-479
+tests/unit_tests/box/test_box_deployment_config.py
+  s_1baf96ed8350bf::t_21fb17dfa2c356 52-65
+tests/unit_tests/box/test_box_service.py
+  s_1baf96ed8350bf::t_491929dc2f259f 17,69,87,325,328,330-334,339,341-344,352,354,356-357,577,612,615,621-622,626,701,704,707,709-720,722-729,733,736,742,745-746,1042-1043,1047-1052,1059-1060,1064-1066,1068-1072,1130,1133,1141-1143,1146,1150,1153,1156-1158,1165,1732,1798,1805,1811-1817,1836-1838,1847,1849,1887,1900
+tests/unit_tests/box/test_box_status_backend_probe.py
+  s_1baf96ed8350bf::t_9e02b74acc8699 18-20,53,55,70-71,91-92,103,110,119-121,145
+tests/unit_tests/box/test_network_file_transfer.py
+  s_1baf96ed8350bf::t_af8a6c52643c4d 96,197-198,230,233,286-287
+tests/unit_tests/box/test_outbox_export.py
+  s_1baf96ed8350bf::t_283805e74303ef 1,4,6,11-12,17-18,23,27,33-67,81-92,98,110,117,125,129,143,147,161-162,165-181,184,186,192,194-207,210-227
+tests/unit_tests/provider/test_skill_tools.py
+  s_1baf96ed8350bf::t_018197e4d90755 229-232,273-276,322-325,390,396-404,406-412,414-415,417-419,421-422,437-446,448-455,458,467-475,477,479-485,494-499,501,503-508,537,561,625-629,631-644,646-649,652,654,665,695,699-718,720-727,729-732,779,828-831,833,835-840,848-863,865,867-869,881-887,889-898,900-903
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3feaaa0298a969acf10887847cb4f28e6ef65c44",
+  "prompts": {},
+  "sessions": {
+    "s_1baf96ed8350bf": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22cc9-d43a-7cd2-b7ba-71323bc6232b",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_86028de09dca69": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22cc9-d132-7861-a87a-585c71ff6676",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

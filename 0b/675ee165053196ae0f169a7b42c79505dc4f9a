@@ -1,0 +1,188 @@
+tests/e2e/test_llm_request_chain.py
+  s_0f725e59a5cef0::t_13b41aca49338e 25,46,173-174
+  s_0f725e59a5cef0::t_d910abcda3563a 38,44
+tests/e2e/test_scheduled_tasks_e2e.py
+  s_0f725e59a5cef0::t_f7b7f8ce04bd35 26,60-61,63-64
+  s_0f725e59a5cef0::t_6107d310f9f7fa 282,284
+tests/e2e/test_message_policy_telemetry.py
+  s_0f725e59a5cef0::t_0aeb268ff0de91 4,13,48,50-52,76,91,105
+tests/e2e/conftest.py
+  s_0f725e59a5cef0::t_d910abcda3563a 17-26
+  s_493720a1c19d57::t_3b1b976d89ac6b 15
+tests/e2e/test_local_agent_commands.py
+  s_0f725e59a5cef0::t_bf9a0f1f1d4264 6-8,11-17,20-22,26-31,55,71-73,78-83,113-114,117,119,124,128
+tests/e2e/test_external_runners_protocol_e2e.py
+  s_0f725e59a5cef0::t_b363cf11b18c46 25,123,206,427,448-449,644,725,737
+tools/ci_core_tests.py
+  s_0f725e59a5cef0::t_e34ed3b4d97f4d 13,233,240,242,256,272-282,286,290-291,326,329,332,343
+  s_0f725e59a5cef0::t_4be44b7be53575 262-265,283-285,324-325,344-345,351
+  s_0f725e59a5cef0::t_662a6ccb77c89d 7-9,234-239,241,243-255,257-261,266-271,287,289,292,297-298,301,303,306,308,311-323,327-328,330-331,333-342,346-350,352-358,361-371,373,378,391
+  s_0f725e59a5cef0::t_aab7317660a1b4 288
+  s_0f725e59a5cef0::t_6212fd0717ece8 293-296
+  s_0f725e59a5cef0::t_a28040568eedc5 299-300
+  s_0f725e59a5cef0::t_656a07bb8186a3 302
+  s_0f725e59a5cef0::t_e39edb88fcd5be 304-305
+  s_0f725e59a5cef0::t_b84e50435874d6 307
+  s_0f725e59a5cef0::t_f1fc48f9112aa7 309-310
+  s_0f725e59a5cef0::t_b6a3af1d5cd1d2 374-377
+tests/unit_tests/quality/test_runner_readiness.py
+  s_0f725e59a5cef0::t_752092e1bc7327 5,22
+tests/e2e/test_network_file_plugin_runtime.py
+  s_0f725e59a5cef0::t_f7b7f8ce04bd35 54,62,201,275
+  s_0f725e59a5cef0::t_fe0c8654c69e7f 33-34,36-38,82,437,440,550
+tests/e2e/test_chat_output_filter.py
+  s_0f725e59a5cef0::t_d910abcda3563a 12
+  s_0f725e59a5cef0::t_bcf8f9e22c0c56 7,14,24
+  s_0f725e59a5cef0::t_88b82075c36311 8,22-23,85-86
+tests/utils/mock_llm.py
+  s_0f725e59a5cef0::t_2df8aca41ae11c 25-26
+  s_0f725e59a5cef0::t_16d563394e271a 1-8,10-19,21-22,24,27-37,41-51
+  s_0f725e59a5cef0::t_4ba100e223dba8 9
+  s_0f725e59a5cef0::t_6e20c0986d2bcc 20
+  s_0f725e59a5cef0::t_2be921fb9facf1 23
+  s_0f725e59a5cef0::t_299cd6b7d180b9 38-40
+tests/e2e/test_codex_video_delivery.py
+  s_0f725e59a5cef0::t_89ef3ad54d355c 329,331-333,474,478-480,609,612-613
+  s_0f725e59a5cef0::t_f7b7f8ce04bd35 25,223,319-322,442-443,447,596-597
+tools/tests/test_ci_suggest.py
+  s_0f725e59a5cef0::t_fb294e6add927a 1-50,54-79
+  s_0f725e59a5cef0::t_ef7619469c6416 51-53
+tests/e2e/test_image_upgrade.py
+  s_0f725e59a5cef0::t_e1f05774e1b860 17,78,179
+tests/e2e/test_skill_network_runtime.py
+  s_0f725e59a5cef0::t_b9b11027f259d8 37,168,445-446,523
+tests/e2e/test_runtime_outage.py
+  s_0f725e59a5cef0::t_88b82075c36311 14,57-58
+  s_0f725e59a5cef0::t_e5276fdf347a32 13,24-26,36,100,103,106,109
+tools/runners/regression_ci.py
+  s_0f725e59a5cef0::t_cfa9e17fd015c6 30-31,79-82
+  s_0f725e59a5cef0::t_df334aeb725f9a 13,19-20,28-29,33-34,78,83-95
+  s_0f725e59a5cef0::t_42a178333d3c56 32
+tests/e2e/utils/runner_runtime.py
+  s_0f725e59a5cef0::t_47d43b0bb3047b 290-297
+  s_0f725e59a5cef0::t_d910abcda3563a 3,30,36,54,68,108,153
+  s_0f725e59a5cef0::t_715919f66a65c6 1-2,4-29,31-35,37-53,55-67,69-107,109-152,154-289,298-310
+tests/e2e/test_skill_legacy_upgrade.py
+  s_0f725e59a5cef0::t_652c42c6588e35 22,57,92,165,201,225
+tests/README.md
+  s_0f725e59a5cef0::t_65887a182e4842 24
+  s_0f725e59a5cef0::t_89125a41b45cc9 6-14,17-23,25-34,49-53,531
+  s_0f725e59a5cef0::t_f284dbba94a29e 15-16
+  s_0f725e59a5cef0::t_d17bdec621da5b 35-37,46-48
+tests/e2e/test_artifact_lifecycle_soak.py
+  s_0f725e59a5cef0::t_f7b7f8ce04bd35 434,450
+  s_0f725e59a5cef0::t_7a090803379730 43,666,669,784,1323,1326
+tools/tests/test_regression_selection.py
+  s_0f725e59a5cef0::t_855c4b8b29beb9 1-88,93,121
+  s_0f725e59a5cef0::t_4efaa6c97083c6 89-92
+  s_0f725e59a5cef0::t_3b38b7dcfa106b 94-96,118-120
+  s_0f725e59a5cef0::t_65fc5b2e022c26 122-124
+tests/e2e/utils/qa_runner_plugin.py
+  s_0f725e59a5cef0::t_680ec2ab8c3e3e 1-365
+tests/e2e/test_skill_persistence_replicas.py
+  s_0f725e59a5cef0::t_949b22f3f7344d 21,102,144
+tests/e2e/test_signed_command_policy.py
+  s_0f725e59a5cef0::t_90ee4b30036da0 11,17,36
+tests/e2e/test_runner_plugin_runtime.py
+  s_0f725e59a5cef0::t_68186b99f354e7 9,20-29,35,40-41,57,63,152-153,173,212,263-265,290,311,314,348,370,378,396-397,415,515,602,606,650-656,658-659,684-686,710-711,714,738-739,794-795,840-841,862,884,913,916,1003,1005,1012,1059-1060,1062,1086,1088-1089,1116,1119-1120,1152-1153,1156,1182,1187,1194,1278,1282,1400-1402,1442-1444,1463
+  s_0f725e59a5cef0::t_f94cd4810ce547 657
+tests/e2e/test_artifact_mixed_acceptance.py
+  s_0f725e59a5cef0::t_51fb5df17c8c20 22,277,280,526
+  s_0f725e59a5cef0::t_f7b7f8ce04bd35 150,166
+tests/conftest.py
+  s_0f725e59a5cef0::t_16d563394e271a 11
+tests/e2e/test_runner_availability.py
+  s_0f725e59a5cef0::t_d910abcda3563a 10
+  s_0f725e59a5cef0::t_3b034ff9653207 16-17,26,38-39
+tests/e2e/utils/http_bot.py
+  s_0f725e59a5cef0::t_0c0de822ee68f6 1-34
+tests/unit_tests/agent/test_runner_boundary_fixture.py
+  s_0f725e59a5cef0::t_9c999fc7b15e73 8,12
+tools/runners/ci_scenarios.py
+  s_0f725e59a5cef0::t_d3581d9d1384fa 48-53,82-86
+  s_0f725e59a5cef0::t_d40e12d0f92670 5,7,9,46-47,59-61,64-65,67-76,87-101,103-104,106,108-115
+  s_0f725e59a5cef0::t_baddc641c198a1 54-58
+  s_0f725e59a5cef0::t_4f7e465374608b 62-63
+  s_0f725e59a5cef0::t_53585bd6402474 66
+  s_0f725e59a5cef0::t_6be3bba489c8c7 77-81
+  s_0f725e59a5cef0::t_0b91edc1a25b2f 102
+  s_0f725e59a5cef0::t_51b72e12e3b317 105
+  s_0f725e59a5cef0::t_127dfea2e715cf 107
+  s_0f725e59a5cef0::t_9b98aab2b741cd 116-118
+tests/e2e/test_deployed_content.py
+  s_0f725e59a5cef0::t_5d411600b32a4e 26,78,163,186,224
+tools/runners/ci_engine.py
+  s_0f725e59a5cef0::t_b37084fe418a45 201,291-292,564-599
+tools/capabilities/gate.py
+  s_493720a1c19d57::t_c1c69e51db2fd4 8,117,122,128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0b675ee165053196ae0f169a7b42c79505dc4f9a",
+  "prompts": {},
+  "sessions": {
+    "s_0f725e59a5cef0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26889-69cd-7521-aa80-e42979b31b45",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0aeb268ff0de91": 1,
+    "t_0c0de822ee68f6": 1,
+    "t_13b41aca49338e": 1,
+    "t_16d563394e271a": 1,
+    "t_2df8aca41ae11c": 1,
+    "t_3b034ff9653207": 1,
+    "t_47d43b0bb3047b": 1,
+    "t_497ef9dacbfa3d": 1,
+    "t_4be44b7be53575": 1,
+    "t_51fb5df17c8c20": 1,
+    "t_5d411600b32a4e": 1,
+    "t_6107d310f9f7fa": 1,
+    "t_652c42c6588e35": 1,
+    "t_65887a182e4842": 1,
+    "t_662a6ccb77c89d": 1,
+    "t_680ec2ab8c3e3e": 1,
+    "t_68186b99f354e7": 1,
+    "t_715919f66a65c6": 1,
+    "t_752092e1bc7327": 1,
+    "t_7a090803379730": 1,
+    "t_855c4b8b29beb9": 1,
+    "t_88b82075c36311": 1,
+    "t_89125a41b45cc9": 1,
+    "t_89ef3ad54d355c": 1,
+    "t_90ee4b30036da0": 1,
+    "t_949b22f3f7344d": 1,
+    "t_9c999fc7b15e73": 1,
+    "t_b363cf11b18c46": 1,
+    "t_b37084fe418a45": 1,
+    "t_b9b11027f259d8": 1,
+    "t_bcf8f9e22c0c56": 1,
+    "t_bf9a0f1f1d4264": 1,
+    "t_cfa9e17fd015c6": 1,
+    "t_d3581d9d1384fa": 1,
+    "t_d40e12d0f92670": 1,
+    "t_d910abcda3563a": 1,
+    "t_df334aeb725f9a": 1,
+    "t_e1f05774e1b860": 1,
+    "t_e34ed3b4d97f4d": 1,
+    "t_e5276fdf347a32": 1,
+    "t_ef7619469c6416": 1,
+    "t_f7b7f8ce04bd35": 1,
+    "t_fb294e6add927a": 1,
+    "t_fe0c8654c69e7f": 1
+  }
+}

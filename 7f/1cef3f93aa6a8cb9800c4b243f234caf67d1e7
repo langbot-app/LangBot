@@ -1,0 +1,33 @@
+docs/en/plugin/dev/apis/common.mdx
+  s_8d7755386fc622::t_bed26af266857e 266
+tests/unit_tests/schedule/test_clock_parser.py
+  s_8d7755386fc622::t_c3887d169de9a5 21-48
+docs/ja/plugin/dev/apis/common.mdx
+  s_8d7755386fc622::t_bed26af266857e 266
+src/langbot/pkg/schedule/parser.py
+  s_8d7755386fc622::t_a1ed5e2f169c36 75-77
+  s_8d7755386fc622::t_bed26af266857e 56,71,73-74,78-79
+docs/zh/plugin/dev/apis/common.mdx
+  s_8d7755386fc622::t_bed26af266857e 266
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f1cef3f93aa6a8cb9800c4b243f234caf67d1e7",
+  "prompts": {},
+  "sessions": {
+    "s_8d7755386fc622": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26b26-7bdc-71f3-972d-3b3304f3e8f5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a1ed5e2f169c36": 4,
+    "t_bed26af266857e": 4,
+    "t_c3887d169de9a5": 4
+  }
+}

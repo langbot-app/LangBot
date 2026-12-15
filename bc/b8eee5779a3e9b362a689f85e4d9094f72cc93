@@ -1,0 +1,22 @@
+web/tests/e2e/operation-trace.spec.ts
+  s_8a9e489fd30dca::t_4411f9566247e7 53-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bcb8eee5779a3e9b362a689f85e4d9094f72cc93",
+  "prompts": {},
+  "sessions": {
+    "s_8a9e489fd30dca": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26952-20a3-7d31-8cfd-495c81498c9a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4411f9566247e7": 12
+  }
+}

@@ -1,0 +1,147 @@
+src/langbot/pkg/rag/service/text_store.py
+  s_493720a1c19d57::t_636bb07d797cd9 12,37,44-52,56-57,63-71
+src/langbot/pkg/storage/artifact_reader.py
+  s_493720a1c19d57::t_8f9ca81f7f0ee4 46-48,51-53,56-62,72-79
+src/langbot/pkg/i18n/locales/zh_Hans.json
+  s_493720a1c19d57::t_74c6adaed3702a 2-7
+src/langbot/pkg/i18n/locales/zh_Hant.json
+  s_493720a1c19d57::t_74c6adaed3702a 2-7
+src/langbot/pkg/i18n/locales/ru_RU.json
+  s_493720a1c19d57::t_74c6adaed3702a 2-7
+src/langbot/pkg/i18n/locales/th_TH.json
+  s_493720a1c19d57::t_74c6adaed3702a 2-7
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
+  s_493720a1c19d57::t_65f32756bf61df 1073-1074,1076-1080,1100-1101
+  s_493720a1c19d57::t_e30732f3f76331 447-450
+  s_493720a1c19d57::t_400a14214d3310 108,164,446,451-458,637,651
+  s_493720a1c19d57::t_9b7bfd098cbe54 6,180,1075,1092,1094
+tests/integration/storage/test_knowledge_images.py
+  s_493720a1c19d57::t_4d402f1c3d5413 16-18,90,95-110,112-113,117-118,126-129
+  s_493720a1c19d57::t_abba79dfa04fe9 114-116,184
+  s_493720a1c19d57::t_ad955f6e3cd9a8 1-15,19-33,41-44,55-89,91-94,111,119-125,130-175,181-183,185-188
+  s_493720a1c19d57::t_70d192934a57b7 34-40,45-54,176-180
+src/langbot/pkg/i18n/locales/ja_JP.json
+  s_493720a1c19d57::t_74c6adaed3702a 2-7
+src/langbot/pkg/i18n/locales/vi_VN.json
+  s_493720a1c19d57::t_74c6adaed3702a 2-7
+src/langbot/pkg/i18n/locales/en_US.json
+  s_493720a1c19d57::t_74c6adaed3702a 2-7
+src/langbot/pkg/i18n/locales/es_ES.json
+  s_493720a1c19d57::t_74c6adaed3702a 2-7
+plugins/KnowledgeEngine/LangRAG/tests/test_langrag.py
+  s_493720a1c19d57::t_fa8e1183197391 644-669
+  s_493720a1c19d57::t_e7a93deec8dcf4 670-683
+src/langbot/pkg/rag/service/runtime.py
+  s_493720a1c19d57::t_636bb07d797cd9 129-130,139-150
+  s_493720a1c19d57::t_e7a93deec8dcf4 285-286,298-305
+  s_493720a1c19d57::t_31f41eab6baa34 14-15,99-100,131-138
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_493720a1c19d57::t_76e29c5e3c42b8 1003-1004,1011-1014,1019,1028-1029,1056-1063,1067-1088
+  s_493720a1c19d57::t_65f32756bf61df 1016-1018,1050-1052
+  s_493720a1c19d57::t_e30732f3f76331 238,276-283,299,906
+  s_493720a1c19d57::t_3dd25b40b2f5a1 3,23,153,233-237,250,255,266,274-275,284-298,300-305,325-328,330,1181-1182
+  s_493720a1c19d57::t_b64eaf772921cd 1046-1048,1064-1066
+src/langbot/pkg/rag/knowledge/document_images.py
+  s_493720a1c19d57::t_70d192934a57b7 186
+  s_493720a1c19d57::t_abba79dfa04fe9 181-182,185,187-190
+  s_493720a1c19d57::t_75fa721514a527 183-184
+  s_493720a1c19d57::t_1549428236d7a6 8,17-18,20,25,112-178
+  s_493720a1c19d57::t_7ae7732ef56a69 179-180
+src/langbot/pkg/rag/knowledge/vision.py
+  s_493720a1c19d57::t_d855373e116779 8,60-63,67-68,71-91,94,97,99,101-111,113-114,116-118,120-121,127-128,140,147-152,170,209,215,247-262,272,279-283
+  s_493720a1c19d57::t_abba79dfa04fe9 9,24-31,45,49,69-70,92-93,95-96,98,100,112,115,119,122,126,143,154-157,171-174,199-201,210,244-246
+  s_493720a1c19d57::t_70d192934a57b7 46-48,123-125
+  s_493720a1c19d57::t_75fa721514a527 158,163-167
+src/langbot/pkg/plugin/handler.py
+  s_493720a1c19d57::t_e7a93deec8dcf4 2370,2381
+  s_493720a1c19d57::t_31f41eab6baa34 2313,2328
+tests/integration/persistence/test_rag_document_identity.py
+  s_493720a1c19d57::t_8507c89e2bb252 645-656,663-674,681-700,706,711-725,736,739-741,750,752-758
+  s_493720a1c19d57::t_b64eaf772921cd 119-126,658-662,675-680,701-705,707-710,728-734
+  s_493720a1c19d57::t_e30732f3f76331 19,657
+  s_493720a1c19d57::t_e7a93deec8dcf4 737-738,742-749,751
+  s_493720a1c19d57::t_31f41eab6baa34 726-727,735
+  s_493720a1c19d57::t_36bc75d3ef3117 643-644
+plugins/KnowledgeEngine/LangRAG/components/shared_state.py
+  s_493720a1c19d57::t_89933d8f830201 190,200-203
+src/langbot/pkg/rag/knowledge/vector_index.py
+  s_493720a1c19d57::t_76e29c5e3c42b8 135,141,144-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a6f200715b321d624b4ce8465e1f7238ec634006",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_055044e525b461": 2,
+    "t_0985018b76be6c": 2,
+    "t_0e8701b1e15457": 31,
+    "t_1445d9bfc4d682": 2,
+    "t_1549428236d7a6": 2,
+    "t_17bdc6a64105dc": 2,
+    "t_1af5f3a51426d9": 2,
+    "t_20b6a6340bb6b5": 2,
+    "t_2287264814b1c5": 2,
+    "t_2f310fc47657fc": 2,
+    "t_31f41eab6baa34": 31,
+    "t_3351c7351e3cc0": 2,
+    "t_3dd25b40b2f5a1": 31,
+    "t_3f643e35922199": 2,
+    "t_400a14214d3310": 31,
+    "t_4a4185dc28710e": 2,
+    "t_4d402f1c3d5413": 2,
+    "t_4dcff46c6483ed": 2,
+    "t_4e84f0c8c4177b": 2,
+    "t_54a7aa144e48c4": 31,
+    "t_600b14b722e4d0": 2,
+    "t_636bb07d797cd9": 31,
+    "t_65f32756bf61df": 31,
+    "t_70d192934a57b7": 2,
+    "t_720426674e52cb": 2,
+    "t_74c6adaed3702a": 31,
+    "t_75fa721514a527": 2,
+    "t_76cdab1307d185": 2,
+    "t_76e29c5e3c42b8": 31,
+    "t_7edefd970f7cfb": 2,
+    "t_8177e27882e729": 2,
+    "t_81a8e67a3e2fa8": 2,
+    "t_8507c89e2bb252": 31,
+    "t_89933d8f830201": 31,
+    "t_89e2c5d43fa1ce": 2,
+    "t_8f9ca81f7f0ee4": 2,
+    "t_995e95548b4219": 2,
+    "t_9b7bfd098cbe54": 31,
+    "t_a51281ccd477e6": 2,
+    "t_a51ecc4e2319e0": 2,
+    "t_abba79dfa04fe9": 2,
+    "t_ad0a32fb3468da": 31,
+    "t_ad955f6e3cd9a8": 2,
+    "t_b64eaf772921cd": 31,
+    "t_b7dfa692880caf": 31,
+    "t_bc4333f5134407": 31,
+    "t_be823bc053db5d": 2,
+    "t_c495aaa70782ca": 2,
+    "t_c8921eea1a4aba": 2,
+    "t_c8d7a9727b5fde": 31,
+    "t_d855373e116779": 2,
+    "t_e30732f3f76331": 31,
+    "t_e773f4df639f2b": 2,
+    "t_e7a93deec8dcf4": 31,
+    "t_e96558d2a911fd": 2,
+    "t_f5835c48ef4639": 2,
+    "t_f9589a0432c0cb": 2,
+    "t_fa8e1183197391": 31,
+    "t_faab8741f44b4b": 2,
+    "t_fb0dae22982492": 2
+  }
+}

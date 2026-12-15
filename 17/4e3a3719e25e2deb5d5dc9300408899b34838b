@@ -1,0 +1,44 @@
+docs/en/insight/data-collection-policy.mdx
+  h_646b9ba2de3fc4 65
+docs/en/plugin/dev/apis/workspace.mdx
+  h_646b9ba2de3fc4 156
+docs/ja/insight/data-collection-policy.mdx
+  h_646b9ba2de3fc4 65
+docs/ja/plugin/dev/apis/workspace.mdx
+  h_646b9ba2de3fc4 156
+docs/zh/insight/data-collection-policy.mdx
+  h_646b9ba2de3fc4 65
+docs/zh/plugin/dev/apis/workspace.mdx
+  h_646b9ba2de3fc4 156
+src/langbot/pkg/agent/runner/resource_builder.py
+  h_646b9ba2de3fc4 94,105
+src/langbot/pkg/agent/runner/resource_policy.py
+  h_646b9ba2de3fc4 23
+src/langbot/pkg/api/application/operation_docs.py
+  h_646b9ba2de3fc4 717,719,725,727,741,743,749,751
+src/langbot/pkg/api/application/service_operations.py
+  h_646b9ba2de3fc4 723,733
+src/langbot/pkg/api/http/service/assistant_skill_catalog/im-bot-setup/SKILL.md
+  h_646b9ba2de3fc4 55-56
+src/langbot/pkg/api/http/service/assistant_usage.py
+  h_646b9ba2de3fc4 26
+src/langbot/pkg/api/http/service/knowledge_documents.py
+  h_646b9ba2de3fc4 10,169,173,186,190
+src/langbot/pkg/plugin/handler.py
+  h_646b9ba2de3fc4 344
+tests/unit_tests/api/test_assistant_builtin_skills.py
+  h_646b9ba2de3fc4 27
+web/src/app/home/agents/components/AgentFormComponent.tsx
+  h_646b9ba2de3fc4 221,724
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "174e3a3719e25e2deb5d5dc9300408899b34838b",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

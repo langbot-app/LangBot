@@ -1,0 +1,16 @@
+src/langbot/pkg/persistence/sqlite_fts.py
+  h_646b9ba2de3fc4 1-388
+src/langbot/pkg/vector/vdbs/chroma.py
+  h_646b9ba2de3fc4 12,33,180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "426292b5724128de6f34af5de78fc3d47557ef17",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

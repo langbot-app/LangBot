@@ -1,0 +1,25 @@
+tests/e2e/test_message_policy_telemetry.py
+  s_462fda99bad0c1::t_b022c70c0ef7a0 25,30,33-55,57-70,126-127,129
+  s_462fda99bad0c1::t_d8d550d10d9d70 56
+tests/integration/api/test_telemetry_heartbeat.py
+  s_462fda99bad0c1::t_b7334ca8918bc5 9,12-14,18-22,27-42,46-49,54-57,60,75-77,86,89-90,115,120,122
+  s_462fda99bad0c1::t_120dea00b38d8b 43-45,50-53,102-107,112-114
+  s_462fda99bad0c1::t_7d11d0ce03fc30 1-8,10-11,15-17,23-26,58-59,61-74,78-85,87-88,91-96,98-101,108-111,116-119,121
+  s_462fda99bad0c1::t_b3c3093e0c441f 97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a4f66260a290570c1190bbca11faaa55a0648203",
+  "prompts": {},
+  "sessions": {
+    "s_462fda99bad0c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26a60-043d-7f40-ad06-a760c8210169",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

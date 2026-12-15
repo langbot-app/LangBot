@@ -1,0 +1,32 @@
+dev-docs/review/issue-3438-round7-localagent.md
+  h_646b9ba2de3fc4 1-35
+dev-docs/review/issue-3438-round7-sdk-runtime.md
+  h_646b9ba2de3fc4 1-47
+plugins/Runner/LocalAgent/pkg/agent_core/langbot.py
+  h_646b9ba2de3fc4 367-371
+plugins/Runner/LocalAgent/pkg/agent_core/loop.py
+  h_646b9ba2de3fc4 158,203,209
+plugins/Runner/LocalAgent/tests/test_localagent_state_machine_and_fuzz.py
+  h_646b9ba2de3fc4 1-355
+sdk/src/langbot_plugin/box/runtime.py
+  h_646b9ba2de3fc4 3446-3449
+sdk/src/langbot_plugin/runtime/io/handler.py
+  h_646b9ba2de3fc4 1257-1260,1267-1276,1549-1551,1610-1614,1822-1823,1850,1855
+sdk/tests/box/test_box_runtime_state_machine.py
+  h_646b9ba2de3fc4 1-239
+sdk/tests/runtime/io/test_heartbeat_admission.py
+  h_646b9ba2de3fc4 333,342,347,353,360
+sdk/tests/test_runtime_io_state_machine.py
+  h_646b9ba2de3fc4 1-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "009164499f6226f460b88f23e0f0cc361341dcc1",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

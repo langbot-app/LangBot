@@ -1,0 +1,16 @@
+src/langbot/pkg/vector/vdbs/chroma_fts.py
+  h_646b9ba2de3fc4 344-364,366,370,374,376-377
+tests/integration/vector/test_chroma_fulltext_hybrid.py
+  h_646b9ba2de3fc4 157-185
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2bff4afc15d4c073f0129ce358656654fd5b43af",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

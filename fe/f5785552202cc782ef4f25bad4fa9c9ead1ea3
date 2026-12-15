@@ -1,0 +1,85 @@
+plugins/KnowledgeEngine/LangRAG/manifest.yaml
+  s_493720a1c19d57::t_963211dc96acac 9
+  s_493720a1c19d57::t_c6126908fb13e2 10-16,25
+web/src/i18n/locales/en-US.ts
+  s_493720a1c19d57::t_5b4105b10c14c7 4265-4267
+  s_493720a1c19d57::t_4f979c0069b51d 4282-4283
+web/src/app/home/knowledge/components/kb-form/KBForm.tsx
+  s_493720a1c19d57::t_f833ccccc3369d 1,187-193,253-255,260,292-293,491,500,600,628,636,642-644,648-660,664-668,672,756,803,836-839,850-853,859-864,876-878,883-894,899-906,915-918,920-921,925,933
+  s_493720a1c19d57::t_31a3d70d56c238 775,783
+  s_493720a1c19d57::t_4253bb88702814 178-179,182-183,203,480
+  s_493720a1c19d57::t_d6c7a41a8d10e4 256-259,588-590,609-612,637-641,645-647,661-663,673-685,687-691,740-755,761-767,770-772,776-782,784-794,796-797,842-844,854-858,865-874,879-882,895-897,907-914
+  s_493720a1c19d57::t_4f979c0069b51d 198-202
+web/src/app/home/knowledge/KBDetailContent.tsx
+  s_493720a1c19d57::t_d6c7a41a8d10e4 211-212,375-382
+  s_493720a1c19d57::t_31a3d70d56c238 215,309-320,327-328,450,461
+web/src/i18n/locales/ja-JP.ts
+  s_493720a1c19d57::t_4f979c0069b51d 4301-4302
+  s_493720a1c19d57::t_5b4105b10c14c7 4284-4286
+web/tests/e2e/knowledge-full-text.spec.ts
+  s_493720a1c19d57::t_4e49f07731d953 29-33,97,101-104,107-109,111-112,147-148,153,158,195-196,198,203,207-209,214
+  s_493720a1c19d57::t_4f979c0069b51d 98-100
+  s_493720a1c19d57::t_d6c7a41a8d10e4 150-152,154-156,178,204-206,210-213
+  s_493720a1c19d57::t_85e39e2e46d815 28
+web/src/app/home/knowledge/components/kb-form/VectorIndexSettings.tsx
+  s_493720a1c19d57::t_31a3d70d56c238 48
+web/src/i18n/locales/vi-VN.ts
+  s_493720a1c19d57::t_5b4105b10c14c7 4241-4243
+  s_493720a1c19d57::t_4f979c0069b51d 4258-4259
+docs/ja/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_63959558b44eb6 12,14-16,18,54
+  s_493720a1c19d57::t_5af5e874f5abc4 24
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.yaml
+  s_493720a1c19d57::t_c6126908fb13e2 9-10,120,122-123,146-147,150,181-182,188-189
+web/src/i18n/locales/ru-RU.ts
+  s_493720a1c19d57::t_5b4105b10c14c7 4297-4299
+  s_493720a1c19d57::t_4f979c0069b51d 4314-4315
+web/src/i18n/locales/th-TH.ts
+  s_493720a1c19d57::t_5b4105b10c14c7 4172-4174
+  s_493720a1c19d57::t_4f979c0069b51d 4188-4189
+web/src/i18n/locales/zh-Hant.ts
+  s_493720a1c19d57::t_5b4105b10c14c7 4012-4014
+  s_493720a1c19d57::t_4f979c0069b51d 4025-4026
+docs/zh/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_5af5e874f5abc4 24
+  s_493720a1c19d57::t_63959558b44eb6 12,14-16,18,54
+docs/en/usage/knowledge/readme.mdx
+  s_493720a1c19d57::t_63959558b44eb6 12,14-16,18,54
+  s_493720a1c19d57::t_5af5e874f5abc4 24
+web/src/i18n/locales/zh-Hans.ts
+  s_493720a1c19d57::t_4f979c0069b51d 4030-4031
+  s_493720a1c19d57::t_5b4105b10c14c7 4017-4019
+web/src/i18n/locales/es-ES.ts
+  s_493720a1c19d57::t_4f979c0069b51d 4350-4351
+  s_493720a1c19d57::t_5b4105b10c14c7 4332-4334
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fef5785552202cc782ef4f25bad4fa9c9ead1ea3",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_31a3d70d56c238": 25,
+    "t_4007a4690f6167": 25,
+    "t_4253bb88702814": 25,
+    "t_4e49f07731d953": 25,
+    "t_4f979c0069b51d": 25,
+    "t_5af5e874f5abc4": 2,
+    "t_5b4105b10c14c7": 25,
+    "t_63959558b44eb6": 2,
+    "t_963211dc96acac": 2,
+    "t_c6126908fb13e2": 2,
+    "t_d6c7a41a8d10e4": 25,
+    "t_f833ccccc3369d": 25
+  }
+}

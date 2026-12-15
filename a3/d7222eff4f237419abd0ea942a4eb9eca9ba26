@@ -1,0 +1,62 @@
+.github/workflows/daily-endurance.yml
+  h_646b9ba2de3fc4 51-55,1247,1282
+.github/workflows/nightly-hypothesis.yml
+  h_646b9ba2de3fc4 1-119
+tests/conftest.py
+  h_646b9ba2de3fc4 7-11
+tests/integration/persistence/test_differential_sqlite_postgres.py
+  h_646b9ba2de3fc4 9-10,37
+tests/unit_tests/agent/test_async_state_machines_hypothesis.py
+  h_646b9ba2de3fc4 15-16,112
+tests/unit_tests/alerts/test_alerts_state_machine_hypothesis.py
+  h_646b9ba2de3fc4 13-14,110
+tests/unit_tests/api/test_api_contract_fuzz_hypothesis.py
+  h_646b9ba2de3fc4 13-14,33
+tests/unit_tests/api/test_mcp_contract_fuzz_hypothesis.py
+  h_646b9ba2de3fc4 11-12,104,124
+tests/unit_tests/box/test_box_lifecycle_state_machine_hypothesis.py
+  h_646b9ba2de3fc4 9-10,133
+tests/unit_tests/core/test_taskmgr_state_machine_hypothesis.py
+  h_646b9ba2de3fc4 9-10,133
+tests/unit_tests/persistence/test_sqlite_reclamation_hypothesis.py
+  h_646b9ba2de3fc4 6-7,29
+tests/unit_tests/pipeline/test_controller_aggregator_hypothesis.py
+  h_646b9ba2de3fc4 9-10,25,116
+tests/unit_tests/platform/test_webhook_duplicate_out_of_order_hypothesis.py
+  h_646b9ba2de3fc4 8-9,67,104
+tests/unit_tests/plugin/test_connector_lifecycle_hypothesis.py
+  h_646b9ba2de3fc4 8-9,45
+tests/unit_tests/plugin/test_github_archive_and_upgrade_hypothesis.py
+  h_646b9ba2de3fc4 8-9,27
+tests/unit_tests/rag/test_rag_edge_files_hypothesis.py
+  h_646b9ba2de3fc4 14-15,98,128
+tests/unit_tests/schedule/test_schedule_state_machine_hypothesis.py
+  h_646b9ba2de3fc4 13-14,91
+tests/unit_tests/skill/test_skill_cas_race_hypothesis.py
+  h_646b9ba2de3fc4 7-8,94,114
+tests/unit_tests/storage/test_storage_differential_hypothesis.py
+  h_646b9ba2de3fc4 11-12,47
+tests/unit_tests/test_hypothesis_profiles.py
+  h_646b9ba2de3fc4 1-55
+tests/unit_tests/test_operation_trace_hypothesis.py
+  h_646b9ba2de3fc4 13-14,69
+tests/unit_tests/test_property_invariants.py
+  h_646b9ba2de3fc4 7-8,24
+tests/unit_tests/vector/test_vdb_filter_hypothesis.py
+  h_646b9ba2de3fc4 22-23,39-40
+tests/unit_tests/workflow/test_workflow_execution_hypothesis.py
+  h_646b9ba2de3fc4 9-10,115,130,237
+tests/utils/hypothesis_profiles.py
+  h_646b9ba2de3fc4 1-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a3d7222eff4f237419abd0ea942a4eb9eca9ba26",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

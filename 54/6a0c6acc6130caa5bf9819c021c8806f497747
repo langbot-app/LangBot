@@ -1,0 +1,61 @@
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_323d7cd3ce097a::t_e72942c32bd35a 598-602,606-619,621-623
+plugins/Runner/LocalAgent/tests/test_runner.py
+  s_323d7cd3ce097a::t_06d726ecabb1b3 1301-1370
+sdk/src/langbot_plugin/runtime/io/connections/ws.py
+  s_323d7cd3ce097a::t_4e4f98aab9c71a 48-53,124-126
+sdk/tests/runtime/io/test_connections.py
+  s_323d7cd3ce097a::t_f92ae255c38d1b 336-342,351-365
+src/langbot/pkg/agent/runner/orchestrator.py
+  s_323d7cd3ce097a::t_d5be6ee080df3f 874-875,877,1126
+src/langbot/pkg/agent/runner/persistent_state_store.py
+  s_323d7cd3ce097a::t_d6789d9975c6a0 154-161,163-165,167-172
+src/langbot/pkg/agent/runner/run_journal.py
+  s_323d7cd3ce097a::t_2704be5ca793ec 275-277
+src/langbot/pkg/agent/runner/run_ledger_store.py
+  s_323d7cd3ce097a::t_9ba02e612a1acf 12,866-872,875-887
+src/langbot/pkg/api/application/plugin_permissions.py
+  s_05bebba5b1f6aa::t_986cafb46460a0 141-142,144,154-155,188-191,194
+src/langbot/pkg/provider/tools/loaders/mcp.py
+  s_323d7cd3ce097a::t_cbcecf0a653678 2842-2852,2855
+src/langbot/pkg/storage/artifact_publication.py
+  s_323d7cd3ce097a::t_7941187cc8d3fb 51-52,59-63,146-152,154-157
+tests/integration/persistence/test_runner_timestamps_postgres.py
+  s_323d7cd3ce097a::t_3bbc02e457b204 248,250
+tests/integration/storage/test_artifact_publication_policy.py
+  s_323d7cd3ce097a::t_ce7c36ac2aa147 55-74
+tests/unit_tests/agent/test_orchestrator_integration.py
+  s_323d7cd3ce097a::t_9846be7664c050 964,966-967,969,971
+tests/unit_tests/agent/test_run_ledger_store.py
+  s_323d7cd3ce097a::t_58a64609a1a483 56-84
+tests/unit_tests/agent/test_state_store.py
+  s_323d7cd3ce097a::t_9022af248768e7 11,227-246
+tests/unit_tests/api/test_plugin_permissions.py
+  s_323d7cd3ce097a::t_95a6c07aca89ae 399-432
+tests/unit_tests/provider/test_mcp_resources.py
+  s_323d7cd3ce097a::t_65e8bf1e668b2c 15,508-526
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "546a0c6acc6130caa5bf9819c021c8806f497747",
+  "prompts": {},
+  "sessions": {
+    "s_05bebba5b1f6aa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273d1-b41e-7392-8fd6-f86e81b1bb96",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

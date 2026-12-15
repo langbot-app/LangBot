@@ -1,0 +1,23 @@
+src/langbot/pkg/agent/runner/session_registry.py
+  s_a6324909fcf950::t_41e0009511e4d3 271-280,292,652
+tests/unit_tests/agent/test_session_registry.py
+  s_a6324909fcf950::t_e9f467ac039b78 227-258
+tests/unit_tests/plugin/test_handler_actions.py
+  s_a6324909fcf950::t_b0aaabf85a435e 1887,1892
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "488efad7b11bc196afece85149dbc4fcbe58e8b3",
+  "prompts": {},
+  "sessions": {
+    "s_a6324909fcf950": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2697f-4161-7a21-be39-b1c50aed51c6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

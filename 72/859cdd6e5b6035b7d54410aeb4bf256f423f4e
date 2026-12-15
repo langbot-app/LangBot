@@ -1,0 +1,60 @@
+src/langbot/pkg/agent/schedule_executor.py
+  s_8263cc27625b94::t_54f4ec8a7ad9f7 180
+  s_211ccbe5b6e878::t_54fd95bfd803ee 140-167
+  s_211ccbe5b6e878::t_7407cda4880ede 171-177,220
+tests/unit_tests/schedule/test_pr3_service_api.py
+  s_8263cc27625b94::t_e12c4ffb4e5671 91-95,140-168
+  s_211ccbe5b6e878::t_27ef91ff0a5c7c 114-116
+  s_211ccbe5b6e878::t_b45d3a1ac9cc5c 1-90,96-113,117-139
+src/langbot/pkg/api/http/service/schedule.py
+  s_8263cc27625b94::t_8533a031d58a77 20-26,379,391
+  s_8263cc27625b94::t_ee45cec4dd2c73 82-83
+  s_8263cc27625b94::t_f3508cb6065d16 36-48,299,383,386-390,392-394
+  s_211ccbe5b6e878::t_8e82f47b3b99b6 128-137
+  s_211ccbe5b6e878::t_47b8abece944a3 251,268-271,275-278,288-298,300-301,303-313,317-320,324-328
+  s_211ccbe5b6e878::t_2ecbcb70097ea8 372,376-378,380-382,384-385,395-396,413-419
+  s_211ccbe5b6e878::t_e29ea9ea961fc9 51-54,67-76,80-81,84-127,138-159
+src/langbot/pkg/platform/schedule_delivery.py
+  s_80c5b1517f8ca0::t_6e67d7b1a59f92 32,42-43,56-57,66,78-79,84-85
+  s_8263cc27625b94::t_916613700a5c4c 38-41
+src/langbot/pkg/persistence/repositories/schedule.py
+  s_80c5b1517f8ca0::t_50799e1efb7478 61,257-265
+  s_211ccbe5b6e878::t_8af9d6e119786e 206-211,213-220,746-756,768-784
+tests/unit_tests/schedule/test_pr3_adapters.py
+  s_8263cc27625b94::t_e20f36e6ab28f3 111-140
+  s_211ccbe5b6e878::t_b45d3a1ac9cc5c 108-110,141-176
+src/langbot/pkg/core/stages/build_app.py
+  s_211ccbe5b6e878::t_efdf8d3c792fe5 185-186,385
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "72859cdd6e5b6035b7d54410aeb4bf256f423f4e",
+  "prompts": {},
+  "sessions": {
+    "s_211ccbe5b6e878": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a39-db45-7e91-86aa-74968e23042c",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_80c5b1517f8ca0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a78-e61f-7312-952e-5321fdd77e11",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_8263cc27625b94": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22a87-2a4a-7ce2-8245-755d517a7afe",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

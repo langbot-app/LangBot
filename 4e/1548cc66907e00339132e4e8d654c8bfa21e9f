@@ -1,0 +1,22 @@
+tests/integration/persistence/test_rag_document_identity.py
+  s_493720a1c19d57::t_89fced1b220605 513,519,525-527,567-568,571
+src/langbot/pkg/rag/service/text_store.py
+  s_493720a1c19d57::t_471ef17df65066 218-219
+  s_493720a1c19d57::t_89fced1b220605 118,120,236,344
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4e1548cc66907e00339132e4e8d654c8bfa21e9f",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

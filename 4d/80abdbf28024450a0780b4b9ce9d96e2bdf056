@@ -1,0 +1,82 @@
+plugins/Runner/LocalAgent/pkg/agent_core/types.py
+  s_323d7cd3ce097a::t_62f7561dc8c6c7 149-151
+plugins/Runner/LocalAgent/tests/test_run_assembly.py
+  s_323d7cd3ce097a::t_86186ece61d186 161-163,267-271,276,355-356,361
+plugins/Runner/LocalAgent/tests/test_box_lazy.py
+  s_323d7cd3ce097a::t_4a462b138e570e 133
+plugins/Runner/LocalAgent/tests/test_explicit_export_loop.py
+  s_323d7cd3ce097a::t_a9476a0455b867 61-62,68
+plugins/Runner/LocalAgent/tests/test_token_count_fallback.py
+  s_323d7cd3ce097a::t_86186ece61d186 27
+  s_323d7cd3ce097a::t_e6b26f7d033887 105-137
+  s_323d7cd3ce097a::t_d638d72e2c7ca8 138
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_323d7cd3ce097a::t_e6b26f7d033887 1011-1020,1890-1897
+  s_323d7cd3ce097a::t_3c27bb487fbc4d 515-522,612-615,754,759-761,810,900,902,1021-1022
+  s_323d7cd3ce097a::t_62f7561dc8c6c7 30,150,157,256,259-263,427,429,432,441,448-455,457,464,472,487,809,904,911,915,921,928,1000,1032-1034,1047,1085,1176,1181,1184,1189,1192,1197,1200,1205,1208,1219,1224,1283,1285,1287,1339,1344,1347-1350,1362,1373,1392,1394,1418,1427,1429,1445,1448,1450,1465-1466,1468,1471,1496,1512,1538,1540,1547,1569,1576,1833,1837,2310,2340,2359,2361,2387,2389
+  s_323d7cd3ce097a::t_b2aeeea0fb889d 908
+  s_323d7cd3ce097a::t_4a462b138e570e 1321-1331
+  s_323d7cd3ce097a::t_a9476a0455b867 1277
+  s_323d7cd3ce097a::t_d2eec9f9e43226 1898-1899
+plugins/Runner/LocalAgent/pkg/model_calling.py
+  s_323d7cd3ce097a::t_3c8255a79caef2 187-206,215-216,227-242,244,306-331,334-336,338-340
+  s_323d7cd3ce097a::t_62f7561dc8c6c7 91-94
+tests/e2e/test_local_runner_fake_provider.py
+  s_323d7cd3ce097a::t_080199565bb39d 511-514,516-520,585-586,709,829-830,838
+  s_323d7cd3ce097a::t_86186ece61d186 515
+plugins/Runner/LocalAgent/tests/test_master_parity.py
+  s_323d7cd3ce097a::t_4a462b138e570e 121-122,126-127
+  s_323d7cd3ce097a::t_b2aeeea0fb889d 123-125,420-423
+  s_323d7cd3ce097a::t_b1775b21fffb31 385,390,411-412,432-434
+  s_323d7cd3ce097a::t_7a3363bd4a1645 377-384,386-389,391-410,413-419,424-431,435-441
+plugins/Runner/LocalAgent/pkg/agent_core/langbot.py
+  s_323d7cd3ce097a::t_a9476a0455b867 450,459,462-464,467,525
+  s_323d7cd3ce097a::t_86186ece61d186 492-495,531-532,536-538
+  s_323d7cd3ce097a::t_a5964f9d58acba 126-127,134
+  s_323d7cd3ce097a::t_23ef8c1aa8d875 128-133
+  s_323d7cd3ce097a::t_3c27bb487fbc4d 18,21,24,31,451-452,454-457,465-466,469-475,478,484-485,489-491,518,523-524
+plugins/Runner/LocalAgent/tests/test_runner.py
+  s_323d7cd3ce097a::t_86186ece61d186 1225-1230
+  s_323d7cd3ce097a::t_3c8255a79caef2 1208-1211,1218-1224
+plugins/Runner/LocalAgent/pkg/box.py
+  s_323d7cd3ce097a::t_a9476a0455b867 65,69,85-86
+plugins/Runner/LocalAgent/components/runner/default.py
+  s_323d7cd3ce097a::t_86186ece61d186 333-334
+  s_323d7cd3ce097a::t_a9476a0455b867 252
+plugins/Runner/LocalAgent/tests/test_sdk_runtime.py
+  s_323d7cd3ce097a::t_4a462b138e570e 388-391
+plugins/Runner/LocalAgent/tests/test_box_recovery.py
+  s_323d7cd3ce097a::t_a9476a0455b867 26-27,78
+plugins/Runner/LocalAgent/tests/test_agent_core.py
+  s_323d7cd3ce097a::t_a5964f9d58acba 1499
+  s_323d7cd3ce097a::t_3c8255a79caef2 1533
+plugins/Runner/LocalAgent/pkg/run_assembly.py
+  s_323d7cd3ce097a::t_3c27bb487fbc4d 136,141-142,154-155
+  s_323d7cd3ce097a::t_a9476a0455b867 14,64,112,118-135,139,149-151,153
+  s_323d7cd3ce097a::t_b2aeeea0fb889d 23-29
+  s_323d7cd3ce097a::t_7bf9c002d85e07 137-138,140,143
+plugins/Runner/LocalAgent/pkg/agent_core/loop.py
+  s_323d7cd3ce097a::t_62f7561dc8c6c7 13-14,61,110,257,283,287-290
+  s_323d7cd3ce097a::t_b2aeeea0fb889d 258-260
+  s_323d7cd3ce097a::t_c73cd725d855ae 159,269-274,279-281
+  s_323d7cd3ce097a::t_2beb930c395bc1 275-278,284-286
+plugins/Runner/LocalAgent/tests/test_token_count_reuse.py
+  s_323d7cd3ce097a::t_86186ece61d186 80
+  s_323d7cd3ce097a::t_7a3363bd4a1645 161-174
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4d80abdbf28024450a0780b4b9ce9d96e2bdf056",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

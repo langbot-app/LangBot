@@ -1,0 +1,64 @@
+tests/unit_tests/telemetry/test_http_usage.py
+  s_462fda99bad0c1::t_0ca229f8a86161 174-176
+src/langbot/pkg/alerts/service.py
+  s_462fda99bad0c1::t_b3c3093e0c441f 527-537
+tests/unit_tests/test_workspace_alerts.py
+  s_462fda99bad0c1::t_0ca229f8a86161 21,532-539
+dev-docs/architecture/usage-telemetry.md
+  s_462fda99bad0c1::t_b6df8d60e8e4a1 11-16
+src/langbot/pkg/telemetry/heartbeat.py
+  s_462fda99bad0c1::t_161c8aab5755f0 16,19-20,22,31-33,35-37,40-41,43-44,46,48,105-115,119-122,127,142,160-161,164-166,172,179,185,195,201
+src/langbot/pkg/core/heartbeat.py
+  s_462fda99bad0c1::t_120dea00b38d8b 78-80
+  s_462fda99bad0c1::t_4fde8a2a9d1296 1-24,26-35,37-60,63,66-67,69-77,81-100,102,104-142,144,148,150-172
+  s_462fda99bad0c1::t_d307bf261803c0 65,103
+  s_462fda99bad0c1::t_05486f81165e6a 25,36,61-62,64,68,101,143,145-147,149
+tests/unit_tests/telemetry/test_schedule_usage.py
+  s_462fda99bad0c1::t_d307bf261803c0 20
+  s_462fda99bad0c1::t_0ca229f8a86161 25,238
+src/langbot/pkg/core/app.py
+  s_462fda99bad0c1::t_b3c3093e0c441f 74,264-287,530-532
+tests/unit_tests/telemetry/test_heartbeat.py
+  s_462fda99bad0c1::t_120dea00b38d8b 40,306
+  s_462fda99bad0c1::t_afbfecb2354aa4 16-17,22-23,39,41-43,45-48,100,118,128,136,144,147-149,158,187,194,255-259,305,307-320,325
+  s_462fda99bad0c1::t_05486f81165e6a 160
+tests/unit_tests/telemetry/test_usage.py
+  s_462fda99bad0c1::t_120dea00b38d8b 8-9,228-242,257,265,267,296-300,308,315-319,324-325,330
+src/langbot/pkg/persistence/heartbeat.py
+  s_462fda99bad0c1::t_af10455a9a160b 1-13,16-54,56,58-136
+  s_462fda99bad0c1::t_120dea00b38d8b 55,57
+  s_462fda99bad0c1::t_05486f81165e6a 14-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "76261d66c953367bdb926da2dfc3b1f857fde08c",
+  "prompts": {},
+  "sessions": {
+    "s_462fda99bad0c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26a60-043d-7f40-ad06-a760c8210169",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05486f81165e6a": 2,
+    "t_0ca229f8a86161": 2,
+    "t_120dea00b38d8b": 2,
+    "t_161c8aab5755f0": 2,
+    "t_2bd5537af10153": 2,
+    "t_4fde8a2a9d1296": 2,
+    "t_7d11d0ce03fc30": 2,
+    "t_af10455a9a160b": 2,
+    "t_afbfecb2354aa4": 2,
+    "t_b022c70c0ef7a0": 2,
+    "t_b3c3093e0c441f": 2,
+    "t_b6df8d60e8e4a1": 2,
+    "t_b7334ca8918bc5": 2,
+    "t_d307bf261803c0": 2,
+    "t_d8d550d10d9d70": 2
+  }
+}

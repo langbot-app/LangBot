@@ -1,0 +1,186 @@
+.github/workflows/run-tests.yml
+  h_646b9ba2de3fc4 446-447,584-649,654
+.github/workflows/scheduled-tasks-e2e-soak.yml
+  h_646b9ba2de3fc4 1-142
+scripts/module_graph.json
+  h_646b9ba2de3fc4 690,929,974,998-1001,1023
+sdk/src/langbot_plugin/api/definition/plugin.py
+  h_646b9ba2de3fc4 4,46-78
+sdk/src/langbot_plugin/api/entities/context.py
+  h_646b9ba2de3fc4 14-28
+sdk/src/langbot_plugin/api/entities/schedule.py
+  h_646b9ba2de3fc4 1-5
+sdk/src/langbot_plugin/api/proxies/langbot_api.py
+  h_646b9ba2de3fc4 72-80
+sdk/src/langbot_plugin/api/proxies/scheduled_tasks.py
+  h_646b9ba2de3fc4 1-45
+sdk/src/langbot_plugin/api/proxies/workspace_domains.py
+  h_646b9ba2de3fc4 479-518,1545-1593,2005-2009,2163
+sdk/src/langbot_plugin/cli/run/handler.py
+  h_646b9ba2de3fc4 50-51,296-327
+sdk/src/langbot_plugin/entities/io/actions/enums.py
+  h_646b9ba2de3fc4 164,256-258
+sdk/src/langbot_plugin/runtime/io/handlers/control.py
+  h_646b9ba2de3fc4 81,323-329
+sdk/src/langbot_plugin/runtime/io/handlers/plugin.py
+  h_646b9ba2de3fc4 1440-1452
+sdk/src/langbot_plugin/runtime/plugin/container.py
+  h_646b9ba2de3fc4 61,70-74,86,98
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  h_646b9ba2de3fc4 3012,3567-3587
+sdk/tests/api/test_scheduled_tasks.py
+  h_646b9ba2de3fc4 1-30
+skills/skills/langbot-mcp-ops/SKILL.md
+  h_646b9ba2de3fc4 96-112,189-192
+src/langbot/pkg/agent/schedule_executor.py
+  h_646b9ba2de3fc4 1-226
+src/langbot/pkg/api/application/api.py
+  h_646b9ba2de3fc4 85-89
+src/langbot/pkg/api/application/granted_operations.py
+  h_646b9ba2de3fc4 14,183-185,283-286
+src/langbot/pkg/api/application/operation_docs.py
+  h_646b9ba2de3fc4 84-87,1652-1747
+src/langbot/pkg/api/application/plugin_permissions.py
+  h_646b9ba2de3fc4 82-85
+src/langbot/pkg/api/application/service_operations.py
+  h_646b9ba2de3fc4 20-128,925-926,1046-1048
+src/langbot/pkg/api/application/tool_grants.py
+  h_646b9ba2de3fc4 130-132
+src/langbot/pkg/api/http/controller/groups/schedules.py
+  h_646b9ba2de3fc4 1-84
+src/langbot/pkg/api/http/controller/groups/system.py
+  h_646b9ba2de3fc4 128-139
+src/langbot/pkg/api/http/service/schedule.py
+  h_646b9ba2de3fc4 1-578
+src/langbot/pkg/api/mcp/declarative.py
+  h_646b9ba2de3fc4 133-144
+src/langbot/pkg/box/schedule_executor.py
+  h_646b9ba2de3fc4 1-224
+src/langbot/pkg/core/app.py
+  h_646b9ba2de3fc4 8,48-49,135-136,213-214,380-382,471-475,540-541,607-628,777-779
+src/langbot/pkg/core/stages/build_app.py
+  h_646b9ba2de3fc4 18-19,29,190-191,386-393,405-426
+src/langbot/pkg/entity/persistence/schedule.py
+  h_646b9ba2de3fc4 1-158
+src/langbot/pkg/persistence/alembic/env.py
+  h_646b9ba2de3fc4 38
+src/langbot/pkg/persistence/alembic/versions/0063_scheduled_tasks.py
+  h_646b9ba2de3fc4 1-223
+src/langbot/pkg/persistence/mgr.py
+  h_646b9ba2de3fc4 111-114
+src/langbot/pkg/persistence/repositories/__init__.py
+  h_646b9ba2de3fc4 1-5
+src/langbot/pkg/persistence/repositories/schedule.py
+  h_646b9ba2de3fc4 1-1003
+src/langbot/pkg/persistence/tenant_uow.py
+  h_646b9ba2de3fc4 104-107
+src/langbot/pkg/platform/schedule_delivery.py
+  h_646b9ba2de3fc4 1-165
+src/langbot/pkg/platform/schedule_executor.py
+  h_646b9ba2de3fc4 1-41
+src/langbot/pkg/plugin/connector.py
+  h_646b9ba2de3fc4 78,498-562,2841-2844
+src/langbot/pkg/plugin/handler.py
+  h_646b9ba2de3fc4 2750-2775
+src/langbot/pkg/plugin/schedule_executor.py
+  h_646b9ba2de3fc4 1-137
+src/langbot/pkg/schedule/__init__.py
+  h_646b9ba2de3fc4 1-69
+src/langbot/pkg/schedule/clock.py
+  h_646b9ba2de3fc4 1-85
+src/langbot/pkg/schedule/engine.py
+  h_646b9ba2de3fc4 1-523
+src/langbot/pkg/schedule/parser.py
+  h_646b9ba2de3fc4 1-349
+src/langbot/pkg/schedule/reconciler.py
+  h_646b9ba2de3fc4 1-226
+src/langbot/pkg/schedule/schemas.py
+  h_646b9ba2de3fc4 1-106
+src/langbot/pkg/schedule/spi.py
+  h_646b9ba2de3fc4 1-212
+src/langbot/pkg/schedule/wheel.py
+  h_646b9ba2de3fc4 1-169
+src/langbot/pkg/utils/execution_lease.py
+  h_646b9ba2de3fc4 35,133,202-257
+tests/e2e/test_scheduled_tasks_e2e.py
+  h_646b9ba2de3fc4 1-349
+tests/e2e/test_scheduled_tasks_soak.py
+  h_646b9ba2de3fc4 1-472
+tests/integration/api/test_granted_operations_processor_sweep.py
+  h_646b9ba2de3fc4 234-241,298-300,327
+tests/integration/api/test_workspaces.py
+  h_646b9ba2de3fc4 862-873
+tests/unit_tests/api/test_operation_docs.py
+  h_646b9ba2de3fc4 69
+tests/unit_tests/persistence/test_dialect_and_boundaries.py
+  h_646b9ba2de3fc4 446
+tests/unit_tests/persistence/test_schedule_repository.py
+  h_646b9ba2de3fc4 1-217
+tests/unit_tests/schedule/test_clock_parser.py
+  h_646b9ba2de3fc4 1-71
+tests/unit_tests/schedule/test_engine_hardening.py
+  h_646b9ba2de3fc4 1-284
+tests/unit_tests/schedule/test_engine_integration.py
+  h_646b9ba2de3fc4 1-232
+tests/unit_tests/schedule/test_parser_perf.py
+  h_646b9ba2de3fc4 1-26
+tests/unit_tests/schedule/test_pr3_adapters.py
+  h_646b9ba2de3fc4 1-176
+tests/unit_tests/schedule/test_pr3_service_api.py
+  h_646b9ba2de3fc4 1-168
+tests/unit_tests/schedule/test_pr4_plugin.py
+  h_646b9ba2de3fc4 1-123
+tests/unit_tests/schedule/test_pr6_box_mcp_workflow.py
+  h_646b9ba2de3fc4 1-191
+tests/unit_tests/schedule/test_spi_engine.py
+  h_646b9ba2de3fc4 1-38
+tests/unit_tests/schedule/test_wheel.py
+  h_646b9ba2de3fc4 1-42
+tools/ci_core_tests.py
+  h_646b9ba2de3fc4 30,68,151-173,180
+web/src/app/home/components/home-sidebar/sidbarConfigList.tsx
+  h_646b9ba2de3fc4 11,46-57
+web/src/app/home/layout.tsx
+  h_646b9ba2de3fc4 66
+web/src/app/home/schedules/helpers.ts
+  h_646b9ba2de3fc4 1-164
+web/src/app/home/schedules/page.tsx
+  h_646b9ba2de3fc4 1-1205
+web/src/app/infra/entities/schedule.ts
+  h_646b9ba2de3fc4 1-127
+web/src/app/infra/http/BackendClient.ts
+  h_646b9ba2de3fc4 167-174,181-258
+web/src/i18n/locales/en-US.ts
+  h_646b9ba2de3fc4 724-825,827
+web/src/i18n/locales/es-ES.ts
+  h_646b9ba2de3fc4 718-819,821
+web/src/i18n/locales/ja-JP.ts
+  h_646b9ba2de3fc4 722-823,825
+web/src/i18n/locales/ru-RU.ts
+  h_646b9ba2de3fc4 718-819,821
+web/src/i18n/locales/th-TH.ts
+  h_646b9ba2de3fc4 700-801,803
+web/src/i18n/locales/vi-VN.ts
+  h_646b9ba2de3fc4 708-809,811
+web/src/i18n/locales/zh-Hans.ts
+  h_646b9ba2de3fc4 677-777,779
+web/src/i18n/locales/zh-Hant.ts
+  h_646b9ba2de3fc4 672-773,775
+web/src/router.tsx
+  h_646b9ba2de3fc4 25,118-127
+web/tests/e2e/schedules.spec.ts
+  h_646b9ba2de3fc4 1-479
+web/tests/unit/schedules.test.mjs
+  h_646b9ba2de3fc4 1-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "86ef471486d2e4e18c8bd0b51909322935d9ff71",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

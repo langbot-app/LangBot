@@ -1,0 +1,122 @@
+.github/actions/classify-test-changes/classify.py
+  h_646b9ba2de3fc4 144-146
+docs/en/plugin/dev/apis/workspace.mdx
+  h_646b9ba2de3fc4 74-75
+docs/en/plugin/dev/components/page.mdx
+  h_646b9ba2de3fc4 23,25-29,53,100,104,107-109,111-118,122-141,148-163
+docs/en/usage/sandbox/config.mdx
+  h_646b9ba2de3fc4 34-42,173-174
+docs/ja/plugin/dev/apis/workspace.mdx
+  h_646b9ba2de3fc4 74-75
+docs/ja/plugin/dev/components/page.mdx
+  h_646b9ba2de3fc4 23,25-29,53,100,104,107-109,111-118,122-141,148-163
+docs/ja/usage/sandbox/config.mdx
+  h_646b9ba2de3fc4 34-42,151-152
+docs/zh/plugin/dev/apis/workspace.mdx
+  h_646b9ba2de3fc4 74-75
+docs/zh/plugin/dev/components/page.mdx
+  h_646b9ba2de3fc4 23,25-29,53,100,104,107-109,111-118,122-141,148-163,278
+docs/zh/usage/sandbox/config.mdx
+  h_646b9ba2de3fc4 34-42,173-174
+examples/plugin-page-ui/README.md
+  h_646b9ba2de3fc4 1-13
+examples/plugin-page-ui/index.html
+  h_646b9ba2de3fc4 1-147
+sdk/docs/PluginPages.md
+  h_646b9ba2de3fc4 52-55,79,86,103,206,226,306,434
+sdk/pyproject.toml
+  h_646b9ba2de3fc4 53
+sdk/src/langbot_plugin/assets/langbot-page-ui.css
+  h_646b9ba2de3fc4 1-314
+sdk/src/langbot_plugin/assets/templates/components/pages/{page_name}.html.example
+  h_646b9ba2de3fc4 7,9-13
+sdk/src/langbot_plugin/assets/templates/components/pages/{page_name}.py.example
+  h_646b9ba2de3fc4 1-5
+sdk/src/langbot_plugin/assets/templates/components/pages/{page_name}.yaml.example
+  h_646b9ba2de3fc4 13-16
+sdk/src/langbot_plugin/box/runtime.py
+  h_646b9ba2de3fc4 3588-3596
+sdk/src/langbot_plugin/cli/commands/gencomponent.py
+  h_646b9ba2de3fc4 3,40-49
+sdk/src/langbot_plugin/cli/gen/renderer.py
+  h_646b9ba2de3fc4 450
+sdk/tests/box/test_platform_usage.py
+  h_646b9ba2de3fc4 52-56,142-143,228-255
+sdk/tests/cli/test_gencomponent.py
+  h_646b9ba2de3fc4 79-82,96-124
+sdk/tests/packaging/test_installed_cli_blackbox.py
+  h_646b9ba2de3fc4 166-168
+src/langbot/pkg/agent/runner/orchestrator.py
+  h_646b9ba2de3fc4 449-452
+src/langbot/pkg/agent/runner/session_registry.py
+  h_646b9ba2de3fc4 271-280,292,652
+src/langbot/pkg/agent/schedule_executor.py
+  h_646b9ba2de3fc4 6,87-91,105,206-211,219,221-222,259-262
+src/langbot/pkg/api/http/controller/groups/plugins.py
+  h_646b9ba2de3fc4 14,44,46-54,256-260
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/plugin/dev/components/page.txt
+  h_646b9ba2de3fc4 15-20,41,78,81,84-86,88-95,98-117,124-136
+src/langbot/pkg/persistence/repositories/schedule.py
+  h_646b9ba2de3fc4 662,688-689
+src/langbot/pkg/schedule/engine.py
+  h_646b9ba2de3fc4 507
+src/langbot/pkg/schedule/reminders.py
+  h_646b9ba2de3fc4 20-21
+tests/integration/api/test_plugins_security.py
+  h_646b9ba2de3fc4 7,142-171
+tests/unit_tests/agent/test_orchestrator_integration.py
+  h_646b9ba2de3fc4 2253,2256-2258,2261-2262
+tests/unit_tests/agent/test_session_registry.py
+  h_646b9ba2de3fc4 227-258
+tests/unit_tests/plugin/test_handler_actions.py
+  h_646b9ba2de3fc4 1887,1892
+tests/unit_tests/schedule/test_clock_parser.py
+  h_646b9ba2de3fc4 4,50-69
+tests/unit_tests/schedule/test_conversation_schedule.py
+  h_646b9ba2de3fc4 401-402,408-410,416-418
+tests/unit_tests/schedule/test_engine_integration.py
+  h_646b9ba2de3fc4 61-82
+tests/unit_tests/schedule/test_reminders.py
+  h_646b9ba2de3fc4 13,148-162,305-347,368
+tests/unit_tests/utils/test_cloud_runtime_soak.py
+  h_646b9ba2de3fc4 18,39,151-153,166,179-180
+tools/ci_core_tests.py
+  h_646b9ba2de3fc4 299-312
+tools/tests/test_ci_suggest.py
+  h_646b9ba2de3fc4 81-87
+web/src/app/home/components/workspace-settings/ExecutionEnvironmentPanel.tsx
+  h_646b9ba2de3fc4 36,106-107,113-116,155-156,174-193,359-361,372,396-397,408,423-424,477-482,582-584,607-609,621-652,656,736,1115,1194-1197,1229
+web/src/app/infra/http/BackendClient.ts
+  h_646b9ba2de3fc4 32,1596-1600,1602-1612
+web/src/i18n/locales/en-US.ts
+  h_646b9ba2de3fc4 133-139
+web/src/i18n/locales/es-ES.ts
+  h_646b9ba2de3fc4 132-139
+web/src/i18n/locales/ja-JP.ts
+  h_646b9ba2de3fc4 132-139
+web/src/i18n/locales/ru-RU.ts
+  h_646b9ba2de3fc4 132-139
+web/src/i18n/locales/th-TH.ts
+  h_646b9ba2de3fc4 128-134
+web/src/i18n/locales/vi-VN.ts
+  h_646b9ba2de3fc4 130-136
+web/src/i18n/locales/zh-Hans.ts
+  h_646b9ba2de3fc4 128-134
+web/src/i18n/locales/zh-Hant.ts
+  h_646b9ba2de3fc4 127-133
+web/tests/e2e/plugin-page-auth.spec.ts
+  h_646b9ba2de3fc4 1,16-21,30,68-85,89-91,94-95,107-108,121,137-146,151-248
+web/tests/e2e/workspace-sandbox.spec.ts
+  h_646b9ba2de3fc4 7-10,12-13,18,20-23,28-34,61,157,161-312
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0bfa7f8cde33f1def402c5aed2de10385f5699e3",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

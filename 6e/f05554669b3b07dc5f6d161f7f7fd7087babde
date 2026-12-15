@@ -1,0 +1,22 @@
+plugins/Runner/LocalAgent/pkg/messages.py
+  s_323d7cd3ce097a::t_9080d487909ca8 406-418,437,441-444,454,456,458,461-463,465,467,469,471-477
+plugins/Runner/LocalAgent/tests/test_message_roles.py
+  s_323d7cd3ce097a::t_c42a7af8154a42 14,16,100,102,106-136
+  s_323d7cd3ce097a::t_8e2ee777194a31 137-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6ef05554669b3b07dc5f6d161f7f7fd7087babde",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

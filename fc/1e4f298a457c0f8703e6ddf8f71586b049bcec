@@ -1,0 +1,72 @@
+docs/en/plugin/dev/apis/platform.mdx
+  s_fded1dbcb5b640::t_177ad80ac3528d 41
+  s_fded1dbcb5b640::t_b25b20e48f8c35 37-40,42
+dev-docs/event-based-agents/01-event-system.md
+  s_fded1dbcb5b640::t_8c0ba88278f4c9 90-92,97-98,483
+  s_fded1dbcb5b640::t_0e4be9a0593da0 484
+dev-docs/event-based-agents/adapters/slack.md
+  s_fded1dbcb5b640::t_d05072b24dc539 53
+tests/unit_tests/platform/test_telegram_eba_adapter.py
+  s_fded1dbcb5b640::t_8718f14f8aaadc 343-356,372
+  s_fded1dbcb5b640::t_2b25141b313fa4 342
+src/langbot/pkg/platform/adapters/lark/event_converter.py
+  s_fded1dbcb5b640::t_68c3db291dc03e 160,165
+tests/unit_tests/platform/test_slack_eba_adapter.py
+  s_fded1dbcb5b640::t_8718f14f8aaadc 5,17,214,226-241
+  s_fded1dbcb5b640::t_c33d05de05f174 242-243
+dev-docs/event-based-agents/adapters/lark.md
+  s_fded1dbcb5b640::t_8c0ba88278f4c9 52-53
+dev-docs/event-based-agents/adapters/telegram.md
+  s_fded1dbcb5b640::t_8c0ba88278f4c9 44-45
+tests/unit_tests/platform/test_lark_eba_adapter.py
+  s_fded1dbcb5b640::t_8718f14f8aaadc 367-377
+  s_fded1dbcb5b640::t_faf6bfc0169105 366
+docs/ja/plugin/dev/apis/platform.mdx
+  s_fded1dbcb5b640::t_b25b20e48f8c35 37-42
+src/langbot/pkg/platform/adapters/telegram/event_converter.py
+  s_fded1dbcb5b640::t_1e19fa17942735 147-149
+  s_fded1dbcb5b640::t_68c3db291dc03e 146,155
+sdk/tests/api/entities/test_events.py
+  s_fded1dbcb5b640::t_132773a370d8a9 44,380-393
+  s_fded1dbcb5b640::t_30befb67aeb5c9 394-395
+sdk/tests/api/test_runner_handlers.py
+  s_fded1dbcb5b640::t_26896022079063 11,162,166
+  s_fded1dbcb5b640::t_c31a9b53ed36b0 155-161,163-165,167-168
+sdk/src/langbot_plugin/api/entities/events.py
+  s_fded1dbcb5b640::t_132773a370d8a9 63,89
+sdk/src/langbot_plugin/api/entities/builtin/platform/events.py
+  s_fded1dbcb5b640::t_132773a370d8a9 254-256
+docs/zh/plugin/dev/apis/platform.mdx
+  s_fded1dbcb5b640::t_177ad80ac3528d 37
+  s_fded1dbcb5b640::t_b25b20e48f8c35 38-42
+src/langbot/pkg/platform/adapters/slack/event_converter.py
+  s_fded1dbcb5b640::t_68c3db291dc03e 169,174
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fc1e4f298a457c0f8703e6ddf8f71586b049bcec",
+  "prompts": {},
+  "sessions": {
+    "s_fded1dbcb5b640": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26af8-c5d4-7153-a505-dcdc15d3a5de",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_132773a370d8a9": 7,
+    "t_177ad80ac3528d": 1,
+    "t_1e19fa17942735": 1,
+    "t_26896022079063": 7,
+    "t_68c3db291dc03e": 1,
+    "t_8718f14f8aaadc": 1,
+    "t_8c0ba88278f4c9": 1,
+    "t_b25b20e48f8c35": 1,
+    "t_c31a9b53ed36b0": 7,
+    "t_d05072b24dc539": 1
+  }
+}

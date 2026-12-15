@@ -1,0 +1,38 @@
+src/langbot/pkg/rag/service/runtime.py
+  s_493720a1c19d57::t_3082b5ed9de516 13,210-211,214-219
+  s_493720a1c19d57::t_ea912f76c0acb6 212
+  s_493720a1c19d57::t_f3cc378f94bb07 213
+tests/unit_tests/rag/test_kbmgr.py
+  s_493720a1c19d57::t_ae3329f4f74168 267-287,802-828
+  s_493720a1c19d57::t_6f89648cd3d4e6 266
+tests/unit_tests/rag/test_runtime_service.py
+  s_493720a1c19d57::t_56a46ba11168e8 7,101-123
+  s_493720a1c19d57::t_322972be200527 43-45
+  s_493720a1c19d57::t_f3cc378f94bb07 5
+  s_493720a1c19d57::t_55f8aaf12a0ce5 124-125
+src/langbot/pkg/persistence/dialect.py
+  s_493720a1c19d57::t_f3cc378f94bb07 434-436
+  s_493720a1c19d57::t_322972be200527 437
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_493720a1c19d57::t_fce96327e9f66a 91,102-106,1245,1267-1269,1649,1652-1655,1666-1676
+  s_493720a1c19d57::t_f3cc378f94bb07 1651
+  s_493720a1c19d57::t_4f1d91a02568a3 1650
+tests/unit_tests/plugin/test_handler_actions.py
+  s_493720a1c19d57::t_5de7e672320112 6,2207
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dfc68de68753774eb1439731c96d63524e51912a",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

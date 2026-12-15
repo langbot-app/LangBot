@@ -1,0 +1,57 @@
+src/langbot/pkg/box/runner.py
+  s_e17fc12f31442c::t_7a96b26e20bcf5 36
+src/langbot/pkg/box/service.py
+  s_e17fc12f31442c::t_c57a4fb16fcb37 33,616-646,652-656,767-768
+tests/e2e/test_local_runner_fake_provider.py
+  s_78cf29354a0901::t_30fa0343dbee25 1550-1552,1615-1617,1622,1673-1689,1693-1696,1699,1703,1822-1829,1832,1836,1875
+tests/e2e/test_skill_persistence_replicas.py
+  s_e17fc12f31442c::t_35aec1b78d1f21 205,221,306,308
+tests/integration/api/test_workspaces.py
+  s_e69423a424441b::t_dc3aa4ce9fe32c 44-54,300,348,1332,1369,1431,1528,1600
+tests/integration_tests/box/test_outbox_export.py
+  s_78cf29354a0901::t_d420ffd4f009a1 29-30
+tests/integration_tests/box/test_upgrade_network_only.py
+  s_78cf29354a0901::t_81d18c994348ba 1-145
+tests/unit_tests/box/test_box_service.py
+  s_a00e0c320b3dbf::t_954e8ba4720caf 62,64-79,85-93,102-104,111,114-173,182,191,200,203-207,1992-2052
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "be5c4a9744e140cff709d80c1a9475bbdb4496a2",
+  "prompts": {},
+  "sessions": {
+    "s_78cf29354a0901": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22cf4-4923-7f32-b972-367f84655732",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_a00e0c320b3dbf": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22cff-cf05-7942-b689-778d08e70647",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e17fc12f31442c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ce8-3805-7ef3-bd6f-3c693d966aa6",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_e69423a424441b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22cd1-1a7a-7d42-9c03-6e31023d2b36",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

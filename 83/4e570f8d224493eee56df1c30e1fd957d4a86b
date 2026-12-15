@@ -1,0 +1,46 @@
+sdk/src/langbot_plugin/api/proxies/runner/resources.py
+  s_323d7cd3ce097a::t_32eef2d9944efd 131-177,188,191-203,206,208
+plugins/Runner/LocalAgent/tests/test_token_count_reuse.py
+  s_323d7cd3ce097a::t_32eef2d9944efd 3,275-325
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_993ea4d84ad081::t_2ecae3647d3bda 468,481-509,542-543,570-571,1341-1345
+sdk/tests/api/proxies/test_find_history_suffix.py
+  s_993ea4d84ad081::t_5505d72a6f9979 1-115
+sdk/tests/data/execution_api_catalog.json
+  s_993ea4d84ad081::t_34b8fc5776f5b6 1173-1178,1190-1219,1269-1271
+sdk/tests/runtime/io/handlers/test_plugin_handler.py
+  s_993ea4d84ad081::t_288072b8c95716 173-195
+src/langbot/pkg/api/application/execution.py
+  s_323d7cd3ce097a::t_a4597967238ef9 201-203,265-269
+src/langbot/pkg/plugin/handler.py
+  s_323d7cd3ce097a::t_ea847e56a5072e 124-148,1480,1725-1734,1783-1785,1791-1794
+tests/unit_tests/plugin/test_handler_actions.py
+  s_323d7cd3ce097a::t_15edf7a02c97f4 1330-1432,1436,1438,1445-1446,1472
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "834e570f8d224493eee56df1c30e1fd957d4a86b",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_993ea4d84ad081": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f40-66e3-7651-adbf-7f6dfc497c5a",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_32eef2d9944efd": 7
+  }
+}

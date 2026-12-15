@@ -1,0 +1,22 @@
+tests/e2e/test_longterm_memory_processor.py
+  s_323d7cd3ce097a::t_359c8e8a6bb2b1 91-92,95-96,99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "083eec0a94918a0129620afd387b8dcb1232fea0",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_359c8e8a6bb2b1": 7
+  }
+}

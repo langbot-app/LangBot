@@ -1,0 +1,14 @@
+tests/e2e/test_workflow_e2e.py
+  h_646b9ba2de3fc4 399,411,516-526,528,532-534,642-652,710-711,715-719,721-738
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "221b00c1c09935d692a6a8b5bbaff79a3775f7a4",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

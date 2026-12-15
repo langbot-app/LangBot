@@ -1,0 +1,29 @@
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_a6324909fcf950::t_535d072a7ecf26 13,251-263,282,286-290
+plugins/Runner/LocalAgent/tests/test_token_count_reuse.py
+  s_a6324909fcf950::t_6d88535ac47280 9,80-88,90-96,98-100,108-115
+  s_a6324909fcf950::t_e5816ce948f130 89
+  s_a6324909fcf950::t_cf630c1ca573c0 97,101-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ff6250d079722e8a563b4e8d0ca48ad69c1380d9",
+  "prompts": {},
+  "sessions": {
+    "s_a6324909fcf950": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2697f-4161-7a21-be39-b1c50aed51c6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_535d072a7ecf26": 2,
+    "t_6d88535ac47280": 2,
+    "t_cf630c1ca573c0": 2,
+    "t_e5816ce948f130": 2
+  }
+}

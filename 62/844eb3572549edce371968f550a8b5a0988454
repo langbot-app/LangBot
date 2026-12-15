@@ -1,0 +1,42 @@
+dev-docs/event-based-agents/adapters/http_bot.md
+  h_646b9ba2de3fc4 14-17
+dev-docs/review/issue-3438-round2-box-blindspots.md
+  h_646b9ba2de3fc4 1-22
+dev-docs/review/issue-3438-round2-faults-webhook.md
+  h_646b9ba2de3fc4 1-92
+docs/en/usage/platforms/http-bot.mdx
+  h_646b9ba2de3fc4 66
+docs/ja/usage/platforms/http-bot.mdx
+  h_646b9ba2de3fc4 66
+docs/zh/usage/platforms/http-bot.mdx
+  h_646b9ba2de3fc4 66
+src/langbot/pkg/box/service.py
+  h_646b9ba2de3fc4 19,927,953-954
+src/langbot/pkg/box/workspace.py
+  h_646b9ba2de3fc4 126,129-132
+src/langbot/pkg/platform/adapters/http_bot/adapter.py
+  h_646b9ba2de3fc4 3,10,15,50-88
+tests/unit_tests/box/test_box_lifecycle_state_machine_hypothesis.py
+  h_646b9ba2de3fc4 1-326
+tests/unit_tests/pipeline/test_command_handler_and_recovery_paths.py
+  h_646b9ba2de3fc4 1-189
+tests/unit_tests/platform/test_webhook_duplicate_out_of_order_hypothesis.py
+  h_646b9ba2de3fc4 1-164
+tools/base/fake_llm.py
+  h_646b9ba2de3fc4 362,367-368,522,550,642-646,658-663,667-671,836-845,858-866
+tools/docs/mock-backends.md
+  h_646b9ba2de3fc4 88-102
+tools/tests/test_mock_llm.py
+  h_646b9ba2de3fc4 5,41,262-266,453-527
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "62844eb3572549edce371968f550a8b5a0988454",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

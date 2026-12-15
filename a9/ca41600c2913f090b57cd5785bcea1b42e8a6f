@@ -1,0 +1,44 @@
+plugins/Runner/LocalAgent/tests/test_agent_core.py
+  s_323d7cd3ce097a::t_ab92ad509ab03b 568-569,576,594
+tests/unit_tests/agent/test_run_recovery.py
+  s_323d7cd3ce097a::t_1920e852ce0b59 363-367,372-373,375,403-416,419-425,431-434
+  s_323d7cd3ce097a::t_b5ed2b1a1196e0 417-418
+src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py
+  s_323d7cd3ce097a::t_64daf2e7b38072 1811,1815,1817-1818
+  s_323d7cd3ce097a::t_33a0f9763f1ed6 1812-1814
+plugins/Runner/LocalAgent/pkg/agent_core/loop.py
+  s_323d7cd3ce097a::t_dce18f5fcb1910 225-229,299-301
+  s_323d7cd3ce097a::t_6f8c5de78a03c7 62,93-97,99-107,109,186,189,284-285,287-288,315,322
+  s_323d7cd3ce097a::t_122c75912efbd1 20,108,152,155,185,187-188,190,192,194,205,211,219-224,230-240,242-246,256,259-261,263-267,274-275,283,292-296,298,302-303,305-309,312-314,320-321,324-328,330-343
+  s_323d7cd3ce097a::t_248245157d7ad3 319
+plugins/Runner/LocalAgent/pkg/agent_core/langbot.py
+  s_323d7cd3ce097a::t_dce18f5fcb1910 477
+  s_323d7cd3ce097a::t_ab92ad509ab03b 172-173,462-463,465-466,474-475,478-480,523-527,530-531,558-560
+  s_323d7cd3ce097a::t_6f8c5de78a03c7 522,528-529,561
+  s_323d7cd3ce097a::t_c324130abc1f06 476
+plugins/Runner/LocalAgent/tests/test_turn_contracts.py
+  s_323d7cd3ce097a::t_dce18f5fcb1910 131-134
+  s_323d7cd3ce097a::t_3057e92ba27361 3,28-39,44,48,89-130,135-138
+  s_323d7cd3ce097a::t_81f21b9be635d4 55-57
+  s_323d7cd3ce097a::t_c519964f8db3ef 140-158
+  s_323d7cd3ce097a::t_3ac20322e5809c 1-2,4-27,40-43,45-47,49-54,58-88,139
+tests/unit_tests/provider/test_litellmchat.py
+  s_323d7cd3ce097a::t_64daf2e7b38072 919-920,933,967-968
+  s_323d7cd3ce097a::t_33a0f9763f1ed6 969-970
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a9ca41600c2913f090b57cd5785bcea1b42e8a6f",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

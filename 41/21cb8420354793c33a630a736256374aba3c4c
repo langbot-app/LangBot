@@ -1,0 +1,14 @@
+tests/e2e/test_scheduled_tasks_e2e.py
+  h_646b9ba2de3fc4 109-112,289-292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4121cb8420354793c33a630a736256374aba3c4c",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

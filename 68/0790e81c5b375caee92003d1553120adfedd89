@@ -1,0 +1,44 @@
+docs/zh/deploy/settings.mdx
+  s_323d7cd3ce097a::t_03e29d85b5f046 144-145,155-158
+docs/en/deploy/settings.mdx
+  s_323d7cd3ce097a::t_39fd6b0d199479 179-180,190-193
+src/langbot/templates/config.yaml
+  s_323d7cd3ce097a::t_451d99a2484d1d 207-210
+src/langbot/pkg/core/stages/load_config.py
+  s_323d7cd3ce097a::t_451d99a2484d1d 279-281
+tests/unit_tests/core/test_load_config.py
+  s_323d7cd3ce097a::t_b81f18ec529f5f 118-127
+src/langbot/pkg/persistence/databases/postgresql.py
+  s_323d7cd3ce097a::t_451d99a2484d1d 78-82,86,93
+tests/unit_tests/persistence/test_postgresql_database.py
+  s_323d7cd3ce097a::t_b81f18ec529f5f 26-49
+  s_323d7cd3ce097a::t_8bafca4316d638 25
+docs/ja/deploy/settings.mdx
+  s_323d7cd3ce097a::t_851b75aaafe0d0 144-145,155-158
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/deploy/settings.txt
+  s_323d7cd3ce097a::t_12eb7962382851 175-176,186-189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "680790e81c5b375caee92003d1553120adfedd89",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03e29d85b5f046": 13,
+    "t_12eb7962382851": 13,
+    "t_39fd6b0d199479": 13,
+    "t_451d99a2484d1d": 13,
+    "t_851b75aaafe0d0": 13,
+    "t_b81f18ec529f5f": 13
+  }
+}

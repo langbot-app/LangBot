@@ -1,0 +1,18 @@
+tests/e2e/test_external_runners_protocol_e2e.py
+  h_646b9ba2de3fc4 877,879-895,953-954,956,963-974,976
+tests/e2e/utils/external_runner_simulators.py
+  h_646b9ba2de3fc4 386-390,459-460
+tests/unit_tests/api/service/test_session_context_reset.py
+  h_646b9ba2de3fc4 325,329-331,347,350-354
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "09bf8d62cdf262f2982b5cd48e247664f990c4de",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

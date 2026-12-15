@@ -1,0 +1,39 @@
+tools/tests/test_observations.py
+  s_a6324909fcf950::t_ce4de5cac97826 23,34-41
+tools/capabilities/report.py
+  s_a6324909fcf950::t_d8f4dbd0777730 59-67,69-87,93,96,98,102-109,112-118,120,123-129,135-141,143-153,177,347
+  s_a6324909fcf950::t_5383a814f0d3ed 68,88-92,94,97,99-101
+  s_a6324909fcf950::t_d596e68599b2f8 95,110-111,119,121-122,130-134,142
+tools/base/observations.py
+  s_a6324909fcf950::t_2508b857639131 140-141,152-155,157,169-170
+  s_a6324909fcf950::t_ce4de5cac97826 101-102,105,108-109,112-114,150-151,156
+tools/tests/test_regression_ci.py
+  s_a6324909fcf950::t_0029133956f433 434-460,468-470,483-495,497-499,501-504,507-512,519
+  s_a6324909fcf950::t_d596e68599b2f8 461-467,471-482,496,500,505-506,513-518
+tools/docs/regression.md
+  s_a6324909fcf950::t_2508b857639131 691-699
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d20d5f6e2cee730bfc277d2a60353c81177b3f13",
+  "prompts": {},
+  "sessions": {
+    "s_a6324909fcf950": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2697f-4161-7a21-be39-b1c50aed51c6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0029133956f433": 14,
+    "t_2508b857639131": 14,
+    "t_5383a814f0d3ed": 14,
+    "t_ce4de5cac97826": 14,
+    "t_d596e68599b2f8": 14,
+    "t_d8f4dbd0777730": 14
+  }
+}

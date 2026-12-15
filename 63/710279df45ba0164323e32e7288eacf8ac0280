@@ -1,0 +1,57 @@
+src/langbot/pkg/api/http/service/knowledge_documents.py
+  s_493720a1c19d57::t_c0a2ac64d886ca 12,73-99,210,217,225,227,230,238-239,285
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_493720a1c19d57::t_37f42f499d7792 500-507,544-550,628-630,695-698,700-701
+  s_493720a1c19d57::t_c125ffbdbe3c7e 662-663,746
+  s_493720a1c19d57::t_b5fa762c45ca96 28,143-144,220-236,273-274,329-330,353-354,461,484,627,640,656,673-677,682-683,699,989-990
+src/langbot/pkg/rag/knowledge/vision.py
+  s_493720a1c19d57::t_2d69399ded5ecd 157-158
+  s_493720a1c19d57::t_37f42f499d7792 43-47,129-149,171-176,185-190,196-198
+  s_493720a1c19d57::t_016b8d7aa66f14 1-42,48-128,150-156,159-170,177-184,191-195,199-200
+tests/unit_tests/rag/test_rag_context_errors.py
+  s_493720a1c19d57::t_2d69399ded5ecd 158
+src/langbot/pkg/api/application/service_operations.py
+  s_493720a1c19d57::t_2d69399ded5ecd 1038
+  s_493720a1c19d57::t_c0a2ac64d886ca 538-555,1185-1186
+src/langbot/pkg/storage/artifacts.py
+  s_493720a1c19d57::t_1b9b66aa1b40f1 1010
+  s_493720a1c19d57::t_37f42f499d7792 1074-1078,1097-1099
+  s_493720a1c19d57::t_c0a2ac64d886ca 1082,1095-1096,1129,1179
+src/langbot/pkg/api/application/operation_docs.py
+  s_493720a1c19d57::t_c0a2ac64d886ca 697-712
+tests/integration/storage/test_knowledge_versions.py
+  s_493720a1c19d57::t_37f42f499d7792 205-208
+  s_493720a1c19d57::t_3dbcf591d3dd25 4-6,14-15,19-20,142-204,209-241
+  s_493720a1c19d57::t_288bfbc2782009 242-243
+src/langbot/pkg/api/http/service/knowledge.py
+  s_493720a1c19d57::t_c0a2ac64d886ca 679-680,683
+src/langbot/pkg/rag/knowledge/document_images.py
+  s_493720a1c19d57::t_1d0284c9bf05f4 1-24,26-39,44-91,107-119,121-141,143-149,151-155,169-178,180-181,183-195,201-203
+  s_493720a1c19d57::t_abb3c5fc533513 40-43,120,150,179,182
+  s_493720a1c19d57::t_37f42f499d7792 25,142,156-168,196-200,204-206
+  s_493720a1c19d57::t_b5fa762c45ca96 92-106
+src/langbot/pkg/api/http/controller/groups/knowledge/base.py
+  s_493720a1c19d57::t_c125ffbdbe3c7e 2,8,180-190
+  s_493720a1c19d57::t_37f42f499d7792 218-219,235-241,245-253
+  s_493720a1c19d57::t_c0a2ac64d886ca 209-217,220-234,242-244
+  s_493720a1c19d57::t_019e61a49cbebc 254
+src/langbot/pkg/plugin/handler.py
+  s_493720a1c19d57::t_abb3c5fc533513 50,1817-1818,1823,1826,1917,1925,2687,2723,2726
+  s_493720a1c19d57::t_37f42f499d7792 1819-1822,1824-1825,1918-1924
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "63710279df45ba0164323e32e7288eacf8ac0280",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+plugins/Runner/LocalAgent/tests/test_turn_contracts.py
+  s_323d7cd3ce097a::t_fefcda4df322b5 12,45-75
+  s_323d7cd3ce097a::t_51bda84f846eae 9-10,14,78-101,244-252
+  s_323d7cd3ce097a::t_d60c6ca05706da 76-77
+  s_323d7cd3ce097a::t_a38f231f0f19d5 253-254
+plugins/Runner/LocalAgent/tests/test_token_count_fallback.py
+  s_323d7cd3ce097a::t_51bda84f846eae 126,133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9b8c0b7cf36e5b0992eed7cb1807666eb03b837d",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_51bda84f846eae": 8,
+    "t_fefcda4df322b5": 8
+  }
+}

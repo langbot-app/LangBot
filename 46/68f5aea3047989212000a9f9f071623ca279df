@@ -1,0 +1,20 @@
+src/langbot/pkg/api/http/service/workflow.py
+  h_646b9ba2de3fc4 40,289-313
+src/langbot/pkg/schedule/schemas.py
+  h_646b9ba2de3fc4 59
+src/langbot/pkg/workflow/schedule_executor.py
+  h_646b9ba2de3fc4 21-23,25-30
+tests/e2e/test_workflow_e2e.py
+  h_646b9ba2de3fc4 719-720,734,739
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4668f5aea3047989212000a9f9f071623ca279df",
+  "prompts": {},
+  "humans": {
+    "h_646b9ba2de3fc4": {
+      "author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

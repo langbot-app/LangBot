@@ -1,0 +1,35 @@
+tests/unit_tests/test_arch_perf_w63.py
+  s_323d7cd3ce097a::t_f307cb55e2d8a3 43
+docs/en/develop/artifacts.mdx
+  s_323d7cd3ce097a::t_87985efb862637 103,124
+docs/ja/develop/artifacts.mdx
+  s_323d7cd3ce097a::t_3de736f3dafead 105,126
+docs/zh/develop/artifacts.mdx
+  s_323d7cd3ce097a::t_2f0d3cc831c166 103,124
+src/langbot/pkg/entity/persistence/rag.py
+  s_323d7cd3ce097a::t_1aac8630e41bdb 50
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_323d7cd3ce097a::t_a505f6e47fda0e 467,531,657,863
+src/langbot/pkg/storage/artifact_reader.py
+  s_323d7cd3ce097a::t_43bf196a4c30c3 46-48,51-53,56-62,72
+src/langbot/pkg/storage/artifacts.py
+  s_323d7cd3ce097a::t_26927e3cb1898e 1010,1074,1078-1079,1083,1086,1116,1128-1129,1150,1164
+tests/unit_tests/rag/test_file_storage.py
+  s_323d7cd3ce097a::t_91f0bf0da73538 73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "68be6e064546252bef5895bac45089e468d7fe38",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

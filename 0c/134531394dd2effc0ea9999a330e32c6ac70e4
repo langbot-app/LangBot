@@ -1,0 +1,36 @@
+plugins/KnowledgeEngine/LangRAG/components/pages/observability.html
+  s_493720a1c19d57::t_c495aaa70782ca 133,739-742,1101,1104,1111,1120,1130,1138-1139,1146,1280-1284,1303,1317-1320,1337-1338,1394-1396,1399
+  s_493720a1c19d57::t_4dcff46c6483ed 122-132,134-135,592,637-642,735-738,743,771-772,827,884-885,987,992,1012,1041-1052
+plugins/KnowledgeEngine/LangRAG/components/pages/i18n/en_US.json
+  s_493720a1c19d57::t_be823bc053db5d 8-9,11-13,19,31,42,48,57,65,86,89,98,100,107-108,112-113,165-168
+plugins/KnowledgeEngine/LangRAG/tests/test_query_rewrite.py
+  s_493720a1c19d57::t_4e84f0c8c4177b 3,11,156-173,199-201
+plugins/KnowledgeEngine/LangRAG/components/pages/observability.py
+  s_493720a1c19d57::t_1af5f3a51426d9 44-45
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/query_rewrite.py
+  s_493720a1c19d57::t_81a8e67a3e2fa8 82-95,99-106
+plugins/KnowledgeEngine/LangRAG/components/observability/telemetry.py
+  s_493720a1c19d57::t_f5835c48ef4639 845-852,863-864,876,878,888,993,999,1007
+plugins/KnowledgeEngine/LangRAG/components/observability/installation.py
+  s_493720a1c19d57::t_1af5f3a51426d9 23,25-32,36-43,136-168,173,193,197-200
+plugins/KnowledgeEngine/LangRAG/tests/test_observability.py
+  s_493720a1c19d57::t_4e84f0c8c4177b 5-6,12-14,112-130,213-229,231,238-247,251-254,283-288
+plugins/KnowledgeEngine/LangRAG/components/pages/i18n/zh_Hans.json
+  s_493720a1c19d57::t_be823bc053db5d 8-9,11-13,19,27-28,31,42,48,57,65,86,89,98,100,107-108,112-113,165-168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0c134531394dd2effc0ea9999a330e32c6ac70e4",
+  "prompts": {},
+  "sessions": {
+    "s_493720a1c19d57": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a265ad-8e75-7f80-b77a-78b337ef5102",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
