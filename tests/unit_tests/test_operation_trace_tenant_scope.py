@@ -22,6 +22,7 @@ import pytest
 import sqlalchemy
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from langbot.pkg.api.application.plugin_audit import audit_action
 from langbot.pkg.api.http.authz import WorkspaceRole
 from langbot.pkg.api.http.context import PrincipalType
 from langbot.pkg.entity.persistence.base import Base
@@ -111,9 +112,15 @@ async def trace_env(tmp_path):
         user_service=None,
         operation_trace_active=False,
     )
+    service = service_module.WorkspaceSettingsService(application)
+    application.workspace_settings_service = service
     try:
-        yield service_module.WorkspaceSettingsService(application), application, engine
+        yield service, application, engine
     finally:
+        if service._writer_task is not None:
+            service._writer_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await service._writer_task
         await engine.dispose()
 
 
@@ -132,6 +139,62 @@ async def _rows(engine) -> list:
     async with engine.begin() as connection:
         result = await connection.execute(sqlalchemy.select(MODEL))
     return list(result.all())
+
+
+@pytest.mark.parametrize(
+    'initial,at_exit',
+    [
+        (service_module.OPERATION_LEVEL_NONE, service_module.OPERATION_LEVEL_READ),
+        (service_module.OPERATION_LEVEL_READ, service_module.OPERATION_LEVEL_NONE),
+    ],
+)
+async def test_run_get_audit_observes_policy_committed_during_action(trace_env, initial, at_exit):
+    service, application, engine = trace_env
+    binding = SimpleNamespace(workspace_uuid=TRACED_WORKSPACE, installation_uuid='runner')
+    await _set_level(engine, TRACED_WORKSPACE, initial)
+    # Warm the HTTP policy cache. A different Core can change the level without invalidating it.
+    assert await service.effective_level(TRACED_WORKSPACE, WorkspaceRole.OWNER.value) == initial
+    async with audit_action(application, binding, 'run_get') as call:
+        async with engine.begin() as connection:
+            model = metadata_module.WorkspaceMetadata
+            updated = await connection.execute(
+                sqlalchemy.update(model)
+                .where(model.workspace_uuid == TRACED_WORKSPACE, model.key == LEVEL_KEY)
+                .values(value=str(at_exit))
+            )
+            assert updated.rowcount == 1
+
+    await service.flush_pending(timeout=5.0)
+    rows = await _rows(engine)
+    assert service._write_failures == 0
+    if at_exit == service_module.OPERATION_LEVEL_NONE:
+        assert rows == []
+    else:
+        (row,) = rows
+        assert row.workspace_uuid == TRACED_WORKSPACE
+        assert (row.request_id, row.route) == (call.request_id, 'execution.run_get')
+        assert (row.level, row.outcome, row.status_code) == (at_exit, 'ok', 200)
+
+
+@pytest.mark.parametrize('action,side_effect,outcome', [('run_get', False, 'error'), ('send_message', True, 'unknown')])
+async def test_cancelled_plugin_action_persists_one_scoped_499(trace_env, action, side_effect, outcome):
+    service, application, engine = trace_env
+    binding = SimpleNamespace(workspace_uuid=TRACED_WORKSPACE, installation_uuid='runner')
+    await _set_level(engine, TRACED_WORKSPACE, service_module.OPERATION_LEVEL_READ)
+
+    async def interrupt():
+        async with application.persistence_mgr.tenant_scope(TRACED_WORKSPACE):
+            async with audit_action(application, binding, action, side_effect=side_effect):
+                asyncio.current_task().cancel()
+                await asyncio.sleep(0)
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(interrupt())
+    await service.flush_pending(timeout=5.0)
+    (row,) = await _rows(engine)
+    assert (row.workspace_uuid, row.route, row.actor_name) == (TRACED_WORKSPACE, f'execution.{action}', 'runner')
+    assert (row.status_code, row.outcome) == (499, outcome)
+    assert service._write_failures == 0
 
 
 async def test_trace_queue_reports_its_first_overflow(caplog):

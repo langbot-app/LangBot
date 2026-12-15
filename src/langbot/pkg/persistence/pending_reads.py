@@ -6,6 +6,8 @@ from typing import Any
 from sqlalchemy import Select, bindparam
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
 
+from ..utils import perf
+
 UNGROUPED = object()
 _MAX_READERS = 32
 
@@ -31,14 +33,6 @@ async def read_pending(manager, workspace_uuid: str, statement: Select, key: str
     engine = manager.get_db_engine()
     if ledger_engine is not None and ledger_engine is not engine:
         return UNGROUPED
-    sync = engine.sync_engine
-    isolation = sync.get_execution_options().get(
-        'isolation_level', getattr(sync.dialect, 'default_isolation_level', None)
-    )
-    if isolation != 'READ COMMITTED':
-        # A stronger snapshot could have been established by the scope setup.
-        return UNGROUPED
-
     loop = asyncio.get_running_loop()
     group = (loop, engine, workspace_uuid, statement, ledger_engine is not None)
     pending = manager._pending_workspace_reads
@@ -48,7 +42,12 @@ async def read_pending(manager, workspace_uuid: str, statement: Select, key: str
         readers.append((key, waiter))
         if len(readers) == _MAX_READERS:
             del pending[group]
-        return await waiter
+        started = perf.start()
+        row, released = await waiter
+        if started and released:
+            perf.record('db.waiter_wakeup', released)
+            perf.record('db.pending_wait', started, finished_ns=released)
+        return row
 
     readers = [(key, None)]
     pending[group] = readers
@@ -59,16 +58,24 @@ async def read_pending(manager, workspace_uuid: str, statement: Select, key: str
         # session, plus an explicit Workspace predicate. All tenant lookups
         # retain the scoped session and its statement validation.
         transaction = (
-            manager._ledger_read_transaction() if ledger_engine is not None else manager.tenant_uow(workspace_uuid)
+            manager._ledger_read_transaction()
+            if ledger_engine is not None
+            else manager.grouped_read_uow(workspace_uuid)
         )
+        setup = perf.start()
         async with transaction as uow:
             # Seal before SELECT. A later cancellation or revocation check
             # must never join a query that could already have a snapshot.
             if pending.get(group) is readers:
                 del pending[group]
+            if setup:
+                perf.record('db.pending_setup', setup)
             keys = {item for item, waiter in readers if waiter is None or not waiter.cancelled()}
             result = await uow.execute(statement, {'read_workspace': workspace_uuid, 'read_keys': tuple(keys)})
             rows = {row[0]: row for row in result}
+            exiting = perf.start()
+        if exiting:
+            perf.record('db.pending_exit', exiting)
         published = rows
         return rows.get(key)
     except Exception as exc:
@@ -91,6 +98,7 @@ async def read_pending(manager, workspace_uuid: str, statement: Select, key: str
     finally:
         if pending.get(group) is readers:
             del pending[group]
+        released = perf.start()
         for item, waiter in readers:
             if waiter is not None and not waiter.done():
-                waiter.set_result(UNGROUPED if published is None else published.get(item))
+                waiter.set_result((UNGROUPED if published is None else published.get(item), released))

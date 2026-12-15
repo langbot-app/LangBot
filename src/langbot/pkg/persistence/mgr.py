@@ -1817,6 +1817,29 @@ class PersistenceManager:
             return begin()
         return engine.begin()
 
+    @contextlib.asynccontextmanager
+    async def grouped_read_uow(self, workspace_uuid: str):
+        """Keep the normal tenant UoW, using its scope setup to check the pooled connection."""
+        probe = getattr(self.db, 'scope_probe', None)
+        if self._oss_scope_engine is not self.get_db_engine() or not callable(probe):
+            async with self.tenant_uow(workspace_uuid) as uow:
+                yield uow
+            return
+
+        async with contextlib.AsyncExitStack() as stack:
+            with probe() as enabled:
+                try:
+                    uow = await stack.enter_async_context(self.tenant_uow(workspace_uuid))
+                except sqlalchemy.exc.DBAPIError as exc:
+                    if not enabled or not exc.connection_invalidated:
+                        raise
+                    uow = None
+            if uow is None:
+                # Entry already closed the failed session. Use the normal
+                # probe once. Never retry SELECT, commit, cancellation or a pool timeout.
+                uow = await stack.enter_async_context(self.tenant_uow(workspace_uuid))
+            yield uow
+
     async def read_workspace_metadata(self, workspace_uuid: str, key: str) -> str | None:
         """Return the current metadata value inside the caller's scope."""
         row = await read_pending(self, workspace_uuid, _METADATA_VALUES, key)
@@ -1830,6 +1853,14 @@ class PersistenceManager:
         if self.mode != PersistenceMode.OSS_COMPAT or getattr(getattr(self, 'db', None), 'name', None) != 'postgresql':
             return False
         if self._active_transaction.get() is not None:
+            return False
+        # Scope setup can establish a transaction snapshot before the last
+        # reader joins, so both bindings and point reads need statement snapshots.
+        sync = self.get_db_engine().sync_engine
+        isolation = sync.get_execution_options().get(
+            'isolation_level', getattr(sync.dialect, 'default_isolation_level', None)
+        )
+        if isolation != 'READ COMMITTED':
             return False
         boundary = self._active_scope.get()
         return boundary is None or (

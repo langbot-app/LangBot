@@ -1013,6 +1013,41 @@ class TestPostgreSQLTenantRuntime:
             assert await ledger.get_run('absent', manager=manager, workspace_uuid=workspace_uuid) is None
             assert writes == before + 1 and scopes[-1] == (workspace_uuid, None)
             assert len(probes) == 2 and len(ledger_reads) == 2 and engine.pool.checkedout() == 0
+
+            # Workspace admission, installation status and audit policy keep
+            # separate, transaction-local scopes. None needs an extra SELECT 1.
+            from langbot.pkg.api.application.plugin_permissions import _INSTALLATION_FLAGS
+            from langbot.pkg.persistence.pending_reads import read_pending
+
+            probes.clear()
+            before = writes
+            async with manager.tenant_scope(workspace_uuid):
+                assert (await service.get_execution_binding(workspace_uuid)).workspace_uuid == workspace_uuid
+                assert await read_pending(manager, workspace_uuid, _INSTALLATION_FLAGS, 'absent') is None
+                assert await manager.read_workspace_metadata(workspace_uuid, 'absent') is None
+            assert writes == before + 3 and scopes[-3:] == [(workspace_uuid, None)] * 3
+            assert not probes and engine.pool.checkedout() == 0
+
+            # Fail the first checkout before set_config. The recovery checkout
+            # probes once, and only the successful transaction reads metadata.
+            metadata_reads = []
+
+            @sa.event.listens_for(engine, 'before_cursor_execute')
+            def observe_metadata(conn, cursor, statement, parameters, context, executemany):
+                if 'FROM workspace_metadata ' in statement.replace('\n', ' '):
+                    metadata_reads.append(statement)
+
+            @sa.event.listens_for(engine, 'checkout', once=True)
+            def disconnect_metadata(connection, record, proxy):
+                connection.driver_connection.terminate()
+
+            assert await manager.read_workspace_metadata(workspace_uuid, 'absent') is None
+            assert len(probes) == len(metadata_reads) == 1
+            assert scopes[-1] == (workspace_uuid, None)
+            assert engine.pool.checkedout() == 0
+            async with manager.tenant_uow(workspace_uuid):
+                assert await manager.read_workspace_metadata(workspace_uuid, 'absent') is None
+            assert len(probes) == len(metadata_reads) == 2
         finally:
             await _dispose_manager(manager)
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
@@ -160,31 +160,41 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
             **({'connect_args': connect_args} if connect_args else {}),
         )
         if simple_ping:
-            self._ledger_checkout = contextvars.ContextVar('ledger_checkout', default=None)
+            self._read_checkout = contextvars.ContextVar('workspace_read_checkout', default=None)
             sqlalchemy.event.listen(self.engine.sync_engine, 'checkout', self._checkout_asyncpg)
         perf_events.install(self.engine)
 
     def _checkout_asyncpg(self, connection, record, proxy):
-        owner = self._ledger_checkout.get()
-        if owner is not None and owner is asyncio.current_task() and not connection.driver_connection.is_closed():
-            # The OSS begin hook round-trips to set the transaction-local
-            # Workspace before the read. It also detects a stale connection.
-            return
+        owner = self._read_checkout.get()
+        if owner is not None and owner is asyncio.current_task():
+            # Use the mandatory transaction-local Workspace setup as the
+            # probe for this checkout only. A second checkout still pings.
+            self._read_checkout.set(None)
+            if not connection.driver_connection.is_closed():
+                return
         _ping_asyncpg(connection, record, proxy)
+
+    @contextmanager
+    def scope_probe(self):
+        """Only for independent OSS reads which set the Workspace before any business SQL."""
+        if self.max_overflow or not hasattr(self, '_read_checkout'):
+            yield False
+            return
+        token = self._read_checkout.set(asyncio.current_task())
+        try:
+            yield True
+        finally:
+            self._read_checkout.reset(token)
 
     @asynccontextmanager
     async def ledger_transaction(self):
         """Independent OSS read with a mandatory Workspace-setting begin hook."""
-        if self.max_overflow or not hasattr(self, '_ledger_checkout'):
+        with self.scope_probe() as enabled:
+            conn = await self.engine.connect() if enabled else None
+        if conn is None:
             async with self.engine.begin() as conn:
                 yield conn
             return
-
-        token = self._ledger_checkout.set(asyncio.current_task())
-        try:
-            conn = await self.engine.connect()
-        finally:
-            self._ledger_checkout.reset(token)
         try:
             async with conn.begin():
                 yield conn

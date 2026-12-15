@@ -214,6 +214,8 @@ async def pending_read(workspace_test_context):
                 if self.exit_error is not None:
                     raise self.exit_error
 
+        grouped_read_uow = tenant_uow
+
     service.ap.persistence_mgr = manager = Manager()
     tasks = []
 

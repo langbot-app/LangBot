@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
 
 from langbot.pkg.persistence.pending_reads import UNGROUPED, read_pending, workspace_lookup
+from langbot.pkg.utils import perf
 
 
 lookup = workspace_lookup(sa.select(sa.column('key')), sa.column('workspace'), sa.column('key'))
@@ -19,9 +20,6 @@ class Manager:
         self._pending_workspace_reads = {}
         self.can_group_workspace_reads = Mock(return_value=True)
         self.get_db_engine = Mock()
-        engine = self.get_db_engine.return_value.sync_engine
-        engine.dialect.default_isolation_level = 'READ COMMITTED'
-        engine.get_execution_options.return_value = {}
         self.checkout = asyncio.Event()
         self.sent = asyncio.Event()
         self.release = asyncio.Event()
@@ -30,7 +28,7 @@ class Manager:
         self.error = None
 
     @asynccontextmanager
-    async def tenant_uow(self, workspace):
+    async def grouped_read_uow(self, workspace):
         await self.checkout.wait()
         yield self
 
@@ -73,6 +71,27 @@ async def test_read_group_closes_before_select_and_dispatches_by_key(reads):
     assert await late == ('a', 2)
     assert len(reads.calls) == 2
     assert reads.calls[0][1] == ('a', 'b', 'missing')
+
+
+async def test_waiter_traces_split_publication_from_resumption_without_recording_keys(reads, monkeypatch):
+    observed = {}
+    clock = iter(range(1, 20))
+    monkeypatch.setattr(perf, 'start', lambda: next(clock))
+
+    def observe(label, start, *, finished_ns=None):
+        observed[label] = (start, finished_ns)
+
+    monkeypatch.setattr(perf, 'record', observe)
+    owner = await reads.start('first')
+    follower = await reads.start('second')
+    reads.checkout.set()
+    reads.release.set()
+    assert await owner == ('first', 1)
+    assert await follower == ('second', 1)
+    assert observed.keys() == {'db.pending_setup', 'db.pending_exit', 'db.pending_wait', 'db.waiter_wakeup'}
+    start, released = observed['db.pending_wait']
+    assert observed['db.pending_setup'][0] < start < observed['db.pending_exit'][0] < released
+    assert observed['db.waiter_wakeup'][0] == released
 
 
 async def test_workspace_and_statement_partition_read_groups(reads):
@@ -128,7 +147,7 @@ async def test_checkout_error_is_retained_for_the_owner(reads, monkeypatch, erro
         raise failure
         yield
 
-    monkeypatch.setattr(reads, 'tenant_uow', unavailable)
+    monkeypatch.setattr(reads, 'grouped_read_uow', unavailable)
     first, second = await reads.start('a'), await reads.start('b')
     reads.checkout.set()
     with pytest.raises(error_type) as raised:
@@ -142,18 +161,13 @@ async def test_checkout_error_is_retained_for_the_owner(reads, monkeypatch, erro
         assert await second is UNGROUPED
 
 
-async def test_ineligible_or_snapshot_reads_do_not_enter_group(reads):
+async def test_ineligible_or_foreign_engine_reads_do_not_enter_group(reads):
     reads.checkout.set()
     reads.release.set()
     reads.can_group_workspace_reads.return_value = False
     assert await read_pending(reads, 'ws', lookup, 'a') is UNGROUPED
     reads.can_group_workspace_reads.return_value = True
     assert await read_pending(reads, 'ws', lookup, 'a', ledger_engine=object()) is UNGROUPED
-    reads.get_db_engine().sync_engine.get_execution_options.return_value = {'isolation_level': 'REPEATABLE READ'}
-    assert await read_pending(reads, 'ws', lookup, 'b') is UNGROUPED
-    reads.get_db_engine().sync_engine.get_execution_options.return_value = {}
-    del reads.get_db_engine().sync_engine.dialect.default_isolation_level
-    assert await read_pending(reads, 'ws', lookup, 'c') is UNGROUPED
     assert reads.calls == []
 
 

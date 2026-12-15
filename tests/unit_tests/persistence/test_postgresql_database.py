@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
 
 # Persistence manager performs the package's database-manager registration;
 # importing a concrete manager first would enter the historical app/mgr cycle.
@@ -45,10 +46,12 @@ async def test_scope_probe_is_bound_to_the_engine_and_checkout_task(monkeypatch)
         db._checkout_asyncpg(connection, None, None)
 
     async def interrupted():
-        db._checkout_asyncpg(connection, None, None)
-        ping.assert_not_called()
         await asyncio.create_task(nested_checkout())
         ping.assert_called_once()
+        db._checkout_asyncpg(connection, None, None)
+        ping.assert_called_once()
+        db._checkout_asyncpg(connection, None, None)
+        assert ping.call_count == 2
         raise asyncio.CancelledError
 
     try:
@@ -65,9 +68,62 @@ async def test_scope_probe_is_bound_to_the_engine_and_checkout_task(monkeypatch)
             async with manager._ledger_read_transaction():
                 pytest.fail('interrupted checkout yielded a connection')
         db._checkout_asyncpg(connection, None, None)
-        assert ping.call_count == 2
+        assert ping.call_count == 3
     finally:
         await original.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stage', ['setup', 'retry', 'live', 'timeout', 'cancelled', 'sql', 'exit', 'overflow'])
+async def test_grouped_workspace_probe_retries_only_invalidated_setup(stage, monkeypatch):
+    app = SimpleNamespace(instance_config=SimpleNamespace(data={'database': {'postgresql': {}}}))
+    manager = _persistence_mgr.PersistenceManager(app)
+    db = manager.db = postgresql.PostgreSQLDatabaseManager(app)
+    db.persistence_mode = 'oss_compat'
+    await db.initialize()
+    manager._oss_scope_engine = db.engine
+    if stage == 'overflow':
+        db.max_overflow = 1
+    failure = DBAPIError(None, None, RuntimeError('checkout'), connection_invalidated=stage != 'live')
+    if stage == 'timeout':
+        failure = PoolTimeout('timeout')
+    elif stage == 'cancelled':
+        failure = asyncio.CancelledError()
+    checkouts = []
+    operations = []
+
+    @asynccontextmanager
+    async def scoped(workspace):
+        checkouts.append((workspace, db._read_checkout.get() is asyncio.current_task()))
+        if stage not in ('sql', 'exit') and (stage != 'setup' or len(checkouts) == 1):
+            raise failure
+        yield 'scoped'
+        if stage == 'exit':
+            raise failure
+
+    async def read():
+        async with manager.grouped_read_uow('ws') as unit:
+            assert db._read_checkout.get() is None
+            operations.append(unit)
+            if stage == 'sql':
+                raise failure
+
+    monkeypatch.setattr(manager, 'tenant_uow', scoped)
+    try:
+        if stage == 'setup':
+            await read()
+        else:
+            with pytest.raises(type(failure)) as caught:
+                await read()
+            assert caught.value is failure
+        expected = [('ws', stage != 'overflow')]
+        if stage in ('setup', 'retry'):
+            expected.append(('ws', False))
+        assert checkouts == expected
+        assert operations == (['scoped'] if stage in ('setup', 'sql', 'exit') else [])
+        assert db._read_checkout.get() is None
+    finally:
+        await db.engine.dispose()
 
 
 @pytest.mark.asyncio

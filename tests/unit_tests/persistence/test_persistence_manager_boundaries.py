@@ -174,11 +174,17 @@ async def test_execute_async_commits_in_oss_mode_and_requires_a_scope_in_cloud_m
 
 
 @pytest.mark.asyncio
-async def test_workspace_read_grouping_preserves_scope_and_session_ownership(tmp_path):
+async def test_workspace_read_grouping_preserves_scope_and_session_ownership(tmp_path, monkeypatch):
     manager, engine = await _sqlite_manager(tmp_path)
     try:
         assert not manager.can_group_workspace_reads('a')
         manager.db.name = 'postgresql'
+        monkeypatch.delattr(engine.sync_engine.dialect, 'default_isolation_level')
+        assert not manager.can_group_workspace_reads('a')
+        monkeypatch.setattr(engine.sync_engine.dialect, 'default_isolation_level', 'READ COMMITTED', raising=False)
+        with monkeypatch.context() as patch:
+            patch.setattr(engine.sync_engine, 'get_execution_options', lambda: {'isolation_level': 'REPEATABLE READ'})
+            assert not manager.can_group_workspace_reads('a')
         assert manager.can_group_workspace_reads('a')
         async with manager.tenant_scope('a'):
             assert manager.can_group_workspace_reads('a')

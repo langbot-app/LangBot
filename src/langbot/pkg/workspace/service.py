@@ -270,7 +270,8 @@ class WorkspaceService:
 
         result = None
         try:
-            async with manager.tenant_uow(workspace_uuid) as uow:
+            transaction = manager.grouped_read_uow if pending is not None else manager.tenant_uow
+            async with transaction(workspace_uuid) as uow:
                 # Close the group before issuing the SELECT. Later checks must
                 # see a new snapshot, even when this query is still in flight.
                 if pending is not None:

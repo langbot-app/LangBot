@@ -82,6 +82,18 @@ includes response delivery. Streaming lifetime includes consumer time. Database 
 and scheduling. Measure database CPU separately. Scope connection time may include reconnect and ping. Commit and SQL
 may overlap connection hold time. A terminal monitoring retry is a separate attempt.
 
+For grouped PostgreSQL point reads, the task doing the lookup records `db.pending_setup` through
+transaction and Workspace setup, and `db.pending_exit` from result mapping through transaction exit.
+Other callers record `db.pending_wait` until publication and `db.waiter_wakeup` from publication
+until their coroutine resumes. These spans overlap the enclosing stage. Do not add them to SQL time.
+The independent Workspace binding group has its own `workspace.binding` span.
+
+The 100 ms `run_get_timing` warning measures the inner run handler. In a normal live self-read,
+`db_get_ms` includes the full `ledger.get` interval, including any wait for another reader.
+Inspect `workspace.binding`, `execution.authorize` and `execution.audit` under the parent
+`execution.invoke` separately. The handler's `audit_ms` covers only the admin-specific record.
+Compare warnings per successful Run and per lookup, and count physical SELECTs separately.
+
 ### Collection boundaries
 
 The SDK uses the existing log trace, Run and RPC sequence identifiers. It hashes identifiers before
