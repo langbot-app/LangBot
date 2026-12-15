@@ -10,6 +10,7 @@ on:
       - "src/langbot/pkg/plugin/**"
       - "src/langbot/pkg/workspace/**"
       - "scripts/build/generate_plugin_workspace_api.py"
+      - "scripts/gates/check_agent_mutations.py"
       - "pyproject.toml"
       - "uv.lock"
       - "src/langbot/pkg/agent/**"
@@ -123,6 +124,8 @@ jobs:
           uv pip check --python "$LOCALAGENT_TEST_PYTHON"
           "$LOCALAGENT_TEST_PYTHON" -c 'import json; from importlib.metadata import distribution; from pathlib import Path; sdk = distribution("langbot-plugin"); origin = json.loads(sdk.read_text("direct_url.json"))["url"]; assert origin == Path("../../../sdk").resolve().as_uri(), origin; print(sdk.version, origin)'
           "$LOCALAGENT_TEST_PYTHON" -m pytest --junitxml="$RUNNER_EVIDENCE_DIR/localagent-in-tree.xml"
+      - name: Prove LocalAgent rejects weakened cancellation and premature steering acknowledgement
+        run: '"$LOCALAGENT_TEST_PYTHON" ../../scripts/gates/check_agent_mutations.py delivery steering'
       - name: Test Runner RPC consumers with the in-tree SDK
         run: |
           uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" ../../sdk
