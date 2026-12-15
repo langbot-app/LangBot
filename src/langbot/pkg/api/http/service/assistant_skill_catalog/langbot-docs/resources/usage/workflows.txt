@@ -11,10 +11,10 @@ A workflow is a processor next to Chats, Agents and plugin processors. When a me
 
 ## Build and edit with AI
 Describe what you need; the Workspace assistant drafts the steps and saves them once you confirm.
-- **Create**: choose **Ask assistant** at the bottom right of the page and say "Build a workflow that welcomes new group members", or choose **Describe it to AI** in an empty workflow. The assistant first creates an empty, disabled workflow and opens it, then builds on the canvas while you watch. If you decline the result, the empty workflow stays and can be deleted.
+- **Create**: choose **Ask assistant** at the bottom right of the page and say "Build a workflow that welcomes new group members", or choose **Describe it to AI** in an empty workflow. The assistant first creates an empty workflow and opens it, then builds on the canvas while you watch. If you decline the result, the empty workflow stays and can be deleted.
 - **Edit**: choose **Edit with AI** in a workflow and say what to change. Steps you do not mention stay as they are. The assistant works on the saved version, so save your own edits first.
 The assistant checks the steps and simulates a run, then lists every step for you to confirm. For an edit, added, changed and removed steps are marked. Nothing is saved before you confirm.
-- A new workflow is saved **disabled**: try it with **Test run**, then enable it. Changing a workflow in use takes effect at once; the confirmation says so.
+- Workflows have no separate on/off switch: once a bot is bound to one and a message matches the bot's rules, it runs; schedule and webhook starts take effect when saved. Try it with **Test run** before binding it. Changing a workflow in use takes effect at once; the confirmation says so.
 - Passwords and tokens are never sent to the model. The assistant leaves empty secrets in **Workflow settings** for you to fill in.
 - The simulated run calls no model, API or platform; it only checks that the flow holds together. Use **Test run** to see real results.
 - One task runs for at most 40 rounds; choose **Continue** to go on.
@@ -144,5 +144,5 @@ In **Processors**, open an Agent and set **Concurrent runs**. Use 1 to run one r
 Additional runs wait in arrival order at Runner admission. Check the Agent’s run history for **Waiting in queue**. Debugging also shows the wait and lets you stop the run. Waiting counts toward the existing timeout. Separate server processes enforce their own limits.
 
 ## Run a workflow on a schedule
-An enabled workflow can receive text through its message start. The task collects the reply without sending a chat message. Tools, requests and writes execute for real. Check their permissions and effects first.
+A workflow can receive text through its message start. The task collects the reply without sending a chat message. Tools, requests and writes execute for real. Check their permissions and effects first.
 Plugins can submit a `workflow` action through `schedule.create` with `workflow_uuid` and a nonempty `input_text`. Optionally pass `updated_at` from `workflow.list` as `expected_updated_at` to stop execution after an edit. Omit bot, targets and explicit start IDs. Read the execution ID, answer and step summaries from the JSON in `schedule.runs` field `result_summary`.

@@ -105,7 +105,7 @@ def preview_service(bot, live_bot):
     app.message_policy_mgr = MessagePolicyManager(app)
     app.platform_mgr = SimpleNamespace(find_runtime_bot=Mock(return_value=live_bot))
     app.plugin_connector = SimpleNamespace(require_workspace_context=AsyncMock())
-    app.workflow_service = SimpleNamespace(get_workflow=AsyncMock(return_value={**WORKFLOW, 'is_enabled': True}))
+    app.workflow_service = SimpleNamespace(get_workflow=AsyncMock(return_value=WORKFLOW))
     service = BotService(app)
     service.get_bot = AsyncMock(return_value=bot)
     return service

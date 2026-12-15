@@ -64,7 +64,6 @@ export interface WorkflowDefinition {
   variables?: Record<string, unknown>;
   settings?: WorkflowSettings;
   triggers?: TriggerDefinition[];
-  is_enabled: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -174,7 +173,6 @@ export interface UpdateWorkflowRequest {
   variables?: Record<string, unknown>;
   settings?: WorkflowSettings;
   triggers?: TriggerDefinition[];
-  is_enabled?: boolean;
 }
 
 // 执行工作流请求

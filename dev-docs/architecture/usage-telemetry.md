@@ -30,7 +30,6 @@
   "deploy_tool_version": "0.4.1",       // 取 LANGBOT_DEPLOY_TOOL_VERSION，只接受 ^[0-9A-Za-z.+_-]{1,32}$，否则省略
   "lbctl_versions": ["0.4.1"],          // 本批次内见过的 lbctl UA 版本，最多 5 个
   "workflow_count": 3,                  // 工作流数量；无法得到时为 -1（2026-12 起）
-  "workflow_enabled_count": 2,          // 其中已启用的数量；无法得到时为 -1
   "workflow_table_count": 1,            // 工作流数据表数量；无法得到时为 -1
   "schedule_count": 4,                  // 未归档的定时任务数（成员、插件、工作流创建的，不含聊天提醒）；无法得到时为 -1（LANG-974 起）
   "schedule_active_count": 3,           // 其中正在运行（active、enabled、未手动暂停）的数量；无法得到时为 -1

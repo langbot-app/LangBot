@@ -5916,7 +5916,7 @@ const enUS = {
       share: 'Share to template market',
       useTitle: 'Use a workflow template',
       useHint:
-        'Creates a disabled workflow in this Workspace with models picked for you. Review it, then enable it.',
+        'Creates a workflow in this Workspace with models picked for you. Review it, then bind it to a bot.',
       createFromTemplate: 'Create workflow',
       created: 'Workflow “{{name}}” created',
       notFound: 'This template does not exist or was removed',

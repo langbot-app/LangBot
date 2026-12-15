@@ -548,7 +548,7 @@ class BotService:
             from ....workflow.triggers import accepts_event
 
             compatible = workflow is not None and accepts_event(workflow, event_type)
-            found = bool(workflow and workflow.get('is_enabled', True))
+            found = bool(workflow)
             return self._diagnostic_result(
                 matched=found and compatible,
                 binding=selected_binding,

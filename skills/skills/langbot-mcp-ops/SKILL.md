@@ -130,7 +130,7 @@ Manual runs do not send messages to a bot; nodes requiring an explicit bot fail.
 `session_type` is `person` or `group`. `list_workflow_runs(workflow_uuid, status?)` and
 `get_workflow_run(workflow_uuid, execution_uuid)` read saved runs with every step's inputs, outputs and error;
 runs of every trigger (message, command, event, schedule, webhook, called by another processor) also appear in
-`get_monitoring_executions` with `source: workflow`. `copy_workflow` makes a disabled copy without secrets;
+`get_monitoring_executions` with `source: workflow`. `copy_workflow` makes a copy without secrets;
 `delete_workflow` is refused while a bot routes to the workflow.
 Every save that changes the graph, name or timezone keeps a version (last 50): `list_workflow_versions`,
 `get_workflow_version(workflow_uuid, version)` and `restore_workflow_version` (the restored state is saved as
