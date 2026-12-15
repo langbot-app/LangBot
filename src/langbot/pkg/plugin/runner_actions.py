@@ -88,7 +88,13 @@ def register(h):
 
         try:
             stage_started = time.perf_counter()
-            run = await store.get_run(str(target_run_id))
+            # Only live self-reads have a trusted workspace on both the
+            # envelope and the session. Recovery and admin reads stay independent.
+            workspace = getattr(getattr(h, 'current_action_context', None), 'workspace_uuid', None)
+            if not is_admin and run_id == target_run_id and workspace and session.get('workspace_id') == workspace:
+                run = await store.get_run(str(run_id), manager=h.ap.persistence_mgr, workspace_uuid=workspace)
+            else:
+                run = await store.get_run(str(target_run_id))
             timing['db_get_ms'] = (time.perf_counter() - stage_started) * 1000
             if not run:
                 return handler.ActionResponse.error(message=f'Run {target_run_id} not found')

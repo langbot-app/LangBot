@@ -171,6 +171,8 @@ def classify(paths):
                 lanes |= ALL - {'production_image'}
         elif path in {'pyproject.toml', 'uv.lock', 'pytest.ini', 'run_tests.sh', 'Makefile'}:
             lanes |= ALL - {'docs', 'workflows'}
+        elif under(path, 'renderer/', 'src/langbot/pkg/render/'):
+            lanes |= {'core', 'permissions', 'plugin_identity'}
         elif under(path, 'sdk/'):
             lanes |= CORE_BOUNDARIES | {'compatibility', 'plugins', 'packaging'}
         elif under(path, 'plugins/'):

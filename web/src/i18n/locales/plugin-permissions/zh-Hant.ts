@@ -20,6 +20,7 @@ export default {
   revoke: '撤銷',
   dangerous: '危險操作',
   sendsMessages: '可傳送機器人訊息',
+  sameAs: '等同於工作區操作 {{operations}}',
   requires: '需要 {{permissions}}',
   review: '審閱',
   reviewLabel: '審閱權限',

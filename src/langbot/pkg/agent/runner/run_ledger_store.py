@@ -8,10 +8,10 @@ import typing
 import uuid
 
 import sqlalchemy
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import defer, sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
+from ...persistence.pending_reads import UNGROUPED, read_pending, workspace_lookup
 from ...utils import perf
 from ...persistence.dialect import PersistenceWriteTimeoutError, is_unique_violation, reserve_write_lock
 from ...persistence.repositories import run_ledger
@@ -123,6 +123,13 @@ def _claim_is_active(
     return lease_expires_at is not None and lease_expires_at > now
 
 
+_RUN_READ = sqlalchemy.select(
+    AgentRun.run_id,
+    *(c for c in AgentRun.__table__.columns if c.key not in {'run_id', 'authorization_json', 'claim_token'}),
+)
+_PENDING_RUNS = workspace_lookup(_RUN_READ, AgentRun.workspace_id, AgentRun.run_id)
+
+
 class RunLedgerStore:
     """Store for Host-owned run lifecycle and result event facts."""
 
@@ -130,7 +137,7 @@ class RunLedgerStore:
 
     def __init__(self, engine: AsyncEngine):
         self.engine = engine
-        self._session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def _run_write_tx(self, operation, *, operation_name):
         return await run_write_transaction(
@@ -861,19 +868,22 @@ class RunLedgerStore:
             inflight_hub.notify_run(run_id, event_type)
         return self._run_to_dict(run) if run is not None else None
 
-    async def get_run(self, run_id: str) -> dict[str, typing.Any] | None:
+    async def get_run(
+        self, run_id: str, *, manager=None, workspace_uuid: str | None = None
+    ) -> dict[str, typing.Any] | None:
         """Get one run by run_id."""
         with perf.span('ledger.get', run_id=run_id):
             perf.sample_ready_delay()
-            async with self._session_factory() as session:
-                row = await session.scalar(
-                    sqlalchemy.select(AgentRun)
-                    .options(
-                        defer(AgentRun.authorization_json, raiseload=True), defer(AgentRun.claim_token, raiseload=True)
-                    )
-                    .where(AgentRun.run_id == run_id)
-                )
-                return self._run_to_dict(row) if row is not None else None
+            row = UNGROUPED
+            if workspace_uuid is not None and manager is not None:
+                row = await read_pending(manager, workspace_uuid, _PENDING_RUNS, run_id, ledger_engine=self.engine)
+            if row is UNGROUPED:
+                statement = _RUN_READ.where(AgentRun.run_id == run_id)
+                if workspace_uuid is not None:
+                    statement = statement.where(AgentRun.workspace_id == workspace_uuid)
+                async with self._session_factory() as session:
+                    row = (await session.execute(statement)).first()
+            return self._run_to_dict(row) if row is not None else None
 
     async def get_cancel_reason(self, run_id: str) -> str | None:
         """Read a fresh cancellation marker without hydrating the whole run."""

@@ -16,6 +16,7 @@ from langbot.pkg.api.application.plugin_capabilities import (
     CAPABILITY_ACTIONS,
     CAPABILITY_PERMISSIONS,
     CONTEXT_ACTIONS,
+    COMPATIBILITY_DEFAULT_GRANTS,
     LEGACY_CAPABILITIES,
 )
 from langbot.pkg.api.application.plugin_permissions import (
@@ -431,6 +432,102 @@ async def test_run_get_reads_only_live_enabled_flag_for_this_workspace(app):
 
 
 @pytest.mark.asyncio
+async def test_run_get_coalesces_live_checks_without_reusing_revoked_access(app, monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from langbot.pkg.api.application.plugin_permissions import authorize_action
+    from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
+    from langbot.pkg.entity.persistence.plugin import PluginSetting
+    from langbot.pkg.operation_trace import service as trace
+    from langbot.pkg.persistence.mgr import PersistenceManager
+
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    manager = app.persistence_mgr = PersistenceManager(app)
+    manager.db = SimpleNamespace(name='postgresql', get_engine=lambda: engine)
+    monkeypatch.setattr(trace, '_global_enabled', False)
+    service = trace.WorkspaceSettingsService(app)
+    tenant_uow = manager.tenant_uow
+
+    @asynccontextmanager
+    async def checkout(workspace):
+        # Yield during checkout as PostgreSQL does, then execute the real queries on SQLite.
+        await asyncio.sleep(0)
+        async with tenant_uow(workspace) as uow:
+            yield uow
+
+    async def check(installation_uuid):
+        binding = SimpleNamespace(workspace_uuid='ws', installation_uuid=installation_uuid)
+        async with manager.tenant_scope('ws'):
+            try:
+                await authorize_action(app, binding, PluginToRuntimeAction.RUN_GET.value, {})
+            except ApplicationAPIException as exc:
+                return exc.error.status_code
+            return 200
+
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(PluginSetting.__table__.create)
+            await conn.run_sync(WorkspaceMetadata.__table__.create)
+            await conn.execute(
+                sa.insert(PluginSetting),
+                [dict(workspace_uuid='ws', installation_uuid=k, plugin_author='a', plugin_name=k) for k in ('a', 'b')],
+            )
+        monkeypatch.setattr(engine.sync_engine.dialect, 'default_isolation_level', 'READ COMMITTED')
+        monkeypatch.setattr(manager, 'tenant_uow', checkout)
+        reads = []
+
+        @sa.event.listens_for(engine.sync_engine, 'before_cursor_execute')
+        def capture(conn, cursor, sql, params, ctx, many):
+            if sql.startswith('SELECT'):
+                reads.append(sql)
+
+        async def verify(expected, level):
+            reads.clear()
+            assert await asyncio.gather(check('a'), check('b'), check('missing')) == [expected, 200, 404]
+            assert len(reads) == 1
+            levels = await asyncio.gather(service.get_configured_level('ws'), service.get_configured_level('ws'))
+            assert levels == [level, level]
+            assert len(reads) == 2
+
+        await verify(200, trace.OPERATION_LEVEL_NONE)
+        async with engine.begin() as conn:
+            revoke = sa.update(PluginSetting).where(PluginSetting.installation_uuid == 'a').values(enabled=False)
+            await conn.execute(revoke)
+            await conn.execute(
+                sa.insert(WorkspaceMetadata).values(
+                    workspace_uuid='ws', key=trace.OPERATION_LEVEL_KEY, value=str(trace.OPERATION_LEVEL_READ)
+                )
+            )
+        await verify(403, trace.OPERATION_LEVEL_READ)
+
+        # Reuse the same query across differently sized batches and scopes.
+        key = trace.OPERATION_LEVEL_KEY
+        read = manager.read_workspace_metadata
+        level = str(trace.OPERATION_LEVEL_READ)
+        async with engine.begin() as conn:
+            await conn.execute(sa.insert(WorkspaceMetadata).values(workspace_uuid='other', key=key, value='other'))
+        reads.clear()
+        assert await asyncio.gather(read('ws', key), read('ws', 'missing')) == [level, None]
+        assert len(reads) == 1
+        assert await read('other', key) == 'other'
+        assert await read('ws', key) == level
+        async with manager.tenant_uow('ws') as uow:
+            # An active transaction must see its own uncommitted edit.
+            await uow.execute(
+                sa.update(WorkspaceMetadata)
+                .where(WorkspaceMetadata.workspace_uuid == 'ws', WorkspaceMetadata.key == key)
+                .values(value='new')
+            )
+            assert await read('ws', key) == 'new'
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_protocol_capabilities_and_cross_workspace_bot_are_enforced(app, monkeypatch):
     from langbot.pkg.api.application import plugin_permissions
 
@@ -590,3 +687,15 @@ async def test_websocket_proxy_bot_still_requires_the_send_capability(app, monke
             app, binding, PluginToRuntimeAction.SEND_MESSAGE.value, {'bot_uuid': 'websocket-proxy-bot'}
         )
     assert error.value.error.details['denied_capabilities'] == ['bot.message.send']
+
+
+def test_every_capability_is_plugin_native_or_a_workspace_alias():
+    from langbot.pkg.api.application.plugin_capabilities import (
+        PLUGIN_NATIVE_CAPABILITIES,
+        WORKSPACE_ALIAS_CAPABILITIES,
+    )
+
+    aliases = set(WORKSPACE_ALIAS_CAPABILITIES)
+    assert not PLUGIN_NATIVE_CAPABILITIES & aliases
+    assert PLUGIN_NATIVE_CAPABILITIES | aliases == set(CAPABILITY_PERMISSIONS)
+    assert LEGACY_CAPABILITIES is COMPATIBILITY_DEFAULT_GRANTS

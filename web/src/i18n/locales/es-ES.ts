@@ -333,6 +333,11 @@ const esES = {
     saveFailed: 'No se pudo guardar el idioma',
   },
   workspaceSettings: {
+    services: {
+      title: 'Servicios',
+      description:
+        'Servicios externos que usa este espacio de trabajo, como la búsqueda web',
+    },
     preferences: 'Preferencias',
     seats: '{{used}} / {{max}} puestos',
     memberCount: '{{count}} miembros',
@@ -343,7 +348,8 @@ const esES = {
     },
     members: {
       title: 'Miembros',
-      description: 'Invita a personas y elige qué puede hacer cada una',
+      description:
+        'Servicios externos que usa este espacio de trabajo, como la búsqueda web y el renderizado de mensajes',
     },
     sandbox: {
       title: 'Entorno de ejecución',
@@ -425,6 +431,84 @@ const esES = {
     keepHelp:
       'Las conversaciones y los registros antiguos se eliminan cada hora.',
     exportLabel: 'Exportar registros',
+  },
+  renderTemplate: {
+    label: 'Plantilla',
+    builtIn: 'Integrada',
+    custom: 'Personalizada',
+    reset: 'Restaurar la plantilla integrada',
+    help: 'Variables: {{variables}}. Las páginas no ejecutan JavaScript ni cargan recursos externos; las plantillas de altura fija no se dividen en páginas.',
+  },
+  workspaceServices: {
+    loadFailed: 'No se pudo cargar la configuración de servicios',
+    saved: 'Guardado',
+    saveFailed: 'No se pudo guardar',
+    saveBeforeTest: 'Guarda antes de probar',
+    testButton: 'Probar',
+    search: {
+      title: 'Búsqueda web',
+      description:
+        'El servicio que usan el asistente, los Agents y los flujos de trabajo para buscar en la web',
+      provider: 'Servicio de búsqueda',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp:
+        'Requiere una cuenta de LangBot; cada búsqueda consume créditos',
+      deepseekHelp:
+        'Usa la clave de API de DeepSeek propia del espacio de trabajo; no consume créditos de LangBot',
+      apiKey: 'Clave de API',
+      apiKeyHelp: 'Tu clave de API de la plataforma DeepSeek',
+      apiKeySaved:
+        'Hay una clave guardada; si escribes una nueva, la reemplaza',
+      apiKeyKeep: 'Déjalo vacío para conservarla',
+      test: 'Probar conexión',
+      testHelp: 'Hace una búsqueda real con la configuración guardada',
+      testSpaceHelp:
+        'Hace una búsqueda real con la configuración guardada y consume los créditos de una búsqueda',
+      testPassed: 'El servicio de búsqueda funciona',
+      testFailed: 'La prueba falló',
+    },
+    render: {
+      title: 'Renderizado de mensajes',
+      description:
+        'El servicio que usan la conversión de mensajes del bot, los flujos de trabajo y los plugins para convertir texto o HTML en imágenes',
+      provider: 'Servicio de renderizado',
+      auto: 'Automático',
+      space: 'LangBot Space',
+      custom: 'Autoalojado',
+      off: 'Desactivado',
+      autoHelp:
+        'Usa el renderizador de la instancia si hay uno configurado; si no, Space cuando hay una cuenta de LangBot iniciada',
+      spaceHelp:
+        'Renderiza a través de la pasarela de LangBot Models; cada imagen consume 0,01 créditos y requiere una cuenta de LangBot',
+      customHelp:
+        'Usa tu propio langbot-renderer, como el que inicia docker compose --profile all',
+      offHelp:
+        'Sin servicio de renderizado: el texto a imagen usa el dibujo integrado y el renderizado HTML no está disponible',
+      url: 'URL del servicio',
+      urlHelp: 'URL base del renderizador, sin /v1/render',
+      token: 'Token de acceso',
+      tokenHelp: 'Obligatorio si el renderizador define RENDERER_TOKEN',
+      tokenSaved:
+        'Hay un token guardado; cambiar la URL o escribir uno nuevo lo reemplaza',
+      tokenOptional: 'Opcional',
+      test: 'Probar conexión',
+      testSpaceHelp:
+        'Renderiza una imagen pequeña con Space y consume 0,01 créditos',
+      testCustomHelp: 'Llama a /healthz del servicio guardado',
+      testOffHelp:
+        'No hay ningún servicio que probar mientras está desactivado',
+      testPassed: 'El servicio de renderizado funciona',
+      testFailed: 'La prueba falló',
+      errors: {
+        needsAccount:
+          'Inicia sesión con una cuenta de LangBot en Cuenta para renderizar con Space',
+        noCredits: 'La cuenta de LangBot no tiene créditos suficientes',
+        unavailable:
+          'El servicio de renderizado no está disponible; revisa la URL o inténtalo más tarde',
+        unauthorized: 'El servicio de renderizado rechazó el token de acceso',
+      },
+    },
   },
   workspaceTimezone: {
     label: 'Zona horaria del espacio de trabajo',
@@ -2021,18 +2105,29 @@ const esES = {
           wait: 'Esperar',
         },
         long: {
-          title: 'Texto largo',
+          title: 'Conversión de mensajes',
           none: 'Sin cambios',
           summary: 'Más de {{threshold}} caracteres: {{strategy}}',
+          summaryAll: 'Todas las respuestas de texto: {{strategy}}',
           when: 'Más de',
-          chars: 'caracteres:',
+          chars: 'caracteres',
+          zeroMeansAll: '0 convierte todas las respuestas de texto',
           strategy: {
             none: 'Sin cambios',
-            forward: 'Reenvío combinado',
             image: 'Imagen',
+            html: 'Plantilla HTML',
+            forward: 'Reenvío combinado',
           },
-          font: 'Ruta de la fuente de la imagen',
-          fontPlaceholder: 'Vacío para la fuente predeterminada',
+          hint: {
+            image:
+              'Convierte el Markdown de la respuesta en una tarjeta de imagen con el servicio de renderizado de la configuración del espacio de trabajo',
+            html: 'Convierte la respuesta en imagen con una plantilla HTML que puedes reemplazar',
+            forward:
+              'Envía un mensaje de reenvío combinado; algunas plataformas no lo admiten',
+          },
+          font: 'Ruta de fuente de respaldo',
+          fontPlaceholder:
+            'Se usa en el dibujo integrado si el servicio de renderizado no está disponible; vacío para la fuente predeterminada',
         },
         errors: {
           title: 'Si algo falla',
@@ -5254,6 +5349,7 @@ const esES = {
   settingsDialog: {
     title: 'Configuración',
     nav: {
+      services: 'Servicios',
       workspace: 'Espacio de trabajo',
       operationTrace: 'Registro',
       alerts: 'Alertas',
@@ -6001,6 +6097,7 @@ const esES = {
       loop: 'Bucle',
       delay: 'Esperar',
       table: 'Tabla de datos',
+      convert: 'Conversión de mensajes',
     },
     stepDesc: {
       start: 'Cuándo se ejecuta este flujo',
@@ -6031,6 +6128,7 @@ const esES = {
       loop: 'Ejecuta los pasos siguientes una vez por cada elemento de una lista',
       delay: 'Hace una pausa y luego continúa',
       table: 'Añade, busca, actualiza o elimina filas de una tabla de datos',
+      convert: 'Convierte texto o HTML en imágenes',
     },
     picker: {
       search: 'Buscar pasos',
@@ -6080,6 +6178,7 @@ const esES = {
       is_group: 'Es grupo',
       group_id: 'ID del grupo',
       platform: 'Plataforma',
+      image: 'Primera imagen',
       images: 'Imágenes',
       voice: 'Voz',
       args: 'Argumentos',
@@ -6471,6 +6570,18 @@ const esES = {
       codeHint: 'Se ejecuta en el sandbox hasta 10 s; devuelve un dict',
       outputs: 'Resultados',
       outputsHint: 'Claves del dict devuelto para usarlas después',
+    },
+    convert: {
+      mode: 'Conversión',
+      modes: {
+        text_image: 'Texto a imagen',
+        html: 'Renderizar HTML',
+      },
+      inputText: 'Texto a convertir',
+      inputHtml: 'HTML a renderizar',
+      hint: 'Usa el image del resultado como imagen en un paso de respuesta. Si falla, text contiene el original para responder igualmente. Con LangBot Space cada imagen consume 0,01 créditos.',
+      width: 'Ancho',
+      widthHint: 'Ancho de página en píxeles CSS; 800 por defecto',
     },
     tts: {
       text: 'Texto a leer',

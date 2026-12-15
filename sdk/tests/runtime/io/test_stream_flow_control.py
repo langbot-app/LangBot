@@ -32,10 +32,11 @@ class LinkedConnection(ProtocolConnection):
 
 
 @contextlib.asynccontextmanager
-async def pair():
+async def pair(*, inline=False):
     left, right = LinkedConnection(), LinkedConnection()
     left.peer, right.peer = right, left
     consumer, producer = Handler(left), Handler(right)
+    producer.inline_small_messages = inline
     tasks = [asyncio.create_task(consumer.run()), asyncio.create_task(producer.run())]
     try:
         yield consumer, producer
@@ -48,8 +49,9 @@ async def pair():
 
 
 @pytest.mark.asyncio
-async def test_slow_stream_is_bounded_and_does_not_block_other_calls():
-    async with pair() as (consumer, producer):
+@pytest.mark.parametrize("inline", [False, True])
+async def test_slow_stream_is_bounded_and_does_not_block_other_calls(inline):
+    async with pair(inline=inline) as (consumer, producer):
         produced = 0
 
         @producer.action(Action.STREAM)
@@ -84,9 +86,10 @@ async def test_slow_stream_is_bounded_and_does_not_block_other_calls():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("inline", [False, True])
 @pytest.mark.parametrize("mode", ["close", "cancel", "timeout", "oversize"])
-async def test_failed_or_closed_consumer_closes_provider(mode):
-    async with pair() as (consumer, producer):
+async def test_failed_or_closed_consumer_closes_provider(mode, inline):
+    async with pair(inline=inline) as (consumer, producer):
         closed = asyncio.Event()
 
         @producer.action(Action.STREAM)
@@ -119,11 +122,13 @@ async def test_failed_or_closed_consumer_closes_provider(mode):
                     await pending
         await asyncio.wait_for(closed.wait(), 1)
         assert consumer.resp_queues == {}
+        assert producer._stream_senders == {}
 
 
 @pytest.mark.asyncio
-async def test_ack_cannot_release_another_workspace_stream():
-    async with pair() as (consumer, producer):
+@pytest.mark.parametrize("inline", [False, True])
+async def test_ack_cannot_release_another_workspace_stream(inline):
+    async with pair(inline=inline) as (consumer, producer):
         context = ActionContext(
             instance_uuid="instance", workspace_uuid="a", placement_generation=1
         )
@@ -147,6 +152,7 @@ async def test_ack_cannot_release_another_workspace_stream():
         )
         assert result == {"accepted": False}
         assert sender.acknowledged == 0
+        assert sender.sent <= STREAM_WINDOW
         with pytest.raises(ActionCallError, match="Invalid stream acknowledgement"):
             await consumer.call_action(
                 CommonAction.STREAM_ACK,

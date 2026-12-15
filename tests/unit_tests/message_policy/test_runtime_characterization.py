@@ -273,17 +273,15 @@ async def test_send_notice_after_plugin_reply_chain_uses_plain_reply():
 
 
 @pytest.mark.asyncio
-async def test_initialize_long_text_rejects_unknown_strategy_and_falls_back_without_font():
+async def test_initialize_conversion_rejects_unknown_strategy_but_remote_render_needs_no_local_font():
     runtime_instance = runtime()
-    runtime_instance.policy['output']['long-text-processing']['strategy'] = 'unknown'
+    runtime_instance.policy['output']['message-conversion']['strategy'] = 'unknown'
     with pytest.raises(ValueError, match='Long message processing strategy not found'):
         await runtime_instance._initialize_long_text()
 
-    runtime_instance.policy['output']['long-text-processing'].update(
-        {'strategy': 'image', 'font-path': '/missing/font'}
-    )
+    runtime_instance.policy['output']['message-conversion'].update({'strategy': 'image', 'font-path': '/missing/font'})
     await runtime_instance._initialize_long_text()
-    assert runtime_instance.policy['output']['long-text-processing']['strategy'] == 'forward'
+    assert runtime_instance.policy['output']['message-conversion']['strategy'] == 'image'
 
 
 @pytest.mark.asyncio

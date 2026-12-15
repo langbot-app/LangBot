@@ -123,6 +123,25 @@ application code processing a yielded value.
 
 The runtime protocol is a bidirectional action RPC protocol over stdio or WebSocket. It is implemented by `runtime/io/handler.py` and data models under `entities/io/`.
 
+Core opts into inline JSON decoding and envelope validation for ASCII text
+messages up to 4 KiB on its Runtime control WebSocket. The reader yields
+after each such message, including malformed input. Larger or non-ASCII
+messages keep the bounded executor path. Other connections retain their
+existing codec policy. This changes neither the wire format nor the
+admission, installation binding, stream credit or cancellation checks.
+
+On the same connection, Core can encode a plain `ActionResponse` inline when a
+bounded walk fits the 4 KiB budget, including JSON escaping, field names and
+per-node work. This path reuses the standard serializer and yields before
+sending. Requests, custom models, deep or oversized values and reserved
+transport-control work retain their original executor paths.
+
+Opt-in local diagnostics can also record process intervals independently of
+request sampling. `utils.perf.record_process` takes a wall-clock start time and
+duration in nanoseconds and never inherits a Run, trace or parent span. Core
+uses this for full GC pauses and observation windows. Older SDKs still support
+request tracing without these process intervals.
+
 Request shape:
 
 ```json

@@ -4,8 +4,12 @@ import asyncio
 import contextlib
 import gc
 import math
+import threading
 import time
 import typing
+from collections import deque
+
+from . import perf
 
 
 # Freezing is off by default: Core periodically replaces large startup
@@ -15,6 +19,92 @@ import typing
 DEFAULT_FREEZE_AFTER_SECONDS = 0.0
 DEFAULT_COLLECT_INTERVAL_SECONDS = 1800.0
 SLOW_COLLECTION_LOG_SECONDS = 0.5
+
+
+class _CollectionMonitor:
+    """Track process GC even when periodic maintenance is off."""
+
+    def __init__(self) -> None:
+        self.generations = [dict(collections=0, collected=0, uncollectable=0, total_ns=0, max_ns=0) for _ in range(3)]
+        self.maintenance_thread: int | None = None
+        self._started = 0
+        self._since = 0
+        self._timer: asyncio.TimerHandle | None = None
+        self._pauses: deque[tuple[int, int, str]] = deque(maxlen=64)
+        self._lost = False
+
+    def start(self) -> None:
+        if self._observe in gc.callbacks:
+            return
+        loop = asyncio.get_running_loop() if perf.enabled() and perf.record_process is not None else None
+        gc.callbacks.append(self._observe)
+        if loop is not None:
+            self._since = time.time_ns()
+            self._timer = loop.call_later(1, self._flush)
+
+    def stop(self) -> None:
+        if self._observe in gc.callbacks:
+            gc.callbacks.remove(self._observe)
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+            self._flush()
+            self._since = 0
+
+    def _observe(self, phase: str, info: dict[str, int]) -> None:
+        # GC can interrupt any thread, even the recorder while holding its lock.
+        # Never log, submit spans or schedule work from inside this callback.
+        now = time.perf_counter_ns()
+        if phase == 'start':
+            self._started = now
+            return
+        generation = info['generation']
+        if not self._started or generation not in (0, 1, 2):
+            return
+        elapsed = now - self._started
+        stats = self.generations[generation]
+        stats['collections'] += 1
+        stats['collected'] += info['collected']
+        stats['uncollectable'] += info['uncollectable']
+        stats['total_ns'] += elapsed
+        stats['max_ns'] = max(stats['max_ns'], elapsed)
+        if generation == 2 and self._since:
+            operation = 'maintenance' if self.maintenance_thread == threading.get_ident() else 'gen2'
+            if len(self._pauses) == self._pauses.maxlen:
+                self._lost = True
+            self._pauses.append((time.time_ns(), elapsed, operation))
+        self._started = 0
+
+    def _flush(self) -> None:
+        # Adjacent windows share one wall-clock endpoint. Measuring each offset
+        # afresh when emitting spans can manufacture gaps under load.
+        end = time.time_ns()
+        record = perf.record_process
+        if record is None:
+            return
+        # An emission can itself trigger a collection. Leave it for the next interval.
+        while self._pauses and self._pauses[0][0] <= end:
+            stop, duration, operation = self._pauses.popleft()
+            if not record('gc.pause', stop - duration, duration_ns=duration, operation=operation):
+                self._lost = True
+        outcome = 'incomplete' if self._lost else 'ok'
+        self._lost = False
+        record('gc.coverage', self._since, duration_ns=end - self._since, outcome=outcome)
+        self._since = end
+        if self._timer is not None:
+            self._timer = asyncio.get_running_loop().call_later(1, self._flush)
+
+    def snapshot(self) -> dict[str, dict[str, int | float]]:
+        return {
+            f'gen{gen}': {
+                'collections_total': stats['collections'],
+                'collected_total': stats['collected'],
+                'uncollectable_total': stats['uncollectable'],
+                'duration_ms_total': stats['total_ns'] / 1e6,
+                'max_duration_ms': stats['max_ns'] / 1e6,
+            }
+            for gen, stats in enumerate(self.generations)
+        }
 
 
 class GarbageCollectionMaintainer:
@@ -60,6 +150,7 @@ class GarbageCollectionMaintainer:
         self._last_collected = 0
         self._last_duration_ms = 0.0
         self._max_duration_ms = 0.0
+        self._monitor = _CollectionMonitor()
 
     @staticmethod
     def _non_negative(value: typing.Any, name: str) -> float:
@@ -79,11 +170,13 @@ class GarbageCollectionMaintainer:
     def start(self) -> None:
         """Start maintenance on the current event loop; repeated calls are safe."""
 
+        self._monitor.start()
         if self.running or not self.enabled:
             return
         self._task = asyncio.create_task(self._run(), name='gc-maintenance')
 
     async def stop(self) -> None:
+        self._monitor.stop()
         task = self._task
         self._task = None
         if task is None:
@@ -102,7 +195,11 @@ class GarbageCollectionMaintainer:
 
     def collect_once(self) -> int:
         started = time.perf_counter()
-        collected = int(self._collect(2))
+        self._monitor.maintenance_thread = threading.get_ident()
+        try:
+            collected = int(self._collect(2))
+        finally:
+            self._monitor.maintenance_thread = None
         duration_ms = (time.perf_counter() - started) * 1000
         self._collections_total += 1
         self._collected_total += collected
@@ -151,4 +248,5 @@ class GarbageCollectionMaintainer:
             'max_duration_ms': self._max_duration_ms,
             'freeze_after_seconds': self.freeze_after_seconds,
             'collect_interval_seconds': self.collect_interval_seconds,
+            'process': self._monitor.snapshot(),
         }

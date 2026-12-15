@@ -336,6 +336,11 @@ const jaJP = {
     saveFailed: '言語設定の保存に失敗しました',
   },
   workspaceSettings: {
+    services: {
+      title: 'サービス',
+      description:
+        'ワークスペースが呼び出す外部サービス（Web 検索やメッセージのレンダリングなど）',
+    },
     preferences: '基本設定',
     seats: '{{used}} / {{max}} 席使用中',
     memberCount: 'メンバー {{count}} 人',
@@ -425,6 +430,80 @@ const jaJP = {
     exportFailed: 'エクスポートに失敗しました',
     keepHelp: '期限を過ぎた会話と記録は 1 時間ごとに削除されます。',
     exportLabel: '記録をエクスポート',
+  },
+  renderTemplate: {
+    label: 'テンプレート',
+    builtIn: '組み込み',
+    custom: 'カスタム',
+    reset: '組み込みテンプレートに戻す',
+    help: '使える変数：{{variables}}。ページでは JS は実行されず、外部リソースも読み込めません。高さ固定のテンプレートは自動でページ分割されません。',
+  },
+  workspaceServices: {
+    loadFailed: 'サービス設定を読み込めませんでした',
+    saved: '保存しました',
+    saveFailed: '保存できませんでした',
+    saveBeforeTest: 'テストの前に保存してください',
+    testButton: 'テスト',
+    search: {
+      title: 'Web 検索',
+      description: 'アシスタント、Agent、ワークフローが Web 検索に使うサービス',
+      provider: '検索サービス',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'LangBot アカウントが必要で、検索ごとにクレジットを消費します',
+      deepseekHelp:
+        'ワークスペース独自の DeepSeek API キーを使い、LangBot クレジットは消費しません',
+      apiKey: 'API キー',
+      apiKeyHelp: 'DeepSeek プラットフォームの API キー',
+      apiKeySaved: 'キーは保存済みです。新しいキーを入力すると置き換わります',
+      apiKeyKeep: '空欄のままなら変更しません',
+      test: '接続テスト',
+      testHelp: '保存済みの設定で実際に 1 回検索します',
+      testSpaceHelp:
+        '保存済みの設定で実際に 1 回検索し、1 回分のクレジットを消費します',
+      testPassed: '検索サービスは利用可能です',
+      testFailed: 'テストに失敗しました',
+    },
+    render: {
+      title: 'メッセージのレンダリング',
+      description:
+        'ボットのメッセージ変換、ワークフロー、プラグインがテキストや HTML を画像にするときに使うサービス',
+      provider: 'レンダリングサービス',
+      auto: '自動',
+      space: 'LangBot Space',
+      custom: 'セルフホスト',
+      off: 'オフ',
+      autoHelp:
+        'インスタンスにレンダラーが設定されていればそれを使い、なければ LangBot アカウントにログインしている場合に Space を使います',
+      spaceHelp:
+        'LangBot Models ゲートウェイでレンダリングし、画像 1 枚ごとに 0.01 クレジットを消費します。LangBot アカウントが必要です',
+      customHelp:
+        '自分でデプロイした langbot-renderer（docker compose --profile all で起動したものなど）を使います',
+      offHelp:
+        'レンダリングサービスを使いません。テキストの画像化は組み込みの描画になり、HTML のレンダリングは使えません',
+      url: 'サービス URL',
+      urlHelp: 'レンダラーのベース URL（/v1/render は含めない）',
+      token: 'アクセストークン',
+      tokenHelp: 'レンダラーで RENDERER_TOKEN を設定している場合に入力します',
+      tokenSaved:
+        'トークンは保存済みです。URL を変えるか新しいトークンを入力すると置き換わります',
+      tokenOptional: '任意',
+      test: '接続テスト',
+      testSpaceHelp:
+        'Space で小さな画像を 1 枚レンダリングし、0.01 クレジットを消費します',
+      testCustomHelp: '保存済みサービスの /healthz を呼び出します',
+      testOffHelp: 'オフの間はテストするサービスがありません',
+      testPassed: 'レンダリングサービスは利用可能です',
+      testFailed: 'テストに失敗しました',
+      errors: {
+        needsAccount:
+          'Space でレンダリングするには「アカウント」で LangBot アカウントにログインしてください',
+        noCredits: 'LangBot アカウントのクレジットが不足しています',
+        unavailable:
+          'レンダリングサービスを利用できません。URL を確認するか、しばらくしてから再試行してください',
+        unauthorized: 'レンダリングサービスがアクセストークンを拒否しました',
+      },
+    },
   },
   workspaceTimezone: {
     label: 'ワークスペースのタイムゾーン',
@@ -1995,18 +2074,29 @@ const jaJP = {
           wait: '待機',
         },
         long: {
-          title: '長文',
-          none: 'そのまま',
+          title: 'メッセージ変換',
+          none: '変換しない',
           summary: '{{threshold}} 文字を超えたら{{strategy}}',
+          summaryAll: 'すべてのテキスト返信を{{strategy}}',
           when: '',
-          chars: '文字を超えたら',
+          chars: '文字を超えたら変換',
+          zeroMeansAll: '0 にするとすべてのテキスト返信を変換します',
           strategy: {
-            none: 'そのまま',
-            forward: 'まとめて転送',
+            none: '変換しない',
             image: '画像に変換',
+            html: 'HTML テンプレートで描画',
+            forward: '転送メッセージにまとめる',
           },
-          font: '画像のフォントパス',
-          fontPlaceholder: '空欄で既定のフォント',
+          hint: {
+            image:
+              '返信の Markdown をカード画像にします。ワークスペース設定のレンダリングサービスを使います',
+            html: 'HTML テンプレートで返信を画像にします。テンプレートは置き換えられます',
+            forward:
+              '転送メッセージにまとめます。対応していないプラットフォームもあります',
+          },
+          font: '予備フォントのパス',
+          fontPlaceholder:
+            'レンダリングサービスが使えないときの組み込み描画用。空欄なら既定のフォント',
         },
         errors: {
           title: 'エラー時',
@@ -5188,6 +5278,7 @@ const jaJP = {
   settingsDialog: {
     title: '設定',
     nav: {
+      services: 'サービス',
       workspace: 'ワークスペース',
       operationTrace: '操作ログ',
       alerts: 'アラート',
@@ -5916,6 +6007,7 @@ const jaJP = {
       loop: 'ループ',
       delay: '待機',
       table: 'データテーブル',
+      convert: 'メッセージ変換',
     },
     stepDesc: {
       start: 'この流れが実行される条件',
@@ -5945,6 +6037,7 @@ const jaJP = {
       loop: 'リストの項目ごとに、後続のステップを1回ずつ実行します',
       delay: 'しばらく待ってから続行します',
       table: 'データテーブルの行を追加・検索・更新・削除します',
+      convert: 'テキストや HTML を画像にする',
     },
     picker: {
       search: '手順を検索',
@@ -5995,6 +6088,7 @@ const jaJP = {
       is_group: 'グループか',
       group_id: 'グループ ID',
       platform: 'プラットフォーム',
+      image: '最初の画像',
       images: '画像',
       voice: '音声',
       args: 'コマンド引数',
@@ -6385,6 +6479,18 @@ const jaJP = {
       codeHint: 'サンドボックスで最大10秒実行。dict を return します',
       outputs: '結果の項目',
       outputsHint: '返す dict のキー。後の手順で挿入できます',
+    },
+    convert: {
+      mode: '変換方法',
+      modes: {
+        text_image: 'テキストを画像に',
+        html: 'HTML をレンダリング',
+      },
+      inputText: '変換するテキスト',
+      inputHtml: 'レンダリングする HTML',
+      hint: '結果の image は「メッセージを返信」の画像に使えます。失敗した場合は text に元の文が入るので、そのまま返信できます。LangBot Space 経由では 1 枚ごとに 0.01 クレジットを消費します。',
+      width: '幅',
+      widthHint: 'ページ幅（CSS ピクセル）。既定は 800',
     },
     tts: {
       text: '読み上げる文章',

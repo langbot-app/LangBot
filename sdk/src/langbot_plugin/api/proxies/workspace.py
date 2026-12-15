@@ -67,6 +67,60 @@ class WorkspaceOperationsProxy(WorkspaceDomains):
                 "error": {"code": "execution_error", "message": str(exc)},
             }
 
+    async def _render(self, operation: str, **arguments: Any) -> dict[str, Any]:
+        response = await self.call(operation, **arguments)
+        if (response.get("error") or {}).get("code") == "not_found":
+            return {
+                "ok": False,
+                "error": {
+                    "code": "render_unavailable",
+                    "message": "Rendering is not supported by this Core or not granted to this plugin",
+                },
+            }
+        if (response.get("error") or {}).get("code") in {
+            "unknown_operation",
+            "unknown_action",
+            "unsupported_action",
+        }:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "render_not_supported",
+                    "message": "Rendering requires a newer LangBot Core",
+                },
+            }
+        return response
+
+    async def render_text(
+        self,
+        text: str,
+        *,
+        template: str = "",
+        width: int = 800,
+        data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return await self._render(
+            "render.text", text=text, template=template, width=width, data=data or {}
+        )
+
+    async def render_html(
+        self,
+        html: str = "",
+        *,
+        template: str = "",
+        width: int = 800,
+        format: str = "png",
+        data: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return await self._render(
+            "render.html",
+            html=html,
+            template=template,
+            width=width,
+            format=format,
+            data=data or {},
+        )
+
     async def call(
         self,
         operation_id: str,

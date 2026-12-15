@@ -86,8 +86,10 @@ Cette commande installe [lbctl](https://github.com/langbot-app/langbot-cli), la 
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+Pour démarrer aussi le service de rendu HTML, utilisez `--profile all`.
 
 ### Autres modes de déploiement
 

@@ -64,6 +64,8 @@ class ChangeSelectionTests(unittest.TestCase):
 
     def test_representative_changes_select_and_omit_expected_boundaries(self):
         cases = [
+            ('src/langbot/pkg/render/service.py', {'core', 'permissions', 'plugin_identity'}, {'frontend'}),
+            ('renderer/Dockerfile', {'core', 'permissions', 'plugin_identity'}, {'frontend'}),
             ('src/langbot/pkg/command/runner_sessions.py', {'core', 'sdk', 'plugins', 'plugin_identity'}, {'frontend'}),
             (
                 'src/langbot/pkg/agent/runner/session_controls.py',

@@ -85,8 +85,10 @@ Bu komut, LangBot CLI'ı olan [lbctl](https://github.com/langbot-app/langbot-cli
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+HTML işleme hizmetini de başlatmak için `--profile all` kullanın.
 
 ### Diğer Kurulum Seçenekleri
 

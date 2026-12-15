@@ -202,6 +202,69 @@ async def test_concurrent_delta_retry_renews_only_the_winning_deadline(pg_engine
 
 
 @pytest.mark.contract('runner_timestamps')
+async def test_grouped_run_reads_are_fresh_and_return_only_the_requested_row(pg_engine):
+    from langbot.pkg.entity.persistence.metadata import Metadata
+    from langbot.pkg.persistence.mgr import PersistenceManager
+
+    manager = PersistenceManager(SimpleNamespace())
+    manager.db = SimpleNamespace(name='postgresql', get_engine=lambda: pg_engine)
+    # Exercise the actual OSS begin hook. An unscoped checkout must not
+    # be able to see rows, even as this disposable schema's owner.
+    async with pg_engine.begin() as conn:
+        await conn.run_sync(Metadata.__table__.create)
+        await conn.execute(sa.insert(Metadata).values(key='oss_workspace_uuid', value='ws'))
+        await conn.execute(sa.text('ALTER TABLE agent_run ENABLE ROW LEVEL SECURITY'))
+        await conn.execute(sa.text('ALTER TABLE agent_run FORCE ROW LEVEL SECURITY'))
+        await conn.execute(
+            sa.text(
+                'CREATE POLICY runs_by_workspace ON agent_run '
+                "USING (workspace_id = current_setting('langbot.workspace_uuid', true))"
+            )
+        )
+    await manager._install_oss_postgres_tenant_scope()
+    store = run_ledger_store.RunLedgerStore(pg_engine)
+    for run_id in ('one', 'two'):
+        await store.create_run(
+            run_id=run_id,
+            runner_id='r',
+            workspace_id='ws',
+            binding_id=None,
+            event_id=None,
+            metadata={'name': run_id},
+            authorization={'runner_id': 'private'},
+        )
+
+    reads = []
+    settings = []
+
+    @sa.event.listens_for(pg_engine.sync_engine, 'before_cursor_execute')
+    def capture(conn, cursor, sql, params, ctx, many):
+        if 'set_config(' in sql:
+            settings.append(sql)
+        if 'FROM agent_run ' in sql.replace('\n', ' '):
+            reads.append(sql)
+
+    async def read(key, workspace='ws'):
+        async with manager.tenant_scope(workspace):
+            return await store.get_run(key, manager=manager, workspace_uuid=workspace)
+
+    one, two, again, missing = await asyncio.gather(read('one'), read('two'), read('one'), read('missing'))
+    assert len(settings) == 1
+    assert len(reads) == 1
+    assert 'authorization_json' not in reads[0] and 'claim_token' not in reads[0]
+    assert (one['run_id'], two['run_id'], missing) == ('one', 'two', None)
+    one['metadata']['name'] = 'changed'
+    assert again['metadata']['name'] == 'one'
+    assert await read('one', 'other') is None
+    # The fallback path must use the same workspace predicate.
+    assert await store.get_run('one', workspace_uuid='other') is None
+    assert (await store.get_run('one', workspace_uuid='ws')) == again
+    assert two['cancel_requested_at'] is None
+    await store.request_cancel(run_id='two', status_reason='stop')
+    assert (await read('two'))['cancel_requested_at'] is not None
+
+
+@pytest.mark.contract('runner_timestamps')
 async def test_run_lifecycle_deadline_events_and_stats(pg_engine):
     store = run_ledger_store.RunLedgerStore(pg_engine)
     deadline = NOW + dt.timedelta(minutes=5)

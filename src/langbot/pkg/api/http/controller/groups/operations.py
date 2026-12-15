@@ -16,6 +16,7 @@ from ....context import RequestContext
 from .. import group
 
 
+_OUTPUT_ADAPTER = TypeAdapter(Any)
 _DESCRIPTION_FIELDS = (
     'id',
     'label',
@@ -43,7 +44,7 @@ def _encode_binary(value):
 
 
 def _json_output(value):
-    return to_jsonable_python(_encode_binary(TypeAdapter(Any).dump_python(value, mode='python')))
+    return to_jsonable_python(_encode_binary(_OUTPUT_ADAPTER.dump_python(value, mode='python')))
 
 
 def _output_schema(schema):
@@ -77,12 +78,6 @@ class OperationsRouterGroup(group.RouterGroup):
         result['output_schema'] = _output_schema(result['output_schema'])
         return result
 
-    def _operation(self, operation_id):
-        for item in self.ap.application_api.operation_catalog():
-            if item['id'] == operation_id:
-                return item
-        raise ApplicationAPIException(ApplicationAPIError('unknown_operation', 'Unknown application operation', 404))
-
     @staticmethod
     def _error(error):
         return quart.jsonify(code=error.code, msg=error.message, data=error.details), error.status_code
@@ -108,15 +103,16 @@ class OperationsRouterGroup(group.RouterGroup):
             for item in self._catalog():
                 if not self._allowed(item, request_context) or (domain and item['domain'] != domain):
                     continue
-                if query and query not in json.dumps(self._description(item), ensure_ascii=False).casefold():
+                description = self._description(item)
+                if query and query not in json.dumps(description, ensure_ascii=False).casefold():
                     continue
-                operations.append(self._description(item))
+                operations.append(description)
             return quart.jsonify(operations=operations)
 
         @self.route('/<operation_id>', methods=['GET'], auth_type=group.AuthType.USER_TOKEN_OR_API_KEY)
         async def describe(operation_id: str, request_context: RequestContext):
             try:
-                item = self._operation(operation_id)
+                item = self.ap.application_api.lookup_operation(operation_id).as_dict()
                 if item['exposure'] == 'none' or not self._allowed(item, request_context):
                     raise ApplicationAPIException(
                         ApplicationAPIError('unknown_operation', 'Unknown application operation', 404)
@@ -128,7 +124,8 @@ class OperationsRouterGroup(group.RouterGroup):
         @self.route('/<operation_id>', methods=['POST'], auth_type=group.AuthType.USER_TOKEN_OR_API_KEY)
         async def execute(operation_id: str, request_context: RequestContext):
             try:
-                self._operation(operation_id)
+                # Preserve the unknown-operation response before parsing the body.
+                self.ap.application_api.lookup_operation(operation_id)
                 result = await self.ap.application_api.execute(operation_id, request_context, await self._input())
                 return self.success(_json_output(result))
             except ApplicationAPIException as exc:
@@ -137,11 +134,7 @@ class OperationsRouterGroup(group.RouterGroup):
         @self.route('/<operation_id>/stream', methods=['POST'], auth_type=group.AuthType.USER_TOKEN_OR_API_KEY)
         async def stream(operation_id: str, request_context: RequestContext):
             try:
-                item = self._operation(operation_id)
-                if not item['streaming']:
-                    raise ApplicationAPIException(
-                        ApplicationAPIError('invalid_execution_mode', 'Use the operation execution mode', 400)
-                    )
+                self.ap.application_api.operation(operation_id, streaming=True)
                 payload = await self._input()
             except ApplicationAPIException as exc:
                 return self._error(exc.error)

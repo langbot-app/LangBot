@@ -440,3 +440,15 @@ class CloudModelCatalogSyncService:
         if item.category == 'asr':
             return persistence_model.ASRModel, common
         raise ValueError(f'Unsupported model category: {item.category}')
+
+
+async def models_gateway(ap, workspace_uuid):
+    rows = await ap.persistence_mgr.execute_async(
+        sqlalchemy.select(persistence_model.ModelProvider.base_url, persistence_model.ModelProvider.api_keys).where(
+            persistence_model.ModelProvider.workspace_uuid == workspace_uuid,
+            persistence_model.ModelProvider.requester == LANGBOT_MODELS_PROVIDER_REQUESTER,
+        )
+    )
+    row = rows.first()
+    keys = [key for key in (row.api_keys or []) if key] if row else []
+    return (row.base_url.rstrip('/'), keys[0]) if keys else None

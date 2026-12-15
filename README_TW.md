@@ -87,8 +87,10 @@ irm https://langbot.app/install.ps1 | iex
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+若需要 HTML 算圖服務，請改用 `--profile all`。
 
 ### 更多部署方式
 

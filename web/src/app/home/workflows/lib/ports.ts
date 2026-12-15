@@ -117,6 +117,8 @@ function primaryFields(step: WorkflowStep): string[] {
       );
     case 'knowledge':
       return ['query'];
+    case 'convert':
+      return ['input'];
     case 'tts':
     case 'reply':
     case 'ask':

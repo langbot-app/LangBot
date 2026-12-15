@@ -57,6 +57,9 @@ SUPPORTED_LOCATIONS = {"local", "remote-ssh", "daemon"}
 DEFAULT_TIMEOUT_SECONDS = 1800.0
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 CODEX_STDIO_LIMIT_BYTES = 16 * 1024 * 1024
+# Both the delta and the cumulative snapshot go into a 1 MiB SDK frame.
+# Leave room for the envelope even at 12 JSON bytes per Unicode character.
+MAX_COALESCED_CHARS = 32 * 1024
 logger = logging.getLogger(__name__)
 
 APPROVAL_METHOD_CATEGORIES = {
@@ -1359,7 +1362,10 @@ class _CodexAppServerClient:
         self.streaming = streaming
         self.next_id = 0
         self.pending: dict[int, asyncio.Future[typing.Any]] = {}
-        self.events: asyncio.Queue[dict[str, typing.Any]] = asyncio.Queue()
+        self.events: asyncio.Queue[tuple[list[str], bool]] = asyncio.Queue()
+        self._pending_commentary: list[str] | None = None
+        self._progress_chars = 0
+        self._sent_text = ""
         self.turn_done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self.thread_id = ""
         self.turn_started = False
@@ -1558,6 +1564,7 @@ class _CodexAppServerClient:
         future.set_result(raw.get("result"))
 
     async def handle_server_request(self, raw: dict[str, typing.Any]) -> None:
+        self._pending_commentary = None
         request_id = raw.get("id")
         method = str(raw.get("method") or "")
         if method == "item/permissions/requestApproval":
@@ -1645,6 +1652,7 @@ class _CodexAppServerClient:
         await self.handle_raw_notification(method, params)
 
     async def handle_legacy_event(self, msg: dict[str, typing.Any]) -> None:
+        self._pending_commentary = None
         msg_type = str(msg.get("type") or "")
         if msg_type == "task_started":
             self.turn_started = True
@@ -1658,6 +1666,15 @@ class _CodexAppServerClient:
             self.finish_turn(error="turn was aborted")
 
     async def handle_raw_notification(self, method: str, params: dict[str, typing.Any]) -> None:
+        # Only adjacent commentary may share a frame. Tool and turn boundaries
+        # close the batch, while token notifications carry no new snapshot.
+        item = params.get("item")
+        if method != "item/agentMessage/delta" and not (
+            isinstance(item, dict)
+            and item.get("type") == "agentMessage"
+            and (method == "item/started" or (method == "item/completed" and item.get("phase") == "commentary"))
+        ):
+            self._pending_commentary = None
         if method == "turn/started":
             self.turn_started = True
             return
@@ -1701,11 +1718,11 @@ class _CodexAppServerClient:
             text = item.get("text")
             is_final = item.get("phase") == "final_answer"
             if isinstance(text, str) and text:
-                await self.emit_text(text, is_final=is_final)
+                await self.emit_text(text, is_final=is_final, commentary=item.get("phase") == "commentary")
             if is_final and self.turn_started:
                 self.finish_turn()
 
-    async def emit_text(self, text: str, *, is_final: bool = False) -> None:
+    async def emit_text(self, text: str, *, is_final: bool = False, commentary: bool = False) -> None:
         if is_final and self.final_chunk_emitted:
             return
         duplicate = bool(self.final_parts and self.final_parts[-1] == text)
@@ -1719,24 +1736,36 @@ class _CodexAppServerClient:
             self.final_parts.append(text)
         if not self.streaming:
             return
-        all_content = "".join(self.final_parts)
+        # Keep the first update immediate. Never block stdout on the consumer:
+        # the same reader also handles RPC replies and approval requests.
+        self._progress_chars += len(text)
+        can_merge = commentary and len(self.final_parts) > 1 and self._progress_chars <= MAX_COALESCED_CHARS
+        if can_merge and self._pending_commentary is not None:
+            self._pending_commentary.append(text)
+            return
+        batch = [text]
+        self._pending_commentary = batch if can_merge else None
+        if is_final:
+            self.final_chunk_emitted = True
+        await self.events.put((batch, is_final))
+
+    def _message_delta(self, event: tuple[list[str], bool]) -> dict[str, typing.Any]:
+        batch, is_final = event
+        if batch is self._pending_commentary:
+            self._pending_commentary = None
+        # Materialize only delivered snapshots, never mutate a yielded chunk.
+        text = "".join(batch)
+        self._sent_text = text if is_final else self._sent_text + text
         self.sequence += 1
         chunk = {
             "role": "assistant",
             "content": text,
-            "all_content": all_content,
+            "all_content": self._sent_text,
             "msg_sequence": self.sequence,
         }
         if is_final:
             chunk["is_final"] = True
-            self.final_chunk_emitted = True
-        await self.events.put(
-            {
-                "type": "message.delta",
-                "sequence": self.sequence,
-                "data": {"chunk": chunk},
-            }
-        )
+        return {"type": "message.delta", "sequence": self.sequence, "data": {"chunk": chunk}}
 
     def finish_turn(self, error: str = "") -> None:
         if error and not self.final_error:
@@ -1751,13 +1780,13 @@ class _CodexAppServerClient:
         while True:
             if self.turn_done.done():
                 while not self.events.empty():
-                    yield await self.events.get()
+                    yield self._message_delta(await self.events.get())
                 await self.turn_done
                 return
             get_task = asyncio.create_task(self.events.get())
             done, _ = await asyncio.wait({get_task, self.turn_done}, return_when=asyncio.FIRST_COMPLETED)
             if get_task in done:
-                yield get_task.result()
+                yield self._message_delta(get_task.result())
             else:
                 get_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

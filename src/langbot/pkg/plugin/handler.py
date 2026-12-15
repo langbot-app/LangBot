@@ -22,6 +22,7 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from langbot_plugin.runtime.io import handler
 from langbot_plugin.runtime.io.connection import Connection
+from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.entities.io.context import (
     ActionContext,
     ApplyPluginInstallationRequest,
@@ -1188,6 +1189,7 @@ class RuntimeConnectionHandler(handler.Handler):
         ap: app.Application,
     ):
         super().__init__(connection, disconnect_callback, cancel_active_tasks_on_close=True)
+        self.inline_small_messages = isinstance(connection, WebSocketConnection)
         self.ap = ap
         self.supports_event_batch = False
         self._outbound_installation_context: contextvars.ContextVar[InstallationBinding | None | object] = (
@@ -1351,6 +1353,10 @@ class RuntimeConnectionHandler(handler.Handler):
             message_chain_obj = platform_message.MessageChain.model_validate(message_chain)
 
             self.ap.logger.debug(f'Reply message: {message_chain_obj.model_dump(serialize_as_any=False)}')
+
+            from ..render.references import resolve_images
+
+            await resolve_images(self.ap, self._execution_context(action_context), message_chain_obj)
 
             from ..pipeline.monitoring_helper import MonitoringHelper
 
@@ -1600,6 +1606,9 @@ class RuntimeConnectionHandler(handler.Handler):
 
             origin = await self._resolve_origin_query(data, action_context)
             try:
+                from ..render.references import resolve_images
+
+                await resolve_images(self.ap, execution_context, message_chain_obj)
                 result = await bot.adapter.send_message(
                     target_type,
                     target_id,

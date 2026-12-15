@@ -18,6 +18,8 @@ The harness has three reusable layers. Dependencies point from cases to capabili
 
 ## Run a standalone tool
 
+See [Agent regression checks](docs/agent-regressions.md) for deterministic LocalAgent replay, delivery faults, concurrent cancellation, and the Daily Endurance comparison.
+
 Start a deterministic OpenAI-compatible test backend. In LangBot, point the Provider at `http://127.0.0.1:18080/v1` if Core runs on the same host, or use a host address reachable from Core's container. Use a test-only API key and select `mock-chat` for a basic generation check. [Mock models and fault injection](docs/mock-backends.md)
 
 ```sh

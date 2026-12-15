@@ -416,7 +416,8 @@
       "depends_on": [
         "i18n",
         "telemetry",
-        "utils"
+        "utils",
+        "render"
       ],
       "legacy_upward_depends_on": [
         "pipeline",
@@ -774,7 +775,8 @@
         "provider",
         "telemetry",
         "utils",
-        "workspace"
+        "workspace",
+        "render"
       ],
       "legacy_upward_depends_on": [
         "api",
@@ -823,6 +825,7 @@
     "plugin": {
       "layer": "orchestration",
       "depends_on": [
+        "render",
         "agent",
         "box",
         "entity",
@@ -915,7 +918,8 @@
         "telemetry",
         "utils",
         "workflow",
-        "workspace"
+        "workspace",
+        "render"
       ],
       "legacy_upward_depends_on": [
         "core"
@@ -1009,6 +1013,14 @@
         "vector",
         "workflow",
         "workspace"
+      ]
+    },
+    "render": {
+      "layer": "domain",
+      "depends_on": [
+        "cloud",
+        "persistence",
+        "utils"
       ]
     }
   }

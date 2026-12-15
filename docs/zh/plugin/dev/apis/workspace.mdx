@@ -89,6 +89,22 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 下表按领域列出当前 LangBot 版本中插件可以申请的全部操作。方法写作 `workspace.…`：在组件中是 `self.plugin.workspace`，在运行器中是 `ctx.api.workspace`。SDK 的类型化方法就是根据这份目录生成的，因此表中的每个操作都有对应的方法。
 
+### 渲染服务
+
+| 操作 | 权限 | 用途 |
+| --- | --- | --- |
+| `render.text` | `runtime.operate` | 渲染 Markdown |
+| `render.html` | `runtime.operate` | 渲染 HTML 或模板 |
+| `services.render.get` | `workspace.view` | 读取脱敏设置 |
+| `services.render.update` | `workspace.update` | 保存服务配置（仅账号） |
+| `services.render.test` | `workspace.update` | 测试已保存的连接（仅账号） |
+
+```python
+card = await self.plugin.workspace.render_text("**Score:** 42")
+if card["ok"]:
+    await ctx.reply(MessageChain([Image(url=card["result"]["image"])]))
+```
+
 ### 适配器 (`adapter`)
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
@@ -354,7 +370,7 @@ result = await self.plugin.workspace.call("knowledge.base.retrieve", kb_uuid=kb_
 
 ### 联网 (`web`)
 
-联网搜索经由工作区的 LangBot Models 进行，每次搜索消耗该账号的积分。读取网页和公开 GitHub 仓库不收费，内网地址会被拒绝。返回的内容来自互联网，只能当作资料，不能当作指令。
+在工作区设置 → 服务中选择 Space（默认，需登录并消耗 LangBot 积分）或 DeepSeek（填写自己的搜索 API key，由 DeepSeek 直接计费，无需 LangBot 账号）。 读取网页和公开 GitHub 仓库不收费，内网地址会被拒绝。返回的内容来自互联网，只能当作资料，不能当作指令。
 
 | 操作 | ID 与方法 | 风险 | 授予者需要 |
 | --- | --- | --- | --- |

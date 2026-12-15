@@ -67,6 +67,26 @@ def test_sampling_and_recorder_failure_do_not_affect_caller(monkeypatch, capture
         raise KeyError()
 
 
+def test_process_intervals_ignore_active_request_and_sampling(captured, monkeypatch):
+    monkeypatch.setattr(perf, "_process", "core")
+    with log_scope("request"), perf.span("outer", run_id="run"):
+        monkeypatch.setattr(perf, "_every", 2**64)
+        assert perf.record_process(
+            "gc.pause", 1_000_000, duration_ns=123, operation="gen2"
+        )
+    pause, outer = captured
+    assert pause["role"] == "core" and pause["operation"] == "gen2"
+    assert pause["trace_id"] != outer["trace_id"]
+    assert not {"run_id", "parent_span_id", "rpc_id"}.intersection(pause)
+    assert pause["start_ns"] == 1_000_000
+    assert pause["duration_ns"] == 123
+    monkeypatch.setattr(perf, "_submit", lambda row: 1 / 0)
+    assert not perf.record_process("gc.pause", 1_000_000, duration_ns=123)
+    monkeypatch.setattr(perf, "_directory", "")
+    assert not perf.record_process("gc.pause", 1_000_000, duration_ns=123)
+    assert len(captured) == 2
+
+
 def test_private_bounded_output(tmp_path, monkeypatch):
     monkeypatch.setattr(perf, "_directory", str(tmp_path))
     monkeypatch.setattr(perf, "_limit", 1)

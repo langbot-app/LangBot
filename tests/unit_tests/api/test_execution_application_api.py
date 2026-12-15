@@ -313,6 +313,39 @@ async def test_stream_isolates_context_from_consumer_and_closes_on_early_exit(ho
 
 
 @pytest.mark.asyncio
+async def test_stream_reuses_output_validator_without_sharing_results(host, monkeypatch):
+    from langbot.pkg.api.application import execution
+
+    adapters = Mock(wraps=execution.TypeAdapter)
+    monkeypatch.setattr(execution, 'TypeAdapter', adapters)
+    chunk = ActionResponse.success({'chunk': {'parts': ['first']}})
+
+    async def provider(data):
+        yield chunk
+        yield ActionResponse.success({'usage': {'total_tokens': 3}})
+        yield chunk
+        # A lax dict validator could silently coerce the bytes key to text.
+        yield ActionResponse.success({'chunk': {b'text': 'bad'}})
+
+    install_action(host, 'invoke_llm_stream', provider)
+    for _ in range(2):
+        stream = host.api.stream(
+            'execution.invoke_llm_stream',
+            ExecutionAPIContext(host.binding),
+            {'llm_model_uuid': 'model', 'messages': []},
+        )
+        async with contextlib.aclosing(stream):
+            first = await anext(stream)
+            first['chunk']['parts'].append('consumer change')
+            assert await anext(stream) == {'usage': {'total_tokens': 3}}
+            assert await anext(stream) == {'chunk': {'parts': ['first']}}
+            with pytest.raises(ApplicationAPIException) as exc:
+                await anext(stream)
+            assert exc.value.error.code == 'invalid_output'
+    assert adapters.call_count <= 1
+
+
+@pytest.mark.asyncio
 async def test_stream_reports_late_failure_and_cancels_provider(host):
     closed = asyncio.Event()
 
