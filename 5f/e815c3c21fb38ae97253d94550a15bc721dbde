@@ -1,0 +1,24 @@
+tests/unit_tests/provider/test_mock_llm_fault_amplification.py
+  s_8719fe27891e5a::t_17d2dabfaa067d 102,105,112,119,139-140,142,149,156,160,162,190
+tests/unit_tests/telemetry/test_workflow_assistant_usage.py
+  s_8719fe27891e5a::t_17d2dabfaa067d 99-100,104-106,111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5fe815c3c21fb38ae97253d94550a15bc721dbde",
+  "prompts": {},
+  "sessions": {
+    "s_8719fe27891e5a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2779e-c7ea-7722-bfe9-c242e12a7752",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_17d2dabfaa067d": 1
+  }
+}
