@@ -123,6 +123,13 @@ application code processing a yielded value.
 
 The runtime protocol is a bidirectional action RPC protocol over stdio or WebSocket. It is implemented by `runtime/io/handler.py` and data models under `entities/io/`.
 
+Core opts into inline JSON decoding and envelope validation for ASCII text
+messages up to 4 KiB on its Runtime control WebSocket. The reader yields
+after each such message, including malformed input. Larger or non-ASCII
+messages keep the bounded executor path. Other connections retain their
+existing codec policy. This changes neither the wire format nor the
+admission, installation binding, stream credit or cancellation checks.
+
 Request shape:
 
 ```json

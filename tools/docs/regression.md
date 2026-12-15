@@ -19,6 +19,13 @@ The workflow uploads the derived files in `mixed/run/perf/`. Keep raw spans on t
 `rpc.receive_queue` covers the interval from the first WebSocket frame arriving at the receiver
 to the reader taking that frame. It excludes idle time before arrival and decoding afterwards.
 It is available for traced WebSocket messages with a valid trace or Run association.
+`rpc.decode` includes waiting for the decoder. For accepted requests,
+`rpc.dispatch_wait` measures the time from scheduling the action to the first
+turn of its task. `rpc.request_validate` then covers the request model and
+inbound context checks, including any executor wait. `rpc.server` starts after
+these checks. Join the receiver's spans by process, Run, direction, RPC hash
+and time window. Exclude truncated calls from whole-trip breakdowns and
+report timeouts and pairing coverage separately.
 `loop.ready_sample` measures how long a callback enqueued at the start of a ledger read waits
 for an event-loop turn. This is a scheduling sample. It overlaps the read and cannot be added
 to SQL time or used to estimate total suspension time.

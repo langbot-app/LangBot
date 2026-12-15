@@ -125,6 +125,7 @@ _BINARY_FILE_CHUNK_MAGIC = b"LBF1"
 _MAX_BINARY_FILE_CHUNK_HEADER_BYTES = 64 * 1024
 MAX_INFLIGHT_ACTIONS = 128
 MAX_RESERVED_ACTIONS = 4
+_INLINE_MESSAGE_BYTES = 4096
 MAX_STREAM_QUEUE_SIZE = 128
 STREAM_WINDOW = 8
 MAX_STREAM_FRAME_BYTES = 1024 * 1024
@@ -844,6 +845,7 @@ class Handler(abc.ABC):
 
     seq_id_index: int = 0
     supports_log_trace: bool = False
+    inline_small_messages: bool = False
 
     _disconnect_callback: Callable[[Handler], Coroutine[Any, Any, bool]] | None
 
@@ -1042,6 +1044,7 @@ class Handler(abc.ABC):
             can_request_cancel = (
                 target is not None
                 and target is not current
+                and not target.done()
                 and (not target_context_known or target_context == request_context)
             )
             if can_request_cancel:
@@ -1242,8 +1245,14 @@ class Handler(abc.ABC):
 
     async def run(self) -> None:
         disconnect_error = ConnectionClosedError("Connection closed")
+        inline = False
         try:
             while True:
+                # Buffered WebSocket reads may complete without yielding. Give
+                # action tasks and other sockets a turn even on malformed input.
+                if inline:
+                    inline = False
+                    await asyncio.sleep(0)
                 try:
                     message = await self.conn.receive()
                 except ConnectionClosedError as exc:
@@ -1306,9 +1315,18 @@ class Handler(abc.ABC):
                                 json.loads,
                                 message,
                             )
+                        elif (
+                            self.inline_small_messages
+                            and len(message) <= _INLINE_MESSAGE_BYTES
+                            and message.isascii()
+                        ):
+                            # Bound both the work and the exact wire bytes. Keep
+                            # the same JSON and envelope checks on both paths.
+                            inline = True
+                            req_data = json.loads(message)
                         else:
                             req_data = await self._decode_message(message)
-                    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                    except (TypeError, ValueError, RecursionError) as exc:
                         logger.warning("Ignored malformed runtime message: %s", exc)
                         continue
                 if not isinstance(req_data, dict):
@@ -1355,7 +1373,12 @@ class Handler(abc.ABC):
                             )
                 if "code" in req_data:
                     await self._route_response(
-                        seq_id, req_data, wire_size=len(message.encode("utf-8"))
+                        seq_id,
+                        req_data,
+                        wire_size=len(message)
+                        if inline
+                        else len(message.encode("utf-8")),
+                        inline=inline,
                     )
                     continue
 
@@ -1394,6 +1417,8 @@ class Handler(abc.ABC):
                 task = asyncio.create_task(
                     self._handle_action(
                         req_data,
+                        inline=inline,
+                        dispatched_at=perf.start(),
                         control_scope=(
                             TRANSPORT_CONTROL_SCOPE
                             if control_candidate and effective_registration
@@ -1452,12 +1477,18 @@ class Handler(abc.ABC):
                 await self._cleanup_owned_transfers(close_root=True)
 
     async def _route_response(
-        self, seq_id: int, req_data: dict[str, Any], *, wire_size: int | None = None
+        self,
+        seq_id: int,
+        req_data: dict[str, Any],
+        *,
+        wire_size: int | None = None,
+        inline: bool = False,
     ) -> None:
         try:
-            response = await self._validate_message_model(
-                ActionResponse,
-                req_data,
+            response = (
+                ActionResponse.model_validate(req_data)
+                if inline
+                else await self._validate_message_model(ActionResponse, req_data)
             )
         except Exception as exc:
             logger.warning(
@@ -1511,14 +1542,17 @@ class Handler(abc.ABC):
         req_data: dict[str, Any],
         *,
         control_scope: str | None = None,
+        inline: bool = False,
+        dispatched_at: int = 0,
     ) -> None:
+        started = perf.start() if dispatched_at else 0
         seq_id = req_data.get("seq_id", -1)
         action_name = str(req_data.get("action", ""))
         context_token = None
         try:
             request = (
                 ActionRequest.model_validate(req_data)
-                if control_scope == TRANSPORT_CONTROL_SCOPE
+                if inline or control_scope == TRANSPORT_CONTROL_SCOPE
                 else await self._validate_message_model(ActionRequest, req_data)
             )
             action_name = request.action
@@ -1529,13 +1563,34 @@ class Handler(abc.ABC):
                 action_name,
                 request.context,
             )
+            if started:
+                validated = perf.start()
+                run_id = _perf_run(request.data, action_name)
+                for name, begin, finish in (
+                    ("rpc.dispatch_wait", dispatched_at, started),
+                    ("rpc.request_validate", started, validated),
+                ):
+                    perf.record(
+                        name,
+                        begin,
+                        finished_ns=finish,
+                        trace_id=request.log_trace_id,
+                        run_id=run_id,
+                        rpc_id=seq_id,
+                    )
             context_token = self._current_action_context.set(action_context)
             current_task = asyncio.current_task()
             if current_task is not None:
                 self._action_task_contexts[current_task] = action_context
-                pending_context = self._pending_action_cancellations.get(current_task)
-                if pending_context is not None and pending_context != action_context:
-                    self._pending_action_cancellations.pop(current_task, None)
+                if current_task in self._pending_action_cancellations:
+                    pending_context = self._pending_action_cancellations[current_task]
+                    if pending_context != action_context:
+                        self._pending_action_cancellations.pop(current_task)
+                    elif self.inline_small_messages:
+                        # A small cancel can overtake an offloaded request.
+                        # Compare the validated contexts before running any
+                        # business code. CLI slot handlers retain their fence.
+                        raise asyncio.CancelledError
 
             from langbot_plugin.api.proxies.invocation import (
                 AUDIT_CORRELATION_FIELD,
@@ -1687,6 +1742,7 @@ class Handler(abc.ABC):
         seq_id: int | None = None,
     ) -> None:
         self._action_tasks.discard(task)
+        self._pending_action_cancellations.pop(task, None)
         self._reserved_action_tasks.discard(task)
         self._stream_ack_tasks.discard(task)
         if seq_id is not None and self._action_tasks_by_seq.get(seq_id) is task:
