@@ -319,6 +319,10 @@ const thTH = {
     saveFailed: 'บันทึกภาษาไม่สำเร็จ',
   },
   workspaceSettings: {
+    services: {
+      title: 'บริการ',
+      description: 'บริการภายนอกที่เวิร์กสเปซนี้เรียกใช้ เช่น การค้นหาเว็บ',
+    },
     preferences: 'การตั้งค่า',
     seats: '{{used}} / {{max}} ที่นั่ง',
     memberCount: '{{count}} สมาชิก',
@@ -406,6 +410,33 @@ const thTH = {
     exportFailed: 'ส่งออกไม่สำเร็จ',
     keepHelp: 'บทสนทนาและบันทึกที่เก่ากว่าจะถูกลบทุกชั่วโมง',
     exportLabel: 'ส่งออกบันทึก',
+  },
+  workspaceServices: {
+    loadFailed: 'โหลดการตั้งค่าบริการไม่ได้',
+    saved: 'บันทึกแล้ว',
+    saveFailed: 'บันทึกไม่สำเร็จ',
+    saveBeforeTest: 'บันทึกก่อนทดสอบ',
+    search: {
+      title: 'ค้นหาเว็บ',
+      description: 'บริการที่ผู้ช่วย Agent และเวิร์กโฟลว์ใช้ค้นหาเว็บ',
+      provider: 'บริการค้นหา',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'ต้องใช้บัญชี LangBot และหักเครดิตทุกครั้งที่ค้นหา',
+      deepseekHelp:
+        'ใช้ API key ของ DeepSeek ของเวิร์กสเปซเอง ไม่หักเครดิต LangBot',
+      apiKey: 'API key',
+      apiKeyHelp: 'API key จากแพลตฟอร์ม DeepSeek',
+      apiKeySaved: 'มี key ที่บันทึกไว้แล้ว การกรอก key ใหม่จะแทนที่ key เดิม',
+      apiKeyKeep: 'เว้นว่างไว้เพื่อใช้ key เดิม',
+      test: 'ทดสอบการเชื่อมต่อ',
+      testButton: 'ทดสอบ',
+      testHelp: 'ค้นหาจริงหนึ่งครั้งด้วยการตั้งค่าที่บันทึกไว้',
+      testSpaceHelp:
+        'ค้นหาจริงหนึ่งครั้งด้วยการตั้งค่าที่บันทึกไว้ และหักเครดิตหนึ่งครั้ง',
+      testPassed: 'บริการค้นหาใช้งานได้',
+      testFailed: 'ทดสอบไม่สำเร็จ',
+    },
   },
   workspaceTimezone: {
     label: 'เขตเวลาของพื้นที่ทำงาน',
@@ -5063,6 +5094,7 @@ const thTH = {
   settingsDialog: {
     title: 'การตั้งค่า',
     nav: {
+      services: 'บริการ',
       workspace: 'พื้นที่ทำงาน',
       operationTrace: 'บันทึกการดำเนินการ',
       alerts: 'การแจ้งเตือน',

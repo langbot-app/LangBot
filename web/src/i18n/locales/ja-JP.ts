@@ -336,6 +336,10 @@ const jaJP = {
     saveFailed: '言語設定の保存に失敗しました',
   },
   workspaceSettings: {
+    services: {
+      title: 'サービス',
+      description: 'ワークスペースが呼び出す外部サービス（Web 検索など）',
+    },
     preferences: '基本設定',
     seats: '{{used}} / {{max}} 席使用中',
     memberCount: 'メンバー {{count}} 人',
@@ -425,6 +429,33 @@ const jaJP = {
     exportFailed: 'エクスポートに失敗しました',
     keepHelp: '期限を過ぎた会話と記録は 1 時間ごとに削除されます。',
     exportLabel: '記録をエクスポート',
+  },
+  workspaceServices: {
+    loadFailed: 'サービス設定を読み込めませんでした',
+    saved: '保存しました',
+    saveFailed: '保存できませんでした',
+    saveBeforeTest: 'テストの前に保存してください',
+    search: {
+      title: 'Web 検索',
+      description: 'アシスタント、Agent、ワークフローが Web 検索に使うサービス',
+      provider: '検索サービス',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'LangBot アカウントが必要で、検索ごとにクレジットを消費します',
+      deepseekHelp:
+        'ワークスペース独自の DeepSeek API キーを使い、LangBot クレジットは消費しません',
+      apiKey: 'API キー',
+      apiKeyHelp: 'DeepSeek プラットフォームの API キー',
+      apiKeySaved: 'キーは保存済みです。新しいキーを入力すると置き換わります',
+      apiKeyKeep: '空欄のままなら変更しません',
+      test: '接続テスト',
+      testButton: 'テスト',
+      testHelp: '保存済みの設定で実際に 1 回検索します',
+      testSpaceHelp:
+        '保存済みの設定で実際に 1 回検索し、1 回分のクレジットを消費します',
+      testPassed: '検索サービスは利用可能です',
+      testFailed: 'テストに失敗しました',
+    },
   },
   workspaceTimezone: {
     label: 'ワークスペースのタイムゾーン',
@@ -5188,6 +5219,7 @@ const jaJP = {
   settingsDialog: {
     title: '設定',
     nav: {
+      services: 'サービス',
       workspace: 'ワークスペース',
       operationTrace: '操作ログ',
       alerts: 'アラート',

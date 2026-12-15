@@ -323,6 +323,11 @@ const viVN = {
     saveFailed: 'Không thể lưu ngôn ngữ',
   },
   workspaceSettings: {
+    services: {
+      title: 'Dịch vụ',
+      description:
+        'Các dịch vụ bên ngoài mà không gian làm việc gọi đến, ví dụ tìm kiếm web',
+    },
     preferences: 'Tùy chọn',
     seats: '{{used}} / {{max}} chỗ',
     memberCount: '{{count}} thành viên',
@@ -414,6 +419,34 @@ const viVN = {
     exportFailed: 'Xuất thất bại',
     keepHelp: 'Các cuộc hội thoại và bản ghi cũ hơn sẽ bị xóa mỗi giờ.',
     exportLabel: 'Xuất bản ghi',
+  },
+  workspaceServices: {
+    loadFailed: 'Không tải được cài đặt dịch vụ',
+    saved: 'Đã lưu',
+    saveFailed: 'Không lưu được',
+    saveBeforeTest: 'Hãy lưu trước khi kiểm tra',
+    search: {
+      title: 'Tìm kiếm web',
+      description:
+        'Dịch vụ mà trợ lý, Agent và quy trình làm việc dùng để tìm kiếm web',
+      provider: 'Dịch vụ tìm kiếm',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'Cần tài khoản LangBot; mỗi lần tìm kiếm sẽ trừ tín dụng',
+      deepseekHelp:
+        'Dùng API key DeepSeek riêng của không gian làm việc; không trừ tín dụng LangBot',
+      apiKey: 'API key',
+      apiKeyHelp: 'API key nền tảng DeepSeek của bạn',
+      apiKeySaved: 'Đã lưu một key; nhập key mới sẽ thay thế key đó',
+      apiKeyKeep: 'Để trống để giữ nguyên',
+      test: 'Kiểm tra kết nối',
+      testButton: 'Kiểm tra',
+      testHelp: 'Tìm kiếm thật một lần với cài đặt đã lưu',
+      testSpaceHelp:
+        'Tìm kiếm thật một lần với cài đặt đã lưu và trừ tín dụng cho một lần tìm kiếm',
+      testPassed: 'Dịch vụ tìm kiếm hoạt động',
+      testFailed: 'Kiểm tra thất bại',
+    },
   },
   workspaceTimezone: {
     label: 'Múi giờ của không gian làm việc',
@@ -5144,6 +5177,7 @@ const viVN = {
   settingsDialog: {
     title: 'Cài đặt',
     nav: {
+      services: 'Dịch vụ',
       workspace: 'Không gian làm việc',
       operationTrace: 'Nhật ký',
       alerts: 'Cảnh báo',

@@ -7,6 +7,7 @@ import {
   History,
   KeyRound,
   MessagesSquare,
+  Plug,
   Settings,
   SlidersHorizontal,
   Sparkles,
@@ -39,6 +40,7 @@ import WorkspaceSettingsPanel from '@/app/home/components/workspace-settings/Wor
 import WorkspaceMembersPanel from '@/app/home/components/workspace-settings/WorkspaceMembersPanel';
 import ExecutionEnvironmentPanel from '@/app/home/components/workspace-settings/ExecutionEnvironmentPanel';
 import AssistantSettingsPanel from '@/app/home/components/workspace-settings/AssistantSettingsPanel';
+import ServicesPanel from '@/app/home/components/workspace-settings/ServicesPanel';
 import AlertsPanel from '@/app/home/components/alerts/AlertsPanel';
 import OperationTracePanel from '@/app/home/components/workspace-settings/OperationTracePanel';
 import { useCurrentWorkspace } from '@/app/infra/http';
@@ -50,6 +52,7 @@ export type SettingsSection =
   | 'members'
   | 'executionEnvironment'
   | 'assistant'
+  | 'services'
   | 'operationTrace'
   | 'alerts'
   | 'account'
@@ -65,6 +68,7 @@ export const SETTINGS_ACTION_BY_SECTION: Record<SettingsSection, string> = {
   members: 'showWorkspaceMembers',
   executionEnvironment: 'showExecutionEnvironmentSettings',
   assistant: 'showAssistantSettings',
+  services: 'showServiceSettings',
   operationTrace: 'showOperationTrace',
   alerts: 'showAlerts',
   account: 'showAccountSettings',
@@ -139,6 +143,14 @@ export function useSettingsNavItems() {
       title: t('workspaceSettings.assistant.title'),
       description: t('workspaceSettings.assistant.description'),
       icon: <MessagesSquare className="size-4" />,
+      group: 'workspace',
+    },
+    {
+      id: 'services',
+      label: t('settingsDialog.nav.services'),
+      title: t('workspaceSettings.services.title'),
+      description: t('workspaceSettings.services.description'),
+      icon: <Plug className="size-4" />,
       group: 'workspace',
     },
     {
@@ -397,6 +409,9 @@ export default function SettingsDialog({
                 <AssistantSettingsPanel
                   active={open && section === 'assistant'}
                 />
+              )}
+              {section === 'services' && (
+                <ServicesPanel active={open && section === 'services'} />
               )}
               {section === 'operationTrace' && canViewOperationTrace && (
                 <OperationTracePanel

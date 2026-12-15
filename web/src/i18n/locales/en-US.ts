@@ -330,6 +330,10 @@ const enUS = {
     saveFailed: 'Failed to save language',
   },
   workspaceSettings: {
+    services: {
+      title: 'Services',
+      description: 'External services this Workspace calls, such as web search',
+    },
     preferences: 'Preferences',
     seats: '{{used}} / {{max}} seats',
     memberCount: '{{count}} members',
@@ -417,6 +421,34 @@ const enUS = {
     exportFailed: 'Export failed',
     keepHelp: 'Older conversations and records are deleted every hour.',
     exportLabel: 'Export records',
+  },
+  workspaceServices: {
+    loadFailed: 'Could not load service settings',
+    saved: 'Saved',
+    saveFailed: 'Could not save',
+    saveBeforeTest: 'Save before testing',
+    search: {
+      title: 'Web search',
+      description:
+        'The service the assistant, Agents and workflows use to search the web',
+      provider: 'Search service',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'Requires a LangBot account; each search uses credits',
+      deepseekHelp:
+        "Uses this Workspace's own DeepSeek API key; no LangBot credits are used",
+      apiKey: 'API key',
+      apiKeyHelp: 'Your DeepSeek platform API key',
+      apiKeySaved: 'A key is saved; entering a new one replaces it',
+      apiKeyKeep: 'Leave empty to keep it',
+      test: 'Test connection',
+      testButton: 'Test',
+      testHelp: 'Runs one real search with the saved settings',
+      testSpaceHelp:
+        'Runs one real search with the saved settings and uses credits for one search',
+      testPassed: 'Search service is working',
+      testFailed: 'Test failed',
+    },
   },
   workspaceTimezone: {
     label: 'Workspace time zone',
@@ -5165,6 +5197,7 @@ const enUS = {
   settingsDialog: {
     title: 'Settings',
     nav: {
+      services: 'Services',
       workspace: 'Workspace',
       operationTrace: 'Operation Log',
       alerts: 'Alerts',
