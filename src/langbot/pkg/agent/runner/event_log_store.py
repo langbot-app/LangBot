@@ -9,8 +9,7 @@ import uuid
 import time
 
 import sqlalchemy
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
 from ...persistence.dialect import json_text, run_write_transaction, upsert_insert
@@ -50,7 +49,7 @@ class EventLogStore:
 
     def __init__(self, engine: AsyncEngine):
         self.engine = engine
-        self._session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     def _steering_field(self, name: str, column=None):
         column = EventLog.metadata_json if column is None else column

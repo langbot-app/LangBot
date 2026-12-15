@@ -90,6 +90,11 @@ class ExecutionOperation:
     error_details: Callable[[dict], dict | None] | None = field(default=None, kw_only=True)
     # Standalone callbacks may share a transaction for placement and grant checks only.
     shared_admission: bool = field(default=False, kw_only=True)
+    output_adapter: TypeAdapter = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        # Compile union schemas once per operation, not once per stream chunk.
+        object.__setattr__(self, 'output_adapter', TypeAdapter(self.output_type))
 
     @property
     def operation_id(self) -> str:
@@ -104,7 +109,7 @@ class ExecutionOperation:
             'side_effect': self.side_effect,
             'streaming': self.streaming,
             'input_schema': self.input_type.model_json_schema(),
-            'output_schema': TypeAdapter(self.output_type).json_schema(),
+            'output_schema': self.output_adapter.json_schema(),
         }
 
 
@@ -1038,7 +1043,7 @@ class ExecutionAPI:
             details = operation.error_details(response.data) if operation.error_details else None
             raise ApplicationAPIException(ApplicationAPIError('application_error', response.message, 400, details))
         try:
-            result = TypeAdapter(operation.output_type).validate_python(response.data, strict=True)
+            result = operation.output_adapter.validate_python(response.data, strict=True)
             return result.model_dump(mode='json')
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
@@ -1070,7 +1075,7 @@ class ExecutionAPI:
             # The step that asked shows what went wrong, so domain errors pass through.
             result = await handler(self.ap, context, data)
         try:
-            return TypeAdapter(operation.output_type).validate_python(result or {}, strict=True).model_dump(mode='json')
+            return operation.output_adapter.validate_python(result or {}, strict=True).model_dump(mode='json')
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
 

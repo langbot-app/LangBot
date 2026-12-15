@@ -8,11 +8,10 @@ import typing
 import uuid
 
 import sqlalchemy
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ...persistence.datetime_utils import as_naive_utc
-from ...persistence.pending_reads import UNGROUPED, read_pending
+from ...persistence.pending_reads import UNGROUPED, read_pending, workspace_lookup
 from ...utils import perf
 from ...persistence.dialect import PersistenceWriteTimeoutError, is_unique_violation, reserve_write_lock
 from ...persistence.repositories import run_ledger
@@ -128,10 +127,7 @@ _RUN_READ = sqlalchemy.select(
     AgentRun.run_id,
     *(c for c in AgentRun.__table__.columns if c.key not in {'run_id', 'authorization_json', 'claim_token'}),
 )
-
-
-def _pending_runs(workspace_uuid, run_ids):
-    return _RUN_READ.where(AgentRun.workspace_id == workspace_uuid, AgentRun.run_id.in_(run_ids))
+_PENDING_RUNS = workspace_lookup(_RUN_READ, AgentRun.workspace_id, AgentRun.run_id)
 
 
 class RunLedgerStore:
@@ -141,7 +137,7 @@ class RunLedgerStore:
 
     def __init__(self, engine: AsyncEngine):
         self.engine = engine
-        self._session_factory = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
     async def _run_write_tx(self, operation, *, operation_name):
         return await run_write_transaction(
@@ -880,7 +876,7 @@ class RunLedgerStore:
             perf.sample_ready_delay()
             row = UNGROUPED
             if workspace_uuid is not None and manager is not None:
-                row = await read_pending(manager, workspace_uuid, _pending_runs, run_id, ledger_engine=self.engine)
+                row = await read_pending(manager, workspace_uuid, _PENDING_RUNS, run_id, ledger_engine=self.engine)
             if row is UNGROUPED:
                 statement = _RUN_READ.where(AgentRun.run_id == run_id)
                 if workspace_uuid is not None:
