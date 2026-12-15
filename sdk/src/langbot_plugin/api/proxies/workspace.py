@@ -69,6 +69,14 @@ class WorkspaceOperationsProxy(WorkspaceDomains):
 
     async def _render(self, operation: str, **arguments: Any) -> dict[str, Any]:
         response = await self.call(operation, **arguments)
+        if (response.get("error") or {}).get("code") == "not_found":
+            return {
+                "ok": False,
+                "error": {
+                    "code": "render_unavailable",
+                    "message": "Rendering is not supported by this Core or not granted to this plugin",
+                },
+            }
         if (response.get("error") or {}).get("code") in {
             "unknown_operation",
             "unknown_action",

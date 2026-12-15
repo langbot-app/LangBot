@@ -341,6 +341,7 @@ class MessagePolicyRuntime:
                         text,
                         payload,
                         html=html,
+                        message=True,
                         font_path=config['font-path'],
                         bot_name=getattr(query, 'bot_name', ''),
                         sender_name=getattr(query, 'sender_name', ''),

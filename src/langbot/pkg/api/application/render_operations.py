@@ -156,7 +156,9 @@ def pil(ap, text, width, font_path):
         return stream.getvalue(), image.width, image.height
 
 
-async def pictures(ap, context, content, payload, *, html=False, font_path='', bot_name='', sender_name=''):
+async def pictures(
+    ap, context, content, payload, *, html=False, message=False, font_path='', bot_name='', sender_name=''
+):
     fmt = payload.format if html else 'png'
 
     def document(part):
@@ -185,7 +187,7 @@ async def pictures(ap, context, content, payload, *, html=False, font_path='', b
                     raise
                 if dsf > 1:
                     return await pages(part, 1, depth)
-                if html or depth >= 6 or len(part) < 2:
+                if (html and not message) or depth >= 6 or len(part) < 2:
                     raise
                 middle = len(part) // 2
                 newline = part.rfind('\n', middle // 2, middle)
