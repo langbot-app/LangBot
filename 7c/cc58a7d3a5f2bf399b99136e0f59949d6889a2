@@ -1,0 +1,30 @@
+sdk/tests/runtime/io/test_small_control_messages.py
+  s_323d7cd3ce097a::t_a850391d1ae895 24-28,38
+  s_323d7cd3ce097a::t_ff2bd551d4fe35 78
+  s_323d7cd3ce097a::t_c9be0bf4cc83e8 1,16-23,29-37,39-77
+  s_323d7cd3ce097a::t_def88fd6d849c5 79-80
+sdk/src/langbot_plugin/runtime/io/handler.py
+  s_323d7cd3ce097a::t_67002568122216 169-171,173-181
+  s_323d7cd3ce097a::t_a850391d1ae895 1140,1142-1143
+  s_323d7cd3ce097a::t_e97b558c8243ff 148-168,172,182-184,1128,1135-1139,1141,1144-1146
+tools/docs/regression.md
+  s_323d7cd3ce097a::t_a850391d1ae895 29-32
+sdk/ARCHITECTURE.md
+  s_323d7cd3ce097a::t_c9be0bf4cc83e8 133-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7ccc58a7d3a5f2bf399b99136e0f59949d6889a2",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
