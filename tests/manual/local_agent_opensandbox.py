@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -185,6 +186,7 @@ def run_scenario(agent, configure_model):
         payload = json.dumps({'session_id': who, 'session_type': 'person', 'message': components}).encode()
         timestamp, signature = signing.sign(secret, payload)
         executions = []
+        initial_files = []
         create = box.client.create_session
         execute = box.execute_tool
 
@@ -197,6 +199,29 @@ def run_scenario(agent, configure_model):
             snapshots.setdefault(who, []).append(
                 (spec.durable_workspace, result['session_generation'], result['backend_session_id'])
             )
+            # Inspect the actual sandbox before the model can create, replace or remove files.
+            command = (
+                'test ! -e /workspace/stock.py && test ! -L /workspace/stock.py && '
+                'test ! -e /workspace/saved.csv && test ! -L /workspace/saved.csv && printf ABSENT'
+                if upload or who == 'bob'
+                else 'test -s /workspace/stock.py && sha256sum < /workspace/saved.csv'
+            )
+            check = await box.client.execute(
+                spec.model_copy(
+                    update={
+                        'cmd': command,
+                        'session_id': result['session_id'],
+                        'expected_session_generation': result['session_generation'],
+                    }
+                ),
+                action_context=action_context,
+            )
+            initial_files.append(
+                check.ok
+                and check.stdout.split()[:1]
+                == ['ABSENT' if upload or who == 'bob' else hashlib.sha256(csv.encode()).hexdigest()]
+            )
+            print(f'live initial file check {who} ok={initial_files[-1]}', flush=True)
             return result
 
         async def observe_exec(*args, **kwargs):
@@ -221,6 +246,7 @@ def run_scenario(agent, configure_model):
             body = response.json()
             assert body['code'] == 0
             messages = body['data']['message']
+        assert initial_files and all(initial_files)
         assert executions and executions[-1]['ok']
         assert who in snapshots
         files = [
@@ -261,10 +287,13 @@ def run_scenario(agent, configure_model):
             _, files, output = await turn(
                 ap,
                 'bob',
-                'Use exec to check whether /workspace/saved.csv or /workspace/stock.py exists. '
-                'Print PRESENT if either exists or ABSENT otherwise. Reply with the result. No changes.',
+                'Use exec once to run this read-only shell command exactly as written, then reply with its output: '
+                'if test -e /workspace/saved.csv || test -e /workspace/stock.py; then echo PRESENT; else echo ABSENT; fi',
             )
-            assert not files and output.strip() == 'ABSENT'
+            assert not files
+            assert output.strip() == 'ABSENT', (
+                f'unexpected isolation marker (length={len(output)}, present={"PRESENT" in output})'
+            )
             text, files, output = await turn(
                 ap,
                 'alice',
