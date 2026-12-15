@@ -19,6 +19,7 @@ from ....provider.modelmgr.errors import RequesterError
 from ....provider.modelmgr.request_policy import llm_call_observer
 from ....telemetry import usage
 from ...application.operation_docs import get_operation_doc
+from ...application.search_settings import stored as search_settings
 from ..authz import Permission, has_permission, require_permission
 from ..context import ExecutionContext, PrincipalType
 from .assistant_disclosure import PresentSetupPlan, build_system_prompt, explain_invalid_call, is_write, sandbox_note
@@ -1064,6 +1065,8 @@ class AssistantService:
                         uncertain_write = False
                     self._close_calls(conversation)
                     sandbox = await self._sandbox_state(context)
+                    async with self._tenant_scope(context):
+                        search_provider = (await search_settings(self.ap, context.workspace_uuid))['provider']
                     round_index = 0
                     repeated_call = None
                     repeated_count = 0
@@ -1081,7 +1084,7 @@ class AssistantService:
                         await self._snapshot(conversation, on_event)
                         if on_event is not None:
                             await on_event({'kind': 'phase', 'data': {'phase': 'thinking', 'round': round_index}})
-                        system_prompt = f'{build_system_prompt(self.ap, context)}\n\n{sandbox_note(sandbox)}'
+                        system_prompt = f'{build_system_prompt(self.ap, context, search_provider=search_provider)}\n\n{sandbox_note(sandbox)}'
                         funcs = tool_definitions(context, sandbox['state'] == 'ready')
                         recorder.saw(system_prompt, funcs)
                         invocation_messages = [Message(role='system', content=system_prompt)]

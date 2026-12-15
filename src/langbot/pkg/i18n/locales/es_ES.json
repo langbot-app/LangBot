@@ -1,4 +1,7 @@
 {
+  "DeepSeek API key is required": "Se requiere una clave API de DeepSeek",
+  "DeepSeek rejected the search API key": "DeepSeek rechazó la clave API de búsqueda",
+  "DeepSeek search did not answer": "La búsqueda de DeepSeek no respondió",
   "Sandbox is busy; try again later.": "El entorno está ocupado. Inténtalo más tarde.",
   "Agent max_concurrent_runs must be an integer from 0 to {maximum}.": "El valor max_concurrent_runs del agente debe ser un entero entre 0 y {maximum}.",
   "Check what already ran. Send your task, this question and your answer in a new message.": "Comprueba qué pasos ya se completaron. Envía la tarea, esta pregunta y tu respuesta en un mensaje nuevo.",

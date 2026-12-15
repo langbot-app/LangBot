@@ -108,13 +108,25 @@ class WorkspacesRouterGroup(group.RouterGroup):
         return await operation()
 
     async def initialize(self) -> None:
-        async def sandbox_operation(operation_id, context, payload):
+        async def workspace_operation(operation_id, context, payload):
             from langbot.pkg.api.application import ApplicationAPIException
 
             try:
                 return self.success(data=await self.ap.application_api.execute(operation_id, context, payload))
             except ApplicationAPIException as exc:
                 return self.http_status(exc.error.status_code, exc.error.code, exc.error.message)
+
+        @self.route('/current/services/search', methods=['GET'], permission=Permission.WORKSPACE_VIEW)
+        async def get_search_settings(request_context: RequestContext):
+            return await workspace_operation('services.search.get', request_context, {})
+
+        @self.route('/current/services/search', methods=['PUT'], permission=Permission.WORKSPACE_UPDATE)
+        async def update_search_settings(request_context: RequestContext):
+            return await workspace_operation('services.search.update', request_context, await quart.request.get_json())
+
+        @self.route('/current/services/search/test', methods=['POST'], permission=Permission.WORKSPACE_UPDATE)
+        async def test_search_settings(request_context: RequestContext):
+            return await workspace_operation('services.search.test', request_context, {})
 
         @self.route(
             '/current/sandbox',
@@ -123,7 +135,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_VIEW,
         )
         async def get_sandbox(request_context: RequestContext):
-            return await sandbox_operation(
+            return await workspace_operation(
                 'workspace.sandbox.get', request_context, {'refresh': quart.request.args.get('refresh') == 'true'}
             )
 
@@ -134,7 +146,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_UPDATE,
         )
         async def update_sandbox(request_context: RequestContext):
-            return await sandbox_operation('workspace.sandbox.update', request_context, await quart.request.get_json())
+            return await workspace_operation('workspace.sandbox.update', request_context, await quart.request.get_json())
 
         @self.route(
             '/current/sandbox',
@@ -143,7 +155,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_UPDATE,
         )
         async def reset_sandbox(request_context: RequestContext):
-            return await sandbox_operation('workspace.sandbox.reset', request_context, {})
+            return await workspace_operation('workspace.sandbox.reset', request_context, {})
 
         @self.route(
             '/current/sandbox/check',
@@ -152,7 +164,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_UPDATE,
         )
         async def check_sandbox(request_context: RequestContext):
-            return await sandbox_operation('workspace.sandbox.check', request_context, await quart.request.get_json())
+            return await workspace_operation('workspace.sandbox.check', request_context, await quart.request.get_json())
 
         @self.route(
             '/current/sandbox/test',
@@ -161,7 +173,7 @@ class WorkspacesRouterGroup(group.RouterGroup):
             permission=Permission.WORKSPACE_UPDATE,
         )
         async def test_sandbox(request_context: RequestContext):
-            return await sandbox_operation('workspace.sandbox.test', request_context, await quart.request.get_json())
+            return await workspace_operation('workspace.sandbox.test', request_context, await quart.request.get_json())
 
         @self.route(
             '/current/language',

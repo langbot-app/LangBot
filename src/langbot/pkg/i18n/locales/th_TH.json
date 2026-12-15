@@ -1,4 +1,7 @@
 {
+  "DeepSeek API key is required": "ต้องใช้คีย์ API ของ DeepSeek",
+  "DeepSeek rejected the search API key": "DeepSeek ปฏิเสธคีย์ API สำหรับการค้นหา",
+  "DeepSeek search did not answer": "บริการค้นหาของ DeepSeek ไม่ตอบสนอง",
   "Sandbox is busy; try again later.": "แซนด์บ็อกซ์ไม่ว่าง โปรดลองอีกครั้งภายหลัง",
   "Agent max_concurrent_runs must be an integer from 0 to {maximum}.": "ค่า max_concurrent_runs ของเอเจนต์ต้องเป็นจำนวนเต็มตั้งแต่ 0 ถึง {maximum}",
   "Check what already ran. Send your task, this question and your answer in a new message.": "ตรวจสอบขั้นตอนที่ทำเสร็จแล้ว จากนั้นส่งงานเดิม คำถามนี้ และคำตอบของคุณในข้อความใหม่",

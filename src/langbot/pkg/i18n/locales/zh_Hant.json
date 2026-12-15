@@ -1,4 +1,7 @@
 {
+  "DeepSeek API key is required": "需要 DeepSeek API 金鑰",
+  "DeepSeek rejected the search API key": "DeepSeek 拒絕了搜尋 API 金鑰",
+  "DeepSeek search did not answer": "DeepSeek 搜尋未能傳回結果",
   "Sandbox is busy; try again later.": "沙盒忙碌中，請稍後再試。",
   "Agent max_concurrent_runs must be an integer from 0 to {maximum}.": "Agent 的 max_concurrent_runs 必須是 0 到 {maximum} 的整數。",
   "Check what already ran. Send your task, this question and your answer in a new message.": "請先核對已完成的步驟，再傳送一則新訊息，寫明原任務、這個問題和你的回答。",

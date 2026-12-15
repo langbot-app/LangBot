@@ -192,7 +192,7 @@ TOOLS = {
     ),
     'web_search': (
         SearchInput,
-        'Search the web. Each search costs the user credits: use it when the answer is not in the Workspace or the '
+        'Search the web. Use the Workspace provider (Space credits or the configured DeepSeek account): use it when the answer is not in the Workspace or the '
         'conversation, with few, well chosen queries.',
         False,
         Permission.RUNTIME_OPERATE,
