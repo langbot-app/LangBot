@@ -248,7 +248,7 @@ def test_renderer_onebot_image(
             _node('reply', 'reply', content=[{'type': 'image', 'ref': '{{ card.image }}'}]),
         ]
     else:
-        nodes.append(_node('reply', 'reply', text='Message policy QA'))
+        nodes.append(_node('reply', 'reply', text='甲乙' if fixed_height else 'Message policy QA'))
     graph = {
         'nodes': nodes,
         'edges': [{'from': first['id'], 'to': second['id']} for first, second in zip(nodes, nodes[1:])],
@@ -297,12 +297,23 @@ def test_renderer_onebot_image(
                     for part in item['params']['message']
                 )
                 return
-            item = await _wait_peer_text(peer, 'base64://', timeout=60)
+            item = await _wait_peer_text(peer, '' if fixed_height else 'base64://', timeout=60)
             parts = item['params']['message']
+            if fixed_height and any(part['type'] == 'text' for part in parts):
+                assert [part['data']['text'] for part in parts if part['type'] == 'text'] == ['甲乙']
+                return
             data = next(part['data']['file'] for part in parts if part['type'] == 'image')
             raw = base64.b64decode(data.removeprefix('base64://'))
             with Image.open(BytesIO(raw)) as picture:
                 assert picture.width == (800 if fixed_height else 1600)
+                if fixed_height:
+                    from PIL import ImageChops
+
+                    gray = picture.convert('L')
+                    first = gray.crop((20, 30, 52, 90))
+                    second = gray.crop((52, 30, 84, 90))
+                    assert first.getextrema()[0] < 255 and second.getextrema()[0] < 255
+                    assert ImageChops.difference(first, second).getbbox()
             (tmp_path / 'reply.png').write_bytes(raw)
 
     asyncio.run(drive())

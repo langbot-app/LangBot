@@ -190,5 +190,6 @@ def operations():
             ConversionResult,
             True,
             principals=frozenset({PrincipalType.PROCESSOR}),
+            authorization_order='permission_first',
         ),
     ]

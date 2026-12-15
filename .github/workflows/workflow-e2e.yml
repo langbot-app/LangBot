@@ -123,7 +123,7 @@ jobs:
           if [ ! -f "$source/Dockerfile" ]; then source=renderer-source/renderer; fi
           docker build -t workflow-test-renderer "$source"
           docker run -d --name workflow-test-renderer -p 127.0.0.1:18080:8080 workflow-test-renderer
-          curl --fail --retry 15 --retry-connrefused "$LANGBOT_TEST_RENDER_URL/healthz"
+          curl --fail --retry 15 --retry-all-errors --retry-delay 1 "$LANGBOT_TEST_RENDER_URL/healthz"
       - name: Run Workflow and render full-stack E2E suite
         run: |
           uv run --no-sync pytest tests/e2e/test_workflow_e2e.py tests/e2e/test_render_plugin.py \
@@ -133,7 +133,7 @@ jobs:
         if: always()
         run: |
           docker logs workflow-test-renderer > renderer.log 2>&1
-          uv run --no-sync python -m tools.runners.log_scan --input renderer.log --allowlist tools/log_scan_allowlist.yaml
+          uv run --no-sync python -m tools.runners.log_scan --input renderer.log --allowlist tools/log_scan_allowlist.yaml --output .qa/renderer-log-scan
       - uses: actions/upload-artifact@v4
         if: always()
         with:

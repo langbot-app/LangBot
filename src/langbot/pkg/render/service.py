@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+from pathlib import Path
 from dataclasses import dataclass, field
 from io import BytesIO
 from PIL import Image
@@ -44,9 +46,30 @@ async def connection(ap, context):
     return endpoint, alternate
 
 
+def font_candidates(configured):
+    if configured:
+        yield configured
+    yield str(Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts' / 'msyh.ttc')
+    yield '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'
+    yield '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc'
+    yield '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc'
+
+
 def pil(ap, text, width, font_path):
+    renderer = TextImageRenderer(ap)
+    required = {char for char in text if not char.isascii() and not char.isspace()}
+    for candidate in font_candidates(font_path):
+        try:
+            font = renderer.get_font(candidate)
+        except OSError:
+            continue
+        missing = bytes(font.getmask('\U0010ffff'))
+        if not any(bytes(font.getmask(char)) == missing for char in required):
+            break
+    else:
+        raise RenderError(message='No suitable font for the message text.')
     stream = BytesIO()
-    TextImageRenderer(ap).text_to_image(text, stream, width, font_path=font_path or 'DejaVuSans.ttf')
+    renderer.text_to_image(text, stream, width, font_path=candidate)
     with Image.open(stream) as image:
         return stream.getvalue(), image.width, image.height
 

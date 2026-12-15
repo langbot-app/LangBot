@@ -66,6 +66,8 @@ def in_scope_operation_ids(operations_by_id: dict[str, Operation]) -> set[str]:
             or op_id.startswith('requester.')
             or op_id.startswith('artifact.')
             or op_id.startswith('web.')
+            or op_id.startswith('render.')
+            or op_id == 'services.render.test'
             or op_id.startswith(('assistant.sandbox.', 'assistant.records.'))
             or (op_id.startswith('schedule.') and not op_id.startswith('schedule.self.'))
         ):

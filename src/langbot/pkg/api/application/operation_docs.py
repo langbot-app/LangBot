@@ -35,6 +35,7 @@ ROUTE_FILTER_GUIDE = (
 )
 
 DOMAINS: dict[str, dict] = {
+    'services': {'label': {'zh_Hans': '服务', 'en_US': 'Services'}, 'summary': 'Workspace service configuration.'},
     'render': {'label': {'zh_Hans': '渲染', 'en_US': 'Render'}, 'summary': 'Create images from text and HTML.'},
     'web': {
         'label': {'zh_Hans': '联网', 'en_US': 'Web'},
@@ -162,7 +163,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         'Convert a workflow message.',
         'Returns rendered pages or the original text when rendering fails.',
         'write',
-        'all',
+        'none',
     ),
     'render.text': OperationDoc(
         'render',

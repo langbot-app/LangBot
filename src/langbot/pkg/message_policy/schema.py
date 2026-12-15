@@ -352,7 +352,9 @@ def overlay_policy(config: typing.Any, policy: dict[str, typing.Any]) -> dict[st
         else:
             output[block] = value
     if 'message-conversion' in output:
-        output['long-text-processing'] = output['message-conversion']
+        output['long-text-processing'] = {
+            key: value for key, value in output['message-conversion'].items() if key != 'template'
+        }
     merged['output'] = output
     return merged
 
