@@ -1,0 +1,563 @@
+src/langbot/pkg/pipeline/controller.py
+  s_e27ad828acf609::t_f01b131cadea42 9,245-248
+web/src/app/home/monitoring/components/MessageDetailsCard.tsx
+  s_e27ad828acf609::t_f01b131cadea42 9,104,152,156,160
+web/src/i18n/locales/pt-BR.ts
+  s_e27ad828acf609::t_f01b131cadea42 61-80,135-136,138,479-507,521-522,535,1762,4422,4426,4518
+src/langbot/pkg/persistence/alembic/versions/0068_assistant_approval_mode.py
+  s_e27ad828acf609::t_f01b131cadea42 1-34
+web/src/app/infra/entities/api/index.ts
+  s_e27ad828acf609::t_f01b131cadea42 1599-1600
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/deploy/update.txt
+  s_e27ad828acf609::t_f01b131cadea42 5-6
+src/langbot/pkg/api/application/plugin_audit.py
+  s_e27ad828acf609::t_f01b131cadea42 16,115,127-128
+docs/zh/usage/workflows.mdx
+  s_e27ad828acf609::t_f01b131cadea42 73,96,122
+docs/en/usage/workspace-assistant.mdx
+  s_e27ad828acf609::t_f01b131cadea42 13-14
+sdk/tests/box/test_client.py
+  s_e27ad828acf609::t_f01b131cadea42 454,463
+sdk/src/langbot_plugin/runtime/io/handler.py
+  s_e27ad828acf609::t_f01b131cadea42 33,46-53,69-114,875-877,1197-1203,1213-1214,1267,1322-1355,1554,1584-1587,1768-1774,1791-1795,1803-1804,1825,1905-1913,1925-1926,1955,1969-1971,1973-1983
+desktop/src/locales/ru.ts
+  s_e27ad828acf609::t_f01b131cadea42 18,34,121-165
+  s_e27ad828acf609::t_d52eb9652d2ed8 166
+.github/workflows/build-desktop.yaml
+  s_e27ad828acf609::t_f01b131cadea42 15-19,106-258
+  s_e27ad828acf609::t_e494db9ad71a4e 259
+desktop/src/locales/ja.ts
+  s_e27ad828acf609::t_f01b131cadea42 18,34,121-165
+  s_e27ad828acf609::t_facaeefa055622 166
+src/langbot/pkg/provider/tools/loaders/mcp.py
+  s_e27ad828acf609::t_f01b131cadea42 2842-2852,2855
+src/langbot/pkg/i18n/locales/zh_Hans.json
+  s_e27ad828acf609::t_f01b131cadea42 2
+src/langbot/pkg/workspace/service.py
+  s_e27ad828acf609::t_f01b131cadea42 27,245
+web/src/app/home/components/assistant/AssistantSandbox.tsx
+  s_e27ad828acf609::t_f01b131cadea42 71,75-83,150-152,202
+src/langbot/pkg/utils/perf.py
+  s_e27ad828acf609::t_f01b131cadea42 1-50
+src/langbot/pkg/api/http/service/assistant.py
+  s_e27ad828acf609::t_f01b131cadea42 338,491,774-776,786-788,796-808,844,848,853-854,858,888,892-893,915-917,938,961-969,977-980,1046,1048-1049,1107-1114,1269-1273,1281-1312,1413-1437,1512,1526-1535,1586-1592
+web/src/app/home/components/api-integration-dialog/ApiIntegrationPanel.tsx
+  s_e27ad828acf609::t_f01b131cadea42 57,375-377
+tests/unit_tests/workflow/test_memory_expiry.py
+  s_e27ad828acf609::t_f01b131cadea42 1-35
+web/src/i18n/locales/es-ES.ts
+  s_e27ad828acf609::t_f01b131cadea42 61-80,135-136,138,471-498,512-513,526,1755,4406,4410,4503
+web/src/app/home/components/alerts/AlertsPanel.tsx
+  s_e27ad828acf609::t_f01b131cadea42 47,171
+web/src/i18n/locales/zh-Hant.ts
+  s_e27ad828acf609::t_f01b131cadea42 58-74,128-131,431-455,469-470,482,1621,4072,4075,4160-4161
+tools/evaluation/recording_proxy.py
+  s_e27ad828acf609::t_f01b131cadea42 11,17,31-43,48,50,52-55,57,79,256-259,271
+sdk/tests/runtime/io/test_rpc_timing.py
+  s_e27ad828acf609::t_f01b131cadea42 1-156
+docs/zh/deploy/settings.mdx
+  s_e27ad828acf609::t_f01b131cadea42 449-450
+tests/unit_tests/cloud/test_bootstrap.py
+  s_e27ad828acf609::t_f01b131cadea42 254-255,288-300
+  s_e27ad828acf609::t_3867a0a6d76d08 301-302
+src/langbot/pkg/cloud/box_policy.py
+  s_e27ad828acf609::t_f01b131cadea42 38,41
+src/langbot/pkg/persistence/write_admission.py
+  s_e27ad828acf609::t_f01b131cadea42 19-20,28-29,108-119
+tools/tests/test_performance.py
+  s_e27ad828acf609::t_f01b131cadea42 1-153
+web/src/app/home/monitoring/utils/dateUtils.ts
+  s_e27ad828acf609::t_f01b131cadea42 3,57
+docs/zh/deploy/update.mdx
+  s_e27ad828acf609::t_f01b131cadea42 6-7
+src/langbot/pkg/api/http/service/workflow.py
+  s_e27ad828acf609::t_f01b131cadea42 215,217,797-808,880,1164
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/usage/workflows.txt
+  s_e27ad828acf609::t_f01b131cadea42 50,68,89
+docs/zh/articles/langbot-telegram-sandbox-agent.mdx
+  s_e27ad828acf609::t_f01b131cadea42 98
+src/langbot/pkg/entity/persistence/assistant.py
+  s_e27ad828acf609::t_f01b131cadea42 17-19
+src/langbot/pkg/i18n/locales/pt_BR.json
+  s_e27ad828acf609::t_f01b131cadea42 2
+web/src/app/home/add-extension/page.tsx
+  s_e27ad828acf609::t_f01b131cadea42 68,1346
+sdk/src/langbot_plugin/box/server.py
+  s_e27ad828acf609::t_f01b131cadea42 51,648-652
+tests/unit_tests/api/test_plugin_audit_chain.py
+  s_e27ad828acf609::t_f01b131cadea42 70-72
+sdk/tests/runtime/io/test_ws_timing.py
+  s_e27ad828acf609::t_f01b131cadea42 1-122
+sdk/tests/runtime/io/test_connections.py
+  s_e27ad828acf609::t_f01b131cadea42 336-342,351-363
+  s_e27ad828acf609::t_890da26104fe9a 364-365
+desktop/src/locales/vi.ts
+  s_e27ad828acf609::t_f01b131cadea42 18,34,121-165
+  s_e27ad828acf609::t_f0b0d029b73423 166
+web/src/i18n/locales/th-TH.ts
+  s_e27ad828acf609::t_f01b131cadea42 59-78,132-135,451-478,492-493,505,1688,4239,4243,4331
+tests/integration/persistence/test_sqlite_concurrency.py
+  s_e27ad828acf609::t_f01b131cadea42 2,7,9,11,43-87
+  s_e27ad828acf609::t_24d51f58564554 88-89
+web/src/app/home/components/workspace-settings/WorkspaceMembersPanel.tsx
+  s_e27ad828acf609::t_f01b131cadea42 46,423-425
+desktop/src/locales/zh-Hans.ts
+  s_e27ad828acf609::t_f01b131cadea42 17,33,120-164
+  s_e27ad828acf609::t_b98d66dfab7839 165
+plugins/Runner/LocalAgent/pkg/context_pipeline.py
+  s_e27ad828acf609::t_f01b131cadea42 20,599-604,608-621,623-625,715-726,729-746
+tests/integration/persistence/test_runner_timestamps_postgres.py
+  s_e27ad828acf609::t_f01b131cadea42 248,250
+desktop/src/Updates.tsx
+  s_e27ad828acf609::t_f01b131cadea42 1-370
+docs/en/usage/workflows.mdx
+  s_e27ad828acf609::t_f01b131cadea42 73,96,122
+src/langbot/pkg/schedule/parser.py
+  s_e27ad828acf609::t_f01b131cadea42 244-246,257
+sdk/src/langbot_plugin/box/client.py
+  s_e27ad828acf609::t_f01b131cadea42 190-191,205-206,380,415,717,907
+src/langbot/pkg/agent/runner/run_ledger_store.py
+  s_e27ad828acf609::t_f01b131cadea42 12,15,866-890
+tools/tests/test_regression_containers.py
+  s_e27ad828acf609::t_f01b131cadea42 9,37-46
+  s_e27ad828acf609::t_1e6283cdb7069d 47
+tests/unit_tests/core/test_load_config.py
+  s_e27ad828acf609::t_f01b131cadea42 17-18,93-112
+  s_e27ad828acf609::t_7598e171f1934d 113-114
+tools/runners/regression_ci.py
+  s_e27ad828acf609::t_f01b131cadea42 28-32
+tests/unit_tests/api/service/test_workflow_execution_order.py
+  s_e27ad828acf609::t_f01b131cadea42 1-47
+web/src/app/home/agents/components/AgentMonitoringTab.tsx
+  s_e27ad828acf609::t_f01b131cadea42 30,321,379-381,393
+src/langbot/pkg/agent/runner/orchestrator.py
+  s_e27ad828acf609::t_f01b131cadea42 23,239,472-473,576,587,604,606,610-615,725,886-887,889,1138
+tools/tests/test_regression_gate.py
+  s_e27ad828acf609::t_f01b131cadea42 104-119,182,188-189
+src/langbot/pkg/workflow/values.py
+  s_e27ad828acf609::t_f01b131cadea42 9,24
+src/langbot/pkg/box/assistant.py
+  s_e27ad828acf609::t_f01b131cadea42 61,94,96-97,136-138,160-163,189,263-264,353-354,386-387,441-442,498,515-518,527-533
+  s_e27ad828acf609::t_660561ade768a8 139
+sdk/tests/box/test_managed_e2b_recovery.py
+  s_e27ad828acf609::t_f01b131cadea42 278,295,312-313,403
+web/src/i18n/locales/zh-Hans.ts
+  s_e27ad828acf609::t_f01b131cadea42 58-74,128-129,131,431-455,469-470,482,1626,4076,4079,4164-4165
+src/langbot/pkg/pipeline/pipelinemgr.py
+  s_e27ad828acf609::t_f01b131cadea42 13,547-548,557-558,585-586,597-598,671
+web/src/app/home/pipelines/components/monitoring-tab/PipelineMonitoringTab.tsx
+  s_e27ad828acf609::t_f01b131cadea42 19,253,363
+docs/en/plugin/dev/apis/messages.mdx
+  s_e27ad828acf609::t_f01b131cadea42 52
+plugins/Runner/LocalAgent/components/runner/default.py
+  s_e27ad828acf609::t_f01b131cadea42 26,101-102,107-108,111,118,125,212-213
+src/langbot/pkg/api/application/execution.py
+  s_e27ad828acf609::t_f01b131cadea42 25,1013-1014,1086-1098
+sdk/src/langbot_plugin/box/e2b_backend.py
+  s_e27ad828acf609::t_f01b131cadea42 26-32,806-815
+plugins/Runner/LocalAgent/components/runner/default.yaml
+  s_e27ad828acf609::t_f01b131cadea42 65-66,69
+desktop/src/App.tsx
+  s_e27ad828acf609::t_f01b131cadea42 24-25,28,56-68,96-106,137-147,189-200,268,271,276,291-299,503,532-564
+  s_e27ad828acf609::t_93a9966ac447cc 565
+tools/tests/test_public_memory_recording_proxy.py
+  s_e27ad828acf609::t_f01b131cadea42 35-36,99,129-146
+  s_e27ad828acf609::t_949e33330b0e38 147
+web/src/app/home/monitoring/components/filters/MonitoringFilters.tsx
+  s_e27ad828acf609::t_f01b131cadea42 36,299,305,310
+web/src/app/home/components/workspace-quota/useWorkspaceQuotaStatus.ts
+  s_e27ad828acf609::t_f01b131cadea42 59-74
+tests/unit_tests/api/test_security_services_boundaries.py
+  s_e27ad828acf609::t_f01b131cadea42 31-36,398-427
+  s_e27ad828acf609::t_e9ee8943c86d75 428-429
+src/langbot/pkg/platform/botmgr.py
+  s_e27ad828acf609::t_f01b131cadea42 799-804
+  s_e27ad828acf609::t_0f8905df695982 805-806
+web/src/app/home/components/assistant/types.ts
+  s_e27ad828acf609::t_f01b131cadea42 39-41,45-52,59-69
+web/src/i18n/index.ts
+  s_e27ad828acf609::t_f01b131cadea42 15,62-74
+  s_e27ad828acf609::t_5112f849c80c25 75
+sdk/src/langbot_plugin/utils/perf.py
+  s_e27ad828acf609::t_f01b131cadea42 1-223
+src/langbot/pkg/api/http/service/workspace_limits.py
+  s_e27ad828acf609::t_f01b131cadea42 43-75
+sdk/tests/box/test_managed_turn_runtime.py
+  s_e27ad828acf609::t_f01b131cadea42 18,329-330,336,478
+desktop/src/locales/en.ts
+  s_e27ad828acf609::t_f01b131cadea42 18,34,121-165
+  s_e27ad828acf609::t_6fc7e3c0ee0615 166
+tests/unit_tests/box/test_box_admission.py
+  s_e27ad828acf609::t_f01b131cadea42 106-113,124,552,567-586,588-590
+  s_e27ad828acf609::t_5a0ad4e83542cf 105
+tests/unit_tests/pipeline/test_speech_stages.py
+  s_e27ad828acf609::t_f01b131cadea42 347-366
+  s_e27ad828acf609::t_f6d6a85926125f 346
+tools/base/env.py
+  s_e27ad828acf609::t_f01b131cadea42 208-210,212
+web/tests/unit/schedules.test.mjs
+  s_e27ad828acf609::t_f01b131cadea42 19-24,450
+src/langbot/pkg/persistence/databases/sqlite.py
+  s_e27ad828acf609::t_f01b131cadea42 6,54
+docs/zh/plugin/dev/apis/common.mdx
+  s_e27ad828acf609::t_f01b131cadea42 277
+src/langbot/pkg/storage/artifact_publication.py
+  s_e27ad828acf609::t_f01b131cadea42 51-52,59-63,146-152,154-157
+web/src/app/home/monitoring/components/overview-cards/SystemStatusCards.tsx
+  s_e27ad828acf609::t_f01b131cadea42 39,386,397
+docs/en/deploy/update.mdx
+  s_e27ad828acf609::t_f01b131cadea42 6-7
+sdk/tests/utils/test_perf_spans.py
+  s_e27ad828acf609::t_f01b131cadea42 1-83
+src/langbot/pkg/i18n/locales/th_TH.json
+  s_e27ad828acf609::t_f01b131cadea42 2
+tests/unit_tests/agent/test_state_store.py
+  s_e27ad828acf609::t_f01b131cadea42 11,227-245
+  s_e27ad828acf609::t_989881be8e305b 246
+web/src/i18n/locales/en-US.ts
+  s_e27ad828acf609::t_f01b131cadea42 61-80,136-137,139,464-491,505-506,519,1721,4333,4337,4429
+tools/tests/test_public_evaluation_traces.py
+  s_e27ad828acf609::t_f01b131cadea42 113-128
+tests/unit_tests/agent/test_orchestrator_integration.py
+  s_e27ad828acf609::t_f01b131cadea42 964,966-967,969,971
+web/src/i18n/supported-language.ts
+  s_e27ad828acf609::t_f01b131cadea42 1-39
+web/src/app/home/monitoring/components/TokenMonitoring.tsx
+  s_e27ad828acf609::t_f01b131cadea42 38,94
+src/langbot/pkg/persistence/alembic/versions/0069_assistant_checkpoint_reason.py
+  s_e27ad828acf609::t_f01b131cadea42 1-27
+tools/runners/regression_report.py
+  s_e27ad828acf609::t_f01b131cadea42 15-17,28-34
+sdk/tests/runtime/io/test_ws_fragment_cancel.py
+  s_e27ad828acf609::t_f01b131cadea42 1-59
+web/src/app/home/components/assistant/AssistantApprovalMode.tsx
+  s_e27ad828acf609::t_f01b131cadea42 1-183
+desktop/src-tauri/src/lib.rs
+  s_e27ad828acf609::t_f01b131cadea42 11,41-43,48,70,164-165,314-317,320,322-342,609,626,632,676-679,696-705,710,712,728-732,753-756
+web/src/app/home/agents/PluginProcessorDetailContent.tsx
+  s_e27ad828acf609::t_f01b131cadea42 39,446-448
+desktop/src-tauri/src/settings.rs
+  s_e27ad828acf609::t_f01b131cadea42 59-62,112-161,290-303
+  s_e27ad828acf609::t_03328e170aed71 304
+src/langbot/pkg/api/application/plugin_permissions.py
+  s_e27ad828acf609::t_f01b131cadea42 141-142,144,154-155,188-191,194
+tests/unit_tests/box/test_assistant_sandbox.py
+  s_e27ad828acf609::t_f01b131cadea42 99,121-139
+  s_e27ad828acf609::t_6bb59371a3db08 140-141
+tests/unit_tests/platform/test_subject_context.py
+  s_e27ad828acf609::t_f01b131cadea42 1-21
+web/src/app/home/components/workspace-settings/cloud-plans.ts
+  s_e27ad828acf609::t_f01b131cadea42 119-125
+web/src/app/home/monitoring/components/executions/ExecutionDetailSheet.tsx
+  s_e27ad828acf609::t_f01b131cadea42 58,403-405,848-849
+src/langbot/pkg/api/http/service/pipeline.py
+  s_e27ad828acf609::t_f01b131cadea42 228,230,453-455
+src/langbot/pkg/agent/runner/context_builder.py
+  s_e27ad828acf609::t_f01b131cadea42 11,255
+sdk/src/langbot_plugin/box/admission_queue.py
+  s_e27ad828acf609::t_f01b131cadea42 1-60
+sdk/tests/box/test_admission.py
+  s_e27ad828acf609::t_f01b131cadea42 8,39-140,265-338
+  s_e27ad828acf609::t_ccaf36ac571e68 339-340
+tests/e2e/test_assistant_workspace_ops_e2e.py
+  s_e27ad828acf609::t_f01b131cadea42 56,77-82,98
+web/src/app/home/components/workspace-settings/OperationTracePanel.tsx
+  s_e27ad828acf609::t_f01b131cadea42 47,265,270
+web/src/app/home/monitoring/components/executions/ExecutionTable.tsx
+  s_e27ad828acf609::t_f01b131cadea42 31,498
+sdk/src/langbot_plugin/box/errors.py
+  s_e27ad828acf609::t_f01b131cadea42 44-51
+desktop/src-tauri/src/updates.rs
+  s_e27ad828acf609::t_f01b131cadea42 1-569
+plugins/Runner/LocalAgent/manifest.yaml
+  s_e27ad828acf609::t_f01b131cadea42 6
+src/langbot/pkg/agent/runner/run_journal.py
+  s_e27ad828acf609::t_f01b131cadea42 275-277
+web/src/app/home/components/workspace-quota/useDailyMessageQuota.ts
+  s_e27ad828acf609::t_f01b131cadea42 7,105
+src/langbot/pkg/persistence/databases/postgresql.py
+  s_e27ad828acf609::t_f01b131cadea42 6-7,24-25,160
+docs/ja/plugin/dev/apis/messages.mdx
+  s_e27ad828acf609::t_f01b131cadea42 52
+src/langbot/templates/config.yaml
+  s_e27ad828acf609::t_f01b131cadea42 499-505,531
+web/src/app/home/plugins/components/plugin-market/plugin-market-card/PluginMarketCardComponent.tsx
+  s_e27ad828acf609::t_f01b131cadea42 31,394
+web/src/app/home/components/models-dialog/component/provider-form/CodexAccountSection.tsx
+  s_e27ad828acf609::t_f01b131cadea42 9,113-115
+sdk/src/langbot_plugin/box/e2b_recovery.py
+  s_e27ad828acf609::t_f01b131cadea42 39-46,226-227,229,233-234,267-268
+  s_e27ad828acf609::t_ab0e7587ab5b12 269
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/plugin/dev/apis/messages.txt
+  s_e27ad828acf609::t_f01b131cadea42 41
+web/src/i18n/locales/vi-VN.ts
+  s_e27ad828acf609::t_f01b131cadea42 60-79,134-137,460-487,501-502,514,1718,4310,4314,4404
+src/langbot/pkg/box/service.py
+  s_e27ad828acf609::t_f01b131cadea42 34,40-41,55,554,575-583,827,918-919,978-982,992-993,995-996,1003-1004,1007-1010,2356-2361
+tools/capabilities/traffic.py
+  s_e27ad828acf609::t_f01b131cadea42 244
+tests/unit_tests/schedule/test_clock_parser.py
+  s_e27ad828acf609::t_f01b131cadea42 121-138
+src/langbot/pkg/i18n/locales/en_US.json
+  s_e27ad828acf609::t_f01b131cadea42 2
+src/langbot/pkg/core/stages/load_config.py
+  s_e27ad828acf609::t_f01b131cadea42 264-267,298-309
+  s_e27ad828acf609::t_b4e464a22140ae 310
+src/langbot/pkg/pipeline/pool.py
+  s_e27ad828acf609::t_f01b131cadea42 16,322-323,352-353
+desktop/src-tauri/tauri.conf.json
+  s_e27ad828acf609::t_f01b131cadea42 4,62-73
+  s_e27ad828acf609::t_84910d550c3da9 74
+src/langbot/pkg/i18n/locales/ja_JP.json
+  s_e27ad828acf609::t_f01b131cadea42 2
+tests/integration/storage/test_artifact_publication_policy.py
+  s_e27ad828acf609::t_f01b131cadea42 55-74
+dev-docs/review/box-architecture.md
+  s_e27ad828acf609::t_f01b131cadea42 274-277
+docs/zh/articles/langbot-wechat-official-account.mdx
+  s_e27ad828acf609::t_f01b131cadea42 92
+tests/unit_tests/api/test_management_assistant.py
+  s_e27ad828acf609::t_f01b131cadea42 1041-1048
+src/langbot/pkg/api/http/controller/groups/assistant.py
+  s_e27ad828acf609::t_f01b131cadea42 39,171-175,189-204
+  s_e27ad828acf609::t_80b6e0dee67781 205-208
+src/langbot/pkg/utils/version.py
+  s_e27ad828acf609::t_f01b131cadea42 68-74,76-77
+docs/ja/deploy/update.mdx
+  s_e27ad828acf609::t_f01b131cadea42 6-7
+web/src/app/home/components/assistant/AssistantToolResult.tsx
+  s_e27ad828acf609::t_f01b131cadea42 27-28,145-153,156-159
+src/langbot/pkg/pipeline/monitoring_helper.py
+  s_e27ad828acf609::t_f01b131cadea42 323-324,329-337
+web/src/app/home/plugins/page.tsx
+  s_e27ad828acf609::t_f01b131cadea42 39,341-343
+sdk/tests/box/test_platform_usage.py
+  s_e27ad828acf609::t_f01b131cadea42 5,21-22,59-60,221,235-237,244-341
+  s_e27ad828acf609::t_fccba1e5904cb0 342-343
+web/src/app/home/bots/components/bot-session/SessionPushWebhooks.tsx
+  s_e27ad828acf609::t_f01b131cadea42 43,54
+sdk/tests/box/test_runtime.py
+  s_e27ad828acf609::t_f01b131cadea42 43-44,774-817,1149,1176-1177,2381-2428
+web/src/i18n/locales/ja-JP.ts
+  s_e27ad828acf609::t_f01b131cadea42 61-80,135-136,138,472-498,512-513,526,1730,4352,4356,4447
+sdk/src/langbot_plugin/runtime/io/controllers/ws/client.py
+  s_e27ad828acf609::t_f01b131cadea42 49
+tests/unit_tests/box/test_box_service.py
+  s_e27ad828acf609::t_f01b131cadea42 518-533
+  s_e27ad828acf609::t_bb498f5943fb95 517
+tests/utils/box.py
+  s_e27ad828acf609::t_f01b131cadea42 102-106
+web/src/app/home/agents/CommandProcessorDetailContent.tsx
+  s_e27ad828acf609::t_f01b131cadea42 40,298-300
+src/langbot/pkg/persistence/perf_events.py
+  s_e27ad828acf609::t_f01b131cadea42 1-63
+src/langbot/pkg/persistence/alembic/versions/0072_merge_assistant_approval.py
+  s_e27ad828acf609::t_f01b131cadea42 1-14
+plugins/Runner/LocalAgent/tests/test_run_controls.py
+  s_e27ad828acf609::t_f01b131cadea42 15-34
+  s_e27ad828acf609::t_b4c7497609d531 14
+desktop/src/locales/zh-Hant.ts
+  s_e27ad828acf609::t_f01b131cadea42 18,34,121-165
+  s_e27ad828acf609::t_9621203d39774a 166
+plugins/Runner/LocalAgent/pkg/agent_core/loop.py
+  s_e27ad828acf609::t_f01b131cadea42 13,87-88,259-261,268-269,274
+web/src/app/home/monitoring/components/FeedbackList.tsx
+  s_e27ad828acf609::t_f01b131cadea42 17,159
+src/langbot/pkg/agent/runner/persistent_state_store.py
+  s_e27ad828acf609::t_f01b131cadea42 154-161,163-165,167-172
+web/src/app/home/bots/components/bot-form/EventBindingsEditor.tsx
+  s_e27ad828acf609::t_f01b131cadea42 129,478
+tests/unit_tests/schedule/test_schedule_hardening_lang746.py
+  s_e27ad828acf609::t_f01b131cadea42 321-337
+tests/unit_tests/utils/test_version_and_discover.py
+  s_e27ad828acf609::t_f01b131cadea42 15,22-39
+  s_e27ad828acf609::t_1fd6f3ddbb21e2 40-41
+desktop/package.json
+  s_e27ad828acf609::t_f01b131cadea42 4
+sdk/src/langbot_plugin/runtime/io/controllers/ws/server.py
+  s_e27ad828acf609::t_f01b131cadea42 109
+docs/ja/usage/workflows.mdx
+  s_e27ad828acf609::t_f01b131cadea42 73,96,122
+src/langbot/pkg/i18n/locales/ru_RU.json
+  s_e27ad828acf609::t_f01b131cadea42 2
+plugins/Runner/LocalAgent/pyproject.toml
+  s_e27ad828acf609::t_f01b131cadea42 3
+sdk/src/langbot_plugin/runtime/plugin/worker_launcher.py
+  s_e27ad828acf609::t_f01b131cadea42 42,340
+tools/docs/regression.md
+  s_e27ad828acf609::t_f01b131cadea42 5-76
+tests/unit_tests/box/test_assistant_sandbox_cleanup.py
+  s_e27ad828acf609::t_f01b131cadea42 36
+web/src/app/home/components/storage-analysis-dialog/StorageAnalysisPanel.tsx
+  s_e27ad828acf609::t_f01b131cadea42 31,173-175
+web/src/app/home/components/assistant/WorkspaceAssistant.tsx
+  s_e27ad828acf609::t_f01b131cadea42 57,62-63,81-84,93,308-317,370,488-519,608,707-728,1005,1028-1033,1126,1298-1299,1462,1466-1470,1472-1478,1502,1509-1514,1516-1535,1573-1590,1594-1597,1831,1843-1844,1857-1863,1865-1872,1874,1876-1914
+.github/workflows/daily-endurance.yml
+  s_e27ad828acf609::t_f01b131cadea42 22-25,175,188-190,417-419,788,798-800,929-931
+desktop/src-tauri/Cargo.toml
+  s_e27ad828acf609::t_f01b131cadea42 3,21
+tests/unit_tests/persistence/test_perf.py
+  s_e27ad828acf609::t_f01b131cadea42 1-135
+web/src/i18n/locale.ts
+  s_e27ad828acf609::t_f01b131cadea42 1-12
+docs/ja/usage/workspace-assistant.mdx
+  s_e27ad828acf609::t_f01b131cadea42 13-14
+src/langbot/pkg/i18n/locales/vi_VN.json
+  s_e27ad828acf609::t_f01b131cadea42 2
+web/src/app/infra/http/BackendClient.ts
+  s_e27ad828acf609::t_f01b131cadea42 777-778
+web/src/app/home/components/workspace-quota/DailyMessageQuotaMeter.tsx
+  s_e27ad828acf609::t_f01b131cadea42 18,55-56,192,195
+web/src/app/home/monitoring/components/ConversationTurnList.tsx
+  s_e27ad828acf609::t_f01b131cadea42 11,102,122,131,212-214,225-227,231-233,295-297
+src/langbot/pkg/api/http/controller/main.py
+  s_e27ad828acf609::t_f01b131cadea42 179,183-185
+sdk/tests/box/test_server.py
+  s_e27ad828acf609::t_f01b131cadea42 755,762-769
+sdk/src/langbot_plugin/box/models.py
+  s_e27ad828acf609::t_f01b131cadea42 56-57,159,199-200,395
+src/langbot/pkg/i18n/locales/es_ES.json
+  s_e27ad828acf609::t_f01b131cadea42 2
+tests/unit_tests/box/test_cloud_sandbox_billing.py
+  s_e27ad828acf609::t_f01b131cadea42 3,80,481-502
+tests/unit_tests/box/test_runner_box.py
+  s_e27ad828acf609::t_f01b131cadea42 77-78
+src/langbot/pkg/workflow/memory.py
+  s_e27ad828acf609::t_f01b131cadea42 26-28
+src/langbot/pkg/persistence/tenant_uow.py
+  s_e27ad828acf609::t_f01b131cadea42 21,1048-1050
+docs/ja/deploy/settings.mdx
+  s_e27ad828acf609::t_f01b131cadea42 413-414
+dev-docs/review/sqlite-write-admission.md
+  s_e27ad828acf609::t_f01b131cadea42 45-47
+src/langbot/pkg/box/runner.py
+  s_e27ad828acf609::t_f01b131cadea42 242-246,289
+web/src/app/home/monitoring/components/overview-cards/TrafficChart.tsx
+  s_e27ad828acf609::t_f01b131cadea42 22,88,94,105-107
+desktop/README.md
+  s_e27ad828acf609::t_f01b131cadea42 10,34-60,71,117
+sdk/src/langbot_plugin/runtime/io/connections/ws.py
+  s_e27ad828acf609::t_f01b131cadea42 4,6-8,10,20-67,95,101-106,137,141-158,176,185-186,198-200
+docs/ja/plugin/dev/apis/common.mdx
+  s_e27ad828acf609::t_f01b131cadea42 277
+src/langbot/pkg/agent/runner/resource_builder.py
+  s_e27ad828acf609::t_f01b131cadea42 8,63
+docs/zh/usage/workspace-assistant.mdx
+  s_e27ad828acf609::t_f01b131cadea42 13-14
+tests/unit_tests/workflow/test_values.py
+  s_e27ad828acf609::t_f01b131cadea42 90-99
+plugins/Runner/LocalAgent/pkg/perf.py
+  s_e27ad828acf609::t_f01b131cadea42 1-19
+web/src/i18n/locales/ru-RU.ts
+  s_e27ad828acf609::t_f01b131cadea42 61-80,135-136,138,464-491,505-506,519,1737,4364,4368,4457
+src/langbot/pkg/box/admission.py
+  s_e27ad828acf609::t_f01b131cadea42 119-120,195-198,208
+web/src/app/home/components/dynamic-form/DynamicFormItemComponent.tsx
+  s_e27ad828acf609::t_f01b131cadea42 692
+web/src/components/ui/language-selector.tsx
+  s_e27ad828acf609::t_f01b131cadea42 11,60-64,80
+tests/utils/plugin_installations.py
+  s_e27ad828acf609::t_f01b131cadea42 1-2,10,14
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  s_e27ad828acf609::t_f01b131cadea42 31,669
+desktop/src/useDesktop.ts
+  s_e27ad828acf609::t_f01b131cadea42 15-16,35-38,81-87,89,91
+docs/en/plugin/dev/apis/common.mdx
+  s_e27ad828acf609::t_f01b131cadea42 277
+desktop/src/locales/th.ts
+  s_e27ad828acf609::t_f01b131cadea42 18,34,121-165
+  s_e27ad828acf609::t_776b40ba87bb6e 166
+sdk/src/langbot_plugin/box/runtime.py
+  s_e27ad828acf609::t_f01b131cadea42 32,45,83-84,89,398-404,466-471,639,1125,1173-1178,1375-1380,1416,1667-1668,1687-1692,1703,1707-1709,1734-1742,1744-1748,1791-1794,2051-2056,2129-2134,2281-2282,2289-2292,2315-2316,2319-2320,2442-2445,3022,3033-3039,3105-3118,3122,3150,3450-3635,3805-3806,3825,3859-3862,3925-3943,4027-4044,4046,4048-4053,4159-4164,4218-4239,4359,4390
+src/langbot/pkg/i18n/locales/zh_Hant.json
+  s_e27ad828acf609::t_f01b131cadea42 2
+plugins/Runner/LocalAgent/tests/test_runner.py
+  s_e27ad828acf609::t_f01b131cadea42 1301-1370
+tools/evaluation/traces.py
+  s_e27ad828acf609::t_f01b131cadea42 13,72-73,138
+web/src/app/home/monitoring/page.tsx
+  s_e27ad828acf609::t_f01b131cadea42 52,733,890
+web/src/app/home/pipelines/components/debug-dialog/DailyQuotaExceededCard.tsx
+  s_e27ad828acf609::t_f01b131cadea42 12,55,67-68
+web/tests/unit/supported-language.test.mjs
+  s_e27ad828acf609::t_f01b131cadea42 1-45
+docs/zh/plugin/dev/apis/messages.mdx
+  s_e27ad828acf609::t_f01b131cadea42 52
+docs/zh/articles/langbot-wecom-customer-service-knowledge-base.mdx
+  s_e27ad828acf609::t_f01b131cadea42 109
+tests/unit_tests/storage/test_workflow_media_scope.py
+  s_e27ad828acf609::t_f01b131cadea42 1-74
+tests/unit_tests/test_audio_utils.py
+  s_e27ad828acf609::t_f01b131cadea42 38-53
+docs/en/deploy/settings.mdx
+  s_e27ad828acf609::t_f01b131cadea42 504-505
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/plugin/dev/apis/common.txt
+  s_e27ad828acf609::t_f01b131cadea42 221
+src/langbot/pkg/utils/audio.py
+  s_e27ad828acf609::t_f01b131cadea42 296-309
+desktop/src/ui.tsx
+  s_e27ad828acf609::t_f01b131cadea42 1-83
+tests/unit_tests/agent/test_run_ledger_store.py
+  s_e27ad828acf609::t_f01b131cadea42 57-84
+  s_e27ad828acf609::t_addcaf85b05672 56
+plugins/catalog.json
+  s_e27ad828acf609::t_f01b131cadea42 39
+web/src/app/home/components/workspace-settings/CloudPlansDialog.tsx
+  s_e27ad828acf609::t_f01b131cadea42 30,46-49,107-109,111,115-118,149-152,154,170,200-221,325-332,350-352,358,468,473,508-515,577,605,750-787
+tests/unit_tests/provider/test_mcp_resources.py
+  s_e27ad828acf609::t_f01b131cadea42 15,508-524
+  s_e27ad828acf609::t_9823a145d6df4e 525-526
+tools/capabilities/gate.py
+  s_e27ad828acf609::t_f01b131cadea42 66-76,99-100
+tests/unit_tests/api/test_plugin_permissions.py
+  s_e27ad828acf609::t_f01b131cadea42 400-432
+  s_e27ad828acf609::t_775a81b289b237 399
+tools/runners/ci_engine.py
+  s_e27ad828acf609::t_f01b131cadea42 650-661,704-711
+web/src/app/home/schedules/helpers.ts
+  s_e27ad828acf609::t_f01b131cadea42 10,515,546
+desktop/src/locales/es.ts
+  s_e27ad828acf609::t_f01b131cadea42 18,34,124-168
+  s_e27ad828acf609::t_5be4bda2a4fe13 169
+tools/capabilities/performance.py
+  s_e27ad828acf609::t_f01b131cadea42 1-328
+web/src/app/home/monitoring/components/overview-cards/ExecutionOverviewCards.tsx
+  s_e27ad828acf609::t_f01b131cadea42 19,102,104-107,129-130,143,147,151,163,166,214,216-217,226
+src/langbot/pkg/workflow/triggers.py
+  s_e27ad828acf609::t_f01b131cadea42 145-146,148-157
+web/src/app/home/components/account-settings-dialog/AccountSettingsPanel.tsx
+  s_e27ad828acf609::t_f01b131cadea42 41,407-409,415,509
+desktop/src/Settings.tsx
+  s_e27ad828acf609::t_f01b131cadea42 5,93-98,103-109,181-190,456-477,479-559,561,564-566,568,570-577,579-581
+tests/unit_tests/platform/test_proactive.py
+  s_e27ad828acf609::t_f01b131cadea42 4,11,50-52
+web/src/app/home/agents/components/ProcessorRunList.tsx
+  s_e27ad828acf609::t_f01b131cadea42 13,49,59
+web/tests/e2e/workspace-assistant.spec.ts
+  s_e27ad828acf609::t_f01b131cadea42 1486-1492,1984-2651
+  s_e27ad828acf609::t_7fff7f13420bdd 2652
+desktop/package-lock.json
+  s_e27ad828acf609::t_84e0987113c565 3,9
+plugins/Runner/LocalAgent/uv.lock
+  s_e27ad828acf609::t_540ad4c724c5b8 515
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fb3e71bcf8b41f9ac2fdd07836440ae58fe70b58",
+  "prompts": {},
+  "sessions": {
+    "s_e27ad828acf609": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27775-15f6-7c02-b5c5-8211c1688fc4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_660561ade768a8": 2,
+    "t_f01b131cadea42": 2
+  }
+}
