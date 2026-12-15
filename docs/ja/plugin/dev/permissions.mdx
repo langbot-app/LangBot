@@ -77,25 +77,27 @@ spec:
 
 各機能は一連の SDK メソッドを利用可能にします。その機能を確認するメンバーには 3 列目のワークスペース権限が必要です。最後の列は、メンバーが何を承認することになるかを示しています。
 
-| 機能 | 利用可能になる SDK メソッド | 付与するメンバーに必要な権限 | 意味 |
-| --- | --- | --- | --- |
-| `langbot.info` | `get_langbot_version` | `resource.view` | 読み取りのみ |
-| `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 読み取りのみ |
-| `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | このターンのエージェント情報を追加します。明示的な許可が必要です。 |
-| `bot.message.send` | `send_message` | `runtime.operate` | ユーザーやグループにメッセージを送信 |
-| `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危険**：IM プラットフォームのネイティブ API を直接呼び出し |
-| `models.read` | `get_llm_models` | `resource.view` | 読み取りのみ |
-| `models.invoke` | `invoke_llm`、`invoke_llm_with_usage`、`invoke_llm_stream`、`invoke_llm_stream_events`、`invoke_embedding`、`invoke_rerank` | `runtime.operate` | モデルプロバイダーの利用枠を消費 |
-| `storage.plugin` | `get/set/delete_plugin_storage`、`get_plugin_storage_keys` | `resource.manage` | プラグイン専用ストレージの読み書き |
-| `storage.workspace` | `get/set/delete_workspace_storage`、`get_workspace_storage_keys` | `resource.manage` | 全プラグイン共有ストレージの読み書き |
-| `knowledge.read` | `list_knowledge_bases`、`retrieve_knowledge`、`get_knowledge_file_stream` | `resource.view` | ナレッジベースの読み取り |
-| `knowledge.vector` | `vector_upsert`、`vector_search`、`vector_delete`、`vector_list` | `resource.manage` | ベクトルストアへの書き込み |
-| `knowledge.parser` | `list_parsers`、`invoke_parser` | `runtime.operate` | ドキュメントパーサーの実行 |
-| `config.read` | `get_config_file` | `resource.view` | アップロードされた設定ファイルの読み取り |
-| `plugin_tools` | プラグインのツールに対する `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 他のプラグインのツールを実行 |
-| `mcp` | MCP ツールに対する `call_tool` | `runtime.operate` | **危険**：MCP ツールを実行 |
-| `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`、およびサンドボックスツールに対する `call_tool` | `runtime.operate` | **危険**：サンドボックスでコードを実行 |
-| `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | インストール済みプラグインの一覧 |
+機能は 2 種類あります。**プラグイン専用**の機能はプラグインにとってだけ意味があります。プラグイン自身のストレージと設定ファイル、Runner からのモデル呼び出し、ナレッジエンジンとパーサーの連携、ツールとサンドボックスの実行、プラットフォーム固有 API の呼び出し、バージョン確認です。ワークスペース API に同等の操作はなく、今後も維持される正式な API です。いくつかの機能は[ワークスペース API](/ja/plugin/dev/apis/workspace) の操作と重複しており、表では「同等」と示しています。これらも引き続き使え、新しいプラグインはどちらを使っても構いません。
+
+| 機能 | 利用可能になる SDK メソッド | 付与するメンバーに必要な権限 | 意味 | 種類 |
+| --- | --- | --- | --- | --- |
+| `langbot.info` | `get_langbot_version` | `resource.view` | 読み取りのみ | プラグイン専用 |
+| `bot.read` | `get_bots`、`get_bot_info` | `resource.view` | 読み取りのみ | `bot.list`, `bot.get` と同等 |
+| `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | このターンのエージェント情報を追加します。明示的な許可が必要です。 | プラグイン専用 |
+| `bot.message.send` | `send_message` | `runtime.operate` | ユーザーやグループにメッセージを送信 | `bot.message.send` と同等 |
+| `bot.platform_api` | `call_platform_api` | `runtime.operate`、`resource.manage` | **危険**：IM プラットフォームのネイティブ API を直接呼び出し | プラグイン専用 |
+| `models.read` | `get_llm_models` | `resource.view` | 読み取りのみ | `model.llm.list` と同等 |
+| `models.invoke` | `invoke_llm`、`invoke_llm_with_usage`、`invoke_llm_stream`、`invoke_llm_stream_events`、`invoke_embedding`、`invoke_rerank` | `runtime.operate` | モデルプロバイダーの利用枠を消費 | プラグイン専用 |
+| `storage.plugin` | `get/set/delete_plugin_storage`、`get_plugin_storage_keys` | `resource.manage` | プラグイン専用ストレージの読み書き | プラグイン専用 |
+| `storage.workspace` | `get/set/delete_workspace_storage`、`get_workspace_storage_keys` | `resource.manage` | 全プラグイン共有ストレージの読み書き | プラグイン専用 |
+| `knowledge.read` | `list_knowledge_bases`、`retrieve_knowledge`、`get_knowledge_file_stream` | `resource.view` | ナレッジベースの読み取り | `knowledge.base.list`, `knowledge.base.retrieve` と同等 |
+| `knowledge.vector` | `vector_upsert`、`vector_search`、`vector_delete`、`vector_list` | `resource.manage` | ベクトルストアへの書き込み | プラグイン専用 |
+| `knowledge.parser` | `list_parsers`、`invoke_parser` | `runtime.operate` | ドキュメントパーサーの実行 | プラグイン専用 |
+| `config.read` | `get_config_file` | `resource.view` | アップロードされた設定ファイルの読み取り | プラグイン専用 |
+| `plugin_tools` | プラグインのツールに対する `list_tools`、`get_tool_detail`、`call_tool` | `runtime.operate` | 他のプラグインのツールを実行 | プラグイン専用 |
+| `mcp` | MCP ツールに対する `call_tool` | `runtime.operate` | **危険**：MCP ツールを実行 | プラグイン専用 |
+| `sandbox` | `get_box_status`、`list_boxes`、`acquire_box`、およびサンドボックスツールに対する `call_tool` | `runtime.operate` | **危険**：サンドボックスでコードを実行 | プラグイン専用 |
+| `plugin.read` | `list_plugins_manifest`、`list_commands` | `resource.view` | インストール済みプラグインの一覧 | `plugin.list`, `plugin.commands.list` と同等 |
 
 ツールについて 2 点注意があります。プラグインが他のプラグインのツールを呼び出すと、そのツールはあなたの許可ではなく、**呼び出された側**のインストールの許可で実行されます。また、機能はツールの提供元ごとに確認されるため、`plugin_tools` だけでは MCP ツールやサンドボックスツールは呼び出せません。
 

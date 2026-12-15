@@ -20,6 +20,7 @@ export default {
   revoke: 'เพิกถอน',
   dangerous: 'อันตราย',
   sendsMessages: 'ส่งข้อความบอต',
+  sameAs: 'เทียบเท่าการดำเนินการของเวิร์กสเปซ {{operations}}',
   requires: 'ต้องมี {{permissions}}',
   review: 'ตรวจสอบ',
   reviewLabel: 'ตรวจสอบสิทธิ์',

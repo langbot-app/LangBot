@@ -2,7 +2,7 @@
 
 Use `self.plugin` for models, tools, knowledge bases, and storage. For the current event, replies, and conversation state, see Context APIs.
 See LLM request configuration for retries, timeouts, numeric reasoning budgets, prompt caching, headers and stream cancellation.
-Most methods on this page need a capability that your plugin declares in `manifest.yaml` and a Workspace member grants after installation, for example `models.invoke` for `invoke_llm` or `bot.message.send` for `send_message`. Calls without the grant fail with `permission_denied`. See Plugin permissions for which capability each method needs. To manage Agents, Chats, bots and other Workspace resources, use the Workspace API.
+Most methods on this page need a capability that your plugin declares in `manifest.yaml` and a Workspace member grants after installation, for example `models.invoke` for `invoke_llm` or `bot.message.send` for `send_message`. Calls without the grant fail with `permission_denied`. See Plugin permissions for which capability each method needs. To manage Agents, Chats, bots and other Workspace resources, use the Workspace API. Storage, config files, model calls, the vector store, parsers, tools and the sandbox are plugin-only APIs and stay supported long term; the few methods that mirror Workspace operations keep working too. See Plugin permissions for which is which.
 
 ## LangBot API
 These APIs can be called in any plugin component. Access methods:

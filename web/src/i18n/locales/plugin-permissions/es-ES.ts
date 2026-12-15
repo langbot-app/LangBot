@@ -21,6 +21,7 @@ export default {
   revoke: 'Revocar',
   dangerous: 'Peligroso',
   sendsMessages: 'Envía mensajes del bot',
+  sameAs: 'Equivale a las operaciones del espacio de trabajo {{operations}}',
   requires: 'Requiere {{permissions}}',
   review: 'Revisar',
   reviewLabel: 'Revisar permisos',

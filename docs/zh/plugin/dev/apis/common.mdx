@@ -7,7 +7,7 @@ title: "LangBot API"
 重试、超时、数字思考预算、prompt caching、请求头和流式取消见 [LLM 请求配置](/zh/plugin/dev/apis/llm-requests)。
 
 <Info>
-本页大多数方法都需要相应的插件能力：插件在 `manifest.yaml` 中声明，工作区成员在安装后授予。例如 `invoke_llm` 需要 `models.invoke`，`send_message` 需要 `bot.message.send`。未获授权的调用会返回 `permission_denied`。每个方法需要哪项能力，见[插件权限](/zh/plugin/dev/permissions#插件能力)。如需管理 Agent、聊天、机器人等工作区资源，请使用[工作区 API](/zh/plugin/dev/apis/workspace)。
+本页大多数方法都需要相应的插件能力：插件在 `manifest.yaml` 中声明，工作区成员在安装后授予。例如 `invoke_llm` 需要 `models.invoke`，`send_message` 需要 `bot.message.send`。未获授权的调用会返回 `permission_denied`。每个方法需要哪项能力，见[插件权限](/zh/plugin/dev/permissions#插件能力)。如需管理 Agent、聊天、机器人等工作区资源，请使用[工作区 API](/zh/plugin/dev/apis/workspace)。存储、配置文件、模型调用、向量库、解析器、工具和沙盒等方法是插件专用的正式接口，会长期保留；少数与工作区操作重复的方法也会继续可用，对照见[插件权限](/zh/plugin/dev/permissions#插件能力)。
 </Info>
 
 ## LangBot API

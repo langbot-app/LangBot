@@ -16,6 +16,7 @@ from langbot.pkg.api.application.plugin_capabilities import (
     CAPABILITY_ACTIONS,
     CAPABILITY_PERMISSIONS,
     CONTEXT_ACTIONS,
+    COMPATIBILITY_DEFAULT_GRANTS,
     LEGACY_CAPABILITIES,
 )
 from langbot.pkg.api.application.plugin_permissions import (
@@ -686,3 +687,15 @@ async def test_websocket_proxy_bot_still_requires_the_send_capability(app, monke
             app, binding, PluginToRuntimeAction.SEND_MESSAGE.value, {'bot_uuid': 'websocket-proxy-bot'}
         )
     assert error.value.error.details['denied_capabilities'] == ['bot.message.send']
+
+
+def test_every_capability_is_plugin_native_or_a_workspace_alias():
+    from langbot.pkg.api.application.plugin_capabilities import (
+        PLUGIN_NATIVE_CAPABILITIES,
+        WORKSPACE_ALIAS_CAPABILITIES,
+    )
+
+    aliases = set(WORKSPACE_ALIAS_CAPABILITIES)
+    assert not PLUGIN_NATIVE_CAPABILITIES & aliases
+    assert PLUGIN_NATIVE_CAPABILITIES | aliases == set(CAPABILITY_PERMISSIONS)
+    assert LEGACY_CAPABILITIES is COMPATIBILITY_DEFAULT_GRANTS

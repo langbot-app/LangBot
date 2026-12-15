@@ -475,6 +475,13 @@ export default function PluginPermissions({
                                   <span className="block truncate font-mono text-[11px] text-muted-foreground">
                                     {item.id}
                                   </span>
+                                  {item.same_as?.length ? (
+                                    <span className="block truncate text-[11px] text-muted-foreground">
+                                      {t('pluginPermissions.sameAs', {
+                                        operations: item.same_as.join(', '),
+                                      })}
+                                    </span>
+                                  ) : null}
                                   {!item.grantable && !item.granted && (
                                     <span className="block text-xs text-amber-700 dark:text-amber-400">
                                       {t('pluginPermissions.requires', {

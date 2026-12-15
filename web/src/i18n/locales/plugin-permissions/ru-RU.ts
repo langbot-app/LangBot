@@ -20,6 +20,7 @@ export default {
   revoke: 'Отозвать',
   dangerous: 'Опасно',
   sendsMessages: 'Отправка сообщений бота',
+  sameAs: 'То же, что операции рабочего пространства {{operations}}',
   requires: 'Требуется {{permissions}}',
   review: 'Проверить',
   reviewLabel: 'Проверить разрешения',

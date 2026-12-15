@@ -35,7 +35,40 @@ CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
     'plugin.read': frozenset({Permission.RESOURCE_VIEW}),
 }
 
-LEGACY_CAPABILITIES = frozenset(
+# Capabilities that only mean something to a plugin: its own storage and config
+# files, model inference for Runners, cooperation between knowledge engines and
+# parsers, tool and Box execution, native platform calls, the version check and
+# inbound agent context. These are first-class plugin APIs, not a legacy path.
+PLUGIN_NATIVE_CAPABILITIES = frozenset(
+    {
+        'agent.context',
+        'langbot.info',
+        'bot.platform_api',
+        'models.invoke',
+        'storage.plugin',
+        'storage.workspace',
+        'knowledge.vector',
+        'knowledge.parser',
+        'config.read',
+        'plugin_tools',
+        'mcp',
+        'sandbox',
+    }
+)
+
+# Capabilities whose methods mirror Workspace operations. They keep working;
+# new plugins may request either. knowledge.read also covers
+# get_knowledge_file_stream, which knowledge engines use and has no operation.
+WORKSPACE_ALIAS_CAPABILITIES: dict[str, tuple[str, ...]] = {
+    'bot.read': ('bot.list', 'bot.get'),
+    'bot.message.send': ('bot.message.send',),
+    'models.read': ('model.llm.list',),
+    'knowledge.read': ('knowledge.base.list', 'knowledge.base.retrieve'),
+    'plugin.read': ('plugin.list', 'plugin.commands.list'),
+}
+
+# Granted to a plugin without a permission declaration (compatibility mode).
+COMPATIBILITY_DEFAULT_GRANTS = frozenset(
     {
         'langbot.info',
         'bot.read',
@@ -55,6 +88,8 @@ LEGACY_CAPABILITIES = frozenset(
         'plugin.read',
     }
 )
+# Earlier name of COMPATIBILITY_DEFAULT_GRANTS; kept for existing imports.
+LEGACY_CAPABILITIES = COMPATIBILITY_DEFAULT_GRANTS
 
 DANGEROUS_CAPABILITIES = frozenset({'bot.platform_api', 'mcp', 'sandbox', 'agent.context'})
 
