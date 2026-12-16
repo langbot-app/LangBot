@@ -168,6 +168,9 @@ const thTH = {
       docker: 'แยกคอนเทนเนอร์ในเครื่อง',
       e2b: 'แซนด์บ็อกซ์ระยะไกลบนคลาวด์',
       nsjail: 'แยกเคอร์เนลน้ำหนักเบา',
+      opensandbox: 'แซนด์บ็อกซ์คอนเทนเนอร์ระยะไกล',
+      platform: 'โฮสต์โดย LangBot คิดค่าบริการรายวินาทีจากเครดิตของเวิร์กสเปซ',
+      e2bWorkspace: 'ใช้บัญชี E2B ของคุณเอง ไม่ใช้เครดิตของแพลตฟอร์ม',
     },
     limitGroups: {
       perSandbox: 'ทรัพยากรต่อแซนด์บ็อกซ์',
@@ -202,11 +205,6 @@ const thTH = {
     limitsHelp: 'เว้นว่างเพื่อใช้ค่าเริ่มต้น การเปลี่ยนแปลงมีผลกับงานใหม่',
     inherit: 'ใช้ค่าเริ่มต้น',
     limitMax: 'สูงสุด: {{value}}',
-    limitUnsupported: 'สภาพแวดล้อมหรือนโยบายไม่รองรับ',
-    e2bLimitUnsupported:
-      'ควบคุมโดยเทมเพลตหรือบริการ E2B ไม่รองรับการตั้งค่านี้',
-    nsjailCgroupUnsupported:
-      'โฮสต์นี้ยังไม่ได้เปิดใช้ขีดจำกัด cgroup ของ nsjail จะรองรับอัตโนมัติเมื่อเปิดใช้ cgroup v2 (หรือตั้งค่า box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'กรอกค่าภายในขอบเขตที่แสดง',
 
     confirm: 'ยืนยันและบันทึก',
@@ -214,14 +212,9 @@ const thTH = {
     current: 'ใช้งานอยู่: {{backend}}',
     unsaved: 'ยังไม่บันทึก',
     configureE2b: 'ตั้งค่า E2B',
+    configureE2bWorkspace: 'บัญชี E2B ของคุณ',
+    billingTitle: 'การเรียกเก็บเงิน',
     e2bModes: {
-      platformCheckHint:
-        'ตรวจสอบการเชื่อมต่อเท่านั้น ไม่มีการสร้างแซนด์บ็อกซ์หรือหักเครดิต',
-      title: 'แหล่งข้อมูลรับรอง E2B',
-      platformTitle: 'แซนด์บ็อกซ์ทางการของ LangBot',
-      platformDesc: 'CubeSandbox ที่จัดการโดยแพลตฟอร์ม คิดเครดิตรายวินาที',
-      customTitle: 'E2B ของคุณเอง (BYO)',
-      customDesc: 'ใช้ URL และคีย์ E2B ของคุณเอง โดยไม่หักเครดิต',
       platformSummary:
         'สเปกเริ่มต้น: {{cpus}} vCPU / {{gib}} GiB · อัตรา: {{perSec}} เครดิต/วินาที ({{perHour}} เครดิต/ชม.)',
       openSandboxPolicy:

@@ -170,6 +170,11 @@ const viVN = {
       docker: 'Cô lập container cục bộ',
       e2b: 'Sandbox đám mây từ xa',
       nsjail: 'Cô lập nhân nhẹ',
+      opensandbox: 'Sandbox container từ xa',
+      platform:
+        'Do LangBot lưu trữ, tính phí theo giây từ tín dụng của không gian làm việc',
+      e2bWorkspace:
+        'Dùng tài khoản E2B của riêng bạn; không tiêu tốn tín dụng nền tảng',
     },
     limitGroups: {
       perSandbox: 'Tài nguyên mỗi sandbox',
@@ -204,11 +209,6 @@ const viVN = {
     limitsHelp: 'Để trống để kế thừa mặc định. Chỉ áp dụng cho tác vụ mới.',
     inherit: 'Kế thừa mặc định',
     limitMax: 'Tối đa: {{value}}',
-    limitUnsupported: 'Môi trường hoặc chính sách không hỗ trợ',
-    e2bLimitUnsupported:
-      'Do mẫu hoặc dịch vụ E2B quản lý; không hỗ trợ cấu hình này',
-    nsjailCgroupUnsupported:
-      'Máy chủ này chưa bật giới hạn cgroup cho nsjail; sẽ tự động hỗ trợ khi bật cgroup v2 (hoặc cấu hình box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Nhập giá trị trong phạm vi hiển thị',
 
     confirm: 'Xác nhận và lưu',
@@ -216,14 +216,9 @@ const viVN = {
     current: 'Đang dùng: {{backend}}',
     unsaved: 'Chưa lưu',
     configureE2b: 'Cấu hình E2B',
+    configureE2bWorkspace: 'Tài khoản E2B của bạn',
+    billingTitle: 'Thanh toán',
     e2bModes: {
-      platformCheckHint:
-        'Chỉ kiểm tra kết nối, không tạo sandbox hay trừ credit.',
-      title: 'Nguồn thông tin E2B',
-      platformTitle: 'Sandbox chính thức của LangBot',
-      platformDesc: 'CubeSandbox do nền tảng quản lý, tính credit theo giây.',
-      customTitle: 'E2B tự cấu hình (BYO)',
-      customDesc: 'Dùng endpoint và key E2B riêng; không tiêu tốn credit.',
       platformSummary:
         'Cấu hình mặc định: {{cpus}} vCPU / {{gib}} GiB · Giá: {{perSec}} credit/giây ({{perHour}} credit/giờ)',
       openSandboxPolicy:

@@ -172,6 +172,11 @@ const ruRU = {
       docker: 'Локальная изоляция в контейнере',
       e2b: 'Облачная удалённая песочница',
       nsjail: 'Лёгкая изоляция ядра',
+      opensandbox: 'Удалённая контейнерная песочница',
+      platform:
+        'Размещается LangBot, посекундное списание кредитов рабочего пространства',
+      e2bWorkspace:
+        'Ваш собственный аккаунт E2B; кредиты платформы не расходуются',
     },
     limitGroups: {
       perSandbox: 'Ресурсы на одну песочницу',
@@ -208,11 +213,6 @@ const ruRU = {
       'Пустые поля наследуют настройки сервера. Изменения действуют для новых задач.',
     inherit: 'Наследовать',
     limitMax: 'Максимум: {{value}}',
-    limitUnsupported: 'Не поддерживается средой или политикой',
-    e2bLimitUnsupported:
-      'Управляется шаблоном или сервисом E2B; настройка недоступна',
-    nsjailCgroupUnsupported:
-      'Ограничения cgroup для nsjail не включены на этом хосте; поддержка включится автоматически при cgroup v2 (или настройке box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Введите значения в указанных пределах',
 
     confirm: 'Подтвердить и сохранить',
@@ -220,15 +220,9 @@ const ruRU = {
     current: 'Активно: {{backend}}',
     unsaved: 'Не сохранено',
     configureE2b: 'Настроить E2B',
+    configureE2bWorkspace: 'Ваш аккаунт E2B',
+    billingTitle: 'Оплата',
     e2bModes: {
-      platformCheckHint:
-        'Проверяется только подключение. Песочница не создаётся, кредиты не списываются.',
-      title: 'Источник учетных данных E2B',
-      platformTitle: 'Официальная песочница LangBot',
-      platformDesc: 'Управляемый CubeSandbox с посекундным списанием кредитов.',
-      customTitle: 'Свой E2B (BYO)',
-      customDesc:
-        'Используйте собственный URL и ключ E2B без списания кредитов.',
       platformSummary:
         'Базовая конфигурация: {{cpus}} vCPU / {{gib}} GiB · Тариф: {{perSec}} кред./с ({{perHour}} кред./ч)',
       openSandboxPolicy:

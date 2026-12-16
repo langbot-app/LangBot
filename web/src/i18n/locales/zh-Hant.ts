@@ -164,6 +164,9 @@ const zhHant = {
       docker: '本機容器隔離',
       e2b: '雲端遠端沙箱',
       nsjail: '輕量核心隔離',
+      opensandbox: '遠端容器沙箱',
+      platform: 'LangBot 平台託管，按秒扣除工作區點數',
+      e2bWorkspace: '使用你自己的 E2B 帳號，不消耗平台點數',
     },
     limitGroups: {
       perSandbox: '單個沙箱資源',
@@ -197,10 +200,6 @@ const zhHant = {
     limitsHelp: '留空繼承部署預設值；修改僅適用於新任務。',
     inherit: '繼承預設值',
     limitMax: '上限：{{value}}',
-    limitUnsupported: '此後端或部署原則不支援此項',
-    e2bLimitUnsupported: '由 E2B 範本或服務控制，不支援此設定',
-    nsjailCgroupUnsupported:
-      '目前主機未啟用 nsjail cgroup 限制；主機啟用 cgroup v2（或設定 box.nsjail.cgroup_v1_parent）後自動支援',
     invalidLimits: '請輸入顯示範圍內的有效數值',
 
     confirm: '確認儲存',
@@ -208,13 +207,9 @@ const zhHant = {
     current: '目前生效：{{backend}}',
     unsaved: '尚未儲存',
     configureE2b: '設定 E2B',
+    configureE2bWorkspace: '自帶 E2B 帳號',
+    billingTitle: '計費',
     e2bModes: {
-      platformCheckHint: '僅檢查連線，不會建立沙箱或扣除積分。',
-      title: 'E2B 來源模式',
-      platformTitle: 'LangBot 官方雲沙盒',
-      platformDesc: '平台託管 CubeSandbox，免填金鑰，按秒扣除工作區積分。',
-      customTitle: '自有 E2B（BYO）',
-      customDesc: '使用自有 E2B / CubeSandbox 位址與金鑰，不消耗平台積分。',
       platformSummary:
         '預設規格：{{cpus}} 核 / {{gib}} GiB · 費率：{{perSec}} 積分/秒（{{perHour}} 積分/小時）',
       openSandboxPolicy:

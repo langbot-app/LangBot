@@ -172,6 +172,10 @@ const jaJP = {
       docker: 'ローカルコンテナ隔離',
       e2b: 'クラウド遠隔サンドボックス',
       nsjail: '軽量カーネル隔離',
+      opensandbox: 'リモートコンテナサンドボックス',
+      platform: 'LangBot がホスト。ワークスペースのクレジットから秒単位で課金',
+      e2bWorkspace:
+        '自分の E2B アカウントを使用。プラットフォームのクレジットは消費しません',
     },
     limitGroups: {
       perSandbox: 'サンドボックス単位のリソース',
@@ -209,11 +213,6 @@ const jaJP = {
       '空欄はデプロイの既定値を継承します。変更は新規タスクに適用されます。',
     inherit: '既定値を継承',
     limitMax: '上限: {{value}}',
-    limitUnsupported: 'バックエンドまたは管理ポリシーが未対応です',
-    e2bLimitUnsupported:
-      'E2Bテンプレートまたはサービスで管理されるため設定できません',
-    nsjailCgroupUnsupported:
-      'このホストでは nsjail の cgroup 制限が有効ではありません。ホストで cgroup v2 を有効にする（または box.nsjail.cgroup_v1_parent を設定する）と自動的に利用可能になります',
     invalidLimits: '表示された範囲内の値を入力してください',
 
     confirm: '確認して保存',
@@ -221,15 +220,9 @@ const jaJP = {
     current: '現在の設定：{{backend}}',
     unsaved: '未保存',
     configureE2b: 'E2B を設定',
+    configureE2bWorkspace: '自分の E2B アカウント',
+    billingTitle: '料金',
     e2bModes: {
-      platformCheckHint:
-        '接続だけを確認します。サンドボックスは作成されず、クレジットも消費しません。',
-      title: 'E2B 接続ソース',
-      platformTitle: 'LangBot 公式サンドボックス',
-      platformDesc: 'プラットフォーム管理の CubeSandbox（クレジット秒課金）。',
-      customTitle: '独自 E2B (BYO)',
-      customDesc:
-        '独自の E2B / CubeSandbox エンドポイントとキーを使用（課金なし）。',
       platformSummary:
         '標準仕様: {{cpus}} vCPU / {{gib}} GiB · 料金: {{perSec}} クレジット/秒 ({{perHour}} クレジット/時)',
       openSandboxPolicy:
