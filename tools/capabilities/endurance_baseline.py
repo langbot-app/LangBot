@@ -200,7 +200,23 @@ def compare_endurance(before, after, *, backend, profile=NIGHTLY, hosted=False):
             ids.append(identity)
         context = 'pair'
         _require(all(ids) and ids[0] != ids[1], 'missing or identical run IDs')
-        _require(contracts[0] == contracts[1], 'observer, plugins or workload fingerprints differ')
+        if contracts[0] != contracts[1]:
+            # Only report known field names, never values or arbitrary artifact keys.
+            fields = (
+                'cases',
+                'mock_scenarios_sha256',
+                'observer_host',
+                'oracle_sha256',
+                'phases',
+                'plugins',
+                'resource_limits',
+                'resources',
+                'thresholds',
+                'timing_contract',
+                'verified_runs',
+            )
+            changed = [key for key in fields if contracts[0].get(key) != contracts[1].get(key)]
+            raise BaselineError('fingerprints differ: ' + (', '.join(changed) or 'other workload fields'))
         for phase in phases:
             name = phase['name']
             context = f'baseline/{name}'

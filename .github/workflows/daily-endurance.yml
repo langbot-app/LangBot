@@ -1144,20 +1144,31 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .qa/baseline
-          # A deliberate rebaseline after a contract change can use an earlier
-          # completed Daily. Its mixed business and ledger gates must still pass.
-          status=success
-          if [[ -n "$BASELINE_PIN" ]]; then status=completed; fi
           gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/daily-endurance.yml/runs" \
-            -f branch="$DEFAULT_BRANCH" -f event=schedule -f status="$status" -F per_page=50 \
-            --jq '.workflow_runs[] | [.id, .run_attempt, .head_sha] | @tsv' > .qa/baseline/runs.tsv
+            -f branch="$DEFAULT_BRANCH" -f event=schedule -f status=completed -F per_page=50 \
+            --jq '.workflow_runs[] | [.id, .run_attempt, .head_sha, .conclusion] | @tsv' > .qa/baseline/runs.tsv
           baseline=''
-          while read -r id attempt sha; do
+          while read -r id attempt sha conclusion; do
             [[ "$id" =~ ^[0-9]+$ && "$attempt" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
-            if (( id < GITHUB_RUN_ID )) && [[ -z "$BASELINE_PIN" || "$BASELINE_PIN" == "$id" ]]; then
-              baseline="$id"
-              break
+            if (( id >= GITHUB_RUN_ID )); then continue; fi
+            if [[ -n "$BASELINE_PIN" ]]; then
+              [[ "$id" == "$BASELINE_PIN" ]] || continue
+            elif [[ "$conclusion" != success ]]; then
+              # Unrelated failures (e.g. Core unit tests) need not discard
+              # a good pair. Never roll forward from a failed performance gate.
+              [[ "$conclusion" == failure ]] || continue
+              gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100&filter=latest" \
+                --jq '.jobs[] | select(.conclusion == "success") | .name' > .qa/baseline/passed-jobs.txt
+              passed=.qa/baseline/passed-jobs.txt
+              grep -Fxq 'Daily mixed load, contracts, and fault drills' "$passed" || continue
+              grep -Fxq 'Daily PostgreSQL mixed load and durable state' "$passed" || continue
+              # Before relative comparisons were introduced this job only published coverage.
+              grep -Fxq -e 'Daily blackbox coverage and Endurance performance' \
+                -e 'Daily blackbox contract coverage dashboard' "$passed" || continue
+              echo "Daily $id failed outside the mixed lanes and coverage job." >> "$GITHUB_STEP_SUMMARY"
             fi
+            baseline="$id"
+            break
           done < .qa/baseline/runs.tsv
           if [[ -z "$baseline" ]]; then
             echo 'Endurance INCOMPLETE — no eligible previous scheduled Daily.' >> "$GITHUB_STEP_SUMMARY"

@@ -174,11 +174,19 @@ class DailyBaselineTests(unittest.TestCase):
         self.assertTrue(self.compare(hosted=True)['passed'])
         workload['observer_host']['cpus'] = 16
         write(path, workload)
-        self.assertEqual(self.compare(hosted=True)['status'], 'INCOMPLETE')
+        result = self.compare(hosted=True)
+        self.assertEqual(result['status'], 'INCOMPLETE')
+        self.assertIn('observer_host', result['missing'][0])
         workload['observer_host']['cpus'] = 4
         workload['mock_scenarios_sha256'] = 'changed'
         write(path, workload)
         self.assertEqual(self.compare(hosted=True)['status'], 'INCOMPLETE')
+        workload['oracle_sha256'] = {'oracle': 'changed'}
+        write(path, workload)
+        write(self.after / 'plugins/manifest.json', {'plugins': [{'id': 'LangBot/LocalAgent', 'version': '1.1'}]})
+        result = self.compare(hosted=True)
+        self.assertEqual(result['status'], 'INCOMPLETE')
+        self.assertIn('mock_scenarios_sha256, oracle_sha256, plugins', result['missing'][0])
         prepare(self.after, 'new')
         self.before.rename(self.temp / 'away')
         self.assertEqual(self.compare()['status'], 'INCOMPLETE')
@@ -262,10 +270,16 @@ class DailyBaselineTests(unittest.TestCase):
         gh.write_text(
             '#!/bin/bash\n'
             'echo "$@" >> calls\n'
-            'if [[ "$2" == --paginate ]]; then\n'
-            '  for n in 48 40; do printf "daily-%s-1\\ndaily-pg-%s-2\\ndaily-pg-%s-1\\n" "$n" "$n" "$n"; done\n'
+            'if [[ "$3" == */jobs* ]]; then\n'
+            '  cat passed-jobs\n'
+            'elif [[ "$2" == --paginate ]]; then\n'
+            '  for n in 49 48 40; do printf "daily-%s-1\\ndaily-pg-%s-2\\ndaily-pg-%s-1\\n" "$n" "$n" "$n"; done\n'
             'elif [[ "$1" == api ]]; then\n'
-            '  for n in 51 50 48 40; do printf "%s\\t2\\t%040d\\n" "$n" "$n"; done\n'
+            '  for n in 51 50 49 48 40; do\n'
+            '    conclusion=failure\n'
+            '    if [[ "$n" == 48 || "$n" == 50 || "$n" == 51 ]]; then conclusion=success; fi\n'
+            '    printf "%s\\t2\\t%040d\\t%s\\n" "$n" "$n" "$conclusion"\n'
+            '  done\n'
             'fi\n'
         )
         gh.chmod(0o700)
@@ -279,8 +293,22 @@ class DailyBaselineTests(unittest.TestCase):
             WORKLOAD='all',
             GITHUB_STEP_SUMMARY=str(self.temp / 'summary.md'),
         )
-        for pin, chosen in [('', '48'), ('40', '40'), ('50', None), ('$(false)', None)]:
-            with self.subTest(pin=pin):
+        sqlite = WORKFLOW['endurance']['name']
+        pg = WORKFLOW['postgres-endurance']['name']
+        gate = WORKFLOW['coverage']['name']
+        legacy = 'Daily blackbox contract coverage dashboard'
+        for passed, pin, chosen in [
+            ([sqlite, pg, legacy], '', '49'),
+            ([sqlite, pg, gate], '', '49'),
+            ([sqlite, pg], '', '48'),
+            ([sqlite, gate], '', '48'),
+            ([pg, gate], '', '48'),
+            ([], '40', '40'),
+            ([], '50', None),
+            ([], '$(false)', None),
+        ]:
+            with self.subTest(passed=passed, pin=pin):
+                (self.temp / 'passed-jobs').write_text('\n'.join(passed) + '\n')
                 calls = self.temp / 'calls'
                 calls.write_text('')
                 run = subprocess.run(
@@ -293,7 +321,9 @@ class DailyBaselineTests(unittest.TestCase):
                 query, *downloads = calls.read_text().splitlines()
                 self.assertIn('branch=master', query)
                 self.assertIn('event=schedule', query)
-                self.assertIn('status=completed' if pin else 'status=success', query)
+                self.assertIn('status=completed', query)
+                if not pin:
+                    self.assertIn('runs/49/jobs?per_page=100&filter=latest', downloads.pop(0))
                 if chosen is None:
                     self.assertNotEqual(run.returncode, 0)
                     self.assertEqual(downloads, [])
