@@ -793,9 +793,15 @@ class BoxRuntime:
         return (
             self.admission_required
             and any(
-                isinstance(b, MeteredSandboxBackend)
-                and b.name == self.admission_policy.required_backend
-                for b in self.backends
+                backend.name
+                in (
+                    self.admission_policy.required_backend,
+                    *self.admission_policy.workspace_backends,
+                )
+                and hasattr(backend, "pause_managed_session")
+                and hasattr(backend, "resume_managed_session")
+                for backend in self.backends
+                if backend is not None
             )
             and self._box_config.get("managed_turn_idle_sec", 2) >= 0
         )

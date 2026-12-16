@@ -134,6 +134,7 @@ class SandboxAdmissionController:
         self,
         context: ExecutionContext,
         *,
+        backend: str | None = None,
         credential_source: str = 'none',
     ) -> SandboxAdmissionGrant:
         """Validate entitlement freshness and install/renew one Runtime grant.
@@ -170,7 +171,7 @@ class SandboxAdmissionController:
                 raise
 
             provider = PLATFORM_BACKENDS.get(self.policy.required_backend)
-            byo = credential_source == 'workspace' and 'e2b' in self.policy.workspace_backends
+            byo = backend == 'e2b' and credential_source == 'workspace' and backend in self.policy.workspace_backends
             if not byo and provider is not None and provider.platform_only and credential_source != 'platform':
                 raise BoxAdmissionError(f'Platform {provider.label} configuration is unavailable')
             if not byo and (provider is None or credential_source not in provider.independently_funded):

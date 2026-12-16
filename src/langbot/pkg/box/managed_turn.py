@@ -29,9 +29,10 @@ class ManagedBoxTurn:
 
     @classmethod
     def for_run(cls, box, query, run_id, context):
-        if getattr(query, '_sandbox_backend', None) not in PLATFORM_BACKENDS or not getattr(
-            box, 'managed_admission_required', False
-        ):
+        if not getattr(box, 'managed_admission_required', False):
+            return None
+        backend = getattr(query, '_sandbox_backend', None)
+        if backend not in PLATFORM_BACKENDS and not (backend == 'e2b' and box.allows_workspace_e2b):
             return None
         if not all(
             callable(getattr(box.client, method, None)) for method in ('retain_managed_turn', 'finish_managed_turn')

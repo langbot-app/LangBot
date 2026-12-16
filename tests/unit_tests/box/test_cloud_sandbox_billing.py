@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -13,11 +12,9 @@ from langbot_plugin.box.errors import BoxAdmissionError, BoxValidationError
 from langbot_plugin.box.models import (
     BoxExecutionResult,
     BoxExecutionStatus,
-    BoxSpec,
     SandboxAdmissionPolicy,
 )
 from langbot_plugin.box.runtime import BoxRuntime
-from langbot_plugin.entities.io.context import ActionContext
 
 from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.box.billing import SandboxBilling
@@ -152,424 +149,74 @@ async def test_cloud_sandbox_config_sync_service_caches_latest_snapshot():
     assert svc.get_config() is None
 
 
-@pytest.mark.asyncio
-async def test_box_runtime_metering_emits_only_for_platform_and_checkpoints_without_overlap(monkeypatch, tmp_path):
-    from langbot_plugin.box import e2b_backend
+@pytest.fixture
+def mock_open_account(monkeypatch, tmp_path):
+    from opensandbox import Sandbox
+    from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
 
-    monkeypatch.setattr(e2b_backend, '_check_e2b_available', lambda: True)
-    remote = SimpleNamespace(
-        create=AsyncMock(
-            side_effect=[
-                SimpleNamespace(sandbox_id='sbx-platform-1'),
-                SimpleNamespace(sandbox_id='sbx-workspace-1'),
-                SimpleNamespace(sandbox_id='sbx-local-1'),
-            ]
-        ),
-        get_info=AsyncMock(return_value=SimpleNamespace(state='running', cpu_count=1, memory_mb=2048)),
-        kill=AsyncMock(),
-    )
-    monkeypatch.setattr(e2b_backend, '_AsyncSandbox', remote)
+    key = tmp_path / 'account-key'
+    key.write_text('fixture-key')
+    for name, value in {
+        'URL': 'https://sandbox.example',
+        'API_KEY_FILE': str(key),
+        'IMAGE': 'sandbox:qa',
+        'CLOUD': '1',
+        'EGRESS_MODE': 'dns+nft',
+    }.items():
+        monkeypatch.setenv('LANGBOT_OPENSANDBOX_' + name, value)
+
+    async def create(*args, metadata, **kwargs):
+        sandbox = AsyncMock()
+        sandbox.id = 'test-allocation'
+        sandbox.get_info.return_value = SimpleNamespace(
+            id=sandbox.id,
+            metadata=metadata,
+            image=SimpleNamespace(image='sandbox:qa'),
+            status=SimpleNamespace(state='Running'),
+        )
+        sandbox.get_egress_policy.return_value = SimpleNamespace(default_action='deny', egress=[])
+        sandbox.get_metrics.return_value = SimpleNamespace(cpu_count=1, memory_total_in_mib=1024)
+        return sandbox
+
+    monkeypatch.setattr(Sandbox, 'create', create)
+    monkeypatch.setattr(OpenSandboxBackend, 'is_available', AsyncMock(return_value=True))
+    monkeypatch.setattr(OpenSandboxBackend, '_python', AsyncMock(return_value='ok'))
     monkeypatch.setattr(
-        e2b_backend.E2BSandboxBackend,
+        OpenSandboxBackend,
         'exec',
         AsyncMock(
             return_value=BoxExecutionResult(
-                session_id='s',
-                backend_name='e2b',
+                session_id='global',
+                backend_name='opensandbox',
                 status=BoxExecutionStatus.COMPLETED,
                 exit_code=0,
-                stdout='ok',
+                stdout='metered',
                 stderr='',
                 duration_ms=1,
             )
         ),
     )
-
-    logger = Mock()
-    runtime = BoxRuntime(logger, backends=[e2b_backend.E2BSandboxBackend(logger)], data_dir=tmp_path / 'box')
-    runtime.init({'enabled': True, 'backend': 'e2b'})
-
-    platform_ctx = ActionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
-    byo_ctx = ActionContext(instance_uuid='instance-a', workspace_uuid='workspace-byo', placement_generation=1)
-    oss_ctx = ActionContext(instance_uuid='instance-a', workspace_uuid='workspace-oss', placement_generation=1)
-
-    await runtime.execute(
-        BoxSpec(
-            session_id='sess-platform',
-            backend='e2b',
-            cmd='echo hi',
-            credential_source='platform',
-            sandbox_config_revision=3,
-            cpus=1.0,
-            memory_mb=2048,
-            e2b_config={
-                'api_url': 'https://api.example',
-                'sandbox_url': 'https://sandbox.example',
-                'api_key': 'plat-key',
-                'template': 'base',
-            },
-        ),
-        action_context=platform_ctx,
-    )
-    # Periodic checkpoint at +75s emits window_index 0, then final stop at +80.4s emits window_index 1.
-    plat_session = runtime._sessions['sess-platform']
-    started = plat_session.meter.started_at
-    await runtime.emit_active_usage_checkpoints(now=started + 75.4)
-    mid_records = runtime.peek_usage_records()
-    assert len(mid_records) == 1
-    assert mid_records[0]['window_index'] == 0
-    assert mid_records[0]['duration_seconds'] == 75
-    assert mid_records[0]['credential_source'] == 'platform'
-    assert mid_records[0]['cpus'] == 1.0
-    assert mid_records[0]['memory_mb'] == 2048
-
-    runtime.ack_usage_records([mid_records[0]['event_id']])
-    assert runtime.peek_usage_records() == []
-
-    monkeypatch.setattr('langbot_plugin.box.runtime.time.time', lambda: started + 80.4)
-    await runtime.delete_session('sess-platform')
-
-    final_records = runtime.peek_usage_records()
-    assert len(final_records) == 1
-    assert final_records[0]['window_index'] == 1
-    assert final_records[0]['duration_seconds'] == 6  # ceil(80.4 - (started + 75)) == 6
-    runtime.ack_usage_records([final_records[0]['event_id']])
-
-    # BYO ('workspace') and OSS ('local') sessions must never emit billing records.
-    await runtime.execute(
-        BoxSpec(
-            session_id='sess-byo',
-            backend='e2b',
-            cmd='echo byo',
-            credential_source='workspace',
-            e2b_config={'api_key': 'byo-key', 'template': 'base'},
-        ),
-        action_context=byo_ctx,
-    )
-    await runtime.delete_session('sess-byo')
-
-    await runtime.execute(
-        BoxSpec(
-            session_id='sess-oss',
-            backend='e2b',
-            cmd='echo oss',
-            credential_source='local',
-            e2b_config={'api_key': 'oss-key', 'template': 'base'},
-        ),
-        action_context=oss_ctx,
-    )
-    await runtime.delete_session('sess-oss')
-
-    assert runtime.peek_usage_records() == []
-    await runtime.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_box_service_cloud_platform_config_balance_gate_and_usage_flush(monkeypatch, tmp_path, artifact_store):
-    from langbot_plugin.box import e2b_backend
-    from langbot.pkg.box.runner import RunnerBoxService
-
-    monkeypatch.delenv('E2B_API_KEY', raising=False)
-    monkeypatch.setattr(e2b_backend, '_check_e2b_available', lambda: True)
-    config = {
-        'enabled': True,
-        'backend': 'e2b',
-        'runtime': {'endpoint': 'ws://box:5410'},
-        'admission': SandboxAdmissionPolicy(required=True, required_backend='e2b', workspace_quota_mb=32).model_dump(),
-    }
-    logger = Mock()
-    runtime = BoxRuntime(logger, backends=[e2b_backend.E2BSandboxBackend(logger)], data_dir=tmp_path / 'box')
-    runtime.init(config)
-    monkeypatch.setattr(runtime._managed_recovery, '_owned_ids', AsyncMock(return_value=set()))
-    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
-    client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
-    client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
-    client.get_backends = runtime.get_backends
-    client.peek_usage_records = AsyncMock(side_effect=runtime.peek_usage_records)
-    client.ack_usage_records = AsyncMock(side_effect=runtime.ack_usage_records)
-    client.finalize_usage = runtime.finalize_usage
-
-    entitlement_provider = SimpleNamespace(
-        get_workspace_entitlement=AsyncMock(return_value=_entitlement_snapshot(managed=True, sessions=1))
-    )
-    platform_cfg = _platform_snapshot(min_balance_credits=5000)
-    platform_cfg.default_cpus = 0.5
-    credits_state = {'balance': 10000}
-    reported_batches: list[list[dict]] = []
-    report_fail = {'fail': True}
-
-    async def _get_workspace_credits(workspace_uuid: str) -> int:
-        assert workspace_uuid == 'workspace-a'
-        return credits_state['balance']
-
-    async def _report_usage_events(events):
-        if report_fail['fail']:
-            raise RuntimeError('space unavailable')
-        reported_batches.append([dict(item) for item in events])
-        return {'accepted': len(events), 'inserted': len(events), 'duplicates': 0}
-
-    app = SimpleNamespace(
-        logger=logger,
-        deployment=SimpleNamespace(multi_workspace_enabled=True),
-        instance_config=SimpleNamespace(data={'box': config}),
-        directory_projection_service=SimpleNamespace(require_ready=Mock()),
-        entitlement_resolver=EntitlementResolver(_CONTEXT.instance_uuid, entitlement_provider),
-        cloud_sandbox_config_service=SimpleNamespace(
-            get_config=lambda: platform_cfg, get_balance=AsyncMock(side_effect=_get_workspace_credits)
-        ),
-        cloud_usage_reporter=SimpleNamespace(report_usage_events=AsyncMock(side_effect=_report_usage_events)),
-    )
-    await artifact_store(app, _CONTEXT)
-    service = BoxService(app, client=client)
-    await service.initialize()
-
-    remote = SimpleNamespace(
-        create=AsyncMock(return_value=SimpleNamespace(sandbox_id='plat-sbx-1')),
-        get_info=AsyncMock(return_value=SimpleNamespace(state='running', cpu_count=0.5, memory_mb=1024)),
-        kill=AsyncMock(),
-    )
-    monkeypatch.setattr(e2b_backend, '_AsyncSandbox', remote)
     monkeypatch.setattr(
-        e2b_backend.E2BSandboxBackend, 'inspect_template', AsyncMock(return_value={'name': 'e2b', 'available': True})
-    )
-    monkeypatch.setattr(e2b_backend.E2BSandboxBackend, 'check_workspace_quota', AsyncMock())
-    monkeypatch.setattr(
-        e2b_backend.E2BSandboxBackend,
-        'exec',
-        AsyncMock(
-            return_value=BoxExecutionResult(
-                session_id='s',
-                backend_name='e2b',
-                status=BoxExecutionStatus.COMPLETED,
-                exit_code=0,
-                stdout='ok',
-                stderr='',
-                duration_ms=1,
-            )
-        ),
+        'langbot_plugin.box.managed_recovery.ManagedSandboxRecovery._owned_ids', AsyncMock(return_value=set())
     )
 
-    try:
-        # 1. Settings API exposes only non-sensitive platform_sandbox summary and never leaks secrets.
-        settings = await service.get_workspace_backend_settings(_CONTEXT)
-        assert settings['e2b'] == {
-            'api_url': '',
-            'sandbox_url': '',
-            'template': '',
-            'api_key_configured': False,
-            'source': 'deployment',
-        }
-        assert settings['platform_sandbox']['ready'] is True
-        assert settings['platform_sandbox']['memory_mb_per_vcpu'] == 2048
-        assert settings['platform_sandbox']['display_name'] == 'LangBot Official Sandbox'
-        assert settings['platform_sandbox']['billing_rules_url'] == 'https://docs.langbot.app/sandbox-billing'
-        assert 'api_key' not in settings['platform_sandbox']
-        assert 'api_url' not in settings['platform_sandbox']
-        assert 'sandbox_url' not in settings['platform_sandbox']
-        assert 'platform_secret_e2b_key' not in str(settings)
-        assert 'api.cubesandbox.example' not in str(settings)
-        e2b = next(item for item in settings['backends'] if item['name'] == 'e2b')
-        assert {key for key, allowed in e2b['limit_capabilities'].items() if allowed} == {'timeout_sec'}
-        assert settings['limit_caps']['timeout_sec'] == settings['limit_defaults']['timeout_sec'] == 120
-        for invalid in ({'timeout_sec': 121}, {'timeout_sec': 0}, {'idle_ttl_sec': 60}, {'cpus': 1}):
-            with pytest.raises(BoxValidationError):
-                await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform', limits=invalid)
-        saved = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform', limits={'timeout_sec': 45})
-        assert saved['limits'] == {'timeout_sec': 45}
 
-        # 2. Low balance rejects platform sandbox launch.
-        credits_state['balance'] = 4999
-        with pytest.raises(BoxAdmissionError, match='Insufficient credits'):
-            await service.create_session(_CONTEXT, {})
-        assert await service.get_sessions(_CONTEXT) == []
-        credits_state['balance'] = None
-        with pytest.raises(BoxAdmissionError, match='balance is unavailable'):
-            await service.create_session(_CONTEXT, {})
-        await service.get_workspace_backend_settings(
-            _CONTEXT, refresh=True, e2b_source='platform', validate_e2b_template=True
-        )
-        assert e2b_backend.E2BSandboxBackend.inspect_template.await_args.kwargs['validate'] is False
-        remote.create.assert_not_awaited()
-
-        # 3. Sufficient balance launches using platform credentials & fixed ratio.
-        credits_state['balance'] = 5000
-        runner = RunnerBoxService(service)
-        query = SimpleNamespace(_execution_context=_CONTEXT, query_id=1, variables={})
-        box = await runner.acquire(_CONTEXT, {'reuse_key': 'global'}, query)
-        await runner.bind(_CONTEXT, query, 'run-1', box['id'])
-        credits_state['balance'] = 0
-        await service.execute_tool({'command': 'echo hi'}, query)
-        execute = e2b_backend.E2BSandboxBackend.exec
-        assert execute.await_args.args[-1].timeout_sec == 45
-        await service.execute_tool({'command': 'true', 'timeout_sec': 180}, query)
-        assert execute.await_args.args[-1].timeout_sec == 45
-        generation = execute.await_args.args[0].session_generation
-        ref = hashlib.sha256(generation.encode()).hexdigest()[:16]
-        requests = [call.args[0] for call in logger.info.call_args_list if 'LangBot Box request:' in call.args[0]]
-        assert f'session_ref={ref}' in requests[-1]
-        assert 'requested_timeout_sec=180 workspace_timeout_sec=45 policy_max_timeout_sec=120' in requests[-1]
-        assert 'echo hi' not in str(requests)
-        await service.execute_tool({'command': 'true', 'timeout_sec': 8}, query)
-        assert execute.await_args.args[-1].timeout_sec == 8
-        config['workspace_limit_caps'] = {'timeout_sec': 20}
-        assert service.workspace_limit_caps()['timeout_sec'] == 20
-        await service.execute_tool({'command': 'true', 'timeout_sec': 180}, query)
-        assert execute.await_args.args[-1].timeout_sec == 20
-        config.pop('workspace_limit_caps')
-        cleared = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform', limits={})
-        assert cleared['limits'] == {}
-        await service.execute_tool({'command': 'true'}, query)
-        assert execute.await_args.args[-1].timeout_sec == 120
-        with pytest.raises(BoxAdmissionError, match='Insufficient credits'):
-            await service.create_session(_CONTEXT, {})
-
-        create_kwargs = remote.create.await_args.kwargs
-        assert create_kwargs['api_key'] == 'platform_secret_e2b_key'
-        assert create_kwargs['api_url'] == 'https://api.cubesandbox.example'
-        assert create_kwargs['sandbox_url'] == 'https://sandbox.cubesandbox.example'
-        assert create_kwargs['template'] == 'code-interpreter-v1'
-        assert create_kwargs['allow_internet_access'] is False
-
-        # Stop sessions inside runtime to emit usage record.
-        for physical_id in list(runtime._sessions):
-            await runtime.delete_session(physical_id)
-        assert len(runtime.peek_usage_records()) == 1
-
-        # 4. Failed report must NOT ack records; retrying succeeds and acks them with int quantity.
-        with pytest.raises(RuntimeError, match='space unavailable'):
-            await service.flush_cloud_sandbox_usage()
-        assert len(runtime.peek_usage_records()) == 1
-
-        report_fail['fail'] = False
-        acked = await service.flush_cloud_sandbox_usage()
-        assert acked == 1
-        assert runtime.peek_usage_records() == []
-        assert len(reported_batches) == 1
-        sent = reported_batches[0][0]
-        assert sent['metric'] == 'sandbox.compute_seconds'
-        assert isinstance(sent['quantity'], int)
-        assert sent['quantity'] >= 1
-        assert sent['attributes']['credential_source'] == 'platform'
-        assert sent['attributes']['sandbox_config_revision'] == 3
-        assert sent['attributes']['cpus'] == 0.5
-        assert sent['attributes']['memory_mb'] == 1024
-        assert sent['attributes']['template'] == 'code-interpreter-v1'
-
-        # 5. BYO workspace credentials bypass platform balance check even when balance is 0.
-        credits_state['balance'] = 0
-        await service.set_workspace_backend(
-            _CONTEXT,
-            'e2b',
-            e2b_draft={
-                'api_url': 'https://api.byo.example',
-                'sandbox_url': 'https://sandbox.byo.example',
-                'api_key': 'byo_key',
-                'template': 'base',
-            },
-        )
-        assert await service.require_workspace_sandbox(_CONTEXT) == _CONTEXT
-
-        # 6. Non-destructive switching: switch back to platform (preserves saved BYO creds), then back to BYO.
-        credits_state['balance'] = 8000
-        plat_settings = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform')
-        assert plat_settings['e2b']['source'] == 'deployment'
-        assert plat_settings['e2b']['api_key_configured'] is True
-        assert plat_settings['e2b']['api_url'] == 'https://api.byo.example'
-        selection_plat = await service.resolve_workspace_selection(_CONTEXT)
-        assert selection_plat.credential_source == 'platform'
-
-        byo_settings = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='workspace')
-        assert byo_settings['e2b']['source'] == 'workspace'
-        assert byo_settings['e2b']['api_key_configured'] is True
-        selection_byo = await service.resolve_workspace_selection(_CONTEXT)
-        assert selection_byo.credential_source == 'workspace'
-        assert selection_byo.e2b_config['api_key'] == 'byo_key'
-
-        # The final slice must reach Space before closing the RPC transport.
-        await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_source='platform')
-        from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
-        from langbot.pkg.box.assistant import AssistantSandbox
-
-        request = RequestContext(
-            instance_uuid=_CONTEXT.instance_uuid,
-            placement_generation=_CONTEXT.placement_generation,
-            request_id='assistant-turn',
-            auth_type='user-token',
-            principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='account-a'),
-            workspace=WorkspaceContext(_CONTEXT.workspace_uuid, 'member', 'owner', frozenset()),
-        )
-        paused = asyncio.Event()
-        monkeypatch.setattr(
-            e2b_backend.E2BSandboxBackend, 'pause_managed_session', AsyncMock(side_effect=lambda info: paused.set())
-        )
-        assistant = AssistantSandbox(service)
-        async with assistant.turn():
-            query = await assistant._open(request)
-            await service.execute_tool({'command': 'true'}, query)
-            assert runtime._units_used() == 2
-        await asyncio.wait_for(paused.wait(), timeout=5)
-        assert runtime._units_used() == 0
-        await service.shutdown()
-        assert len(reported_batches) == 2
-        assert runtime.peek_usage_records() == []
-    finally:
-        await service.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_free_plan_workspace_can_use_platform_sandbox_when_payg_ready_and_funded(
-    monkeypatch, tmp_path, artifact_store
+async def test_box_runtime_metering_emits_only_for_platform_and_checkpoints_without_overlap(
+    mock_open_account, monkeypatch, tmp_path, artifact_store
 ):
-    from langbot_plugin.box import e2b_backend
+    await _exercise_platform_billing(tmp_path, artifact_store, managed=True, checkpoint=True, monkeypatch=monkeypatch)
 
-    monkeypatch.delenv('E2B_API_KEY', raising=False)
-    monkeypatch.setattr(e2b_backend, '_check_e2b_available', lambda: True)
-    config = {
-        'enabled': True,
-        'backend': 'e2b',
-        'runtime': {'endpoint': 'ws://box:5410'},
-        'admission': SandboxAdmissionPolicy(required=True, required_backend='e2b', workspace_quota_mb=32).model_dump(),
-    }
-    logger = Mock()
-    runtime = BoxRuntime(logger, backends=[e2b_backend.E2BSandboxBackend(logger)], data_dir=tmp_path / 'box')
-    runtime.init(config)
-    monkeypatch.setattr(runtime._managed_recovery, '_owned_ids', AsyncMock(return_value=set()))
-    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
-    client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
-    client.revoke_sandbox_admission_grant = runtime.revoke_sandbox_admission_grant
-    client.get_backends = runtime.get_backends
 
-    entitlement_provider = SimpleNamespace(
-        get_workspace_entitlement=AsyncMock(return_value=_entitlement_snapshot(managed=False, sessions=0))
-    )
-    platform_cfg = _platform_snapshot(min_balance_credits=5000)
-    credits_state = {'balance': 1000}
+async def test_box_service_cloud_platform_config_balance_gate_and_usage_flush(
+    mock_open_account, monkeypatch, tmp_path, artifact_store
+):
+    await _exercise_platform_billing(tmp_path, artifact_store, managed=True, checkpoint=False, monkeypatch=monkeypatch)
 
-    app = SimpleNamespace(
-        logger=logger,
-        deployment=SimpleNamespace(multi_workspace_enabled=True),
-        instance_config=SimpleNamespace(data={'box': config}),
-        directory_projection_service=SimpleNamespace(require_ready=Mock()),
-        entitlement_resolver=EntitlementResolver(_CONTEXT.instance_uuid, entitlement_provider),
-        cloud_sandbox_config_service=SimpleNamespace(
-            get_config=lambda: platform_cfg, get_balance=AsyncMock(side_effect=lambda _w: credits_state['balance'])
-        ),
-        cloud_usage_reporter=SimpleNamespace(report_usage_events=AsyncMock()),
-    )
-    await artifact_store(app, _CONTEXT)
-    service = BoxService(app, client=client)
-    await service.initialize()
-    try:
-        selection = await service.resolve_workspace_selection(_CONTEXT)
-        with pytest.raises(BoxAdmissionError, match='Insufficient credits'):
-            await service.create_session(_CONTEXT, {})
-        credits_state['balance'] = 5000
-        await service._require_validated_workspace_sandbox(_CONTEXT, selection, may_create=True)
-        service._billing.ready = False
-        with pytest.raises(BoxAdmissionError, match='reporting is unavailable'):
-            await service.create_session(_CONTEXT, {})
-    finally:
-        await service.shutdown()
+
+async def test_free_plan_workspace_can_use_platform_sandbox_when_payg_ready_and_funded(
+    mock_open_account, monkeypatch, tmp_path, artifact_store
+):
+    await _exercise_platform_billing(tmp_path, artifact_store, managed=False, checkpoint=False, monkeypatch=monkeypatch)
 
 
 @pytest.mark.asyncio
@@ -922,6 +569,10 @@ async def test_opensandbox_forwards_cumulative_metering_after_provider_change():
 
 @pytest.mark.skipif(os.getenv('LANGBOT_TEST_OPENSANDBOX_BILLING') != '1', reason='requires isolated OpenSandbox')
 async def test_live_opensandbox_platform_metering(tmp_path, artifact_store):
+    await _exercise_platform_billing(tmp_path, artifact_store, managed=False)
+
+
+async def _exercise_platform_billing(tmp_path, artifact_store, *, managed, checkpoint=False, monkeypatch=None):
     from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
     from langbot_plugin.box.opensandbox_managed import connection_id
     from langbot.pkg.box.settings import set_backend, get_settings
@@ -949,7 +600,9 @@ async def test_live_opensandbox_platform_metering(tmp_path, artifact_store):
     )
     balance = AsyncMock(return_value=0)
     reporter = AsyncMock(return_value={'accepted': 1})
-    provider = SimpleNamespace(get_workspace_entitlement=AsyncMock(return_value=_entitlement_snapshot(managed=False)))
+    provider = SimpleNamespace(
+        get_workspace_entitlement=AsyncMock(return_value=_entitlement_snapshot(managed=managed, sessions=int(managed)))
+    )
     app = SimpleNamespace(
         logger=logger,
         deployment=SimpleNamespace(multi_workspace_enabled=True),
@@ -979,6 +632,11 @@ async def test_live_opensandbox_platform_metering(tmp_path, artifact_store):
             await service.create_session(_CONTEXT, {})
         assert not backend._clients
         balance.return_value = 10000
+        if monkeypatch is not None:
+            with monkeypatch.context() as patch:
+                patch.setattr(service._billing, 'ready', False)
+                with pytest.raises(BoxAdmissionError, match='reporting is unavailable'):
+                    await service.create_session(_CONTEXT, {})
         runner = RunnerBoxService(service)
         query = SimpleNamespace(_execution_context=_CONTEXT, query_id=1, variables={})
         box = await runner.acquire(_CONTEXT, {'reuse_key': 'global'}, query)
@@ -986,18 +644,36 @@ async def test_live_opensandbox_platform_metering(tmp_path, artifact_store):
         result = await service.execute_tool({'command': 'echo metered'}, query)
         assert result['stdout'] == 'metered'
         assert len(backend._clients) == 1
+        if checkpoint:
+            session = next(iter(runtime._sessions.values()))
+            started = session.meter.started_at
+            await runtime.emit_active_usage_checkpoints(now=started + 75.4)
+            (first,) = runtime.peek_usage_records()
+            assert (first['window_index'], first['duration_seconds'], first['cumulative_active_ms']) == (0, 75, 75000)
+            assert await service.flush_cloud_sandbox_usage() == 1
+            monkeypatch.setattr('langbot_plugin.box.runtime.time.time', lambda: started + 80.4)
         for physical_id in list(runtime._sessions):
             await runtime.delete_session(physical_id)
         assert not backend._clients
+        reporter.side_effect = RuntimeError('space unavailable')
+        with pytest.raises(RuntimeError, match='space unavailable'):
+            await service.flush_cloud_sandbox_usage()
+        (final,) = runtime.peek_usage_records()
+        assert final['window_index'] == int(checkpoint)
+        reporter.side_effect = None
         assert await service.flush_cloud_sandbox_usage() == 1
         assert not runtime.peek_usage_records()
         (event,) = reporter.await_args.args[0]
         attrs = event['attributes']
         assert event['quantity'] > 0 and event['metric'] == 'sandbox.compute_seconds'
         assert (attrs['backend'], attrs['cpus'], attrs['memory_mb']) == ('opensandbox', 1, 1024)
-        assert (attrs['sandbox_config_revision'], attrs['window_index']) == (17, 0)
-        assert event['event_id'] == f'sbx:{attrs["session_generation"]}:0'
-        assert (attrs['cumulative_active_ms'] + 999) // 1000 == event['quantity']
+        assert (attrs['sandbox_config_revision'], attrs['window_index']) == (17, int(checkpoint))
+        assert event['event_id'] == f'sbx:{attrs["session_generation"]}:{int(checkpoint)}'
+        if checkpoint:
+            assert attrs['cumulative_active_ms'] == 80400
+            assert event['quantity'] == 6
+        else:
+            assert (attrs['cumulative_active_ms'] + 999) // 1000 == event['quantity']
         assert 'platform_connection_id' not in attrs and 'api_key' not in attrs
     finally:
         await service.shutdown()

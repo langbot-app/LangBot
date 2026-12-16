@@ -482,7 +482,9 @@ class BoxService:
                 selection = await self.resolve_workspace_selection(execution_context)
             if may_create and selection.credential_source == 'platform':
                 await self._billing.require_balance(execution_context.workspace_uuid, selection.platform_config)
-            return await self._admission.require(execution_context, credential_source=selection.credential_source)
+            return await self._admission.require(
+                execution_context, backend=selection.backend, credential_source=selection.credential_source
+            )
 
     async def custom_session_scope(self, context: TenantContext) -> bool:
         execution = await self._validated_execution_context(context)
@@ -1690,7 +1692,8 @@ class BoxService:
             'template': config.get('template') or 'base',
         }
 
-    def _cloud_allows_e2b(self) -> bool:
+    @property
+    def allows_workspace_e2b(self) -> bool:
         return (
             self._cloud_managed
             and self._admission_policy is not None
@@ -1699,7 +1702,7 @@ class BoxService:
 
     def _uses_workspace_e2b(self, saved: dict) -> bool:
         return bool(
-            self._cloud_allows_e2b()
+            self.allows_workspace_e2b
             and saved.get('backend') == 'e2b'
             and saved.get('e2b')
             and saved.get('e2b_source') != 'platform'
@@ -1737,7 +1740,7 @@ class BoxService:
 
         if 'backend' not in BoxSpec.model_fields:
             raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
-        if self._cloud_managed and not self._cloud_allows_e2b():
+        if self._cloud_managed and not self.allows_workspace_e2b:
             raise BoxValidationError('Custom E2B configuration is restricted by platform policy')
         if not isinstance(draft, dict) or set(draft) - {'api_url', 'sandbox_url', 'api_key', 'template'}:
             raise BoxValidationError('Invalid E2B connection configuration')
@@ -1988,7 +1991,7 @@ class BoxService:
         if 'backend' not in BoxSpec.model_fields:
             raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
         saved = await get_settings(self.ap, context.workspace_uuid)
-        entry = saved['e2b'] if not self._cloud_managed or self._cloud_allows_e2b() else None
+        entry = saved['e2b'] if not self._cloud_managed or self.allows_workspace_e2b else None
         if e2b_source == 'platform':
             raise BoxValidationError('Platform E2B is no longer available; select OpenSandbox')
         model = (
@@ -2051,7 +2054,7 @@ class BoxService:
             'backends': backends,
             'enabled': self._enabled,
             'e2b': public,
-            'e2b_configurable': not self._cloud_managed or self._cloud_allows_e2b(),
+            'e2b_configurable': not self._cloud_managed or self.allows_workspace_e2b,
             'limits': (saved.get('limits') or {}).get('config', {}),
             'limit_defaults': self.workspace_limit_defaults(session_ttl_sec=session_ttl_sec),
             'limit_caps': self.workspace_limit_caps(),
