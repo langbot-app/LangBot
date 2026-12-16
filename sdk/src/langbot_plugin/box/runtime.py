@@ -2309,6 +2309,10 @@ done
                 await asyncio.wait_for(self._reaper_wakeup.wait(), timeout=interval)
             except asyncio.TimeoutError:
                 pass
+            # On Python 3.10/3.11 a simultaneous wakeup can make wait_for
+            # swallow cancellation. A stopped or replaced reaper must exit.
+            if self._reaper_task is not asyncio.current_task():
+                return
             try:
                 self._managed_recovery.retry()
                 cleanup_tasks: list[asyncio.Task[None]]
