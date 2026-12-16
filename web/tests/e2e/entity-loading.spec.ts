@@ -19,6 +19,23 @@ async function setup(page: Page) {
     withAdapterEvents: true,
     withRunnerToolSelector: true,
   });
+  await page.route('**/api/v1/knowledge/bases/kb-loading', (route) =>
+    route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          base: {
+            uuid: 'kb-loading',
+            name: 'Knowledge draft',
+            initialized: false,
+            knowledge_engine_plugin_id: 'builtin/minimal-knowledge',
+            creation_settings: {},
+            retrieval_settings: {},
+          },
+        },
+      },
+    }),
+  );
   await page.route('**/api/v1/plugins/qa/loading**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const data = path.endsWith('/config')

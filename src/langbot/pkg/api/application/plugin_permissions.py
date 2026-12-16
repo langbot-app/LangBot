@@ -239,6 +239,19 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
     if action in BINARY_STORAGE_ACTIONS:
         capability = 'storage.workspace' if data.get('owner_type') == 'workspace' else 'storage.plugin'
     if action in {PluginToRuntimeAction.CALL_TOOL.value, PluginToRuntimeAction.GET_TOOL_DETAIL.value}:
+        if data.get('run_id'):
+            from ...agent.runner.knowledge_tools import TOOL_NAME, frozen_tool
+            from ...agent.runner.session_registry import get_session_registry
+
+            if data.get('tool_name') == TOOL_NAME:
+                session = await get_session_registry().get(data['run_id'])
+                operation = 'call' if action == PluginToRuntimeAction.CALL_TOOL.value else 'detail'
+                if frozen_tool(session, operation):
+                    if 'knowledge.read' not in effective_grants(ap, setting)['capabilities']:
+                        fail('permission_denied', 'Knowledge access is no longer granted')
+                    # The handler must validate the active run, caller and frozen source.
+                    data.pop('_permission_tool_source', None)
+                    return
         execution = ap.plugin_connector._runtime_handler()._execution_context(binding)
         catalog = await ap.tool_mgr.get_resolved_tool_catalog(execution, include_mcp_resource_tools=True)
         tool = next((item for item in catalog if item['name'] == data.get('tool_name')), None)

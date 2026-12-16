@@ -7,16 +7,53 @@ Knowledge bases are powered by Knowledge Engine plugins, with different Knowledg
 
 ## Creating a Knowledge Base
 On the knowledge base page, click the `Create Knowledge Base` button:
-1. Fill in the knowledge base name
-2. Select a Knowledge Engine (provided by installed plugins)
-3. Fill in the relevant parameters based on the selected engine's configuration form (e.g., embedding model, chunk size, etc.)
-4. Click the `Create` button
-Different Knowledge Engines have different configuration parameters, depending on the engine's `creation_schema` definition. Some engines may require configuring an embedding model first. Please read Configure Models.
-If the selected Knowledge Engine supports document upload (declares `DOC_INGESTION` capability), after creation go to the "Documents" tab of your knowledge base and upload documents. LangBot will automatically parse and index these in the background.
+1. Enter a name, select **LangRAG** and leave **Enable vector search** off for full-text search.
+2. Choose a **Chunking Strategy**. Expand **Advanced Settings** to adjust chunk size and overlap. Both full-text and vector searches use these settings. By default, chunks contain up to 512 characters and overlap by up to 50 characters. Click **Save** to open your documents. These indexing settings become read-only. If an older engine asks you to initialize the base, confirm its settings.
+3. Upload a document. Once indexing finishes, you can search for keywords in the document. Chat still needs a language model.
+After initialization, you can still adjust **Top K**, query rewriting and reranking under **Retrieval Settings** on the **Configuration** tab.
+If the embedding model is still required, check that both Core and the LangRAG plugin support text-only knowledge bases.
+
+### Enabling or disabling vectors for an existing knowledge base
+On the **Configuration** tab, turn on **Enable vector search**. Choose an embedding model from the list that appears below the switch and click **Save**. The instance needs a vector database. LangRAG builds vectors from existing passages in the background. The settings panel shows progress. Full-text search remains available during the build. When the build succeeds, hybrid search becomes the default. If it fails, check the status and retry.
+To switch back to full-text search, turn vector search off and save. The background task removes this knowledge base’s vectors. Retained originals, document text and version history remain available. To switch embedding models, disable vectors and then enable them with the new model. Legacy LangRAG vector knowledge bases continue to use their existing index and retrieval settings.
+On single-workspace upgrades, if both the original and workspace-specific collections contain data for a legacy knowledge base, LangRAG continues using the workspace collection and preserves the original collection.
+
+### Keeping original uploads
+**Configuration → Keep original uploads** is off by default and works independently of vector search. New LangRAG knowledge bases can parse PDF, Word (`.docx`), Markdown and TXT files with full-text search alone. You can read and search the parsed text and view any images the parser extracted. After import, LangBot schedules the temporary upload for cleanup and hides the original preview.
+To preview a PDF in its original layout, turn the setting on and save before uploading. Changes apply only to future uploads. Turning it off keeps previously saved originals available. Legacy LangRAG bases keep their existing retrieval method.
+
+## Reading documents
+Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer. The **Configuration** tab shows the settings beside the retrieval test. Switch back to **Documents** to return to the same reading position.
+Managers edit the name, description and icon with the pencil next to the title, and retrieval settings on the **Configuration** tab. Use the **…** menu on a document row to rename or delete that document. Renaming keeps its file extension.
+With **Keep original uploads** on, LangBot keeps each successfully imported file from a ZIP as a separate original. Workspace members with knowledge base read access can view retained originals. Deleting a document closes access to its original through that document. For older files with only an index, browse the available passages or use the retrieval test.
 LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks before using legacy encoding detection. This preserves punctuation and accented characters in UTF-8 files. Corrected decoding applies during ingestion, so affected documents already in an index require re-ingestion.
+
+### Creating, editing and restoring documents
+Next to the knowledge base name, choose **+ → New document**. Enter a title and press Enter to start writing. To edit an existing document, click its text or choose **… → Edit** in the top right.
+Select text to open the floating toolbar, where you can apply bold formatting or add a link. Type `/` on a blank line to insert a heading, list or code block. To edit the Markdown directly, choose **… → Markdown source** in the top right. The editor opens in source mode when rich-text editing would change the document’s syntax.
+Click **Save** or press Ctrl+S (⌘S on macOS). The editor saves the text as Markdown and LangRAG updates the index for that document only.
+You can also correct the text extracted from an upload. After saving, full-text search and any enabled vector index use the revised text. If you kept the original PDF, you can still preview it to check your edits.
+
+### Let a specific Agent edit documents
+Select the bases to search in the Agent's knowledge settings. Under **Document access**, change **Read only** to **Can edit** for each base the Agent may update. This requires an initialized LangRAG base with versioned editing. Selecting a base or enabling all tools leaves editing off by default. Switch back to **Read only** and save to revoke editing for subsequent calls.
+Enable this only in trusted chats. Anyone who can message that Agent may trigger a write, and changes publish without individual approval. For example, ask it to change “ships Friday” to “ships Thursday” in the shipping guide and report the new version. The Agent can list files, read a document in pages, create a document or replace one exact passage. A stale version or an ambiguous passage requires another read. You can review and restore revisions in the web editor.
+Use the Workspace assistant to review each proposed write. External agents can use MCP or `lbctl kb document` with the permissions of their account or API key. Per-base Agent grants apply only to the built-in chat tool.
+
+### Interrupted uploads
+Current LangRAG knowledge bases publish a document only after indexing succeeds. If processing fails or is interrupted, remove the entry from the document menu and upload the file again. Resolve interrupted uploads before changing the vector index. For legacy vector bases and external engines, ask an administrator to check the upstream task first.
+
+### How agents read illustrations
+Full-text search locates passages by text or caption. A vision model can then receive nearby local images. The agent shares the budget across matching documents, up to three images per request, each limited to 1,600 pixels on the longest edge and 512 KiB. Include keywords near each figure. Text inside the image is not indexed automatically.
+The built-in parser tries to extract embedded raster images by page from new PDF uploads. It supports up to 100 pages and 32 image resources, limited to 10 MiB each and 40 MiB total. If extraction is unsupported or exceeds these limits, text parsing continues. The model receives relevant passages and available images. Scanned pages, vector graphics and external image links may be unavailable.
+Choose **… → Version history** in the top right, then select a version in the side panel to preview it. **Restore this version** creates a new version and keeps the intervening edits. Editing is available for LangRAG knowledge bases that store their passages in Core.
+
+### Keyword expansion and follow-up reads
+If users describe a problem in different words than your documents, open **Configuration → Retrieval Settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
+With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its neighboring passages or read the same document a page at a time. This works for knowledge bases indexed in the Core database and only within the knowledge bases bound to the current chat.
 
 ## Using the Knowledge Base
 Go to your Chat configuration, under the "AI" tab, choose `Local Agent` as the runner, then select the knowledge base you just created.
+Enable **Agent knowledge lookup** in LocalAgent’s advanced settings to let the model list and search the selected knowledge bases it can access. This option defaults to off. Automatic retrieval stays on when you enable it. If `query_knowledge` is already available, LocalAgent skips the duplicate tool.
 
 ### Configure Reranking (Optional)
 After selecting a knowledge base, you can configure a **Rerank Model** below to improve retrieval quality:
@@ -25,6 +62,11 @@ After selecting a knowledge base, you can configure a **Rerank Model** below to 
 Rerank models are optional. When configured, candidate documents from knowledge base retrieval are re-scored by the rerank model, keeping only the top-K most relevant results before passing them to the LLM, significantly reducing noise from irrelevant content.
 LangBot's built-in knowledge base can be used only when the runner is set to `Local Agent`. For other runners, refer to their documentation.
 Now you can use the knowledge base in `Chat Debug`, or through the bot linked to this Chat:
+
+### Reviewing retrieval history
+LangRAG’s **Observability** page shows current knowledge bases by default. Select one with recorded activity or choose **All records** to include retained events from deleted bases. Each retrieval shows the search mode LangRAG called (full-text, vector, or hybrid), how many results it returned, and how long it took. Failed requests include the reason. Embedding time appears only when the embedding step ran.
+If automatic search falls back from hybrid to vector, the two attempts have separate timings. The zero-result rate covers completed searches only. The time selector applies to the window table. Clearing history requires confirmation under **All records** and clears all retained events.
+You can also inspect legacy vector knowledge bases. Switching knowledge bases on this page leaves retrieval settings unchanged.
 
 ## Developing Custom Knowledge Engines
 If existing Knowledge engine plugins don't meet your needs, you can develop your own Knowledge engine plugin. See Component: Knowledge Engine for development details.

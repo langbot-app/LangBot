@@ -24,7 +24,7 @@ def test_im_bot_setup_carries_the_setup_playbook():
 def test_assistant_skill_catalog_is_bundled_and_paginated():
     names = {item['name'] for item in list_builtin_skills()}
     # Only playbooks for tasks inside the product; developer skills live in skills/skills/ (LANG-871).
-    assert names == {'im-bot-setup', 'langbot-docs', 'langbot-plugin-dev'}
+    assert names == {'im-bot-setup', 'knowledge-editing', 'langbot-docs', 'langbot-plugin-dev'}
 
     first = read_builtin_skill('im-bot-setup', 1, 20)
     assert first['start_line'] == 1
@@ -32,6 +32,14 @@ def test_assistant_skill_catalog_is_bundled_and_paginated():
     second = read_builtin_skill('im-bot-setup', first['next_line'], 20)
     assert second['start_line'] == first['next_line']
     assert second['content'] != first['content']
+
+
+def test_knowledge_editing_skill_explains_versioned_changes():
+    guide = read_builtin_skill('knowledge-editing', 1, 100)['content']
+    assert 'knowledge.document.get' in guide and 'knowledge.document.edit' in guide
+    assert 'expected_version' in guide and 'old_text' in guide
+    assert 'approval' in guide and 'truncated' in guide and 'next_offset' in guide
+    assert 'knowledge-editing' in read_builtin_skill('im-bot-setup', 1, 100)['content']
 
 
 def test_paging_on_with_the_returned_resource_name_works():

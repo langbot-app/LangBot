@@ -20,7 +20,7 @@ class ResourcePolicyProjector:
         allowed_platform_tool_names: collections.abc.Iterable[str],
     ) -> ResourcePolicy:
         """Use the same owner selections for live, debug, and workflow Agents."""
-        return cls.from_runner_config(
+        policy = cls.from_runner_config(
             runner_config,
             resolved_skill_names=config.get('allowed_skills'),
             allowed_platform_tool_names=allowed_platform_tool_names,
@@ -28,6 +28,11 @@ class ResourcePolicyProjector:
             override_runner_tools='allowed_tools' in config,
             allowed_workspace_operations=config.get('allowed_workspace_operations') or [],
         )
+        editable = config.get('editable_knowledge_base_uuids')
+        if isinstance(editable, list):
+            selected = set(policy.allowed_kb_uuids or [])
+            policy.editable_knowledge_base_uuids = [kb for kb in cls.normalize_names(editable) if kb in selected]
+        return policy
 
     @classmethod
     def from_runner_config(

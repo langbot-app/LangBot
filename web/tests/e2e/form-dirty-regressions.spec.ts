@@ -275,9 +275,19 @@ test('knowledge: early edits are not absorbed into initialization, and save uses
     release = resolve;
   });
   let saving = false;
+  const writes: Record<string, unknown>[] = [];
+  let failOnce = true;
   await page.route('**/api/v1/knowledge/bases/kb-draft', async (route) => {
     if (route.request().method() === 'PUT') {
       const payload = route.request().postDataJSON();
+      writes.push(payload);
+      if (failOnce) {
+        failOnce = false;
+        return route.fulfill({
+          status: 500,
+          json: { code: -1, msg: 'Could not save' },
+        });
+      }
       saving = true;
       await gate;
       base = { ...base, ...payload };
@@ -286,6 +296,9 @@ test('knowledge: early edits are not absorbed into initialization, and save uses
     return route.fulfill({ json: { code: 0, data: { base } } });
   });
   await page.goto('/home/knowledge?id=kb-draft');
+  // Settings sit beside the retrieval test on the configuration view.
+  const retrieval = page.getByPlaceholder('Enter query text...');
+  await expect(retrieval).toBeVisible();
   const input = page.locator('textarea[name="instructions"]');
   const save = page.getByRole('button', { name: 'Save', exact: true });
   await expect(input).toHaveValue('Original');
@@ -295,13 +308,22 @@ test('knowledge: early edits are not absorbed into initialization, and save uses
   await expect(save).toBeDisabled();
   await input.fill('Submitted value');
   await save.click();
+  await expect.poll(() => writes.length).toBe(1);
+  await expect(save).toBeEnabled();
+  await expect(input).toHaveValue('Submitted value');
+  expect(saving).toBe(false);
+  await save.click();
   await expect.poll(() => saving).toBe(true);
+  await expect(page.getByRole('button', { name: 'Saving...' })).toBeDisabled();
   await input.fill('Typed while saving');
   release();
   await expect
     .poll(() => base.retrieval_settings.instructions)
     .toBe('Submitted value');
   await expect(save).toBeEnabled();
+  expect(writes[1]).toEqual({
+    retrieval_settings: { instructions: 'Submitted value' },
+  });
   await save.click();
   await expect
     .poll(() => base.retrieval_settings.instructions)

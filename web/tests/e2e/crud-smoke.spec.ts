@@ -348,26 +348,47 @@ test.describe('frontend CRUD smoke flows', () => {
 
     await expect(page).toHaveURL(/\/home\/knowledge\?id=knowledge-1$/);
     await page.reload();
+    const breadcrumb = page.getByRole('navigation', { name: 'breadcrumb' });
     await expect(
-      page.getByRole('heading', { name: /Support Knowledge/ }),
+      breadcrumb.getByText('Support Knowledge', { exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Support Knowledge' }),
+    ).toBeVisible();
+    // Name, icon and description are edited from the title, as for bots.
     await expect(page.locator('input[name="name"]')).toHaveCount(0);
-    const engineSettings = page.locator('[data-slot="card"]').filter({
-      has: page.getByText('Engine Settings', { exact: true }),
-    });
-    await expect(engineSettings.getByRole('combobox')).toBeVisible();
+    const engineCard = page.locator('[data-guide="knowledge-engine"]');
+    await expect(
+      engineCard.locator('[data-guide="knowledge-engine-name"]'),
+    ).toHaveText('Minimal Knowledge Engine');
 
     await page.getByRole('button', { name: 'Edit basic information' }).click();
-    const kbInfoDialog = page.getByRole('dialog');
-    await kbInfoDialog.getByLabel('Name').fill('Support Knowledge Updated');
-    await kbInfoDialog
+    const infoDialog = page.getByRole('dialog');
+    await infoDialog.getByLabel('Name').fill('Support Knowledge Updated');
+    await infoDialog
       .getByLabel('Description')
       .fill('Updated source material for support answers.');
-    await kbInfoDialog.getByRole('button', { name: 'Save' }).click();
+    await infoDialog.getByRole('button', { name: 'Icon' }).click();
+    await page.getByRole('button', { name: '🚀', exact: true }).click();
+    await infoDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(infoDialog).toHaveCount(0);
     await expect(
-      page.getByRole('heading', { name: /Support Knowledge Updated/ }),
+      breadcrumb.getByText('Support Knowledge Updated', { exact: true }),
     ).toBeVisible();
 
+    await page.reload();
+    await expect(
+      page.getByRole('heading', { name: 'Support Knowledge Updated' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Edit basic information' }).click();
+    await expect(infoDialog.getByLabel('Description')).toHaveValue(
+      'Updated source material for support answers.',
+    );
+    await expect(infoDialog.getByRole('button', { name: 'Icon' })).toHaveText(
+      '🚀',
+    );
+    await page.keyboard.press('Escape');
+    await expect(infoDialog).toHaveCount(0);
     await page.getByRole('button', { name: /^Delete$/ }).click();
     await confirmDelete(page, '/api/v1/knowledge/bases/knowledge-1');
 

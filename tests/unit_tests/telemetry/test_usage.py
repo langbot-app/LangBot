@@ -224,6 +224,65 @@ async def test_real_ingest_outcome(ap, failed):
 
 
 @pytest.mark.asyncio
+async def test_knowledge_writes_count_each_attempt_without_content(ap):
+    from langbot.pkg.api.http.service.knowledge import KnowledgeService
+    from langbot.pkg.api.http.service.knowledge_documents import DocumentConflict, DocumentIndexError
+
+    service = KnowledgeService(ap)
+    context = SimpleNamespace(workspace_uuid='ws', principal=PrincipalContext(PrincipalType.ACCOUNT))
+    service._document_runtime = AsyncMock(return_value=(Mock(), Mock()))
+    service._editable_file = AsyncMock(return_value=SimpleNamespace(document_version=2))
+    service._snapshot = AsyncMock(return_value={'markdown': 'private version'})
+    service._publish_revision = AsyncMock(
+        return_value={'file_id': 'private-file', 'version': 3, 'markdown': 'private content', 'created_at': 'private'}
+    )
+
+    await service.create_document(context, 'private-kb', 'private-name', 'private text')
+    context.principal = PrincipalContext(PrincipalType.API_KEY)
+    with pytest.raises(DocumentConflict):
+        await service.save_document(context, 'private-kb', 'private-file', 1, 'private text')
+    token = usage.actor.set('assistant')
+    try:
+        await service.restore_document_version(context, 'private-kb', 'private-file', 1, 2)
+    finally:
+        usage.actor.reset(token)
+    service._publish_revision.side_effect = DocumentIndexError('private error')
+    with pytest.raises(DocumentIndexError):
+        await service.save_document(context, 'private-kb', 'private-file', 2, 'private text')
+
+    context.principal = PrincipalContext(PrincipalType.PROCESSOR)
+    service._publish_revision.side_effect = None
+    await service.edit_document(context, 'private-kb', 'private-file', 2, 'private', 'replacement')
+
+    batch = usage.take_batch('ws')
+    assert batch['c'] == [
+        ['kb.document.write', {'action': 'create', 'by': 'webui', 'outcome': 'ok'}, 1],
+        ['kb.document.write', {'action': 'save', 'by': 'api', 'outcome': 'conflict'}, 1],
+        ['kb.document.write', {'action': 'restore', 'by': 'assistant', 'outcome': 'ok'}, 1],
+        ['kb.document.write', {'action': 'save', 'by': 'api', 'outcome': 'failed'}, 1],
+        ['kb.document.write', {'action': 'edit', 'by': 'agent', 'outcome': 'ok'}, 1],
+    ]
+    assert 'private' not in str(batch)
+    usage.ack('ws', batch)
+    ap.instance_config.data['space']['disable_telemetry'] = True
+    await service.save_document(context, 'private-kb', 'private-file', 2, 'private text')
+    assert usage.take_batch('ws') is None
+
+
+def test_knowledge_write_dimensions_are_enumerated():
+    assert usage.normalize('kb.document.write', {'action': 'edit', 'by': 'agent', 'outcome': 'ok'}) == (
+        'edit',
+        'agent',
+        'ok',
+    )
+    assert usage.normalize('kb.document.write', {'action': 'private', 'by': 'private', 'outcome': 'private'}) == (
+        'other',
+        'other',
+        'other',
+    )
+
+
+@pytest.mark.asyncio
 async def test_payload_and_cloud_no_new_sql(ap, monkeypatch):
     app = Application()
     app.instance_config = ap.instance_config

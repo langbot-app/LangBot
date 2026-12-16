@@ -133,6 +133,9 @@ class ResourcePolicy(pydantic.BaseModel):
     allowed_kb_uuids: list[str] | None = None
     """Additional knowledge base UUID grants. None means no additional KB grants."""
 
+    editable_knowledge_base_uuids: list[str] = pydantic.Field(default_factory=list)
+    """Agent owner grants for versioned document editing, independent of retrieval and tool selection."""
+
     allowed_skill_names: list[str] | None = None
     """Allowed skill names. None means all currently visible skills are allowed."""
 

@@ -48,6 +48,7 @@ import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 
 from ..api.http.context import ExecutionContext
 from ..api.application import capabilities
+from ..rag.knowledge import vision as knowledge_vision
 from ..telemetry import features as telemetry_features
 from ..entity.persistence import plugin as persistence_plugin
 from ..entity.persistence import bstorage as persistence_bstorage
@@ -341,7 +342,7 @@ def _validate_frozen_tool_source_identity(
                     MCP_TOOL_READ_RESOURCE,
                 }:
                     source_ref = {'source': source, 'source_id': source_id}
-            elif source == 'platform' and source_id == tool_name:
+            elif source in {'platform', 'knowledge'} and source_id == tool_name:
                 source_ref = {'source': source, 'source_id': source_id}
 
     if source_ref is not None:
@@ -1906,6 +1907,16 @@ class RuntimeConnectionHandler(handler.Handler):
             remove_think = _resolve_remove_think(data, query)
             effective_funcs = funcs_obj if 'func_call' in (llm_model.model_entity.abilities or []) else []
 
+            if session and getattr(query, '_kb_hits', None):
+                messages = await knowledge_vision.with_knowledge_images(
+                    self.ap,
+                    execution_context,
+                    query,
+                    llm_model,
+                    [provider_message.Message.model_validate(message) for message in messages],
+                    session,
+                    get_session_registry(),
+                )
             result = await capabilities.invoke_llm(
                 self.ap,
                 execution_context,
@@ -1996,6 +2007,15 @@ class RuntimeConnectionHandler(handler.Handler):
             remove_think = _resolve_remove_think(data, query)
             effective_funcs = funcs_obj if 'func_call' in (llm_model.model_entity.abilities or []) else []
 
+            messages_obj = await knowledge_vision.with_knowledge_images(
+                self.ap,
+                execution_context,
+                query,
+                llm_model,
+                messages_obj,
+                session,
+                get_session_registry(),
+            )
             async with aclosing(
                 llm_model.provider.invoke_llm_stream(
                     query=query,
@@ -2383,7 +2403,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
         @self.action(PluginToRuntimeAction.VECTOR_UPSERT)
         async def vector_upsert(data: dict[str, Any]) -> handler.ActionResponse:
-            action_context, _ = await self._require_plugin_action_context()
+            action_context, identity = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
             collection_id = data['collection_id']
             vectors = data['vectors']
@@ -2404,6 +2424,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     ids,
                     metadata,
                     documents,
+                    plugin_id=f'{identity.plugin_author}/{identity.plugin_name}',
                 )
                 return handler.ActionResponse.success(data={})
             except Exception as e:
@@ -2445,7 +2466,7 @@ class RuntimeConnectionHandler(handler.Handler):
 
         @self.action(PluginToRuntimeAction.VECTOR_DELETE)
         async def vector_delete(data: dict[str, Any]) -> handler.ActionResponse:
-            action_context, _ = await self._require_plugin_action_context()
+            action_context, identity = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
             collection_id = data['collection_id']
             file_ids = data.get('file_ids')
@@ -2456,6 +2477,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     collection_id,
                     file_ids,
                     filters,
+                    plugin_id=f'{identity.plugin_author}/{identity.plugin_name}',
                 )
                 return handler.ActionResponse.success(data={'count': count})
             except Exception as e:
@@ -2763,6 +2785,7 @@ class RuntimeConnectionHandler(handler.Handler):
                     settings=settings,
                 )
                 results = [entry.model_dump(mode='json') for entry in entries]
+                knowledge_vision.remember_hits(query, kb_id, results)
                 return handler.ActionResponse.success(data={'results': results})
             except Exception as e:
                 # The error only travels back to the calling plugin; log it so
@@ -2803,6 +2826,8 @@ class RuntimeConnectionHandler(handler.Handler):
                 return error
             if current is not scope:
                 return handler.ActionResponse.error(message='Knowledge scope changed during read')
+            query = _resolve_action_query(data, scope, self.ap, action_context) if data.get('run_id') else scope
+            knowledge_vision.remember_page(query, data['kb_id'], result)
             return handler.ActionResponse.success(data=result)
 
         # ================= Agent History/Event APIs =================

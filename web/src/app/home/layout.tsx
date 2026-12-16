@@ -236,16 +236,11 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
     pathname === '/home/plugin-pages' ||
     pathname.startsWith('/home/plugin-pages/');
   // A canvas takes the whole surface; its controls go to the top bar.
-  const canvas =
-    pathname === '/home/workflows' &&
-    new URLSearchParams(location.search).has('id');
+  const searchParams = new URLSearchParams(location.search);
+  const canvas = pathname === '/home/workflows' && searchParams.has('id');
   // The installed-plugins list shows the same notice with restore actions.
   const showTombstoneBanner =
-    !canvas &&
-    !(
-      pathname === '/home/extensions' &&
-      !new URLSearchParams(location.search).has('id')
-    );
+    !canvas && !(pathname === '/home/extensions' && !searchParams.has('id'));
   const [pageHeader, setPageHeader] = useState<HTMLElement | null>(null);
   const { t } = useTranslation();
 

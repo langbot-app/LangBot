@@ -247,6 +247,8 @@ class MilvusVectorDatabase(VectorDatabase):
             entry = {
                 'id': vector_id,
                 'vector': embeddings_list[i],
+                # Milvus requires text even when the Host keeps the passage in SQL.
+                'text': '',
             }
             # Add metadata fields
             if metadatas and i < len(metadatas):
