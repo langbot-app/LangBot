@@ -116,10 +116,14 @@ jobs:
           LANGBOT_TEST_OPENSANDBOX_BILLING: '1'
           LANGBOT_OPENSANDBOX_CLOUD: '1'
         run: |
-          uv run --no-sync pytest tests/unit_tests/box/test_cloud_sandbox_billing.py -k live_opensandbox \
+          uv run --no-sync pytest \
+            tests/unit_tests/box/test_cloud_sandbox_billing.py::test_live_opensandbox_platform_metering \
             -q --tb=short --junitxml=meter.xml
-          (cd sdk && "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest tests/box/test_opensandbox_managed.py \
-            -k test_live -q --tb=short --junitxml=../managed.xml)
+          # The assistant file-pool test requires dedicated ext4 mounts outside this Docker fixture.
+          (cd sdk && "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest \
+            tests/box/test_opensandbox_managed.py::test_live_managed_reuse_pause_and_resume \
+            tests/box/test_opensandbox_managed.py::test_live_restart_reaps_sealed_receipt \
+            -q --tb=short --junitxml=../managed.xml)
           python tools/verify_junit.py meter.xml managed.xml
       - name: Start disposable PostgreSQL
         if: matrix.database == 'postgresql'
