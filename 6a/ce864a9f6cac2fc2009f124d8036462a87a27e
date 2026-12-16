@@ -1,0 +1,83 @@
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/usage/knowledge/readme.txt
+  s_37b83cc1daaa30::t_82b284dd7f42c7 13,27-28
+web/src/app/home/knowledge/KBDetailContent.tsx
+  s_37b83cc1daaa30::t_82b284dd7f42c7 25-30,41-48,51-78,387-401,408
+docs/en/usage/knowledge/readme.mdx
+  s_37b83cc1daaa30::t_b2a049e0365959 40
+  s_37b83cc1daaa30::t_3db2a7281f9640 18,41-42
+web/src/i18n/locales/th-TH.ts
+  s_37b83cc1daaa30::t_3db2a7281f9640 4198
+web/src/app/home/layout.tsx
+  s_37b83cc1daaa30::t_dd49f111ca3a4f 327-330
+docs/ja/usage/knowledge/readme.mdx
+  s_37b83cc1daaa30::t_3db2a7281f9640 18,40-42
+web/src/i18n/locales/es-ES.ts
+  s_37b83cc1daaa30::t_3db2a7281f9640 4356
+web/src/i18n/locales/zh-Hant.ts
+  s_37b83cc1daaa30::t_3db2a7281f9640 4035
+web/tests/e2e/knowledge-document-reader.spec.ts
+  s_37b83cc1daaa30::t_e535e97221d399 703-704,720-725
+  s_37b83cc1daaa30::t_99e1968cfdbe7f 539-545,566-568,573-576,580,589,591,596,605,646-648
+  s_37b83cc1daaa30::t_02c080e47ef94b 599-602
+  s_37b83cc1daaa30::t_fdd28e34df747e 569-570
+  s_37b83cc1daaa30::t_d29ba0b127ecc1 518,524-526,528-529,538,546,548,560-565,571-572,577-579,581-588,590,592-595,597-598,603-604,638-640,642-645,649,678-679
+  s_37b83cc1daaa30::t_cd348daa05a21c 606-607
+web/src/app/home/knowledge/components/kb-docs/DocumentDirectoryPane.tsx
+  s_37b83cc1daaa30::t_9b5ba688cf8ddd 1-23,29-48,52-70,75-78,84,90,94-95,100,103-111
+  s_37b83cc1daaa30::t_18924d0ea2970c 82-83
+  s_37b83cc1daaa30::t_82b284dd7f42c7 24-28,49-51,71-74,85-89,96-99,101-102
+  s_37b83cc1daaa30::t_02c080e47ef94b 79-81,91-93
+web/src/i18n/locales/ja-JP.ts
+  s_37b83cc1daaa30::t_3db2a7281f9640 4304
+web/src/app/home/knowledge/components/kb-docs/KBDoc.tsx
+  s_37b83cc1daaa30::t_82b284dd7f42c7 2,44,92,220-221,223,414,439-443
+web/src/i18n/locales/ru-RU.ts
+  s_37b83cc1daaa30::t_3db2a7281f9640 4322
+web/src/i18n/locales/vi-VN.ts
+  s_37b83cc1daaa30::t_3db2a7281f9640 4270
+web/src/i18n/locales/zh-Hans.ts
+  s_37b83cc1daaa30::t_3db2a7281f9640 4037
+docs/zh/usage/knowledge/readme.mdx
+  s_37b83cc1daaa30::t_3db2a7281f9640 18,40-41
+  s_37b83cc1daaa30::t_b2a049e0365959 42
+web/src/i18n/locales/pt-BR.ts
+  s_37b83cc1daaa30::t_3db2a7281f9640 4368
+web/src/app/home/knowledge/components/kb-docs/document.css
+  s_37b83cc1daaa30::t_dd49f111ca3a4f 6-7,27-31,34,57,66,82-83,86,89
+web/src/app/home/knowledge/components/kb-docs/DocumentReader.tsx
+  s_37b83cc1daaa30::t_dd49f111ca3a4f 260,328
+web/src/app/home/knowledge/components/kb-docs/MarkdownEditor.tsx
+  s_37b83cc1daaa30::t_dd49f111ca3a4f 251
+web/src/i18n/locales/en-US.ts
+  s_37b83cc1daaa30::t_3db2a7281f9640 4288
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6ace864a9f6cac2fc2009f124d8036462a87a27e",
+  "prompts": {},
+  "sessions": {
+    "s_37b83cc1daaa30": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9f-56ce-7632-b2b3-4ff6285dacb7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02c080e47ef94b": 29,
+    "t_18924d0ea2970c": 29,
+    "t_3db2a7281f9640": 4,
+    "t_82b284dd7f42c7": 29,
+    "t_8798f0b1257b83": 4,
+    "t_99e1968cfdbe7f": 4,
+    "t_9b5ba688cf8ddd": 29,
+    "t_b2a049e0365959": 4,
+    "t_d29ba0b127ecc1": 4,
+    "t_dd49f111ca3a4f": 29,
+    "t_e535e97221d399": 29,
+    "t_fdd28e34df747e": 4
+  }
+}
