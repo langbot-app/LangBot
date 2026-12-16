@@ -79,21 +79,22 @@ LangBot 可以通过两个插件接入 WeKnora，按需选择：
 1. 在插件市场安装 `WeKnora 知识库` 插件。
 2. 在 LangBot 的 `知识库` 页面点击 `创建知识库`，引擎选择 `WeKnora 知识库`，填写：
    - `API 基础地址`：WeKnora 服务的 API 地址，默认 `http://localhost:8080/api/v1`。
-   - `API Key`：在 WeKnora 上生成的 API Key。
-   - `知识库 ID`：要接入的 WeKnora 知识库 ID（形如 `kb-00000001`）。保存时 LangBot 会检查地址、密钥和知识库是否可用。
+   - `API 密钥`：在 WeKnora 上生成的 API Key。
+   - `WeKnora 知识库 ID`：要接入的 WeKnora 知识库 ID（形如 `kb-00000001`）。保存时 LangBot 会检查地址、密钥和知识库是否可用。
 3. 保存后，可以在知识库的 `文档` 页面上传文档，文档会存入对应的 WeKnora 知识库并由 WeKnora 解析。也可以直接使用在 WeKnora 中已上传的文档。
 4. 在聊天的 `AI 能力` 页面选择 `内置 Agent` 作为运行器，并选中刚创建的知识库。
 
 <Info>
 - WeKnora 解析文档是异步的，上传后需要等 WeKnora 解析完成才能检索到新内容，进度可以在 WeKnora 的知识库页面查看。
 - 在 LangBot 中删除知识库只会解除关联，不会删除 WeKnora 上的知识库和文档；在 LangBot 中删除单个文档会同步删除 WeKnora 上对应的文档。
-- 检索设置中可以调整返回条数和相似度阈值。
+- 检索设置中可以调整 `检索条数（1–30）`（默认 5）、`向量匹配阈值` 和 `关键词匹配阈值`，也可以 `关闭关键词匹配` 或 `关闭向量匹配`（不能同时关闭）。
 </Info>
 
 ## 常见问题
 
 - **保存失败或调用报错**：请确认 API Key 与 API 地址是否正确，地址末尾需包含 `/api/v1`。
 - **未返回知识库内容**：请确认知识库 ID 是否正确，且该知识库下的文档已成功解析。
+- **检索报错 `Unsupported query shape`**：这是 WeKnora 0.9.1 在 ParadeDB 上关键词检索的已知问题，部分知识库会触发。插件会自动改用向量检索重试；如果该知识库只启用了关键词索引，请升级 WeKnora，或在 WeKnora 中为该知识库启用向量索引。
 - **找不到 `WeKnora` 运行器或 `WeKnora 知识库` 引擎**：请先到 `插件` 页面从插件市场安装对应插件。
 
 更多聊天通用配置说明，请参考[修改聊天配置](/zh/usage/pipelines/readme)。

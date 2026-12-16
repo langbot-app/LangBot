@@ -44,17 +44,18 @@ With the `agent` app type, if `track-function-calls` is enabled in the Chat's `O
 The `WeKnora Knowledge Base` plugin connects an existing WeKnora knowledge base to LangBot Knowledge Bases. WeKnora does the retrieval, while LangBot's Local Agent and your configured model write the answer, so it works alongside other knowledge bases, tools and skills.
 1. Install the `WeKnora Knowledge Base` plugin from the Plugin Marketplace.
 2. On LangBot's `Knowledge Base` page, click `Create Knowledge Base`, choose the `WeKnora Knowledge Base` engine and fill in:
-   - `API Base URL`: the WeKnora API address, default `http://localhost:8080/api/v1`.
-   - `API Key`: the API Key generated in WeKnora.
-   - `Knowledge Base ID`: the WeKnora knowledge base to connect (such as `kb-00000001`). LangBot checks the address, key and knowledge base when you save.
+   - `API base URL`: the WeKnora API address, default `http://localhost:8080/api/v1`.
+   - `API key`: the API Key generated in WeKnora.
+   - `WeKnora knowledge base ID`: the WeKnora knowledge base to connect (such as `kb-00000001`). LangBot checks the address, key and knowledge base when you save.
 3. After saving, you can upload documents on the knowledge base's `Documents` page. They are stored in the WeKnora knowledge base and parsed by WeKnora. Documents already uploaded in WeKnora can be searched right away.
 4. On the Chat's `AI Capabilities` page, select `Local Agent` as the runner and choose the new knowledge base.
 - WeKnora parses documents asynchronously. New content becomes searchable once WeKnora finishes parsing; check progress on the knowledge base page in WeKnora.
 - Deleting the knowledge base in LangBot only removes the connection; the WeKnora knowledge base and its documents stay. Deleting a single document in LangBot also deletes that document in WeKnora.
-- The retrieval settings control the number of results and the similarity thresholds.
+- The retrieval settings include `Number of matches (1–30)` (default 5), `Minimum vector similarity` and `Minimum keyword score`, and you can turn on `Disable keyword matching` or `Disable vector matching` (not both).
 
 ## Frequently Asked Questions
 - **Saving fails or calls return errors**: check the API Key and API address. The address must end with `/api/v1`.
 - **No knowledge base content is returned**: check the knowledge base ID and make sure its documents have finished parsing.
+- **Search fails with `Unsupported query shape`**: a known WeKnora 0.9.1 issue with keyword search on ParadeDB that affects some knowledge bases. The plugin retries with vector search automatically; if the knowledge base only has keyword indexing, upgrade WeKnora or enable vector indexing for it in WeKnora.
 - **The `WeKnora` runner or `WeKnora Knowledge Base` engine is missing**: install the matching plugin from the Plugin Marketplace on the `Plugins` page.
 For general Chat settings, see Modifying Chat Configuration.
