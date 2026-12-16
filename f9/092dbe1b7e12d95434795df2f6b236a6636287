@@ -1,0 +1,45 @@
+.github/workflows/daily-endurance.yml
+  s_59b7e20cf8fe8c::t_ab076259d1fa12 1148-1149,1151,1153-1155,1170-1171
+  s_59b7e20cf8fe8c::t_d997828d5d907c 1156-1168
+tools/capabilities/endurance_baseline.py
+  s_59b7e20cf8fe8c::t_c5a8db969dd60c 206-216
+  s_59b7e20cf8fe8c::t_8dd77d2857f450 203-205,217-219
+tools/tests/test_endurance_baseline.py
+  s_59b7e20cf8fe8c::t_734a709997c1a9 273
+  s_59b7e20cf8fe8c::t_8dd77d2857f450 177-179,184-189,276,278-282,309,324
+  s_59b7e20cf8fe8c::t_c5a8db969dd60c 274-275,296-308,310-311,325-326
+tools/capabilities/fuzz_inventory.py
+  s_59b7e20cf8fe8c::t_14307234d6d39a 36-40,58
+tools/tests/test_regression_fuzz.py
+  s_59b7e20cf8fe8c::t_d4135dc3d48f68 66-75
+tools/docs/agent-regressions.md
+  s_59b7e20cf8fe8c::t_d997828d5d907c 63-65,77
+tests/unit_tests/agent/test_interaction_manager.py
+  s_59b7e20cf8fe8c::t_25d7640ec4923e 128-132,135,138-140,143-167,217,251,384-385,399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f9092dbe1b7e12d95434795df2f6b236a6636287",
+  "prompts": {},
+  "sessions": {
+    "s_59b7e20cf8fe8c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9a-a6da-7e22-9491-b77462fb3ee0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_14307234d6d39a": 2,
+    "t_25d7640ec4923e": 2,
+    "t_734a709997c1a9": 2,
+    "t_8dd77d2857f450": 2,
+    "t_ab076259d1fa12": 2,
+    "t_c5a8db969dd60c": 2,
+    "t_d4135dc3d48f68": 2,
+    "t_d997828d5d907c": 2
+  }
+}
