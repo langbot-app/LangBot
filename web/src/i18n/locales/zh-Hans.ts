@@ -4034,6 +4034,7 @@ const zhHans = {
     description: '配置可用于提升模型回复质量的知识库',
     metadata: '元数据',
     documents: '文档',
+    resizeDirectory: '调整文档目录宽度',
     kbNameRequired: '知识库名称不能为空',
     kbDescriptionRequired: '知识库描述不能为空',
     embeddingModelUUIDRequired: '嵌入模型不能为空',

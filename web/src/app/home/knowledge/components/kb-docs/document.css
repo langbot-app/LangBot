@@ -3,9 +3,8 @@
   background: color-mix(in srgb, #fbbf24 34%, transparent);
 }
 .kb-document {
-  --kb-page-top: clamp(2rem, 5.2vh, 4rem);
-  --kb-title-size: clamp(1.5rem, 2.1vw, 1.8125rem);
-  --kb-gap: 1.6rem;
+  --kb-page-top: 2rem;
+  --kb-gap: 1.5rem;
   scrollbar-gutter: stable both-edges;
 }
 
@@ -25,11 +24,14 @@
   flex: 1;
   min-width: 0;
 }
+.kb-document .markdown-body,
+.kb-body-text {
+  font-size: 0.9375rem;
+  line-height: 1.7;
+}
 .kb-document .markdown-body {
   font-family: inherit;
-  font-size: 1rem;
-  line-height: 1.8;
-  color: var(--foreground);
+  color: color-mix(in srgb, var(--foreground) 90%, var(--background));
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
@@ -52,7 +54,7 @@
 }
 .kb-document .markdown-body h1,
 .kb-document .kb-title {
-  font-size: var(--kb-title-size);
+  font-size: 1.5rem;
   margin-bottom: var(--kb-gap);
   letter-spacing: -0.028em;
 }
@@ -61,7 +63,7 @@
 .kb-document .kb-editor .markdown-body > h1:first-child::after {
   display: block;
   color: var(--muted-foreground);
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   font-weight: 400;
   letter-spacing: normal;
   line-height: 1.5;
@@ -77,14 +79,14 @@
 }
 
 .kb-document .markdown-body h2 {
-  font-size: 1.3125rem;
-  margin-top: 1.55em;
+  font-size: 1.125rem;
+  margin-block: 1.5em 0.5em;
 }
 .kb-document .markdown-body h3 {
-  font-size: 1.125rem;
+  font-size: 1rem;
 }
 .kb-document .markdown-body p {
-  margin-block: 0 0.85em;
+  margin-block: 0 0.65em;
 }
 .kb-document .markdown-body :is(ul, ol) {
   padding-inline-start: 1.5em;

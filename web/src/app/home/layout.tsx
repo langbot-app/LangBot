@@ -324,7 +324,10 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                   className={cn('hidden md:block', canvas && 'md:hidden')}
                 />
                 <BreadcrumbItem
-                  className={cn(canvas && 'shrink-0 @max-3xl/header:hidden')}
+                  className={cn(
+                    canvas && 'shrink-0 @max-3xl/header:hidden',
+                    knowledgeDetail && 'shrink-0',
+                  )}
                 >
                   {knowledgeDetail ? (
                     <BreadcrumbLink asChild>

@@ -515,15 +515,18 @@ test('existing settings links open a dialog over the document reader', async ({
   ).toBeVisible();
 });
 
-test('the mobile directory provides library actions without a delete shortcut', async ({
+test('the mobile reader keeps library actions above the document drawer', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await library(page);
   await page.goto('/home/knowledge?id=library');
+  const breadcrumb = page.getByRole('navigation', { name: 'breadcrumb' });
+  const header = page.locator('header').filter({ has: breadcrumb });
+  await expect(breadcrumb.getByText('Transit')).toBeVisible();
   await expect(
-    page.getByRole('navigation', { name: 'breadcrumb' }).getByText('Transit'),
-  ).toBeVisible();
+    page.getByRole('separator', { name: 'Resize document list' }),
+  ).toBeHidden();
   await page.getByRole('button', { name: 'Documents', exact: true }).click();
   const directory = page.getByRole('dialog', { name: 'Documents' });
   await expect(directory.locator('aside h2')).toHaveText(
@@ -532,13 +535,17 @@ test('the mobile directory provides library actions without a delete shortcut', 
   await expect(
     directory.getByRole('button', { name: /^Delete( this knowledge base)?$/ }),
   ).toHaveCount(0);
+  await expect(
+    directory.getByRole('button', {
+      name: /Knowledge base settings|Retrieve Test/,
+    }),
+  ).toHaveCount(0);
+  await directory
+    .getByRole('button', { name: 'Handbook.md', exact: true })
+    .click();
+  await expect(directory).toHaveCount(0);
   for (const name of ['Knowledge base settings', 'Retrieve Test']) {
-    if (name === 'Retrieve Test') {
-      await page
-        .getByRole('button', { name: 'Documents', exact: true })
-        .click();
-    }
-    await directory.getByRole('button', { name }).click();
+    await header.getByRole('button', { name, exact: true }).click();
     const panel = page.getByRole('dialog', { name, exact: true });
     await expect(panel).toBeVisible();
     await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(0);
@@ -548,6 +555,54 @@ test('the mobile directory provides library actions without a delete shortcut', 
       page.getByRole('heading', { name: 'Departure guide' }),
     ).toBeVisible();
   }
+});
+
+test('resizing the document list preserves the reader and remembers its width', async ({
+  page,
+}) => {
+  await library(page);
+  await page.goto('/home/knowledge?id=library');
+  const panel = page.locator('[data-knowledge-reader]');
+  const divider = panel.getByRole('separator', {
+    name: 'Resize document list',
+  });
+  const listWidth = async () =>
+    (await panel.locator('aside').boundingBox())!.width;
+  const heading = panel.getByRole('heading', { name: 'Departure guide' });
+  await expect(heading).toHaveCSS('font-size', '24px');
+  await expect(panel.locator('article p').first()).toHaveCSS(
+    'font-size',
+    '15px',
+  );
+  const original = (await panel.locator('article').elementHandle())!;
+  await expect(divider).toHaveAttribute('aria-orientation', 'vertical');
+  await expect(divider).toHaveAttribute('aria-valuenow', '240');
+  const initial = await listWidth();
+  async function dragBy(dx: number) {
+    const { x, y, width, height } = (await divider.boundingBox())!;
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + dx, y + height / 2, { steps: 5 });
+    await page.mouse.up();
+  }
+  await dragBy(80);
+  await expect.poll(listWidth).toBe(initial + 80);
+  await dragBy(-40);
+  await expect.poll(listWidth).toBe(initial + 40);
+  expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+  await page.reload();
+  await expect(divider).toHaveAttribute('aria-valuenow', '280');
+  await divider.press('ArrowRight');
+  await expect.poll(listWidth).toBeGreaterThan(initial + 40);
+  await divider.press('ArrowLeft');
+  await expect(divider).toHaveAttribute('aria-valuenow', '280');
+  await divider.press('Home');
+  await expect.poll(listWidth).toBeLessThan(initial);
+  await divider.press('End');
+  await expect.poll(listWidth).toBeGreaterThan(initial + 80);
+  await divider.dblclick();
+  await expect(divider).toHaveAttribute('aria-valuenow', '240');
+  await expect.poll(listWidth).toBe(initial);
 });
 
 test('library dialogs preserve the reading position on close, outside click and Escape', async ({
@@ -580,9 +635,18 @@ test('library dialogs preserve the reading position on close, outside click and 
     breadcrumb.getByText('Handbook.md', { exact: true }),
   ).toHaveCount(0);
   const panel = page.locator('[data-knowledge-reader]');
-  const header = panel.locator('header');
-  const filename = header.getByText('Handbook.md', { exact: true });
+  const header = page.locator('header').filter({ has: breadcrumb });
+  const documentHeader = panel.locator('header');
+  const filename = documentHeader.getByText('Handbook.md', { exact: true });
   await expect(filename).toBeVisible();
+  await expect(
+    documentHeader.getByRole('button', { name: 'Document options' }),
+  ).toBeVisible();
+  await expect(
+    documentHeader.getByRole('button', {
+      name: /Knowledge base settings|Retrieve Test/,
+    }),
+  ).toHaveCount(0);
   await expect(panel.getByText('Transit', { exact: true })).toHaveCount(0);
   await expect(panel.locator('aside h2')).toHaveText(
     `Documents${files.length}`,
@@ -611,8 +675,8 @@ test('library dialogs preserve the reading position on close, outside click and 
     await expect(action.locator('svg')).toBeVisible();
     await expect(action).toHaveText('');
     const box = (await action.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(nameBox.x + nameBox.width);
-    const middle = nameBox.y + nameBox.height / 2;
+    expect(box.x).toBeGreaterThanOrEqual(crumbBox.x + crumbBox.width);
+    const middle = crumbBox.y + crumbBox.height / 2;
     expect(middle).toBeGreaterThanOrEqual(box.y);
     expect(middle).toBeLessThanOrEqual(box.y + box.height);
   }
@@ -636,6 +700,8 @@ test('library dialogs preserve the reading position on close, outside click and 
         name: action === settings ? 'Knowledge base settings' : 'Retrieve Test',
       });
       await expect(dialog).toBeVisible();
+      const close = dialog.getByRole('button', { name: 'Close', exact: true });
+      await expect(close).toBeFocused();
       if (dismiss === 'close') {
         const box = (await dialog.boundingBox())!;
         const viewport = page.viewportSize()!;
@@ -651,17 +717,12 @@ test('library dialogs preserve the reading position on close, outside click and 
         await expect(dialog.locator('input[name="name"]')).toBeVisible();
         await expect(dialog.locator('input[name="description"]')).toBeVisible();
       }
-      if (dismiss === 'close')
-        await dialog
-          .getByRole('button', { name: 'Close', exact: true })
-          .click();
-      if (dismiss === 'outside') await page.mouse.click(4, 4);
-      if (dismiss === 'escape') {
-        await expect(
-          dialog.getByRole('button', { name: 'Close', exact: true }),
-        ).toBeFocused();
-        await page.keyboard.press('Escape');
-      }
+      if (dismiss === 'close') await close.click();
+      if (dismiss === 'outside')
+        await page
+          .locator('[data-slot="dialog-overlay"]')
+          .click({ position: { x: 4, y: 4 } });
+      if (dismiss === 'escape') await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
       await expect(
         page.getByRole('button', { name: 'Handbook.md', exact: true }),

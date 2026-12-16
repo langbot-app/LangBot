@@ -4365,6 +4365,7 @@ const ptBR = {
       'Configure bases de conhecimento para melhorar as respostas do LLM',
     metadata: 'Metadados',
     documents: 'Documentos',
+    resizeDirectory: 'Ajustar a largura da lista de documentos',
     kbNameRequired: 'O nome da base de conhecimento não pode ficar vazio',
     kbDescriptionRequired:
       'A descrição da base de conhecimento não pode ficar vazia',

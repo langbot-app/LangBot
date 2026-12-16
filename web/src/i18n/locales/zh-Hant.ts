@@ -4032,6 +4032,7 @@ const zhHant = {
     description: '設定可用於提升模型回覆品質的知識庫',
     metadata: '中繼資料',
     documents: '文檔',
+    resizeDirectory: '調整文檔目錄寬度',
     kbNameRequired: '知識庫名稱不能為空',
     kbDescriptionRequired: '知識庫描述不能為空',
     embeddingModelUUIDRequired: '嵌入模型不能為空',

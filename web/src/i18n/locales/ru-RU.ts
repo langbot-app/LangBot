@@ -4319,6 +4319,7 @@ const ruRU = {
     description: 'Настройка баз знаний для улучшения ответов LLM',
     metadata: 'Метаданные',
     documents: 'Документы',
+    resizeDirectory: 'Изменить ширину списка документов',
     kbNameRequired: 'Название базы знаний не может быть пустым',
     kbDescriptionRequired: 'Описание базы знаний не может быть пустым',
     embeddingModelUUIDRequired: 'Модель Embedding не может быть пустой',

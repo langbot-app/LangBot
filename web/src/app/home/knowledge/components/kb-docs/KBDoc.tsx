@@ -1,14 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import {
-  type LucideIcon,
-  Search,
-  Settings2,
-  FilePlus2,
-  Files,
-  FolderOpen,
-  Plus,
-  Upload,
-} from 'lucide-react';
+import { FilePlus2, Files, FolderOpen, Plus, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useBlocker } from 'react-router-dom';
 import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
@@ -50,38 +41,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import DocumentRow from './DocumentRow';
-
-export function KnowledgeHeaderAction({
-  label,
-  icon: Icon,
-  onClick,
-}: {
-  label: string;
-  icon: LucideIcon;
-  onClick: () => void;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-8 text-muted-foreground hover:text-foreground"
-          aria-label={label}
-          onClick={onClick}
-        >
-          <Icon className="size-4" aria-hidden="true" />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{label}</TooltipContent>
-    </Tooltip>
-  );
-}
+import DocumentDirectoryPane from './DocumentDirectoryPane';
 
 export default function KBDoc({
   kbId,
-  onSettings,
   workspaceUuid,
   canManage,
   supportsDocuments,
@@ -94,7 +57,6 @@ export default function KBDoc({
   onRetrieve,
 }: {
   kbId: string;
-  onSettings: () => void;
   workspaceUuid: string;
   canManage: boolean;
   supportsDocuments: boolean;
@@ -127,7 +89,7 @@ export default function KBDoc({
   const nextDraft = useRef(0);
   const positions = useRef(new Map<string, ReadingPosition>());
   const directoryTitle = useRef<HTMLHeadingElement>(null);
-  const afterDirectoryClose = useRef<(() => void) | null>(null);
+  const draftAfterClose = useRef<string | null>(null);
   const previousDocument = useRef<string | null>(null);
   const [actionsContainer, setActionsContainer] =
     useState<HTMLDivElement | null>(null);
@@ -255,42 +217,11 @@ export default function KBDoc({
     const openingDraft = id.startsWith('draft:');
     if (openingDraft && !creating)
       previousDocument.current = selected?.uuid ?? null;
-    if (openingDraft && directoryOpen) {
-      closeDirectoryThen(() => onSelect(id));
-      return;
-    }
+    // Wait until the drawer releases focus before mounting the draft title.
+    draftAfterClose.current = directoryOpen && openingDraft ? id : null;
     setDirectoryOpen(false);
-    onSelect(id);
+    if (!draftAfterClose.current) onSelect(id);
   }
-
-  // Let the drawer release focus before opening a dialog or focusing a draft title.
-  function closeDirectoryThen(action: () => void) {
-    afterDirectoryClose.current = action;
-    setDirectoryOpen(false);
-  }
-
-  function openLibraryAction(action: () => void) {
-    if (!directoryOpen) return action();
-    closeDirectoryThen(() => {
-      directoryTrigger.current?.focus({ preventScroll: true });
-      action();
-    });
-  }
-
-  const libraryActions = (
-    <>
-      <KnowledgeHeaderAction
-        label={t('knowledge.retrieve')}
-        icon={Search}
-        onClick={() => openLibraryAction(onRetrieve)}
-      />
-      <KnowledgeHeaderAction
-        label={t('knowledge.librarySettings')}
-        icon={Settings2}
-        onClick={() => openLibraryAction(onSettings)}
-      />
-    </>
-  );
 
   function upload() {
     setDirectoryOpen(false);
@@ -480,9 +411,7 @@ export default function KBDoc({
       data-knowledge-reader
       className="@container/reader flex h-full min-h-0"
     >
-      <div className="hidden w-60 shrink-0 border-e border-border/75 @3xl/reader:block">
-        {directory}
-      </div>
+      <DocumentDirectoryPane>{directory}</DocumentDirectoryPane>
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border/75 px-2 @3xl/reader:ps-5 @3xl/reader:pe-3">
           <Sheet open={directoryOpen} onOpenChange={setDirectoryOpen}>
@@ -507,10 +436,11 @@ export default function KBDoc({
                 directoryTitle.current?.focus();
               }}
               onCloseAutoFocus={(event) => {
-                const action = afterDirectoryClose.current;
-                afterDirectoryClose.current = null;
-                if (action || uploadOpen) event.preventDefault();
-                action?.();
+                if (draftAfterClose.current) {
+                  event.preventDefault();
+                  onSelect(draftAfterClose.current);
+                  draftAfterClose.current = null;
+                } else if (uploadOpen) event.preventDefault();
               }}
             >
               <SheetTitle
@@ -521,9 +451,6 @@ export default function KBDoc({
                 {t('knowledge.documents')}
               </SheetTitle>
               {directory}
-              <div className="flex shrink-0 items-center gap-1 border-t p-2">
-                {libraryActions}
-              </div>
             </SheetContent>
           </Sheet>
           <span
@@ -532,9 +459,6 @@ export default function KBDoc({
           >
             {documentName}
           </span>
-          <div className="hidden items-center gap-1 @[22rem]/reader:flex">
-            {libraryActions}
-          </div>
           <div
             ref={setActionsContainer}
             className="flex shrink-0 items-center gap-1 empty:hidden"

@@ -4195,6 +4195,7 @@ const thTH = {
     description: 'กำหนดค่าฐานความรู้เพื่อปรับปรุงการตอบสนองของ LLM',
     metadata: 'ข้อมูลเมตา',
     documents: 'เอกสาร',
+    resizeDirectory: 'ปรับความกว้างของรายการเอกสาร',
     kbNameRequired: 'ชื่อฐานความรู้ต้องไม่ว่างเปล่า',
     kbDescriptionRequired: 'คำอธิบายฐานความรู้ต้องไม่ว่างเปล่า',
     embeddingModelUUIDRequired: 'โมเดล Embedding ต้องไม่ว่างเปล่า',

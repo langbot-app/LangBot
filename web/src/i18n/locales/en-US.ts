@@ -4285,6 +4285,7 @@ const enUS = {
     description: 'Configuring knowledge bases for improved LLM responses',
     metadata: 'Metadata',
     documents: 'Documents',
+    resizeDirectory: 'Resize document list',
     kbNameRequired: 'Knowledge base name cannot be empty',
     kbDescriptionRequired: 'Knowledge base description cannot be empty',
     embeddingModelUUIDRequired: 'Embedding model cannot be empty',

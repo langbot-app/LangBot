@@ -4267,6 +4267,7 @@ const viVN = {
     description: 'Cấu hình cơ sở tri thức để cải thiện phản hồi LLM',
     metadata: 'Siêu dữ liệu',
     documents: 'Tài liệu',
+    resizeDirectory: 'Điều chỉnh chiều rộng danh sách tài liệu',
     kbNameRequired: 'Tên cơ sở tri thức không được để trống',
     kbDescriptionRequired: 'Mô tả cơ sở tri thức không được để trống',
     embeddingModelUUIDRequired: 'Mô hình Embedding không được để trống',

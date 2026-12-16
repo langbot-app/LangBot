@@ -10,7 +10,7 @@ On the knowledge base page, click the `Create Knowledge Base` button:
 1. Enter a name, select **LangRAG** and leave **Enable vector search** off for full-text search.
 2. Choose a **Chunking Strategy**. Expand **Advanced Settings** to adjust chunk size and overlap. Both full-text and vector searches use these settings. By default, chunks contain up to 512 characters and overlap by up to 50 characters. Click **Save** to open your documents. These indexing settings become read-only. If an older engine asks you to initialize the base, confirm its settings.
 3. Upload a document. Once indexing finishes, you can search for keywords in the document. Chat still needs a language model.
-After initialization, open **Knowledge base settings** from the document toolbar to adjust **Top K**, query rewriting and reranking under **Retrieval Settings**.
+After initialization, open **Knowledge base settings** at the top right of the knowledge base page to adjust **Top K**, query rewriting and reranking under **Retrieval Settings**.
 If the embedding model is still required, check that both Core and the LangRAG plugin support text-only knowledge bases.
 
 ### Enabling or disabling vectors for an existing knowledge base
@@ -24,7 +24,8 @@ To preview a PDF in its original layout, turn the setting on and save before upl
 
 ## Reading documents
 Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer.
-Open **Retrieve Test** or **Knowledge base settings** from the document toolbar. Close the dialog to resume reading. On mobile, both actions are also available in the document list. For knowledge bases that only support retrieval, the page opens directly to **Retrieve Test**, with **Knowledge base settings** at the top.
+On desktop, drag the divider between the document list and the reading pane to make the list wider or narrower. Double-click the divider to restore the default width. On narrow screens, select **Documents** to open the list in a side drawer.
+On both desktop and mobile, open **Retrieve Test** or **Knowledge base settings** at the top right of the knowledge base page. Both actions apply to the entire knowledge base. Close the dialog to resume reading. Knowledge bases that only support retrieval open directly to **Retrieve Test**, with **Knowledge base settings** at the top right.
 Managers can change the name, description and icon in **Knowledge base settings** and click **Save**. To remove the entire knowledge base, choose **Delete this knowledge base** in the settings and confirm. To rename or delete a single document, use the **…** menu on its row. Renaming keeps the file extension.
 With **Keep original uploads** on, LangBot keeps each successfully imported file from a ZIP as a separate original. Workspace members with knowledge base read access can view retained originals. Deleting a document closes access to its original through that document. For older files with only an index, browse the available passages or use the retrieval test.
 LangRAG's internal text parser recognizes UTF-8 and Unicode byte-order marks before using legacy encoding detection. This preserves punctuation and accented characters in UTF-8 files. Corrected decoding applies during ingestion, so affected documents already in an index require re-ingestion.

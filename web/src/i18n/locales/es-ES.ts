@@ -4353,6 +4353,7 @@ const esES = {
       'Configurar bases de conocimiento para mejorar las respuestas del LLM',
     metadata: 'Metadatos',
     documents: 'Documentos',
+    resizeDirectory: 'Ajustar el ancho de la lista de documentos',
     kbNameRequired: 'El nombre de la base de conocimiento no puede estar vacío',
     kbDescriptionRequired:
       'La descripción de la base de conocimiento no puede estar vacía',

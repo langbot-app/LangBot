@@ -4301,6 +4301,7 @@ const jaJP = {
     description: 'LLMの回答品質向上のための知識ベースを設定します',
     metadata: 'メタデータ',
     documents: 'ドキュメント',
+    resizeDirectory: 'ドキュメント一覧の幅を調整',
     kbNameRequired: '知識ベース名は必須です',
     kbDescriptionRequired: '知識ベースの説明は必須です',
     embeddingModelUUIDRequired: '埋め込みモデルは必須です',

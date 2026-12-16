@@ -257,7 +257,7 @@ function OriginalReader({
           onSelect={onSelect}
         />
       ) : (
-        <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] font-sans text-base leading-[1.8]">
+        <pre className="kb-body-text whitespace-pre-wrap [overflow-wrap:anywhere] font-sans">
           {original.text}
         </pre>
       )}
@@ -325,7 +325,7 @@ function ChunkReader({
               <h3 className="text-xs font-medium text-muted-foreground">
                 {t('knowledge.passageNumber', { number: offset + i + 1 })}
               </h3>
-              <p className="whitespace-pre-wrap break-words leading-relaxed">
+              <p className="kb-body-text whitespace-pre-wrap break-words">
                 {item.document || item.metadata?.text}
               </p>
             </section>

@@ -248,7 +248,7 @@ function RichEditor({
       {empty && editor.isActive('paragraph') && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 text-base leading-[1.8] text-muted-foreground/70"
+          className="kb-body-text pointer-events-none absolute inset-x-0 top-0 text-muted-foreground/70"
         >
           {t('knowledge.editor.placeholder')}
         </span>

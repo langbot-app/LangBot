@@ -22,9 +22,12 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import KBForm from '@/app/home/knowledge/components/kb-form/KBForm';
-import KBDoc, {
-  KnowledgeHeaderAction,
-} from '@/app/home/knowledge/components/kb-docs/KBDoc';
+import KBDoc from '@/app/home/knowledge/components/kb-docs/KBDoc';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import KBRetrieveGeneric from '@/app/home/knowledge/components/kb-retrieve/KBRetrieveGeneric';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
@@ -35,8 +38,43 @@ import type {
 } from '@/app/infra/entities/api';
 import { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
-import { Loader2, Settings2, Trash2, X } from 'lucide-react';
+import {
+  type LucideIcon,
+  Loader2,
+  Search,
+  Settings2,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useCurrentWorkspace } from '@/app/infra/http';
+
+function KnowledgeHeaderAction({
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  label: string;
+  icon: LucideIcon;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-8 text-muted-foreground hover:text-foreground"
+          aria-label={label}
+          onClick={onClick}
+        >
+          <Icon className="size-4" aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 function KnowledgeDialog({
   title,
@@ -346,20 +384,28 @@ export default function KBDetailContent({ id }: { id: string }) {
     />
   );
 
-  const settingsButton = (
-    <KnowledgeHeaderAction
-      label={t('knowledge.librarySettings')}
-      icon={Settings2}
-      onClick={() => openOverlay('settings')}
-    />
+  const libraryActions = (
+    <>
+      {hasDocuments && (
+        <KnowledgeHeaderAction
+          label={t('knowledge.retrieve')}
+          icon={Search}
+          onClick={() => openOverlay('retrieve')}
+        />
+      )}
+      <KnowledgeHeaderAction
+        label={t('knowledge.librarySettings')}
+        icon={Settings2}
+        onClick={() => openOverlay('settings')}
+      />
+    </>
   );
 
   return (
     <>
       <div className="flex h-full flex-col">
         {header &&
-          (isDraft || !hasDocuments) &&
-          createPortal(isDraft ? saveSettings : settingsButton, header)}
+          createPortal(isDraft ? saveSettings : libraryActions, header)}
 
         {(isDraft || overlay === 'settings' || formDirty || formSaving) && (
           <KBForm
@@ -377,7 +423,6 @@ export default function KBDetailContent({ id }: { id: string }) {
           <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-sm">
             <KBDoc
               key={currentWorkspace.workspace.uuid + ':' + id}
-              onSettings={() => openOverlay('settings')}
               supportsDocuments={
                 isLangRAG &&
                 ['full_text', 'hybrid'].includes(kbInfo.retrieval_mode ?? '')
