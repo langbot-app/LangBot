@@ -670,7 +670,8 @@ async def _exercise_platform_billing(tmp_path, artifact_store, *, managed, check
         assert (attrs['sandbox_config_revision'], attrs['window_index']) == (17, int(checkpoint))
         assert event['event_id'] == f'sbx:{attrs["session_generation"]}:{int(checkpoint)}'
         if checkpoint:
-            assert attrs['cumulative_active_ms'] == 80400
+            # started is a wall-clock epoch float, so started + 80.4 may round up by 1 ms.
+            assert attrs['cumulative_active_ms'] in (80400, 80401)
             assert event['quantity'] == 6
         else:
             assert (attrs['cumulative_active_ms'] + 999) // 1000 == event['quantity']
