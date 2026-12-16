@@ -27,7 +27,7 @@ import pydantic
 from langbot_plugin.box.client import BoxRuntimeClient
 from langbot_plugin.entities.io.context import ActionContext
 from .admission import SandboxAdmissionController
-from .backend_policy import PLATFORM_BACKENDS, BackendPolicy, E2BPlatform
+from .backend_policy import PLATFORM_BACKENDS, BackendPolicy
 from .billing import SandboxBilling
 from ..cloud.box_policy import cloud_box_policy
 from .connector import BoxRuntimeConnector, _get_box_config
@@ -723,7 +723,7 @@ class BoxService:
             )
 
         submitted_session_id = str(payload.get('session_id', '') or '').strip()
-        byo = workspace_credentials and policy.required_backend == 'e2b'
+        byo = workspace_credentials and 'e2b' in policy.workspace_backends
         submitted_network = str(getattr(payload.get('network'), 'value', payload.get('network', 'off')) or 'off')
         if submitted_network != 'off' and not byo:
             raise BoxAdmissionError('Managed sandbox network access is disabled')
@@ -1643,6 +1643,8 @@ class BoxService:
         )
 
     def _saved_selection(self, backend, saved: dict) -> WorkspaceSandboxSelection:
+        if self._uses_workspace_e2b(saved):
+            backend = 'e2b'
         if self._requires_platform_choice(backend, saved):
             raise BoxAdmissionError('Select the platform sandbox in Workspace settings before using paid compute')
         e2b = None if saved.get('e2b_source') == 'platform' else saved.get('e2b')
@@ -1692,7 +1694,15 @@ class BoxService:
         return (
             self._cloud_managed
             and self._admission_policy is not None
-            and self._admission_policy.required_backend == 'e2b'
+            and 'e2b' in self._admission_policy.workspace_backends
+        )
+
+    def _uses_workspace_e2b(self, saved: dict) -> bool:
+        return bool(
+            self._cloud_allows_e2b()
+            and saved.get('backend') == 'e2b'
+            and saved.get('e2b')
+            and saved.get('e2b_source') != 'platform'
         )
 
     @staticmethod
@@ -1781,6 +1791,10 @@ class BoxService:
                 raise BoxValidationError('Provide a valid E2B API key')
             self._reject_disallowed_cloud_e2b_endpoint(model.api_url)
             self._reject_disallowed_cloud_e2b_endpoint(model.sandbox_url)
+            if not all(
+                self._admission_policy.allows_workspace_endpoint(url) for url in (model.api_url, model.sandbox_url)
+            ):
+                raise BoxValidationError('This E2B endpoint requires operator approval')
         return model
 
     def configured_workspace_limit_defaults(self) -> dict:
@@ -1863,7 +1877,8 @@ class BoxService:
             managed = dict.fromkeys(_WORKSPACE_LIMIT_KEYS, False)
             managed['timeout_sec'] = (
                 self._admission_policy is not None
-                and item.get('name') == self._admission_policy.required_backend
+                and item.get('name')
+                in (self._admission_policy.required_backend, *self._admission_policy.workspace_backends)
                 and capabilities.get('timeout_sec') is True
                 and 'timeout_sec' not in self.profile.locked
             )
@@ -1974,36 +1989,27 @@ class BoxService:
             raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
         saved = await get_settings(self.ap, context.workspace_uuid)
         entry = saved['e2b'] if not self._cloud_managed or self._cloud_allows_e2b() else None
-        requested_platform = e2b_source == 'platform' or (
-            e2b_source is None and e2b_draft is None and e2b_model is None and saved.get('e2b_source') == 'platform'
-        )
+        if e2b_source == 'platform':
+            raise BoxValidationError('Platform E2B is no longer available; select OpenSandbox')
         model = (
             e2b_model
             if e2b_model is not None
             else await self._prepare_e2b_config(context, e2b_draft)
             if e2b_draft is not None
-            else None
-            if requested_platform
             else self._validate_workspace_e2b(entry['config'])
             if entry
             else None
         )
-        if requested_platform and model is not None:
-            raise BoxValidationError('Platform sandbox cannot include workspace credentials')
-        if requested_platform:
-            private = dict(entry['config']) if entry else {}
-        elif self._cloud_managed and not entry:
-            private = {}
-        elif model is not None:
+        if model is not None:
             private = model.model_dump()
+        elif self._cloud_managed:
+            private = {}
         else:
             private = self._deployment_e2b_config()
         public = {key: private.get(key, '') for key in ('api_url', 'sandbox_url', 'template')}
         public.update(
             api_key_configured=bool(private.get('api_key')),
-            source='deployment'
-            if requested_platform
-            else ('workspace' if (entry or model is not None) else 'deployment'),
+            source='workspace' if (entry or model is not None) else 'deployment',
         )
         backends = []
         if self._available:
@@ -2012,10 +2018,6 @@ class BoxService:
                 options['workspace_uuid'] = context.workspace_uuid
             if model is not None:
                 options['e2b_config'] = model
-            elif self._cloud_allows_e2b() and (platform_cfg := self._billing.offer('e2b')) is not None:
-                # Only the Space admin test may create a chargeable probe.
-                options['validate_e2b_template'] = False
-                options['e2b_config'] = E2BPlatform.connection(platform_cfg)
             backends = await self.client.get_backends(**options)
             self._record_managed_process_capabilities(backends)
             backends = [
@@ -2025,7 +2027,8 @@ class BoxService:
             if self._cloud_managed:
                 backends = [
                     dict(item, available=False, reason='policy_restricted')
-                    if item['name'] != self._admission_policy.required_backend
+                    if item['name']
+                    not in (self._admission_policy.required_backend, *self._admission_policy.workspace_backends)
                     else item
                     for item in backends
                 ]
@@ -2044,6 +2047,7 @@ class BoxService:
         result = {
             'backend': saved['backend'],
             'effective_backend': effective,
+            'platform_sandbox': None,
             'backends': backends,
             'enabled': self._enabled,
             'e2b': public,
@@ -2054,9 +2058,9 @@ class BoxService:
         }
         if self._cloud_managed and self._admission_policy is not None:
             required = self._admission_policy.required_backend
-            result['effective_backend'] = required
+            result['effective_backend'] = 'e2b' if self._uses_workspace_e2b(saved) else required
             platform_cfg = self._billing.snapshot()
-            if platform_cfg is not None and platform_cfg.backend == required:
+            if platform_cfg is not None and platform_cfg.backend == required == 'opensandbox':
                 summary = platform_cfg.public_summary()
                 if self._requires_platform_choice(required, saved):
                     summary['requires_confirmation'] = True
@@ -2114,20 +2118,13 @@ class BoxService:
         check_source: Literal['platform', 'workspace'] | None = e2b_source
         if backend == 'e2b':
             if e2b_source == 'platform':
-                if e2b_draft is not None:
-                    raise BoxValidationError('Platform sandbox cannot include workspace credentials')
-                platform_cfg = self._billing.offer(backend) if self._cloud_managed else None
-                has_static = bool(str(self._deployment_e2b_config().get('api_key') or '').strip())
-                if self._cloud_managed and platform_cfg is None and not has_static:
-                    raise BoxValidationError('Platform sandbox is not available')
-                check_source = 'platform'
-                persisted_source = 'platform'
+                raise BoxValidationError('Platform E2B is no longer available; select OpenSandbox')
             elif e2b_draft is not None:
                 model = await self._prepare_e2b_config(context, e2b_draft)
                 e2b_to_save = model.model_dump()
                 check_source = 'workspace'
                 persisted_source = 'workspace'
-            elif e2b_source == 'workspace':
+            elif e2b_source == 'workspace' or self._cloud_managed:
                 saved = await get_settings(self.ap, context.workspace_uuid)
                 entry = saved.get('e2b')
                 if not entry:
@@ -2648,6 +2645,7 @@ class BoxService:
                 self._cloud_managed
                 and self._admission_policy is not None
                 and selected != self._admission_policy.required_backend
+                and not self._uses_workspace_e2b(saved)
             ):
                 probe_mode = 'cloud_policy_restricted'
                 post_started = time.perf_counter()

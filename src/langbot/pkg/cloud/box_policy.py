@@ -34,7 +34,7 @@ def cloud_box_policy(box: dict) -> SandboxAdmissionPolicy | None:
     if (
         raw.get('required') is not True
         or raw.get('logical_session_id') != 'global'
-        or raw.get('required_backend') not in ('nsjail', 'e2b', 'opensandbox')
+        or raw.get('required_backend') not in ('nsjail', 'opensandbox')
         or raw.get('max_sessions', 16) == 0
         or raw.get('max_managed_processes') != 0
     ):

@@ -1177,20 +1177,23 @@ done
         action_context: ActionContext,
         grant: SandboxAdmissionGrant | None = None,
     ) -> BoxSpec:
-        if (
-            spec.backend is not None
-            and spec.backend != self.admission_policy.required_backend
-        ):
-            raise BoxAdmissionError("Backend is restricted by managed sandbox policy")
         context = ActionContext.model_validate(action_context).without_installation()
         policy = self._admission_policy
         # A Workspace-owned (BYO) E2B sandbox runs on the tenant's own E2B
         # account: it keeps the Host's profile network and resource defaults.
         byo_e2b = (
-            policy.required_backend == "e2b"
-            and spec.e2b_config is not None
+            spec.backend == "e2b"
+            and self._allows_workspace_e2b(spec.e2b_config)
             and spec.credential_source != "platform"
         )
+        if not byo_e2b and (
+            spec.backend not in (None, policy.required_backend)
+            or spec.e2b_config is not None
+            or spec.backend == "e2b"
+        ):
+            raise BoxAdmissionError(
+                "policy_restricted: Backend is restricted by managed sandbox policy"
+            )
         if spec.network != BoxNetworkMode.OFF and not byo_e2b:
             raise BoxAdmissionError("Managed sandbox network access is disabled")
         if spec.mount_path != DEFAULT_BOX_MOUNT_PATH:
@@ -1226,7 +1229,7 @@ done
                 if grant and grant.custom_scope
                 else policy.logical_session_id,
             ),
-            "backend": policy.required_backend,
+            "backend": "e2b" if byo_e2b else policy.required_backend,
             "image": DEFAULT_BOX_IMAGE,
             "host_path": None,
             "host_path_mode": BoxHostMountMode.READ_WRITE,
@@ -2658,7 +2661,9 @@ done
                 "Checkpoint requires an exclusively owned POSIX Box data directory"
             )
         self._validate_network_spec(spec, context)
-        backend = await self._get_backend(spec.backend, spec.e2b_config)
+        backend = await self._get_backend(
+            spec.backend, spec.e2b_config, credential_source=spec.credential_source
+        )
         if backend.name not in {"docker", "nsjail"}:
             raise BoxValidationError(
                 "Checkpoint requires a Docker or nsjail durable workspace"
@@ -2786,7 +2791,9 @@ done
             raise BoxValidationError("durable_workspace is required")
         self._validate_network_spec(spec, action_context)
         context = ActionContext.model_validate(action_context).without_installation()
-        backend = await self._get_backend(spec.backend, spec.e2b_config)
+        backend = await self._get_backend(
+            spec.backend, spec.e2b_config, credential_source=spec.credential_source
+        )
         backend = backend.for_workspace(context.workspace_uuid)
         owner_key = self._durable_owner_key(backend, context, spec.durable_workspace)
         async with self._durable_owner_lock(owner_key):
@@ -3322,6 +3329,15 @@ done
             **(backend.resource_limits if backend is not None else {}),
         }
 
+    def _allows_workspace_e2b(self, config: E2BConnectionConfig | None) -> bool:
+        policy = self.admission_policy
+        return (
+            "e2b" in policy.workspace_backends
+            and config is not None
+            and policy.allows_workspace_endpoint(config.api_url)
+            and policy.allows_workspace_endpoint(config.sandbox_url)
+        )
+
     async def _probe_backend(
         self,
         name: str,
@@ -3330,19 +3346,22 @@ done
         validate: bool = False,
         workspace_uuid: str | None = None,
     ) -> dict:
-        if self.admission_required and name != self.admission_policy.required_backend:
+        if (
+            self.admission_required
+            and name != self.admission_policy.required_backend
+            and not (
+                name == "e2b"
+                and "e2b" in self.admission_policy.workspace_backends
+                and (e2b_config is None or self._allows_workspace_e2b(e2b_config))
+            )
+        ):
             return {
                 "name": name,
                 "available": False,
                 "reason": "policy_restricted",
                 "limit_capabilities": self._limit_capabilities(name),
             }
-        if (
-            name == "e2b"
-            and self.admission_required
-            and validate
-            and e2b_config is None
-        ):
+        if name == "e2b" and self.admission_required and e2b_config is None:
             return {
                 "name": name,
                 "available": False,
@@ -3632,6 +3651,7 @@ done
                 or (
                     local
                     and not retained
+                    and units > 0
                     and local[0] != ticket
                     and ticket not in shared.waiters.get(key, ())
                 )
@@ -3674,6 +3694,7 @@ done
                 if (
                     (
                         retained
+                        or not units
                         or not shared.rotation
                         or (
                             shared.rotation[0] == key
@@ -3908,7 +3929,11 @@ done
             ):
                 owner_backend = existing_session.backend
             else:
-                owner_backend = await self._get_backend(spec.backend, spec.e2b_config)
+                owner_backend = await self._get_backend(
+                    spec.backend,
+                    spec.e2b_config,
+                    credential_source=spec.credential_source,
+                )
                 owner_backend = owner_backend.for_workspace(context.workspace_uuid)
             self._storage.require_backend(owner_backend.name)
             owner_key = self._durable_owner_key(
@@ -3995,7 +4020,10 @@ done
                         elif (
                             existing is not None
                             and self.admission_required
-                            and isinstance(existing.backend, MeteredSandboxBackend)
+                            and (
+                                existing.backend.name == "e2b"
+                                or isinstance(existing.backend, MeteredSandboxBackend)
+                            )
                             and (
                                 getattr(existing.backend, "connection_config", None)
                                 != spec.e2b_config
@@ -4166,7 +4194,11 @@ done
                     continue
 
                 if backend is None:
-                    backend = await self._get_backend(spec.backend, spec.e2b_config)
+                    backend = await self._get_backend(
+                        spec.backend,
+                        spec.e2b_config,
+                        credential_source=spec.credential_source,
+                    )
                 backend = backend.for_workspace(
                     context.workspace_uuid if context else None
                 )
@@ -4282,10 +4314,8 @@ done
                                 backend_spec,
                                 self._durable_owner(context, spec.durable_workspace),
                             )
-                        elif (
-                            self.admission_required
-                            and isinstance(backend, MeteredSandboxBackend)
-                            and hasattr(backend, "start_managed_session")
+                        elif self.admission_required and hasattr(
+                            backend, "start_managed_session"
                         ):
                             if not self._can_cleanup_orphans:
                                 raise BoxRuntimeUnavailableError(
@@ -4507,15 +4537,24 @@ done
             return lock
 
     async def _get_backend(
-        self, name: str | None = None, e2b_config: E2BConnectionConfig | None = None
+        self,
+        name: str | None = None,
+        e2b_config: E2BConnectionConfig | None = None,
+        *,
+        credential_source: str = "workspace",
     ) -> BaseSandboxBackend:
         if name is not None:
             if (
                 self.admission_required
                 and name != self.admission_policy.required_backend
+                and not (
+                    name == "e2b"
+                    and credential_source != "platform"
+                    and self._allows_workspace_e2b(e2b_config)
+                )
             ):
                 raise BoxAdmissionError(
-                    "Backend is restricted by managed sandbox policy"
+                    "policy_restricted: Backend is restricted by managed sandbox policy"
                 )
             if name == "e2b" and e2b_config is not None:
                 from .e2b_backend import E2BSandboxBackend

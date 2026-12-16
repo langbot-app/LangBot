@@ -4,6 +4,8 @@ import datetime as dt
 import enum
 import ntpath
 import posixpath
+import re
+from urllib.parse import urlsplit
 from typing import TYPE_CHECKING, Annotated, Literal
 
 import pydantic
@@ -155,7 +157,36 @@ class SandboxAdmissionPolicy(pydantic.BaseModel):
 
     required: bool = False
     logical_session_id: Literal["global"] = "global"
-    required_backend: Literal["nsjail", "e2b", "opensandbox"] = "nsjail"
+    required_backend: Literal["nsjail", "opensandbox"] = "nsjail"
+    workspace_backends: list[Literal["e2b"]] = pydantic.Field(default_factory=list)
+    workspace_e2b_allowed_hosts: list[str] = pydantic.Field(
+        default_factory=lambda: ["api.e2b.app", "*.e2b.app"]
+    )
+
+    def allows_workspace_endpoint(self, endpoint: str) -> bool:
+        parts = urlsplit(endpoint)
+        if parts.scheme != "https" or parts.port not in (None, 443):
+            return False
+        try:
+            host = (
+                (parts.hostname or "").encode("idna").decode().lower().removesuffix(".")
+            )
+            patterns = [
+                pattern.encode("idna").decode().lower().removesuffix(".")
+                for pattern in self.workspace_e2b_allowed_hosts
+            ]
+        except UnicodeError:
+            return False
+        if not all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in host.split(".")
+        ):
+            return False
+        return any(
+            host == pattern or (pattern.startswith("*.") and host.endswith(pattern[1:]))
+            for pattern in patterns
+        )
+
     max_sessions: int = 16
     max_managed_processes: int = 0
     max_grant_ttl_sec: int = 300

@@ -20,9 +20,8 @@ import httpx
 
 from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
-from .backend import MeteredSandboxBackend, _MAX_RAW_OUTPUT_BYTES
+from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
 from .errors import (
-    BoxAdmissionError,
     BoxError,
     BoxSessionNotFoundError,
     BoxValidationError,
@@ -181,7 +180,7 @@ def _drop_shield_exception_log(operation: "asyncio.Future") -> None:
         operation.remove_done_callback(logger)
 
 
-class E2BSandboxBackend(MeteredSandboxBackend):
+class E2BSandboxBackend(BaseSandboxBackend):
     """E2B/CubeSandbox sandbox backend.
 
     Supports both E2B cloud service and self-hosted CubeSandbox.
@@ -214,25 +213,6 @@ class E2BSandboxBackend(MeteredSandboxBackend):
         return spec.model_copy(
             update={"host_path": None, "host_path_mode": BoxHostMountMode.NONE}
         )
-
-    def prepare_session(
-        self, spec: BoxSpec, *, default_idle_sec: int, managed_grace_sec: int | None
-    ) -> tuple[BoxSpec, int | None]:
-        prepared = self.session_spec(spec)
-        idle = spec.idle_ttl_sec
-        if (
-            spec.credential_source == "platform"
-            and not spec.durable_workspace
-            and idle is None
-            and default_idle_sec > 0
-        ):
-            # The provider clock starts before the command. Runtime idle time
-            # starts after it, so keep one command and one reaper cycle in reserve.
-            prepared.idle_ttl_sec = default_idle_sec
-            if managed_grace_sec is not None:
-                idle = default_idle_sec
-                prepared.idle_ttl_sec = min(86400, idle + managed_grace_sec)
-        return prepared, idle
 
     def configure(self, config: dict) -> None:
         """Apply configuration from LangBot config.yaml.
@@ -794,12 +774,6 @@ class E2BSandboxBackend(MeteredSandboxBackend):
         if spec.env:
             create_kwargs["envs"] = spec.env
 
-        # Older SDKs and fixed-size templates only expose the allocation via get_info.
-        if spec.credential_source == "platform" and float(spec.cpus).is_integer():
-            params = inspect.signature(_AsyncSandbox.create).parameters
-            if "cpu_count" in params and "memory_mb" in params:
-                create_kwargs.update(cpu_count=int(spec.cpus), memory_mb=spec.memory_mb)
-
         # API key and endpoints (for E2B / CubeSandbox self-deployment)
         create_kwargs.update(self._connection_kwargs())
 
@@ -849,21 +823,6 @@ class E2BSandboxBackend(MeteredSandboxBackend):
             raise BoxError(message) from None
 
         session = self._session_info(spec, sandbox.sandbox_id)
-        if spec.credential_source == "platform":
-            try:
-                if not await self.confirm_platform_allocation(session):
-                    raise BoxValidationError("Platform sandbox is not running")
-            except BaseException:
-                # The failed start will never enter Runtime session cleanup.
-                try:
-                    await _AsyncSandbox.kill(
-                        sandbox_id=sandbox.sandbox_id, **self._connection_kwargs()
-                    )
-                except Exception as exc:
-                    raise BoxError(
-                        f"Cannot clean up unverified platform sandbox: {self._safe_error(exc)}"
-                    ) from None
-                raise
         session._e2b_timeout_sec = timeout
         return session
 
@@ -1933,45 +1892,6 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             raise BoxError(
                 f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"
             ) from None
-
-    def validate_platform_connection(self, spec: BoxSpec) -> None:
-        if spec.e2b_config is None:
-            raise BoxAdmissionError("Platform usage requires an E2B connection")
-
-    def billing_template(self, spec: BoxSpec, session: BoxSessionInfo) -> str:
-        if spec.e2b_config and spec.e2b_config.template:
-            return spec.e2b_config.template
-        return session.image
-
-    async def confirm_platform_allocation(self, session: BoxSessionInfo) -> bool:
-        """Only attest running time for the requested, provider-confirmed size."""
-        from e2b.exceptions import SandboxNotFoundException
-
-        try:
-            info = await _AsyncSandbox.get_info(
-                sandbox_id=session.backend_session_id,
-                request_timeout=8,
-                **self._connection_kwargs(),
-            )
-        except Exception as exc:
-            if (
-                isinstance(exc, SandboxNotFoundException)
-                or getattr(exc, "status_code", None) == 404
-            ):
-                return False
-            raise BoxError(
-                f"Cannot verify platform sandbox: {self._safe_error(exc)}"
-            ) from None
-        if getattr(info, "state", None) != "running":
-            return False
-        if (
-            getattr(info, "cpu_count", None) != session.cpus
-            or getattr(info, "memory_mb", None) != session.memory_mb
-        ):
-            raise BoxValidationError(
-                "Platform sandbox allocation does not match the configured CPU and memory"
-            )
-        return True
 
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         """Probe the remote sandbox rather than trusting stale local metadata."""
