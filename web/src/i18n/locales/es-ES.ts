@@ -2821,6 +2821,10 @@ const esES = {
     routeDraftAddedPerson:
       'Se añadió arriba una regla para el usuario {{id}}. Elige su pipeline y guarda.',
     sessionMonitor: {
+      sendTo: 'Enviar a {{target}}',
+      sendText: 'Enviar',
+      sent: 'Enviado a {{target}}',
+      sendError: 'No se pudo enviar a {{target}}',
       resetContext: 'Restablecer contexto',
       resetDescription:
         'Los mensajes nuevos comenzarán sin contexto previo. Se conservan el historial de monitoreo, los archivos y la memoria a largo plazo. Espere a que terminen las tareas activas.',

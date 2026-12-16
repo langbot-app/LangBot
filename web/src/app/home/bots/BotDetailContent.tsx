@@ -455,7 +455,11 @@ export default function BotDetailContent({ id }: { id: string }) {
           {/* Tab: Sessions */}
           {canViewMonitoring && (
             <TabsContent value="sessions" className="flex-1 min-h-0 mt-4">
-              <BotSessionMonitor ref={sessionMonitorRef} botId={id} />
+              <BotSessionMonitor
+                ref={sessionMonitorRef}
+                botId={id}
+                adapter={bot?.adapter}
+              />
             </TabsContent>
           )}
         </Tabs>
