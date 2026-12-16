@@ -105,6 +105,53 @@ class TelemetryTests(unittest.TestCase):
         self.assertIn("langrag_window_error_rate", prometheus)
         self.assertIn("langrag_persistence_enabled", prometheus)
 
+    def test_failed_searches_do_not_dilute_misses_or_trigger_low_sample_alerts(self):
+        store = LangRAGTelemetry()
+        for status in ("completed", "failed", "error", "failed", "failed"):
+            store.record_retrieval(
+                query="q", collection_id="kb", status=status, duration_ms=5, result_count=0
+            )
+        store.record_ingest(
+            document_id="doc", filename="manual.md", collection_id="kb",
+            status="completed", duration_ms=3,
+        )
+
+        snapshot = store.snapshot()
+        self.assertEqual(snapshot["quality"]["retrieval"]["zero_result_rate"], 1)
+        for window in snapshot["windows"].values():
+            self.assertEqual(window["retrieval"]["error_rate"], 0.8)
+            self.assertEqual(window["ingest"]["zero_result_rate"], 0)
+            for operation in ("retrieval", "all"):
+                self.assertEqual(window[operation]["evaluated_retrievals"], 1)
+                self.assertEqual(window[operation]["zero_results"], 1)
+                self.assertEqual(window[operation]["zero_result_rate"], 1)
+        codes = {alert["code"] for alert in snapshot["alerts"]}
+        self.assertIn("high_error_rate", codes)
+        self.assertFalse(any(code.startswith("retrieval_zero_results") for code in codes))
+
+    def test_zero_result_alert_thresholds_count_only_completed_searches(self):
+        store = LangRAGTelemetry()
+        for _ in range(5):
+            store.record_retrieval(
+                query="q", collection_id="kb", status="failed", duration_ms=5, result_count=0
+            )
+        stats = store.snapshot()["windows"]["5m"]["retrieval"]
+        self.assertEqual(stats["evaluated_retrievals"], 0)
+        self.assertEqual(stats["zero_result_rate"], 0)
+
+        # One miss in five completed searches, then five misses in ten.
+        for counts, rate, code in (
+            ([0, 1, 1, 1, 1], 0.2, "retrieval_zero_results_elevated"),
+            ([0, 0, 0, 1, 0], 0.5, "retrieval_zero_results"),
+        ):
+            for count in counts:
+                store.record_retrieval(
+                    query="q", collection_id="kb", status="completed", duration_ms=5, result_count=count
+                )
+            snapshot = store.snapshot()
+            self.assertEqual(snapshot["windows"]["5m"]["retrieval"]["zero_result_rate"], rate)
+            self.assertIn(code, {alert["code"] for alert in snapshot["alerts"]})
+
     def test_persistence_round_trip_uses_jsonl_without_query_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "events.jsonl"
