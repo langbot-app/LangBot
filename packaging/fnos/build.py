@@ -17,8 +17,6 @@ import tomllib
 import urllib.request
 import zipfile
 
-from PIL import Image
-
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 ARCH = {'x86': 'x86_64', 'arm': 'aarch64'}
@@ -94,6 +92,9 @@ def fnos_plugin_manager(source):
 
 
 def stage(work):
+    # Snapshot checks run without the image tools used to build package icons.
+    from PIL import Image
+
     pkg = work / 'package'
     for name in TEMPLATES:
         dest = pkg / name
