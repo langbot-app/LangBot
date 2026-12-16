@@ -366,6 +366,12 @@ def suggest(paths):
             'Verify the Host query and context delivery with a scripted knowledge base.',
             'tests/e2e/test_local_runner_fake_provider.py::test_local_runner_retrieves_authorized_rag_context_through_host_action',
         )
+    if touches('src/langbot/pkg/workflow/', 'src/langbot/pkg/entity/shared_sandbox.py', 'src/langbot/pkg/box/'):
+        pytest(
+            'Check workflow sandbox inheritance, step handoff, isolation and expiration on Docker.',
+            'tests/unit_tests/workflow/test_shared_sandbox.py',
+            'tests/integration/box/test_box_integration.py::test_workflow_agent_and_code_share_one_sandbox_generation',
+        )
     if touches('src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tests/utils/box.py'):
         pytest(
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',

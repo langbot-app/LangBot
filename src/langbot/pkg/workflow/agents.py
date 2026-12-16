@@ -125,8 +125,9 @@ async def run_agent(ap, runtime, message, *, config, text, deliver, use_history,
     answer = ''
     parts: list[str] = []
     adapter_context = {'_execution_context': runtime.execution_context, **(runtime.delivery if live else {})}
-    if runtime.sandbox_scope is not None:
-        adapter_context['_sandbox_scope'] = runtime.sandbox_scope
+    scope = getattr(runtime, 'sandbox_scope', None)
+    if scope is not None:
+        adapter_context['_sandbox_scope'] = scope
     async with aclosing(ap.agent_run_orchestrator.run(envelope, binding, adapter_context=adapter_context)) as stream:
         async for output in stream:
             current = output_text(output)

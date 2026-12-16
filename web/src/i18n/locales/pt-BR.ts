@@ -1204,6 +1204,9 @@ const ptBR = {
       'O que ele deve fazer nesse horário. É passado como instrução, não como mensagem de usuário.',
     instructionPlaceholder:
       'ex.: Cumprimente todos e liste as reuniões de hoje.',
+    sandboxGroup: 'Grupo de sandbox compartilhado (opcional)',
+    sandboxGroupHint:
+      'Use o mesmo grupo nos seus agendamentos deste espaço para compartilhar arquivos temporários e processos. Deixe em branco para usar a configuração padrão.',
     backgroundHint:
       'Nada é publicado em um chat; o resultado fica guardado em Execuções.',
     allowSkip: 'Permitir que fique em silêncio',
@@ -1294,6 +1297,8 @@ const ptBR = {
     errors: {
       name: 'Dê um nome à tarefa agendada.',
       weekdays: 'Escolha pelo menos um dia.',
+      sandboxGroup:
+        'Use de 1 a 128 caracteres no grupo, incluindo letras A–Z, a–z, números ou . _ : -',
       runAt: 'Escolha um horário no futuro.',
       cron: 'Digite uma expressão cron.',
       interval: 'Repita no máximo uma vez por minuto.',
@@ -1381,6 +1386,8 @@ const ptBR = {
         'A tarefa agendada foi pausada ou arquivada antes da nova tentativa.',
       invalid_action_spec:
         'As configurações da tarefa agendada estão incompletas.',
+      sandbox_scope_denied:
+        'Este agendamento não tem acesso ao sandbox compartilhado.',
       workflow_delivery_failed: 'O fluxo de trabalho não conseguiu responder.',
     },
     confirm: {
@@ -7013,6 +7020,9 @@ const ptBR = {
       defaultKey: 'configuracao',
       valuePlaceholder: 'Valor',
       listPlaceholder: 'Um por linha',
+      shareSandbox: 'Compartilhar o sandbox desta execução',
+      shareSandboxHint:
+        'As etapas de código e de Agente local autorizadas compartilham arquivos temporários e processos. Se a tarefa de origem fornecer um sandbox, ele será reutilizado.',
       secretPlaceholder: 'Oculto após salvar',
     },
     listeners: {

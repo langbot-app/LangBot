@@ -34,13 +34,14 @@ async def code(config, ap, runtime):
         + indent(config['code'], '    ')
         + '\nprint(json.dumps(main(json.loads(sys.argv[1])),allow_nan=False))'
     )
+    scope = getattr(runtime, 'sandbox_scope', None)
     result = await box.execute_in_context(
         runtime.execution_context,
         {
             'timeout_sec': 10,
             'cmd': shlex.join(['python3', '-c', program, json.dumps(config.get('inputs', {}))]),
         },
-        ephemeral=True,
+        **({'shared_sandbox': scope} if scope is not None else {'ephemeral': True}),
     )
     if not result.ok:
         raise ValueError(result.stderr.strip() or 'Box execution failed')

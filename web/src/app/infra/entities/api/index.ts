@@ -1337,6 +1337,7 @@ export interface WorkflowGraph {
   nodes: WorkflowStep[];
   edges: WorkflowEdge[];
   settings?: WorkflowSetting[];
+  share_sandbox?: boolean;
 }
 
 export interface WorkflowTrigger {

@@ -610,7 +610,9 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
       if (!Array.isArray(next?.nodes) || !Array.isArray(next?.edges)) {
         throw new Error('invalid');
       }
-      setGraph(() => normalize(next));
+      // An imported file cannot opt this Workspace into shared execution.
+      const { share_sandbox: _removed, ...imported } = next;
+      setGraph(() => normalize(imported));
       setSelected(null);
       toast.success(t('workflows.importSuccess'));
     } catch {
@@ -1049,7 +1051,11 @@ export default function WorkflowDetailContent({ id }: { id: string }) {
             : undefined
         }
       />
-      <WorkflowSettings open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <WorkflowSettings
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        canRun={canRun}
+      />
       <VersionsDialog
         workflowId={id}
         open={versionsOpen}

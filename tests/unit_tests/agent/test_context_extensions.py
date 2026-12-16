@@ -281,3 +281,35 @@ async def test_scoped_sandbox_is_local_to_workspace_and_installation(monkeypatch
     assert scope != await schedule_executor.resolve_schedule_plugin(None, task, 'task:2')
     for changed in (replace(task, workspace_uuid='other'), replace(task, agent_creator='schedule:plugin:two')):
         assert scope != await schedule_executor.resolve_schedule_plugin(None, changed, 'task:1')
+
+
+async def test_member_schedule_uses_only_the_host_sandbox_and_keeps_selected_agent_tools():
+    agent = {'runner_id': 'example', 'config': {'allowed_tools': ['read']}}
+    task = scheduled_task()
+    grouped = dict(task.action_spec, sandbox_group='reports', requested_tools=['read', 'write'])
+    task = replace(task, action_spec=grouped)
+    run = AsyncMock(return_value='answer')
+    resolver = AsyncMock(return_value='scheduled-' + 'a' * 64)
+    executor = AgentScheduledExecutor(
+        agent_service=Box(get_agent=AsyncMock(return_value=agent)),
+        delivery_service=Box(_execution_context=AsyncMock(return_value=Box(workspace_uuid='own'))),
+        orchestrator=Box(run=run),
+        member_sandbox=resolver,
+    )
+    assert (await executor.execute(task)).status == 'completed'
+    resolver.assert_awaited_once_with(task, 'reports')
+    assert run.await_args.kwargs['adapter_context']['_sandbox_scope'] == resolver.return_value
+    assert run.await_args.args[1].resource_policy.allowed_tool_names == ['read']
+    assert 'sandbox_group' not in run.await_args.args[0].data
+    for origin in (None, 'schedule:plugin:alice', 'schedule:member:'):
+        denied = await executor.execute(replace(task, agent_creator=origin))
+        assert denied.status_reason == 'sandbox_scope_denied'
+    assert (await executor.execute(replace(task, trigger_depth=1))).status_reason == 'sandbox_scope_denied'
+    assert resolver.await_count == 1
+    resolver.side_effect = PermissionError('membership removed')
+    assert (await executor.execute(task)).status_reason == 'sandbox_scope_denied'
+    executor.member_sandbox = None
+    assert (await executor.execute(task)).status_reason == 'sandbox_scope_denied'
+    assert run.await_count == 1
+    assert (await executor.execute(scheduled_task())).status == 'completed'
+    assert run.await_args.kwargs['adapter_context']['_sandbox_scope'] is None

@@ -1,4 +1,5 @@
 import type {
+  AgentActionSpec,
   RecentRun,
   ScheduleActionType,
   ScheduledTask,
@@ -48,6 +49,7 @@ export interface ScheduleDraft {
   /** conversation: the bot's route decides, or one chosen Agent. */
   processor_mode: 'route' | 'agent';
   agent_uuid: string;
+  sandbox_group: string;
   /** The task (conversation instruction or background Agent prompt). */
   prompt_template: string;
   /** The Agent may decide not to speak this time. */
@@ -86,6 +88,7 @@ export function emptyDraft(): ScheduleDraft {
     action_type: 'conversation',
     processor_mode: 'route',
     agent_uuid: '',
+    sandbox_group: '',
     prompt_template: '',
     allow_skip: true,
     bot_uuid: '',
@@ -317,6 +320,13 @@ export function draftFromTask(task?: ScheduledTask | null): ScheduleDraft {
     cron_expression: task.cron_expression || draft.cron_expression,
     timezone: task.timezone || 'UTC',
     ...actionDraft(task.action_type, action, delivery),
+    sandbox_group:
+      task.action_type === 'agent' &&
+      task.can_edit_sandbox_group === true &&
+      delivery.mode !== 'bot_target' &&
+      typeof action.sandbox_group === 'string'
+        ? action.sandbox_group
+        : '',
     bot_uuid: action.bot_uuid || delivery.bot_uuid || '',
     target_type: target.target_type || 'group',
     target_id: target.target_id || '',
@@ -336,12 +346,24 @@ export const PRESERVED_ACTION_TYPES: ScheduleActionType[] = [
   'box_script',
 ];
 
+/** Only the creator with runtime access can edit or start grouped tasks. */
+export function isSandboxGroupLocked(task: ScheduledTask): boolean {
+  const action = task.action_spec as Record<string, unknown>;
+  return !!action?.sandbox_group && task.can_edit_sandbox_group !== true;
+}
+
+/** An explicit plugin scope can only be edited by its creating plugin. */
+export function isSandboxEditLocked(task: ScheduledTask): boolean {
+  const action = task.action_spec as Record<string, unknown>;
+  return !!action?.sandbox_scope || isSandboxGroupLocked(task);
+}
+
 /** Whether only the time can be edited: the action belongs to its creator. */
-export function keepsAction(
-  task: Pick<ScheduledTask, 'owner_type' | 'action_type'>,
-): boolean {
+export function keepsAction(task: ScheduledTask): boolean {
   return (
     task.owner_type === 'conversation' ||
+    (task.action_type === 'agent' &&
+      (task.owner_type === 'plugin' || isSandboxEditLocked(task))) ||
     PRESERVED_ACTION_TYPES.includes(task.action_type)
   );
 }
@@ -366,7 +388,10 @@ export function cadencePayload(draft: Cadence): Record<string, unknown> {
   return { schedule_type: 'cron', cron_expression: draftCron(draft), timezone };
 }
 
-function actionPayload(draft: ScheduleDraft): Record<string, unknown> {
+function actionPayload(
+  draft: ScheduleDraft,
+  existing?: ScheduledTask,
+): Record<string, unknown> {
   const action_type = draft.action_type;
 
   const target = {
@@ -390,12 +415,23 @@ function actionPayload(draft: ScheduleDraft): Record<string, unknown> {
     };
   }
   if (draft.action_type === 'agent') {
+    const group = draft.sandbox_group.trim();
+    // Changing the group must not reset an Agent's tool subset or attachments.
+    const previous =
+      existing?.action_type === 'agent'
+        ? (existing.action_spec as AgentActionSpec)
+        : undefined;
+    const same =
+      previous?.agent_uuid === draft.agent_uuid ? previous : undefined;
     return {
       action_type,
       action_spec: {
         type: 'agent',
         agent_uuid: draft.agent_uuid,
         prompt_template: draft.prompt_template,
+        ...(same?.requested_tools && { requested_tools: same.requested_tools }),
+        ...(same?.artifact_ids && { artifact_ids: same.artifact_ids }),
+        ...(group ? { sandbox_group: group } : {}),
         conversation_mode: 'isolated',
         response_delivery: { mode: 'none', condition: 'always' },
       },
@@ -412,7 +448,7 @@ function actionPayload(draft: ScheduleDraft): Record<string, unknown> {
   };
 }
 
-function definitionPayload(draft: ScheduleDraft, actionReadOnly: boolean) {
+function definitionPayload(draft: ScheduleDraft, existing?: ScheduledTask) {
   return {
     ...cadencePayload(draft),
     timeout_seconds: Math.max(1, Number(draft.timeout_minutes) || 5) * 60,
@@ -420,7 +456,9 @@ function definitionPayload(draft: ScheduleDraft, actionReadOnly: boolean) {
       max_attempts: Math.min(3, Math.max(0, Number(draft.max_attempts) || 0)),
     },
     misfire_policy: draft.catch_up ? 'fire_once' : 'skip',
-    ...(actionReadOnly ? {} : actionPayload(draft)),
+    ...(existing && keepsAction(existing)
+      ? {}
+      : actionPayload(draft, existing)),
   };
 }
 
@@ -432,15 +470,14 @@ export function buildSchedulePayload(
   // A workflow's start step owns its cadence and action.
   if (existing?.owner_type === 'workflow') return metadata;
 
-  const actionReadOnly = !!existing && keepsAction(existing);
-  const definition = definitionPayload(draft, actionReadOnly);
+  const definition = definitionPayload(draft, existing);
   if (!existing) return { ...metadata, ...definition };
 
   // The editor can display a rounded interval or a simplified action. Compare
   // with the initial form so untouched fields keep their stored values.
   const initial: Record<string, unknown> = definitionPayload(
     draftFromTask(existing),
-    actionReadOnly,
+    existing,
   );
   const changes = Object.entries(definition).filter(
     ([key, value]) => JSON.stringify(value) !== JSON.stringify(initial[key]),
@@ -480,6 +517,12 @@ export function draftProblem(
   if (needsTarget && !draft.bot_uuid) return 'schedules.errors.bot';
   if (needsTarget && !draft.target_id.trim()) return 'schedules.errors.target';
   if (needsAgent && !draft.agent_uuid) return 'schedules.errors.agent';
+  if (
+    draft.action_type === 'agent' &&
+    draft.sandbox_group.trim() &&
+    !/^[a-zA-Z0-9_.:-]{1,128}$/.test(draft.sandbox_group.trim())
+  )
+    return 'schedules.errors.sandboxGroup';
   if (draft.action_type === 'bot_message') {
     if (!draft.message.trim()) return 'schedules.errors.message';
   } else if (!draft.prompt_template.trim()) return 'schedules.errors.prompt';
@@ -646,6 +689,7 @@ export const KNOWN_REASONS = [
   'task_not_active',
   'invalid_action_spec',
   'workflow_delivery_failed',
+  'sandbox_scope_denied',
 ];
 
 export function runReason(

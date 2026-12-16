@@ -9,7 +9,7 @@ from typing import Any
 from ..agent.schedule_executor import resolve_schedule_plugin
 from ..schedule.reconciler import WorkflowScheduleReconciler
 from ..schedule.schemas import WorkflowActionSpec
-from ..schedule.spi import ErrorBucket, ScheduledExecutionResult
+from ..schedule.spi import ErrorBucket, MemberSandboxResolver, ScheduledExecutionResult
 from .entities import MessageContext
 from .receipts import WorkflowExecutionFailedError, hide, plain_text, secret_settings
 from .runtime import WorkflowRuntime
@@ -18,8 +18,9 @@ from .runtime import WorkflowRuntime
 class WorkflowScheduledExecutor:
     """Execute a workflow when triggered by ``SchedulerEngine``."""
 
-    def __init__(self, ap: Any):
+    def __init__(self, ap: Any, *, member_sandbox: MemberSandboxResolver | None = None):
         self.ap = ap
+        self.member_sandbox = member_sandbox
 
     async def _execution_context(self, workspace_uuid: str) -> Any:
         workflow_service = getattr(self.ap, 'workflow_service', None)
@@ -133,9 +134,14 @@ class WorkflowScheduledExecutor:
                 ErrorBucket.PERMANENT_INVALID, reason='workflow_message_start_required'
             )
         runtime = None
-        if spec.sandbox_scope is not None:
+        if spec.sandbox_scope or spec.sandbox_group:
             try:
-                _, scope = await resolve_schedule_plugin(self.ap, context, spec.sandbox_scope)
+                if spec.sandbox_group:
+                    if not context.is_member_task or self.member_sandbox is None:
+                        raise PermissionError('Member sandbox unavailable')
+                    scope = await self.member_sandbox(context, spec.sandbox_group)
+                else:
+                    _, scope = await resolve_schedule_plugin(self.ap, context, spec.sandbox_scope)
             except PermissionError:
                 return ScheduledExecutionResult.failure(ErrorBucket.PERMISSION_DENIED, reason='sandbox_scope_denied')
             runtime = WorkflowRuntime(execution_context, sandbox_scope=scope)

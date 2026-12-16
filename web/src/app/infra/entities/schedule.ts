@@ -28,6 +28,9 @@ export interface AgentActionSpec {
   agent_uuid: string;
   prompt_template: string;
   conversation_mode: 'isolated' | 'target_session';
+  sandbox_group?: string;
+  sandbox_scope?: string;
+  requested_tools?: string[];
   artifact_ids?: string[];
   response_delivery?: ResponseDelivery;
 }
@@ -61,7 +64,10 @@ export interface ConversationActionSpec {
 export interface WorkflowActionSpec {
   type: 'workflow';
   workflow_uuid: string;
-  start_step_id: string;
+  start_step_id?: string | null;
+  input_text?: string | null;
+  sandbox_group?: string;
+  sandbox_scope?: string;
   targets?: Array<Record<string, unknown>>;
 }
 
@@ -81,6 +87,7 @@ export interface RecentRun {
 export interface ScheduledTask {
   uuid: string;
   owner_type: ScheduleOwnerType;
+  can_edit_sandbox_group?: boolean;
   owner_ref?: string | null;
   owner_plugin_id?: string | null;
   owner_key?: string | null;

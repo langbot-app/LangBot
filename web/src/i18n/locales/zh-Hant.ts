@@ -1098,6 +1098,9 @@ const zhHant = {
     instructionHint:
       '到點時要它做什麼。會作為任務說明交給它，不會當成用戶消息。',
     instructionPlaceholder: '例如：跟大家打個招呼，并列出今天的會議。',
+    sandboxGroup: '共用沙箱群組（選填）',
+    sandboxGroupHint:
+      '在目前的工作區內，你建立的排程任務填入相同群組名稱即可共用暫存檔案和程序。留空沿用預設設定。',
     backgroundHint: '結果不會發到聊天裡，可在運行記錄中查看。',
     allowSkip: '允許它這次不發',
     allowSkipHint: '沒有值得說的內容時，它可以選擇這次不打擾。',
@@ -1181,6 +1184,8 @@ const zhHant = {
     errors: {
       name: '請填寫名稱。',
       weekdays: '請至少選擇一天。',
+      sandboxGroup:
+        '群組名稱限 1 至 128 個字元，可用英文字母、數字和 . _ : -。',
       runAt: '請選擇一個未來的時間。',
       cron: '請填寫 Cron 表達式。',
       interval: '間隔不能小於 1 分鐘。',
@@ -1261,6 +1266,7 @@ const zhHant = {
       delivery_failed: '消息沒能發出去。',
       task_not_active: '重試前任務已被暫停或歸檔。',
       invalid_action_spec: '任務設置不完整。',
+      sandbox_scope_denied: '此排程任務無權使用共用沙箱。',
       workflow_delivery_failed: '工作流沒能回複。',
     },
     confirm: {
@@ -6510,6 +6516,9 @@ const zhHant = {
       defaultKey: '設定',
       valuePlaceholder: '內容',
       listPlaceholder: '每行一項',
+      shareSandbox: '共用本次任務的沙箱',
+      shareSandboxHint:
+        '獲授權的本機 Agent 和程式碼節點可共用暫存檔案和程序。上游任務已提供沙箱時，沿用該沙箱。',
       secretPlaceholder: '儲存後不再顯示',
     },
     listeners: {

@@ -1172,6 +1172,9 @@ const viVN = {
       'Việc cần làm vào thời điểm đó. Nội dung được đưa ra như một chỉ dẫn, không phải tin nhắn của người dùng.',
     instructionPlaceholder:
       'vd. Chào mọi người và liệt kê các cuộc họp hôm nay.',
+    sandboxGroup: 'Nhóm sandbox dùng chung (tùy chọn)',
+    sandboxGroupHint:
+      'Dùng cùng tên nhóm cho các lịch của bạn trong không gian làm việc này để chia sẻ tệp tạm và tiến trình. Để trống để dùng cài đặt mặc định.',
     backgroundHint:
       'Không đăng gì lên chat; kết quả được giữ trong Các lần chạy.',
     allowSkip: 'Cho phép im lặng',
@@ -1258,6 +1261,8 @@ const viVN = {
     errors: {
       name: 'Hãy đặt tên cho tác vụ theo lịch.',
       weekdays: 'Hãy chọn ít nhất một ngày.',
+      sandboxGroup:
+        'Tên nhóm dài từ 1 đến 128 ký tự, chỉ dùng chữ cái A–Z, a–z, chữ số và . _ : -',
       runAt: 'Hãy chọn một thời điểm trong tương lai.',
       cron: 'Hãy nhập biểu thức cron.',
       interval: 'Lặp lại tối đa một lần mỗi phút.',
@@ -1342,6 +1347,7 @@ const viVN = {
       task_not_active:
         'Tác vụ theo lịch đã bị tạm dừng hoặc lưu trữ trước khi thử lại.',
       invalid_action_spec: 'Cài đặt của tác vụ theo lịch chưa đầy đủ.',
+      sandbox_scope_denied: 'Lịch này không có quyền dùng sandbox chung.',
       workflow_delivery_failed: 'Quy trình làm việc không thể phản hồi.',
     },
     confirm: {
@@ -6838,6 +6844,9 @@ const viVN = {
       defaultKey: 'thietlap',
       valuePlaceholder: 'Giá trị',
       listPlaceholder: 'Mỗi dòng một mục',
+      shareSandbox: 'Dùng chung sandbox trong lần chạy này',
+      shareSandboxHint:
+        'Các bước Agent cục bộ và mã được cấp quyền sẽ dùng chung tệp tạm và tiến trình. Nếu tác vụ gọi cung cấp sandbox, các bước này sẽ dùng lại sandbox đó.',
       secretPlaceholder: 'Ẩn sau khi lưu',
     },
     listeners: {

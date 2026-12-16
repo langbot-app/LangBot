@@ -1101,6 +1101,9 @@ const zhHans = {
     instructionHint:
       '到点时要它做什么。会作为任务说明交给它，不会当成用户消息。',
     instructionPlaceholder: '例如：跟大家打个招呼，并列出今天的会议。',
+    sandboxGroup: '共享沙箱组（可选）',
+    sandboxGroupHint:
+      '在当前工作区内，你创建的定时任务填入同一组名即可共享临时文件和进程。留空沿用默认设置。',
     backgroundHint: '结果不会发到聊天里，可在运行记录中查看。',
     allowSkip: '允许它这次不发',
     allowSkipHint: '没有值得说的内容时，它可以选择这次不打扰。',
@@ -1184,6 +1187,7 @@ const zhHans = {
     errors: {
       name: '请填写名称。',
       weekdays: '请至少选择一天。',
+      sandboxGroup: '组名限 1 到 128 个字符，可用英文字母、数字和 . _ : -。',
       runAt: '请选择一个未来的时间。',
       cron: '请填写 Cron 表达式。',
       interval: '间隔不能小于 1 分钟。',
@@ -1264,6 +1268,7 @@ const zhHans = {
       delivery_failed: '消息没能发出去。',
       task_not_active: '重试前任务已被暂停或归档。',
       invalid_action_spec: '任务设置不完整。',
+      sandbox_scope_denied: '该定时任务没有共享沙箱的使用权限。',
       workflow_delivery_failed: '工作流没能回复。',
     },
     confirm: {
@@ -6513,6 +6518,9 @@ const zhHans = {
       defaultKey: '设置',
       valuePlaceholder: '内容',
       listPlaceholder: '每行一项',
+      shareSandbox: '共享本次任务的沙箱',
+      shareSandboxHint:
+        '获授权的本地 Agent 和代码节点可共享临时文件和进程。上游任务已提供沙箱时，沿用该沙箱。',
       secretPlaceholder: '保存后不再显示',
     },
     listeners: {

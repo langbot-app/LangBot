@@ -18,7 +18,7 @@ from ....entity.persistence.bot import Bot
 from ....entity.persistence.agent import Agent
 from ....entity.persistence.pipeline import LegacyPipeline
 from ...graph_secrets import masked_leftovers, restore_graph
-from ....workflow.receipts import SECRET_MASK, WorkflowExecutionFailedError, hide, secret_settings
+from ....workflow.receipts import SECRET_MASK, WorkflowExecutionFailedError, hide, plain_text, secret_settings
 from ....workflow.graph import CATALOG, validate
 from ....workflow.flow import blocking_issue, execute_flow
 from ....workflow.triggers import (
@@ -36,6 +36,7 @@ from ....workflow import access
 from ....workflow.memory import RunMemory
 from ...application.workflow_catalog import step_operations
 from ...application.workflow_operations import bind
+from ...authz import Permission, require_permission
 from ....workflow.runtime import WorkflowRuntime
 from ....workflow.values import YES_NO
 from ....telemetry.execution import describe_exception, is_cancellation
@@ -529,6 +530,11 @@ class WorkflowService:
         """Adding a Workspace operation to a workflow takes the permission that operation needs."""
         from ...application.tool_grants import validate_grant_change
 
+        if graph is not None and 'share_sandbox' in graph:
+            if type(graph['share_sandbox']) is not bool:
+                raise ValueError('share_sandbox must be a boolean')
+            if graph['share_sandbox'] and (stored or {}).get('share_sandbox') is not True:
+                require_permission(context, Permission.RUNTIME_OPERATE)
         wanted = access.workspace_operations(graph)
         if wanted:
             validate_grant_change(self.ap, context, access.workspace_operations(stored), wanted)
@@ -812,6 +818,36 @@ class WorkflowService:
         async with scope:
             return await self.ap.storage_mgr.media_cache.externalize_chain_dump(chain)
 
+    def _shared_workflow_caller(self, parent, message_context):
+        """Run a nested message workflow when the scheduled parent has no bot dispatcher."""
+
+        async def call(kind, target, text, deliver):
+            if kind != 'workflow':
+                raise ValueError('This processor cannot be called here')
+            child = WorkflowRuntime(
+                parent.execution_context,
+                depth=parent.depth + 1,
+                sandbox_scope=parent.sandbox_scope,
+                test=parent.test,
+                simulate=parent.simulate,
+            )
+            await self.execute_workflow(
+                parent.execution_context,
+                target,
+                trigger_type='workflow',
+                session_id=parent.session_id,
+                message_context=message_context.model_copy(update={'message_content': text}),
+                runtime=child,
+            )
+            if deliver:
+                for reply in child.replies:
+                    reason = await parent.reply(reply)
+                    if reason:
+                        raise ValueError(reason)
+            return {'text': '\n'.join(filter(None, map(plain_text, child.replies)))}
+
+        return call
+
     async def _execute(
         self,
         execution_context,
@@ -836,11 +872,19 @@ class WorkflowService:
         # Long enough not to blank out ordinary words.
         secrets = [value for value in secret_settings(graph).values() if len(value) >= 4]
         runtime = runtime or WorkflowRuntime(execution_context)
+        owned = runtime.prepare_sandbox(workspace, execution_uuid, share=graph.get('share_sandbox') is True)
         runtime.session_id = session_id
         runtime.user_id = str(user_id or '')
         runtime.workflow_uuid = workflow_uuid
         runtime.workflow_name = workflow.get('name') or ''
         runtime.run_id = execution_uuid
+        if runtime.sandbox_scope is not None and runtime.call is None:
+            if trigger_type == 'workflow':
+                starts = [t['start'] for t in triggers if t.get('type') == 'message']
+                if len(starts) != 1:
+                    raise ValueError('The called workflow requires a single message start')
+                start = starts[0]
+            runtime.call = self._shared_workflow_caller(runtime, message_context)
         runtime.failures = {}
         runtime.operations = access.workspace_operations(graph)
         bind(self.ap, runtime)
@@ -1010,11 +1054,33 @@ class WorkflowService:
                     handoff['name'] = name
                     if runtime.dispatch is not None:
                         await runtime.dispatch(handoff)
+                    elif runtime.sandbox_scope is not None and handoff['target_type'] in ('agent', 'workflow'):
+                        # Bot-less scheduled runs collect replies through the same authorized call as a step.
+                        await access.invoke(
+                            self.ap,
+                            runtime,
+                            'run_processor',
+                            {
+                                'target_type': handoff['target_type'],
+                                'target_uuid': handoff['target_uuid'],
+                                'text': handoff.get('text') or message['text'],
+                                'deliver': True,
+                                'step_id': 'handoff',
+                            },
+                            message=message,
+                        )
         except asyncio.CancelledError as exc:
             cancellation = exc
             error = 'Workflow cancelled'
         except Exception as exc:
             error = str(exc) or type(exc).__name__
+        finally:
+            if owned is not None and owned.receipt is not None:
+                try:
+                    await self.ap.box_service.release_workflow_sandbox(execution_context, owned)
+                except asyncio.CancelledError as exc:
+                    cancellation = exc
+                    error = 'Workflow cancelled'
         await db(
             scope_statement(
                 sqlalchemy.update(model).where(model.uuid == execution_uuid), model, execution_context

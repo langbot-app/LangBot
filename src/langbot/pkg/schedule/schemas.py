@@ -39,6 +39,7 @@ class AgentActionSpec(BaseModel):
 
     type: Literal['agent']
     sandbox_scope: SandboxScope | None = None
+    sandbox_group: SandboxScope | None = None
     agent_uuid: str = Field(min_length=1, max_length=255)
     prompt_template: str = Field(min_length=1, max_length=100_000)
     requested_tools: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(
@@ -50,8 +51,12 @@ class AgentActionSpec(BaseModel):
 
     @model_validator(mode='after')
     def _isolated_sandbox(self):
-        if self.sandbox_scope and (self.conversation_mode != 'isolated' or self.response_delivery.mode != 'none'):
-            raise ValueError('sandbox_scope requires an isolated Agent task without bot delivery')
+        if self.sandbox_scope and self.sandbox_group:
+            raise ValueError('Choose either sandbox_scope or sandbox_group')
+        if (self.sandbox_scope or self.sandbox_group) and (
+            self.conversation_mode != 'isolated' or self.response_delivery.mode != 'none'
+        ):
+            raise ValueError('Shared sandboxes require an isolated Agent task without bot delivery')
         return self
 
 
@@ -140,6 +145,7 @@ class WorkflowActionSpec(BaseModel):
 
     type: Literal['workflow']
     sandbox_scope: SandboxScope | None = None
+    sandbox_group: SandboxScope | None = None
     workflow_uuid: str = Field(min_length=1, max_length=255)
     start_step_id: str | None = Field(default=None, min_length=1, max_length=255)
     bot_uuid: str | None = Field(default=None, max_length=255)
@@ -149,6 +155,8 @@ class WorkflowActionSpec(BaseModel):
 
     @model_validator(mode='after')
     def _isolated_message(self):
+        if self.sandbox_scope and self.sandbox_group:
+            raise ValueError('Choose either sandbox_scope or sandbox_group')
         if self.input_text is not None:
             if (
                 not self.input_text.strip()
@@ -157,8 +165,8 @@ class WorkflowActionSpec(BaseModel):
                 or self.start_step_id is not None
             ):
                 raise ValueError('Workflow input needs a non-empty message and an isolated message start')
-        elif self.sandbox_scope is not None:
-            raise ValueError('sandbox_scope requires input_text')
+        elif self.sandbox_scope is not None or self.sandbox_group is not None:
+            raise ValueError('Shared sandboxes require input_text')
         elif self.expected_updated_at is not None:
             raise ValueError('expected_updated_at requires input_text')
         return self

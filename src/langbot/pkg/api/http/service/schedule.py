@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import inspect
 import uuid
 from typing import Any
 
 from ....schedule.parser import ScheduleSpec, parse_schedule
 from ....schedule.schemas import validate_action_spec
+from ....schedule.spi import ScheduledExecutionContext
 from ....persistence.repositories.schedule import SchedulerRepository
+from ....api.authz import AuthorizationError, Permission, permissions_for_role
 from ....api.context import PrincipalType, RequestContext
+from ....workspace.errors import WorkspaceNotFoundError
 from . import schedule_usage
 from .tenant import TenantContext, require_workspace_uuid
 
@@ -46,6 +50,13 @@ _STORED_FIELDS = (_USER_FIELDS - {'type', 'retry_policy', 'action_spec'}) | {
     'user_overridden_schedule',
 }
 _PLUGIN_OWNER_FIELDS = frozenset({'owner_type', 'owner_ref', 'owner_key'})
+_GROUP_PERMISSIONS = frozenset({Permission.RESOURCE_MANAGE, Permission.RUNTIME_OPERATE})
+
+
+class _SandboxDenied(AuthorizationError, PermissionError):
+    """Preserve the service's PermissionError contract and map denials to 403 on all transports."""
+
+    error_code = 'permission_denied'
 
 
 def _user_input(data: dict[str, Any] | None) -> dict[str, Any]:
@@ -57,6 +68,10 @@ def _user_input(data: dict[str, Any] | None) -> dict[str, Any]:
     unknown = sorted(key for key in data if key not in _USER_FIELDS)
     if unknown:
         raise ValueError(f'unsupported schedule fields: {", ".join(unknown)}')
+    if 'action_spec_json' in data:
+        if 'action_spec' in data:
+            raise ValueError('Provide only one action specification')
+        data['action_spec'] = data.pop('action_spec_json')
     return data
 
 
@@ -225,8 +240,9 @@ class ScheduleService:
             raise ValueError('action_type does not match action_spec.type')
         values['action_type'] = action_type
         values['action_spec_json'] = validated.model_dump(mode='json')
-        if values['action_spec_json'].get('sandbox_scope') is None:
-            values['action_spec_json'].pop('sandbox_scope', None)
+        for field in ('sandbox_scope', 'sandbox_group'):
+            if values['action_spec_json'].get(field) is None:
+                values['action_spec_json'].pop(field, None)
         values.setdefault('name', '')
         if not values['name']:
             raise ValueError('name is required')
@@ -278,7 +294,7 @@ class ScheduleService:
         workspace_uuid = require_workspace_uuid(context)
         rows = await self.repository.list_tasks(workspace_uuid, include_archived=include_archived)
         return [
-            _dump(row)
+            self._schedule_view(context, row)
             for row in rows
             if (status is None or _value(row, 'status') == status)
             and (owner_type is None or _value(row, 'owner_type') == owner_type)
@@ -287,7 +303,7 @@ class ScheduleService:
 
     async def get_schedule(self, context: TenantContext, schedule_uuid: str) -> dict | None:
         row = await self.repository.get_task(require_workspace_uuid(context), schedule_uuid)
-        return _dump(row) if row is not None else None
+        return self._schedule_view(context, row) if row is not None else None
 
     async def create_schedule(self, context: TenantContext, schedule_data: dict) -> dict:
         workspace_uuid = require_workspace_uuid(context)
@@ -315,14 +331,15 @@ class ScheduleService:
         values = _stored(self._schedule_values(data))
         self._pin_caller_plugin(context, values)
         await self._check_conversation(context, values)
-        if values['action_type'] == 'agent' or values['action_spec_json'].get('sandbox_scope'):
+        action = values['action_spec_json']
+        if values['action_type'] == 'agent' or action.get('sandbox_scope') or action.get('sandbox_group'):
             # Keep the trusted creator outside the client-controlled action.
             values['created_by'] = self._agent_creator(context)
-        self._check_sandbox_creator(values, values.get('created_by'))
+        self._check_sandbox_creator(context, action, values.get('created_by'))
         row = await self.repository.create_task(workspace_uuid, values)
         await self._audit(workspace_uuid, 'create', _value(row, 'uuid'))
         schedule_usage.task_changed(self.ap, context, workspace_uuid, 'create', row)
-        return _dump(row)
+        return self._schedule_view(context, row)
 
     async def _workspace_timezone(self, workspace_uuid: str) -> str:
         from ....i18n.workspace import get_workspace_timezone
@@ -330,11 +347,62 @@ class ScheduleService:
         return await get_workspace_timezone(self.ap, workspace_uuid)
 
     @staticmethod
-    def _check_sandbox_creator(values: dict, creator: str | None) -> None:
-        if (values.get('action_spec_json') or {}).get('sandbox_scope') and not (creator or '').startswith(
-            'schedule:plugin:'
+    def _can_manage_sandbox(context: TenantContext) -> bool:
+        return bool(
+            isinstance(context, RequestContext)
+            and context.principal.principal_type is PrincipalType.ACCOUNT
+            and context.principal.account_uuid
+            and not context.principal.run_id
+            and not context.principal.processor_uuid
+            and not context.principal.actor_account_uuid
+            and not context.principal.support_session_id
+            and _GROUP_PERMISSIONS <= context.workspace.permissions
+        )
+
+    @classmethod
+    def _can_group(cls, context: TenantContext, creator: str | None) -> bool:
+        return cls._can_manage_sandbox(context) and creator == cls._agent_creator(context)
+
+    @classmethod
+    def _schedule_view(cls, context: TenantContext, row: Any) -> dict:
+        data = _dump(row)
+        action = data.get('action_spec') or {}
+        if action.get('type') == 'agent' or action.get('sandbox_group'):
+            can_edit = cls._can_group(context, _value(row, 'created_by'))
+            if can_edit or action.get('sandbox_group'):
+                data['can_edit_sandbox_group'] = can_edit
+        return data
+
+    @classmethod
+    def _check_sandbox_creator(cls, context: TenantContext, action: dict, creator: str | None) -> None:
+        if action.get('sandbox_scope') and not (creator or '').startswith('schedule:plugin:'):
+            raise _SandboxDenied('Only plugin-created isolated schedules can request a sandbox scope')
+        if action.get('sandbox_group') and not cls._can_group(context, creator):
+            raise _SandboxDenied('Only the creating member with runtime permission can use this sandbox group')
+
+    async def resolve_member_sandbox(self, context: ScheduledExecutionContext, group: str) -> str:
+        """Recheck the creator at dispatch, including delayed and retried executions."""
+        if not context.is_member_task or not context.workspace_uuid:
+            raise PermissionError('A sandbox group requires a member schedule')
+        account_uuid = context.agent_creator.removeprefix('schedule:member:')
+        account = await self.ap.user_service.get_user_by_uuid(account_uuid)
+        if account is None or account.status != 'active':
+            raise PermissionError('Scheduled sandbox member unavailable')
+        try:
+            access = await self.ap.workspace_collaboration_service.resolve_account_workspace(
+                account_uuid, context.workspace_uuid
+            )
+        except WorkspaceNotFoundError as exc:
+            raise PermissionError('Scheduled sandbox membership unavailable') from exc
+        if (
+            access.workspace.uuid != context.workspace_uuid
+            or access.membership.account_uuid != account_uuid
+            or not _GROUP_PERMISSIONS <= permissions_for_role(access.membership.role)
         ):
-            raise PermissionError('Only plugin-created isolated schedules can request a sandbox scope')
+            raise PermissionError('Scheduled sandbox permission unavailable')
+        # Keep member names separate from plugin-local labels, even for identical IDs.
+        identity = f'member\0{context.workspace_uuid}\0{account_uuid}\0{group}'
+        return 'scheduled-' + hashlib.sha256(identity.encode()).hexdigest()
 
     @staticmethod
     def _agent_creator(context: TenantContext) -> str | None:
@@ -420,6 +488,7 @@ class ScheduleService:
         existing = await self.repository.get_task(require_workspace_uuid(context), schedule_uuid)
         if existing is None:
             return None
+        self._guard_sandbox_task(context, existing, editing=True)
         values = _user_input(schedule_data)
         if any(key in values for key in _USER_FIELDS - {'name', 'description', 'enabled'}):
             merged = _dump(existing)
@@ -433,7 +502,7 @@ class ScheduleService:
         creator = _value(existing, 'created_by')
         if creator and creator.startswith('schedule:') and creator != self._agent_creator(context):
             values['created_by'] = None
-        self._check_sandbox_creator(values, values.get('created_by', creator))
+        self._check_sandbox_creator(context, values.get('action_spec_json') or {}, values.get('created_by', creator))
         if (
             any(
                 key in schedule_data
@@ -447,7 +516,20 @@ class ScheduleService:
         if row is not None:
             await self._audit(workspace_uuid, 'update', schedule_uuid)
             schedule_usage.task_changed(self.ap, context, workspace_uuid, 'update', row)
-        return _dump(row) if row is not None else None
+        return self._schedule_view(context, row) if row is not None else None
+
+    @classmethod
+    def _guard_sandbox_task(cls, context: TenantContext, task: Any, *, editing: bool = False) -> None:
+        # Even a metadata edit must not strip the trusted creator from a shared task.
+        action = _value(task, 'action_spec_json') or {}
+        creator = _value(task, 'created_by')
+        if action.get('sandbox_group'):
+            cls._check_sandbox_creator(context, action, creator)
+        if action.get('sandbox_scope'):
+            if not editing and cls._can_manage_sandbox(context):
+                return
+            if not (creator or '').startswith('schedule:plugin:') or cls._agent_creator(context) != creator:
+                raise _SandboxDenied('Only the creating plugin can modify this sandbox task')
 
     @staticmethod
     def _plugin_owner(context: TenantContext) -> tuple[str, str]:
@@ -600,7 +682,7 @@ class ScheduleService:
         if row is not None:
             await self._audit(workspace_uuid, 'pause', schedule_uuid)
             schedule_usage.task_changed(self.ap, context, workspace_uuid, 'pause', row)
-        return _dump(row) if row is not None else None
+        return self._schedule_view(context, row) if row is not None else None
 
     async def resume_schedule(
         self, context: TenantContext, schedule_uuid: str, run_at: dt.datetime | None = None
@@ -609,6 +691,7 @@ class ScheduleService:
         existing = await self.repository.get_task(workspace_uuid, schedule_uuid)
         if existing is None:
             return None
+        self._guard_sandbox_task(context, existing)
         if _value(existing, 'status') == 'archived':
             raise ValueError('archived schedules cannot be resumed')
         now = _utc_now()
@@ -638,7 +721,7 @@ class ScheduleService:
         if row is not None:
             await self._audit(workspace_uuid, 'resume', schedule_uuid)
             schedule_usage.task_changed(self.ap, context, workspace_uuid, 'resume', row)
-        return _dump(row) if row is not None else None
+        return self._schedule_view(context, row) if row is not None else None
 
     async def archive_schedule(self, context: TenantContext, schedule_uuid: str) -> dict | None:
         workspace_uuid = require_workspace_uuid(context)
@@ -686,6 +769,7 @@ class ScheduleService:
         task = await self.repository.get_task(workspace_uuid, schedule_uuid)
         if task is None:
             return None
+        self._guard_sandbox_task(context, task)
         if str(_value(task, 'created_by') or '').startswith('schedule:member:') and not (
             self._agent_creator(context) or ''
         ).startswith('schedule:member:'):

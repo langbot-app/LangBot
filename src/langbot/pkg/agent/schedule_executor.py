@@ -13,7 +13,7 @@ from .runner.config_resolver import RunnerConfigResolver
 from .runner.host_models import AgentBinding, AgentEventEnvelope, BindingScope, ResourcePolicy
 from .schedule_event import build_schedule_event, is_skip
 from ..schedule.schemas import AgentActionSpec
-from ..schedule.spi import ErrorBucket, ScheduledExecutionContext, ScheduledExecutionResult
+from ..schedule.spi import ErrorBucket, MemberSandboxResolver, ScheduledExecutionContext, ScheduledExecutionResult
 from ..platform.schedule_delivery import ScheduleDeliveryError, ScheduleDeliveryService
 
 
@@ -54,6 +54,7 @@ class AgentScheduledExecutor:
         runner: Any | None = None,
         delivery_service: ScheduleDeliveryService | None = None,
         conversation_executor: Any | None = None,
+        member_sandbox: MemberSandboxResolver | None = None,
     ):
         self.ap = ap
         self.agent_service = agent_service or getattr(ap, 'agent_service', None)
@@ -62,6 +63,7 @@ class AgentScheduledExecutor:
         self.delivery = delivery_service or ScheduleDeliveryService(ap)
         # Runs whose answer goes to a bot conversation use the conversation path.
         self.conversation_executor = conversation_executor
+        self.member_sandbox = member_sandbox
 
     async def _agent(self, workspace_uuid: str, agent_uuid: str) -> Any:
         service = self.agent_service
@@ -307,13 +309,15 @@ class AgentScheduledExecutor:
             member = context.is_member_agent_task
             binding = self._binding(agent, spec.agent_uuid, spec.requested_tools, member=member)
             sandbox_scope = None
-            if not member or spec.sandbox_scope is not None:
-                try:
+            try:
+                if spec.sandbox_group:
+                    if not member or self.member_sandbox is None:
+                        raise PermissionError('Member sandbox unavailable')
+                    sandbox_scope = await self.member_sandbox(context, spec.sandbox_group)
+                elif not member or spec.sandbox_scope is not None:
                     sandbox_scope = await self._pin_plugin_tools(context, binding, scope=spec.sandbox_scope)
-                except PermissionError:
-                    return ScheduledExecutionResult.failure(
-                        ErrorBucket.PERMISSION_DENIED, reason='sandbox_scope_denied'
-                    )
+            except PermissionError:
+                return ScheduledExecutionResult.failure(ErrorBucket.PERMISSION_DENIED, reason='sandbox_scope_denied')
             result = await self._invoke(self._event(context, spec), binding, context, remember_run, sandbox_scope)
             text = self._text(result).strip()
             if run_id is None:

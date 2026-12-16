@@ -9,6 +9,9 @@ const {
   draftFromTask,
   draftProblem,
   emptyDraft,
+  isSandboxEditLocked,
+  isSandboxGroupLocked,
+  keepsAction,
   previewForDisplay,
   recentRunsForDisplay,
   runReason,
@@ -202,6 +205,95 @@ test('a chat task enters the conversation through the route or a chosen Agent', 
     conversation_mode: 'isolated',
     response_delivery: { mode: 'none', condition: 'always' },
   });
+});
+
+test('background schedules opt into a group by name and never send it to chat actions', () => {
+  const value = {
+    ...draft(),
+    action_type: 'agent',
+    sandbox_group: '  reports_1:team-A.v2  ',
+  };
+  assert.equal(draftProblem(value), null);
+  assert.equal(
+    buildSchedulePayload(value).action_spec.sandbox_group,
+    'reports_1:team-A.v2',
+  );
+  for (const action_type of ['conversation', 'bot_message']) {
+    const changed = { ...value, action_type, message: 'hello' };
+    assert.equal(draftProblem(changed), null);
+    assert.equal(
+      'sandbox_group' in buildSchedulePayload(changed).action_spec,
+      false,
+    );
+  }
+  for (const group of ['a/b', 'two words', 'a'.repeat(129), '组']) {
+    assert.equal(
+      draftProblem({ ...value, sandbox_group: group }),
+      'schedules.errors.sandboxGroup',
+    );
+  }
+  assert.equal(
+    draftProblem({ ...value, sandbox_group: 'a'.repeat(128) }),
+    null,
+  );
+});
+
+test('editing a member group preserves unrelated settings and supports leaving the group', () => {
+  const task = {
+    ...buildSchedulePayload({
+      ...draft(),
+      action_type: 'agent',
+      sandbox_group: 'daily',
+    }),
+    owner_type: 'user',
+    can_edit_sandbox_group: true,
+  };
+  task.action_spec.requested_tools = ['read'];
+  task.action_spec.artifact_ids = ['report'];
+  const editable = draftFromTask(task);
+  assert.equal(editable.sandbox_group, 'daily');
+  assert.equal(buildSchedulePayload(editable, task).action_spec, undefined);
+  assert.equal(
+    buildSchedulePayload({ ...editable, prompt_template: 'new' }, task)
+      .action_spec.sandbox_group,
+    'daily',
+  );
+  const cleared = buildSchedulePayload(
+    { ...editable, sandbox_group: '  ' },
+    task,
+  );
+  assert.equal('sandbox_group' in cleared.action_spec, false);
+  assert.deepEqual(cleared.action_spec.requested_tools, ['read']);
+  assert.deepEqual(cleared.action_spec.artifact_ids, ['report']);
+});
+
+test('the editor preserves other members’ grouped actions and plugin scopes', () => {
+  const base = {
+    ...buildSchedulePayload({ ...draft(), action_type: 'agent' }),
+    owner_type: 'user',
+  };
+  for (const action_spec of [
+    { ...base.action_spec, sandbox_scope: 'task:123' },
+    { ...base.action_spec, sandbox_group: 'private' },
+  ]) {
+    const task = { ...base, action_spec, can_edit_sandbox_group: false };
+    assert.ok(keepsAction(task));
+    assert.ok(isSandboxEditLocked(task));
+    assert.equal(isSandboxGroupLocked(task), !!action_spec.sandbox_group);
+    const original = draftFromTask(task);
+    assert.equal(original.sandbox_group, '');
+    assert.equal(
+      buildSchedulePayload({ ...original, prompt_template: 'new' }, task)
+        .action_spec,
+      undefined,
+    );
+  }
+  assert.equal(keepsAction(base), false);
+  assert.equal(isSandboxEditLocked(base), false);
+  assert.equal(
+    runReason({ status_reason: 'sandbox_scope_denied' }, t),
+    'schedules.reasons.sandbox_scope_denied',
+  );
 });
 
 test('older Agent tasks that delivered to a chat edit as "this Agent in that chat"', () => {

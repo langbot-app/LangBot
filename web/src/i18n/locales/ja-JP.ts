@@ -1182,6 +1182,9 @@ const jaJP = {
     instructionHint:
       'その時刻にしてほしいこと。ユーザーのメッセージではなく指示として渡されます。',
     instructionPlaceholder: '例：みんなに挨拶して、今日の会議を一覧にして。',
+    sandboxGroup: '共有サンドボックスのグループ（任意）',
+    sandboxGroupHint:
+      'このワークスペースで自分が作成したスケジュールに同じグループ名を指定すると、一時ファイルとプロセスを共有できます。空欄で既定の設定を使用します。',
     backgroundHint:
       'チャットには投稿されません。結果は実行履歴で確認できます。',
     allowSkip: '今回は送らない判断を許可',
@@ -1269,6 +1272,8 @@ const jaJP = {
     errors: {
       name: '名前を入力してください。',
       weekdays: '曜日を 1 つ以上選んでください。',
+      sandboxGroup:
+        'グループ名は半角英数字と . _ : - を使って 1～128 文字で入力してください。',
       runAt: '未来の日時を選んでください。',
       cron: 'Cron 式を入力してください。',
       interval: '間隔は 1 分以上にしてください。',
@@ -1351,6 +1356,8 @@ const jaJP = {
       task_not_active:
         '再試行の前にスケジュールが停止またはアーカイブされました。',
       invalid_action_spec: 'スケジュールの設定が不完全です。',
+      sandbox_scope_denied:
+        'このスケジュールには共有サンドボックスを使う権限がありません。',
       workflow_delivery_failed: 'ワークフローが返信できませんでした。',
     },
     confirm: {
@@ -6883,6 +6890,9 @@ const jaJP = {
       defaultKey: '設定',
       valuePlaceholder: '値',
       listPlaceholder: '1 行に 1 つ',
+      shareSandbox: '今回の実行でサンドボックスを共有',
+      shareSandboxHint:
+        '許可されたローカル Agent とコードのステップで、一時ファイルとプロセスを共有します。呼び出し元がサンドボックスを指定した場合はそれを使います。',
       secretPlaceholder: '保存後は表示されません',
     },
     listeners: {

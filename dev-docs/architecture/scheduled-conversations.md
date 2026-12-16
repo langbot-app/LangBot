@@ -105,6 +105,10 @@ A reminder is a scheduled task with `owner_type='conversation'` and `owner_ref='
 
 ## Isolated sandbox scope
 
+The optional boolean `graph.share_sandbox` requires runtime permission to enable. The workflow that first opts in owns a lazy, per-execution sandbox and releases it on exit, including cancellation. Inline and saved Agents, Python steps and nested workflows inherit one Host-only receipt. A child never releases a parent sandbox. A changed generation fails the operation. Unscoped Python steps retain their per-step ephemeral sessions.
+
+Members can set `action_spec.sandbox_group` on isolated Agent or message workflow schedules. Only the original account with resource management and runtime permissions can edit, resume or trigger a grouped task. Dispatch rechecks current membership and account state. Group identities include the Workspace and account, separate from plugin scopes. A scheduled scope takes precedence over a workflow's local switch and remains eligible for normal idle cleanup between runs.
+
 A targetless Agent schedule uses its stable schedule conversation ID as the Runner session ID. Custom Runner templates still apply. Bot deliveries keep the usual chat identity.
 
 A plugin may request `sandbox_scope` for an isolated Agent or an isolated message workflow. The scheduler stamps the installation separately from the action. Execution requires current `schedule.create` and `schedule.sandbox` grants. The Host hashes the Workspace UUID, installation UUID and label into a separate Box namespace and passes it through the private adapter context. No model input, conversation data or public variable sets this identity. Workflow Agent calls inherit it through their runtime.

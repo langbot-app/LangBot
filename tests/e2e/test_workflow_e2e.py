@@ -1005,6 +1005,85 @@ def test_workflow_schedule_trigger_bridge_e2e(
         _data(client.delete(f'/api/v1/platform/bots/{bot_uuid}', headers=owner))
 
 
+def _check_workflow_sandbox_handoff(client, owner):
+    """The parent writes a file, the called workflow reads it without receiving its contents."""
+    workflows = []
+    schedules = []
+
+    def save(name, graph):
+        result = _data(client.post(WORKFLOWS, headers=owner, json={'name': name, 'graph': graph}))
+        workflows.append(result['workflow']['uuid'])
+        assert result['issues'] == [], result
+        return workflows[-1]
+
+    def schedule(workflow_uuid, name, group):
+        result = _data(
+            client.post(
+                SCHEDULES,
+                headers=owner,
+                json={
+                    'name': name,
+                    'schedule_type': 'interval',
+                    'interval_seconds': 3600,
+                    'action_spec': {
+                        'type': 'workflow',
+                        'workflow_uuid': workflow_uuid,
+                        'input_text': name,
+                        'sandbox_group': group,
+                    },
+                },
+            )
+        )
+        task = result['uuid']
+        schedules.append(task)
+        assert result['can_edit_sandbox_group'] is True
+        run_id = _data(client.post(f'{SCHEDULES}/{task}/trigger', headers=owner))['uuid']
+        run = _wait_schedule_terminal_run(client, owner, task, run_id)
+        assert run['status'] == 'completed', run
+        return json.loads(run['result_summary'])['output']
+
+    try:
+        reader = _code_graph()
+        reader['nodes'][1]['config'].update(
+            code='from pathlib import Path\nreturn {"content": Path("/workspace/marker").read_text()}',
+            outputs=['content'],
+        )
+        reader['nodes'][2]['config']['text'] = '{{code.content}}'
+        child = save('Read shared file', reader)
+        writer = _code_graph()
+        writer['share_sandbox'] = True
+        writer['nodes'][1]['config'].update(
+            code=(
+                'from pathlib import Path\n'
+                'path = Path("/workspace/marker")\n'
+                'prior = path.read_text() if path.exists() else "fresh"\n'
+                'path.write_text(prior + "/" + inputs["text"])\n'
+                'return {"ok": True}'
+            ),
+            outputs=['ok'],
+        )
+        writer['nodes'][2] = _node('reply', 'call', target_type='workflow', target_uuid=child, text='read')
+        parent = save('Write shared file', writer)
+        for text in ('one', 'two'):
+            run = _data(
+                client.post(f'{WORKFLOWS}/{parent}/test', headers=owner, json={'text': text, 'session_id': 'same-chat'})
+            )
+            assert run['status'] == 'completed' and run['replies'] == [f'fresh/{text}'], run
+            assert _data(client.get('/api/v1/box/sessions', headers=owner)) == []
+
+        assert schedule(parent, 'first', 'reports') == 'fresh/first'
+        writer['share_sandbox'] = False
+        writer['nodes'][2] = _node('reply', 'handoff', target_type='workflow', target_uuid=child, text='read')
+        forward = save('Hand off the file', writer)
+        assert schedule(forward, 'next', 'reports') == 'fresh/first/next'
+        assert schedule(forward, 'other', 'separate') == 'fresh/other'
+    finally:
+        for task in schedules:
+            _data(client.delete(f'{SCHEDULES}/{task}', headers=owner))
+        for workflow in reversed(workflows):
+            _data(client.delete(f'{WORKFLOWS}/{workflow}', headers=owner))
+
+
 def test_workflow_box_code_node_e2e(
     tmp_path_factory: pytest.TempPathFactory,
     unused_tcp_port_factory: pytest.FuncFixture,
@@ -1062,6 +1141,7 @@ def test_workflow_box_code_node_e2e(
                 box_status = _data(client.get('/api/v1/box/status', headers=owner))
                 assert box_status['available'] is True, box_status
                 assert box_status['capacity']['used'] == 0, box_status
+                _check_workflow_sandbox_handoff(client, owner)
             finally:
                 if bad_wf_uuid:
                     _data(client.delete(f'{WORKFLOWS}/{bad_wf_uuid}', headers=owner))

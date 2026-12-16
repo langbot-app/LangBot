@@ -266,6 +266,8 @@ class AgentRunOrchestrator:
         )
         object.__setattr__(execution_query, '_output_publication', publication)
         object.__setattr__(execution_query, '_sandbox_scope', adapter_context.get('_sandbox_scope'))
+        # A live message can reuse its Query. Each Runner still needs its own acquisition.
+        object.__setattr__(execution_query, '_scheduled_box_receipt', None)
         object.__setattr__(execution_query, '_sandbox_backend', adapter_context.get('_sandbox_backend'))
         object.__setattr__(execution_query, '_sandbox_e2b_config', adapter_context.get('_sandbox_e2b_config', {}))
         object.__setattr__(execution_query, '_sandbox_limits', adapter_context.get('_sandbox_limits', {}))
@@ -527,7 +529,7 @@ class AgentRunOrchestrator:
             )
             if turn:
                 object.__setattr__(execution_query, '_managed_box_turn', turn)
-            if box_allowed:
+            if box_allowed and execution_query._sandbox_scope is None:
                 agent_turn = AgentWorkspaceTurn.for_run(
                     self.ap,
                     execution_query,

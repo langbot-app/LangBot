@@ -462,3 +462,36 @@ async def test_scheduled_workflow_only_passes_host_resolved_sandbox_scope_to_age
         denied = await executor.execute(task)
         assert denied.error_bucket == ErrorBucket.PERMISSION_DENIED
         assert service.execute_workflow.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_message_schedule_only_receives_the_creating_members_resolved_group():
+    from dataclasses import replace
+
+    from langbot.pkg.api.context import ExecutionContext
+
+    action = {'type': 'workflow', 'workflow_uuid': 'wf-1', 'input_text': 'Draft', 'sandbox_group': 'reports'}
+    task = replace(_ctx(action), agent_creator='schedule:member:alice')
+    graph = {'nodes': [{'id': 'start', 'type': 'start', 'config': {'type': 'message'}}], 'edges': []}
+    service = SimpleNamespace(
+        get_workflow=AsyncMock(return_value={'graph': graph}),
+        execution_context_for_workspace=AsyncMock(
+            return_value=ExecutionContext(instance_uuid='i', workspace_uuid='ws-1', placement_generation=1)
+        ),
+        execute_workflow=AsyncMock(
+            return_value=('execution', SimpleNamespace(replies=[], step_count=0, step_summaries=[]))
+        ),
+    )
+    resolver = AsyncMock(return_value='scheduled-' + 'a' * 64)
+    executor = WorkflowScheduledExecutor(SimpleNamespace(workflow_service=service), member_sandbox=resolver)
+    assert (await executor.execute(task)).status == 'completed'
+    resolver.assert_awaited_once_with(task, 'reports')
+    assert service.execute_workflow.await_args.kwargs['runtime'].sandbox_scope == resolver.return_value
+    for invalid in (replace(task, trigger_depth=1), replace(task, agent_creator='schedule:plugin:alice'), _ctx(action)):
+        assert (await executor.execute(invalid)).error_bucket == ErrorBucket.PERMISSION_DENIED
+    assert resolver.await_count == 1
+    resolver.side_effect = PermissionError('membership removed')
+    assert (await executor.execute(task)).status_reason == 'sandbox_scope_denied'
+    executor.member_sandbox = None
+    assert (await executor.execute(task)).status_reason == 'sandbox_scope_denied'
+    assert service.execute_workflow.await_count == 1

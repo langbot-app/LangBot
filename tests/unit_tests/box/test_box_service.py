@@ -37,6 +37,7 @@ from langbot_plugin.box.security import (
     BOX_WORKSPACE_HEADER,
 )
 from langbot.pkg.box.service import BoxService
+from langbot.pkg.entity.shared_sandbox import SharedSandbox
 
 from tests.utils.box import (
     BOX_CONTEXT as _CONTEXT,
@@ -1895,6 +1896,117 @@ async def test_timeout_recovery_reacquires_fresh_generation_while_external_delet
 
 
 @pytest.mark.asyncio
+async def test_shared_code_acquires_once_and_pins_backend_limits_and_generation():
+    logger = Mock()
+    backend = FakeBackend(logger)
+    backend.name = 'docker'
+    runtime = BoxRuntime(logger=logger, backends=[backend])
+    client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
+    client.create_session = AsyncMock(wraps=client.create_session)
+    client.execute = AsyncMock(wraps=client.execute)
+    service = BoxService(make_app(logger), client=client)
+    selection = {
+        'backend': 'docker',
+        'e2b': None,
+        'limits': {'revision': 'rev1', 'config': {'memory_mb': 256}},
+    }
+    service.resolve_workspace_selection = AsyncMock(return_value=selection)
+    shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'first')
+    await service.initialize()
+    try:
+        for step in ('one', 'two'):
+            await service.execute_in_context(_CONTEXT, {'cmd': step}, shared_sandbox=shared)
+            spec = client.execute.await_args.args[0]
+            assert spec.session_id == shared.scope + '-limits-rev1-backend-docker'
+            assert spec.expected_session_generation
+            assert (spec.session_id, spec.expected_session_generation) == shared.receipt
+        client.create_session.assert_awaited_once()
+        selection['limits']['revision'] = 'rev2'
+        with pytest.raises(BoxSessionNotFoundError, match='configuration changed'):
+            await service.execute_in_context(_CONTEXT, {'cmd': 'three'}, shared_sandbox=shared)
+        assert len(backend.start_calls) == 1
+        assert [cmd for _, cmd in backend.exec_calls] == ['one', 'two']
+    finally:
+        await service.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_workflow_cleanup_never_removes_an_unowned_session():
+    client = Mock(spec=BoxRuntimeClient)
+    service = BoxService(make_app(Mock()), client=client)
+    shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
+    await service.release_workflow_sandbox(_CONTEXT, shared)
+    scheduled = SharedSandbox(_CONTEXT.workspace_uuid, 'scheduled-' + '1' * 64)
+    scheduled.pin({'session_id': scheduled.scope, 'session_generation': 'group'})
+    await service.release_workflow_sandbox(_CONTEXT, scheduled)
+    shared.pin({'session_id': shared.scope + '-backend-docker', 'session_generation': 'original'})
+    with pytest.raises(BoxValidationError, match='another Workspace'):
+        await service.release_workflow_sandbox('other', shared)
+    client.get_session.assert_not_awaited()
+    client.get_session.return_value = {'session_generation': 'replacement'}
+    await service.release_workflow_sandbox(_CONTEXT, shared)
+    client.delete_session.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_workflow_cleanup_finishes_before_propagating_cancellation():
+    client = Mock(spec=BoxRuntimeClient)
+    service = BoxService(make_app(Mock()), client=client)
+    shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
+    shared.pin({'session_id': shared.scope + '-backend-docker', 'session_generation': 'original'})
+    entered, resume = asyncio.Event(), asyncio.Event()
+
+    async def get_session(*args, **kwargs):
+        entered.set()
+        await resume.wait()
+        return {'session_generation': 'original'}
+
+    client.get_session.side_effect = get_session
+    task = asyncio.create_task(service.release_workflow_sandbox(_CONTEXT, shared))
+    await asyncio.wait_for(entered.wait(), timeout=5)
+    task.cancel()
+    resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    client.delete_session.assert_awaited_once_with(shared.receipt[0], action_context=_ACTION_CONTEXT)
+
+
+@pytest.mark.asyncio
+async def test_shared_code_rejects_foreign_workspace_and_caller_chosen_identity():
+    service = BoxService(make_app(Mock()), client=Mock())
+    shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
+    with pytest.raises(BoxValidationError, match='another Workspace'):
+        await service.execute_in_context('foreign', {'cmd': 'true'}, shared_sandbox=shared)
+    for field in (
+        'session_id',
+        'expected_session_generation',
+        'durable_workspace',
+        'durable_turn_id',
+        'managed_turn_id',
+    ):
+        with pytest.raises(BoxValidationError, match='own sandbox identity'):
+            await service.execute_in_context(_CONTEXT, {'cmd': 'true', field: 'other'}, shared_sandbox=shared)
+    with pytest.raises(BoxValidationError, match='own sandbox identity'):
+        await service.execute_in_context(_CONTEXT, {'cmd': 'true'}, shared_sandbox=shared, ephemeral=True)
+    service.client.create_session.assert_not_called()
+    service.client.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_shared_runner_cannot_rebuild_empty_session_after_timeout():
+    service = BoxService(make_app(Mock()), client=Mock())
+    query = make_query()
+    shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'run')
+    object.__setattr__(query, '_sandbox_scope', shared)
+    query._box_binding.timed_out_reset = True
+    query._box_binding.session_generation = 'expired'
+    with pytest.raises(BoxSessionNotFoundError, match='expired'):
+        await service.execute_tool({'command': 'true'}, query)
+    service.client.create_session.assert_not_called()
+    service.client.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_ephemeral_workflow_code_releases_suffixed_session_and_preserves_peer_sessions():
     from langbot.pkg.workflow import operations as workflow_operations
 
@@ -2056,6 +2168,14 @@ async def test_ephemeral_workflow_code_preserves_cloud_global_session():
     executed_spec = client.execute.await_args.args[0]
     assert executed_spec.session_id == 'global'
     client.delete_session.assert_not_awaited()
+
+    # An explicitly shared workflow must never be silently routed into that global session.
+    service._require_validated_workspace_sandbox.return_value = SimpleNamespace(custom_scope=False)
+    shared = SharedSandbox.for_workflow(_CONTEXT.workspace_uuid, 'cloud')
+    with pytest.raises(BoxValidationError, match='Isolated'):
+        await service.execute_in_context(_CONTEXT, {'cmd': 'true'}, shared_sandbox=shared)
+    client.create_session.assert_not_called()
+    client.execute.assert_awaited_once()
 
 
 @pytest.mark.asyncio
