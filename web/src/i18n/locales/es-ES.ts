@@ -4572,7 +4572,7 @@ const esES = {
     },
     retainOriginals: 'Conservar los archivos originales',
     retainOriginalsHint:
-      'Se aplica a las próximas cargas y permite previsualizar los PDF. Al desactivarlo se conservan los originales guardados.',
+      'Se aplica a las próximas cargas y permite previsualizar los archivos. Al desactivarlo se conservan los originales guardados.',
     enableVectors: 'Activar la búsqueda vectorial',
     vectorRequirements:
       'Requiere un modelo de embeddings y una base de datos vectorial. Consume más recursos de cómputo y almacenamiento. Al activarla, se usa la búsqueda híbrida de forma predeterminada.',

@@ -452,7 +452,8 @@ test('new documents remain separate in the directory and leaving warns about uns
   await expect(settings).toHaveCount(0);
   await expect(body).toHaveText('Timetable for Outbound v1.0');
   await page
-    .locator('[data-knowledge-reader] header a[href="/home/knowledge"]')
+    .getByRole('navigation', { name: 'breadcrumb' })
+    .getByRole('link', { name: 'Knowledge', exact: true })
     .click();
   const dialog = page.getByRole('dialog', { name: 'Discard changes' });
   await expect(dialog).toBeVisible();

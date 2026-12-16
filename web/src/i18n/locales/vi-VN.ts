@@ -4478,7 +4478,7 @@ const viVN = {
     },
     retainOriginals: 'Giữ bản gốc của tệp tải lên',
     retainOriginalsHint:
-      'Áp dụng cho các tệp tải lên sau này và cho phép xem trước PDF. Khi tắt, các bản gốc đã lưu vẫn được giữ lại.',
+      'Áp dụng cho các tệp tải lên sau này và cho phép xem trước tệp. Khi tắt, các bản gốc đã lưu vẫn được giữ lại.',
     enableVectors: 'Bật tìm kiếm vectơ',
     vectorRequirements:
       'Cần mô hình embedding và cơ sở dữ liệu vectơ, đồng thời tốn thêm tài nguyên tính toán và dung lượng lưu trữ. Khi bật, chế độ mặc định là tìm kiếm kết hợp.',

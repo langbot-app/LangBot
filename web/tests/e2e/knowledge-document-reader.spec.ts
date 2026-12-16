@@ -504,6 +504,7 @@ test('existing settings links open a dialog over the document reader', async ({
   await page.goto('/home/knowledge?id=library&tab=settings');
   const dialog = page.getByRole('dialog', { name: 'Knowledge base settings' });
   await expect(dialog.locator('input[name="name"]')).toHaveValue('Transit');
+  await expect(dialog.getByText(/enables file previews/)).toBeVisible();
   await expect(
     dialog.getByRole('button', { name: 'Delete this knowledge base' }),
   ).toBeVisible();
@@ -520,11 +521,14 @@ test('the mobile directory provides library actions without a delete shortcut', 
   await page.setViewportSize({ width: 390, height: 844 });
   await library(page);
   await page.goto('/home/knowledge?id=library');
+  await expect(
+    page.getByRole('navigation', { name: 'breadcrumb' }).getByText('Transit'),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Documents', exact: true }).click();
   const directory = page.getByRole('dialog', { name: 'Documents' });
-  await expect(
-    directory.getByRole('heading', { name: 'Transit', level: 2 }),
-  ).toBeVisible();
+  await expect(directory.locator('aside h2')).toHaveText(
+    `Documents${files.length}`,
+  );
   await expect(
     directory.getByRole('button', { name: /^Delete( this knowledge base)?$/ }),
   ).toHaveCount(0);
@@ -562,18 +566,30 @@ test('library dialogs preserve the reading position on close, outside click and 
   const heading = page.getByRole('heading', { name: 'Departure guide' });
   await expect(heading).toBeVisible();
   const breadcrumb = page.getByRole('navigation', { name: 'breadcrumb' });
-  const header = page.locator('header').filter({ has: breadcrumb });
+  await expect(breadcrumb).toHaveCount(1);
+  await expect(
+    breadcrumb.getByRole('link', { name: 'Home', exact: true }),
+  ).toBeVisible();
+  await expect(
+    breadcrumb.getByRole('link', { name: 'Knowledge', exact: true }),
+  ).toHaveAttribute('href', '/home/knowledge');
+  await expect(breadcrumb.locator('[aria-current="page"]')).toHaveText(
+    'Transit',
+  );
   await expect(
     breadcrumb.getByText('Handbook.md', { exact: true }),
-  ).toBeVisible();
-  const directory = page.locator('[data-knowledge-reader] aside');
-  await expect(
-    directory.getByRole('heading', { name: 'Transit', level: 2 }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  const panel = page.locator('[data-knowledge-reader]');
+  const header = panel.locator('header');
+  const filename = header.getByText('Handbook.md', { exact: true });
+  await expect(filename).toBeVisible();
+  await expect(panel.getByText('Transit', { exact: true })).toHaveCount(0);
+  await expect(panel.locator('aside h2')).toHaveText(
+    `Documents${files.length}`,
+  );
   await expect(
     page.getByRole('heading', { name: /Transit/, level: 1 }),
   ).toHaveCount(0);
-  await expect(breadcrumb.getByText('Transit', { exact: true })).toHaveCount(0);
   await expect(
     page.getByRole('tab', { name: /^(Documents|Configuration)$/ }),
   ).toHaveCount(0);
@@ -588,13 +604,15 @@ test('library dialogs preserve the reading position on close, outside click and 
     name: 'Retrieve Test',
     exact: true,
   });
+  const nameBox = (await filename.boundingBox())!;
   const crumbBox = (await breadcrumb.boundingBox())!;
+  expect(nameBox.y).toBeGreaterThan(crumbBox.y + crumbBox.height);
   for (const action of [settings, retrieve]) {
     await expect(action.locator('svg')).toBeVisible();
     await expect(action).toHaveText('');
     const box = (await action.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(crumbBox.x + crumbBox.width);
-    const middle = crumbBox.y + crumbBox.height / 2;
+    expect(box.x).toBeGreaterThanOrEqual(nameBox.x + nameBox.width);
+    const middle = nameBox.y + nameBox.height / 2;
     expect(middle).toBeGreaterThanOrEqual(box.y);
     expect(middle).toBeLessThanOrEqual(box.y + box.height);
   }
@@ -1013,7 +1031,7 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
     exact: true,
   });
   const documentSidebar = page.locator('aside').filter({
-    has: page.getByRole('heading', { name: 'Transit', exact: true }),
+    has: page.getByRole('heading', { name: /^Documents/, level: 2 }),
   });
   await expect(upload).toHaveCount(1);
   await expect(

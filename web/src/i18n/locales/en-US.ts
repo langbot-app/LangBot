@@ -4499,7 +4499,7 @@ const enUS = {
     },
     retainOriginals: 'Keep original uploads',
     retainOriginalsHint:
-      'Applies to future uploads and enables PDF previews. Turning this off keeps previously saved originals.',
+      'Applies to future uploads and enables file previews. Turning this off keeps previously saved originals.',
     enableVectors: 'Enable vector search',
     vectorRequirements:
       'Requires an embedding model and a vector database. Uses more compute and storage. Hybrid search is the default when enabled.',

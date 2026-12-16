@@ -4588,7 +4588,7 @@ const ptBR = {
     },
     retainOriginals: 'Manter arquivos originais',
     retainOriginalsHint:
-      'Aplica-se a envios futuros e ativa visualizações de PDF. Desativar esta opção mantém os originais salvos anteriormente.',
+      'Aplica-se a envios futuros e permite a pré-visualização de arquivos. Desativar esta opção mantém os originais salvos anteriormente.',
     enableVectors: 'Ativar busca vetorial',
     vectorRequirements:
       'Requer um modelo de embedding e um banco de dados vetorial. Usa mais processamento e armazenamento. A busca híbrida é o padrão quando ativada.',

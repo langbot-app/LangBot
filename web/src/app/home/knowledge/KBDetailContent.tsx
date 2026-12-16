@@ -374,10 +374,9 @@ export default function KBDetailContent({ id }: { id: string }) {
         )}
 
         {!isDraft && hasDocuments && currentWorkspace && (
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-sm">
             <KBDoc
               key={currentWorkspace.workspace.uuid + ':' + id}
-              kbName={kbInfo.name}
               onSettings={() => openOverlay('settings')}
               supportsDocuments={
                 isLangRAG &&

@@ -4218,7 +4218,7 @@ const zhHant = {
     },
     retainOriginals: '保留上傳原檔',
     retainOriginalsHint:
-      '只影響之後上傳的檔案。開啟後可預覽 PDF 原檔，關閉不會刪除已保留的原檔。',
+      '只影響之後上傳的檔案。開啟後可預覽檔案，關閉不會刪除已保留的原檔。',
     enableVectors: '啟用向量檢索',
     vectorRequirements:
       '需要嵌入模型和向量資料庫，會增加運算與儲存成本。啟用後預設使用混合檢索。',

@@ -4220,7 +4220,7 @@ const zhHans = {
     },
     retainOriginals: '保留上传原件',
     retainOriginalsHint:
-      '仅影响后续上传。开启后可预览 PDF 原件，关闭不会删除已保留的原件。',
+      '仅影响后续上传。开启后可预览文件，关闭不会删除已保留的原件。',
     enableVectors: '启用向量检索',
     vectorRequirements:
       '需要嵌入模型和向量库，会增加计算和存储开销。启用后默认使用混合检索。',

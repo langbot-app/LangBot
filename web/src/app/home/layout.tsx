@@ -284,12 +284,10 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
         <HomeSidebar onSelectedChangeAction={onSelectedChangeAction} />
       </Suspense>
 
-      <SidebarInset className={knowledgeDetail ? 'group/knowledge' : undefined}>
+      <SidebarInset>
         <header
           className={cn(
             'flex shrink-0 items-center gap-2 transition-[width,height] ease-linear',
-            knowledgeDetail &&
-              'group-has-data-[knowledge-reader]/knowledge:hidden',
             canvas
               ? '@container/header h-12 border-b'
               : 'h-16 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12',
@@ -328,7 +326,13 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                 <BreadcrumbItem
                   className={cn(canvas && 'shrink-0 @max-3xl/header:hidden')}
                 >
-                  <BreadcrumbPage>{title}</BreadcrumbPage>
+                  {knowledgeDetail ? (
+                    <BreadcrumbLink asChild>
+                      <Link to="/home/knowledge">{t('knowledge.title')}</Link>
+                    </BreadcrumbLink>
+                  ) : (
+                    <BreadcrumbPage>{title}</BreadcrumbPage>
+                  )}
                   {pathname.startsWith('/home/schedules') && <BetaBadge />}
                 </BreadcrumbItem>
                 {detailEntityName && (
@@ -338,6 +342,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                     />
                     <BreadcrumbItem className="min-w-0">
                       <BreadcrumbPage
+                        title={knowledgeDetail ? detailEntityName : undefined}
                         className={cn(
                           'block truncate',
                           canvas
@@ -356,6 +361,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                     <BreadcrumbItem>
                       <a
                         href={resolvedHelpLink}
+                        aria-label={t('common.helpDocs')}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-muted-foreground hover:text-foreground transition-colors"
@@ -383,7 +389,6 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
           className={cn(
             'min-h-0 min-w-0 flex-1 overflow-hidden',
             !canvas && 'px-4 pb-4 pt-0',
-            knowledgeDetail && 'has-data-[knowledge-reader]:p-0',
           )}
         >
           <div
