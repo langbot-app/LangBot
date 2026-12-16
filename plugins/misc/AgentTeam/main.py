@@ -305,7 +305,8 @@ class AgentTeam(BasePlugin):
         return [
             {'id': w['uuid'], 'name': w['name'], 'updated_at': w['updated_at'], 'steps': w.get('step_count', 0)}
             for w in payload['workflows']
-            if w.get('is_enabled') and 'message.received' in w.get('event_patterns', []) and w.get('updated_at')
+            # Only older Hosts include the workflow enable flag.
+            if w.get('is_enabled', True) and 'message.received' in w.get('event_patterns', []) and w.get('updated_at')
         ]
 
     async def target(self, board, body):

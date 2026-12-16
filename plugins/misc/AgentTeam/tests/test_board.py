@@ -573,7 +573,6 @@ async def flow_client():
             'event_patterns': ['message.received'],
             'step_count': 4,
             'updated_at': 'v1',
-            'is_enabled': True,
         }
     ]
     client.host.workspace.workflow = SimpleNamespace(list=AsyncMock(side_effect=lambda: ok({'workflows': rows})))
@@ -590,6 +589,7 @@ async def test_workflow_only_accepts_enabled_message_graph_and_pinned_version():
         rows[0] = previous
     await client.call('coordinate', id=key, error=True)
     client.host.schedule.create.assert_not_called()
+    rows[0]['is_enabled'] = True  # Older Hosts send an explicit flag.
     await client.call('coordinate', id=key, confirmed=True)
     spec = next(iter(client.host.tasks.values()))['action_spec']
     assert spec == {

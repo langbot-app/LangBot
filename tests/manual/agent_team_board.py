@@ -137,7 +137,7 @@ def test_agent_team_board(instance, tmp_path: Path):  # noqa: F811
     graph = {'nodes': nodes, 'edges': [{'from': a['id'], 'to': b['id']} for a, b in zip(nodes, nodes[1:])]}
     created_flow = request(
         '/api/v1/operations/workflow.create',
-        json={'workflow_data': {'name': 'Editorial steps', 'graph': graph, 'is_enabled': True}},
+        json={'workflow_data': {'name': 'Editorial steps', 'graph': graph}},
     )
     run = request(
         '/api/v1/operations/workflow.test',
