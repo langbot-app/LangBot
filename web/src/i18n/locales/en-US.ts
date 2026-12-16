@@ -6372,6 +6372,10 @@ const enUS = {
       startFrom: 'Start from',
       live: 'Really send requests and use tools',
       liveHint: 'Requests and tools really run, and may send or change things',
+      questionWaiting: 'Waiting for your answer…',
+      questionAnswer: 'Submit',
+      questionCancelled: 'Stopped',
+      questionChoose: 'Choose',
     },
     run: {
       status: {
@@ -6984,7 +6988,7 @@ const enUS = {
       timeoutHint: 'Without an answer it takes the “Other” branch',
       minutes: '{{count}} min',
       hours: '{{count}} h',
-      note: 'Platforms without buttons get a text to answer. Restarting LangBot ends the wait. Test runs take the first button.',
+      note: 'Platforms without buttons get a text to answer. Restarting LangBot ends the wait. Test runs show the buttons or form here and wait for you.',
     },
     ai: {
       title: 'Describe it to AI',

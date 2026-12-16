@@ -191,3 +191,123 @@ async def test_recent_history_excludes_other_sessions_and_returns_ten_turns():
             ]
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_interactive_test_run_waits_for_the_tester():
+    from langbot.pkg.api.http.service import workflow_run
+    from langbot.pkg.api.http.service.workflow import initial_graph
+
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    persistence = PersistenceManager(SimpleNamespace())
+    persistence.db = SimpleNamespace(get_engine=lambda: engine)
+    application = SimpleNamespace(persistence_mgr=persistence)
+    application.workflow_service = WorkflowService(application)
+    manager = request_context(permissions=frozenset({'runtime.operate', 'resource.manage'}))
+    graph = initial_graph()
+    graph['nodes'] += [
+        {
+            'id': 'pick',
+            'type': 'ask',
+            'name': 'Pick',
+            'config': {'text': 'Which one?', 'options': [{'id': 'a', 'label': 'Leave'}, {'id': 'b', 'label': 'Other'}]},
+        },
+        {
+            'id': 'form',
+            'type': 'ask',
+            'name': 'Form',
+            'config': {
+                'text': 'Fill in',
+                'mode': 'form',
+                'options': [{'id': 'ok', 'label': 'Submit'}],
+                'fields': [
+                    {'key': 'days', 'type': 'number', 'description': 'Days', 'required': True},
+                    {'key': 'reason', 'type': 'text', 'description': 'Reason'},
+                ],
+            },
+        },
+        {'id': 'done', 'type': 'reply', 'name': 'Done', 'config': {'text': '{{form.days}} days: {{form.reason}}'}},
+        {'id': 'other', 'type': 'reply', 'name': 'Other', 'config': {'text': 'other'}},
+    ]
+    graph['edges'] += [
+        {'from': 'start', 'to': 'pick'},
+        {'from': 'pick', 'to': 'form', 'branch': 'a'},
+        {'from': 'pick', 'to': 'other', 'branch': 'b'},
+        {'from': 'form', 'to': 'done', 'branch': 'ok'},
+    ]
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(
+                lambda conn: Base.metadata.create_all(
+                    conn,
+                    tables=[
+                        WorkspaceMetadata.__table__,
+                        Workflow.__table__,
+                        WorkflowExecution.__table__,
+                        WorkflowExecutionStep.__table__,
+                        WorkflowMemory.__table__,
+                        WorkflowVersion.__table__,
+                    ],
+                )
+            )
+            await connection.execute(
+                sa.insert(Workflow).values(uuid='wf', workspace_uuid='workspace', name='Ask', graph=initial_graph())
+            )
+        # Without opting in, a test still takes the first choice, as API callers expect.
+        simulated = await run_workflow(application, manager, 'wf', 'hi', graph=graph)
+        assert simulated['status'] == 'completed' and simulated['question'] is None
+
+        # Like a request, which binds its Workspace: the waiting run must bind its own.
+        async with persistence.tenant_scope('workspace'):
+            first = await run_workflow(application, manager, 'wf', 'hi', graph=graph, interactive=True)
+        assert first['status'] == 'waiting' and first['steps'] == []
+        question = first['question']
+        assert question['kind'] == 'choice' and [a['label'] for a in question['actions']] == ['Leave', 'Other']
+        # The buttons are shown, so the text does not repeat them.
+        assert first['replies'] == ['Which one?']
+        with pytest.raises(ValueError, match='buttons'):
+            await run_workflow(
+                application, manager, 'wf', '', answer={'interaction_id': question['interaction_id'], 'action_id': 'x'}
+            )
+        with pytest.raises(ValueError, match='no longer waiting'):
+            await run_workflow(
+                application, request_context('other'), 'wf', '', answer={'interaction_id': question['interaction_id']}
+            )
+
+        second = await run_workflow(
+            application, manager, 'wf', '', answer={'interaction_id': question['interaction_id'], 'action_id': 'a'}
+        )
+        assert second['status'] == 'waiting' and second['question']['kind'] == 'form'
+        assert [field['id'] for field in second['question']['fields']] == ['days', 'reason']
+        form = {'interaction_id': second['question']['interaction_id']}
+        with pytest.raises(ValueError, match='Days is required'):
+            await run_workflow(application, manager, 'wf', '', answer={**form, 'values': {'reason': 'trip'}})
+        with pytest.raises(ValueError, match='number'):
+            await run_workflow(application, manager, 'wf', '', answer={**form, 'values': {'days': 'two'}})
+
+        last = await run_workflow(
+            application, manager, 'wf', '', answer={**form, 'values': {'days': '2', 'reason': 'trip'}}
+        )
+        assert last['status'] == 'completed', last['error']
+        assert last['question'] is None and last['replies'][-1] == '2 days: trip'
+        assert [step['node_id'] for step in last['steps']] == ['start', 'pick', 'form', 'done']
+        assert [(item['role'], item['text']) for item in last['history']] == [
+            ('user', 'hi'),
+            ('bot', 'Which one?'),
+            ('user', 'Leave'),
+            ('bot', 'Fill in'),
+            ('user', 'Days: 2\nReason: trip'),
+            ('bot', '2 days: trip'),
+        ]
+
+        stopped = await run_workflow(application, manager, 'wf', 'hi', graph=graph, interactive=True)
+        cancelled = await run_workflow(
+            application,
+            manager,
+            'wf',
+            '',
+            answer={'interaction_id': stopped['question']['interaction_id'], 'cancel': True},
+        )
+        assert cancelled['status'] == 'cancelled' and not workflow_run._waiting
+    finally:
+        await engine.dispose()

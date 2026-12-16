@@ -171,6 +171,7 @@ Messages one person sends in one chat are handled one after another.
 ## Test runs and run history
 
 - **Test run** uses the steps currently on the canvas, including unsaved changes. Replies only show there and are not sent to any bot. Steps that ran turn green with their duration, skipped branches turn gray, and clicking a step shows its input and output.
+- At an **Ask a question** step, the test run pane shows its buttons or form and waits for your answer, then goes on; no answer in time takes "Other". You can't send a new message while it waits, and **Clear** stops the run.
 - Messages of one test conversation belong together: remembered values and chat history carry over until you press **Clear**. Nothing outside changes by default: requests other than GET and tools are simulated unless you turn on **Really send requests and use tools**.
 - With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, bot actions are simulated and never reach a platform.
 - The **Runs** tab lists every run with each step's input, output and errors.

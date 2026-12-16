@@ -6500,6 +6500,10 @@ const ptBR = {
       live: 'Enviar requisições e usar ferramentas de verdade',
       liveHint:
         'Requisições e ferramentas são executadas de verdade e podem enviar ou alterar coisas',
+      questionWaiting: 'Aguardando sua resposta…',
+      questionAnswer: 'Enviar',
+      questionCancelled: 'Interrompido',
+      questionChoose: 'Escolha',
     },
     run: {
       status: {
@@ -7123,7 +7127,7 @@ const ptBR = {
       timeoutHint: 'Sem resposta, segue pela ramificação “Outros”',
       minutes: '{{count}} min',
       hours: '{{count}} h',
-      note: 'Plataformas sem botões recebem um texto para responder. Reiniciar o LangBot encerra a espera. As execuções de teste seguem pelo primeiro botão.',
+      note: 'Plataformas sem botões recebem um texto para responder. Reiniciar o LangBot encerra a espera. As execuções de teste mostram aqui os botões ou o formulário e esperam sua resposta.',
     },
     ai: {
       title: 'Descreva para a IA',

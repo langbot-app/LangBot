@@ -57,6 +57,8 @@ class WorkflowRuntime:
     """While waiting for a person, let their other messages run."""
     idle: typing.Callable[[], typing.Any] | None = None
     """While waiting for a person, the bot is free for other events."""
+    ask_tester: typing.Callable[[dict, float], typing.Awaitable[dict]] | None = None
+    """In an interactive test run, show a question to the tester and wait for the answer."""
     handoff: dict | None = None
     test: bool = False
     simulate: bool = False

@@ -6012,6 +6012,10 @@ const zhHant = {
       startFrom: '從哪個起點開始',
       live: '真的傳送請求、使用工具',
       liveHint: '會真的執行，可能送出或改動內容',
+      questionWaiting: '等你回答…',
+      questionAnswer: '送出',
+      questionCancelled: '已停止',
+      questionChoose: '請選擇',
     },
     run: {
       status: {
@@ -6616,7 +6620,7 @@ const zhHant = {
       timeoutHint: '沒等到回答就走「其他」分支',
       minutes: '{{count}} 分鐘',
       hours: '{{count}} 小時',
-      note: '平台沒有按鈕時會發文字，讓使用者回覆。重啟 LangBot 會中斷等待。試執行預設選第一個按鈕。',
+      note: '平台沒有按鈕時會發文字，讓使用者回覆。重啟 LangBot 會中斷等待。試執行會在右側顯示按鈕或表單，等你回答。',
     },
     ai: {
       title: '用 AI 搭建',

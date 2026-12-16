@@ -6388,6 +6388,10 @@ const jaJP = {
       startFrom: '開始する起点',
       live: 'リクエストやツールを実際に実行',
       liveHint: '実際に実行され、送信や変更が起こることがあります',
+      questionWaiting: '回答を待っています…',
+      questionAnswer: '送信',
+      questionCancelled: '停止しました',
+      questionChoose: '選択してください',
     },
     run: {
       status: {
@@ -6992,7 +6996,7 @@ const jaJP = {
       timeoutHint: '回答がなければ「その他」へ進みます',
       minutes: '{{count}} 分',
       hours: '{{count}} 時間',
-      note: 'ボタン非対応では文字で質問します。LangBot の再起動で待機は終了します。テスト実行では最初のボタンを選びます。',
+      note: 'ボタン非対応では文字で質問します。LangBot の再起動で待機は終了します。テスト実行ではここにボタンやフォームを表示し、回答を待ちます。',
     },
     ai: {
       title: 'AI に作ってもらう',
