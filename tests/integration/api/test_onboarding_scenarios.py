@@ -13,6 +13,9 @@ from tests.integration.api.test_application_foundation import context
 from tests.integration.api.test_pipeline_bot_write_validation import write_foundation, writes  # noqa: F401
 
 
+@pytest.mark.onboarding
+@pytest.mark.contract('onboarding_journey')
+@pytest.mark.contract('onboarding_new_preset')
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'write_foundation', ['sqlite', pytest.param('postgres', marks=pytest.mark.postgres)], indirect=True
@@ -98,3 +101,28 @@ async def test_scenario_http_journey(writes, monkeypatch):  # noqa: F811
         async with ap.persistence_mgr.tenant_scope('workspace-a'):
             actual = await ap.pipeline_service.get_pipeline(context(), body['pipeline_uuid'])
             assert actual['extensions_preferences']['workspace_operations'] == []
+
+    # A new scenario is only a YAML file: flags alone give it nickname triggers,
+    # a group allowlist and knowledge-only tools, with no code naming it.
+    from langbot.pkg.api.http.service import onboarding
+
+    shipped = dict(onboarding.presets())
+    extra = {
+        **shipped['team-assistant'],
+        'id': 'qa-new-scenario',
+        'order': 99,
+        'knowledge_only': True,
+        'nickname_question': 'team_name',
+        'workspace_operations': None,
+    }
+    monkeypatch.setattr(onboarding, 'presets', lambda: {**shipped, 'qa-new-scenario': extra})
+    listing = await client.get(base, headers=headers)
+    assert [item['id'] for item in (await listing.get_json())['data']['scenarios']][-1] == 'qa-new-scenario'
+    body.update(answers={'team_name': 'Ops', 'purpose': 'Runbooks'}, group_session_ids=['group_7'])
+    preview = await post('qa-new-scenario', 'preview')
+    assert preview['message_policy']['trigger']['access-control']['whitelist'] == ['group_7']
+    assert preview['message_policy']['trigger']['group-respond-rules']['prefix'] == ['Ops']
+    assert preview['pipeline_config']['onboarding']['knowledge_only'] is True
+    assert not (await post('qa-new-scenario', 'apply'))['pipeline_created']
+    # Allowlisting groups stays limited to scenarios that declare it.
+    await post('companion', 'preview', 400)

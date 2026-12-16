@@ -11,7 +11,7 @@ highlights:
   - {en_US: 'In groups, replies only when @-mentioned', zh_Hans: 群里只在被 @ 时回复, zh_Hant: 群裡只在被 @ 時回覆, ja_JP: グループではメンションされたときだけ返信}
   - {en_US: Cannot change any LangBot settings, zh_Hans: 不能修改任何 LangBot 配置, zh_Hant: 不能修改任何 LangBot 設定, ja_JP: LangBot の設定は変更できません}
 chat_types: [person, group]
-requires: {owner_binding: false, knowledge_base: optional}
+requires: {owner_binding: false, knowledge_base: optional, group_allowlist: true}
 questions:
   - key: team_name
     type: text

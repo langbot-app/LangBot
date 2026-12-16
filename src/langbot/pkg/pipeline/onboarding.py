@@ -3,8 +3,9 @@
 
 def personal_owner(config: dict | None) -> str | None:
     marker = (config or {}).get('onboarding')
-    if isinstance(marker, dict) and marker.get('scenario') == 'personal-agent':
-        return marker.get('owner_bot_uuid')
+    # Any owner-only scenario marks its processor with the bot it belongs to.
+    if isinstance(marker, dict) and marker.get('owner_bot_uuid'):
+        return marker['owner_bot_uuid']
     return None
 
 

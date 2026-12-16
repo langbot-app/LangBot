@@ -94,6 +94,22 @@ jobs:
           name: shared-provider-concurrency-results
           path: shared-provider-concurrency-results.xml
           if-no-files-found: warn
+      # Quick Start is a core experience: every Core change re-checks the presets
+      # against the schemas they target and applies each one through the API.
+      - name: Check onboarding scenarios
+        run: |
+          uv run --no-sync pytest --required-suite onboarding \
+            tests/unit_tests/api/test_onboarding_presets.py \
+            'tests/integration/api/test_onboarding_scenarios.py::test_scenario_http_journey[sqlite]' \
+            -q --tb=short -rs --junitxml=onboarding-results.xml
+          python tools/verify_junit.py onboarding-results.xml
+      - name: Upload onboarding results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onboarding-results
+          path: onboarding-results.xml
+          if-no-files-found: warn
       - uses: ./.github/actions/build-lbctl
         id: lbctl
         with:

@@ -730,7 +730,11 @@ export function onboardingScenarios() {
       description: text('Answer questions for your team.'),
       highlights: [text('Uses team knowledge and reminders.')],
       chat_types: ['person', 'group'],
-      requires: { owner_binding: false, knowledge_base: 'optional' },
+      requires: {
+        owner_binding: false,
+        knowledge_base: 'optional',
+        group_allowlist: true,
+      },
       questions: [],
       capabilities,
     },

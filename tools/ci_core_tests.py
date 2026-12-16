@@ -110,10 +110,20 @@ def select_core_tests(paths, full, root):
         if path.is_absolute() or '..' in path.parts:
             return FULL
         name = path.as_posix()
+        # Everything the onboarding presets are validated against, plus the code that applies them.
         if name in {
             'plugins/Runner/LocalAgent/components/runner/default.yaml',
             'plugins/Runner/LocalAgent/manifest.yaml',
             'src/langbot/templates/metadata/pipeline/output.yaml',
+            'src/langbot/templates/default-message-policy.json',
+            'src/langbot/pkg/message_policy/schema.py',
+            'src/langbot/pkg/pipeline/extension_preferences.py',
+            'src/langbot/pkg/pipeline/onboarding.py',
+            'src/langbot/pkg/api/application/operation_docs.py',
+            'src/langbot/pkg/api/application/granted_operations.py',
+            'src/langbot/pkg/agent/runner/platform_tools.py',
+            'src/langbot/pkg/api/http/service/onboarding.py',
+            'src/langbot/pkg/api/http/controller/groups/onboarding.py',
         } or name.startswith('src/langbot/templates/onboarding/'):
             unit.add('tests/unit_tests/api/test_onboarding_presets.py')
             integration.add('tests/integration/api/test_onboarding_scenarios.py')

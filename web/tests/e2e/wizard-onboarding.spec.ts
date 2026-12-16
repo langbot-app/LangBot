@@ -1,6 +1,9 @@
 import { expect, Page, test } from '@playwright/test';
 
-import { installLangBotApiMocks } from './fixtures/langbot-api';
+import {
+  installLangBotApiMocks,
+  onboardingScenarios,
+} from './fixtures/langbot-api';
 
 const ok = (data: unknown) =>
   JSON.stringify({ code: 0, message: 'ok', data, timestamp: Date.now() });
@@ -286,4 +289,65 @@ test('a personal agent binds its owner and keeps the returned processor', async 
     created_pipeline_uuid: 'pipeline-personal',
     scenario_answers: { applied: true, owner_session_id: 'person_owner-1' },
   });
+});
+
+test('a scenario the wizard has never seen renders from its flags', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const text = (en: string) => ({ en_US: en, zh_Hans: en });
+  const unknown = {
+    id: 'qa-new-scenario',
+    order: 9,
+    label: text('Night shift'),
+    description: text('Answers while the team is away.'),
+    highlights: [text('Replies in chosen groups only.')],
+    chat_types: ['person', 'group'],
+    requires: {
+      owner_binding: false,
+      knowledge_base: 'optional',
+      group_allowlist: true,
+    },
+    questions: [
+      {
+        key: 'hours',
+        type: 'text',
+        required: true,
+        label: text('Office hours'),
+      },
+    ],
+    capabilities: { box: false, web_search: false, langbot_models: true },
+  };
+  await page.route('**/api/v1/onboarding/scenarios', async (route) => {
+    await route.fulfill({
+      contentType: 'application/json',
+      body: ok({ scenarios: [...onboardingScenarios(), unknown] }),
+    });
+  });
+  await page.route(
+    '**/api/v1/onboarding/scenarios/qa-new-scenario/preview',
+    async (route) => {
+      await route.fulfill({
+        contentType: 'application/json',
+        body: ok({
+          summary: [],
+          warnings: [],
+          pipeline_config: {},
+          extensions_preferences: { workspace_operations: [] },
+          message_policy: {
+            trigger: { 'group-respond-rules': { at: true, prefix: [] } },
+          },
+          pipeline_will_be_created: false,
+        }),
+      });
+    },
+  );
+  await scenarioDraft(page, 'qa-new-scenario', 4);
+  await page.goto('/wizard');
+  // Its question, the group allowlist it declares and the profile card.
+  await page.getByLabel('Office hours').fill('9-18');
+  await expect(page.getByText('Add group')).toBeVisible();
+  const profile = page.getByTestId('wizard-bot-profile');
+  await expect(profile).toContainText('Night shift');
+  await expect(profile).toContainText('Everyone');
 });

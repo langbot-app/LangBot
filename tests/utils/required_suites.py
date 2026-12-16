@@ -75,6 +75,15 @@ REQUIRED_CONTRACTS = {
         'shared_provider_concurrency',
     },
     'shared_provider_concurrency': {'shared_provider_concurrency'},
+    # Quick Start must keep working as Core grows: presets stay valid against the
+    # schemas they target, behaviour stays declared, and the journey still applies.
+    'onboarding': {
+        'onboarding_preset_contract',
+        'onboarding_preset_schema',
+        'onboarding_declared_behaviour',
+        'onboarding_journey',
+        'onboarding_new_preset',
+    },
     'security': {'debug_exec_absent', 'debug_route_absent'},
     'compiled_cli': {'cli_http'},
     'plugin_identity': {'dify_identity', 'n8n_identity', 'coze_identity', 'tbox_identity'},

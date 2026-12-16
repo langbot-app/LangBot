@@ -1,8 +1,11 @@
 import type { I18nObject } from '@/app/infra/entities/common';
 
-/** Scenario preset ids served by ``GET /api/v1/onboarding/scenarios``. */
-export type OnboardingScenarioId =
-  'personal-agent' | 'companion' | 'team-assistant' | 'customer-service';
+/**
+ * Scenario preset ids served by ``GET /api/v1/onboarding/scenarios``. Open on
+ * purpose: Core adds scenarios as YAML files and the wizard renders any of them
+ * from the flags below, never from a hard-coded id.
+ */
+export type OnboardingScenarioId = string;
 
 export interface OnboardingQuestion {
   key: string;
@@ -24,6 +27,8 @@ export interface OnboardingScenario {
   requires: {
     owner_binding: boolean;
     knowledge_base: 'none' | 'optional' | 'recommended';
+    /** The bot can be limited to chosen groups. */
+    group_allowlist?: boolean;
   };
   questions: OnboardingQuestion[];
   capabilities: { box: boolean; web_search: boolean; langbot_models: boolean };

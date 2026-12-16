@@ -301,7 +301,7 @@ export function scenarioRequest(
     ...(scenario.requires.owner_binding && value.owner_session_id
       ? { owner_session_id: value.owner_session_id }
       : {}),
-    ...(scenario.id === 'team-assistant' && value.group_session_ids?.length
+    ...(scenario.requires.group_allowlist && value.group_session_ids?.length
       ? { group_session_ids: value.group_session_ids }
       : {}),
     ...(scenario.requires.knowledge_base !== 'none' &&
@@ -548,7 +548,7 @@ export function StepScenarioSetup({
             );
           })}
 
-          {scenario.id === 'team-assistant' && (
+          {scenario.requires.group_allowlist && (
             <Field
               label={t('wizard.scenario.groupsLabel')}
               hint={t('wizard.scenario.groupsHint')}
@@ -616,7 +616,7 @@ export function StepScenarioSetup({
           {scenario.questions.length === 0 &&
             !scenario.requires.owner_binding &&
             !usesKnowledge &&
-            scenario.id !== 'team-assistant' && (
+            !scenario.requires.group_allowlist && (
               <p className="text-sm text-muted-foreground">
                 {t('wizard.scenario.noQuestions')}
               </p>

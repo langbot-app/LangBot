@@ -12,6 +12,7 @@ highlights:
   - {en_US: 'Short, plain-text replies like a real person', zh_Hans: 像真人一样用短句纯文本聊天, zh_Hant: 像真人一樣用短句純文字聊天, ja_JP: 人のように短いプレーンテキストで会話}
 chat_types: [person, group]
 requires: {owner_binding: false, knowledge_base: none}
+nickname_question: name_keyword
 questions:
   - key: persona
     type: textarea

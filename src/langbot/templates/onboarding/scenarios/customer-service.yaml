@@ -12,6 +12,7 @@ highlights:
   - {en_US: Content filter and rate limit on, zh_Hans: 开启敏感词过滤和限流, zh_Hant: 開啟敏感詞過濾和限流, ja_JP: 不適切語フィルターと利用制限を有効化}
 chat_types: [person, group]
 requires: {owner_binding: false, knowledge_base: recommended}
+knowledge_only: true
 questions:
   - key: business_name
     type: text

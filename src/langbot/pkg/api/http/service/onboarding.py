@@ -23,6 +23,28 @@ from .tenant import require_workspace_uuid
 RUNNER = 'plugin:langbot-team/LocalAgent/default'
 PUBLIC = ('id', 'order', 'label', 'description', 'highlights', 'chat_types', 'requires', 'questions')
 
+# What a preset may declare. Behaviour hangs off these flags, never off a preset id,
+# so a new scenario is a new YAML file and nothing else.
+REQUIRES = {'owner_binding', 'knowledge_base', 'group_allowlist'}
+FIELDS = {
+    'id',
+    'order',
+    'label',
+    'description',
+    'highlights',
+    'chat_types',
+    'requires',
+    'questions',
+    'prompt_template',
+    'runner_config',
+    'extensions',
+    'workspace_operations',
+    'output_misc',
+    'message_policy',
+    'knowledge_only',
+    'nickname_question',
+}
+
 
 @lru_cache
 def presets():
@@ -38,8 +60,8 @@ def fail(code, message):
 def select_operations(preset, catalog, grants):
     if not preset['workspace_operations']:
         return []
-    if preset['id'] != 'personal-agent' or not preset['requires']['owner_binding']:
-        raise ValueError('Workspace operations require a personal agent')
+    if not preset['requires']['owner_binding']:
+        raise ValueError('Workspace operations require an owner-only scenario')
     levels = ['read', 'write', 'dangerous']
     allowed = levels[: levels.index(preset['workspace_operations']['max_risk']) + 1]
     return [op for op in catalog if op['grantable'] and op['id'] in grants and op['risk'] in allowed]
@@ -132,7 +154,9 @@ class OnboardingService:
         if personal and not session(owner_session_id, 'person'):
             fail('owner_session_required', 'Select the owner’s private test conversation.')
         groups = group_session_ids or []
-        if groups and (scenario_id != 'team-assistant' or not all(session(item, 'group') for item in groups)):
+        if groups and (
+            not preset['requires'].get('group_allowlist') or not all(session(item, 'group') for item in groups)
+        ):
             fail('invalid_group_sessions', 'Select concrete team group sessions.')
         inputs = {}
         for question in preset['questions']:
@@ -163,7 +187,7 @@ class OnboardingService:
             language if language in template else await get_workspace_language(self.ap, require_workspace_uuid(context))
         )
         config = deepcopy(pipeline['config'])
-        config.setdefault('onboarding', {})['knowledge_only'] = scenario_id == 'customer-service'
+        config.setdefault('onboarding', {})['knowledge_only'] = preset.get('knowledge_only', False) is True
         ai = config.setdefault('ai', {})
         ai['runner'] = {**(ai.get('runner') or {}), 'id': RUNNER}
         local = ai.setdefault('runner_config', {}).setdefault(RUNNER, {})
@@ -268,7 +292,7 @@ class OnboardingService:
             policy['trigger']['access-control'].update(
                 mode='whitelist', whitelist=[owner_session_id] if personal else groups
             )
-        keyword = inputs.get('name_keyword')
+        keyword = inputs.get(preset['nickname_question']) if preset.get('nickname_question') else ''
         policy['trigger']['group-respond-rules'].update(
             at=True, prefix=[keyword] if keyword else [], regexp=[], random=0.0
         )
@@ -346,6 +370,11 @@ class OnboardingService:
             language,
         )
         locale = result.pop('locale')
+        preset = presets()[scenario_id]
+        personal = preset['requires']['owner_binding']
+        nickname = (
+            (answers.get(preset['nickname_question'], '') or '').strip() if preset.get('nickname_question') else ''
+        )
         created = result['pipeline_will_be_created']
         target = pipeline_uuid
         data = {'config': result['pipeline_config'], 'extensions_preferences': result['extensions_preferences']}
@@ -359,7 +388,7 @@ class OnboardingService:
                 context,
                 {**data, 'extensions_preferences': {**data['extensions_preferences'], 'workspace_operations': []}},
             )
-        elif scenario_id != 'personal-agent':
+        elif not personal:
             await self.ap.pipeline_service.update_pipeline(context, target, data)
         await self.ap.bot_service.update_bot(
             context,
@@ -371,11 +400,11 @@ class OnboardingService:
                     pipeline_uuid,
                     target,
                     presets()[scenario_id]['chat_types'],
-                    answers.get('name_keyword', '').strip() if scenario_id == 'companion' else '',
+                    nickname,
                 ),
             },
         )
-        if scenario_id == 'personal-agent':
+        if personal:
             owner = owner_session_id.removeprefix('person_')
             admins = await self.ap.bot_service.get_bot_admins(context, bot_uuid)
             if not any(admin['launcher_type'] == 'person' and admin['launcher_id'] == owner for admin in admins):

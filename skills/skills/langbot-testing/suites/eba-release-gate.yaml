@@ -9,7 +9,7 @@ tags:
   - wizard
   - release-gate
 cases:
-  - wizard-scenario-routing
+  - wizard-onboarding-scenarios
   - wizard-runner-marketplace-catalog
   - agent-runner-health-visibility
   - bot-event-routing-product-flow
