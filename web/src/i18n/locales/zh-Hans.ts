@@ -5500,6 +5500,16 @@ const zhHans = {
     connecting: '正在连接微信服务...',
     waitingForScan: '等待扫码中',
     retry: '重试',
+    enterVerifyCode: '输入手机上显示的数字',
+    verifyCodeHint:
+      '扫码后，微信会在手机上显示一组数字，请在这里输入以继续连接',
+    verifyCodePlaceholder: '数字',
+    verifySubmit: '继续连接',
+    verifying: '正在验证...',
+    verifyCodeWrong: '数字不匹配，请重新输入手机上显示的数字',
+    verifyCodeInvalid: '请输入手机上显示的数字',
+    verifyCodeBlocked: '多次输入错误，请稍后重新扫码',
+    verifyCodeRequired: '微信要求输入手机上显示的数字，请重新扫码',
   },
   dingtalk: {
     createApp: '一键创建钉钉应用',

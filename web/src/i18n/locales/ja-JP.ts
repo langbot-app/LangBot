@@ -5855,6 +5855,19 @@ const jaJP = {
     connecting: 'WeChatサービスに接続中...',
     waitingForScan: 'スキャン待ち',
     retry: '再試行',
+    enterVerifyCode: 'スマートフォンに表示された数字を入力',
+    verifyCodeHint:
+      'スキャン後、WeChat がスマートフォンに数字を表示します。ここに入力して接続を続けてください。',
+    verifyCodePlaceholder: '数字',
+    verifySubmit: '続行',
+    verifying: '確認中...',
+    verifyCodeWrong:
+      '数字が一致しません。スマートフォンに表示された数字をもう一度入力してください。',
+    verifyCodeInvalid: 'スマートフォンに表示された数字を入力してください',
+    verifyCodeBlocked:
+      '入力ミスが多すぎます。しばらくしてから再度スキャンしてください。',
+    verifyCodeRequired:
+      'WeChat がスマートフォンに表示された数字を求めています。もう一度スキャンしてください。',
   },
   dingtalk: {
     createApp: 'ワンクリックでDingTalkアプリ作成',

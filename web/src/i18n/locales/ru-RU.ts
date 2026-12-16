@@ -5873,6 +5873,19 @@ const ruRU = {
     connecting: 'Подключение к сервису WeChat...',
     waitingForScan: 'Ожидание сканирования',
     retry: 'Повторить',
+    enterVerifyCode: 'Введите число с экрана телефона',
+    verifyCodeHint:
+      'После сканирования WeChat показывает число на телефоне. Введите его здесь, чтобы продолжить.',
+    verifyCodePlaceholder: 'Число',
+    verifySubmit: 'Продолжить',
+    verifying: 'Проверка...',
+    verifyCodeWrong:
+      'Число не совпадает. Введите число с экрана телефона ещё раз.',
+    verifyCodeInvalid: 'Введите число с экрана телефона',
+    verifyCodeBlocked:
+      'Слишком много неверных попыток. Отсканируйте код позже.',
+    verifyCodeRequired:
+      'WeChat запросил число с экрана телефона. Отсканируйте код снова.',
   },
   dingtalk: {
     createApp: 'Создать приложение DingTalk в один клик',

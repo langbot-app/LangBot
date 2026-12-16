@@ -5812,6 +5812,17 @@ const viVN = {
     connecting: 'Đang kết nối tới dịch vụ WeChat...',
     waitingForScan: 'Đang chờ quét mã',
     retry: 'Thử lại',
+    enterVerifyCode: 'Nhập số hiển thị trên điện thoại',
+    verifyCodeHint:
+      'Sau khi quét, WeChat hiển thị một dãy số trên điện thoại. Nhập vào đây để tiếp tục.',
+    verifyCodePlaceholder: 'Số',
+    verifySubmit: 'Tiếp tục',
+    verifying: 'Đang xác minh...',
+    verifyCodeWrong: 'Số không khớp. Hãy nhập lại số hiển thị trên điện thoại.',
+    verifyCodeInvalid: 'Hãy nhập số hiển thị trên điện thoại',
+    verifyCodeBlocked: 'Nhập sai quá nhiều lần. Hãy quét lại sau.',
+    verifyCodeRequired:
+      'WeChat yêu cầu số hiển thị trên điện thoại. Hãy quét lại.',
   },
   dingtalk: {
     createApp: 'Tạo ứng dụng DingTalk chỉ với một lần nhấp',

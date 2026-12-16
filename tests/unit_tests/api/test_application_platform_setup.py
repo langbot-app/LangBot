@@ -56,7 +56,7 @@ def ap(monkeypatch):
 @pytest.mark.asyncio
 async def test_catalog_covers_all_credential_flows_and_checks_permission_before_start(ap):
     api = ApplicationAPI(ap, operations=operations())
-    assert len(api.operation_catalog()) == 21
+    assert len(api.operation_catalog()) == 22
     assert {op['permission'] for op in api.operation_catalog()} == {'resource.manage'}
     viewer = dataclasses.replace(
         context(), workspace=WorkspaceContext('workspace-a', 'membership-a', 'viewer', frozenset())
@@ -324,3 +324,102 @@ async def test_zalo_login_rejects_untrusted_qr_and_expired_session(monkeypatch):
         await login.start()
     assert await login.poll('key') == {'status': 'expired'}
     assert await login.poll('key') == {'status': 'success', 'token': '123:test'}
+
+
+@pytest.mark.asyncio
+async def test_weixin_login_waits_for_the_phone_verify_code(ap, monkeypatch):
+    """WeChat may show a number on the phone; the login waits for it and retries on a wrong one."""
+    import langbot.libs.openclaw_weixin_api.client as weixin_client
+    from langbot.libs.openclaw_weixin_api.types import LoginResult
+
+    seen_codes = []
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def login(self, *, on_qrcode, on_verify_code, **_kwargs):
+            on_qrcode('data:qr', 'https://qr.test/qr')
+            seen_codes.append(await on_verify_code(False))
+            seen_codes.append(await on_verify_code(True))
+            return LoginResult(token='token-a', base_url='https://ilink.test', account_id='bot-a')
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(weixin_client, 'OpenClawWeixinClient', FakeClient)
+    ap.logger = Mock()
+    service = get_credential_setup(ap)
+    api = ApplicationAPI(ap, operations=operations())
+    ctx = context()
+
+    started = await service.weixin_start(ctx)
+    sid = started['session_id']
+    store = inspect.getclosurevars(service.weixin_status).nonlocals['_weixin_login_sessions']
+
+    async def wait_status(expected):
+        for _ in range(100):
+            if store[sid]['status'] == expected:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(store[sid]['status'])
+
+    await wait_status('need_verify_code')
+    assert await service.weixin_status(sid, ctx) == {
+        'status': 'need_verify_code',
+        'qr_data_url': 'data:qr',
+        'expire_at': store[sid]['expire_at'],
+        'verify_code_retry': False,
+    }
+    for bad in ('', ' ', '12a4', '1' * 13):
+        with pytest.raises(CredentialSetupError) as exc:
+            await service.weixin_verify(sid, bad, ctx)
+        assert exc.value.status_code == 400
+    foreign = dataclasses.replace(ctx, principal=PrincipalContext(PrincipalType.ACCOUNT, account_uuid='account-b'))
+    with pytest.raises(CredentialSetupError) as exc:
+        await service.weixin_verify(sid, '1234', foreign)
+    assert exc.value.status_code == 404
+
+    assert await service.weixin_verify(sid, ' 1234 ', ctx) == {'status': 'verifying'}
+    with pytest.raises(CredentialSetupError) as exc:
+        await service.weixin_verify(sid, '1234', ctx)
+    assert exc.value.status_code == 409
+
+    await wait_status('need_verify_code')
+    assert (await service.weixin_status(sid, ctx))['verify_code_retry'] is True
+    await api.execute('platform.setup.weixin.verify', ctx, {'session_id': sid, 'verify_code': '5678'})
+
+    await store[sid]['task']
+    result = await service.weixin_status(sid, ctx)
+    assert result['status'] == 'success'
+    assert result['token'] == 'token-a'
+    assert seen_codes == ['1234', '5678']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reason', ['blocked', 'required'])
+async def test_weixin_login_reports_verify_code_failures_as_codes(ap, monkeypatch, reason):
+    import langbot.libs.openclaw_weixin_api.client as weixin_client
+    from langbot.libs.openclaw_weixin_api.types import VerifyCodeError
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def login(self, *, on_qrcode, **_kwargs):
+            on_qrcode('data:qr', 'https://qr.test/qr')
+            await asyncio.sleep(0.6)
+            raise VerifyCodeError('stopped', reason=reason)
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(weixin_client, 'OpenClawWeixinClient', FakeClient)
+    ap.logger = Mock()
+    service = get_credential_setup(ap)
+    started = await service.weixin_start(context())
+    store = inspect.getclosurevars(service.weixin_status).nonlocals['_weixin_login_sessions']
+    await store[started['session_id']]['task']
+    result = await service.weixin_status(started['session_id'], context())
+    assert result['status'] == 'error'
+    assert result['error'] == f'verify_code_{reason}'

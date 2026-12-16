@@ -5496,6 +5496,16 @@ const zhHant = {
     connecting: '正在連接微信服務...',
     waitingForScan: '等待掃碼中',
     retry: '重試',
+    enterVerifyCode: '輸入手機上顯示的數字',
+    verifyCodeHint:
+      '掃碼後，微信會在手機上顯示一組數字，請在這裡輸入以繼續連線',
+    verifyCodePlaceholder: '數字',
+    verifySubmit: '繼續連線',
+    verifying: '正在驗證...',
+    verifyCodeWrong: '數字不符，請重新輸入手機上顯示的數字',
+    verifyCodeInvalid: '請輸入手機上顯示的數字',
+    verifyCodeBlocked: '多次輸入錯誤，請稍後重新掃碼',
+    verifyCodeRequired: '微信要求輸入手機上顯示的數字，請重新掃碼',
   },
   dingtalk: {
     createApp: '一鍵建立釘釘應用',
