@@ -1,0 +1,75 @@
+tools/profiles/profile.schema.json
+  s_e27ad828acf609::t_7094b35917f5ba 64
+tools/cases/mixed.py
+  s_e27ad828acf609::t_7094b35917f5ba 180,185
+  s_e27ad828acf609::t_4c87485c40d882 263-265
+tools/runners/ci_engine.py
+  s_e27ad828acf609::t_7094b35917f5ba 156-177,202,208,210-214,246-249,359,361,377-379,579,660,686-690,725
+.github/workflows/opensandbox-mixload.yml
+  s_e27ad828acf609::t_b6bc3c8fb69851 92-94,152,159-161
+  s_e27ad828acf609::t_b773a00e75a578 1-91,95-151,153-158,162-186
+tools/capabilities/mixload_cases.py
+  s_e27ad828acf609::t_7094b35917f5ba 33-34,178,180
+tools/tests/test_mixload_cases.py
+  s_e27ad828acf609::t_ca6c883b2d80b5 61-64,96
+.github/actions/classify-test-changes/classify.py
+  s_e27ad828acf609::t_b6bc3c8fb69851 164-165
+tools/runners/regression_ci.py
+  s_e27ad828acf609::t_7094b35917f5ba 59,135-136,143
+tools/capabilities/traffic.py
+  s_e27ad828acf609::t_7094b35917f5ba 209-212,222,225-227,493-495
+  s_e27ad828acf609::t_4c87485c40d882 213-221,223-224
+.github/workflows/daily-endurance.yml
+  s_e27ad828acf609::t_5808c59357d025 10,12,143-150,152,455,468,622,740,966,1246,1293,1397,1403,1469,1484,1493-1494,1498,1515-1516,1527-1529
+tools/capabilities/report.py
+  s_e27ad828acf609::t_bc32ecd702f385 136-137,148
+  s_e27ad828acf609::t_ca6c883b2d80b5 182,184,208,213-218
+  s_e27ad828acf609::t_f7c2b8b19f6179 183,209-212
+tools/runners/profiled_mixload.py
+  s_e27ad828acf609::t_7094b35917f5ba 107,109,395
+tools/runners/suite_engine.py
+  s_e27ad828acf609::t_7094b35917f5ba 577-578
+  s_e27ad828acf609::t_4c87485c40d882 201-203
+tools/ci_core_tests.py
+  s_e27ad828acf609::t_b6bc3c8fb69851 386
+  s_e27ad828acf609::t_68ce55ddc219e5 380-385
+tools/runners/regression_traffic.py
+  s_e27ad828acf609::t_7094b35917f5ba 53
+tools/runners/opensandbox_ci.py
+  s_e27ad828acf609::t_6bd662c37382e7 1-100
+tools/tests/test_regression_mixed.py
+  s_e27ad828acf609::t_ca6c883b2d80b5 212-221
+tools/tests/test_regression_ci.py
+  s_e27ad828acf609::t_5808c59357d025 1137
+  s_e27ad828acf609::t_ca6c883b2d80b5 1154-1161,1172,1637
+tools/base/env.py
+  s_e27ad828acf609::t_7094b35917f5ba 205,208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a9498375604baef1242e8e718bae09d8d6dde44f",
+  "prompts": {},
+  "sessions": {
+    "s_e27ad828acf609": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27775-15f6-7c02-b5c5-8211c1688fc4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4c87485c40d882": 19,
+    "t_5808c59357d025": 19,
+    "t_68ce55ddc219e5": 19,
+    "t_6bd662c37382e7": 19,
+    "t_7094b35917f5ba": 18,
+    "t_b6bc3c8fb69851": 19,
+    "t_b773a00e75a578": 19,
+    "t_bc32ecd702f385": 19,
+    "t_ca6c883b2d80b5": 19,
+    "t_f7c2b8b19f6179": 19
+  }
+}
