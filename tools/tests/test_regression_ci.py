@@ -769,6 +769,9 @@ class MixedScheduleTest(unittest.TestCase):
         for name in ('endurance', 'postgres-endurance'):
             job = workflow['jobs'][name]
             step = next(s for s in job['steps'] if s.get('id') == 'execute')
+            lane = 'daily' if name == 'endurance' else 'daily-pg'
+            paths = [s.get('with', {}).get('path', '') for s in job['steps'] if 'upload-artifact' in s.get('uses', '')]
+            self.assertIn(f'.qa/{lane}/mixed/run/gate/suite/*/box-rss.jsonl', '\n'.join(paths))
             self.assertEqual(
                 step['env']['EXTENDED_LOAD'], "${{ github.event_name == 'schedule' || inputs.extended_load }}"
             )
@@ -776,7 +779,7 @@ class MixedScheduleTest(unittest.TestCase):
             for extended in ('true', 'false'):
                 with self.subTest(job=name, extended=extended), tempfile.TemporaryDirectory() as folder:
                     root = Path(folder)
-                    script = 'uv() { echo "$@" >> calls; }\n' + step['run']
+                    script = 'uv() { echo "${LANGBOT_QA_BOX_RSS_SHADOW:-off} $@" >> calls; }\n' + step['run']
                     env = dict(os.environ, WORKLOAD='all', EXTENDED_LOAD=extended)
                     subprocess.run(['bash', '-ec', script], cwd=root, env=env, check=True)
                     calls = [line.split() for line in (root / 'calls').read_text().splitlines()]
@@ -784,6 +787,7 @@ class MixedScheduleTest(unittest.TestCase):
                     self.assertEqual(len(calls), 3 if name == 'endurance' else 2)
                     for call in calls:
                         selected = 'endurance' in call and extended == 'true'
+                        self.assertEqual(call[0], extended if 'endurance' in call else 'off')
                         self.assertEqual('--load-profile' in call, selected)
                         self.assertEqual('--budget-seconds' in call, selected)
                         if selected:

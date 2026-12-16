@@ -75,3 +75,15 @@ The workflow selects artifacts per database, including partial reruns. Hosted co
 The report warns about unmet target RPS even when the relative comparison passes. It reports short-phase GC changes separately because one collection can cross a phase boundary. A legacy baseline without any process GC counters produces a warning. A missing candidate counter or a counter reset invalidates the comparison.
 
 A rolling comparison can miss gradual degradation. To freeze a reference or change the workload, set the repository variable `DAILY_PERFORMANCE_BASELINE_RUN_ID` to an earlier completed scheduled Daily from the default branch with passing mixed evidence on both databases. This overrides rolling selection. The run must remain in the latest 50 completed scheduled runs with unexpired artifacts. Clear the pin after a successful comparison to return to the rolling baseline.
+
+### Docker Box RSS comparison during the observation period
+
+Scheduled and extended untraced mixed runs on SQLite and PostgreSQL record two measurements in parallel. The existing three-second process-tree peak and cooldown checks still decide the job and baseline eligibility. A failed peak check still blocks promotion. Core, Runtime, container checks and load generation are unchanged.
+
+The second measurement reads only the Box process tree from Linux procfs once per second. Each phase stores `box-rss.jsonl` beside `resources.jsonl`. To collect it locally, set `LANGBOT_QA_BOX_RSS_SHADOW=true` on the Docker Endurance run. Compare the two artifacts with the same command above. The job summary and the `box_rss_shadow` section of each database report show what the proposed rule would have decided.
+
+- During load, including drain, compare the largest mean of 30 consecutive one-second samples. Move the window forward one sample at a time. Reuse the existing median over the final 30 seconds of cooldown.
+- A rise above 10% in either sustained or cooldown RSS gives `REGRESSION`. If only a raw peak rises above 10% at either cadence, the result is `WARN`. Inspect the recorded peak time, process count and root RSS to distinguish a larger Box process from overlapping CLI children.
+- `NO_BASELINE` means the reference lacks one-second evidence. Keep the candidate measurements for the next comparison. Missing candidate data, gaps, invalid timestamps, a changed process identity or an incompatible primary comparison give `INCOMPLETE`. Never substitute the old three-second samples.
+
+The mixed job's observation table shows current peaks and the highest 30 s mean even when a plugin or workload change prevents comparison. The additional verdict is advisory. Review disagreements on both databases before switching gates. Use the explicit pin to hold a known reference while investigating a shadow-only change.

@@ -11,6 +11,7 @@ import unittest
 import yaml
 
 from tools.capabilities.endurance_baseline import compare_endurance
+from tools.capabilities.report import _mixed_phase_metrics
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = yaml.safe_load((REPO / '.github/workflows/daily-endurance.yml').read_text())['jobs']
@@ -94,12 +95,23 @@ def prepare(root, identity, *, count=180, elapsed=910, latency=5, gc=1, peak=100
         samples.append(
             dict(
                 phase='load' if t < elapsed else 'cooldown',
+                time=1000 + t,
                 elapsed=t,
                 health={'core': health},
-                targets={name: {'rss_bytes': rss} for name in ('core', 'runtime', 'box')},
+                targets={name: {'rss_bytes': rss, 'pid': 7, 'start_ticks': 42} for name in ('core', 'runtime', 'box')},
             )
         )
     write(directory / 'resources.jsonl', samples)
+
+
+def box_samples(root, values):
+    path = root / 'gate/suite/mixed-pressure/box-rss.jsonl'
+    rows = [
+        dict(time=1000 + t, pid=7, start_ticks=42, rss_bytes=rss, root_rss_bytes=70, processes=2)
+        for t, rss in enumerate(values)
+    ]
+    write(path, rows)
+    return path, rows
 
 
 class DailyBaselineTests(unittest.TestCase):
@@ -116,6 +128,144 @@ class DailyBaselineTests(unittest.TestCase):
 
     def compare(self, *, hosted=False):
         return compare_endurance(self.before, self.after, backend='postgresql', profile=self.profile, hosted=hosted)
+
+    def test_box_shadow_first_run_and_rolling_window_exclude_startup_and_cooldown(self):
+        # A 30 s plateau straddles the boundary between two disjoint windows.
+        path, rows = box_samples(self.after, [100] * 105 + [120] * 30 + [100] * 775 + [999] * 90)
+        write(path, [dict(rows[0], time=999, rss_bytes=999), *rows])
+        result = self.compare()
+        self.assertTrue(result['passed'])
+        shadow = result['box_rss_shadow']
+        self.assertFalse(shadow['enforced'])
+        self.assertEqual(shadow['status'], 'NO_BASELINE')
+        sample = shadow['phases']['mixed-pressure']['candidate']
+        self.assertEqual((sample['max_30s_mean_bytes'], sample['samples']), (120, 910))
+        self.assertEqual((sample['peak_elapsed_seconds'], sample['peak_processes']), (105, 2))
+        self.assertEqual(sample['window_end_seconds'], 134)
+        box_samples(self.before, [100] * 910)
+        paired = self.compare()
+        self.assertEqual(paired['box_rss_shadow']['status'], 'REGRESSION')
+        self.assertEqual(paired['status'], 'PASS')
+        self.assertEqual(paired['metrics'], result['metrics'])
+        self.assertEqual(paired['regressions'], [])
+
+    def test_box_shadow_preserves_legacy_spike_failure_and_cooldown(self):
+        box_samples(self.before, [100] * 910)
+        # A single 400 sample brings the mean to exactly 110. The limit is strictly greater than 10%.
+        box_samples(self.after, [100] * 60 + [400] + [100] * 849)
+        result = self.compare()
+        self.assertTrue(result['passed'])
+        self.assertEqual(result['box_rss_shadow']['status'], 'WARN')
+        self.assertEqual(result['box_rss_shadow']['phases']['mixed-pressure']['sampled_peak_change_ratio'], 3)
+        path = self.phase / 'resources.jsonl'
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        rows[12]['targets']['box']['rss_bytes'] = 400
+        write(path, rows)
+        result = self.compare()
+        self.assertEqual(result['status'], 'REGRESSION')
+        self.assertEqual(result['box_rss_shadow']['status'], 'WARN')
+        self.assertEqual(result['box_rss_shadow']['phases']['mixed-pressure']['sustained_change_ratio'], 0.10)
+        for row in rows:
+            if row['phase'] == 'cooldown':
+                row['targets']['box']['rss_bytes'] = 115
+        write(path, rows)
+        result = self.compare()
+        self.assertEqual(result['status'], 'REGRESSION')
+        self.assertEqual(result['box_rss_shadow']['status'], 'REGRESSION')
+
+    def test_box_shadow_never_fills_gaps_or_mixes_processes(self):
+        box_samples(self.before, [100] * 910)
+        path, rows = box_samples(self.after, [100] * 910)
+        self.assertEqual(self.compare()['box_rss_shadow']['status'], 'PASS')
+        for bad in [
+            rows[:29],
+            rows[2:],
+            rows[:-2],
+            rows[:50] + rows[51:],
+            rows[:50] + rows[49:],
+            [*rows[:50], dict(rows[50], start_ticks=43), *rows[51:]],
+            [*rows[:50], dict(rows[50], error='private value'), *rows[51:]],
+            [*rows[:50], dict(rows[50], rss_bytes=float('inf')), *rows[51:]],
+        ]:
+            write(path, bad)
+            result = self.compare()
+            self.assertEqual(result['box_rss_shadow']['status'], 'INCOMPLETE')
+            self.assertTrue(result['passed'])
+            self.assertNotIn('private value', json.dumps(result, allow_nan=False))
+        path.write_text('not json')
+        self.assertEqual(self.compare()['box_rss_shadow']['status'], 'INCOMPLETE')
+        path.unlink()
+        self.assertEqual(self.compare()['box_rss_shadow']['status'], 'INCOMPLETE')
+
+    def test_box_shadow_incomplete_reference_is_distinct_from_first_use(self):
+        box_samples(self.after, [100] * 910)
+        box_samples(self.before, [100] * 29)
+        result = self.compare()
+        self.assertTrue(result['passed'])
+        item = result['box_rss_shadow']['phases']['mixed-pressure']
+        self.assertEqual(item['status'], 'INCOMPLETE')
+        self.assertIn('baseline', item['reason'])
+        self.assertEqual(item['candidate']['samples'], 910)
+
+    def test_box_shadow_uses_only_complete_windows_and_one_process_identity(self):
+        from tools.capabilities.box_rss_shadow import InvalidSample, measure_box_rss
+
+        summary = self.phase / 'summary.json'
+        for seconds in (29, 30, 31):
+            write(summary, {'load_elapsed_seconds': seconds})
+            box_samples(self.after, [100] * (seconds - 1) + [130])
+            if seconds < 30:
+                with self.assertRaises(InvalidSample):
+                    measure_box_rss(self.phase)
+            else:
+                self.assertEqual(measure_box_rss(self.phase)['max_30s_mean_bytes'], 101)
+        reference = self.phase / 'resources.jsonl'
+        rows = [json.loads(line) for line in reference.read_text().splitlines()]
+        rows[1]['targets']['box']['pid'] += 1
+        write(reference, rows)
+        with self.assertRaisesRegex(InvalidSample, 'process changed'):
+            measure_box_rss(self.phase)
+
+    def test_daily_observations_show_both_measurements_without_a_comparable_run(self):
+        phase = {'name': 'mixed-pressure'}
+        label = 'Box highest 30 s mean RSS (MiB, shadow)'
+        self.assertNotIn(label, _mixed_phase_metrics(self.phase.parent, phase))
+        path, _ = box_samples(self.after, [100 * 2**20] * 909 + [130 * 2**20])
+        metrics = _mixed_phase_metrics(self.phase.parent, phase)
+        self.assertIn('Box 3 s peak RSS (MiB)', metrics)
+        self.assertEqual(metrics['Box 1 s peak RSS (MiB)'], '130.00')
+        self.assertEqual(metrics[label], '101.00')
+        path.write_text('{')
+        self.assertEqual(_mixed_phase_metrics(self.phase.parent, phase)['Box RSS shadow evidence'], 'INCOMPLETE')
+
+    def test_box_shadow_cannot_override_an_incompatible_workload(self):
+        for root in (self.before, self.after):
+            box_samples(root, [100] * 910)
+        path = self.phase.parent / 'workload.json'
+        write(path, {**json.loads(path.read_text()), 'mock_scenarios_sha256': 'different'})
+        result = self.compare()
+        self.assertEqual(result['status'], 'INCOMPLETE')
+        self.assertEqual(result['box_rss_shadow']['status'], 'INCOMPLETE')
+        self.assertFalse(result['box_rss_shadow']['phases'])
+
+    def test_box_shadow_anchors_identity_when_a_child_exits_during_legacy_cpu_sampling(self):
+        for root in (self.before, self.after):
+            box_samples(root, [100] * 910)
+        path = self.phase / 'resources.jsonl'
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        for i in (0, 10):
+            rows[i]['targets']['box'] = {'rss_bytes': 100}
+        write(path, rows)
+        self.assertEqual(self.compare()['box_rss_shadow']['status'], 'PASS')
+        for change in ({'pid': 7}, {'pid': 8, 'start_ticks': 42}):
+            rows[10]['targets']['box'] = dict(rss_bytes=100, **change)
+            write(path, rows)
+            self.assertEqual(self.compare()['box_rss_shadow']['status'], 'INCOMPLETE')
+        for row in rows:
+            row['targets']['box'] = {'rss_bytes': 100}
+        write(path, rows)
+        self.assertEqual(self.compare()['box_rss_shadow']['status'], 'INCOMPLETE')
+        self.assertTrue(self.compare()['passed'])
 
     def test_observe_cannot_hide_delivery_throughput_tail_memory_gc_or_sustained_regressions(self):
         self.assertTrue(self.compare()['passed'])
@@ -224,6 +374,8 @@ class DailyBaselineTests(unittest.TestCase):
             self.assertEqual(self.compare()['status'], 'INCOMPLETE')
 
     def test_cli_resolves_extracted_daily_layout_and_nonzero_verdict(self):
+        box_samples(self.before, [100] * 910)
+        box_samples(self.after, [121] * 910)
         report = self.temp / 'result.json'
         command = [
             sys.executable,
@@ -244,6 +396,9 @@ class DailyBaselineTests(unittest.TestCase):
         (self.temp / 'staging').rename(dest)
         result = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn('shadow only · REGRESSION', result.stdout)
+        self.assertIn('+21.0%', result.stdout)
+        self.assertEqual(json.loads(report.read_text())['box_rss_shadow']['status'], 'REGRESSION')
         (dest / 'gate/suite/mixed-pressure/resources.jsonl').unlink()
         result = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)

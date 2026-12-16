@@ -192,7 +192,7 @@ jobs:
               load_args+=(--load-profile tools/profiles/nightly-pressure.json --budget-seconds 2400)
             fi
             set +e
-            uv run --no-sync python -m tools.runners.regression_ci \
+            LANGBOT_QA_BOX_RSS_SHADOW="$EXTENDED_LOAD" uv run --no-sync python -m tools.runners.regression_ci \
               --suite endurance "${load_args[@]}" --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily/mixed/run
             mixed_rc=$?
             set -e
@@ -419,6 +419,7 @@ jobs:
             .qa/daily/mixed/run/perf/runs.jsonl
             .qa/daily/*/run/gate/suite/*/requests.jsonl
             .qa/daily/*/run/gate/suite/*/resources.jsonl
+            .qa/daily/mixed/run/gate/suite/*/box-rss.jsonl
             .qa/daily/*/run/gate/suite/profile.json
             .qa/daily/*/run/gate/suite/workload.json
             .qa/daily/*/run/gate/suite/cycles.json
@@ -802,7 +803,7 @@ jobs:
             load_args+=(--load-profile tools/profiles/nightly-pressure.json --budget-seconds 2400)
           fi
           set +e
-          uv run --no-sync python -m tools.runners.regression_ci \
+          LANGBOT_QA_BOX_RSS_SHADOW="$EXTENDED_LOAD" uv run --no-sync python -m tools.runners.regression_ci \
             --suite endurance "${load_args[@]}" \
             --database-url "postgresql+asyncpg://${PG_USER}:${PG_PASSWORD}@127.0.0.1:5432/${PG_MIXED_DB}" \
             --lbctl "$LBCTL_BIN" --plugins plugins --output .qa/daily-pg/mixed/run
@@ -931,6 +932,7 @@ jobs:
             .qa/daily-pg/mixed/run/perf/runs.jsonl
             .qa/daily-pg/*/run/gate/suite/*/requests.jsonl
             .qa/daily-pg/*/run/gate/suite/*/resources.jsonl
+            .qa/daily-pg/mixed/run/gate/suite/*/box-rss.jsonl
             .qa/daily-pg/*/run/gate/suite/profile.json
             .qa/daily-pg/*/run/gate/suite/workload.json
             .qa/daily-pg/*/run/gate/suite/cycles.json
