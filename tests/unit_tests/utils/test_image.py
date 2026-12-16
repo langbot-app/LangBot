@@ -171,3 +171,63 @@ class TestExtractB64AndFormat:
 
         assert result_b64 == ''
         assert result_format == 'png'
+
+
+class TestGetQQOfficialImageBase64:
+    """Attachment URLs come from inbound events and must never reach internal hosts."""
+
+    @pytest.fixture
+    async def internal_server(self):
+        from aiohttp import web
+
+        async def secret(request):
+            return web.Response(body=b'internal secret', content_type='image/png')
+
+        async def start(request):
+            raise web.HTTPFound('/secret')
+
+        app = web.Application()
+        app.router.add_get('/secret', secret)
+        app.router.add_get('/start', start)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, '127.0.0.1', 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        try:
+            yield port
+        finally:
+            await runner.cleanup()
+
+    @pytest.mark.asyncio
+    async def test_loopback_url_is_refused(self, internal_server):
+        from langbot.pkg.utils.image import get_qq_official_image_base64
+        from langbot.pkg.utils.outbound_url import UnsafeOutboundUrlError
+
+        with pytest.raises(UnsafeOutboundUrlError):
+            await get_qq_official_image_base64(f'http://127.0.0.1:{internal_server}/secret', 'image/png')
+
+    @pytest.mark.asyncio
+    async def test_name_resolving_to_loopback_is_refused_at_connect(self, internal_server, monkeypatch):
+        """Even if the pre-check is fooled (DNS rebinding), the connection itself must be refused."""
+        from langbot.pkg.utils import image
+        from langbot.pkg.utils.outbound_url import UnsafeOutboundUrlError
+
+        monkeypatch.setattr(image, 'assert_safe_outbound_url', lambda url, **kwargs: url)
+        with pytest.raises(UnsafeOutboundUrlError):
+            await image.get_qq_official_image_base64(f'http://localhost:{internal_server}/secret', 'image/png')
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_internal_address_is_refused(self, internal_server, monkeypatch):
+        from langbot.pkg.utils import image
+        from langbot.pkg.utils.outbound_url import UnsafeOutboundUrlError, assert_safe_outbound_url
+
+        first = f'http://127.0.0.1:{internal_server}/start'
+        # Pretend the first hop is public; the redirect target must still be checked.
+        monkeypatch.setattr(
+            image,
+            'assert_safe_outbound_url',
+            lambda url, **kwargs: url if url == first else assert_safe_outbound_url(url, **kwargs),
+        )
+        with pytest.raises(UnsafeOutboundUrlError):
+            await image.get_qq_official_image_base64(first, 'image/png')
