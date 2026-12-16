@@ -19,6 +19,7 @@ from langbot_plugin.box.models import (
     BoxSessionInfo,
     BoxSpec,
 )
+from langbot_plugin.box.start_recovery import StartProbeResult
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.entities.io.context import ActionContext
 from langbot.pkg.api.http.context import ExecutionContext
@@ -206,6 +207,11 @@ class FakeBackend(BaseSandboxBackend):
         self.start_specs: list[BoxSpec] = []
         self.exec_calls: list[tuple[str, str]] = []
         self.stop_calls: list[str] = []
+
+    probe_result = StartProbeResult.UNKNOWN
+
+    async def probe_failed_start(self, attempt):
+        return self.probe_result
 
     async def is_available(self) -> bool:
         return self.available

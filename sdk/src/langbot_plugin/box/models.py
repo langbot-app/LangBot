@@ -416,6 +416,10 @@ class BoxSpec(pydantic.BaseModel):
     _workspace_bind_identity: tuple[int, int] | None = pydantic.PrivateAttr(
         default=None
     )
+    _start_backend_session_id: str | None = pydantic.PrivateAttr(default=None)
+    _start_container_name: str | None = pydantic.PrivateAttr(default=None)
+    _start_session_dir: str | None = pydantic.PrivateAttr(default=None)
+    _start_resolved: bool = pydantic.PrivateAttr(default=False)
     _workspace_start_pending: bool = pydantic.PrivateAttr(default=False)
     _local_workspace: LocalWorkspace | None = pydantic.PrivateAttr(default=None)
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)

@@ -26,6 +26,7 @@ from .models import (
     BoxSpec,
 )
 from .security import validate_sandbox_security
+from .start_recovery import FailedStartAttempt, StartProbeResult
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -388,14 +389,24 @@ class NsjailBackend(BaseSandboxBackend):
                 True,
             )
 
-    async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
-        validate_sandbox_security(spec)
+    async def probe_failed_start(self, attempt: FailedStartAttempt) -> StartProbeResult:
+        if attempt.session_dir:
+            try:
+                await asyncio.to_thread(os.lstat, attempt.session_dir)
+            except FileNotFoundError:
+                # No jail is spawned until exec on a published session.
+                return StartProbeResult.NEVER_STARTED
+        return StartProbeResult.UNKNOWN
 
+    async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
         now = dt.datetime.now(dt.timezone.utc)
         session_dir_name = (
             f"{self.instance_id}_{spec.session_id}_{uuid.uuid4().hex[:8]}"
         )
         session_dir = self._base_dir / session_dir_name
+        spec._start_session_dir = str(session_dir)
+        spec._start_backend_session_id = str(session_dir)
+        validate_sandbox_security(spec)
 
         # Per-session writable directories.
         root_dir = session_dir / "root"

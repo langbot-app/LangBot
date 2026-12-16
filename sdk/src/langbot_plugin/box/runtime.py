@@ -26,6 +26,7 @@ from langbot_plugin.entities.io.context import ActionContext
 from langbot_plugin.runtime.event_loop_monitor import EventLoopLagMonitor
 from langbot_plugin.runtime.bounded_executor import (
     blocking_work_scope,
+    run_blocking_cleanup,
     run_blocking_with_backpressure,
 )
 from langbot_plugin.utils import perf
@@ -40,6 +41,7 @@ from .backend import (
 from .artifact_cache import ArtifactCache
 from .host_backend import HostProcessBackend
 from .identity import BoxIdentity
+from .start_recovery import FailedStartAttempt, StartProbeResult
 from .workspace_storage import (
     DurableWorkspace,
     LocalWorkspace,
@@ -114,6 +116,7 @@ _MANAGED_PROCESS_STDERR_LOG_CHUNKS_PER_WINDOW = 4
 _MANAGED_PROCESS_STDERR_LOG_WINDOW_SEC = 1.0
 _MANAGED_PROCESS_STDERR_LOG_EXCERPT_CHARS = 512
 _REAPER_INTERVAL_SEC = 30
+_MAX_FAILED_START_PROBES = 4
 # shortcut: a 5-second freshness window can surface one stale exec failure, lower only with an explicit backend health protocol.
 _SESSION_LIVENESS_RECHECK_SEC = 5.0
 _UNSAFE_SOFT_STORAGE_LIMITS_ENV = "LANGBOT_BOX_ALLOW_UNSAFE_SOFT_STORAGE_LIMITS"
@@ -192,6 +195,8 @@ class _RuntimeSession:
     backend: BaseSandboxBackend | None = None
     workspace_key: tuple[str, str] | None = None
     placement_generation: int | None = None
+    lease_count: int = 0
+    active_exec_count: int = 0
     timed_out: bool = False
     managed_processes: dict[str, _ManagedProcess] = dataclasses.field(
         default_factory=dict
@@ -415,7 +420,6 @@ class BoxRuntime:
         )
         self._closing_sessions: dict[str, _RuntimeSession] = {}
         self._paused_session_ids: set[str] = set()
-        self._session_leases: collections.Counter[str] = collections.Counter()
         self._creating_session_tasks: dict[str, asyncio.Task] = {}
         self._unit_reservations = {}
         self._workspace_queue = AdmissionQueue()
@@ -438,14 +442,11 @@ class BoxRuntime:
             )
             if name in limits
         }
-        self._failed_start_workspaces: dict[
-            str, tuple[tuple[str, int, int], tuple[str, str]]
-        ] = {}
+        self._failed_start_workspaces: dict[str, FailedStartAttempt] = {}
         self._managed_starting_count = 0
         self._shutdown_in_progress = False
         self._reaper_task: asyncio.Task | None = None
         self._reaper_wakeup = asyncio.Event()
-        self._active_exec_counts: collections.Counter[str] = collections.Counter()
         self._closing_session_tasks: dict[str, asyncio.Task[None]] = {}
         self._background_tasks: set[asyncio.Task] = set()
         self._checkpoint_task: asyncio.Task | None = None
@@ -1016,9 +1017,9 @@ class BoxRuntime:
                 len(session.managed_processes) for session in sessions
             )
             failed_workspaces = [
-                owner
-                for owner, key in self._failed_start_workspaces.values()
-                if key == (context.instance_uuid, context.workspace_uuid)
+                attempt.owned_workspace
+                for attempt in self._failed_start_workspaces.values()
+                if attempt.workspace_key == (context.instance_uuid, context.workspace_uuid)
             ]
         remote = [s for s in sessions if isinstance(s.volume, MountedWorkspace)]
         local = [s for s in sessions if not isinstance(s.volume, MountedWorkspace)]
@@ -1919,11 +1920,8 @@ done
             async with self._lock:
                 if self._sessions.get(spec.session_id) is session:
                     session.info.last_used_at = dt.datetime.now(_UTC)
-                    remaining = self._active_exec_counts.get(spec.session_id, 0) - 1
-                    if remaining > 0:
-                        self._active_exec_counts[spec.session_id] = remaining
-                    else:
-                        self._active_exec_counts.pop(spec.session_id, None)
+                    session.active_exec_count -= 1
+                    if not session.active_exec_count:
                         self._schedule_managed_pause(session)
 
                     if (
@@ -2111,7 +2109,7 @@ done
                 if expected_session_generation is not None:
                     return  # The old incarnation is gone; never clean its replacement.
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
-            self._session_leases[session_id] += 1
+            session.lease_count += 1
         try:
             async with session.lock:
                 if (
@@ -2185,10 +2183,10 @@ done
                     raise BoxError(f"Run IO cleanup failed: {result.stderr[-1000:]}")
         finally:
             async with self._lock:
-                self._session_leases[session_id] -= 1
-                if self._session_leases[session_id] <= 0:
-                    self._session_leases.pop(session_id, None)
-                    self._schedule_managed_pause(session)
+                if self._sessions.get(session_id) is session:
+                    session.lease_count -= 1
+                    if not session.lease_count:
+                        self._schedule_managed_pause(session)
 
             await self._touch_managed_files(session)
 
@@ -2232,7 +2230,7 @@ done
                 )
             ):
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
-            self._session_leases[session_id] += 1
+            session.lease_count += 1
         try:
             async with session.lock:
                 if (
@@ -2291,18 +2289,84 @@ done
             async with self._lock:
                 if self._sessions.get(session_id) is session:
                     session.info.last_used_at = dt.datetime.now(_UTC)
-                self._session_leases[session_id] -= 1
-                if self._session_leases[session_id] <= 0:
-                    self._session_leases.pop(session_id, None)
-                    self._schedule_managed_pause(session)
+                    session.lease_count -= 1
+                    if not session.lease_count:
+                        self._schedule_managed_pause(session)
 
-            await self._touch_managed_files(session)
+    async def _reconcile_failed_starts(self) -> None:
+        async with self._lock:
+            now = time.monotonic()
+            records = self._failed_start_workspaces.values()
+            available = _MAX_FAILED_START_PROBES - sum(item.probing for item in records)
+            due = heapq.nsmallest(
+                available,
+                (item for item in records if not item.probing and item.next_probe_at <= now),
+                key=lambda item: item.next_probe_at,
+            )
+            if not due:
+                return
+            for attempt in due:
+                attempt.probing = True
+        try:
+            await asyncio.gather(*(self._probe_failed_start(item) for item in due))
+        finally:
+            async with self._lock:
+                for attempt in due:
+                    attempt.probing = False
+
+    async def _probe_failed_start(self, attempt: FailedStartAttempt) -> None:
+        from .file_io import remove_owned_workspace
+
+        result = StartProbeResult.UNKNOWN
+        error = None
+        reclaimed = False
+        try:
+            result = StartProbeResult(
+                await asyncio.wait_for(
+                    attempt.backend.probe_failed_start(attempt), timeout=15
+                )
+            )
+            if result in (StartProbeResult.NEVER_STARTED, StartProbeResult.STOPPED):
+                if attempt.volume is None:
+                    await run_blocking_cleanup(
+                        remove_owned_workspace, attempt.owned_workspace
+                    )
+                else:
+                    # Durable files survive. Only retire this start's ownership marker.
+                    await self._artifact_work(attempt.volume.close, True)
+                reclaimed = True
+        except Exception as exc:
+            error = type(exc).__name__
+
+        async with self._lock:
+            current = self._failed_start_workspaces.get(attempt.session_id)
+            if current is None or current.attempt_id != attempt.attempt_id:
+                return
+            self.event_counts.add(f"box.failed_start.probe_{result.value}")
+            if reclaimed:
+                del self._failed_start_workspaces[attempt.session_id]
+                self._release_workspace_slot_locked(attempt.workspace_key, attempt.session_id)
+                self.event_counts.add("box.failed_start.reclaimed")
+                return
+            if error:
+                self.event_counts.add(
+                    "box.failed_start.probe_error" if result == StartProbeResult.UNKNOWN
+                    else "box.failed_start.cleanup_error"
+                )
+            if result in (StartProbeResult.LIVE, StartProbeResult.STOPPED):
+                attempt.start_resolved = True
+            attempt.last_probe_result = result
+            attempt.last_error = error
+            attempt.probe_attempts += 1
+            delay = min(300, 2 ** min(9, attempt.probe_attempts - 1))
+            attempt.next_probe_at = time.monotonic() + delay
 
     def start_background_reaper(self) -> None:
         if (
             self.session_ttl_sec <= 0
             and not self.admission_required
             and not self._managed_recovery.pending_count
+            and not self._failed_start_workspaces
             and self._artifact_cache is None
             and not any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
@@ -2328,6 +2392,7 @@ done
             self.session_ttl_sec > 0
             or self.admission_required
             or self._managed_recovery.pending_count
+            or self._failed_start_workspaces
             or self._artifact_cache is not None
             or any(
                 session.idle_ttl_sec is not None for session in self._sessions.values()
@@ -2352,6 +2417,12 @@ done
                 and not session.closing
                 and not session.managed_turns
             )
+            now = time.monotonic()
+            intervals.extend(
+                max(0.0, attempt.next_probe_at - now)
+                for attempt in self._failed_start_workspaces.values()
+                if not attempt.probing
+            )
             interval = min(intervals)
             try:
                 await asyncio.wait_for(self._reaper_wakeup.wait(), timeout=interval)
@@ -2373,6 +2444,7 @@ done
                         self.emit_active_usage_checkpoints()
                     )
                     self._track_background_task(self._checkpoint_task)
+                await self._reconcile_failed_starts()
                 await self._wait_for_session_cleanups(cleanup_tasks)
                 await self.reap_artifact_cache()
                 if (
@@ -2552,8 +2624,8 @@ done
             and self.managed_turn_release
             and not self._shutdown_in_progress
             and self._sessions.get(sid) is session
-            and not self._active_exec_counts.get(sid)
-            and not self._session_leases.get(sid)
+            and not session.active_exec_count
+            and not session.lease_count
             and not any(mp.is_running for mp in session.managed_processes.values())
         )
 
@@ -2685,11 +2757,10 @@ done
             session.liveness_checked_at = time.monotonic()
 
     def _durable_session_busy(self, session: _RuntimeSession) -> bool:
-        sid = session.info.session_id
         return bool(
             session.lock.locked()
-            or self._active_exec_counts.get(sid)
-            or self._session_leases.get(sid)
+            or session.active_exec_count
+            or session.lease_count
             or any(p.is_running for p in session.managed_processes.values())
         )
 
@@ -3032,9 +3103,7 @@ done
                 None,
             )
             awake = session is not None and not session.closing
-            running = session is not None and (
-                self._active_exec_counts.get(session.info.session_id, 0) > 0
-            )
+            running = session is not None and session.active_exec_count > 0
         result = {"awake": awake, "running": running, "exists": awake}
         if not self.network_workspace or self.admission_required:
             return result
@@ -3684,6 +3753,24 @@ done
                 result["managed_process"] = managed_processes["default"]
         return result
 
+    @property
+    def _active_exec_counts(self) -> collections.Counter[str]:
+        """Compatibility snapshot of current incarnations only."""
+        return collections.Counter({
+            sid: session.active_exec_count
+            for sid, session in self._sessions.items()
+            if session.active_exec_count
+        })
+
+    @property
+    def _session_leases(self) -> collections.Counter[str]:
+        """Compatibility snapshot of current incarnations only."""
+        return collections.Counter({
+            sid: session.lease_count
+            for sid, session in self._sessions.items()
+            if session.lease_count
+        })
+
     def _occupied_session_slots(self) -> int:
         # A start task outlives publication of its session or cleanup fence.
         starting = sum(
@@ -3998,8 +4085,14 @@ done
 
     async def get_status(self) -> dict:
         backend_info = await self.get_backend_info()
+        now = time.monotonic()
         return {
             "backend": backend_info,
+            "failed_start_pending": len(self._failed_start_workspaces),
+            "failed_start_oldest_age_sec": max(
+                (now - item.failed_at for item in self._failed_start_workspaces.values()),
+                default=0.0,
+            ),
             "active_sessions": self._occupied_session_slots(),
             "managed_processes": sum(
                 1
@@ -4200,7 +4293,7 @@ done
                     if spec.session_id in self._failed_start_workspaces:
                         raise BoxError(
                             "Box startup failed with uncertain workspace consumers; "
-                            "the workspace remains fenced pending operator cleanup"
+                            "the workspace remains fenced pending confirmed cleanup"
                         )
                     self._reap_expired_admissions_locked()
                     await self._reap_expired_sessions_locked()
@@ -4316,7 +4409,7 @@ done
                                     "acquire a Box with a distinct reuse key for different host mounts. "
                                     "The existing session was preserved."
                                 )
-                            self._session_leases[spec.session_id] += 1
+                            existing.lease_count += 1
 
                 if cleanup_task is not None:
                     await self._wait_for_session_cleanup(spec.session_id, cleanup_task)
@@ -4381,9 +4474,8 @@ done
                             else 0.0
                         )
                         async with self._lock:
-                            self._session_leases[spec.session_id] -= 1
-                            if self._session_leases[spec.session_id] <= 0:
-                                self._session_leases.pop(spec.session_id, None)
+                            if self._sessions.get(spec.session_id) is existing:
+                                existing.lease_count -= 1
                     self.logger.info(
                         "box_session_probe_timing "
                         f"session_id={spec.session_id} probe_ms={probe_ms:.3f} "
@@ -4405,7 +4497,7 @@ done
                                     spec.managed_turn_id if register_turn else None
                                 )
                             if track_active_exec:
-                                self._active_exec_counts[spec.session_id] += 1
+                                existing.active_exec_count += 1
                             self.logger.info(
                                 "LangBot Box session reused: "
                                 f"session_id={spec.session_id} "
@@ -4471,6 +4563,8 @@ done
                 owned_workspace = None
                 volume = None
                 backend_spec = None
+                failed_start = None
+                runtime_idle_ttl = spec.idle_ttl_sec
                 cancelled = False
                 try:
                     backend_spec, runtime_idle_ttl = backend.prepare_session(
@@ -4667,7 +4761,7 @@ done
                                     set(),
                                 ).add(spec.session_id)
                             if track_active_exec:
-                                self._active_exec_counts[spec.session_id] += 1
+                                runtime_session.active_exec_count += 1
                         return runtime_session
 
                     creation = asyncio.create_task(start_session())
@@ -4700,31 +4794,49 @@ done
                         if admission_error is not None:
                             raise admission_error
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
-                except BaseException:
+                except BaseException as exc:
                     pending = (
-                        backend_spec is not None
-                        and backend_spec._workspace_start_pending
+                        backend_spec is not None and backend_spec._workspace_start_pending
                     )
-                    if volume is not None and info is None:
-                        await self._artifact_work(volume.close, not pending)
+                    retain = not spec.durable_workspace or (
+                        isinstance(volume, LocalWorkspace) and pending
+                    )
+                    if volume is not None and info is None and not retain:
+                        try:
+                            await self._artifact_work(volume.close, not pending)
+                        except Exception:
+                            if not isinstance(volume, LocalWorkspace) or owned_workspace is None:
+                                raise
+                            retain = True
+                            self.event_counts.add("box.failed_start.cleanup_error")
+                            self.logger.warning("Failed to close local start marker", exc_info=True)
                     if (
-                        info is None
+                        retain
+                        and info is None
                         and owned_workspace is not None
-                        and (
-                            not spec.durable_workspace
-                            or (isinstance(volume, LocalWorkspace) and pending)
-                        )
+                        and backend_spec is not None
                     ):
-                        # A failed start does not prove that every backend consumer exited.
-                        self._failed_start_workspaces[spec.session_id] = (
-                            owned_workspace,
-                            workspace_key,
+                        failed_start = FailedStartAttempt(
+                            session_id=spec.session_id,
+                            backend=backend,
+                            workspace_key=workspace_key,
+                            owned_workspace=owned_workspace,
+                            volume=volume,
+                            backend_session_id=backend_spec._start_backend_session_id,
+                            container_name=backend_spec._start_container_name,
+                            session_dir=backend_spec._start_session_dir,
+                            workspace_start_pending=pending,
+                            start_resolved=backend_spec._start_resolved,
+                            last_error=type(exc).__name__,
                         )
                     if cancelled:
                         raise asyncio.CancelledError from None
                     raise
                 finally:
                     async with self._lock:
+                        if failed_start is not None:
+                            self._failed_start_workspaces[spec.session_id] = failed_start
+                            self.start_background_reaper()
                         if (
                             self._creating_session_tasks.get(spec.session_id)
                             is asyncio.current_task()
@@ -4938,8 +5050,8 @@ done
             if (
                 ttl > 0
                 and session.info.last_used_at < now - dt.timedelta(seconds=ttl)
-                and self._active_exec_counts.get(session_id, 0) <= 0
-                and self._session_leases.get(session_id, 0) <= 0
+                and session.active_exec_count <= 0
+                and session.lease_count <= 0
                 and not any(mp.is_running for mp in session.managed_processes.values())
             ):
                 self.event_counts.add(
@@ -5098,7 +5210,6 @@ done
                             runtime_session.workspace_key,
                             None,
                         )
-        self._active_exec_counts.pop(session_id, None)
         backend = runtime_session.backend if runtime_session is not None else None
         if runtime_session is None or backend is None:
             return None
@@ -5429,7 +5540,7 @@ done
             else "paused"
             if info.session_id in self._paused_session_ids
             else "running"
-            if self._active_exec_counts.get(info.session_id, 0)
+            if session and session.active_exec_count
             else "idle"
         )
         return result

@@ -156,11 +156,28 @@ class BoxGenerationFence:
     def __init__(self, *, max_records: int = 100_000) -> None:
         self._max_records = max(int(max_records), 1)
         self._current: dict[tuple[str, str], int] = {}
+        self.rejected_capacity_count = 0
         self._stale_events: dict[tuple[str, str, int], asyncio.Event] = {}
         self._active_tasks: dict[tuple[str, str, int], set[asyncio.Task[Any]]] = {}
         self._active_task_keys_by_workspace: dict[
             tuple[str, str], set[tuple[str, str, int]]
         ] = {}
+
+    @property
+    def active_workspace_records(self) -> int:
+        return len(self._current)
+
+    def _log_capacity(self, event: str) -> None:
+        logger.warning(
+            "%s records=%d max_records=%d rejected=%d",
+            event, self.active_workspace_records, self._max_records, self.rejected_capacity_count,
+            extra={
+                "event": event,
+                "active_workspace_records": self.active_workspace_records,
+                "max_records": self._max_records,
+                "rejected_capacity_count": self.rejected_capacity_count,
+            },
+        )
 
     @staticmethod
     def _workspace_key(context: ActionContext) -> tuple[str, str]:
@@ -178,6 +195,10 @@ class BoxGenerationFence:
         key = self._workspace_key(context)
         current = self._current.get(key)
         if current is None and len(self._current) >= self._max_records:
+            self.rejected_capacity_count += 1
+            # Log the first rejection and powers of two during sustained overload.
+            if self.rejected_capacity_count & (self.rejected_capacity_count - 1) == 0:
+                self._log_capacity("box.fence.capacity_rejected")
             raise BoxFenceCapacityError(
                 "Box generation fence capacity reached; "
                 "refusing an unbounded Workspace allocation"
@@ -188,6 +209,8 @@ class BoxGenerationFence:
             return False
 
         self._current[key] = context.placement_generation
+        if current is None and len(self._current) == (9 * self._max_records + 9) // 10:
+            self._log_capacity("box.fence.approaching_capacity")
         if current is not None:
             previous_event = self._stale_events.pop((*key, current), None)
             if previous_event is not None:
