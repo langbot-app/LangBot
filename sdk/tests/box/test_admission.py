@@ -786,7 +786,7 @@ async def test_workspace_backend_selection_cannot_override_managed_policy(tmp_pa
 def _e2b_policy_runtime(tmp_path):
     runtime, _ = _runtime(tmp_path)
     runtime._admission_policy = runtime._admission_policy.model_copy(
-        update={"required_backend": "e2b"}
+        update={"required_backend": "opensandbox", "workspace_backends": ["e2b"]}
     )
     return runtime
 
@@ -815,7 +815,47 @@ def test_byo_e2b_sandbox_keeps_profile_network_and_resources(tmp_path):
     assert spec.host_path is None and spec.extra_mounts == []
 
 
-def test_platform_e2b_sandbox_still_fails_closed_on_network(tmp_path):
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.e2b.app.attacker.com",
+        "https://E2B.APP.EVIL.",
+        "https://api.e2b.app:18090",
+    ],
+)
+async def test_workspace_e2b_rejected_before_probe_or_start(tmp_path, url):
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    runtime = _e2b_policy_runtime(tmp_path)
+    config = E2BConnectionConfig(api_key="test", sandbox_url=url)
+    assert (await runtime._probe_backend("e2b", config))[
+        "reason"
+    ] == "policy_restricted"
+    with pytest.raises(BoxAdmissionError, match="restricted"):
+        runtime._normalize_admitted_spec(
+            BoxSpec(session_id="global", backend="e2b", e2b_config=config), _context()
+        )
+    with pytest.raises(BoxAdmissionError, match="restricted"):
+        await runtime._get_backend("e2b", config)
+
+
+def test_workspace_e2b_rejects_platform_credentials(tmp_path):
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    runtime = _e2b_policy_runtime(tmp_path)
+    with pytest.raises(BoxAdmissionError, match="restricted"):
+        runtime._normalize_admitted_spec(
+            BoxSpec(
+                session_id="global",
+                backend="e2b",
+                credential_source="platform",
+                e2b_config=E2BConnectionConfig(api_key="test"),
+            ),
+            _context(),
+        )
+
+
+def test_platform_sandbox_still_fails_closed_on_network(tmp_path):
     runtime = _e2b_policy_runtime(tmp_path)
     with pytest.raises(BoxAdmissionError, match="network access is disabled"):
         runtime._normalize_admitted_spec(

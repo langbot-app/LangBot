@@ -86,9 +86,16 @@ def _entitlement_snapshot(*, managed: bool = True, sessions: int = 1) -> Entitle
 def test_cloud_timeout_requires_runtime_support_and_respects_profile():
     app = make_app(Mock(), profile='offline_readonly')
     app.deployment = SimpleNamespace(multi_workspace_enabled=True)
-    policy = SandboxAdmissionPolicy(required=True, required_backend='e2b', workspace_quota_mb=32)
+    policy = SandboxAdmissionPolicy(
+        required=True,
+        required_backend='opensandbox',
+        workspace_backends=['e2b'],
+        read_only_rootfs=False,
+        workspace_quota_mb=32,
+    )
     app.instance_config.data['box'].update(
-        backend='e2b',
+        backend='opensandbox',
+        opensandbox={'allow_writable_rootfs': True},
         runtime={'endpoint': 'ws://box:5410'},
         admission=policy.model_dump(),
         workspace_limit_caps={'timeout_sec': 240},
@@ -607,7 +614,7 @@ async def test_unavailable_workspace_does_not_block_later_pages():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('cloud', [False, True], ids=['oss-byo', 'static-cloud'])
+@pytest.mark.parametrize('cloud', [False, True], ids=['oss-byo', 'cloud-byo'])
 async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifact_store, cloud):
     from langbot_plugin.box import e2b_backend
     from langbot.pkg.box.runner import RunnerBoxService
@@ -615,37 +622,38 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
     monkeypatch.setenv('E2B_API_KEY', 'static-test-key')
     monkeypatch.setattr(e2b_backend, '_check_e2b_available', lambda: True)
     remote = SimpleNamespace(create=AsyncMock(return_value=SimpleNamespace(sandbox_id='free')), kill=AsyncMock())
+    command = AsyncMock(return_value=SimpleNamespace(exit_code=0, stdout='ok', stderr=''))
+    files = SimpleNamespace(write=AsyncMock(), read=AsyncMock())
+
+    async def contents():
+        yield files.write.await_args.args[1]
+
+    files.read.return_value = contents()
+    remote.connect = AsyncMock(
+        return_value=SimpleNamespace(sandbox_id='free', commands=SimpleNamespace(run=command), files=files)
+    )
     monkeypatch.setattr(e2b_backend, '_AsyncSandbox', remote)
     backend = e2b_backend.E2BSandboxBackend
     monkeypatch.setattr(backend, 'check_workspace_quota', AsyncMock())
     monkeypatch.setattr(backend, 'inspect_template', AsyncMock(return_value={'name': 'e2b', 'available': True}))
-    monkeypatch.setattr(
-        backend,
-        'exec',
-        AsyncMock(
-            return_value=BoxExecutionResult(
-                session_id='free',
-                backend_name='e2b',
-                status=BoxExecutionStatus.COMPLETED,
-                exit_code=0,
-                stdout='ok',
-                stderr='',
-                duration_ms=1,
-            )
-        ),
-    )
     config = {'enabled': True, 'backend': 'e2b', 'runtime': {'endpoint': 'ws://box:5410'}}
     if cloud:
-        config['admission'] = SandboxAdmissionPolicy(
-            required=True, required_backend='e2b', workspace_quota_mb=32
-        ).model_dump()
+        config = _opensandbox_config()
+        config['admission']['workspace_backends'] = ['e2b']
+        config['limits'] = {'max_units': 0}
     logger = Mock()
     runtime = BoxRuntime(logger, backends=[backend(logger)], data_dir=tmp_path / 'box')
     runtime.init(config)
+    if cloud:
+        monkeypatch.setattr(runtime, 'get_readiness', AsyncMock(return_value={'ready': True, 'mode': 'grant_enforced'}))
     monkeypatch.setattr(runtime._managed_recovery, '_owned_ids', AsyncMock(return_value=set()))
     client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
     client.upsert_sandbox_admission_grant = runtime.upsert_sandbox_admission_grant
     client.get_backends = runtime.get_backends
+    if cloud:
+        client.get_backend_info = AsyncMock(
+            return_value={'name': 'opensandbox', 'available': True, 'readiness': {'mode': 'grant_enforced'}}
+        )
     provider = SimpleNamespace(get_workspace_entitlement=AsyncMock(return_value=_entitlement_snapshot()))
     app = SimpleNamespace(
         logger=logger,
@@ -659,15 +667,21 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
     service = BoxService(app, client=client)
     await service.initialize()
     try:
-        if not cloud:
-            await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_draft={'api_key': 'workspace-test-key'})
+        settings = await service.set_workspace_backend(_CONTEXT, 'e2b', e2b_draft={'api_key': 'workspace-test-key'})
+        assert settings['effective_backend'] == 'e2b' and settings['e2b_configurable']
         runner = RunnerBoxService(service)
         query = SimpleNamespace(_execution_context=_CONTEXT, query_id=1, variables={})
         box = await runner.acquire(_CONTEXT, {'reuse_key': 'global'}, query)
         await runner.bind(_CONTEXT, query, 'test-run', box['id'])
         result = await service.execute_tool({'command': 'echo ok'}, query)
         assert result['stdout'] == 'ok'
-        assert remote.create.await_args.kwargs['api_key'] == ('static-test-key' if cloud else 'workspace-test-key')
+        assert remote.create.await_args.kwargs['api_key'] == 'workspace-test-key'
+        session = next(iter(runtime._sessions.values())).info
+        context = service._action_context(_CONTEXT)
+        await runtime.upload_file(session.session_id, '/workspace/hello.txt', b'hello', context)
+        assert await runtime.download_file(session.session_id, '/workspace/hello.txt', context) == b'hello'
+        await runtime.delete_session(session.session_id)
+        remote.kill.assert_awaited()
     finally:
         await service.shutdown()
     assert runtime.peek_usage_records() == []
@@ -676,7 +690,7 @@ async def test_unmetered_e2b_acquire_bind_execute(monkeypatch, tmp_path, artifac
 @pytest.mark.parametrize(
     ('name', 'version', 'ready'),
     [
-        ('e2b', 1, True),
+        ('e2b', 1, False),
         ('e2b', True, False),
         ('e2b', 2, False),
         ('nsjail', 1, False),
@@ -739,7 +753,7 @@ async def test_concurrent_usage_flush_waits_for_ack_and_keeps_unconfirmed_record
 
     client.ack_usage_records = AsyncMock(side_effect=ack)
     billing = SandboxBilling(ap, client)
-    billing.configure({'name': 'e2b', 'sandbox_billing_version': 1})
+    billing.configure({'name': 'opensandbox', 'sandbox_billing_version': 2})
     first = asyncio.create_task(billing.flush())
     await asyncio.wait_for(first_batch.wait(), 2)
     second = asyncio.create_task(billing.flush())
@@ -757,6 +771,32 @@ async def test_concurrent_usage_flush_waits_for_ack_and_keeps_unconfirmed_record
         await billing.flush()
     assert row in queue
     client.ack_usage_records.assert_awaited_once()
+
+
+def test_workspace_backends_policy():
+    from langbot.pkg.cloud.box_policy import cloud_box_policy
+
+    config = _opensandbox_config()
+    assert cloud_box_policy(config).workspace_backends == []
+    config['admission']['workspace_backends'] = ['e2b']
+    assert cloud_box_policy(config).model_dump()['workspace_backends'] == ['e2b']
+    config['admission']['workspace_backends'] = ['docker']
+    with pytest.raises(BoxAdmissionError):
+        cloud_box_policy(config)
+
+
+def test_cloud_workspace_e2b_endpoints():
+    app = make_app(Mock())
+    app.deployment = SimpleNamespace(multi_workspace_enabled=True)
+    config = _opensandbox_config()
+    config['admission'].update(workspace_backends=['e2b'], workspace_e2b_allowed_hosts=['*.e2b.app', 'custom.example'])
+    app.instance_config.data['box'] = config
+    service = BoxService(app, client=Mock())
+    for url in ['https://api.e2b.app', 'https://CUSTOM.example.:443']:
+        assert service._validate_workspace_e2b({'api_key': 'test', 'api_url': url}).api_url == url
+    for key in ('api_url', 'sandbox_url'):
+        with pytest.raises(BoxValidationError, match='operator approval'):
+            service._validate_workspace_e2b({'api_key': 'test', key: 'https://e2b.app.unapproved.example'})
 
 
 def test_signed_provider_limits_offer_and_binding():
@@ -870,7 +910,7 @@ async def test_opensandbox_forwards_cumulative_metering_after_provider_change():
     client.peek_usage_records = AsyncMock(return_value=[row])
     client.ack_usage_records = AsyncMock(return_value=1)
     billing = SandboxBilling(app, client)
-    billing.configure({'name': 'e2b', 'sandbox_billing_version': 1})
+    billing.configure({'name': 'opensandbox', 'sandbox_billing_version': 2})
     assert await billing.flush() == 1
     (event,) = reporter.await_args.args[0]
     assert event['event_id'] == row['event_id'] and event['quantity'] == 9
