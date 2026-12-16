@@ -1,0 +1,45 @@
+tests/integration/persistence/test_runner_steering_and_state_postgres.py
+  s_323d7cd3ce097a::t_92e67278a9efc2 671,680,682
+src/langbot/pkg/persistence/session_summary_writer.py
+  s_323d7cd3ce097a::t_3b16745a127404 100-101,103-111,113-122,124-135,194-197,221,244,256,271,284-285,305-307
+src/langbot/pkg/api/http/service/monitoring_execution_details.py
+  s_323d7cd3ce097a::t_c7cdb92fb619b2 564-565
+  s_323d7cd3ce097a::t_6ec892d5dca79d 551,554,581,587-588
+  s_323d7cd3ce097a::t_06613f4f9e137a 550,570-579,582
+src/langbot/pkg/agent/runner/event_log_store.py
+  s_323d7cd3ce097a::t_06613f4f9e137a 170-174,183-191
+tests/unit_tests/persistence/test_session_summary_snapshots.py
+  s_323d7cd3ce097a::t_532119094df440 122-124,141
+  s_323d7cd3ce097a::t_6ec892d5dca79d 144-190
+  s_323d7cd3ce097a::t_92e67278a9efc2 120-121,125-140,142-143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b7399e3717687e177d5b688ff2f901b864071c93",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_06613f4f9e137a": 36,
+    "t_0be7f8419961f9": 4,
+    "t_3b16745a127404": 36,
+    "t_532119094df440": 36,
+    "t_5ca2fe8aa63768": 4,
+    "t_6ec892d5dca79d": 36,
+    "t_91811a317bf784": 4,
+    "t_92e67278a9efc2": 36,
+    "t_9cdac5a85f1ddf": 4,
+    "t_9e3f7172199fa3": 4,
+    "t_c7cdb92fb619b2": 36,
+    "t_e3391b015155e3": 4
+  }
+}
