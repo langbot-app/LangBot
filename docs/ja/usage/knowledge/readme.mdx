@@ -31,6 +31,8 @@ LangRAG の内蔵テキストパーサーは UTF-8 と Unicode のバイトオ�
 
 チャット設定に移動し、「AI」タブで`Local Agent`をランナーとして選択してから、先ほど作成したナレッジベースを選択します。
 
+LocalAgent の詳細設定で「Agent knowledge lookup」を有効にすると、モデルは選択済みで権限のあるナレッジベースの一覧を取得し、追加検索できます。初期設定はオフです。有効にしても自動検索は続きます。`query_knowledge` がすでにある場合、LocalAgent はツールを重複して追加しません。
+
 <img width="400px" src="/images/zh/deploy/knowledge/use_local_agent.png" alt="use_kb" />
 
 <img width="400px" src="/images/zh/deploy/knowledge/use_kb.png" alt="use_kb" />

@@ -26,6 +26,7 @@ from pkg.context_pipeline import (
     HostContextTokenCounter,
     LLMContextSummarizer,
 )
+from pkg.knowledge_tool import build_knowledge_tool
 from pkg.model_calling import build_llm_tools
 from pkg.workspace_tools import WorkspaceToolsManager
 
@@ -78,6 +79,11 @@ class AgentRunAssembler:
         tools.extend(workspace_manager.tools)
         all_allowed_tools = allowed_tools | workspace_manager._tool_names
         local_tools = {}
+        knowledge = build_knowledge_tool(self.api, self.ctx.config, all_allowed_tools)
+        if knowledge:
+            tools.append(knowledge)
+            all_allowed_tools.add(knowledge.name)
+            local_tools[knowledge.name] = knowledge.func
 
         def reader(name):
             async def read(**arguments):
