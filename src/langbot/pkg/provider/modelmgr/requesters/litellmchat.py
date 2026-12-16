@@ -10,6 +10,7 @@ import time
 import json
 import os
 import re
+import secrets
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from openai import AsyncOpenAI
@@ -20,6 +21,7 @@ import httpx
 from urllib.parse import urlsplit
 from ..request_policy import current_call, RequestPolicy, error_metadata
 
+import langbot
 import litellm
 import litellm.exceptions as litellm_exceptions
 from litellm import acompletion, aembedding, arerank, atranscription, aspeech
@@ -863,6 +865,33 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             return 'tts'
         return 'llm'
 
+    @staticmethod
+    def _opencode_scan_payload(item: dict[str, typing.Any]) -> dict[str, typing.Any] | None:
+        """Map OpenCode Console model metadata to the generic scan fields."""
+        kind = item.get('type')
+        if kind not in ('chat', 'embedding'):
+            # Decision (System One) models do not speak Chat Completions.
+            return None
+        if kind == 'embedding':
+            return {**item, 'type': 'embedding'}
+        capabilities = item.get('capabilities') if isinstance(item.get('capabilities'), dict) else {}
+        modalities = item.get('modalities') if isinstance(item.get('modalities'), dict) else {}
+        limit = item.get('limit') if isinstance(item.get('limit'), dict) else {}
+
+        def supported(name):
+            value = capabilities.get(name)
+            return isinstance(value, dict) and value.get('supported') is True
+
+        inputs = modalities.get('input') if isinstance(modalities.get('input'), list) else []
+        return {
+            **item,
+            'type': 'llm',
+            'supports_function_calling': supported('tools'),
+            'supports_reasoning': supported('reasoning'),
+            'supports_vision': any(isinstance(v, str) and v.startswith('image/') for v in inputs),
+            'context_length': limit.get('context'),
+        }
+
     def _enrich_scanned_model(
         self,
         model_id: str,
@@ -877,7 +906,9 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
 
         if model_type == 'llm':
             abilities = []
-            if self._supports_function_calling(model_id):
+            if (model_payload and model_payload.get('supports_function_calling') is True) or (
+                self._supports_function_calling(model_id)
+            ):
                 abilities.append('func_call')
             supports_provider_reported_vision = bool(
                 model_payload
@@ -1536,6 +1567,18 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         conversation_header = policy.conversation_header or ('x-session-id' if is_openrouter else None)
         if state and state.conversation_id and conversation_header and conversation_header not in existing:
             headers[conversation_header] = state.conversation_id
+        if urlsplit(base).hostname == 'opencode.ai':
+            # OpenCode Go rejects chat requests without a stable session id and
+            # asks clients to identify themselves instead of a generic SDK UA.
+            if 'x-opencode-session' not in existing:
+                session = state.conversation_id if state else None
+                if not session:
+                    # No conversation (e.g. the workspace assistant): keep one id across retries.
+                    fallback = 'lb-' + secrets.token_hex(16)
+                    session = state.prepared.setdefault('opencode_session', fallback) if state else fallback
+                headers['x-opencode-session'] = session
+            if 'user-agent' not in existing:
+                headers['User-Agent'] = 'LangBot/' + langbot.__version__
         if headers:
             args['extra_headers'] = headers
 
@@ -2460,6 +2503,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 model_id = item.get('id')
                 if not model_id:
                     continue
+                if urlsplit(base_url).hostname == 'opencode.ai':
+                    item = self._opencode_scan_payload(item)
+                    if item is None:
+                        continue
                 if native_gemini and model_id.startswith('models/'):
                     model_id = model_id[len('models/') :]
 
