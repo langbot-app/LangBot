@@ -1,0 +1,104 @@
+sdk/tests/data/execution_api_catalog.json
+  s_37b83cc1daaa30::t_f3b342304b019c 3054-3199
+  s_37b83cc1daaa30::t_a32190907797f6 3053
+src/langbot/pkg/plugin/handler.py
+  s_37b83cc1daaa30::t_20254115d7b24a 57,1095-1124,2720-2722,2777-2806
+  s_37b83cc1daaa30::t_ef10186627390a 2807
+tests/unit_tests/plugin/test_handler_tenancy.py
+  s_37b83cc1daaa30::t_20254115d7b24a 8,13-14,22,621-775
+tests/unit_tests/agent/test_orchestrator_integration.py
+  s_37b83cc1daaa30::t_20254115d7b24a 1880-1902
+  s_37b83cc1daaa30::t_efd5c838698ccf 1879
+docs/en/plugin/dev/permissions.mdx
+  s_37b83cc1daaa30::t_f3b342304b019c 103
+docs/en/plugin/dev/apis/agent-run.mdx
+  s_37b83cc1daaa30::t_f3b342304b019c 59,65-68,109
+docs/ja/plugin/dev/permissions.mdx
+  s_37b83cc1daaa30::t_f3b342304b019c 103
+plugins/misc/AgenticRAG/components/tools/query_knowledge.yaml
+  s_37b83cc1daaa30::t_81de04dbf8fca4 9-10,20-21,36-59,69,75-76
+docs/ja/plugin/dev/apis/agent-run.mdx
+  s_37b83cc1daaa30::t_f3b342304b019c 59,65-68,109
+docs/zh/plugin/dev/permissions.mdx
+  s_37b83cc1daaa30::t_f3b342304b019c 103
+plugins/misc/AgenticRAG/components/tools/query_knowledge.py
+  s_37b83cc1daaa30::t_20254115d7b24a 85,115-139,273
+docs/zh/plugin/dev/apis/agent-run.mdx
+  s_37b83cc1daaa30::t_f3b342304b019c 59,65-68,109
+plugins/misc/AgenticRAG/README.md
+  s_37b83cc1daaa30::t_3cde7b7df3a8fd 8,11,14-15,46,48,50,64,78,144
+plugins/misc/AgenticRAG/SHARED_RUNTIME.md
+  s_37b83cc1daaa30::t_12d7c397bf534a 19-23,38-39,44
+plugins/misc/AgenticRAG/components/event_listener/disable_naive_rag.py
+  s_37b83cc1daaa30::t_7998a9d3fad77e 21,27,35-47
+plugins/misc/AgenticRAG/readme/README_es_ES.md
+  s_37b83cc1daaa30::t_01e4c7f9861a49 8,11,44,46,48,76,142
+plugins/misc/AgenticRAG/readme/README_ja_JP.md
+  s_37b83cc1daaa30::t_343434f81629c4 8,11,48,50,52
+plugins/misc/AgenticRAG/readme/README_th_TH.md
+  s_37b83cc1daaa30::t_f9462ed4cc869e 8,11,44,46,48,76,142
+plugins/misc/AgenticRAG/readme/README_vi_VN.md
+  s_37b83cc1daaa30::t_48342b54a81768 8,11,44,46,48,76,142
+plugins/misc/AgenticRAG/readme/README_zh_Hans.md
+  s_37b83cc1daaa30::t_81247aa968d984 8,11,14-15,50,52,54,84,154
+plugins/misc/AgenticRAG/readme/README_zh_Hant.md
+  s_37b83cc1daaa30::t_33648e9d3e8f5d 8,11,44,46,48,76,142
+plugins/misc/AgenticRAG/tests/test_shared_runtime.py
+  s_37b83cc1daaa30::t_beda0f72af7c8d 5-6,90,107-108,116,118-132,138-169
+sdk/docs/execution_api.md
+  s_37b83cc1daaa30::t_28c7432891f6b3 3,62,108
+sdk/src/langbot_plugin/api/proxies/query_based_api.py
+  s_37b83cc1daaa30::t_462c3042071dcf 142-175
+sdk/src/langbot_plugin/api/proxies/runner/resources.py
+  s_37b83cc1daaa30::t_9e830f1948b877 480-514
+sdk/src/langbot_plugin/entities/io/actions/enums.py
+  s_37b83cc1daaa30::t_d1d36638a9b010 102
+sdk/src/langbot_plugin/runtime/io/handlers/plugin.py
+  s_37b83cc1daaa30::t_691643604dab52 623-629
+sdk/tests/api/proxies/test_agent_run_api_proxy.py
+  s_37b83cc1daaa30::t_d4ed2df71b59f9 1197-1222
+sdk/tests/api/proxies/test_query_based_api.py
+  s_37b83cc1daaa30::t_30e3c009588cc6 121-142
+sdk/tests/api/test_execution_api_consistency.py
+  s_37b83cc1daaa30::t_91b1a7a434a904 27-30,75
+sdk/tests/runtime/io/handlers/test_plugin_handler.py
+  s_37b83cc1daaa30::t_541cb0a93463a0 691-697
+src/langbot/pkg/agent/runner/orchestrator.py
+  s_37b83cc1daaa30::t_c2e76a05f4053b 328-340
+src/langbot/pkg/api/application/execution.py
+  s_37b83cc1daaa30::t_71dbdb24b4f1ca 21-31,227-259,570-580
+src/langbot/pkg/api/application/plugin_capabilities.py
+  s_37b83cc1daaa30::t_ca872b5e5636e1 3-4,130-131
+src/langbot/pkg/pipeline/preproc/preproc.py
+  s_37b83cc1daaa30::t_43bb61c4c73de1 428-436
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_37b83cc1daaa30::t_033805c072b15f 661-668
+src/langbot/pkg/rag/service/text_store.py
+  s_37b83cc1daaa30::t_6e41a73dd8eb70 233-331
+tests/integration/persistence/test_rag_document_identity.py
+  s_37b83cc1daaa30::t_895cf6d7e6340c 506-507,514-522,555-656
+tests/integration/plugin/test_execution_api_routing.py
+  s_37b83cc1daaa30::t_1004fb6f0d9db8 312-313,406-410
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "11173e5c7e034e78cc888e368c14fea207a8f026",
+  "prompts": {},
+  "sessions": {
+    "s_37b83cc1daaa30": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9f-56ce-7632-b2b3-4ff6285dacb7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_20254115d7b24a": 11,
+    "t_39009234540231": 11,
+    "t_81de04dbf8fca4": 11,
+    "t_f3b342304b019c": 11
+  }
+}
