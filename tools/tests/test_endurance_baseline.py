@@ -129,6 +129,22 @@ class DailyBaselineTests(unittest.TestCase):
     def compare(self, *, hosted=False):
         return compare_endurance(self.before, self.after, backend='postgresql', profile=self.profile, hosted=hosted)
 
+    def test_opensandbox_never_uses_a_docker_or_missing_provider_baseline(self):
+        def compare():
+            return compare_endurance(
+                self.before, self.after, backend='postgresql', box_backend='opensandbox', profile=self.profile
+            )['status']
+
+        for root in (self.after, self.before):
+            path = root / 'gate/gate.json'
+            write(path, {**json.loads(path.read_text()), 'box_backend': 'opensandbox'})
+            self.assertEqual(compare(), 'INCOMPLETE')
+            write(root / 'opensandbox.json', {'database': 'postgresql', 'peak_sampled_sandboxes': 3})
+            if root == self.after:
+                self.assertEqual(compare(), 'INCOMPLETE')
+        self.assertEqual(compare(), 'PASS')
+        self.assertEqual(self.compare()['status'], 'INCOMPLETE')
+
     def test_box_shadow_first_run_and_rolling_window_exclude_startup_and_cooldown(self):
         # A 30 s plateau straddles the boundary between two disjoint windows.
         path, rows = box_samples(self.after, [100] * 105 + [120] * 30 + [100] * 775 + [999] * 90)

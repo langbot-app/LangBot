@@ -181,6 +181,28 @@ def _tool_result(text: str = 'ok') -> mcp_types.CallToolResult:
 
 
 @pytest.mark.asyncio
+async def test_refresh_lists_tools_from_every_page():
+    session = _connected_session()
+
+    def page(names, next_cursor):
+        tools = [mcp_types.Tool(name=name, inputSchema={'type': 'object'}) for name in names]
+        return mcp_types.ListToolsResult(tools=tools, nextCursor=next_cursor)
+
+    list_tools = AsyncMock(side_effect=[page(['first', 'second'], 'page-2'), page(['third'], None)])
+    session.session = SimpleNamespace(
+        get_server_capabilities=Mock(return_value=None),
+        list_tools=list_tools,
+        list_resources=AsyncMock(return_value=mcp_types.ListResourcesResult(resources=[])),
+        list_resource_templates=AsyncMock(return_value=mcp_types.ListResourceTemplatesResult(resourceTemplates=[])),
+    )
+
+    await session.refresh()
+
+    assert [function.name for function in session.functions] == ['first', 'second', 'third']
+    assert [c.args for c in list_tools.await_args_list] == [(None,), ('page-2',)]
+
+
+@pytest.mark.asyncio
 async def test_invoke_mcp_tool_uses_configurable_request_timeout():
     session = RuntimeMCPSession(
         'slow-tools',

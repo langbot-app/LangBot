@@ -1,10 +1,9 @@
 # Configurable LangBot mixload (QA only)
 
-This optional mode uses the existing Endurance driver but does not modify
-the stock Daily workflow or the fixed Docker acceptance checks. It creates and
-cleans a disposable deployment. Do not target a shared or production workspace.
+This mode uses the Endurance driver to create and clean a disposable deployment.
+The Daily workflow also runs a separate OpenSandbox matrix alongside Docker. Do not target a shared or production workspace.
 The workload is protocol-level, using real Core, Plugin Runtime, LocalAgent,
-SQLite ledger, HTTP Bot, and deterministic local model/embedding interfaces.
+SQLite or PostgreSQL ledger, HTTP Bot, and deterministic local model/embedding interfaces.
 
 ## Run
 
@@ -19,6 +18,35 @@ uv run --no-sync python -m tools.runners.regression_ci --suite endurance \
   --mixload-profile tools/profiles/mixload-smoke.json --plugins plugins \
   --lbctl /path/to/lbctl --output .qa/mixload-smoke-001
 ```
+
+### OpenSandbox on GitHub Actions
+
+Select **Daily Endurance → Run workflow → opensandbox_only**. The two jobs
+use separate Ubuntu VMs and a loopback-only OpenSandbox server on each VM.
+The short run uses `mixload-smoke.json` on SQLite and PostgreSQL. The SQLite
+job also checks offline file delivery, workspace recovery, managed pause and
+resume, metering with a test receiver, and restart cleanup. No hosted provider
+account or live model credentials are needed.
+
+Scheduled runs and dispatches with `extended_load` use the same
+`nightly-pressure.json` phases as Docker, including the 900-second pressure
+phase. The full Daily compares untraced pressure evidence against a previous
+scheduled run for the same database and Box backend. The first run without
+prior OpenSandbox artifacts collects evidence only. Standalone runs skip
+the cross-run comparison. Use `perf_trace` for diagnosis.
+
+For local reproduction on an isolated Linux Docker runner, install with
+`uv sync --dev --frozen --extra opensandbox`. Configure
+`LANGBOT_OPENSANDBOX_URL=http://127.0.0.1:<port>`,
+`LANGBOT_OPENSANDBOX_API_KEY_FILE` (absolute path), `LANGBOT_OPENSANDBOX_IMAGE`
+and `LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft` as in
+[the workflow](../../.github/workflows/opensandbox-mixload.yml). Append
+`--box-backend opensandbox` to both commands above. The runner samples the
+workload containers for its unique Box instance. Provider timings in
+`opensandbox.json` cover warmup and the intentional command delay.
+HTTP P95 and throughput use measured requests only.
+
+### Host fixtures
 
 For the same runner with real **Host Box** on a disposable Linux executor with
 no Docker, use `--box-backend host --plugin-wheelhouse /path/to/wheels` with
@@ -64,7 +92,7 @@ so use the resource samples and actual execution time when comparing machines.
   provider input must contain the retrieved golden document text, not an echo
   of a token from the question or conversation history.
 - `box`: two real tool calls write/read a fixture in the actual selected Box
-  backend; each group has a distinct, reusable Box identity (Docker hostname
+  backend; each group has a distinct, reusable Box identity (Docker or OpenSandbox guest hostname
   or Host runtime session ID). Host does not provide Docker container evidence.
 - `media_chat`: signed PNG through the group interface and a real native input
   attachment tool read; the model receiver checks the original image bytes.

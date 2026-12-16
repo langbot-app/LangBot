@@ -136,7 +136,11 @@ def test_free_grant_separates_public_assistant_and_offline_global(account, tmp_p
     context = _context()
     grant = _grant(context).model_copy(update={"custom_scope": False})
     spec = allocation(account).model_copy(
-        update={"session_id": "assistant", "network": BoxNetworkMode.ON}
+        update={
+            "session_id": "assistant",
+            "network": BoxNetworkMode.ON,
+            "managed_assistant": True,
+        }
     )
     public = runtime._normalize_admitted_spec(spec, context, grant)
     assert public.session_id == namespace_session_id(context, "assistant")
@@ -148,7 +152,11 @@ def test_free_grant_separates_public_assistant_and_offline_global(account, tmp_p
     offline = runtime._normalize_admitted_spec(
         spec.model_copy(update={"network": BoxNetworkMode.OFF}), context, grant
     )
-    assert offline.session_id == namespace_session_id(context, "global")
+    assert offline.session_id == namespace_session_id(context, "assistant")
+    with pytest.raises(BoxAdmissionError, match="reserved"):
+        runtime._normalize_admitted_spec(
+            spec.model_copy(update={"managed_assistant": False}), context, grant
+        )
     assert offline.network == BoxNetworkMode.OFF
 
 
@@ -387,6 +395,116 @@ async def test_live_managed_reuse_pause_and_resume(tmp_path):
         assert not runtime._managed_recovery._owners()
     finally:
         await runtime.shutdown()
+
+
+@live
+@pytest.mark.skipif(
+    not os.getenv("LANGBOT_MANAGED_WORKSPACE_POOL"),
+    reason="requires a dedicated QA file pool",
+)
+async def test_live_assistant_files_across_compute_expiry(tmp_path):
+    import time
+    import uuid
+    from langbot_plugin.box.models import BoxNetworkMode
+
+    backend = OpenSandboxBackend(LOG)
+    runtime = BoxRuntime(LOG, backends=[backend], data_dir=tmp_path)
+    runtime.init(
+        {
+            **POLICY,
+            "admission": {**POLICY["admission"], "assistant_public_network": True},
+            "limits": {
+                "managed_workspace_ttl_sec": 240,
+                "opensandbox_pause_ttl_sec": 120,
+            },
+        }
+    )
+    ctx = _context(workspace="qa-files-" + uuid.uuid4().hex)
+    spec = allocation(backend).model_copy(
+        update={
+            "session_id": "assistant",
+            "managed_assistant": True,
+            "network": BoxNetworkMode.ON,
+        }
+    )
+    await runtime.initialize()
+    try:
+        await runtime.upsert_sandbox_admission_grant(
+            _grant(ctx, expires_in=290).model_copy(update={"max_units": 2})
+        )
+        first = await runtime.create_session(spec, ctx)
+        sid = first["session_id"]
+        await runtime.upload_file(sid, "/workspace/note", b"kept", ctx)
+        started = time.monotonic()
+        await runtime.finish_managed_turn(
+            sid, first["session_generation"], spec.managed_turn_id, ctx
+        )
+
+        async def removed():
+            while sid in runtime._sessions or runtime._managed_recovery._owners():
+                await asyncio.sleep(1)
+
+        await asyncio.wait_for(removed(), 180)
+        assert time.monotonic() - started >= 120
+        offline = spec.model_copy(
+            update={"network": BoxNetworkMode.OFF, "managed_turn_id": uuid.uuid4().hex}
+        )
+        second = await runtime.create_session(offline, ctx)
+        assert second["backend_session_id"] != first["backend_session_id"]
+        assert await runtime.download_file(sid, "/workspace/note", ctx) == b"kept"
+        check = await runtime.execute(
+            offline.model_copy(
+                update={
+                    "cmd": """python3 - <<'PY'
+import errno, os, socket
+with open('/workspace/full', 'wb') as output:
+    try: os.posix_fallocate(output.fileno(), 0, 4096*1024**2+1)
+    except OSError as error: assert error.errno == errno.ENOSPC
+    else: raise AssertionError('quota not enforced')
+try: socket.create_connection(('1.1.1.1',443), 3).close()
+except OSError: pass
+else: raise AssertionError('offline sandbox reached the public network')
+PY"""
+                }
+            ),
+            ctx,
+        )
+        assert check.ok
+        await runtime.delete_session(sid)
+        from pathlib import Path
+
+        leases = list(
+            Path(os.environ["LANGBOT_MANAGED_WORKSPACE_POOL"]).glob(
+                "langbot-slot-*/*/note"
+            )
+        )
+        assert len(leases) == 1
+        await runtime.shutdown()
+        runtime = BoxRuntime(
+            LOG,
+            backends=[OpenSandboxBackend(LOG)],
+            data_dir=tmp_path,
+            instance_id=runtime.instance_id,
+        )
+        runtime.init({**POLICY, "limits": {"managed_workspace_ttl_sec": 1}})
+        await runtime.initialize()
+        await runtime.upsert_sandbox_admission_grant(
+            _grant(ctx).model_copy(update={"max_units": 2})
+        )
+        await asyncio.sleep(1.1)
+        runtime._reaper_wakeup.set()
+
+        async def expired():
+            while (await runtime.managed_assistant_files(ctx))["exists"]:
+                await asyncio.sleep(0.25)
+
+        await asyncio.wait_for(expired(), 30)
+        assert not leases[0].parent.exists()
+    finally:
+        try:
+            await runtime.managed_assistant_files(ctx, reset=True)
+        finally:
+            await runtime.shutdown()
 
 
 @live

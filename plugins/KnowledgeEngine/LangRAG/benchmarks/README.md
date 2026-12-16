@@ -135,3 +135,33 @@ comparison/constraint wording, and sit among near-duplicate distractors. For
 these cases `all_relevant@k` is more informative than `hit@k`, because
 retrieving only one of two gold documents is insufficient for the downstream
 answer.
+
+## Compare live full-text, expanded and hybrid retrieval
+
+`benchmarks.compare_live` uses 12 Chinese user-manual pages in this checkout. The answer key contains 11 answerable questions (5 terminology, 5 colloquial and 1 requiring two documents) and 1 question the manual cannot answer. Each fact has accepted answer spellings, a source document and one or more evidence passages. Review those labels when a source page changes.
+
+Use a **disposable workspace** with the candidate Core, LangRAG, an enabled vector backend, a configured rewrite LLM and a configured embedding model. Run from the plugin directory using the Core environment, which contains `httpx`. The runner creates two knowledge bases, uploads the published manual pages via the Artifact API, waits for indexing and removes the temporary knowledge bases on exit. It sends each question and the retrieved public passages to the OpenAI-compatible answer endpoint you specify.
+
+```bash
+cd plugins/KnowledgeEngine/LangRAG
+# Set LANGBOT_BENCH_KEY to a workspace API key with resource.view and resource.manage.
+# If required, set LANGBOT_BENCH_ANSWER_KEY separately for the answer endpoint.
+../../../.venv/bin/python -m benchmarks.compare_live live \
+  --core-url http://127.0.0.1:5300 \
+  --rewrite-model "$REWRITE_MODEL_UUID" --embedding-model "$EMBEDDING_MODEL_UUID" \
+  --answer-url http://127.0.0.1:8000/v1 --answer-model "$ANSWER_MODEL_NAME" \
+  --output /tmp/langrag-manual-result
+```
+
+Use a new output directory for each run. All arms share 420-character chunks and 60-character overlap. The two full-text arms use the same knowledge base, one with `query_rewrite=off` (default) and one with `keywords`. The hybrid arm uses the configured embeddings with the same source files. Inspect LangRAG’s plugin log for accepted expansions and fallbacks, and record the actual model names and revisions from the providers. A valid UUID alone does not prove the model answered.
+
+For each query, the runner takes up to five **chunks**. It computes recall and MRR over their **deduplicated document order**, then passes the returned chunk texts to the answer model with numbered source labels and an identical prompt across arms. Gold facts are withheld from the model. Identical answer prompts for one question reuse the same prediction. `answer_correct` requires all expected answer tokens and a sufficient answer. `grounded_correct` also requires a matching fact passage in a cited gold document for every fact. Unsupported questions are scored separately for abstention. These are strict, small-sample fact and citation checks. Examine per-question predictions for contradictions, equivalent wording and unsupported extra claims before changing defaults.
+
+To apply an updated evidence rubric uniformly to saved predictions:
+
+```bash
+../../../.venv/bin/python -m benchmarks.compare_live rescore \
+  /tmp/langrag-manual-result/results.json /tmp/langrag-manual-result/rescored.json
+```
+
+The [Chinese manual comparison](manual-zh-results.md) records the evaluated models, per-mode scores and observed misses.

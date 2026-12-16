@@ -133,6 +133,7 @@ Request these one by one; `artifact.*` is rejected (see the top of this page). P
 | List All Extensions<br/>List all available plugins, MCP servers, and skills combined. | `extension.list`<br/>`workspace.extension.list()` | Read | `resource.view` |
 
 ### Knowledge Base (`knowledge`)
+LangRAG defaults to full-text search when you omit the embedding model. The file list returns each file’s `uuid` and ingestion status. Listing or retrieving content does not grant permission to edit documents.
 | Operation | ID and method | Risk | Granting member needs |
 | --- | --- | --- | --- |
 | Create Knowledge Base<br/>Create a new knowledge base with storage and vector engine. | `knowledge.base.create`<br/>`workspace.knowledge.base.create()` | Write | `resource.manage` |
@@ -145,7 +146,7 @@ Request these one by one; `artifact.*` is rejected (see the top of this page). P
 | List Knowledge Engines<br/>List available storage and vector retrieval engine types. | `knowledge.engine.list`<br/>`workspace.knowledge.engine.list()` | Read | `resource.view` |
 | Engine Retrieval Schema<br/>Get parameter schema for retrieving from an engine. | `knowledge.engine.retrieval_schema`<br/>`workspace.knowledge.engine.retrieval_schema()` | Read | `resource.view` |
 | Delete Knowledge File<br/>Delete an indexed document from a knowledge base. | `knowledge.file.delete`<br/>`workspace.knowledge.file.delete()` | High risk | `resource.manage` |
-| List Knowledge Files<br/>List all documents indexed within a knowledge base. | `knowledge.file.list`<br/>`workspace.knowledge.file.list()` | Read | `resource.view` |
+| List Knowledge Files<br/>List documents and their status. Use the file uuid as file_id. | `knowledge.file.list`<br/>`workspace.knowledge.file.list()` | Read | `resource.view` |
 | Store Knowledge File<br/>Index and store a document into a knowledge base. | `knowledge.file.store`<br/>`workspace.knowledge.file.store()` | Write | `resource.manage` |
 | List Document Parsers<br/>List supported document parser formats and capabilities. | `knowledge.parser.list`<br/>`workspace.knowledge.parser.list()` | Read | `resource.view` |
 

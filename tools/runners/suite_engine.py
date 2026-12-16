@@ -198,7 +198,9 @@ def validate(profile, *, load_overrides=None):
     if limits := profile.get('resource_limits'):
         if smoke is not None and execution is None:
             raise ValueError('resource_limits requires measured load and cooldown phases')
-        if limits.get('containers') and not (observed.get('containers') or observed.get('box_data_root')):
+        if limits.get('containers') and not (
+            observed.get('containers') or observed.get('box_data_root') or observed.get('opensandbox_instance')
+        ):
             raise ValueError('Container budgets require container names or a Box data root')
         configured = observed.get('pids', {}).keys() | observed.get('pid_files', {}).keys()
         if limits['targets'].keys() - configured:
@@ -572,6 +574,8 @@ class Suite:
             observe_args += ['--health', f'{name}={url}']
         for container in observed.get('containers', []):
             observe_args += ['--container', container]
+        if observed.get('opensandbox_instance'):
+            observe_args += ['--opensandbox-instance', observed['opensandbox_instance']]
         if observed.get('box_data_root'):
             observe_args += ['--box-data-root', self.path(observed['box_data_root'])]
         for name, path in observed.get('service_logs', {}).items():

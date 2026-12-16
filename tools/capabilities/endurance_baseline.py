@@ -44,11 +44,18 @@ def _run(path, backend):
     return matches[0]
 
 
-def _contract(root, backend, phases, hosted):
+def _contract(root, backend, phases, hosted, box_backend):
     gate = root / 'gate'
     verdict = _load(gate / 'gate.json')
     _require(verdict.get('suite') == 'endurance' and verdict.get('database_backend') == backend, 'wrong suite/backend')
-    _require(verdict.get('box_backend') == 'docker', 'wrong Box backend')
+    _require(
+        box_backend in ('docker', 'opensandbox') and verdict.get('box_backend') == box_backend, 'wrong Box backend'
+    )
+    if box_backend == 'opensandbox':
+        evidence = _load(root / 'opensandbox.json')
+        _require(
+            evidence['database'] == backend and evidence['peak_sampled_sandboxes'] > 0, 'missing OpenSandbox evidence'
+        )
     _require(verdict.get('passed') is True and _load(gate / 'mixed.json').get('passed') is True, 'business gate failed')
     _require(not (root / 'perf').exists(), 'traced load is diagnostic only')
     suite = gate / 'suite'
@@ -176,12 +183,13 @@ def _limit(metric):
     return 'gc' if metric.endswith('gc_ms_per_ok') else 'p95'
 
 
-def compare_endurance(before, after, *, backend, profile=NIGHTLY, hosted=False):
+def compare_endurance(before, after, *, backend, box_backend='docker', profile=NIGHTLY, hosted=False):
     """A missing, failed or incompatible pair never counts as a pass."""
     result = dict(
         before=str(before),
         after=str(after),
         backend=backend,
+        box_backend=box_backend,
         thresholds=LIMITS,
         metrics={},
         missing=[],
@@ -195,7 +203,7 @@ def compare_endurance(before, after, *, backend, profile=NIGHTLY, hosted=False):
         roots, contracts, ids = [], [], []
         for context, path in [('baseline', before), ('candidate', after)]:
             root = _run(Path(path), backend)
-            contract, identity = _contract(root, backend, phases, hosted)
+            contract, identity = _contract(root, backend, phases, hosted, box_backend)
             roots.append(root)
             contracts.append(contract)
             ids.append(identity)
@@ -257,6 +265,8 @@ def compare_endurance(before, after, *, backend, profile=NIGHTLY, hosted=False):
         result['missing'].append(f'{context} {reason}')
     status = 'INCOMPLETE' if result['missing'] else 'REGRESSION' if result['regressions'] else 'PASS'
     result.update(status=status, passed=status == 'PASS')
+    if box_backend == 'opensandbox':
+        return result
     if status == 'INCOMPLETE':
         result['box_rss_shadow'] = {'status': 'INCOMPLETE', 'enforced': False, 'phases': {}}
     else:

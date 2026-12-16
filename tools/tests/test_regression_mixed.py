@@ -209,6 +209,16 @@ class MixedEvidenceTest(unittest.TestCase):
                 self.write()
                 self.assertIn(reason, check()['errors'][0])
 
+    def test_opensandbox_requires_its_own_receipts(self):
+        def verify():
+            return verify_mixed(self.suite, self.db, self.paths, box_backend='opensandbox')
+
+        self.assertFalse(verify()['passed'])
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE agent_run_event SET data_json=replace(data_json,'docker','opensandbox')")
+        self.assertTrue(verify()['passed'])
+        self.assertFalse(self.verdict()['passed'])
+
     def test_real_receipts_identify_three_routes_and_overlapping_distinct_boxes(self):
         result = self.verdict()
         self.assertTrue(result['passed'], result)

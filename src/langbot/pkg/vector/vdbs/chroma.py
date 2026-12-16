@@ -14,12 +14,11 @@ from langbot.pkg.vector.vdb import (
     SearchType,
     VectorDatabase,
     remember_bounded_mapping,
+    rrf_fuse,
     runtime_cache_limit,
 )
 from langbot.pkg.vector.vdbs.chroma_fts import SQLiteFTSIndex, build_fts_query
 
-# RRF smoothing constant (standard value from the literature)
-_RRF_K = 60
 _FTS_DB_FILENAME = 'fulltext_fts5.sqlite3'
 _FTS_BACKFILL_BATCH = 1000
 
@@ -161,7 +160,12 @@ class ChromaVectorDatabase(VectorDatabase):
         where, matches_nothing = _build_chroma_where(filter)
         if matches_nothing:
             return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
-        col = await self.get_or_create_collection(collection)
+        # A query admitted before a vector index was disabled must not
+        # recreate the collection after the index worker has removed it.
+        try:
+            col = await asyncio.to_thread(self.client.get_collection, name=collection)
+        except chromadb.errors.NotFoundError:
+            return {'ids': [[]], 'metadatas': [[]], 'distances': [[]], 'documents': [[]]}
 
         if search_type == SearchType.FULL_TEXT:
             return await self._full_text_search(col, collection, k, query_text, where)
@@ -376,27 +380,7 @@ class ChromaVectorDatabase(VectorDatabase):
             'documents': [ordered_docs],
         }
 
-    @staticmethod
-    def _rrf_fuse(result_lists: list[list[str]], k: int, weights: list[float] | None = None) -> list[tuple[str, float]]:
-        """Reciprocal Rank Fusion over multiple ranked ID lists.
-
-        Returns a list of (doc_id, rrf_score) sorted by descending score,
-        truncated to *k* entries.
-
-        Args:
-            result_lists: Ranked ID lists from different search methods.
-            k: Number of results to return.
-            weights: Per-list weights.  ``None`` means equal weight (1.0 each).
-        """
-        if weights is None:
-            weights = [1.0] * len(result_lists)
-        scores: dict[str, float] = {}
-        for list_idx, ranked_ids in enumerate(result_lists):
-            w = weights[list_idx]
-            for rank, doc_id in enumerate(ranked_ids):
-                scores[doc_id] = scores.get(doc_id, 0.0) + w / (_RRF_K + rank + 1)
-        sorted_results = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-        return sorted_results[:k]
+    _rrf_fuse = staticmethod(rrf_fuse)
 
     async def delete_by_file_id(self, collection: str, file_id: str) -> None:
         col = await self.get_or_create_collection(collection)

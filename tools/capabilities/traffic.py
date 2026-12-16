@@ -206,6 +206,25 @@ def owned_box_containers(data_root, checked=None):
     return owned
 
 
+def opensandbox_containers(instance):
+    """The local service copies the Box instance metadata to its workload container."""
+    return subprocess.check_output(
+        [
+            'docker',
+            'ps',
+            '--no-trunc',
+            '--filter',
+            'label=opensandbox.io/id',
+            '--filter',
+            f'label=langbot-instance={instance}',
+            '--format',
+            '{{.ID}}',
+        ],
+        text=True,
+        timeout=10,
+    ).split()
+
+
 def sample_containers(configured, data_root, run=subprocess.run, discover=owned_box_containers):
     def selected():
         return set(configured) | (set(discover(data_root)) if data_root else set())
@@ -471,7 +490,9 @@ def run_command(args, argument_error):
                         row['health'][name] = read_endpoint_snapshot(url, timeout_seconds=3)
                     except RuntimeError as exc:
                         row['health'][name] = {'error': str(exc)}
-                if args.container or args.box_data_root:
+                if instance := getattr(args, 'opensandbox_instance', None):
+                    row.update(sample_containers(args.container, instance, discover=opensandbox_containers))
+                elif args.container or args.box_data_root:
                     row.update(sample_containers(args.container, args.box_data_root))
                 stream.write(redact(json.dumps(row)) + '\n')
                 stream.flush()

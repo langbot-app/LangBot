@@ -1424,6 +1424,36 @@ async def test_shutdown_drops_all_sessions_including_persistent(logger):
 
 
 @pytest.mark.anyio
+async def test_stop_reaper_during_wakeup(logger, monkeypatch):
+    runtime = BoxRuntime(logger, backends=[FakeBackend(logger)], session_ttl_sec=60)
+    waiting = asyncio.Event()
+    wait = runtime._reaper_wakeup.wait
+
+    async def observe_wait():
+        waiting.set()
+        return await wait()
+
+    monkeypatch.setattr(runtime._reaper_wakeup, "wait", observe_wait)
+    runtime.start_background_reaper()
+    reaper = runtime._reaper_task
+    assert reaper is not None
+    try:
+        await asyncio.wait_for(waiting.wait(), timeout=2)
+        # Queue the wakeup and stop in the same loop turn. The inner wait
+        # can complete before wait_for observes cancellation of the reaper.
+        runtime.start_background_reaper()
+        stop = asyncio.create_task(runtime.stop_background_reaper())
+        done, _ = await asyncio.wait({stop}, timeout=2)
+        assert stop in done
+        await stop
+        assert reaper.done()
+    finally:
+        if not reaper.done():
+            reaper.cancel()
+            await asyncio.gather(reaper, return_exceptions=True)
+
+
+@pytest.mark.anyio
 async def test_shutdown_does_not_stop_background_reaper(logger):
     backend = FakeBackend(logger)
     with mock.patch("os.getenv", return_value=""):

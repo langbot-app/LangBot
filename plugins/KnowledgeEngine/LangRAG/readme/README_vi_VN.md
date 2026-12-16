@@ -67,8 +67,8 @@ LangRAG hiện ưu tiên đầu ra của trình phân tích cú pháp do LangBot
 | Tham số | Mô tả | Mặc định |
 |----------|-------------|----------|
 |`top_k`| Số kết quả trả về | 5 |
-| `search_type` | Chế độ tìm kiếm (`full_text`, `vector`, `hybrid`, `auto`) | `full_text` khi không có mô hình, `vector` khi có mô hình |
-|`truy vấn_rewrite`| Chiến lược viết lại:`off`,`hyde`,`multi_query`hoặc`step_back`|`tắt`|
+| `search_type` | Chế độ tìm kiếm (`full_text`, `vector`, `hybrid`, `auto`) | `full_text` khi không có mô hình, `hybrid` khi bật tìm kiếm vectơ trên giao diện mới, `vector` cho kho vectơ cũ chưa lưu chế độ |
+| `query_rewrite` | Chiến lược viết lại (`off`, `keywords`, `hyde`, `multi_query` hoặc `step_back`) | `off` |
 |`viết lại_llm_model_uuid`| LLM để viết lại truy vấn (khi bật tính năng viết lại) | - |
 |`cửa sổ bối cảnh`| Số khối liền kề để nối xung quanh mỗi lần truy cập | 0 |
 
@@ -82,6 +82,7 @@ Mọi chiến lược đều có thể dùng trực tiếp chỉ mục toàn vă
 
 ## Viết lại truy vấn
 
+- **keywords** bổ sung tối đa sáu từ khóa do mô hình đề xuất cho tìm kiếm toàn văn hoặc tìm kiếm kết hợp. Nếu mô hình không khả dụng hoặc không có từ khóa phù hợp, hệ thống sẽ dùng câu hỏi gốc.
 -**hyde**- Nhúng tài liệu giả định. Tạo câu trả lời giả định cho truy vấn, sau đó nhúng câu trả lời đó để truy xuất.
 -**multi_query**- Tạo 3 biến thể truy vấn, tìm kiếm với mỗi biến thể và hợp nhất các kết quả theo điểm.
 -**step_back**- Tạo câu hỏi và tìm kiếm trừu tượng hơn bằng cả truy vấn gốc và truy vấn trừu tượng.

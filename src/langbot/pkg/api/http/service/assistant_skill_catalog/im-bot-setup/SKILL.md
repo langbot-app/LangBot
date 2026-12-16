@@ -49,11 +49,12 @@ needs a real id and there must be a recommended default.
 - Ask whether to reuse a knowledge base, create one with an installed engine, or use another engine.
   If the wanted engine (e.g. LangRAG) is not installed, find engine plugins with
   `plugin.marketplace.search` and offer them.
-- Once an engine is active: read `model.embedding.list`, `knowledge.engine.creation_schema` and
-  `knowledge.engine.retrieval_schema`, then `knowledge.base.create` with sensible defaults, named after
-  the bot or task. Do not ask the user to create it by hand when the engine is available.
-- Attach it with `pipeline.configure_local_agent` (`knowledge_base_uuids`) and give the user its link
-  to upload documents: an empty base cannot answer from their content.
+- Read `knowledge.engine.creation_schema` and `knowledge.engine.retrieval_schema`, then create the base
+  with `knowledge.base.create`. LangRAG defaults to full-text search. Look up `model.embedding.list`
+  when the selected engine or requested vector search needs an embedding model.
+- Attach the base for retrieval with `pipeline.configure_local_agent` (`knowledge_base_uuids`).
+  If the user supplied material for a LangRAG document, follow the `knowledge-editing` Skill.
+  Otherwise give the user the knowledge base link for uploads.
 
 ## 5. Plugins
 

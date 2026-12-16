@@ -67,8 +67,8 @@ LangRAG 現在更喜歡 LangBot Host 提供的解析器輸出：
 |參數|描述 |預設 |
 |------------|-------------|---------|
 |`top_k`|傳回的結果數 | 5 |
-| `search_type` | 搜尋模式（`full_text`、`vector`、`hybrid`、`auto`） | 未選嵌入模型時為 `full_text`，已選時為 `vector` |
-|`query_rewrite`|重寫策略：`off`、`hyde`、`multi_query`或`step_back`|`關閉`|
+| `search_type` | 搜尋模式（`full_text`、`vector`、`hybrid`、`auto`） | 未選嵌入模型時為 `full_text`，在新版介面啟用向量搜尋時為 `hybrid`，舊版向量庫未儲存模式時沿用 `vector` |
+| `query_rewrite` | 重寫策略（`off`、`keywords`、`hyde`、`multi_query` 或 `step_back`） | `off` |
 |`rewrite_llm_model_uuid`|用於查詢重寫的 LLM（啟用重寫時）| - |
 |`上下文視窗`|每次命中周圍附加的相鄰區塊的數量 | 0 |
 
@@ -82,6 +82,7 @@ LangRAG 現在更喜歡 LangBot Host 提供的解析器輸出：
 
 ## 查詢重寫
 
+- **keywords** 使用語言模型為全文或混合搜尋補充最多六個關鍵詞。若模型無法使用或沒有適合的詞，系統會直接搜尋原問題。
 -**hyde**- 假設的文檔嵌入。產生查詢的假設答案，然後嵌入該答案以供檢索。
 -**multi_query**- 產生 3 個查詢變體，對每個變體進行搜索，並按分數合併結果。
 -**step_back**- 產生更抽象的問題並使用原始查詢和抽象查詢進行搜尋。

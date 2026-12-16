@@ -161,6 +161,8 @@ def classify(paths):
             if path in E2E_TOOL_PATHS:
                 # Imported by tests/e2e/test_*.py; keep full E2E and LocalAgent lanes active.
                 lanes |= {'core', 'box', 'packaging'}
+            elif path == 'tools/runners/opensandbox_ci.py':
+                lanes |= {'core', 'sdk', 'box', 'packaging'}
             elif path.endswith('.md'):
                 lanes.add('packaging')
             elif under(path, *REGRESSION_TOOL_PREFIXES):

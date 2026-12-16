@@ -21,7 +21,8 @@ CONTEXT = ExecutionContext(
 
 
 class _Rows:
-    def __init__(self, rows=()):
+    def __init__(self, rows=(), *, rowcount=1):
+        self.rowcount = rowcount
         self.rows = list(rows)
 
     def all(self):

@@ -459,6 +459,19 @@ class ToolManager:
             return await self.plugin_tool_loader.get_tool(name, source_id=source_id)
         if source == 'mcp':
             return await self.mcp_tool_loader.get_tool(context, name, source_id=source_id)
+        if source == 'knowledge':
+            from ...agent.runner.knowledge_tools import TOOL_NAME, frozen_tool
+
+            item = frozen_tool(host_context.run_session, 'detail')
+            if name != TOOL_NAME or source_id != TOOL_NAME or not item:
+                return None
+            return resource_tool.LLMTool(
+                name=name,
+                human_desc=item['description'],
+                description=item['description'],
+                parameters=item['parameters'],
+                func=lambda parameters: {},
+            )
         if source == 'platform':
             platform_loader = getattr(self, 'platform_tool_loader', None)
             if platform_loader is None:
@@ -512,6 +525,15 @@ class ToolManager:
         if not monitoring_service:
             return
 
+        if source == 'knowledge':
+            # Keep the receipt, not a second copy of Markdown, search terms or file listings.
+            parameters = {
+                key: parameters[key]
+                for key in ('action', 'kb_uuid', 'file_id', 'expected_version')
+                if key in parameters
+            }
+            if isinstance(result, dict):
+                result = {key: result[key] for key in ('file_id', 'version', 'next_offset') if key in result}
         variables = getattr(query, 'variables', {}) or {}
         message_id = variables.get('_monitoring_message_id') if isinstance(variables, dict) else None
         bot_name = variables.get('_monitoring_bot_name') if isinstance(variables, dict) else None
@@ -683,6 +705,21 @@ class ToolManager:
         if source_ref is not None:
             execution_context = get_query_execution_context(query)
             host_context = self._query_tool_context(query)
+            if source_ref['source'] == 'knowledge':
+                from ...agent.runner.knowledge_tools import TOOL_NAME, execute_document_tool
+
+                if name != TOOL_NAME or source_ref.get('source_id') != TOOL_NAME:
+                    raise ToolNotFoundError(name)
+                return await self._invoke_tool_with_monitoring(
+                    source='knowledge',
+                    name=name,
+                    parameters=parameters,
+                    query=query,
+                    source_id=TOOL_NAME,
+                    invoke=lambda: execute_document_tool(
+                        self.ap, execution_context, host_context.run_session, parameters
+                    ),
+                )
             await self._bind_plugin_workspace(execution_context)
             sandbox_available = await self._workspace_sandbox_available(execution_context)
             source = source_ref['source']

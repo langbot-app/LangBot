@@ -67,8 +67,8 @@ Esto significa que LangRAG funciona mejor cuando se combina con un complemento d
 | Parámetro | Descripción | Predeterminado |
 |-----------|-------------|---------|
 |`top_k`| Número de resultados a devolver | 5 |
-| `search_type` | Modo de búsqueda (`full_text`, `vector`, `hybrid`, `auto`) | `full_text` sin modelo, `vector` con modelo |
-|`query_rewrite`| Estrategia de reescritura:`off`,`hyde`,`multi_query`o`step_back`|`apagado`|
+| `search_type` | Modo de búsqueda (`full_text`, `vector`, `hybrid`, `auto`) | `full_text` sin modelo, `hybrid` al activar vectores en la nueva interfaz, `vector` en bases vectoriales antiguas sin modo guardado |
+| `query_rewrite` | Estrategia de reescritura (`off`, `keywords`, `hyde`, `multi_query` o `step_back`) | `off` |
 |`rewrite_llm_model_uuid`| LLM para reescritura de consultas (cuando la reescritura está habilitada) | - |
 |`ventana_contexto`| Número de fragmentos adyacentes que se agregarán alrededor de cada visita | 0 |
 
@@ -82,6 +82,7 @@ Todas las estrategias pueden usar el índice de texto completo. Solo se generan 
 
 ## Reescritura de consultas
 
+- **keywords** añade hasta seis términos sugeridos por el modelo a la búsqueda de texto completo o híbrida. Si el modelo no está disponible o no sugiere términos útiles, se usa la pregunta original.
 -**hyde**- Incrustación de documentos hipotéticos. Genera una respuesta hipotética a la consulta y luego incrusta esa respuesta para su recuperación.
 -**multi_query**: genera 3 variantes de consulta, busca con cada una y combina resultados por puntuación.
 -**step_back**: genera una pregunta más abstracta y busca tanto con la consulta original como con la abstracta.

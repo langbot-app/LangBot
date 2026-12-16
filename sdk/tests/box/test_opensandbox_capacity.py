@@ -117,7 +117,9 @@ async def test_readiness_rejects_public_sandbox_missing_deny_rules(cloud, monkey
             update={"assistant_public_network": True}
         ),
     )
-    row = await cloud.acquire(session_id="assistant", network=BoxNetworkMode.ON)
+    row = await cloud.acquire(
+        session_id="assistant", network=BoxNetworkMode.ON, managed_assistant=True
+    )
     assert row["network"] == "on"
     assert cloud.runtime._units_used() == 2
     assert (await cloud.runtime.get_readiness(force=True))["ready"]
@@ -220,6 +222,29 @@ async def test_retention_reaper_cleans_up_without_new_requests(cloud):
     first = cloud.runtime.peek_usage_records()
     await wait_until(lambda: cloud.runtime._units_used() == 0)
     assert not cloud.live and cloud.runtime.peek_usage_records() == first
+
+
+@pytest.mark.parametrize("cloud", [{"opensandbox_pause_ttl_sec": 1800}], indirect=True)
+async def test_paused_files_outlive_runtime_idle_ttl(cloud):
+    runtime = cloud.runtime
+    assert runtime.session_ttl_sec == 300
+    a = await cloud.pause()
+    sandbox = cloud.opened[0]
+    # The provider lease is extended before pausing so it covers the retention.
+    (lease,) = sandbox.renew.await_args.args
+    assert lease >= dt.timedelta(seconds=1800)
+    assert sandbox.renew.await_count >= 1
+    session = runtime._sessions[a["session_id"]]
+    session.info.last_used_at -= dt.timedelta(seconds=1200)
+    async with runtime._lock:
+        tasks = await runtime._reap_expired_sessions_locked()
+    await asyncio.gather(*tasks)
+    assert a["backend_session_id"] in cloud.live
+    session.paused_at -= 1801
+    async with runtime._lock:
+        tasks = await runtime._reap_expired_sessions_locked()
+    await asyncio.gather(*tasks)
+    assert not cloud.live and not runtime._units_used()
 
 
 async def test_existing_shorter_idle_ttl_wins(cloud):

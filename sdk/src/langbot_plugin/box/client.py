@@ -689,6 +689,16 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 file_key, action_context, local=not restore
             )
 
+    async def managed_assistant_files(
+        self, action_context: ActionContext, *, reset=False
+    ) -> dict:
+        return await self._call(
+            LangBotToBoxAction.MANAGED_ASSISTANT_FILES,
+            {"reset": reset},
+            timeout=180.0,
+            action_context=action_context,
+        )
+
     async def get_durable_workspace(
         self, name: str, action_context: ActionContext | None = None
     ) -> dict:

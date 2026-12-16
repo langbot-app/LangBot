@@ -372,12 +372,23 @@ def suggest(paths):
             'tests/unit_tests/workflow/test_shared_sandbox.py',
             'tests/integration/box/test_box_integration.py::test_workflow_agent_and_code_share_one_sandbox_generation',
         )
+    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/', 'plugins/misc/AgenticRAG/'):
+        pytest(
+            'Check revised support documents, automatic retrieval and explicit AgenticRAG tool calls.',
+            'tests/e2e/test_knowledge_customer_journey.py',
+        )
     if touches('src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tests/utils/box.py'):
         pytest(
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
             'tests/integration/box/test_outbox_export.py',
         )
-    if touches('sdk/src/langbot_plugin/box/opensandbox', 'sdk/tests/box/test_opensandbox'):
+    if touches(
+        'tools/runners/opensandbox_ci.py',
+        '.github/workflows/opensandbox-mixload.yml',
+        'sdk/src/langbot_plugin/box/opensandbox',
+        'sdk/tests/box/test_opensandbox',
+    ):
+        notes.append('Run Daily Endurance with validation_scope=opensandbox_only for SQLite and PostgreSQL mixload.')
         notes.append(
             'Run sdk/tests/box/test_opensandbox*.py with SDK dev dependencies. '
             'On a configured Linux Box, repeat network_plugin with LANGBOT_CORE_NETWORK_BACKEND=opensandbox. '

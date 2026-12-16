@@ -43,23 +43,23 @@ def _slice(text: str, offset: int, max_chars: int) -> dict:
     }
 
 
-def _parse_pdf(content: bytes, page_start: int, page_end: int | None, *, extract_text: bool) -> tuple[str, dict]:
-    from pypdf import PdfReader, apply_configuration
-    from pypdf.errors import PdfReadError
+def pdf_read_limits(*, stream_bytes: int = MAX_PDF_STREAM_BYTES):
+    """Keep text and embedded-image readers on the same bounded PDF decoder."""
+    from pypdf import apply_configuration
 
     # pypdf's ContextVar scopes decoding and parsing budgets to this read, including nested forms.
-    with apply_configuration(
-        maximum_declared_stream_length=MAX_PDF_STREAM_BYTES,
-        array_based_stream_maximum_output_length=MAX_PDF_STREAM_BYTES,
+    return apply_configuration(
+        maximum_declared_stream_length=stream_bytes,
+        array_based_stream_maximum_output_length=stream_bytes,
         array_maximum_element_count=10000,
         dictionary_maximum_element_count=10000,
-        zlib_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        lzw_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        run_length_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        brotli_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        jbig2_maximum_output_length=MAX_PDF_STREAM_BYTES,
-        image_maximum_buffer_size=MAX_PDF_STREAM_BYTES,
-        stream_decoding_work_maximum_length=4 * MAX_PDF_STREAM_BYTES,
+        zlib_maximum_output_length=stream_bytes,
+        lzw_maximum_output_length=stream_bytes,
+        run_length_maximum_output_length=stream_bytes,
+        brotli_maximum_output_length=stream_bytes,
+        jbig2_maximum_output_length=stream_bytes,
+        image_maximum_buffer_size=stream_bytes,
+        stream_decoding_work_maximum_length=4 * stream_bytes,
         stream_parsing_work_maximum_count=100000,
         stream_filters_maximum_length=8,
         flate_maximum_columns=10000,
@@ -69,7 +69,14 @@ def _parse_pdf(content: bytes, page_start: int, page_end: int | None, *, extract
         xform_maximum_invocations_per_extraction=100,
         jbig2dec_binary=None,
         disable_legacy_handling=True,
-    ):
+    )
+
+
+def _parse_pdf(content: bytes, page_start: int, page_end: int | None, *, extract_text: bool) -> tuple[str, dict]:
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    with pdf_read_limits():
         reader = PdfReader(io.BytesIO(content), strict=True)
         if reader.is_encrypted:
             raise PdfReadError('Encrypted PDF')

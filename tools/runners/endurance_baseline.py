@@ -47,17 +47,26 @@ def main(argv=None):
     parser.add_argument('before', type=Path)
     parser.add_argument('after', type=Path)
     parser.add_argument('--backend', required=True, choices=('sqlite', 'postgresql'))
+    parser.add_argument('--box-backend', choices=('docker', 'opensandbox'), default='docker')
     parser.add_argument('--profile', type=Path, default=NIGHTLY, help='expected phase JSON (default nightly-pressure)')
     parser.add_argument('--hosted', action='store_true', help='ignore ephemeral VM names, keeping CPU count and arch')
     parser.add_argument('--output', type=Path, help='write machine-readable result here')
     args = parser.parse_args(argv)
-    result = compare_endurance(args.before, args.after, backend=args.backend, profile=args.profile, hosted=args.hosted)
+    result = compare_endurance(
+        args.before,
+        args.after,
+        backend=args.backend,
+        box_backend=args.box_backend,
+        profile=args.profile,
+        hosted=args.hosted,
+    )
     if args.output:
         args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + '\n', encoding='utf-8')
-    print(f'## Daily Endurance · {args.backend}')
+    print(f'## Daily Endurance · {args.backend} · {args.box_backend}')
     print(render_markdown(result), end='')
     print()
-    print(render_box_rss(result['box_rss_shadow']))
+    if 'box_rss_shadow' in result:
+        print(render_box_rss(result['box_rss_shadow']))
     return 0 if result['passed'] else 1
 
 
