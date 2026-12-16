@@ -177,11 +177,12 @@ def verify_completion(row, events):
     require(terminal, 'Missing successful terminal event')
 
 
-def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phases=None):
+def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phases=None, box_backend='docker'):
     """Fail closed on wrong identities; report the concurrency evidence actually observed."""
     root = Path(output_suite_dir)
     result = {'passed': False, 'outcome': 'INCOMPLETE', 'errors': [], 'counts': {}, 'box_tool_event_overlap': None}
     try:
+        require(box_backend in ('docker', 'opensandbox'), 'Mixed verification requires an isolated Box backend')
         require(set(provider_records) == set(MODELS), 'Three named Provider record streams are required')
         require(
             len({Path(path).resolve() for path in provider_records.values()}) == 3, 'Provider streams must be distinct'
@@ -259,7 +260,9 @@ def verify_mixed(output_suite_dir, ledger_db, provider_records, *, expected_phas
                         require(call_id not in completed_ids, 'Box exec completion is duplicated')
                         completed_ids.add(call_id)
                         output = data.get('result', {})
-                        require(output.get('backend') == 'docker' and output.get('exit_code') == 0, 'Box exec failed')
+                        require(
+                            output.get('backend') == box_backend and output.get('exit_code') == 0, 'Box exec failed'
+                        )
                         matches = BOX_HOST.findall(output.get('stdout', ''))
                         require('LANGBOT_BOX_SENTINEL' in output.get('stdout', ''), 'Box result lost sentinel')
                         require(len(matches) == 1, 'Each Box exec must report exactly one actual hostname')
