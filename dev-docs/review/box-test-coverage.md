@@ -8,7 +8,7 @@
 
 ## 1. 治理结果
 
-本轮拆分了 SDK 的 `BoxRuntime` 和 Core 的 `BoxService`，将会话、资源和文件操作分别交给职责明确的模块。Core Box 单测已消除原有的严格 `xfail`，四个并发与恢复模型的 12 项 TLC 检查均符合预期。七个模块中有四个的变异得分达到 100%。**最终 HEAD 的 2,000 种子回归仍待执行**，部分真实后端和外部服务也有环境限制。
+本轮拆分了 SDK 的 `BoxRuntime` 和 Core 的 `BoxService`，将会话、资源和文件操作分别交给职责明确的模块。Core Box 单测已消除原有的严格 `xfail`，四个并发与恢复模型的 12 项 TLC 检查均符合预期。七个模块中有四个的变异得分达到 100%。最终 HEAD 上已完成 **2,000 种子 × 40 步（80,000 步）** DST-lite 扫描、300 样本扩展 Hypothesis、TLA+、集成测试与门禁全量复验；部分真实后端和外部服务仍存在环境边界限制。
 
 | 入口文件 | 拆分前 → 拆分后（行） | 职责划分 |
 | --- | ---: | --- |
@@ -28,7 +28,9 @@
 | SDK Box 单测 | 1,263 通过，6 跳过 | 后端契约、崩溃恢复、状态机、属性测试、协议与能力边界 |
 | Web 状态钩子 | 1 通过 | [use-box-status.test.mjs](../../web/tests/unit/use-box-status.test.mjs) 验证只有最新轮询结果能更新 stdio 可用性和提示 |
 | TLA+ / TLC | 12 项检查均符合预期 | 4 个模型各运行 3 种配置，包括应产生反例的配置 |
-| T3 确定性模拟（DST-lite） | 17 个场景均通过，含 `same-binding` | 重构前通过 2,000 种子扫描，4D 后通过 200 种子扫描 |
+| T3 确定性模拟（DST-lite） | 17 个场景均通过（2,000 种子 × 40 步，`ok=true`） | 含 `same-binding`，已在最终拆分后代码上通过 2,000 种子（80,000 步）全量扫描；`tools/tests` 729 通过 |
+| 扩展 Hypothesis / 属性 Fuzz | 6 通过（`LANGBOT_HYPOTHESIS_EXAMPLES=300`） | 覆盖 Runtime 状态机与属性边界 |
+| Docker 集成测试 | 25 通过，2 跳过（1 项外网镜像排除，1 项 live 凭据文件忽略） | `tests/integration/box` 实容器运行；零测试残留容器 |
 | T4 跨后端差分 | 5 通过，2 跳过 | `host`、`docker`、`fake_e2b` 通过，`nsjail` 跳过 |
 
 ### 2.1 Core、SDK 与集成测试入口
@@ -110,4 +112,3 @@
 | Windows host | Linux 上跳过 5 项 Windows 测试 | 在 Windows 主机或 CI 上验证 `test_windows_host_backend.py` 和 `test_windows_workspace_operations.py` |
 | 完整远程 Runtime 链路 | [test_box_integration.py](../../tests/integration/box/test_box_integration.py) 中的 `test_full_service_to_remote_runtime` 需要默认镜像 `rockchin/langbot-sandbox:latest`。186 访问 `docker.io` 超时，拉取受阻 | 默认镜像可用后补跑。T4 Docker 使用本机已缓存的 `python:3.12-alpine`（48.9 MB），未验证默认镜像 |
 | 真实模型显式导出 | [test_live_explicit_export.py](../../tests/integration/box/test_live_explicit_export.py) 需要真实 LLM 服务凭据 `BOX_LIVE_API_KEY` | 在已配置凭据的环境验证 |
-| T3 全量回归 | 4D 后已验证 200 个种子 | 已安排在最终 HEAD 扫描 2,000 个种子，结果待回填 |
