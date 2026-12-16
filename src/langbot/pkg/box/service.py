@@ -816,11 +816,15 @@ class BoxService:
         from .runner import acquire_run_session, binding_for
 
         run_id, session_id = binding.run_id, binding.session_id
-        old_generation = binding.session_generation
-        if not old_generation or (retired_generation is None and not binding.timed_out_reset):
-            return
-        if retired_generation is not None and retired_generation != old_generation:
-            raise BoxValidationError('Box retirement does not match the bound generation')
+        initial = binding.session_generation
+        if retired_generation is None:
+            if not initial or not binding.timed_out_reset:
+                return
+            source = initial
+        else:
+            source = retired_generation
+            if not initial or (source != initial and not binding.is_timeout_recovery_ancestor(source, initial)):
+                raise BoxValidationError('Box retirement does not match the bound generation')
 
         def current_turn():
             return getattr(query, '_agent_box_turn', None) or getattr(query, '_managed_box_turn', None)
@@ -842,15 +846,17 @@ class BoxService:
 
         async with binding.recovery_lock:
             check_run()
-            if binding.session_generation != old_generation:
-                # Another request for this binding already recovered while we waited.
-                return
             if getattr(query, '_sandbox_scope', None) is not None:
                 raise BoxSessionNotFoundError('The shared sandbox expired. Restart the task.')
             execution_context = await self._validated_execution_context(context)
             check_run()
-            if binding.session_generation != old_generation:
-                raise BoxValidationError('The Box generation changed during timeout recovery')
+            old_generation = binding.session_generation
+            if old_generation != source:
+                if not old_generation or not binding.is_timeout_recovery_ancestor(source, old_generation):
+                    raise BoxValidationError('The Box generation changed during timeout recovery')
+                # A concurrent recovery may itself have timed out before the reply arrived.
+                if not binding.timed_out_reset:
+                    return
             reacquire_spec = {
                 key: value
                 for key, value in binding.spec.items()
@@ -879,10 +885,12 @@ class BoxService:
                 or not isinstance(generation, str)
                 or not generation.strip()
                 or generation == old_generation
+                or generation in binding.recovered_generations
                 or (binding.backend_name is not None and recreated.get('backend_name') != binding.backend_name)
                 or recreated.get('sandbox_config_revision') != binding.sandbox_config_revision
             ):
                 raise BoxValidationError('Timeout recovery did not return a matching Box successor')
+            binding.recovered_generations[old_generation] = generation
             binding.session_generation = generation
             binding.timed_out_reset = False
 
@@ -1017,7 +1025,11 @@ class BoxService:
                 if (
                     not generation
                     or exc.retired_generation != generation
-                    or binding.session_generation != generation
+                    or not binding.session_generation
+                    or (
+                        binding.session_generation != generation
+                        and not binding.is_timeout_recovery_ancestor(generation, binding.session_generation)
+                    )
                     or binding_for(query) is not binding
                     or (binding.run_id, binding.session_id) != (run_id, session_id)
                     or self._query_execution_context(query) != execution_context
