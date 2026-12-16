@@ -1,0 +1,494 @@
+web/src/app/home/knowledge/components/kb-form/VectorIndexSettings.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-136
+tests/unit_tests/api/test_mcp_declarative.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 13,98-126
+  s_37b83cc1daaa30::t_c6fec327e1cfdd 127-128
+web/src/app/home/knowledge/components/kb-docs/FileUploadZone.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1,3,15,17,21-22,25-31,36-37,44-47,50-54,56-65,67-84,86-97,100-119,121-126,128-131,133-144,146,149-200,202-205,207-218,222-276,278-294
+src/langbot/pkg/storage/content.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 30,141,165,235
+plugins/KnowledgeEngine/LangRAG/benchmarks/README.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 138-167
+web/src/i18n/locales/ru-RU.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3174-3178,4344-4394,4396-4419,4423,4425-4433,4489-4540
+  s_37b83cc1daaa30::t_73c52d31e2275b 4543-4545,4560-4562
+tools/ci_core_tests.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 375-378
+  s_37b83cc1daaa30::t_3638d5c69fdb70 379
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.py
+  s_37b83cc1daaa30::t_8c5750e2abb6a5 5
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3,6,36-56,139,164,180,278,446-459,491,553-555,565-570,580-588,594,646,660,674,1082-1089,1101,1103,1109-1110
+  s_37b83cc1daaa30::t_ef242c28bb11fc 23,108,717,786,801,809-812,826,829-830,835,1047-1048
+  s_37b83cc1daaa30::t_9b4b2a46c89ce4 571-579
+plugins/KnowledgeEngine/LangRAG/components/observability/telemetry.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 770-771
+plugins/KnowledgeEngine/LangRAG/components/observability/installation.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-4,7,10,17-45,54,57-61,68-85,97-102,107-108,116,128-139,141-142,145-193,206-237,239-248,250-257,264,267-271,275
+plugins/KnowledgeEngine/LangRAG/readme/README_zh_Hans.md
+  s_37b83cc1daaa30::t_ca90cb9b03e0ca 13,59,72,74,81,91
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 112-116,120,127
+plugins/KnowledgeEngine/LangRAG/tests/test_live_benchmark.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-29
+src/langbot/pkg/entity/persistence/rag.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 66-67
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 32-34,48-51,53,101-102,111-112,132-148
+  s_37b83cc1daaa30::t_cb0bd2d50ba70c 149-150
+src/langbot/pkg/i18n/locales/es_ES.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 12-17
+tests/unit_tests/api/test_assistant_disclosure.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 174-217,560-599
+  s_37b83cc1daaa30::t_9e1f7d707adfd7 600-601
+web/src/app/home/knowledge/components/kb-form/KBForm.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1,3-6,8-11,17-22,35,42-49,52,61-67,84-86,92,148-155,163,182,190,205-234,239-292,304,313,409,474-501,503-534,538-564,568-581,583-615,617-629,642-643,687-694,696-742,744-816,818-876,890-929,934,948,951,953,959-960,962-973,976,979,986-1005,1007-1017,1019-1020,1022-1023,1027,1029,1032-1037,1039-1049,1052-1066,1069
+  s_37b83cc1daaa30::t_648b59a7f0ce0d 191-204,439,444,644,654,679,695,817,877-889
+  s_37b83cc1daaa30::t_5fa440d1c2f4a5 7,145,235-238,393,436,441-443
+  s_37b83cc1daaa30::t_055b4bf6f90304 356-357
+  s_37b83cc1daaa30::t_ce9758cff92f98 126,133,324-325,406,416,418,446
+web/tests/e2e/agent-knowledge-edits.spec.ts
+  s_37b83cc1daaa30::t_a089f1374d55c3 41
+  s_37b83cc1daaa30::t_1fde0db60e41c0 57-64
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-40,42-56,65-143
+docs/ja/usage/knowledge/readme.mdx
+  s_37b83cc1daaa30::t_abb6132a6b3118 15
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 14,16,18,22-36,38-42,46-81,111-117
+  s_37b83cc1daaa30::t_112db5e305744a 118
+plugins/KnowledgeEngine/LangRAG/benchmarks/compare_live.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-300
+src/langbot/pkg/agent/runner/host_models.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 136-138
+web/src/app/home/knowledge/components/kb-docs/EditorImage.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-55
+plugins/KnowledgeEngine/LangRAG/benchmarks/datasets/langbot_manual_zh.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-291
+plugins/KnowledgeEngine/LangRAG/components/pages/i18n/en_US.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 2,4,6-9,11-13,18-19,30-31,41-48,57,63-67,86-87,89-90,98-101,105,107-113,124,126,150,152,154-155,166-169
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/usage/knowledge/readme.txt
+  s_37b83cc1daaa30::t_1fde0db60e41c0 10-28,31-53,56,66-69
+  s_37b83cc1daaa30::t_779892c6dda5d0 70
+docs/zh/usage/knowledge/readme.mdx
+  s_37b83cc1daaa30::t_abb6132a6b3118 15
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 14,16,18,22-36,38-42,46-81,111-117
+  s_37b83cc1daaa30::t_a873ba4e5e3242 118
+web/src/app/home/knowledge/components/kb-docs/MarkdownEditor.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-454
+web/src/app/home/knowledge/components/kb-form/EngineSummary.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-118
+src/langbot/pkg/i18n/locales/pt_BR.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 12-17
+src/langbot/pkg/rag/knowledge/vision.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-301
+web/src/app/home/agents/components/AgentFormComponent.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 56-62,158-169,240-241,294,315,395,451-454,525-536,745-747,766-774,783,836-841,883,1230-1286
+tests/integration/storage/test_knowledge_images.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-91,122-230
+  s_37b83cc1daaa30::t_3ed3e56c4a3d2d 92-121
+web/src/app/home/knowledge/components/kb-retrieve/KBRetrieveGeneric.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 6-9,12,16-18,34-36,41,50,53,100,108,115-170
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/insight/data-collection-policy.txt
+  s_37b83cc1daaa30::t_1fde0db60e41c0 46
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/develop/artifacts.txt
+  s_37b83cc1daaa30::t_1fde0db60e41c0 66-67,79
+dev-docs/architecture/artifacts.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 152,161-187
+  s_37b83cc1daaa30::t_af549a32312819 188
+web/src/i18n/locales/ja-JP.ts
+  s_37b83cc1daaa30::t_3c96544fbd8316 4527-4529,4544-4546
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3157-3161,4326-4376,4378-4402,4406,4408-4416,4476-4524
+plugins/KnowledgeEngine/LangRAG/tests/test_observability.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-2,7-8,14-16,188-313,315-411,439-444
+tests/unit_tests/telemetry/test_workflow_assistant_usage.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 212-217
+src/langbot/pkg/persistence/alembic/versions/0077_knowledge_file_versions.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 1-60
+plugins/KnowledgeEngine/LangRAG/readme/README_ja_JP.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 123
+  s_37b83cc1daaa30::t_ca90cb9b03e0ca 72,74,91
+src/langbot/pkg/vector/vdbs/chroma.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 17,383
+  s_37b83cc1daaa30::t_5c32b4cac874d1 163-168
+src/langbot/pkg/agent/runner/resource_policy.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 23,31-35
+web/src/i18n/locales/pt-BR.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3211-3215,4391-4444,4446-4469,4473,4475-4483,4544-4594
+  s_37b83cc1daaa30::t_9e14023eae7817 4598-4600,4616-4618
+plugins/KnowledgeEngine/LangRAG/readme/README_vi_VN.md
+  s_37b83cc1daaa30::t_519ff5985b7743 70-71,85
+src/langbot/pkg/provider/tools/toolmgr.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 462-474,528-536,708-722
+web/src/app/home/components/home-sidebar/sidebarDataStore.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 11-12
+web/src/app/home/knowledge/components/kb-docs/DocumentHistory.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-228
+web/src/app/home/knowledge/components/kb-form/KnowledgeEngineGallery.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-419
+web/src/app/home/knowledge/components/kb-docs/KBDoc.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-7,9-34,36-43,47-50,53-56,59-62,65-73,76-128,130-142,144-155,158-177,179-180,182-183,185-187,189-191,193-207,209-275,277-406,409-639
+docs/zh/develop/artifacts.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 103-105,126
+plugins/KnowledgeEngine/LangRAG/benchmarks/manual-zh-results.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-21
+src/langbot/pkg/agent/runner/resource_builder.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 96,107,137-142,177-178
+src/langbot/pkg/i18n/locales/ru_RU.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 12-17
+src/langbot/pkg/api/http/service/knowledge_documents.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 117
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-116,118-390
+src/langbot/pkg/storage/artifacts.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 10,422-432,441-457,494-540,1010,1074-1078,1082,1095-1099,1106,1114-1124,1129,1141-1144,1162-1164,1169,1184
+tests/integration/storage/test_legacy_upload_artifacts.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 4,6-8,14,150,157-163,231-407
+src/langbot/pkg/api/http/service/assistant_skill_catalog/im-bot-setup/SKILL.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 52-57
+tests/unit_tests/plugin/test_handler_actions.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 6,1716-1756,2523
+web/src/app/home/knowledge/components/kb-docs/DocumentRow.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-179
+web/src/app/infra/entities/api/index.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 747-756,766,813-824,826,829,831-838
+  s_37b83cc1daaa30::t_648b59a7f0ce0d 769
+src/langbot/pkg/api/http/controller/groups/knowledge/base.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-4,7-10,98-99,112-115,118-148,180-316,339-413
+  s_37b83cc1daaa30::t_e64338b7136c56 414
+plugins/KnowledgeEngine/LangRAG/tests/test_parser_chunker_hypothesis.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 77-80
+src/langbot/pkg/storage/artifact_reader.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 46-48,51-53,56-62,72-79
+tests/e2e/test_knowledge_customer_journey.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-72,74-125,127-176,181-189
+  s_37b83cc1daaa30::t_abb6132a6b3118 73,126,180
+  s_37b83cc1daaa30::t_1a225820f6b026 177-179
+web/src/i18n/locales/zh-Hans.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 2952-2956,4056-4103,4105-4123,4127,4129-4135,4185-4226
+  s_37b83cc1daaa30::t_bb2069be11a953 4229-4231,4242-4243
+web/tests/e2e/contextual-guides.spec.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 117-123
+plugins/KnowledgeEngine/LangRAG/components/shared_state.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 190,200-203
+docs/ja/insight/data-collection-policy.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 65-66
+web/tests/e2e/knowledge-document-editing.spec.ts
+  s_37b83cc1daaa30::t_8ee9986630dbee 383,579-592
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-382,384-577,594-699
+  s_37b83cc1daaa30::t_69d0e07de5f54e 578,593
+plugins/KnowledgeEngine/LangRAG/readme/README_es_ES.md
+  s_37b83cc1daaa30::t_519ff5985b7743 70-71,85
+web/src/i18n/locales/en-US.ts
+  s_37b83cc1daaa30::t_3c96544fbd8316 4509-4511,4526-4528
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3146-3150,4310-4361,4363-4386,4390,4392-4400,4456-4505
+src/langbot/pkg/api/http/service/knowledge.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3-4,10-11,26,31,80-113,161-164,327-328,332,335,339-341,366,400-410,418-425,435,477-523,525-564,581-612,658-668,678,682,720-721,724
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 17,19,314,362,524
+plugins/KnowledgeEngine/LangRAG/components/pages/i18n/zh_Hans.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 2,4,6-9,11-13,18-19,27-28,30-31,35,40-48,52,57,62-67,72,86-87,89-90,98-101,105,107-113,124,126,142,147-148,150-152,154-155,160,163,166-169
+src/langbot/pkg/plugin/handler.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 51,345,1910-1919,2010-2018,2788,2830
+  s_37b83cc1daaa30::t_1c4f1030587a60 2406,2427,2469,2480,2829
+src/langbot/pkg/rag/knowledge/vector_index.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 109-110
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-108,111-283
+web/src/app/home/knowledge/components/kb-docs/SelectionToolbar.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-215
+src/langbot/pkg/rag/knowledge/document_images.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-290
+web/src/i18n/locales/th-TH.ts
+  s_37b83cc1daaa30::t_3c96544fbd8316 4412-4414,4428-4430
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3074-3078,4220-4270,4272-4294,4298,4300-4307,4360-4409
+src/langbot/pkg/api/http/service/assistant_skill_catalog/knowledge-editing/SKILL.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-27
+web/tests/e2e/form-dirty-regressions.spec.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 278-279,283-290,299-301,311-315,317,324-326
+src/langbot/pkg/i18n/locales/zh_Hant.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 12-17
+tests/unit_tests/rag/test_rag_context_errors.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 134,158
+plugins/KnowledgeEngine/LangRAG/tests/test_query_rewrite.py
+  s_37b83cc1daaa30::t_ef242c28bb11fc 1,3,9-12,46-112,115,127,130-131,156-201
+  s_37b83cc1daaa30::t_14d3e97115c939 202
+src/langbot/pkg/persistence/alembic/versions/0076_knowledge_file_names.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 1-25
+docs/zh/insight/data-collection-policy.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 65-66
+src/langbot/pkg/api/application/plugin_permissions.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 242-254
+src/langbot/pkg/agent/runner/session_registry.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 54,148,194-196
+src/langbot/pkg/telemetry/usage.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 38,134-138
+sdk/src/langbot_plugin/api/proxies/workspace_domains.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1390
+  s_37b83cc1daaa30::t_1fde0db60e41c0 1157,1162,2430-2432
+tests/unit_tests/rag/test_kbmgr.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 760-785
+  s_37b83cc1daaa30::t_095c07b99a2057 1021-1027
+  s_37b83cc1daaa30::t_fa430e9a675cc5 759
+src/langbot/pkg/api/http/service/assistant_skill_catalog/README.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 23
+web/src/i18n/locales/zh-Hant.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 2950-2954,4054-4101,4103-4121,4125,4127-4133,4183-4224
+  s_37b83cc1daaa30::t_29d873fa2fea0e 4227-4229,4240-4241
+src/langbot/pkg/api/http/service/assistant_disclosure.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 314-318,455-456,461-462,470-481
+src/langbot/pkg/rag/knowledge/kbmgr.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 884,1180,1199,1519
+  s_37b83cc1daaa30::t_3ed3e56c4a3d2d 283-292
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3,15,23,27,29-30,144-147,155,224-245,251,256,267,275-282,293-318,335-336,340-343,345,374-378,385-386,400-412,439-466,521-525,538,540,546-560,563-572,581,587,589,591-596,607,611-619,681-682,696-699,709,725,731-732,742-746,751-752,755-773,815,822-835,860-879,890-1018,1022-1023,1040-1041,1048-1051,1053-1056,1065-1068,1076,1082-1125,1171-1172,1221-1222,1457-1458,1492-1493,1518,1653-1681
+web/package.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 70-74
+tests/integration/storage/test_knowledge_versions.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-488
+tests/unit_tests/test_arch_perf_w63.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 15-16,39,46-51,71
+docs/ja/plugin/dev/apis/workspace.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 172-173,186
+docs/en/plugin/dev/apis/workspace.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 172-173,186
+web/src/i18n/locales/vi-VN.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3131-3135,4292-4342,4344-4367,4371,4373-4380,4434-4484
+  s_37b83cc1daaa30::t_acac3ad7a929fb 4487-4489,4504-4506
+web/src/app/home/knowledge/KBDetailContent.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3-4,6-7,17,23-26,29,31,37-39,50-51,58,61,63-71,73-74,103-152,169,171-176,179,181-182,184,207-208,213-222,227-228,234,250-323,327-345,347-352,356-377,381-390,395-397,399,401-408,410-412,414-416,418-428,430-431,433-435,437,439-440,468-479
+  s_37b83cc1daaa30::t_648b59a7f0ce0d 413
+src/langbot/pkg/persistence/alembic/versions/0079_knowledge_retain_originals.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 1-27
+plugins/KnowledgeEngine/LangRAG/readme/README_zh_Hant.md
+  s_37b83cc1daaa30::t_519ff5985b7743 70-71,85
+src/langbot/pkg/agent/runner/knowledge_tools.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-9,12-155
+  s_37b83cc1daaa30::t_1c4f1030587a60 10-11
+src/langbot/pkg/api/application/operation_docs.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 713-714,718-829
+docs/ja/develop/artifacts.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 105-107,128
+src/langbot/pkg/rag/knowledge/document_versions.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-35
+plugins/KnowledgeEngine/LangRAG/main.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 14,27-30
+tests/integration/api/test_knowledge.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 126,302,307
+tests/integration/persistence/test_rag_document_identity.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 19,119-126,822-834,837-948,951,954-985,987-1035,1038-1067,1069-1073,1075-1086,1089-1110,1113-1115,1117-1160,1163-1181
+  s_37b83cc1daaa30::t_0183858c3217fe 690-706
+  s_37b83cc1daaa30::t_095c07b99a2057 707-749
+  s_37b83cc1daaa30::t_5c32b4cac874d1 687-689,750-821,835-836,949-950,952-953,986,1036-1037,1068,1074,1087-1088,1111-1112,1116,1161-1162
+docs/en/insight/data-collection-policy.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 65-66
+web/src/app/home/components/home-sidebar/SidebarDataContext.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 166-168
+  s_37b83cc1daaa30::t_a089f1374d55c3 169
+web/tests/e2e/knowledge-engine-marketplace.spec.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 121-122
+  s_37b83cc1daaa30::t_648b59a7f0ce0d 4,10-11
+  s_37b83cc1daaa30::t_ebaa71fc623682 12-13,16-17,103,107,123-124,130,134,142,148,153-154
+web/tests/e2e/plugin-page-auth.spec.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 2,152-303
+  s_37b83cc1daaa30::t_365610e7a4fe62 304
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/langrag.yaml
+  s_37b83cc1daaa30::t_8c5750e2abb6a5 187-188,195-196
+src/langbot/pkg/api/http/service/agent.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 51-52,547-548,608-609,622-651
+  s_37b83cc1daaa30::t_e11046f4d3a012 652
+docs/zh/plugin/dev/apis/workspace.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 172-173
+docs/en/usage/knowledge/readme.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 14,16,18,22-36,38-42,46-81,111-117
+  s_37b83cc1daaa30::t_abb6132a6b3118 15
+  s_37b83cc1daaa30::t_b5d2e0c7313c0b 118
+scripts/gates/module_graph.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 537,838
+web/tests/e2e/bot-form-layout.spec.ts
+  s_37b83cc1daaa30::t_648b59a7f0ce0d 38-44,47-55
+  s_37b83cc1daaa30::t_9e9ef243f9d85c 56-59
+plugins/KnowledgeEngine/LangRAG/readme/README_th_TH.md
+  s_37b83cc1daaa30::t_519ff5985b7743 70-71,85
+src/langbot/pkg/vector/vdbs/milvus.py
+  s_37b83cc1daaa30::t_c5520d44cce052 250-251
+src/langbot/pkg/vector/vdbs/qdrant.py
+  s_37b83cc1daaa30::t_f7da355f526e5f 263-269
+skills/skills/langbot-mcp-ops/SKILL.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 209-210,580-594
+  s_37b83cc1daaa30::t_71386cdb936a61 595
+src/langbot/pkg/api/application/auxiliary.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 483-493
+src/langbot/pkg/api/application/service_operations.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 51-53,677-786,796-825,1241,1325-1330
+src/langbot/pkg/persistence/tenant_uow.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 91
+src/langbot/pkg/persistence/mgr.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 104
+web/tests/e2e/crud-smoke.spec.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 351,353,355-358,360-363,366-368,371-374,376,379-391
+web/tests/e2e/knowledge-full-text.spec.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 46,72-77,79-84,87,90-112,121,128,131,134,136-137,139-145,147-152,168-185,187-193,195-219,221-223,225-234,237-238,243-244,247-248,250-253,255-256,258-265,267-268,272-277,279-304,307,309-327,329-548,551-553,559
+  s_37b83cc1daaa30::t_69d0e07de5f54e 113-118,132-133,135,138,153-157,159,186,194,220,224,270-271,278,305-306,308,328
+  s_37b83cc1daaa30::t_707638231985c9 4-9,14-15,38-45,52-55,64-68,235-236,239-242,245-246,249,254,257,266,269,549-550,554-558,560-565
+tests/unit_tests/vector/test_milvus.py
+  s_37b83cc1daaa30::t_c5520d44cce052 1-55
+web/src/app/home/layout.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 239-240,243
+tests/unit_tests/vector/test_qdrant.py
+  s_37b83cc1daaa30::t_f7da355f526e5f 1-48
+src/langbot/pkg/i18n/locales/ja_JP.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 12-17
+src/langbot/pkg/rag/knowledge/settings.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 40-42,48-49
+src/langbot/pkg/api/mcp/declarative.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 85-90
+web/src/i18n/locales/es-ES.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3196-3200,4380-4431,4433-4456,4460,4462-4470,4529-4578
+  s_37b83cc1daaa30::t_3c96544fbd8316 4582-4584,4600-4602
+src/langbot/pkg/i18n/locales/zh_Hans.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 12-17
+plugins/KnowledgeEngine/LangRAG/components/pages/observability.html
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 7-8,11-20,23-25,30-59,62,65-79,82,84-94,98,101-109,112-118,120,123,125-126,128-133,135-136,138,141,143-145,147-148,150-176,178-184,186-188,191,193,198,201-202,204-207,211,213-214,216,218-219,221-248,250-251,253,255-294,296-297,299-300,302,305,307-308,310,312,314-315,317-329,331-332,334,336-340,342-344,346-354,356-364,367,380,392-394,400,430-465,508,512-513,518-520,526,553,560-562,565-570,572-573,582,593-595,597,605,610,612,617-622,628,630,633,635,650-695,713-714,723,728-729,741,743-745,752,755,761,771,779-780,787,840-841,843,848-855,866,872,878-882,885-886,896,899-900,907-908,912,917,929-932,935-938,941-959,961-964,966-968,972,974-975,977-979,981-997,999-1006,1008,1010-1017,1023-1031,1033,1035,1037,1043,1045-1048,1050-1062,1094-1096
+web/src/app/home/knowledge/components/kb-docs/KnowledgeImage.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-380
+src/langbot/pkg/i18n/locales/th_TH.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 12-17
+tests/unit_tests/api/service/test_knowledge_service.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 24-25
+src/langbot/pkg/vector/vdb.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 38-63
+dev-docs/architecture/usage-telemetry.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 56
+plugins/KnowledgeEngine/certification-tests/sdk_rpc_probe.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 274-275
+dev-docs/architecture/application-api.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 214-217,219
+  s_37b83cc1daaa30::t_2a0794537c7b10 218
+src/langbot/pkg/i18n/locales/en_US.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 12-17
+plugins/KnowledgeEngine/LangRAG/tests/test_langrag.py
+  s_37b83cc1daaa30::t_8c5750e2abb6a5 253,259,270-271
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 2,7-9,168-183,185-231,315-336,708-747
+  s_37b83cc1daaa30::t_9b4b2a46c89ce4 184,296-313
+  s_37b83cc1daaa30::t_b870c4a51aa982 402-416
+  s_37b83cc1daaa30::t_36e8dfdc297dfa 314,337
+src/langbot/pkg/rag/service/runtime.py
+  s_37b83cc1daaa30::t_a81881f85a1a10 5,15,63,99-100,102-104,106-126,131-134,141,143-144,157,190-196,248-259,267-268,274,290,292,294,300,303,309-310,333
+  s_37b83cc1daaa30::t_b713ca6861e7c2 135
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 14,16,127-130,136-138,145-156,158-172,174-176,189,197-246,270-273,275-288,296,299,301-302,304-305,307
+tests/integration/api/test_application_resources.py
+  s_37b83cc1daaa30::t_9d3cc9c52ed0a0 19
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 212,219,238,245-304,372,410,434-436
+tests/integration/storage/test_knowledge_artifacts.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 353-501
+tests/README.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 27
+tests/unit_tests/agent/test_resource_builder.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 753-797,800-810
+  s_37b83cc1daaa30::t_1c4f1030587a60 798-799
+web/src/app/home/knowledge/components/kb-docs/DocumentReader.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-376
+src/langbot/pkg/rag/service/text_store.py
+  s_37b83cc1daaa30::t_a81881f85a1a10 63-64,66-67,71,182,186-198,200-201,287-292,294,349-356
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 6,34-62,156-157,236,254,371-404
+  s_37b83cc1daaa30::t_5937af1e426a2e 405
+src/langbot/pkg/storage/mgr.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 303,315
+src/langbot/pkg/persistence/alembic/versions/0078_knowledge_vector_index.py
+  s_37b83cc1daaa30::t_c37c6d68bcb3af 1-11,13-21
+  s_37b83cc1daaa30::t_0183858c3217fe 12,22-40
+tests/unit_tests/telemetry/test_usage.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 227-284
+  s_37b83cc1daaa30::t_58c6d7176b8156 226
+web/src/app/home/knowledge/components/kb-docs/DocumentCanvas.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-176
+src/langbot/pkg/operation_trace/service.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 665
+web/src/app/infra/http/BackendClient.ts
+  s_37b83cc1daaa30::t_648b59a7f0ce0d 1365
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 55,94-96,1313-1316,1320,1332-1357,1370-1399,1401-1412,1417,1419-1543,1549,1551-1554
+  s_37b83cc1daaa30::t_8e9619f7f4fbc3 1358
+web/tests/e2e/knowledge-document-reader.spec.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-955
+web/src/app/home/knowledge/components/kb-docs/document.css
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-181
+plugins/KnowledgeEngine/LangRAG/components/pages/observability.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 3-5,21-24,26-33,39,44-45,47
+plugins/KnowledgeEngine/LangRAG/README.md
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 127-137,141-142,154-158
+  s_37b83cc1daaa30::t_ca90cb9b03e0ca 15,48,65-68,77,90-91,108
+docs/en/develop/artifacts.mdx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 103-105,126
+web/src/app/home/knowledge/components/kb-docs/DocumentPanel.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 1-828
+src/langbot/pkg/i18n/locales/vi_VN.json
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 12-17
+web/src/app/infra/entities/common.ts
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 29
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/query_rewrite.py
+  s_37b83cc1daaa30::t_ef242c28bb11fc 3,7,17-21,73-101,103,105-106,123-167,180,183-198,206,217,228,243,252,280,292,333,361,398
+src/langbot/pkg/api/http/service/assistant_usage.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 26
+tests/unit_tests/api/test_assistant_builtin_skills.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 27,37-42
+  s_37b83cc1daaa30::t_83ba210dff854f 43-44
+src/langbot/pkg/agent/runner/orchestrator.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 565
+web/tests/e2e/entity-loading.spec.ts
+  s_37b83cc1daaa30::t_d5df908111cc89 22-38
+tests/unit_tests/plugin/test_handler_tenancy.py
+  s_37b83cc1daaa30::t_abb6132a6b3118 498,520-529
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/plugin/dev/apis/workspace.txt
+  s_37b83cc1daaa30::t_1fde0db60e41c0 71-84,136,149
+web/src/app/home/knowledge/page.tsx
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 8,14,53-56
+tests/unit_tests/rag/test_file_storage.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 73
+plugins/KnowledgeEngine/LangRAG/components/knowledge_engine/parser.py
+  s_37b83cc1daaa30::t_9b4b2a46c89ce4 144-145,147-148
+tools/tests/test_ci_suggest.py
+  s_37b83cc1daaa30::t_eeb64ffe3cce8e 103
+web/package-lock.json
+  s_37b83cc1daaa30::t_83f0d9cdc73601 41-45,4081-4541,4761-4766,8525-8530,8758-8769,9935-9940,10253-10391,11225-11230,12681-12686
+web/pnpm-lock.yaml
+  s_37b83cc1daaa30::t_b7783d3e5ef706 114-128,2291-2608,2748-2751,5005-5008,5116-5121,5726-5729,5902-6001,6522-6525,7199-7202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6df018e31dc919d58286188438010bec361df1ba",
+  "prompts": {},
+  "sessions": {
+    "s_37b83cc1daaa30": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9f-56ce-7632-b2b3-4ff6285dacb7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0183858c3217fe": 2,
+    "t_055b4bf6f90304": 23,
+    "t_095c07b99a2057": 2,
+    "t_1a225820f6b026": 23,
+    "t_1c4f1030587a60": 23,
+    "t_1fde0db60e41c0": 23,
+    "t_2a0794537c7b10": 23,
+    "t_3c96544fbd8316": 2,
+    "t_3ed3e56c4a3d2d": 23,
+    "t_519ff5985b7743": 2,
+    "t_5c32b4cac874d1": 2,
+    "t_5fa440d1c2f4a5": 2,
+    "t_648b59a7f0ce0d": 2,
+    "t_69d0e07de5f54e": 2,
+    "t_8c5750e2abb6a5": 2,
+    "t_8ee9986630dbee": 23,
+    "t_9b4b2a46c89ce4": 2,
+    "t_9d3cc9c52ed0a0": 23,
+    "t_a089f1374d55c3": 2,
+    "t_a81881f85a1a10": 2,
+    "t_abb6132a6b3118": 23,
+    "t_b713ca6861e7c2": 23,
+    "t_b870c4a51aa982": 2,
+    "t_c37c6d68bcb3af": 2,
+    "t_ca90cb9b03e0ca": 2,
+    "t_cf1fe3c600c144": 2,
+    "t_d5df908111cc89": 2,
+    "t_eeb64ffe3cce8e": 23,
+    "t_ef242c28bb11fc": 2
+  }
+}

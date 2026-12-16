@@ -1,0 +1,51 @@
+tools/base/box_rss.py
+  s_59b7e20cf8fe8c::t_6a47b0d5801489 1-86
+  s_59b7e20cf8fe8c::t_772cca479c3b64 87-89
+tools/runners/suite_engine.py
+  s_59b7e20cf8fe8c::t_40a83201257ea4 3,17,559-565,642-643
+.github/workflows/daily-endurance.yml
+  s_59b7e20cf8fe8c::t_40a83201257ea4 195,422,806,935
+tools/tests/test_box_rss_sampler.py
+  s_59b7e20cf8fe8c::t_f3d60d9d574bfa 1-93
+tools/capabilities/endurance_baseline.py
+  s_37b83cc1daaa30::t_41c4973538ee86 9,260-263
+tools/tests/test_regression_ci.py
+  s_d55f162894b9a3::t_4ae0547b201af2 772-774,782,790
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "33ac4bec59e6f731c7151bf9f90e5c97c9bb353b",
+  "prompts": {},
+  "sessions": {
+    "s_37b83cc1daaa30": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9f-56ce-7632-b2b3-4ff6285dacb7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_59b7e20cf8fe8c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9a-a6da-7e22-9491-b77462fb3ee0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_d55f162894b9a3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cea-45c0-7fd3-8fca-0b39a2ba49cd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_40a83201257ea4": 5,
+    "t_6a47b0d5801489": 3,
+    "t_f3d60d9d574bfa": 3
+  }
+}

@@ -1,0 +1,25 @@
+tests/unit_tests/api/test_operations_controller.py
+  s_323d7cd3ce097a::t_df740adc9cb718 163-185
+src/langbot/pkg/api/http/controller/groups/operations.py
+  s_323d7cd3ce097a::t_b6a72fb04137d3 19,47,106-107,109,115,127-128,137
+src/langbot/pkg/api/application/api.py
+  s_323d7cd3ce097a::t_b6a72fb04137d3 84-85,91-95,158,183
+dev-docs/architecture/application-api.md
+  s_323d7cd3ce097a::t_6437f408471175 26-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "3d916e19a95393d2a884ce9e678811e110a24e6b",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

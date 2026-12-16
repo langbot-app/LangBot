@@ -1,0 +1,25 @@
+tools/tests/test_endurance_baseline.py
+  s_59b7e20cf8fe8c::t_3be9797a4e2324 238-256
+tools/capabilities/box_rss_shadow.py
+  s_59b7e20cf8fe8c::t_98b2a634345f15 35,37-41,44-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d8482fbf3bd0f5dce2a9ed2d2889d05c3a94a1ac",
+  "prompts": {},
+  "sessions": {
+    "s_59b7e20cf8fe8c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9a-a6da-7e22-9491-b77462fb3ee0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3be9797a4e2324": 5,
+    "t_98b2a634345f15": 5
+  }
+}

@@ -1,0 +1,28 @@
+tools/capabilities/report.py
+  s_59b7e20cf8fe8c::t_0bdd13e3342440 10,105-122,153
+tools/capabilities/box_rss_shadow.py
+  s_59b7e20cf8fe8c::t_0bdd13e3342440 28-29,37,40-43,50-51,86,108,113
+tools/docs/agent-regressions.md
+  s_59b7e20cf8fe8c::t_0bdd13e3342440 89
+tools/tests/test_endurance_baseline.py
+  s_59b7e20cf8fe8c::t_0bdd13e3342440 14,211,219,221,227-239
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fa8d3912079fb5a0ddcd21b285e661a4285e38d8",
+  "prompts": {},
+  "sessions": {
+    "s_59b7e20cf8fe8c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9a-a6da-7e22-9491-b77462fb3ee0",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0bdd13e3342440": 5
+  }
+}

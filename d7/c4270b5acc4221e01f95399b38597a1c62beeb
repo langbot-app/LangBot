@@ -1,0 +1,35 @@
+tests/utils/plugin_installations.py
+  s_323d7cd3ce097a::t_df59332e6d8dfb 10,14
+tests/unit_tests/api/test_plugin_permissions.py
+  s_323d7cd3ce097a::t_63bf8849a22e49 435-436,467,478-488,503-504,511-516
+tests/integration/persistence/test_postgres_multi_instance_isolation.py
+  s_323d7cd3ce097a::t_6d0dbd35b1fa19 460-501
+  s_323d7cd3ce097a::t_394680164aa832 459
+src/langbot/pkg/api/application/plugin_permissions.py
+  s_323d7cd3ce097a::t_63bf8849a22e49 143-144,146,151,170
+  s_323d7cd3ce097a::t_df59332e6d8dfb 6,150,157-160,163,182,219-221
+  s_323d7cd3ce097a::t_230cf927f4e549 161-162,164-166,168-169,172
+  s_323d7cd3ce097a::t_f7c8e4be4f5e09 147-149
+tests/unit_tests/api/test_plugin_audit_chain.py
+  s_323d7cd3ce097a::t_df59332e6d8dfb 70,72
+src/langbot/pkg/api/application/execution.py
+  s_323d7cd3ce097a::t_db1f5a60afe4c1 92,303,947-952
+tests/integration/plugin/test_execution_api_routing.py
+  s_323d7cd3ce097a::t_db1f5a60afe4c1 141-142,156-159,184,194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d7c4270b5acc4221e01f95399b38597a1c62beeb",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

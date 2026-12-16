@@ -1,0 +1,136 @@
+tools/docs/regression.md
+  s_323d7cd3ce097a::t_4366bacaad6964 46-47,53-57
+  s_323d7cd3ce097a::t_a74b4a3a37cad5 40-45,48-52
+  s_323d7cd3ce097a::t_a850391d1ae895 29-32
+src/langbot/pkg/utils/gc_maintenance.py
+  s_323d7cd3ce097a::t_db5584690b4a71 7,10-12,24-27,29-38,40,44-74,76-78,82-85,90-91,93-109,153,173,179,198-202,251
+  s_323d7cd3ce097a::t_2e590d63af1190 39,41,43,88-89
+  s_323d7cd3ce097a::t_b5f69cb768433d 42,75,79-81,86-87,92
+  s_323d7cd3ce097a::t_64509fca5bff4c 28
+sdk/tests/utils/test_perf_spans.py
+  s_323d7cd3ce097a::t_6ed223b10afd4e 70-73,77-80,85,87-89
+  s_323d7cd3ce097a::t_93f672d74131a6 74-76
+  s_323d7cd3ce097a::t_b5f69cb768433d 81-82
+  s_323d7cd3ce097a::t_2e590d63af1190 83-84,86
+src/langbot/pkg/utils/perf.py
+  s_323d7cd3ce097a::t_6ed223b10afd4e 26-31,56
+tools/tests/test_performance.py
+  s_323d7cd3ce097a::t_00b35d75621dc2 55-76,114-117,119-137,139,156-187,198-204
+  s_323d7cd3ce097a::t_6437f408471175 206-212
+  s_323d7cd3ce097a::t_4366bacaad6964 140-155
+  s_323d7cd3ce097a::t_b5f69cb768433d 118
+  s_323d7cd3ce097a::t_f17cbcd0e4dcd2 138,188-197
+  s_323d7cd3ce097a::t_a7fe1349bddaa9 205
+tools/capabilities/performance.py
+  s_323d7cd3ce097a::t_4d1d58972a3343 83,98-99,189,194,353,386-388
+  s_323d7cd3ce097a::t_4366bacaad6964 224,226-231,236,390
+  s_323d7cd3ce097a::t_b5f69cb768433d 209
+  s_323d7cd3ce097a::t_baebf79be0ff46 3,190-193,195-199,201-206,208,210-223,225,232-235,237-259,270-277,281,283,285,332,339,342,351,398-399
+  s_323d7cd3ce097a::t_fa550e14108a8d 282,284,397,400-402
+  s_323d7cd3ce097a::t_6437f408471175 101-104,109-111,200,207
+  s_323d7cd3ce097a::t_5c0c83ad60c514 80,100,112,278-280,333,352,389,391-392
+  s_323d7cd3ce097a::t_2e590d63af1190 105-108
+tests/unit_tests/core/test_gc_maintenance.py
+  s_323d7cd3ce097a::t_d1a3647a4390af 12,144-176,183-198,200-201,204,211-212,214-222
+  s_323d7cd3ce097a::t_93f672d74131a6 177
+  s_323d7cd3ce097a::t_2e590d63af1190 178-182,202-203,205-210,213
+  s_323d7cd3ce097a::t_b5f69cb768433d 199,223-232
+  s_323d7cd3ce097a::t_fe015b40461640 233-234
+sdk/ARCHITECTURE.md
+  s_323d7cd3ce097a::t_6437f408471175 139-144
+  s_323d7cd3ce097a::t_c9be0bf4cc83e8 133-138
+sdk/src/langbot_plugin/utils/perf.py
+  s_323d7cd3ce097a::t_2e590d63af1190 193-194
+  s_323d7cd3ce097a::t_93f672d74131a6 183-185
+  s_323d7cd3ce097a::t_b5f69cb768433d 149-160,166-167,186-187
+  s_323d7cd3ce097a::t_95c41155f6cd59 190-192
+  s_323d7cd3ce097a::t_6ed223b10afd4e 188-189,195-196
+tests/unit_tests/api/test_operations_controller.py
+  s_323d7cd3ce097a::t_df740adc9cb718 163-175,181-190
+  s_323d7cd3ce097a::t_5093692563655a 177-178,180
+  s_323d7cd3ce097a::t_e6279acdc69f5a 176,179
+src/langbot/pkg/api/http/controller/groups/operations.py
+  s_323d7cd3ce097a::t_b6a72fb04137d3 19,47,106-107,109,115,127-128,137
+src/langbot/pkg/api/application/api.py
+  s_323d7cd3ce097a::t_b6a72fb04137d3 86-87,93-97,160,185
+dev-docs/architecture/application-api.md
+  s_323d7cd3ce097a::t_6437f408471175 26-30
+src/langbot/pkg/platform/sources/http_bot.py
+  s_323d7cd3ce097a::t_ff2bd551d4fe35 64,295-296,308-312
+  s_323d7cd3ce097a::t_67002568122216 313
+dev-docs/platforms/http-bot.md
+  s_323d7cd3ce097a::t_a3e0741b86c090 77-80
+tests/unit_tests/platform/test_http_bot_agent_boundary.py
+  s_323d7cd3ce097a::t_a3e0741b86c090 58-78
+  s_323d7cd3ce097a::t_67002568122216 79-94
+sdk/tests/runtime/io/test_small_control_messages.py
+  s_323d7cd3ce097a::t_a850391d1ae895 24-28,38
+  s_323d7cd3ce097a::t_ff2bd551d4fe35 78
+  s_323d7cd3ce097a::t_c9be0bf4cc83e8 1,16-23,29-37,39-77
+  s_323d7cd3ce097a::t_def88fd6d849c5 79-80
+sdk/src/langbot_plugin/runtime/io/handler.py
+  s_323d7cd3ce097a::t_67002568122216 169-171,173-181
+  s_323d7cd3ce097a::t_a850391d1ae895 1140,1142-1143
+  s_323d7cd3ce097a::t_e97b558c8243ff 148-168,172,182-184,1128,1135-1139,1141,1144-1146
+sdk/tests/runtime/io/test_stream_flow_control.py
+  s_323d7cd3ce097a::t_5093692563655a 35,39,52-54,89,91-92,125,129-131,155
+.github/workflows/sdk-tests.yml
+  s_323d7cd3ce097a::t_64ef06c73cb8e5 17,165-166
+.github/workflows/plugins-runner-tests.yml
+  s_323d7cd3ce097a::t_64ef06c73cb8e5 13,127-128
+sdk/tests/runtime/io/test_rpc_delivery.py
+  s_323d7cd3ce097a::t_88d9c618d6e193 1-157
+tests/integration/plugin/test_artifact_live_bridge.py
+  s_323d7cd3ce097a::t_7600ef91426cd7 5-7,9,14-20,22,24,101-178,182-264
+  s_323d7cd3ce097a::t_67633fc5e0b632 179-181
+scripts/gates/check_agent_mutations.py
+  s_323d7cd3ce097a::t_07b747e817cbf2 1-16,19-20,23-24,27-28,31-32,39-46,54-65,71-76,81-94
+  s_323d7cd3ce097a::t_dea392ca221727 17-18,21-22,25-26,29-30,33-38,47-53,66-70,77-80
+plugins/Runner/LocalAgent/tests/test_behavior_replay.py
+  s_323d7cd3ce097a::t_6c6565d64bf6b3 263-266,279-281
+  s_323d7cd3ce097a::t_b70b71a0ef6bcd 7-8,59-66,77-82,97,100-107,115-116,134-139,167-185,195-197,201-202,215-218,232-233,241,247,259-260
+  s_323d7cd3ce097a::t_81c591fb9fa425 1-6,9-58,67-76,83-96,98-99,108-114,117-133,140-166,186-194,198-200,203-214,219-231,234-240,242-246,248-258,261-262,267-278,282-287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6f631adcadb098758486f26f9cb1e53797bd6405",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00b35d75621dc2": 3,
+    "t_2e590d63af1190": 28,
+    "t_4366bacaad6964": 28,
+    "t_4d1d58972a3343": 3,
+    "t_5c0c83ad60c514": 3,
+    "t_6437f408471175": 28,
+    "t_64509fca5bff4c": 28,
+    "t_67002568122216": 28,
+    "t_6ed223b10afd4e": 28,
+    "t_93f672d74131a6": 28,
+    "t_95c41155f6cd59": 28,
+    "t_a3e0741b86c090": 28,
+    "t_a74b4a3a37cad5": 3,
+    "t_a850391d1ae895": 28,
+    "t_b5f69cb768433d": 28,
+    "t_b6a72fb04137d3": 28,
+    "t_baebf79be0ff46": 3,
+    "t_c9be0bf4cc83e8": 28,
+    "t_d1a3647a4390af": 28,
+    "t_db5584690b4a71": 28,
+    "t_df740adc9cb718": 28,
+    "t_e97b558c8243ff": 28,
+    "t_f17cbcd0e4dcd2": 3,
+    "t_fa550e14108a8d": 3,
+    "t_ff2bd551d4fe35": 28
+  }
+}

@@ -1,0 +1,24 @@
+tests/unit_tests/persistence/test_tenant_uow.py
+  s_323d7cd3ce097a::t_6a71ebf7192c97 6,155-177,478-497,501-506,1286-1298
+  s_323d7cd3ce097a::t_63bf8849a22e49 498-500
+  s_323d7cd3ce097a::t_df7aeed5e2e4e3 1299-1300
+src/langbot/pkg/persistence/tenant_uow.py
+  s_323d7cd3ce097a::t_9fb4b706dd904f 282-283,419
+  s_323d7cd3ce097a::t_86d3a071756b00 10,38-52,316-317,320,392-395,404-408,455-457,464,466-468,474-476,486-487,715-718,1059,1069,1176-1178
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d06cdec580bbae305f4718570564e053e2bf1506",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

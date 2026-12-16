@@ -1,0 +1,25 @@
+src/langbot/pkg/platform/sources/http_bot.py
+  s_323d7cd3ce097a::t_ff2bd551d4fe35 64,295-296,308-312
+  s_323d7cd3ce097a::t_67002568122216 313
+dev-docs/platforms/http-bot.md
+  s_323d7cd3ce097a::t_a3e0741b86c090 77-80
+tests/unit_tests/platform/test_http_bot_agent_boundary.py
+  s_323d7cd3ce097a::t_a3e0741b86c090 58-78
+  s_323d7cd3ce097a::t_67002568122216 79-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "59fa325afdcbd1b33919fd87e4efc2f0eaf84b5e",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+plugins/Runner/codex-agent/pkg/native_cli.py
+  s_d865d977cd610a::t_9c8877a232ae7c 60-62,1365-1368,1567,1655,1669-1672,1674,1676-1677,1721,1725,1739-1758,1763,1768,1783,1789
+  s_d865d977cd610a::t_dc89659aa21f67 1673,1675
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "40eeecf9fabefb18984c6617a8ad34faf359fcc9",
+  "prompts": {},
+  "sessions": {
+    "s_d865d977cd610a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a279aa-8fa5-78a2-b2bb-57ae9ffcb948",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_9c8877a232ae7c": 2,
+    "t_dc89659aa21f67": 2
+  }
+}

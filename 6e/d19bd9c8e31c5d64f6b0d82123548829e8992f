@@ -1,0 +1,32 @@
+sdk/tests/api/entities/test_events.py
+  s_323d7cd3ce097a::t_3916fc06b4cd9f 389
+  s_323d7cd3ce097a::t_6d52de0d613389 44,381-388
+  s_323d7cd3ce097a::t_bc4bad40b075b9 390-391
+tests/unit_tests/agent/test_input_media.py
+  s_323d7cd3ce097a::t_6d52de0d613389 6-7,103-114
+  s_323d7cd3ce097a::t_ace8a20f25166d 115-116
+tests/unit_tests/provider/test_litellmchat.py
+  s_323d7cd3ce097a::t_6d52de0d613389 203-210
+src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py
+  s_323d7cd3ce097a::t_958a52b34b1601 201-220,1149,1170
+src/langbot/pkg/agent/runner/input_media.py
+  s_323d7cd3ce097a::t_958a52b34b1601 146-149,208-211
+sdk/src/langbot_plugin/api/entities/builtin/platform/events.py
+  s_323d7cd3ce097a::t_958a52b34b1601 815,817-838
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6ed19bd9c8e31c5d64f6b0d82123548829e8992f",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
