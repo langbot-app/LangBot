@@ -58,6 +58,7 @@ MCP_TOOL_LIST_RESOURCES = 'langbot_mcp_list_resources'
 MCP_TOOL_READ_RESOURCE = 'langbot_mcp_read_resource'
 
 MCP_RESOURCE_DISCOVERY_MAX_PAGES = 20
+MCP_TOOL_DISCOVERY_MAX_PAGES = 20
 MCP_RESOURCE_CACHE_TTL_SECONDS = 30
 MCP_RESOURCE_CACHE_MAX_ENTRIES = 32
 MCP_RESOURCE_PREVIEW_MAX_BYTES = 64 * 1024
@@ -1211,12 +1212,20 @@ class RuntimeMCPSession:
         except Exception:
             self.resource_capabilities = {}
 
-        tools = await self.session.list_tools()
-        await self._assert_execution_active()
+        tools = []
+        cursor: str | None = None
+        for _ in range(MCP_TOOL_DISCOVERY_MAX_PAGES):
+            await self._assert_execution_active()
+            tools_result = await self.session.list_tools(cursor)
+            await self._assert_execution_active()
+            tools.extend(tools_result.tools)
+            cursor = getattr(tools_result, 'nextCursor', None)
+            if not cursor:
+                break
 
         self.ap.logger.debug(f'Refresh MCP tools: {tools}')
 
-        for tool in tools.tools:
+        for tool in tools:
 
             async def func(*, _tool=tool, **kwargs):
                 return await self.invoke_mcp_tool(_tool.name, kwargs)
