@@ -3128,6 +3128,11 @@ const viVN = {
     concurrencyHint:
       'Đặt số tác vụ tối đa mà tác nhân này có thể xử lý cùng lúc (1–64). Khi đạt giới hạn, tác vụ mới sẽ chờ trong hàng đợi. Đặt 0 để không giới hạn.',
     concurrencyQueued: 'Đang chờ trong hàng đợi',
+    knowledgeEdits: 'Quyền truy cập tài liệu',
+    knowledgeReadOnly: 'Chỉ đọc',
+    knowledgeEditable: 'Có thể sửa',
+    knowledgeEditsHint:
+      'Các cơ sở kiến thức mới liên kết mặc định là “Có thể sửa”. Bất kỳ ai nhắn tin cho Agent này đều có thể khiến nội dung thay đổi và được đăng ngay mà không cần phê duyệt. Nếu không tin cậy cuộc trò chuyện, hãy chọn “Chỉ đọc” trước khi lưu.',
     bindableEventsDescription:
       'Giới hạn những tuyến sự kiện bot có thể chọn Agent này. Mặc định phù hợp với hầu hết trường hợp.',
     configuredEvents: 'Sự kiện đã thêm',
@@ -4262,6 +4267,7 @@ const viVN = {
     description: 'Cấu hình cơ sở tri thức để cải thiện phản hồi LLM',
     metadata: 'Siêu dữ liệu',
     documents: 'Tài liệu',
+    resizeDirectory: 'Điều chỉnh chiều rộng danh sách tài liệu',
     kbNameRequired: 'Tên cơ sở tri thức không được để trống',
     kbDescriptionRequired: 'Mô tả cơ sở tri thức không được để trống',
     embeddingModelUUIDRequired: 'Mô hình Embedding không được để trống',
@@ -4284,16 +4290,95 @@ const viVN = {
       'Không thể thay đổi mô hình Embedding sau khi tạo cơ sở tri thức',
     updateKnowledgeBaseSuccess: 'Cập nhật cơ sở tri thức thành công',
     updateKnowledgeBaseFailed: 'Cập nhật cơ sở tri thức thất bại: ',
+    editor: {
+      insertImage: 'Chèn hình ảnh',
+      imageTotalLimit:
+        'Mỗi phiên bản hỗ trợ tối đa 32 ảnh với tổng dung lượng không quá 40 MiB.',
+      justEdited: 'Vừa chỉnh sửa',
+      discard: 'Bỏ thay đổi',
+      leaveWarning:
+        'Khi rời kho kiến thức này, bạn sẽ mất các tài liệu mới và thay đổi chưa lưu.',
+      untitled: 'Chưa đặt tên',
+      draft: 'Bản nháp',
+      emptyHint: 'Nhấn + để tạo hoặc tải tài liệu lên',
+      actions: 'Tùy chọn tài liệu',
+      title: 'Tiêu đề tài liệu',
+      updated: 'Đã chỉnh sửa {{time}}',
+      currentVersion: 'Phiên bản hiện tại',
+      source: 'Mã nguồn Markdown',
+      placeholder: 'Bắt đầu viết hoặc nhập / để xem các lệnh…',
+      format: 'Định dạng văn bản',
+      commands: 'Chèn khối',
+      paragraph: 'Đoạn văn',
+      heading1: 'Tiêu đề 1',
+      heading2: 'Tiêu đề 2',
+      orderedList: 'Danh sách đánh số',
+      quote: 'Trích dẫn',
+      codeBlock: 'Khối mã',
+      inlineCode: 'Mã nội dòng',
+      strike: 'Gạch ngang',
+      link: 'Liên kết',
+      linkUrl: 'URL liên kết',
+      removeLink: 'Xóa liên kết',
+      add: 'Thêm tài liệu',
+      create: 'Tạo tài liệu',
+      body: 'Nội dung tài liệu',
+      richText: 'Văn bản có định dạng',
+      sourceRequired: 'Hãy chỉnh sửa mã Markdown để giữ nguyên định dạng.',
+      heading: 'Tiêu đề',
+      bold: 'In đậm',
+      italic: 'In nghiêng',
+      list: 'Danh sách dấu đầu dòng',
+      history: 'Lịch sử phiên bản',
+      version: 'Phiên bản {{version}}',
+      restore: 'Khôi phục phiên bản này',
+      historyChanged: 'Tài liệu đã thay đổi. Hãy chọn lại phiên bản.',
+      conflict:
+        'Đã có phiên bản mới. Hãy sao chép các thay đổi trước khi hủy và mở phiên bản mới nhất.',
+      unavailable: 'Không có toàn văn để chỉnh sửa.',
+      pdfHint:
+        'Tác nhân sử dụng văn bản và hình ảnh đã trích xuất. Tệp PDF gốc không được gửi đến mô hình.',
+      parsedText: 'Văn bản đã trích xuất',
+      original: 'Tệp gốc',
+    },
     documentsTab: {
+      image: 'Hình ảnh',
+      imageLimit:
+        'Mỗi ảnh không quá 10 MiB và 25 megapixel, cạnh dài nhất không quá 32.768 pixel.',
+      invalidImage:
+        'Hãy chọn ảnh tĩnh PNG, JPEG, WebP hoặc GIF hợp lệ. Không hỗ trợ ảnh động.',
+      imageUnavailable: 'Không thể hiển thị ảnh',
+      loadImage: 'Tải ảnh bên ngoài',
+      openExternalImage: 'Mở ảnh bên ngoài',
+      enlargeImage: 'Phóng to {{name}}',
+      fullImage: 'Xem kích thước gốc',
+      fitImage: 'Vừa màn hình',
+      interrupted: 'Bị gián đoạn',
+      cleanupHint:
+        'Quá trình xử lý bị gián đoạn. Hãy xóa mục này trước khi tải lại tệp gốc.',
+      cleanup: 'Xóa mục bị gián đoạn',
+      contactAdmin:
+        'Quá trình xử lý bị gián đoạn. Hãy nhờ quản trị viên kiểm tra trạng thái tài liệu.',
+      confirmCleanup:
+        'Tài liệu và các mục chỉ mục liên quan sẽ bị xóa. Bạn cần tải lại tệp gốc.',
+      parseFailed:
+        'Không thể xử lý tài liệu. Hãy kiểm tra xem tệp có mở được không rồi tải lên lại.',
+      invalidPdf: 'Không tìm thấy tiêu đề PDF. Hãy chọn một tệp PDF hợp lệ.',
+      fileActions: 'Thao tác với {{name}}',
+      rename: 'Đổi tên',
       name: 'Tên',
       status: 'Trạng thái',
       noResults: 'Không có tài liệu',
-      dragAndDrop: 'Kéo và thả tệp vào đây hoặc nhấp để tải lên',
+      dragAndDrop: 'Thả tệp vào đây hoặc nhấp để chọn',
       uploading: 'Đang tải lên...',
-      supportedFormats:
-        'Hỗ trợ các định dạng PDF, Word, TXT, Markdown, HTML, ZIP và các định dạng tài liệu khác',
-      uploadSuccess: 'Tải tệp lên thành công!',
-      uploadError: 'Tải tệp lên thất bại: ',
+      supportedFormats: 'PDF, DOCX, TXT, Markdown, HTML, ZIP · Tối đa 10 MB',
+      uploadSuccess: 'Đã tải {{name}} lên',
+      uploadError: 'Không tải được tệp. Vui lòng thử lại.',
+      checkingFile: 'Đang kiểm tra định dạng tệp…',
+      singleFileOnly: 'Tải từng tệp một hoặc dùng ZIP để tải nhiều tệp.',
+      emptyFile: 'Tệp trống. Vui lòng chọn tệp có nội dung.',
+      convertDoc:
+        'Lưu tệp DOC dưới dạng DOCX trước khi tải lên hoặc cài đặt trình phân tích hỗ trợ DOC.',
       uploadingFile: 'Đang tải tệp lên...',
       fileSizeExceeded:
         'Kích thước tệp vượt quá giới hạn 10MB. Vui lòng chia thành các tệp nhỏ hơn.',
@@ -4347,9 +4432,62 @@ const viVN = {
       'Không thể thay đổi công cụ tri thức sau khi tạo',
     basicInfo: 'Thông tin cơ bản',
     basicInfoDescription: 'Đặt tên, biểu tượng và mô tả cơ sở tri thức',
+    page: {
+      settings: 'Cấu hình',
+      chooseEngine: 'Chọn công cụ tri thức',
+      retrieveDescription:
+        'Chạy một truy vấn để xem cơ sở tri thức này trả về những đoạn nào với cài đặt hiện tại.',
+      retrieveAfterSetup:
+        'Kiểm tra truy xuất sẽ khả dụng sau khi lưu cài đặt công cụ.',
+      setupRequired: 'Cần thiết lập',
+      setupRequiredHint:
+        'Hoàn tất cài đặt công cụ tri thức bên dưới và lưu để bắt đầu thêm nội dung vào cơ sở tri thức này.',
+      engineHint:
+        'Công cụ quyết định cách lưu trữ và tìm kiếm nội dung. Không thể thay đổi sau khi tạo.',
+      setupAfterCreate:
+        'Các cài đặt riêng của công cụ này được điền sau khi tạo cơ sở tri thức.',
+      indexing: 'Lập chỉ mục',
+      indexingDescription:
+        'Chọn cách lập chỉ mục tài liệu và có giữ lại tệp gốc đã tải lên hay không.',
+      capabilities: {
+        doc_ingestion: 'Tải lên tài liệu',
+        doc_parsing: 'Phân tích tích hợp',
+        parsed_markdown: 'Markdown có thể chỉnh sửa',
+        retrieve_only: 'Chỉ truy xuất',
+      },
+    },
+    librarySettings: 'Cài đặt cơ sở tri thức',
+    documentExcerpts: 'Trích đoạn tài liệu',
+    originalUnavailable: 'Tệp gốc không khả dụng.',
+    passagesUnavailable:
+      'Không có đoạn nào để xem. Bạn có thể tìm kiếm trong cơ sở tri thức này.',
+    passageNumber: 'Đoạn {{number}}',
+    previewUnavailable: 'Không thể xem trước tệp này.',
+    vectorIndex: {
+      loadFailed: 'Không tải được trạng thái chỉ mục véc-tơ.',
+      enableHint:
+        'Khi lưu, hệ thống sẽ tạo chỉ mục véc-tơ cho các tài liệu hiện có.',
+      disableHint:
+        'Khi lưu, hệ thống sẽ xóa chỉ mục véc-tơ. Tài liệu vẫn có thể tìm bằng tìm kiếm toàn văn.',
+      building: 'Đang tạo chỉ mục véc-tơ · {{done}} / {{total}} đoạn',
+      removing: 'Đang xóa chỉ mục véc-tơ…',
+      failed: 'Không thể cập nhật chỉ mục véc-tơ.',
+      legacy:
+        'Kho kiến thức cũ này sử dụng chỉ mục véc-tơ ban đầu. Bạn có thể tìm kiếm nhưng không thể sửa nội dung, đọc các đoạn liền kề hay bật tắt lập chỉ mục véc-tơ.',
+      partialSave:
+        'Đã lưu các cài đặt khác nhưng chưa bắt đầu cập nhật chỉ mục véc-tơ.',
+    },
+    retainOriginals: 'Giữ bản gốc của tệp tải lên',
+    retainOriginalsHint:
+      'Áp dụng cho các tệp tải lên sau này và cho phép xem trước tệp. Khi tắt, các bản gốc đã lưu vẫn được giữ lại.',
+    enableVectors: 'Bật tìm kiếm vectơ',
+    vectorRequirements:
+      'Cần mô hình embedding và cơ sở dữ liệu vectơ, đồng thời tốn thêm tài nguyên tính toán và dung lượng lưu trữ. Khi bật, chế độ mặc định là tìm kiếm kết hợp.',
     engineSettings: 'Cài đặt công cụ',
     engineSettingsDescription: 'Cấu hình cho công cụ tri thức đã chọn',
-    engineSettingsReadonly: 'chỉ đọc trong chế độ chỉnh sửa',
+    retrievalTuning: 'Tinh chỉnh truy xuất',
+    indexSettings: 'Lập chỉ mục tài liệu',
+    engineSettingsReadonly: 'Chỉ đọc sau khi khởi tạo',
     engineSettingsInvalid:
       'Cài đặt công cụ không hợp lệ, vui lòng kiểm tra các trường bắt buộc',
     retrievalSettingsInvalid:
@@ -4364,6 +4502,9 @@ const viVN = {
       'Sau khi xóa, tất cả tài liệu và dữ liệu trong cơ sở tri thức này sẽ bị xóa vĩnh viễn.',
     noEnginesAvailable: 'Không có công cụ cơ sở tri thức nào khả dụng',
     installEngineHint: 'Vui lòng cài đặt plugin "Công cụ tri thức" trước',
+    createKnowledgeBaseSuccess: 'Đã tạo kho kiến thức.',
+    knowledgeBaseDraftSaved:
+      'Đã lưu bản nháp. Kiểm tra cài đặt rồi lưu lại để sử dụng cơ sở tri thức.',
     createKnowledgeBaseFailed: 'Tạo cơ sở tri thức thất bại: ',
     loadKnowledgeBaseFailed: 'Tải cơ sở tri thức thất bại: ',
     deleteKnowledgeBaseFailed: 'Xóa cơ sở tri thức thất bại: ',

@@ -25,7 +25,7 @@ import {
   isSupportAdminSession,
   useCurrentWorkspace,
 } from '@/app/infra/http';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useMatch } from 'react-router-dom';
 import { Link } from 'react-router-dom';
 import { extractI18nObject } from '@/i18n/I18nProvider';
 import { CircleHelp } from 'lucide-react';
@@ -236,16 +236,14 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
     pathname === '/home/plugin-pages' ||
     pathname.startsWith('/home/plugin-pages/');
   // A canvas takes the whole surface; its controls go to the top bar.
-  const canvas =
-    pathname === '/home/workflows' &&
-    new URLSearchParams(location.search).has('id');
+  const searchParams = new URLSearchParams(location.search);
+  const canvas = pathname === '/home/workflows' && searchParams.has('id');
   // The installed-plugins list shows the same notice with restore actions.
   const showTombstoneBanner =
-    !canvas &&
-    !(
-      pathname === '/home/extensions' &&
-      !new URLSearchParams(location.search).has('id')
-    );
+    !canvas && !(pathname === '/home/extensions' && !searchParams.has('id'));
+  const detailId = searchParams.get('id');
+  const knowledgeRoute = useMatch('/home/knowledge');
+  const knowledgeDetail = !!knowledgeRoute && !!detailId && detailId !== 'new';
   const [pageHeader, setPageHeader] = useState<HTMLElement | null>(null);
   const { t } = useTranslation();
 
@@ -309,8 +307,12 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                 canvas && '@max-3xl/header:hidden',
               )}
             />
-            <Breadcrumb className={cn(canvas && 'min-w-0 shrink')}>
-              <BreadcrumbList className={cn(canvas && 'flex-nowrap')}>
+            <Breadcrumb
+              className={cn((canvas || knowledgeDetail) && 'min-w-0 shrink')}
+            >
+              <BreadcrumbList
+                className={cn((canvas || knowledgeDetail) && 'flex-nowrap')}
+              >
                 <BreadcrumbItem
                   className={cn('hidden md:block', canvas && 'md:hidden')}
                 >
@@ -322,9 +324,18 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                   className={cn('hidden md:block', canvas && 'md:hidden')}
                 />
                 <BreadcrumbItem
-                  className={cn(canvas && 'shrink-0 @max-3xl/header:hidden')}
+                  className={cn(
+                    canvas && 'shrink-0 @max-3xl/header:hidden',
+                    knowledgeDetail && 'shrink-0',
+                  )}
                 >
-                  <BreadcrumbPage>{title}</BreadcrumbPage>
+                  {knowledgeDetail ? (
+                    <BreadcrumbLink asChild>
+                      <Link to="/home/knowledge">{t('knowledge.title')}</Link>
+                    </BreadcrumbLink>
+                  ) : (
+                    <BreadcrumbPage>{title}</BreadcrumbPage>
+                  )}
                   {pathname.startsWith('/home/schedules') && <BetaBadge />}
                 </BreadcrumbItem>
                 {detailEntityName && (
@@ -334,6 +345,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                     />
                     <BreadcrumbItem className="min-w-0">
                       <BreadcrumbPage
+                        title={knowledgeDetail ? detailEntityName : undefined}
                         className={cn(
                           'block truncate',
                           canvas
@@ -352,6 +364,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                     <BreadcrumbItem>
                       <a
                         href={resolvedHelpLink}
+                        aria-label={t('common.helpDocs')}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-muted-foreground hover:text-foreground transition-colors"
@@ -363,10 +376,13 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
                 )}
               </BreadcrumbList>
             </Breadcrumb>
-            {canvas && (
+            {(canvas || knowledgeDetail) && (
               <div
                 ref={setPageHeader}
-                className="flex shrink-0 grow items-center gap-2 @max-3xl/header:gap-1"
+                className={cn(
+                  'flex shrink-0 items-center gap-2',
+                  canvas ? 'grow @max-3xl/header:gap-1' : 'ml-auto',
+                )}
               />
             )}
           </div>
@@ -382,6 +398,7 @@ function HomeLayoutInner({ children }: { children: React.ReactNode }) {
             className={cn(
               'mx-auto h-full w-full min-w-0',
               !canvas && !pluginPage && HOME_CONTENT_MAX_WIDTH,
+              knowledgeDetail && 'has-data-[knowledge-reader]:max-w-none',
             )}
           >
             {/* Keep the shell (sidebar/header) visible while a lazily loaded

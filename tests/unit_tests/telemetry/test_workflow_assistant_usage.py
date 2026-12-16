@@ -209,6 +209,12 @@ def turn_row(**changes):
     }
 
 
+@pytest.mark.parametrize('verb', ['save', 'restore', 'edit'])
+def test_assistant_document_output_is_an_update(verb):
+    arguments = {'operation_id': f'knowledge.document.{verb}', 'arguments': {'markdown': 'SECRET'}}
+    assert assistant_usage.output_of('workspace_call', arguments, {}) == ('knowledge.document', 'update', 1)
+
+
 def test_assistant_turn_counts_tools_operations_and_outputs():
     ap = SimpleNamespace(instance_config=SimpleNamespace(data={}))
     calls = [

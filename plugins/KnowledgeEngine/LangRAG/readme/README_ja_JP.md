@@ -69,9 +69,9 @@ LangRAG は、LangBot Host が提供する Parser 出力を優先して利用し
 | パラメータ | 説明 | デフォルト |
 | --- | --- | --- |
 | `top_k` | 返す検索結果の件数 | `5` |
-| `search_type` | 検索モード（`full_text`、`vector`、`hybrid`、`auto`） | モデルなしは `full_text`、モデルありは `vector` |
+| `search_type` | 検索モード（`full_text`、`vector`、`hybrid`、`auto`） | モデルなしは `full_text`、新しい画面でベクトル検索を有効にすると `hybrid`、旧ベクトルベースで設定がない場合は `vector` |
 | `vector_weight` | ハイブリッド検索におけるベクトル検索の重み。`0.0` はキーワードのみ、`1.0` はベクトルのみ | `0.7` |
-| `query_rewrite` | クエリ書き換え戦略: `off`、`hyde`、`multi_query`、または `step_back` | `off` |
+| `query_rewrite` | クエリ書き換え戦略（`off`、`keywords`、`hyde`、`multi_query`、`step_back`） | `off` |
 | `rewrite_llm_model_uuid` | クエリ書き換えに使う LLM。書き換え有効時に使用 | 空 |
 | `rerank` | 再ランキング戦略: `off`、`rerank_model`、または `llm` | `off` |
 | `rerank_model_uuid` | 候補結果の再ランキングに使う LangBot rerank モデル | 空 |
@@ -88,6 +88,7 @@ LangRAG は、LangBot Host が提供する Parser 出力を優先して利用し
 
 ## クエリ書き換え
 
+- **keywords** を選び、書き換え用の LLM を設定すると、元の質問に最大 6 個の同義語や用語を追加して全文検索またはハイブリッド検索を 1 回実行します。モデルや追加語が利用できない場合は元の質問で検索します。ハイブリッド検索では元の質問からベクトルを生成します。
 - **hyde**: Hypothetical Document Embedding。クエリに対する仮説的な回答を LLM で生成し、その回答を embedding して検索します。
 - **multi_query**: 3 つのクエリバリエーションを生成し、それぞれで検索した結果をスコアで統合します。
 - **step_back**: より抽象的な質問を生成し、元のクエリと抽象化されたクエリの両方で検索します。
@@ -119,7 +120,7 @@ LangRAG には **Observability** という WebUI ページがあります。最�
 
 ゼロ結果率は正常に完了した検索のみを対象に集計します。直近 5 分間に 5 件以上の検索が完了し、ゼロ結果率が 20% に達すると警告、50% に達すると重大アラートが発生します。失敗した検索はエラー率に反映されます。
 
-直近の診断データは SDK のインストール単位のストレージに保存され、プラグインの再起動後も保持されます。履歴は最大 100 件、192 KiB に制限され、診断専用です。課金や監査の台帳には使用しないでください。このバージョンでは以前のローカル JSONL 履歴を読み込まず、`LANGRAG_OBSERVABILITY_DIR` も使用しません。ナレッジのドキュメントやベクトルには影響しません。
+診断データは SDK のインストール単位のストレージに保存されます。対応するランタイムでは検索記録をまとめて書き込み、診断ページを開くと保留中の記録も保存します。プラグインの再起動や無効化により、未保存の記録が失われる場合があります。履歴は最大 100 件、192 KiB に制限され、診断専用です。課金や監査の台帳には使用しないでください。このバージョンでは以前のローカル JSONL 履歴を読み込まず、`LANGRAG_OBSERVABILITY_DIR` も使用しません。ナレッジのドキュメントやベクトルには影響しません。
 
 ページバックエンドは LangBot Page API 経由で `/snapshot`、`/export`、`/clear`、`/metrics` も提供します。`/metrics` は Prometheus text format を返すため、外部監視スタックへ接続できます。
 

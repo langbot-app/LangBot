@@ -141,14 +141,15 @@ class FileParser:
         raise NotImplementedError('Direct .doc parsing not supported. Please convert to .docx first.')
 
     async def _parse_md(self, file_bytes: bytes, filename: str) -> str:
-        """Parses a Markdown file, converting it to structured plain text."""
-        logger.info(f'Parsing Markdown file: {filename}')
+        """Retain the editable source until the engine has captured it."""
+        return await self._run_sync(self._decode_text, file_bytes)
 
+    async def markdown_index_text(self, md_content: str) -> str:
+        """Render the legacy structured text for chunking and search."""
         def _parse_markdown_sync():
             import markdown
             from bs4 import BeautifulSoup
 
-            md_content = self._decode_text(file_bytes)
             html_content = markdown.markdown(
                 md_content, extensions=['extra', 'codehilite', 'tables', 'toc', 'fenced_code']
             )

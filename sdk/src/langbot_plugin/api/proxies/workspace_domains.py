@@ -1154,10 +1154,12 @@ WorkflowListArguments = TypedDict('WorkflowListArguments', {
 })
 
 WorkflowTestArguments = TypedDict('WorkflowTestArguments', {
+    'answer': NotRequired[Union[dict[str, JSONValue], None]],
     'event': NotRequired[Union[dict[str, JSONValue], None]],
     'graph': NotRequired[Union[dict[str, JSONValue], None]],
     'history': NotRequired[Union[builtins.list[JSONValue], None]],
     'include_secret': NotRequired[bool],
+    'interactive': NotRequired[bool],
     'memory': NotRequired[Union[dict[str, JSONValue], None]],
     'payload': NotRequired[Union[dict[str, JSONValue], None]],
     'session_id': NotRequired[Union[str, None]],
@@ -1385,7 +1387,7 @@ class KnowledgeFileDomain:
         return cast(OperationResult[None], await self._workspace.call('knowledge.file.delete', **arguments))
 
     async def list(self, *, kb_uuid: str) -> OperationResult[builtins.list[dict[str, JSONValue]]]:
-        'knowledge.file.list: List files and documents stored in a knowledge base with ingestion status, chunk counts, and error details. Prerequisites: Call knowledge.base.list to obtain kb_uuid.\nParameters (Python -> wire): kb_uuid -> kb_uuid.'
+        'knowledge.file.list: List files in the selected knowledge base. Use the uuid of a completed file as file_id when reading or editing a document. Match the base and file by ID if names repeat.\nParameters (Python -> wire): kb_uuid -> kb_uuid.'
         arguments: KnowledgeFileListArguments = {'kb_uuid': kb_uuid}
         return cast(OperationResult[builtins.list[dict[str, JSONValue]]], await self._workspace.call('knowledge.file.list', **arguments))
 
@@ -2425,9 +2427,9 @@ class WorkflowDomain:
         'workflow.options: Returns step types, platform actions and LangBot operations for building a graph.'
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.options'))
 
-    async def test(self, *, event: Union[dict[str, JSONValue], None] = None, graph: Union[dict[str, JSONValue], None] = None, history: Union[builtins.list[JSONValue], None] = None, include_secret: bool = False, memory: Union[dict[str, JSONValue], None] = None, payload: Union[dict[str, JSONValue], None] = None, session_id: Union[str, None] = None, session_type: Literal['person', 'group'] = 'person', simulate: bool = True, start: Union[str, None] = None, text: str = '', triggers: Union[builtins.list[JSONValue], None] = None, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
-        'workflow.test: Returns the execution ID, replies and steps. A draft graph also requires resource.manage. Tests can invoke models and create execution records.\nParameters (Python -> wire): event -> event, graph -> graph, history -> history, include_secret -> include_secret, memory -> memory, payload -> payload, session_id -> session_id, session_type -> session_type, simulate -> simulate, start -> start, text -> text, triggers -> triggers, workflow_uuid -> workflow_uuid.'
-        arguments: WorkflowTestArguments = {'event': event, 'graph': graph, 'history': history, 'include_secret': include_secret, 'memory': memory, 'payload': payload, 'session_id': session_id, 'session_type': session_type, 'simulate': simulate, 'start': start, 'text': text, 'triggers': triggers, 'workflow_uuid': workflow_uuid}
+    async def test(self, *, answer: Union[dict[str, JSONValue], None] = None, event: Union[dict[str, JSONValue], None] = None, graph: Union[dict[str, JSONValue], None] = None, history: Union[builtins.list[JSONValue], None] = None, include_secret: bool = False, interactive: bool = False, memory: Union[dict[str, JSONValue], None] = None, payload: Union[dict[str, JSONValue], None] = None, session_id: Union[str, None] = None, session_type: Literal['person', 'group'] = 'person', simulate: bool = True, start: Union[str, None] = None, text: str = '', triggers: Union[builtins.list[JSONValue], None] = None, workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:
+        'workflow.test: Returns the execution ID, replies and steps. A draft graph also requires resource.manage. Tests can invoke models and create execution records. Ask steps take their first choice unless interactive is true: then the test returns status waiting with a question, and you answer it with answer {interaction_id, action_id or values} to get the next question or the result.\nParameters (Python -> wire): answer -> answer, event -> event, graph -> graph, history -> history, include_secret -> include_secret, interactive -> interactive, memory -> memory, payload -> payload, session_id -> session_id, session_type -> session_type, simulate -> simulate, start -> start, text -> text, triggers -> triggers, workflow_uuid -> workflow_uuid.'
+        arguments: WorkflowTestArguments = {'answer': answer, 'event': event, 'graph': graph, 'history': history, 'include_secret': include_secret, 'interactive': interactive, 'memory': memory, 'payload': payload, 'session_id': session_id, 'session_type': session_type, 'simulate': simulate, 'start': start, 'text': text, 'triggers': triggers, 'workflow_uuid': workflow_uuid}
         return cast(OperationResult[dict[str, JSONValue]], await self._workspace.call('workflow.test', **arguments))
 
     async def update(self, *, include_secret: bool = False, workflow_data: dict[str, JSONValue], workflow_uuid: str) -> OperationResult[dict[str, JSONValue]]:

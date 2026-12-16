@@ -35,6 +35,7 @@ SCHEMA = {
     'kb.file.upload': ('engine', 'ext', 'size'),
     'kb.file.ingest': ('engine', 'parser', 'outcome', 'err', 'dur'),
     'kb.file.delete': ('engine',),
+    'kb.document.write': ('action', 'by', 'outcome'),
     'kb.retrieve': ('engine', 'origin', 'outcome', 'hit', 'dur'),
     'kb.migration.run': ('outcome',),
     'ugc.share.preview': ('type',),
@@ -130,6 +131,11 @@ SPAN = ('<1s', '<10s', '<60s', '<5m', '>=5m')
 # Values of the workflow and assistant metrics; anything else becomes 'other'.
 METRIC_ENUMS = {
     'web.search': {'provider': ('space', 'deepseek')},
+    'kb.document.write': {
+        'action': ('create', 'save', 'restore', 'edit'),
+        'by': ('webui', 'assistant', 'api', 'agent'),
+        'outcome': ('ok', 'conflict', 'failed'),
+    },
     'workflow.size': {'steps': ('<=3', '<=10', '<=30', '<=100', '>100'), 'dur': SPAN},
     'workflow.save': {
         'action': ('create', 'copy', 'update', 'restore', 'enable', 'disable', 'delete'),

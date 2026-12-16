@@ -23,7 +23,7 @@ _ACTIONS = {
     verb: action
     for action, verbs in {
         'create': 'create copy install upload import add store',
-        'update': 'update configure upsert set enable disable upgrade restore apply bind write pause resume publish',
+        'update': 'update configure upsert set enable disable upgrade restore apply bind write pause resume publish save edit',
         'delete': 'delete remove uninstall archive',
     }.items()
     for verb in verbs.split()

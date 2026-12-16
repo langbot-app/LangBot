@@ -51,6 +51,7 @@ class RunAuthorizationSnapshot(typing.TypedDict):
     state_policy: dict[str, typing.Any]
     state_context: dict[str, typing.Any]
     platform_context: dict[str, typing.Any]
+    editable_knowledge_base_uuids: typing.NotRequired[frozenset[str]]
     authorized_ids: dict[str, set[str]]
     authorized_operations: dict[str, dict[str, set[str]]]
     binding_id: str | None
@@ -144,6 +145,7 @@ class AgentRunSessionRegistry:
         runtime_context: dict[str, typing.Any] | None = None,
         prompt_extensions: list[dict[str, str]] | None = None,
         trigger_actor: str | None = None,
+        editable_knowledge_base_uuids: typing.Iterable[str] = (),
     ) -> None:
         """Register a new agent run session.
 
@@ -189,6 +191,9 @@ class AgentRunSessionRegistry:
             'state_policy': copy.deepcopy(state_policy),
             'state_context': copy.deepcopy(state_context),
             'platform_context': copy.deepcopy(platform_context or {}),
+            'editable_knowledge_base_uuids': frozenset(editable_knowledge_base_uuids).intersection(
+                kb['kb_id'] for kb in resources_snapshot.get('knowledge_bases', [])
+            ),
             'authorized_ids': self._build_authorized_ids(resources_snapshot),
             'authorized_operations': self._build_authorized_operations(resources_snapshot),
             'binding_id': binding_id,

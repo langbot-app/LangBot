@@ -37,10 +37,14 @@ def retrieval_mode(ap, plugin_id: str, creation: dict) -> str:
         raise ValueError('Invalid embedding_model_uuid')
     if not ap.vector_db_mgr.enabled:
         raise ValueError(t('Vector storage is disabled. Enable a vector database or leave the embedding model empty.'))
-    return 'vector'
+    # Existing "vector" bases have no SQL copy. Never hydrate or rebuild their
+    # vectors from an empty text store. Only new dual-index bases use "hybrid".
+    return 'vector' if getattr(ap.persistence_mgr, 'knowledge_full_text_available', True) is False else 'hybrid'
 
 
 def effective_retrieval_settings(mode: str, settings: dict) -> dict:
     if mode == 'full_text':
         return {**settings, 'search_type': 'full_text'}
+    if mode == 'hybrid':
+        return {'search_type': 'hybrid', **settings}
     return settings

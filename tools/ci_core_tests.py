@@ -372,6 +372,11 @@ def suggest(paths):
             'tests/unit_tests/workflow/test_shared_sandbox.py',
             'tests/integration/box/test_box_integration.py::test_workflow_agent_and_code_share_one_sandbox_generation',
         )
+    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/', 'plugins/misc/AgenticRAG/'):
+        pytest(
+            'Check revised support documents, automatic retrieval and explicit AgenticRAG tool calls.',
+            'tests/e2e/test_knowledge_customer_journey.py',
+        )
     if touches('src/langbot/pkg/box/', 'sdk/src/langbot_plugin/box/', 'tests/utils/box.py'):
         pytest(
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',

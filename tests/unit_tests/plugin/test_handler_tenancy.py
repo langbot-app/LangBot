@@ -495,7 +495,7 @@ async def test_newer_revision_fences_old_binding():
 @pytest.mark.asyncio
 async def test_plugin_vector_action_forwards_trusted_context_and_logical_collection():
     runtime_handler, app, installation_context = make_handler()
-    app.rag_runtime_service = SimpleNamespace(vector_upsert=AsyncMock())
+    app.rag_runtime_service = SimpleNamespace(vector_upsert=AsyncMock(), vector_delete=AsyncMock(return_value=1))
 
     response = await invoke_with_context(
         runtime_handler,
@@ -517,6 +517,16 @@ async def test_plugin_vector_action_forwards_trusted_context_and_logical_collect
         placement_generation=7,
     )
     assert app.rag_runtime_service.vector_upsert.await_args.args[1] == 'plugin-supplied-name'
+    assert app.rag_runtime_service.vector_upsert.await_args.kwargs['plugin_id'] == 'author-a/plugin-a'
+
+    deleted = await invoke_with_context(
+        runtime_handler,
+        installation_context,
+        PluginToRuntimeAction.VECTOR_DELETE,
+        {'collection_id': 'plugin-supplied-name', 'file_ids': ['file-a']},
+    )
+    assert deleted.code == 0
+    assert app.rag_runtime_service.vector_delete.await_args.kwargs['plugin_id'] == 'author-a/plugin-a'
 
 
 @pytest.mark.asyncio

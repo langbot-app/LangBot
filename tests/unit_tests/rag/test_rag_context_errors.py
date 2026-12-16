@@ -131,7 +131,7 @@ async def test_runtime_knowledge_base_store_artifact_rejects_invalid_runtime_con
 async def test_runtime_knowledge_base_store_artifact_schedules_file_with_source_context():
     app = _runtime_app()
     app.artifact_service = SimpleNamespace(
-        get=AsyncMock(return_value={'name': 'guide.md', 'size': 123}),
+        get=AsyncMock(return_value={'id': 'artifact-a', 'name': 'guide.md', 'size': 123}),
     )
     entity = KnowledgeBase(uuid='kb-a', workspace_uuid='workspace-a', name='KB', collection_id='kb-a')
     runtime = RuntimeKnowledgeBase(app, entity, CONTEXT)
@@ -155,7 +155,7 @@ async def test_runtime_knowledge_base_store_artifact_schedules_file_with_source_
     }
     assert parser_plugin_id == 'parser-a'
     assert file_size == 123
-    assert runtime._schedule_file.await_args.kwargs == {'source_context': request}
+    assert runtime._schedule_file.await_args.kwargs == {'source_context': request, 'upload_key': None, 'archive': None}
 
 
 @pytest.mark.asyncio

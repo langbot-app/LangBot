@@ -11,7 +11,7 @@ class LangRAG(BasePlugin):
     def __init__(self):
         super().__init__()
         self.offload = BoundedOffload()
-        self.telemetry = InstallationTelemetry(self)
+        self.telemetry = InstallationTelemetry(self, supports_revocation=hasattr(BasePlugin, 'on_installation_revoked'))
 
     async def initialize(self) -> None:
         await self.telemetry.initialize()
@@ -24,11 +24,10 @@ class LangRAG(BasePlugin):
         an SDK whose runtime calls this hook (langbot-plugin 0.7.4 never does).
         """
 
-        for attribute in ('knowledge_engine_serial_state', 'telemetry_serial_state'):
-            state = getattr(self, attribute, None)
-            release = getattr(state, 'release_binding', None)
-            if release is not None:
-                release(binding)
+        self.telemetry.release_binding(binding)
+        state = getattr(self, 'knowledge_engine_serial_state', None)
+        if state is not None:
+            state.release_binding(binding)
 
     def __del__(self) -> None:
         pass

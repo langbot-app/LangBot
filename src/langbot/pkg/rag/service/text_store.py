@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import operator
+import uuid
 from typing import Any
 
 import sqlalchemy as sa
@@ -30,15 +31,44 @@ def _scope(table, workspace_uuid, kb_id):
     return sa.and_(table.c.workspace_uuid == workspace_uuid, table.c.kb_id == kb_id)
 
 
-def _published_chunks(workspace_uuid, kb_id):
-    # LangRAG upserts several batches before the Host confirms the whole file.
-    # Expose them together on completion, never while processing or after failure.
+# LangRAG upload identities are Host file UUIDs. Revision builds use a private
+# namespace until their source revision and all chunk rows can be published together.
+_DRAFT_PREFIX = 'edit:'
+_UPLOAD_PREFIX = 'edit:upload:'
+
+
+def draft_document_id(file_id: str) -> str:
+    return f'{_DRAFT_PREFIX}{uuid.uuid4().hex}:{file_id}'
+
+
+def upload_document_id(file_id: str) -> str:
+    # Each upload owns a new file UUID. Its staging ID survives a worker restart.
+    return _UPLOAD_PREFIX + file_id
+
+
+def upload_owner(document_id: str) -> str | None:
+    return document_id.removeprefix(_UPLOAD_PREFIX) if document_id.startswith(_UPLOAD_PREFIX) else None
+
+
+def draft_owner(document_id: str) -> str | None:
+    if not document_id.startswith(_DRAFT_PREFIX):
+        return None
+    if owner := upload_owner(document_id):
+        return owner
+    nonce, separator, file_id = document_id[len(_DRAFT_PREFIX) :].partition(':')
+    return file_id if separator and len(nonce) == 32 and file_id else None
+
+
+def published_scope(table, workspace_uuid, kb_id):
+    # Only a current, completed Host file makes a generation visible. Removing
+    # its file row must also hide chunks awaiting deferred cleanup.
     return sa.and_(
-        _scope(_chunks, workspace_uuid, kb_id),
+        _scope(table, workspace_uuid, kb_id),
+        ~table.c.document_id.startswith(_DRAFT_PREFIX),
         sa.exists().where(
             File.workspace_uuid == workspace_uuid,
             File.kb_id == kb_id,
-            File.uuid == _chunks.c.document_id,
+            File.uuid == table.c.document_id,
             File.status == 'completed',
         ),
     )
@@ -123,6 +153,8 @@ class TextStore:
             document_id = attrs.get('file_id')
             if not isinstance(document_id, str) or not document_id:
                 raise ValueError('Text chunks require a file_id')
+            if owner := draft_owner(document_id):
+                attrs.update(file_id=owner, document_id=owner, index_generation=document_id)
             docs[document_id] = {**scope, 'document_id': document_id, 'name': attrs.get('document_name')}
             if attrs.get('text') == text:
                 del attrs['text']
@@ -147,23 +179,26 @@ class TextStore:
                     KnowledgeBase.uuid == knowledge_base_uuid,
                     KnowledgeBase.deleting.is_(False),
                 )
-                .values(uuid=KnowledgeBase.uuid)
+                .values(uuid=KnowledgeBase.uuid, updated_at=KnowledgeBase.updated_at)
             )
             if locked.rowcount != 1:
                 raise WorkspaceNotFoundError('Knowledge base not found')
-            # Reject stale callbacks after a file is completed, interrupted or deleted.
-            files = await uow.execute(
-                sa.select(File.uuid)
-                .where(
-                    File.workspace_uuid == workspace_uuid,
-                    File.kb_id == knowledge_base_uuid,
-                    File.uuid.in_(list(docs)),
-                    File.status == 'processing',
+            # An upload must still belong to a processing file. An edit may
+            # stage a new Markdown document before its first file row exists.
+            uploads = {upload_owner(doc) or doc for doc in docs if upload_owner(doc) or not draft_owner(doc)}
+            if uploads:
+                files = await uow.execute(
+                    sa.select(File.uuid)
+                    .where(
+                        File.workspace_uuid == workspace_uuid,
+                        File.kb_id == knowledge_base_uuid,
+                        File.uuid.in_(uploads),
+                        File.status == 'processing',
+                    )
+                    .with_for_update()
                 )
-                .with_for_update()
-            )
-            if set(files.scalars()) != docs.keys():
-                raise WorkspaceNotFoundError('Knowledge file not found or no longer processing')
+                if set(files.scalars()) != uploads:
+                    raise WorkspaceNotFoundError('Knowledge file not found or no longer processing')
             # The KB lock serializes this check with other upserts. Never move an
             # existing chunk to a different file or silently skip part of a batch.
             owners = await uow.execute(
@@ -198,7 +233,7 @@ class TextStore:
         workspace_uuid = execution_context.workspace_uuid
         query = (
             knowledge_search_query(self.db, _chunks, terms)
-            .where(_published_chunks(workspace_uuid, knowledge_base_uuid), *_filters(filters))
+            .where(published_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters))
             .limit(top_k)
         )
         async with self.db.tenant_uow(workspace_uuid):
@@ -216,7 +251,7 @@ class TextStore:
 
     async def list_chunks(self, execution_context, knowledge_base_uuid, filters=None, limit=20, offset=0):
         workspace_uuid = execution_context.workspace_uuid
-        conditions = [_published_chunks(workspace_uuid, knowledge_base_uuid), *_filters(filters)]
+        conditions = [published_scope(_chunks, workspace_uuid, knowledge_base_uuid), *_filters(filters)]
         async with self.db.tenant_uow(workspace_uuid):
             total = (
                 await self.db.execute_async(sa.select(sa.func.count()).select_from(_chunks).where(*conditions))
@@ -249,16 +284,14 @@ class TextStore:
             raise ValueError('Invalid passage range')
 
         workspace_uuid = execution_context.workspace_uuid
-        scope = sa.and_(
-            _published_chunks(workspace_uuid, knowledge_base_uuid),
-            sa.exists().where(
-                KnowledgeBase.workspace_uuid == workspace_uuid,
-                KnowledgeBase.uuid == knowledge_base_uuid,
-                KnowledgeBase.retrieval_mode == 'full_text',
-                KnowledgeBase.initialized.is_(True),
-                KnowledgeBase.deleting.is_(False),
-            ),
+        readable = sa.exists().where(
+            KnowledgeBase.workspace_uuid == workspace_uuid,
+            KnowledgeBase.uuid == knowledge_base_uuid,
+            KnowledgeBase.retrieval_mode.in_(('full_text', 'hybrid')),
+            KnowledgeBase.initialized.is_(True),
+            KnowledgeBase.deleting.is_(False),
         )
+        scope = sa.and_(published_scope(_chunks, workspace_uuid, knowledge_base_uuid), readable)
         async with self.db.tenant_uow(workspace_uuid) as uow:
             row_id = sa.func.min(_chunks.c.id)
             if chunk_id is not None:
@@ -313,8 +346,14 @@ class TextStore:
                 )
             ).all()
             if not rows:
-                # An exhausted page is valid only for a document that is still readable.
-                if not offset or not (await uow.execute(sa.select(sa.exists().where(scope)))).scalar_one():
+                # An empty Markdown source and an exhausted page are valid,
+                # but a removed file or withdrawn generation is not.
+                document = sa.select(_documents.c.document_id).where(
+                    published_scope(_documents, workspace_uuid, knowledge_base_uuid),
+                    readable,
+                    _documents.c.document_id == document_id,
+                )
+                if chunk_id is not None or (await uow.execute(document)).first() is None:
                     raise WorkspaceNotFoundError('Knowledge passage not found')
 
         items = []
@@ -328,6 +367,41 @@ class TextStore:
             'items': items,
             'next_offset': offset + limit if len(rows) > limit else None,
         }
+
+    async def get_by_ids(self, execution_context, knowledge_base_uuid, ids, filters=None) -> dict[str, dict]:
+        workspace_uuid = execution_context.workspace_uuid
+        query = sa.select(_chunks.c.chunk_id, _chunks.c.text, _chunks.c.attributes).where(
+            published_scope(_chunks, workspace_uuid, knowledge_base_uuid),
+            _chunks.c.chunk_id.in_(ids),
+            *_filters(filters),
+        )
+        async with self.db.tenant_uow(workspace_uuid):
+            return {row.chunk_id: _item(row, knowledge_base_uuid) for row in await self.db.execute_async(query)}
+
+    async def publish_draft(self, execution_context, kb_id, file_id, generation, name):
+        """Swap the chunks in the caller's revision CAS transaction, retaining the public document ID."""
+        if draft_owner(generation) != file_id:
+            raise ValueError('Invalid knowledge document generation')
+        workspace_uuid = execution_context.workspace_uuid
+        scope = {'workspace_uuid': workspace_uuid, 'kb_id': kb_id}
+        insert = upsert_insert(self.db, _documents).values(**scope, document_id=file_id, name=name)
+        await self.db.execute_async(
+            insert.on_conflict_do_update(index_elements=['workspace_uuid', 'kb_id', 'document_id'], set_={'name': name})
+        )
+        chunk_scope = _scope(_chunks, workspace_uuid, kb_id)
+        await self.db.execute_async(_chunks.delete().where(chunk_scope, _chunks.c.document_id == file_id))
+        await self.db.execute_async(
+            _chunks.update().where(chunk_scope, _chunks.c.document_id == generation).values(document_id=file_id)
+        )
+        await self.delete_document(execution_context, kb_id, generation)
+
+    async def delete_document(self, execution_context, kb_id, document_id):
+        # The document FK cascades to its chunks and the SQLite FTS delete trigger.
+        await self.db.execute_async(
+            _documents.delete().where(
+                _scope(_documents, execution_context.workspace_uuid, kb_id), _documents.c.document_id == document_id
+            )
+        )
 
     async def delete(self, execution_context, knowledge_base_uuid, file_ids=None, filters=None) -> int:
         workspace_uuid = execution_context.workspace_uuid
