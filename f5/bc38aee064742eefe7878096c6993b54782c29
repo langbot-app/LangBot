@@ -1,0 +1,24 @@
+plugins/Runner/LocalAgent/pkg/knowledge_tool.py
+  s_37b83cc1daaa30::t_6050cb3e253c00 10-11,15-47,159-160
+plugins/Runner/LocalAgent/tests/test_knowledge_tool.py
+  s_37b83cc1daaa30::t_6050cb3e253c00 99-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f5bc38aee064742eefe7878096c6993b54782c29",
+  "prompts": {},
+  "sessions": {
+    "s_37b83cc1daaa30": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9f-56ce-7632-b2b3-4ff6285dacb7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_6050cb3e253c00": 11
+  }
+}
