@@ -38,19 +38,6 @@ const files = [
     created_at: '2025-01-01',
   },
 ];
-/** Opens the configuration tab, where retrieval testing sits beside settings. */
-async function openRetrieveTest(page: Page) {
-  await page.getByRole('tab', { name: 'Configuration' }).click();
-  return page.getByRole('region', { name: 'Retrieve Test' });
-}
-
-async function expectDocumentsTab(page: Page) {
-  await expect(page.getByRole('tab', { name: 'Documents' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
-}
-
 async function library(page: Page, viewer = false, mode = 'full_text') {
   const ws = makeWorkspaceEntry('library-workspace', 'Library', 'local');
   if (viewer) {
@@ -218,14 +205,20 @@ test('the reader shows document previews without download or index actions', asy
     ),
   ).toBe(false);
   await expect(page.getByText('HTML file contents')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  const settings = page.getByRole('dialog', {
+    name: 'Knowledge base settings',
+  });
+  await expect(settings.locator('input[name="name"]')).toBeDisabled();
+  await expect(settings.locator('input[name="description"]')).toBeDisabled();
+  await expect(settings.getByRole('button', { name: 'Icon' })).toBeDisabled();
   await expect(
-    page.getByRole('button', { name: 'Edit basic information' }),
-  ).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Configuration' }).click();
-  await expect(
-    page.getByRole('switch', { name: 'Keep original uploads' }),
+    settings.getByRole('switch', { name: 'Keep original uploads' }),
   ).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
+  await expect(settings.getByRole('button', { name: 'Save' })).toHaveCount(0);
+  await expect(settings.getByRole('button', { name: /^Delete/ })).toHaveCount(
+    0,
+  );
 });
 
 test('document images share a scoped request, fit both viewports and open at actual size', async ({
@@ -504,7 +497,56 @@ test('legacy indexed passages paginate without totals and original access errors
   expect(privateChunkReads).toBe(0);
 });
 
-test('switching to the configuration keeps the reading position', async ({
+test('existing settings links open a dialog over the document reader', async ({
+  page,
+}) => {
+  await library(page);
+  await page.goto('/home/knowledge?id=library&tab=settings');
+  const dialog = page.getByRole('dialog', { name: 'Knowledge base settings' });
+  await expect(dialog.locator('input[name="name"]')).toHaveValue('Transit');
+  await expect(
+    dialog.getByRole('button', { name: 'Delete this knowledge base' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole('heading', { name: 'Departure guide' }),
+  ).toBeVisible();
+});
+
+test('the mobile directory provides library actions without a delete shortcut', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await library(page);
+  await page.goto('/home/knowledge?id=library');
+  await page.getByRole('button', { name: 'Documents', exact: true }).click();
+  const directory = page.getByRole('dialog', { name: 'Documents' });
+  await expect(
+    directory.getByRole('heading', { name: 'Transit', level: 2 }),
+  ).toBeVisible();
+  await expect(
+    directory.getByRole('button', { name: /^Delete( this knowledge base)?$/ }),
+  ).toHaveCount(0);
+  for (const name of ['Knowledge base settings', 'Retrieve Test']) {
+    if (name === 'Retrieve Test') {
+      await page
+        .getByRole('button', { name: 'Documents', exact: true })
+        .click();
+    }
+    await directory.getByRole('button', { name }).click();
+    const panel = page.getByRole('dialog', { name, exact: true });
+    await expect(panel).toBeVisible();
+    await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(
+      page.getByRole('heading', { name: 'Departure guide' }),
+    ).toBeVisible();
+  }
+});
+
+test('library dialogs preserve the reading position on close, outside click and Escape', async ({
   page,
 }) => {
   await library(page);
@@ -516,12 +558,51 @@ test('switching to the configuration keeps the reading position', async ({
         Array.from({ length: 120 }, (_, i) => 'Stop ' + i).join('\n\n'),
     }),
   );
-  await page.goto('/home/knowledge?id=library');
+  await page.goto('/home/knowledge?id=library&tab=documents');
   const heading = page.getByRole('heading', { name: 'Departure guide' });
   await expect(heading).toBeVisible();
+  const breadcrumb = page.getByRole('navigation', { name: 'breadcrumb' });
+  const header = page.locator('header').filter({ has: breadcrumb });
+  await expect(
+    breadcrumb.getByText('Handbook.md', { exact: true }),
+  ).toBeVisible();
+  const directory = page.locator('[data-knowledge-reader] aside');
+  await expect(
+    directory.getByRole('heading', { name: 'Transit', level: 2 }),
+  ).toBeVisible();
   await expect(
     page.getByRole('heading', { name: /Transit/, level: 1 }),
-  ).toBeVisible();
+  ).toHaveCount(0);
+  await expect(breadcrumb.getByText('Transit', { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('tab', { name: /^(Documents|Configuration)$/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: /^Delete( this knowledge base)?$/ }),
+  ).toHaveCount(0);
+  const settings = header.getByRole('button', {
+    name: 'Knowledge base settings',
+    exact: true,
+  });
+  const retrieve = header.getByRole('button', {
+    name: 'Retrieve Test',
+    exact: true,
+  });
+  const crumbBox = (await breadcrumb.boundingBox())!;
+  for (const action of [settings, retrieve]) {
+    await expect(action.locator('svg')).toBeVisible();
+    await expect(action).toHaveText('');
+    const box = (await action.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(crumbBox.x + crumbBox.width);
+    const middle = crumbBox.y + crumbBox.height / 2;
+    expect(middle).toBeGreaterThanOrEqual(box.y);
+    expect(middle).toBeLessThanOrEqual(box.y + box.height);
+  }
+  const editInfo = page.getByRole('button', {
+    name: 'Edit basic information',
+    exact: true,
+  });
+  await expect(editInfo).toHaveCount(0);
   const reader = page.locator('article').filter({ has: heading });
   const original = (await reader.elementHandle())!;
   const scroll = await original.evaluate((element) => {
@@ -529,23 +610,51 @@ test('switching to the configuration keeps the reading position', async ({
     return element.scrollTop;
   });
   expect(scroll).toBeGreaterThan(0);
-  for (let round = 0; round < 2; round++) {
-    const retrieve = await openRetrieveTest(page);
-    await expect(
-      retrieve.getByPlaceholder('Enter query text...'),
-    ).toBeVisible();
-    await expect(heading).toBeHidden();
-    await page.getByRole('tab', { name: 'Documents' }).click();
-    await expect(heading).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: 'Handbook.md', exact: true }),
-    ).toHaveAttribute('aria-current', 'true');
-    expect(
-      await original.evaluate((element) => [
-        element.isConnected,
-        element.scrollTop,
-      ]),
-    ).toEqual([true, scroll]);
+
+  for (const action of [settings, retrieve]) {
+    for (const dismiss of ['close', 'outside', 'escape']) {
+      await action.click();
+      const dialog = page.getByRole('dialog', {
+        name: action === settings ? 'Knowledge base settings' : 'Retrieve Test',
+      });
+      await expect(dialog).toBeVisible();
+      if (dismiss === 'close') {
+        const box = (await dialog.boundingBox())!;
+        const viewport = page.viewportSize()!;
+        expect(
+          Math.abs(box.x + box.width / 2 - viewport.width / 2),
+        ).toBeLessThan(3);
+        expect(
+          Math.abs(box.y + box.height / 2 - viewport.height / 2),
+        ).toBeLessThan(3);
+      }
+      if (dismiss === 'close' && action === settings) {
+        await expect(editInfo).toHaveCount(0);
+        await expect(dialog.locator('input[name="name"]')).toBeVisible();
+        await expect(dialog.locator('input[name="description"]')).toBeVisible();
+      }
+      if (dismiss === 'close')
+        await dialog
+          .getByRole('button', { name: 'Close', exact: true })
+          .click();
+      if (dismiss === 'outside') await page.mouse.click(4, 4);
+      if (dismiss === 'escape') {
+        await expect(
+          dialog.getByRole('button', { name: 'Close', exact: true }),
+        ).toBeFocused();
+        await page.keyboard.press('Escape');
+      }
+      await expect(dialog).toHaveCount(0);
+      await expect(
+        page.getByRole('button', { name: 'Handbook.md', exact: true }),
+      ).toHaveAttribute('aria-current', 'true');
+      expect(
+        await original.evaluate((element) => [
+          element.isConnected,
+          element.scrollTop,
+        ]),
+      ).toEqual([true, scroll]);
+    }
   }
 });
 
@@ -575,28 +684,38 @@ test('full-text hits open the source PDF at the reported page and omit vector di
   await expect(
     page.getByRole('heading', { name: 'Departure guide' }),
   ).toBeVisible();
-  const dialog = await openRetrieveTest(page);
+  const retrieve = page.getByRole('button', {
+    name: 'Retrieve Test',
+    exact: true,
+  });
+  const dialog = page.getByRole('dialog', { name: 'Retrieve Test' });
+  await retrieve.click();
   await dialog.getByPlaceholder('Enter query text...').fill('train');
   await dialog.getByRole('button', { name: 'Query', exact: true }).click();
   await expect(dialog.locator('.markdown-body strong')).toHaveText('Train 73');
   await expect(page.getByText(/Distance:\s*0/)).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
-  await expectDocumentsTab(page);
+  await expect(dialog).toHaveCount(0);
   await expect(page.locator('iframe[title="Timetable.pdf"]')).toHaveAttribute(
     'src',
     /#page=2$/,
   );
   const pdf = page.locator('iframe[title="Timetable.pdf"]');
   const sourceUrl = (await pdf.getAttribute('src'))!;
-  await openRetrieveTest(page);
-  await page.getByRole('tab', { name: 'Documents' }).click();
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  const settings = page.getByRole('dialog', {
+    name: 'Knowledge base settings',
+  });
+  await expect(settings.locator('input[name="name"]')).toHaveValue('Transit');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(pdf).toHaveAttribute('src', sourceUrl);
   sourcePage = 'unknown';
-  await openRetrieveTest(page);
+  await page.getByRole('button', { name: 'Retrieve Test' }).click();
   await dialog.getByPlaceholder('Enter query text...').fill('again');
   await dialog.getByRole('button', { name: 'Query', exact: true }).click();
   await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
-  await expectDocumentsTab(page);
+  await expect(dialog).toHaveCount(0);
   await expect(page.locator('iframe[title="Timetable.pdf"]')).toHaveAttribute(
     'src',
     /^blob:[^#]+$/,
@@ -639,7 +758,8 @@ test('a PDF citation opens the parsed passage when no original was retained', as
   );
   await page.goto('/home/knowledge?id=library');
   await expect(page.getByRole('heading', { name: 'Timetable' })).toBeVisible();
-  const dialog = await openRetrieveTest(page);
+  await page.getByRole('button', { name: 'Retrieve Test' }).click();
+  const dialog = page.getByRole('dialog');
   await dialog.getByPlaceholder('Enter query text...').fill('airport');
   await dialog.getByRole('button', { name: 'Query', exact: true }).click();
   await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
@@ -700,7 +820,9 @@ test('hits without page metadata open the matching passage and keep its position
     }),
   );
   await page.goto('/home/knowledge?id=library');
-  const dialog = await openRetrieveTest(page);
+  const query = page.getByRole('button', { name: 'Retrieve Test' });
+  await query.click();
+  const dialog = page.getByRole('dialog');
   await dialog.getByPlaceholder('Enter query text...').fill('Last ferry');
   await dialog.getByRole('button', { name: 'Query', exact: true }).click();
   await dialog.getByRole('button', { name: 'Timetable.pdf' }).click();
@@ -891,7 +1013,7 @@ test('a ZIP upload uses archive ingestion and keeps the workspace on both reques
     exact: true,
   });
   const documentSidebar = page.locator('aside').filter({
-    has: page.getByRole('heading', { name: /^Documents/ }),
+    has: page.getByRole('heading', { name: 'Transit', exact: true }),
   });
   await expect(upload).toHaveCount(1);
   await expect(
@@ -944,7 +1066,7 @@ for (const mode of ['vector', 'hybrid']) {
       }),
     );
     await page.goto('/home/knowledge?id=library');
-    await openRetrieveTest(page);
+    await page.getByRole('button', { name: 'Retrieve Test' }).click();
     await page.getByPlaceholder('Enter query text...').fill('query');
     await page.getByRole('button', { name: 'Query', exact: true }).click();
     await expect(page.getByText('Match', { exact: true })).toBeVisible();

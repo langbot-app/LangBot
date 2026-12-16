@@ -114,8 +114,8 @@ test('knowledge guide starts only after creation opens the detail page', async (
     .getByRole('textbox')
     .fill('https://example.invalid');
   await page.getByRole('button', { name: /^Save$/ }).click();
-  // Settings stay beside the retrieval test, so the tour continues in place.
   await expect(page.getByPlaceholder('Enter query text...')).toBeVisible();
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
   await expect(
     guide.getByRole('heading', {
       name: 'Save the knowledge base configuration',

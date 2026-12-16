@@ -148,15 +148,17 @@ test('LangRAG creates a full-text library in one save without loading embedding 
     page.getByText('Knowledge base created.', { exact: true }),
   ).toBeVisible();
   await expect(page.getByText(/Draft saved/)).toHaveCount(0);
-  // The new library opens on its documents; settings wait on another tab.
-  await expect(page.getByRole('tab', { name: 'Configuration' })).toBeVisible();
+  const settings = page.getByRole('button', {
+    name: 'Knowledge base settings',
+  });
+  await expect(settings).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
   ).toBeHidden();
   await expect(toggle).toBeHidden();
   expect(modelRequests).toEqual([]);
   await page.reload();
-  await page.getByRole('tab', { name: 'Configuration' }).click();
+  await settings.click();
   await expect(advanced).toBeVisible();
   await expect(size).toBeHidden();
   await expect(overlap).toBeHidden();
@@ -205,7 +207,9 @@ test('vector opt-in requires a model and initializes hybrid search in one save',
     retrieval_settings: { search_type: 'hybrid' },
     defer_initialization: false,
   });
-  await expect(page.getByRole('tab', { name: 'Configuration' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Knowledge base settings' }),
+  ).toBeVisible();
 });
 
 test('turning off vector opt-in before creation clears the model and keeps tuning', async ({
@@ -290,7 +294,7 @@ for (const mode of ['legacy', 'vector']) {
       route.fulfill({ json: { code: 0, data: { base } } }),
     );
     await page.goto('/home/knowledge?id=old');
-    await page.getByRole('tab', { name: 'Configuration' }).click();
+    await page.getByRole('button', { name: 'Knowledge base settings' }).click();
     await expect(
       page.getByRole('switch', { name: 'Enable vector search' }),
     ).toHaveCount(0);
@@ -322,17 +326,10 @@ for (const mode of ['legacy', 'vector']) {
     await expect(originals).toBeChecked();
     await originals.click();
     expect(await save(page, 'PUT')).toEqual({ retain_originals: false });
-    // Basic information is edited from the title and saved on its own.
-    await page.getByRole('button', { name: 'Edit basic information' }).click();
-    await page
-      .getByRole('dialog')
-      .getByLabel('Description')
-      .fill('Revised description');
-    expect(await save(page, 'PUT')).toMatchObject({
-      name: 'Legacy',
+    await page.locator('input[name="description"]').fill('Revised description');
+    expect(await save(page, 'PUT')).toEqual({
       description: 'Revised description',
     });
-    await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.locator('input[name="top_k"]').fill('8');
     const patch = await save(page, 'PUT');
     expect(patch).not.toHaveProperty('creation_settings');
@@ -450,7 +447,7 @@ test('a rejected vector change keeps the other saved settings and retries only t
     });
   });
   await page.goto('/home/knowledge?id=partial');
-  await page.getByRole('tab', { name: 'Configuration' }).click();
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
   const originals = page.getByRole('switch', { name: 'Keep original uploads' });
   const keepOriginals = !(await originals.isChecked());
   await originals.click();
@@ -521,7 +518,9 @@ test('an initialized LangRAG library builds, retries and removes its index from 
     },
   );
   await page.goto('/home/knowledge?id=toggle');
-  const settings = page.getByRole('tab', { name: 'Configuration' });
+  const settings = page.getByRole('button', {
+    name: 'Knowledge base settings',
+  });
   await settings.click();
   const toggle = page.getByRole('switch', { name: 'Enable vector search' });
   const saveButton = page.getByRole('button', { name: 'Save', exact: true });
@@ -539,7 +538,7 @@ test('an initialized LangRAG library builds, retries and removes its index from 
   await saveButton.click();
   await expect(page.getByRole('progressbar')).toHaveAttribute('value', '2');
   await expect(toggle).toBeDisabled();
-  await page.getByRole('tab', { name: 'Documents' }).click();
+  await page.keyboard.press('Escape');
   await settings.click();
   await expect(page.getByRole('progressbar')).toBeVisible();
   phase = 'failed';

@@ -15,13 +15,13 @@ On the knowledge base page, click the `Create Knowledge Base` button:
 2. Choose a **Chunking Strategy**. Expand **Advanced Settings** to adjust chunk size and overlap. Both full-text and vector searches use these settings. By default, chunks contain up to 512 characters and overlap by up to 50 characters. Click **Save** to open your documents. These indexing settings become read-only. If an older engine asks you to initialize the base, confirm its settings.
 3. Upload a document. Once indexing finishes, you can search for keywords in the document. Chat still needs a language model.
 
-After initialization, you can still adjust **Top K**, query rewriting and reranking under **Retrieval Settings** on the **Configuration** tab.
+After initialization, open **Knowledge base settings** from the document toolbar to adjust **Top K**, query rewriting and reranking under **Retrieval Settings**.
 
 If the embedding model is still required, check that both Core and the LangRAG plugin support text-only knowledge bases.
 
 ### Enabling or disabling vectors for an existing knowledge base
 
-On the **Configuration** tab, turn on **Enable vector search**. Choose an embedding model from the list that appears below the switch and click **Save**. The instance needs a vector database. LangRAG builds vectors from existing passages in the background. The settings panel shows progress. Full-text search remains available during the build. When the build succeeds, hybrid search becomes the default. If it fails, check the status and retry.
+In **Knowledge base settings**, turn on **Enable vector search**. Choose an embedding model from the list that appears below the switch and click **Save**. The instance needs a vector database. LangRAG builds vectors from existing passages in the background. The settings panel shows progress. Full-text search remains available during the build. When the build succeeds, hybrid search becomes the default. If it fails, check the status and retry.
 
 To switch back to full-text search, turn vector search off and save. The background task removes this knowledge base’s vectors. Retained originals, document text and version history remain available. To switch embedding models, disable vectors and then enable them with the new model. Legacy LangRAG vector knowledge bases continue to use their existing index and retrieval settings.
 
@@ -29,15 +29,17 @@ On single-workspace upgrades, if both the original and workspace-specific collec
 
 ### Keeping original uploads
 
-**Configuration → Keep original uploads** is off by default and works independently of vector search. New LangRAG knowledge bases can parse PDF, Word (`.docx`), Markdown and TXT files with full-text search alone. You can read and search the parsed text and view any images the parser extracted. After import, LangBot schedules the temporary upload for cleanup and hides the original preview.
+**Knowledge base settings → Keep original uploads** is off by default and works independently of vector search. New LangRAG knowledge bases can parse PDF, Word (`.docx`), Markdown and TXT files with full-text search alone. You can read and search the parsed text and view any images the parser extracted. After import, LangBot schedules the temporary upload for cleanup and hides the original preview.
 
 To preview a PDF in its original layout, turn the setting on and save before uploading. Changes apply only to future uploads. Turning it off keeps previously saved originals available. Legacy LangRAG bases keep their existing retrieval method.
 
 ## Reading documents
 
-Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer. The **Configuration** tab shows the settings beside the retrieval test. Switch back to **Documents** to return to the same reading position.
+Open an initialized LangRAG knowledge base and select a document from the list to read it. Markdown displays headings, lists, tables and code. Retained PDFs open in the browser’s PDF viewer.
 
-Managers edit the name, description and icon with the pencil next to the title, and retrieval settings on the **Configuration** tab. Use the **…** menu on a document row to rename or delete that document. Renaming keeps its file extension.
+Open **Retrieve Test** or **Knowledge base settings** from the document toolbar. Close the dialog to resume reading. On mobile, both actions are also available in the document list. For knowledge bases that only support retrieval, the page opens directly to **Retrieve Test**, with **Knowledge base settings** at the top.
+
+Managers can change the name, description and icon in **Knowledge base settings** and click **Save**. To remove the entire knowledge base, choose **Delete this knowledge base** in the settings and confirm. To rename or delete a single document, use the **…** menu on its row. Renaming keeps the file extension.
 
 With **Keep original uploads** on, LangBot keeps each successfully imported file from a ZIP as a separate original. Workspace members with knowledge base read access can view retained originals. Deleting a document closes access to its original through that document. For older files with only an index, browse the available passages or use the retrieval test.
 
@@ -75,7 +77,7 @@ Choose **… → Version history** in the top right, then select a version in th
 
 ### Keyword expansion and follow-up reads
 
-If users describe a problem in different words than your documents, open **Configuration → Retrieval Settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
+If users describe a problem in different words than your documents, open **Knowledge base settings → Retrieval Settings → Query Rewriting → LLM keyword expansion** and select a rewrite model. LangRAG appends a short list of terms to the original full-text query. Hybrid search still embeds the original question. If the rewrite model is unavailable or returns no usable terms, LangRAG searches with the original question.
 
 With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its neighboring passages or read the same document a page at a time. This works for knowledge bases indexed in the Core database and only within the knowledge bases bound to the current chat.
 

@@ -1,7 +1,17 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { FilePlus2, Files, FolderOpen, Plus, Upload } from 'lucide-react';
+import {
+  type LucideIcon,
+  CircleHelp,
+  Search,
+  Settings2,
+  FilePlus2,
+  Files,
+  FolderOpen,
+  Plus,
+  Upload,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useBlocker } from 'react-router-dom';
+import { Link, useBlocker } from 'react-router-dom';
 import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import type { ReadingPosition } from './DocumentCanvas';
 import { toast } from 'sonner';
@@ -14,11 +24,22 @@ import type { I18nObject, CustomApiError } from '@/app/infra/entities/common';
 import EntityLoadState from '@/components/EntityLoadState';
 import { Button } from '@/components/ui/button';
 import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from '@/components/ui/breadcrumb';
+import {
   Sheet,
   SheetContent,
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet';
+import { SidebarTrigger } from '@/components/ui/sidebar';
+import { sidebarConfigList } from '@/app/home/components/home-sidebar/sidbarConfigList';
+import { extractI18nObject } from '@/i18n/I18nProvider';
 import {
   Tooltip,
   TooltipContent,
@@ -42,8 +63,42 @@ import {
 } from '@/components/ui/dropdown-menu';
 import DocumentRow from './DocumentRow';
 
+const helpLink = sidebarConfigList.find(
+  (item) => item.id === 'knowledge',
+)?.helpLink;
+
+export function KnowledgeHeaderAction({
+  label,
+  icon: Icon,
+  onClick,
+}: {
+  label: string;
+  icon: LucideIcon;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-8 text-muted-foreground hover:text-foreground"
+          aria-label={label}
+          onClick={onClick}
+        >
+          <Icon className="size-4" aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export default function KBDoc({
   kbId,
+  kbName,
+  onSettings,
   workspaceUuid,
   canManage,
   supportsDocuments,
@@ -56,6 +111,8 @@ export default function KBDoc({
   onRetrieve,
 }: {
   kbId: string;
+  kbName: string;
+  onSettings: () => void;
   workspaceUuid: string;
   canManage: boolean;
   supportsDocuments: boolean;
@@ -88,7 +145,7 @@ export default function KBDoc({
   const nextDraft = useRef(0);
   const positions = useRef(new Map<string, ReadingPosition>());
   const directoryTitle = useRef<HTMLHeadingElement>(null);
-  const createAfterClose = useRef<string | null>(null);
+  const afterDirectoryClose = useRef<(() => void) | null>(null);
   const previousDocument = useRef<string | null>(null);
   const [actionsContainer, setActionsContainer] =
     useState<HTMLDivElement | null>(null);
@@ -210,17 +267,48 @@ export default function KBDoc({
     files?.find((file) => file.uuid === selection?.id) ?? files?.[0];
   const documentName = creating
     ? draftNames[creating]?.trim() || t('knowledge.editor.untitled')
-    : selected?.display_name || selected?.file_name;
+    : selected?.display_name || selected?.file_name || t('knowledge.documents');
 
   function selectDocument(id: string) {
     const openingDraft = id.startsWith('draft:');
     if (openingDraft && !creating)
       previousDocument.current = selected?.uuid ?? null;
-    // Wait until the mobile drawer releases its focus trap before mounting the title input.
-    createAfterClose.current = directoryOpen && openingDraft ? id : null;
+    if (openingDraft && directoryOpen) {
+      closeDirectoryThen(() => onSelect(id));
+      return;
+    }
     setDirectoryOpen(false);
-    if (!createAfterClose.current) onSelect(id);
+    onSelect(id);
   }
+
+  // Let the drawer release focus before opening a dialog or focusing a draft title.
+  function closeDirectoryThen(action: () => void) {
+    afterDirectoryClose.current = action;
+    setDirectoryOpen(false);
+  }
+
+  function openLibraryAction(action: () => void) {
+    if (!directoryOpen) return action();
+    closeDirectoryThen(() => {
+      directoryTrigger.current?.focus({ preventScroll: true });
+      action();
+    });
+  }
+
+  const libraryActions = (
+    <>
+      <KnowledgeHeaderAction
+        label={t('knowledge.retrieve')}
+        icon={Search}
+        onClick={() => openLibraryAction(onRetrieve)}
+      />
+      <KnowledgeHeaderAction
+        label={t('knowledge.librarySettings')}
+        icon={Settings2}
+        onClick={() => openLibraryAction(onSettings)}
+      />
+    </>
+  );
 
   function upload() {
     setDirectoryOpen(false);
@@ -312,14 +400,13 @@ export default function KBDoc({
   );
   const directory = (
     <aside className="flex h-full min-h-0 min-w-0 flex-col bg-muted/20">
-      <div className="flex h-12 shrink-0 items-center gap-1 ps-4 pe-2">
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
-          {t('knowledge.documents')}
-          {files && (
-            <span className="ms-1.5 font-normal text-muted-foreground tabular-nums">
-              {files.length}
-            </span>
-          )}
+      <div className="flex h-12 shrink-0 items-center gap-1 px-2">
+        <SidebarTrigger className="hidden text-muted-foreground @3xl/reader:inline-flex" />
+        <h2
+          title={kbName}
+          className="min-w-0 flex-1 truncate text-sm font-semibold"
+        >
+          {kbName}
         </h2>
         {canManage && (
           <DropdownMenu>
@@ -405,13 +492,39 @@ export default function KBDoc({
     </aside>
   );
 
+  const help = helpLink && (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          asChild
+          variant="ghost"
+          size="icon"
+          className="size-8 text-muted-foreground/80"
+        >
+          <a
+            href={extractI18nObject(helpLink)}
+            aria-label={t('common.helpDocs')}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <CircleHelp aria-hidden="true" />
+          </a>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{t('common.helpDocs')}</TooltipContent>
+    </Tooltip>
+  );
   return (
-    <div className="@container/reader flex h-full min-h-0">
-      <div className="hidden w-60 shrink-0 border-e @3xl/reader:block">
+    <div
+      data-knowledge-reader
+      className="@container/reader flex h-full min-h-0"
+    >
+      <div className="hidden w-60 shrink-0 border-e border-border/75 @3xl/reader:block">
         {directory}
       </div>
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-1 border-b px-2 @3xl/reader:ps-5 @3xl/reader:pe-3">
+        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border/75 px-2 @3xl/reader:ps-5 @3xl/reader:pe-3">
+          <SidebarTrigger className="text-muted-foreground @3xl/reader:hidden" />
           <Sheet open={directoryOpen} onOpenChange={setDirectoryOpen}>
             <SheetTrigger asChild>
               <Button
@@ -434,11 +547,10 @@ export default function KBDoc({
                 directoryTitle.current?.focus();
               }}
               onCloseAutoFocus={(event) => {
-                if (createAfterClose.current) {
-                  event.preventDefault();
-                  onSelect(createAfterClose.current);
-                  createAfterClose.current = null;
-                } else if (uploadOpen) event.preventDefault();
+                const action = afterDirectoryClose.current;
+                afterDirectoryClose.current = null;
+                if (action || uploadOpen) event.preventDefault();
+                action?.();
               }}
             >
               <SheetTitle
@@ -449,14 +561,31 @@ export default function KBDoc({
                 {t('knowledge.documents')}
               </SheetTitle>
               {directory}
+              <div className="flex shrink-0 items-center gap-1 border-t p-2">
+                {help}
+                {libraryActions}
+              </div>
             </SheetContent>
           </Sheet>
-          <span
-            title={documentName}
-            className="min-w-0 flex-1 truncate px-1 text-sm font-medium"
-          >
-            {documentName}
-          </span>
+          <Breadcrumb className="min-w-0 flex-1">
+            <BreadcrumbList className="flex-nowrap gap-2">
+              <BreadcrumbItem className="hidden shrink-0 @xl/reader:flex">
+                <BreadcrumbLink asChild>
+                  <Link to="/home/knowledge">{t('knowledge.title')}</Link>
+                </BreadcrumbLink>
+              </BreadcrumbItem>
+              <BreadcrumbSeparator className="hidden text-muted-foreground/70 @xl/reader:block" />
+              <BreadcrumbItem className="min-w-0">
+                <BreadcrumbPage title={documentName} className="truncate">
+                  {documentName}
+                </BreadcrumbPage>
+              </BreadcrumbItem>
+            </BreadcrumbList>
+          </Breadcrumb>
+          <div className="hidden @xl/reader:flex">{help}</div>
+          <div className="hidden items-center gap-1 @sm/reader:flex">
+            {libraryActions}
+          </div>
           <div
             ref={setActionsContainer}
             className="flex shrink-0 items-center gap-1 empty:hidden"

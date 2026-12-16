@@ -1,21 +1,30 @@
 import { useUnsavedChanges } from '@/app/home/components/assistant/unsaved-changes';
 import EntityLoadState from '@/components/EntityLoadState';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  type ReactNode,
+  useState,
+  useEffect,
+  useCallback,
+  useContext,
+  useRef,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { PageHeaderContext } from '@/app/home/components/app-shell/shell-bar';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Dialog,
   DialogContent,
+  DialogClose,
   DialogHeader,
   DialogTitle,
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
 import KBForm from '@/app/home/knowledge/components/kb-form/KBForm';
-import { EngineIcon } from '@/app/home/knowledge/components/kb-form/EngineSummary';
-import KBDoc from '@/app/home/knowledge/components/kb-docs/KBDoc';
+import KBDoc, {
+  KnowledgeHeaderAction,
+} from '@/app/home/knowledge/components/kb-docs/KBDoc';
 import KBRetrieveGeneric from '@/app/home/knowledge/components/kb-retrieve/KBRetrieveGeneric';
 import { httpClient } from '@/app/infra/http/HttpClient';
 import { useSidebarData } from '@/app/home/components/home-sidebar/SidebarDataContext';
@@ -26,20 +35,69 @@ import type {
 } from '@/app/infra/entities/api';
 import { CustomApiError } from '@/app/infra/entities/common';
 import { toast } from 'sonner';
-import { FolderOpen, Loader2, Search, Settings, Trash2 } from 'lucide-react';
+import { Loader2, Settings2, Trash2, X } from 'lucide-react';
 import { useCurrentWorkspace } from '@/app/infra/http';
-import { extractI18nObject } from '@/i18n/I18nProvider';
-import EntityBasicInfoDialog, {
-  EntityBasicInfoValues,
-} from '@/app/home/components/entity-basic-info/EntityBasicInfoDialog';
-import EntityTitleEditButton from '@/app/home/components/entity-basic-info/EntityTitleEditButton';
 
-const LANGRAG_PLUGIN_ID = 'langbot-team/LangRAG';
-type DetailTab = 'documents' | 'settings';
+function KnowledgeDialog({
+  title,
+  open,
+  onDismiss,
+  onReturnFocus,
+  footer,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  onDismiss: () => void;
+  onReturnFocus: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onDismiss();
+      }}
+    >
+      <DialogContent
+        hideCloseButton
+        className="flex max-h-[85dvh] min-h-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        aria-describedby={undefined}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onReturnFocus();
+        }}
+      >
+        <DialogHeader className="flex-row items-center justify-between gap-4 border-b px-5 py-3">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t('common.close')}
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <div className="min-h-0 overflow-y-auto overscroll-contain p-5">
+          {children}
+        </div>
+        {footer && (
+          <DialogFooter className="border-t px-5 py-3">{footer}</DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export default function KBDetailContent({ id }: { id: string }) {
   const isCreateMode = id === 'new';
   const navigate = useNavigate();
+  const header = useContext(PageHeaderContext);
   const { t } = useTranslation();
   const currentWorkspace = useCurrentWorkspace();
   const canManage =
@@ -60,7 +118,6 @@ export default function KBDetailContent({ id }: { id: string }) {
     return () => setDetailEntityName(null);
   }, [id, isCreateMode, kbInfo?.name, knowledgeBases, setDetailEntityName, t]);
 
-  const [searchParams, setSearchParams] = useSearchParams();
   const [files, setFiles] = useState<KnowledgeBaseFile[]>([]);
   const sourceJump = useRef(0);
   const [selection, setSelection] = useState<{
@@ -69,8 +126,28 @@ export default function KBDetailContent({ id }: { id: string }) {
     passage?: string;
     jump?: number;
   } | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Keep existing ?tab=settings links working without a separate tab bar.
+  const overlay = searchParams.get('tab');
+  const opener = useRef<HTMLElement | null>(null);
+
+  function openOverlay(panel: 'settings' | 'retrieve') {
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', panel);
+    setSearchParams(next, { replace: true });
+  }
+
+  function dismissOverlay() {
+    const next = new URLSearchParams(searchParams);
+    next.delete('tab');
+    setSearchParams(next, { replace: true });
+  }
+  const restoreFocus = () => opener.current?.focus({ preventScroll: true });
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [basicInfoOpen, setBasicInfoOpen] = useState(false);
   const [formSaving, setFormSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -94,62 +171,18 @@ export default function KBDetailContent({ id }: { id: string }) {
     [t],
   );
 
+  // Load KB info for determining capabilities (e.g. doc_ingestion)
   useEffect(() => {
     if (!isCreateMode) {
       loadKbInfo(id);
     }
   }, [id, isCreateMode, loadKbInfo, loadAttempt]);
 
-  const isLangRAG = kbInfo?.knowledge_engine_plugin_id === LANGRAG_PLUGIN_ID;
-  const isDraft = kbInfo?.initialized === false;
-  // Engines without document ingestion (for example external connectors)
-  // only offer retrieval; their content lives in the remote service.
+  const isLangRAG =
+    kbInfo?.knowledge_engine_plugin_id === 'langbot-team/LangRAG';
   const hasDocuments =
     kbInfo?.knowledge_engine?.capabilities?.includes('doc_ingestion') ||
     isLangRAG;
-  const availableTabs: DetailTab[] =
-    hasDocuments && !isDraft ? ['documents', 'settings'] : ['settings'];
-  // The tab lives in local state so a click shows at once; the URL only
-  // mirrors it (router updates run in a transition and can lag behind).
-  const [tabState, setTabState] = useState(() => ({
-    kbId: id,
-    tab: searchParams.get('tab') as DetailTab | null,
-  }));
-  if (tabState.kbId !== id)
-    setTabState({ kbId: id, tab: searchParams.get('tab') as DetailTab | null });
-  const requestedTab = tabState.kbId === id ? tabState.tab : null;
-  const activeTab: DetailTab =
-    requestedTab && availableTabs.includes(requestedTab)
-      ? requestedTab
-      : availableTabs[0];
-  // Settings mount on first visit (they load model lists) and then stay
-  // mounted so unsaved edits survive switching back to the documents.
-  const [settingsOpenedFor, setSettingsOpenedFor] = useState<string | null>(
-    null,
-  );
-  // Only count a visit once this base has loaded: until then the tab list,
-  // and so the default tab, is not known yet.
-  if (
-    kbInfo?.uuid === id &&
-    activeTab === 'settings' &&
-    settingsOpenedFor !== id
-  )
-    setSettingsOpenedFor(id);
-  const settingsMounted = activeTab === 'settings' || settingsOpenedFor === id;
-  const setActiveTab = useCallback(
-    (tab: string) => {
-      setTabState({ kbId: id, tab: tab as DetailTab });
-      setSearchParams(
-        (previous) => {
-          const next = new URLSearchParams(previous);
-          next.set('tab', tab);
-          return next;
-        },
-        { replace: true },
-      );
-    },
-    [id, setSearchParams],
-  );
 
   function handleKbDeleted() {
     refreshKnowledgeBases();
@@ -164,25 +197,6 @@ export default function KBDetailContent({ id }: { id: string }) {
   function handleKbUpdated() {
     refreshKnowledgeBases();
     loadKbInfo(id);
-  }
-
-  async function saveBasicInfo(values: EntityBasicInfoValues) {
-    try {
-      await httpClient.updateKnowledgeBase(id, {
-        name: values.name,
-        description: values.description,
-        emoji: values.emoji,
-      });
-      setKbInfo((current) => (current ? { ...current, ...values } : current));
-      refreshKnowledgeBases();
-      toast.success(t('knowledge.updateKnowledgeBaseSuccess'));
-    } catch (error) {
-      toast.error(
-        t('knowledge.updateKnowledgeBaseFailed') +
-          (error as CustomApiError).msg,
-      );
-      throw error;
-    }
   }
 
   async function confirmDelete() {
@@ -247,199 +261,160 @@ export default function KBDetailContent({ id }: { id: string }) {
     );
   if (!kbInfo) return <EntityLoadState />;
 
+  const isDraft = kbInfo.initialized === false;
   const searchType =
     kbInfo.retrieval_mode === 'full_text'
       ? 'full_text'
       : (kbInfo.retrieval_settings?.search_type ?? kbInfo.retrieval_mode);
-  const engine = kbInfo.knowledge_engine;
-  const engineName = engine?.name
-    ? extractI18nObject(engine.name)
-    : kbInfo.knowledge_engine_plugin_id || t('knowledge.unknownEngine');
+  const saveSettings = canManage && (
+    <Button
+      type="submit"
+      size="sm"
+      form="kb-form"
+      disabled={!formDirty || formSaving}
+      data-guide="knowledge-config-save"
+    >
+      {formSaving && <Loader2 className="animate-spin" aria-hidden="true" />}
+      {t(formSaving ? 'common.saving' : 'common.save')}
+    </Button>
+  );
 
-  // Settings on the left, the retrieval test on the right, as on the MCP
-  // server page: settings changes can be checked without leaving the page.
-  const configuration = (
-    <div className="flex h-full min-h-0 max-w-full flex-col gap-6 overflow-y-auto lg:flex-row lg:overflow-hidden">
-      <div className="pb-6 lg:min-h-0 lg:w-[360px] lg:flex-shrink-0 lg:overflow-y-auto lg:overflow-x-hidden xl:w-[400px]">
+  function settingsFrame(form: ReactNode) {
+    const deleteAction = canManage && (
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="me-auto text-muted-foreground hover:text-destructive"
+        disabled={formSaving}
+        onClick={() => setShowDeleteConfirm(true)}
+      >
+        <Trash2 aria-hidden="true" className="size-4" />
+        {t('knowledge.deleteKbAction')}
+      </Button>
+    );
+    const contents = (
+      <div className="space-y-6">
         <fieldset className="min-w-0" disabled={!canManage}>
+          {form}
+        </fieldset>
+
+        {isDraft && deleteAction}
+      </div>
+    );
+    if (isDraft)
+      return (
+        <div className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto pb-8">
+          {contents}
+        </div>
+      );
+    return (
+      <KnowledgeDialog
+        title={t('knowledge.librarySettings')}
+        open={overlay === 'settings'}
+        onDismiss={dismissOverlay}
+        onReturnFocus={restoreFocus}
+        footer={
+          canManage && (
+            <div className="flex w-full items-center justify-end gap-2">
+              {deleteAction}
+              {saveSettings}
+            </div>
+          )
+        }
+      >
+        {contents}
+      </KnowledgeDialog>
+    );
+  }
+
+  const retrieve = (
+    <KBRetrieveGeneric
+      kbId={id}
+      retrieveFunction={retrieveFunction}
+      files={files}
+      showDistance={searchType !== 'full_text' && searchType !== 'hybrid'}
+      onOpenSource={(fileId, page, passage) => {
+        setSelection({
+          id: fileId,
+          page,
+          passage: page ? undefined : passage,
+          jump: ++sourceJump.current,
+        });
+        dismissOverlay();
+      }}
+    />
+  );
+
+  const settingsButton = (
+    <KnowledgeHeaderAction
+      label={t('knowledge.librarySettings')}
+      icon={Settings2}
+      onClick={() => openOverlay('settings')}
+    />
+  );
+
+  return (
+    <>
+      <div className="flex h-full flex-col">
+        {header &&
+          (isDraft || !hasDocuments) &&
+          createPortal(isDraft ? saveSettings : settingsButton, header)}
+
+        {(isDraft || overlay === 'settings' || formDirty || formSaving) && (
           <KBForm
             initKbId={id}
             onNewKbCreated={handleNewKbCreated}
             onKbUpdated={handleKbUpdated}
             onSavingChange={setFormSaving}
             onDirtyChange={setFormDirty}
-            guideEnabled={canManage && activeTab === 'settings'}
+            guideEnabled={canManage && (isDraft || overlay === 'settings')}
+            renderFrame={settingsFrame}
           />
-        </fieldset>
-      </div>
-      <div className="hidden w-px shrink-0 bg-border lg:block" />
-      <section
-        aria-labelledby="kb-retrieve-heading"
-        className="min-w-0 flex-1 space-y-4 pb-6 lg:min-h-0 lg:overflow-y-auto lg:overflow-x-hidden"
-      >
-        <div>
-          <h2 id="kb-retrieve-heading" className="text-base font-semibold">
-            {t('knowledge.retrieve')}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t('knowledge.page.retrieveDescription')}
-          </p>
-        </div>
-        {isDraft ? (
-          <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-6 py-16 text-center">
-            <Search
-              className="size-8 text-muted-foreground/60"
-              strokeWidth={1.5}
-              aria-hidden="true"
+        )}
+
+        {!isDraft && hasDocuments && currentWorkspace && (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <KBDoc
+              key={currentWorkspace.workspace.uuid + ':' + id}
+              kbName={kbInfo.name}
+              onSettings={() => openOverlay('settings')}
+              supportsDocuments={
+                isLangRAG &&
+                ['full_text', 'hybrid'].includes(kbInfo.retrieval_mode ?? '')
+              }
+              kbId={id}
+              workspaceUuid={currentWorkspace.workspace.uuid}
+              selection={selection}
+              onSelect={(id) => setSelection(id ? { id } : null)}
+              onFiles={setFiles}
+              canManage={canManage}
+              isLangRAG={isLangRAG}
+              ragEngineName={kbInfo.knowledge_engine?.name}
+              ragEngineCapabilities={kbInfo.knowledge_engine?.capabilities}
+              onRetrieve={() => openOverlay('retrieve')}
             />
-            <p className="text-sm text-muted-foreground">
-              {t('knowledge.page.retrieveAfterSetup')}
-            </p>
           </div>
-        ) : (
-          <KBRetrieveGeneric
-            kbId={id}
-            retrieveFunction={retrieveFunction}
-            files={files}
-            showDistance={searchType !== 'full_text' && searchType !== 'hybrid'}
-            onOpenSource={
-              hasDocuments
-                ? (fileId, page, passage) => {
-                    setSelection({
-                      id: fileId,
-                      page,
-                      passage: page ? undefined : passage,
-                      jump: ++sourceJump.current,
-                    });
-                    setActiveTab('documents');
-                  }
-                : undefined
-            }
-          />
         )}
-      </section>
-    </div>
-  );
-
-  // ==================== Edit Mode ====================
-  return (
-    <>
-      <div className="flex h-full min-w-0 flex-col">
-        {/* Header: title, engine and status, actions */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex min-w-0 items-center gap-1">
-              <h1 className="truncate text-xl font-semibold">
-                <span className="me-2" aria-hidden="true">
-                  {kbInfo.emoji || '📚'}
-                </span>
-                {kbInfo.name}
-              </h1>
-              {canManage && (
-                <EntityTitleEditButton onClick={() => setBasicInfoOpen(true)} />
-              )}
-            </div>
-            <Badge variant="outline" className="shrink-0 gap-1.5 text-[0.7rem]">
-              <EngineIcon
-                pluginId={kbInfo.knowledge_engine_plugin_id}
-                className="size-3.5"
-              />
-              {engineName}
-            </Badge>
-            {isDraft && (
-              <Badge status="pending" className="shrink-0 text-[0.7rem]">
-                {t('knowledge.page.setupRequired')}
-              </Badge>
-            )}
-          </div>
-          {canManage && (
-            <div className="flex shrink-0 items-center gap-2">
-              <Button
-                type="submit"
-                form="kb-form"
-                disabled={!formDirty || formSaving}
-                className={activeTab !== 'settings' ? 'invisible' : ''}
-                data-guide="knowledge-config-save"
-              >
-                {formSaving && (
-                  <Loader2 className="animate-spin" aria-hidden="true" />
-                )}
-                {t(formSaving ? 'common.saving' : 'common.save')}
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                onClick={() => setShowDeleteConfirm(true)}
-              >
-                <Trash2 className="size-4" />
-                {t('common.delete')}
-              </Button>
-            </div>
-          )}
-        </div>
-
-        {availableTabs.length === 1 ? (
-          <div className="min-h-0 flex-1">{configuration}</div>
-        ) : (
-          <Tabs
-            key={id}
-            value={activeTab}
-            onValueChange={setActiveTab}
-            className="flex min-h-0 min-w-0 flex-1 flex-col"
+        {!isDraft && !hasDocuments && (
+          <section className="mx-auto min-h-0 w-full max-w-3xl flex-1 space-y-4 overflow-y-auto">
+            <h2 className="text-base font-semibold">
+              {t('knowledge.retrieve')}
+            </h2>
+            {retrieve}
+          </section>
+        )}
+        {!isDraft && hasDocuments && overlay === 'retrieve' && (
+          <KnowledgeDialog
+            title={t('knowledge.retrieve')}
+            open
+            onDismiss={dismissOverlay}
+            onReturnFocus={restoreFocus}
           >
-            <TabsList className="shrink-0">
-              <TabsTrigger value="documents" className="gap-1.5">
-                <FolderOpen className="size-3.5" />
-                {t('knowledge.documents')}
-              </TabsTrigger>
-              <TabsTrigger value="settings" className="gap-1.5">
-                <Settings className="size-3.5" />
-                {t('knowledge.page.settings')}
-              </TabsTrigger>
-            </TabsList>
-
-            {/* Both tabs stay mounted so unsaved document drafts and
-                settings survive switching between them. */}
-            {currentWorkspace && (
-              <TabsContent
-                value="documents"
-                forceMount
-                className="mt-4 min-h-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-sm data-[state=inactive]:hidden"
-              >
-                <KBDoc
-                  key={currentWorkspace.workspace.uuid + ':' + id}
-                  supportsDocuments={
-                    isLangRAG &&
-                    ['full_text', 'hybrid'].includes(
-                      kbInfo.retrieval_mode ?? '',
-                    )
-                  }
-                  kbId={id}
-                  workspaceUuid={currentWorkspace.workspace.uuid}
-                  selection={selection}
-                  onSelect={(fileId) =>
-                    setSelection(fileId ? { id: fileId } : null)
-                  }
-                  onFiles={setFiles}
-                  canManage={canManage}
-                  isLangRAG={isLangRAG}
-                  ragEngineName={engine?.name}
-                  ragEngineCapabilities={engine?.capabilities}
-                  onRetrieve={() => setActiveTab('settings')}
-                />
-              </TabsContent>
-            )}
-            <TabsContent
-              value="settings"
-              forceMount
-              className="mt-4 min-h-0 flex-1 data-[state=inactive]:hidden"
-            >
-              {settingsMounted && configuration}
-            </TabsContent>
-          </Tabs>
+            {retrieve}
+          </KnowledgeDialog>
         )}
       </div>
-
       {/* Delete confirmation dialog */}
       <Dialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
         <DialogContent>
@@ -465,18 +440,6 @@ export default function KBDetailContent({ id }: { id: string }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <EntityBasicInfoDialog
-        open={basicInfoOpen}
-        onOpenChange={setBasicInfoOpen}
-        values={{
-          name: kbInfo.name,
-          description: kbInfo.description || '',
-          emoji: kbInfo.emoji,
-        }}
-        defaultEmoji="📚"
-        onSave={saveBasicInfo}
-      />
     </>
   );
 }

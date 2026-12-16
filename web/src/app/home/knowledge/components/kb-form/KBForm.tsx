@@ -125,6 +125,7 @@ export default function KBForm({
   onDirtyChange,
   onSavingChange,
   guideEnabled = true,
+  renderFrame = (content) => content,
 }: {
   initKbId?: string;
   onNewKbCreated: (kbId: string) => void;
@@ -132,6 +133,7 @@ export default function KBForm({
   onDirtyChange?: (dirty: boolean) => void;
   onSavingChange?: (saving: boolean) => void;
   guideEnabled?: boolean;
+  renderFrame?: (content: ReactNode) => ReactNode;
 }) {
   const { t } = useTranslation();
   const [ragEngines, setRagEngines] = useState<KnowledgeEngine[]>([]);
@@ -679,10 +681,10 @@ export default function KBForm({
   }, [indexFields, isEditing, retrievalFormItems, t]);
 
   if (loadFailed)
-    return (
-      <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />
+    return renderFrame(
+      <EntityLoadState error onRetry={() => setLoadAttempt((n) => n + 1)} />,
     );
-  if (!initialDataLoaded) return <EntityLoadState />;
+  if (!initialDataLoaded) return renderFrame(<EntityLoadState />);
 
   const indexParameters = showParameters && indexFields.length > 0 && (
     <fieldset
@@ -895,6 +897,62 @@ export default function KBForm({
     indexPending ||
     (form.formState.isSubmitting && (!locked || choice !== null));
 
+  const basicInfoCard = (
+    <Card
+      data-guide="knowledge-basic"
+      className={cn(!isEditing && 'lg:sticky lg:top-0')}
+    >
+      <CardHeader>
+        <CardTitle>{t('knowledge.basicInfo')}</CardTitle>
+        <CardDescription>{t('knowledge.basicInfoDescription')}</CardDescription>
+        <CardAction className="[&>button]:size-10 [&>button]:text-xl">
+          <FormField
+            control={form.control}
+            name="emoji"
+            render={({ field }) => (
+              <EmojiPicker
+                value={field.value}
+                onChange={field.onChange}
+                ariaLabel={t('common.icon')}
+              />
+            )}
+          />
+        </CardAction>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <FormField
+          control={form.control}
+          name="name"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>
+                {t('knowledge.kbName')}
+                <span className="text-destructive">*</span>
+              </FormLabel>
+              <FormControl>
+                <Input {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="description"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{t('knowledge.kbDescription')}</FormLabel>
+              <FormControl>
+                <Input {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      </CardContent>
+    </Card>
+  );
+
   // ==================== Create ====================
   // Same structure as bot creation: basic information on the left, the
   // engine gallery and its creation options on the right.
@@ -906,58 +964,7 @@ export default function KBForm({
             className="grid w-full min-w-0 items-start gap-6 lg:grid-cols-[minmax(16rem,0.7fr)_minmax(0,2fr)]"
             disabled={busy}
           >
-            <Card data-guide="knowledge-basic" className="lg:sticky lg:top-0">
-              <CardHeader>
-                <CardTitle>{t('knowledge.basicInfo')}</CardTitle>
-                <CardDescription>
-                  {t('knowledge.basicInfoDescription')}
-                </CardDescription>
-                <CardAction className="[&>button]:size-10 [&>button]:text-xl">
-                  <FormField
-                    control={form.control}
-                    name="emoji"
-                    render={({ field }) => (
-                      <EmojiPicker
-                        value={field.value}
-                        onChange={field.onChange}
-                        ariaLabel={t('common.icon')}
-                      />
-                    )}
-                  />
-                </CardAction>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <FormField
-                  control={form.control}
-                  name="name"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        {t('knowledge.kbName')}
-                        <span className="text-destructive">*</span>
-                      </FormLabel>
-                      <FormControl>
-                        <Input {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="description"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('knowledge.kbDescription')}</FormLabel>
-                      <FormControl>
-                        <Input {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
+            {basicInfoCard}
 
             <section
               data-guide="knowledge-engine"
@@ -1005,11 +1012,12 @@ export default function KBForm({
     );
 
   // ==================== Edit ====================
-  // A narrow column of cards beside the retrieval test.
-  return (
+  // Keep the form state above the dialog so closing it preserves pending edits.
+  return renderFrame(
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} id="kb-form">
         <fieldset className="min-w-0 space-y-5" disabled={busy}>
+          {basicInfoCard}
           <Card
             data-guide="knowledge-engine"
             className={cn(!engineInitialized && 'pt-0')}
@@ -1071,6 +1079,6 @@ export default function KBForm({
         steps={guideSteps}
         testId="knowledge-detail-guide"
       />
-    </Form>
+    </Form>,
   );
 }

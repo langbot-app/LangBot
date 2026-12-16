@@ -443,9 +443,16 @@ test('new documents remain separate in the directory and leaving warns about uns
   await expect(page.getByRole('button', { name: /Draft$/ })).toHaveCount(2);
   await page.getByRole('button', { name: 'Outbound v1.0 Draft' }).click();
   await expect(body).toHaveText('Timetable for Outbound v1.0');
+  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  const settings = page.getByRole('dialog', {
+    name: 'Knowledge base settings',
+  });
+  await expect(settings).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(body).toHaveText('Timetable for Outbound v1.0');
   await page
-    .getByRole('navigation', { name: 'breadcrumb' })
-    .getByRole('link', { name: 'Home', exact: true })
+    .locator('[data-knowledge-reader] header a[href="/home/knowledge"]')
     .click();
   const dialog = page.getByRole('dialog', { name: 'Discard changes' });
   await expect(dialog).toBeVisible();
