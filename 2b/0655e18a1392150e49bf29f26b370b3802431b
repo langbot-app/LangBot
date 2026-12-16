@@ -1,0 +1,49 @@
+tests/unit_tests/provider/test_model_runtime_reload.py
+  s_323d7cd3ce097a::t_45fa796b8be5b3 123,208-227
+  s_323d7cd3ce097a::t_11cf531ecd8391 124-134,136-141,144-157
+  s_323d7cd3ce097a::t_b661701eab0440 228-255
+  s_323d7cd3ce097a::t_e69abe0ec901eb 142-143
+  s_323d7cd3ce097a::t_ef863b722069cd 135
+  s_323d7cd3ce097a::t_83a3e34a1ce182 256-257
+src/langbot/pkg/provider/modelmgr/modelmgr.py
+  s_323d7cd3ce097a::t_af72cb7e987381 415-421,423
+  s_323d7cd3ce097a::t_dfcd7c40bb6efb 1065-1067,1465-1472
+  s_323d7cd3ce097a::t_e69abe0ec901eb 346,387,405,414,422
+  s_323d7cd3ce097a::t_b5d4dcf689103a 1062-1064
+  s_323d7cd3ce097a::t_c5edc0847aae9d 424
+  s_323d7cd3ce097a::t_0d69856503719b 1473
+src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py
+  s_323d7cd3ce097a::t_af72cb7e987381 46-47,51,54,56-57,60,67-68,71-74,77-81,87,96,101-110,113-114,117-118,1462,1620,1747,2110,2200,2345,2397,2458
+  s_323d7cd3ce097a::t_3f79bfda16e457 50,52-53,55,85-86,97-98,111-112,115-116,341-342,444,549,749,1486,1802,2138-2139
+  s_323d7cd3ce097a::t_e69abe0ec901eb 58-59,62-66
+  s_323d7cd3ce097a::t_dfcd7c40bb6efb 61,82
+  s_323d7cd3ce097a::t_b5d4dcf689103a 88-95
+  s_323d7cd3ce097a::t_ef863b722069cd 69-70,75-76
+  s_323d7cd3ce097a::t_cadece0ea88dd8 83
+src/langbot/pkg/provider/modelmgr/requesters/_litellm_sdk.py
+  s_323d7cd3ce097a::t_23b2be0466d779 6,11-12
+  s_323d7cd3ce097a::t_3f79bfda16e457 1-5,7-10,13-46
+tests/unit_tests/provider/test_litellm_lazy_load.py
+  s_323d7cd3ce097a::t_11cf531ecd8391 1-30,32-35,37-50,60-105
+  s_323d7cd3ce097a::t_45fa796b8be5b3 31,36
+  s_323d7cd3ce097a::t_e69abe0ec901eb 51-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2b0655e18a1392150e49bf29f26b370b3802431b",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_e69abe0ec901eb": 44
+  }
+}
