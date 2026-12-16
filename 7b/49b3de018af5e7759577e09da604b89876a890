@@ -1,0 +1,25 @@
+plugins/catalog.json
+  s_d55f162894b9a3::t_39806ffd21b25d 18
+plugins/KnowledgeEngine/LangRAG/manifest.yaml
+  s_d55f162894b9a3::t_211dbc3215cf95 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7b49b3de018af5e7759577e09da604b89876a890",
+  "prompts": {},
+  "sessions": {
+    "s_d55f162894b9a3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cea-45c0-7fd3-8fca-0b39a2ba49cd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_211dbc3215cf95": 5,
+    "t_39806ffd21b25d": 5
+  }
+}
