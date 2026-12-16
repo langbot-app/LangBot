@@ -158,6 +158,7 @@ class SandboxAdmissionPolicy(pydantic.BaseModel):
     required: bool = False
     logical_session_id: Literal["global"] = "global"
     required_backend: Literal["nsjail", "opensandbox"] = "nsjail"
+    assistant_public_network: bool = False
     workspace_backends: list[Literal["e2b"]] = pydantic.Field(default_factory=list)
     workspace_e2b_allowed_hosts: list[str] = pydantic.Field(
         default_factory=lambda: ["api.e2b.app", "*.e2b.app"]

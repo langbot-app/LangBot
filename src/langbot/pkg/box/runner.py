@@ -332,6 +332,13 @@ class RunnerBoxService:
         )
         if item is None:
             raise BoxValidationError(t('Box not found in the current Workspace'))
+        if (
+            self.box.managed_admission_required
+            and item.get('backend_name') == 'opensandbox'
+            and item.get('network') == 'on'
+            and not (box_id == 'assistant' and getattr(query, '_assistant_public_network', False) is True)
+        ):
+            raise BoxValidationError(t('Box not found in the current Workspace'))
         backend = getattr(query, '_sandbox_backend', None)
         if backend is not None and item.get('backend_name') != backend:
             raise BoxValidationError('Box does not match the task sandbox backend')

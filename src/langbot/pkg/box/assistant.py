@@ -147,6 +147,10 @@ class AssistantSandbox:
         if backend.get('name') == 'host':
             return {**result, 'state': 'unsafe'}
         if storage is None:
+            if backend.get('name') == 'opensandbox':
+                result['effective_network'] = settings.network and box.assistant_public_network is True
+            elif backend.get('name') == 'e2b':
+                result['effective_network'] = box.profile.network.value == 'on'
             if 'managed_turn_release' in features:
                 result['supports_turn_release'] = True
             return {**result, 'state': 'ready' if settings.enabled else 'off'}
@@ -429,6 +433,8 @@ class AssistantSandbox:
         settings = await self.settings(context)
         selection = await self.box.resolve_workspace_selection(context)
         if self.box.managed_admission_required:
+            if selection['backend'] == 'opensandbox' and settings.network and self.box.assistant_public_network is True:
+                return {'session_id': 'assistant', 'network': 'on', 'preserve_existing': True}, selection
             return {'session_id': await self.box.assistant_session_name(context), 'preserve_existing': True}, selection
         self._storage().require_backend(selection['backend'])
         payload = {
@@ -450,14 +456,18 @@ class AssistantSandbox:
 
     async def _stop(self, context) -> None:
         box = self.box
-        if not box.enabled or box.managed_admission_required:
+        if not box.enabled or (box.managed_admission_required and not box.assistant_public_network):
             return
         execution = await box.require_workspace_sandbox(context)
         action = box._action_context(execution)
         try:
             for item in await box.client.get_sessions(action_context=action):
-                if item.get('durable_workspace') == ASSISTANT_WORKSPACE:
-                    await box.client.delete_session(item['session_id'], action_context=action)
+                if box.managed_admission_required:
+                    if item['session_id'] != 'assistant' or item.get('backend_name') != 'opensandbox':
+                        continue
+                elif item.get('durable_workspace') != ASSISTANT_WORKSPACE:
+                    continue
+                await box.client.delete_session(item['session_id'], action_context=action)
         except BoxError as exc:
             self.ap.logger.warning(f'Could not stop the assistant sandbox: {exc}')
 
@@ -479,6 +489,7 @@ class AssistantSandbox:
             variables={},
             _execution_context=execution,
             _sandbox_backend=selection['backend'],
+            _assistant_public_network=state.get('ephemeral') is True and payload.get('network') == 'on',
             _sandbox_e2b_config=selection['e2b'],
             _sandbox_limits=selection.get('limits', {}),
         )

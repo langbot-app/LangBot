@@ -1177,6 +1177,26 @@ done
             )
         return directories
 
+    def _public_assistant_scope(self, context, session_id, spec=None) -> bool:
+        if (
+            not self.admission_policy.assistant_public_network
+            or session_id != namespace_session_id(context, "assistant")
+        ):
+            return False
+        if spec is None:
+            session = self._sessions.get(session_id)
+            return bool(
+                session
+                and session.info.backend_name == "opensandbox"
+                and session.info.credential_source == "platform"
+                and session.info.network == BoxNetworkMode.ON
+            )
+        return (
+            spec.backend == "opensandbox"
+            and spec.credential_source == "platform"
+            and spec.network == BoxNetworkMode.ON
+        )
+
     def _normalize_admitted_spec(
         self,
         spec: BoxSpec,
@@ -1200,7 +1220,14 @@ done
             raise BoxAdmissionError(
                 "policy_restricted: Backend is restricted by managed sandbox policy"
             )
-        if spec.network != BoxNetworkMode.OFF and not byo_e2b:
+        public = (
+            policy.assistant_public_network
+            and policy.required_backend == spec.backend == "opensandbox"
+            and spec.credential_source == "platform"
+            and spec.session_id == "assistant"
+            and spec.network == BoxNetworkMode.ON
+        )
+        if spec.network != BoxNetworkMode.OFF and not (byo_e2b or public):
             raise BoxAdmissionError("Managed sandbox network access is disabled")
         if spec.mount_path != DEFAULT_BOX_MOUNT_PATH:
             raise BoxAdmissionError("Managed sandbox mount_path is runtime-owned")
@@ -1232,7 +1259,7 @@ done
             "session_id": namespace_session_id(
                 context,
                 spec.session_id
-                if grant and grant.custom_scope
+                if public or (grant and grant.custom_scope)
                 else policy.logical_session_id,
             ),
             "backend": "e2b" if byo_e2b else policy.required_backend,
@@ -1247,7 +1274,7 @@ done
         }
         if not byo_e2b:
             non_byo_update = {
-                "network": BoxNetworkMode.OFF,
+                "network": spec.network if public else BoxNetworkMode.OFF,
                 "pids_limit": policy.pids_limit,
                 "read_only_rootfs": policy.read_only_rootfs,
             }
@@ -1479,7 +1506,10 @@ done
                         context, policy.logical_session_id
                     )
                     for session_id in self._workspace_session_ids_locked(context):
-                        if session_id == canonical_session_id:
+                        if (
+                            session_id == canonical_session_id
+                            or self._public_assistant_scope(context, session_id)
+                        ):
                             continue
                         cleanup_task = self._drop_session_locked(session_id)
                         if cleanup_task is not None:
@@ -2383,8 +2413,11 @@ done
         self, session_id: str, generation: str, turn_id: str, context: ActionContext
     ) -> _RuntimeSession | None:
         grant = self._require_admission_locked(context)
-        if not grant.custom_scope and session_id != namespace_session_id(
-            context, self.admission_policy.logical_session_id
+        if (
+            not grant.custom_scope
+            and not self._public_assistant_scope(context, session_id)
+            and session_id
+            != namespace_session_id(context, self.admission_policy.logical_session_id)
         ):
             raise BoxAdmissionError("Managed sandbox session_id is runtime-owned")
         if not session_belongs_to_placement(context, session_id):
@@ -3265,6 +3298,10 @@ done
                 details = await backend.get_readiness(
                     workspace_path=workspace_path, strict=strict
                 )
+                if strict and self.admission_policy.assistant_public_network:
+                    checks["assistant_public_network"] = False
+                    await backend.verify_public_egress()
+                    checks["assistant_public_network"] = True
             except Exception as exc:
                 readiness_error = str(exc)
             if strict:
@@ -3630,8 +3667,13 @@ done
             grant = self._require_admission_locked(context)
             if self._shutdown_in_progress:
                 raise BoxRuntimeUnavailableError("Box runtime is shutting down")
-            if not grant.custom_scope and spec.session_id != namespace_session_id(
-                context, self.admission_policy.logical_session_id
+            if (
+                not grant.custom_scope
+                and not self._public_assistant_scope(context, spec.session_id, spec)
+                and spec.session_id
+                != namespace_session_id(
+                    context, self.admission_policy.logical_session_id
+                )
             ):
                 raise BoxAdmissionError("Sandbox scope changed; retry acquisition")
             if resume is not None:
@@ -4026,6 +4068,17 @@ done
                         elif (
                             existing is not None
                             and self.admission_required
+                            and existing.backend.name == "opensandbox"
+                            and existing.info.network != spec.network
+                        ):
+                            if spec.expected_session_generation is not None:
+                                raise BoxSessionConflictError(
+                                    "Bound sandbox network mode changed"
+                                )
+                            cleanup_task = self._drop_session_locked(spec.session_id)
+                        elif (
+                            existing is not None
+                            and self.admission_required
                             and (
                                 existing.backend.name == "e2b"
                                 or isinstance(existing.backend, MeteredSandboxBackend)
@@ -4391,6 +4444,9 @@ done
                                     )
                                     if (
                                         not grant.custom_scope
+                                        and not self._public_assistant_scope(
+                                            context, spec.session_id, spec
+                                        )
                                         and spec.session_id
                                         != namespace_session_id(
                                             context,

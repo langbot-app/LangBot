@@ -10,6 +10,7 @@ import datetime as dt
 import functools
 import hashlib
 import inspect
+import ipaddress
 import json
 import logging
 import os
@@ -56,6 +57,27 @@ if TYPE_CHECKING:
 
 _UID = 65534
 _ROOT = DEFAULT_BOX_MOUNT_PATH
+_NONPUBLIC_DESTINATIONS = (
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+    "::/96",
+    "::1/128",
+    "::ffff:0:0/96",
+    "64:ff9b::/96",
+    "64:ff9b:1::/48",
+    "2002::/16",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+)
 _SETUP = (
     "import os, stat\n"
     f"root = {_ROOT!r}\n"
@@ -92,6 +114,8 @@ class _Remote:
     interrupted: bool = False
     sample: asyncio.Task | None = None
     owner: str = ""
+    public_network: bool = False
+    paused: bool = False
 
     async def ensure_lease(self, timeout: int) -> None:
         # No lifecycle round trip on warm commands with sufficient time left.
@@ -353,7 +377,6 @@ class OpenSandboxBackend(
             not self._platform
             or self.scoped
             or not self.egress_enforced
-            or spec.network != BoxNetworkMode.OFF
             or spec.read_only_rootfs
             or spec.credential_source != "platform"
             or not spec.cpus.is_integer()
@@ -364,6 +387,52 @@ class OpenSandboxBackend(
             raise BoxAdmissionError(
                 "OpenSandbox platform account or isolation policy mismatch"
             )
+        self._network_policy(spec.network)
+
+    def _network_policy(self, network: BoxNetworkMode):
+        from opensandbox.models.sandboxes import NetworkPolicy, NetworkRule
+
+        if network == BoxNetworkMode.OFF:
+            return NetworkPolicy(default_action="deny", egress=[])
+        if not self._platform:
+            return None
+        raw = os.environ.get("LANGBOT_OPENSANDBOX_NODE_IPS", "")
+        try:
+            addresses = [
+                ipaddress.ip_address(value.strip()) for value in raw.split(",")
+            ]
+        except ValueError:
+            raise BoxAdmissionError(
+                "Public egress requires configured node addresses"
+            ) from None
+        if not self.egress_enforced or not any(ip.is_global for ip in addresses):
+            raise BoxAdmissionError(
+                "Public egress requires dns+nft and public node addresses"
+            )
+        targets = (
+            *_NONPUBLIC_DESTINATIONS,
+            *(str(ipaddress.ip_network(ip)) for ip in addresses),
+        )
+        return NetworkPolicy(
+            default_action="allow",
+            egress=[NetworkRule(action="deny", target=target) for target in targets],
+        )
+
+    @staticmethod
+    async def _verify_network_policy(sandbox, expected):
+        actual = await sandbox.get_egress_policy()
+        if actual.default_action != expected.default_action or (
+            actual.egress or []
+        ) != (expected.egress or []):
+            raise BoxValidationError(
+                "OpenSandbox did not apply the required network policy"
+            )
+
+    async def verify_public_egress(self):
+        expected = self._network_policy(BoxNetworkMode.ON)
+        for remote in tuple(self._clients.values()):
+            if remote.public_network and not remote.paused:
+                await self._verify_network_policy(remote.sandbox, expected)
 
     def recovery_connection(self) -> dict[str, str]:
         config = self._connection()
@@ -400,6 +469,7 @@ class OpenSandboxBackend(
                 ):
                     raise BoxError("OpenSandbox pause ownership mismatch")
                 if info.status.state == "Paused":
+                    remote.paused = True
                     return
                 if info.status.state not in ("Running", "Pausing"):
                     raise BoxError("OpenSandbox did not pause")
@@ -428,9 +498,10 @@ class OpenSandboxBackend(
                 await old.close()
             elif info.status.state != "Running":
                 raise BoxError("OpenSandbox cannot resume")
-            policy = await remote.sandbox.get_egress_policy()
-            if policy.default_action != "deny" or policy.egress:
-                raise BoxError("OpenSandbox network policy changed")
+            await self._verify_network_policy(
+                remote.sandbox, self._network_policy(session.network)
+            )
+            remote.paused = False
             remote.expires_at = 0
             await remote.ensure_lease(30)
         except Exception:
@@ -508,14 +579,9 @@ class OpenSandboxBackend(
         from opensandbox import Sandbox
 
         from opensandbox import SandboxManager
-        from opensandbox.models.sandboxes import NetworkPolicy
 
         started = time.monotonic()
-        network_policy = (
-            NetworkPolicy(default_action="deny", egress=[])
-            if spec.network == BoxNetworkMode.OFF
-            else None
-        )
+        network_policy = self._network_policy(spec.network)
         store = volume.snapshots if volume is not None else None
         volumes = None
         if volume is not None and store is None:
@@ -601,11 +667,7 @@ class OpenSandboxBackend(
             elif volume is not None:
                 await run_blocking_with_backpressure(volume.confirm_start, sandbox.id)
             if network_policy:
-                policy = await sandbox.get_egress_policy()
-                if policy.default_action != "deny" or policy.egress:
-                    raise BoxValidationError(
-                        "OpenSandbox did not apply network-off policy"
-                    )
+                await self._verify_network_policy(sandbox, network_policy)
             async with self._streams.enter(self._removals, 1.0):
                 await self._python(sandbox, _SETUP)
             now = dt.datetime.now(dt.timezone.utc)
@@ -644,7 +706,14 @@ class OpenSandboxBackend(
             ):
                 raise
             raise BoxError("OpenSandbox startup verification failed") from None
-        remote = _Remote(sandbox, expires_at, idle, store=store, owner=owner)
+        remote = _Remote(
+            sandbox,
+            expires_at,
+            idle,
+            store=store,
+            owner=owner,
+            public_network=bool(owner and spec.network == BoxNetworkMode.ON),
+        )
         self._clients[sandbox.id] = remote
         if self._metrics:
             remote.sample = asyncio.create_task(self._sample_resources(sandbox))

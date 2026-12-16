@@ -494,6 +494,16 @@ class BoxService:
     async def assistant_session_name(self, context: TenantContext) -> str:
         return 'assistant' if await self.custom_session_scope(context) else 'global'
 
+    @property
+    def assistant_public_network(self) -> bool:
+        policy = self._admission_policy
+        return bool(
+            self._cloud_managed
+            and policy
+            and policy.required_backend == 'opensandbox'
+            and policy.assistant_public_network
+        )
+
     async def is_workspace_sandbox_available(self, context: TenantContext) -> bool:
         """Return tenant-specific availability for UI and tool discovery.
 
@@ -673,6 +683,7 @@ class BoxService:
         *,
         trusted_artifact_mounts: list[dict] | None = None,
         workspace_credentials: bool = False,
+        assistant_public_network: bool = False,
     ) -> dict:
         """Reject tenant-owned policy fields and apply the Cloud hard policy.
 
@@ -727,7 +738,13 @@ class BoxService:
         submitted_session_id = str(payload.get('session_id', '') or '').strip()
         byo = workspace_credentials and 'e2b' in policy.workspace_backends
         submitted_network = str(getattr(payload.get('network'), 'value', payload.get('network', 'off')) or 'off')
-        if submitted_network != 'off' and not byo:
+        public = (
+            assistant_public_network
+            and self.assistant_public_network
+            and submitted_session_id == 'assistant'
+            and submitted_network == 'on'
+        )
+        if submitted_network != 'off' and not byo and not public:
             raise BoxAdmissionError('Managed sandbox network access is disabled')
         submitted_mount_path = str(payload.get('mount_path', '/workspace') or '/workspace')
         if submitted_mount_path != '/workspace':
@@ -750,7 +767,7 @@ class BoxService:
         if not byo:
             payload.update(
                 {
-                    'network': 'off',
+                    'network': 'on' if public else 'off',
                     'cpus': policy.cpus,
                     'memory_mb': policy.memory_mb,
                     'pids_limit': policy.pids_limit,
@@ -848,6 +865,7 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected is not None and selected.credential_source == 'workspace',
+            assistant_public_network=getattr(query, '_assistant_public_network', False) is True,
         )
         limits_selection = getattr(query, '_sandbox_limits', {}) or {}
         if selected is not None:
@@ -2212,6 +2230,7 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected.credential_source == 'workspace',
+            assistant_public_network=getattr(query, '_assistant_public_network', False) is True,
         )
         await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
         spec_payload = self._workspace_backend_payload(spec_payload, selected)

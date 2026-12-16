@@ -157,6 +157,31 @@ async def test_commands_run_in_the_one_kept_sandbox_with_a_plain_environment(box
     assert query._execution_context.workspace_uuid == 'workspace-a'
 
 
+async def test_managed_public_network_uses_only_the_assistant_session(box):
+    box.managed_admission_required = True
+    box.assistant_public_network = True
+    box.assistant_session_name = AsyncMock(return_value='global')
+    box.resolve_workspace_selection.return_value = {'backend': 'opensandbox', 'e2b': {}, 'limits': {}}
+    item = {**SESSION, 'session_id': 'assistant', 'backend_name': 'opensandbox', 'durable_workspace': None}
+    status(box, backend={'name': 'opensandbox', 'available': True})
+    box.create_session.return_value = item
+    box.client.get_sessions.return_value = [item, {**item, 'session_id': 'global', 'network': 'off'}]
+    sandbox = AssistantSandbox(box)
+    await sandbox.call(context(), 'exec', {'command': 'pwd'})
+    assert box.create_session.await_args.args[1] == {
+        'session_id': 'assistant',
+        'preserve_existing': True,
+        'network': 'on',
+    }
+    with pytest.raises(BoxValidationError, match='Box not found'):
+        await RunnerBoxService(box).bind(context(), SimpleNamespace(), 'agent-run', 'assistant')
+    await sandbox.update(context(), network=False)
+    assert box.client.delete_session.await_args.args == ('assistant',)
+    payload, _ = await sandbox._payload(context())
+    assert payload == {'session_id': 'global', 'preserve_existing': True}
+    assert not (await sandbox.state(context()))['effective_network']
+
+
 @pytest.mark.parametrize(('caps', 'quota'), [({}, 2048), ({'workspace_quota_mb': 512}, 512)])
 async def test_the_quota_cap_is_optional(box, caps, quota):
     # The shipped config leaves `workspace_limit_caps: {}`; no cap must not be a KeyError (500).
