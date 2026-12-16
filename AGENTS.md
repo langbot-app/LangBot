@@ -149,7 +149,7 @@ EBA adapters live in `src/langbot/pkg/platform/adapters/<platform>/`. `pkg/platf
 ## Backend Message Language
 
 - LangBot-owned errors, notices and default replies use the owning Workspace's `message_language` (default `en_US`), independent of WebUI language, resolved from a trusted Workspace/bot context and isolated per request/task/callback.
-- Use `pkg/i18n` `t()` with stable English templates and named parameters; add the key and placeholders to all eight catalogs (`en_US`, `zh_Hans`, `zh_Hant`, `ja_JP`, `es_ES`, `ru_RU`, `th_TH`, `vi_VN`). Configurable Pipeline notices go through `pipeline_notice()`.
+- Use `pkg/i18n` `t()` with stable English templates and named parameters; add the key and placeholders to all nine catalogs (`en_US`, `zh_Hans`, `zh_Hant`, `ja_JP`, `es_ES`, `ru_RU`, `th_TH`, `vi_VN`, `pt_BR`). Configurable Pipeline notices go through `pipeline_notice()`.
 - Never translate raw provider/plugin diagnostics, protocol values or machine-readable codes, and never use substring replacement. China-only adapters and field validation diagnostics are exempt.
 - Details and tests: [Backend message language](dev-docs/architecture/backend-i18n.md).
 

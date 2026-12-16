@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from tools.capabilities.analysis import container_metrics
 from tools.capabilities.traffic import owned_box_containers, sample_containers
 
 
@@ -32,6 +33,17 @@ class ContainerSamplingTests(unittest.TestCase):
         self.assertEqual([entry['Container'] for entry in result['containers']], ['configured', 'live', 'new'])
         self.assertEqual(run.call_count, 2)
         self.assertEqual(run.call_args.args[0][-3:], ['configured', 'live', 'new'])
+
+    def test_silent_docker_failure_is_not_zero_resource_usage(self):
+        partial = '{"Container":"live","MemUsage":"10MiB / 1GiB","PIDs":"1"}\n'
+        for code, stdout, stderr in [(-9, '', ''), (1, partial, '  \n')]:
+            with self.subTest(code=code):
+                run = Mock(return_value=SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr))
+                result = sample_containers(['live', 'other'], None, run)
+                self.assertTrue(result['container_error'])
+                self.assertIn(str(code), result['container_error'])
+                self.assertEqual(container_metrics(result), {})
+                self.assertEqual(run.call_count, 1)
 
     def test_eof_without_confirmed_dynamic_deletion_remains_failure(self):
         for configured, discoveries in (

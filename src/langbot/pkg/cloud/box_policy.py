@@ -34,17 +34,19 @@ def cloud_box_policy(box: dict) -> SandboxAdmissionPolicy | None:
     if (
         raw.get('required') is not True
         or raw.get('logical_session_id') != 'global'
-        or raw.get('required_backend') not in ('nsjail', 'e2b')
-        or raw.get('max_sessions') != 1
+        or raw.get('required_backend') not in ('nsjail', 'e2b', 'opensandbox')
+        or raw.get('max_sessions', 16) == 0
         or raw.get('max_managed_processes') != 0
     ):
-        raise BoxAdmissionError(
-            'Cloud runtime requires grant-enforced Box admission with one global session and zero managed processes'
-        )
+        raise BoxAdmissionError('Cloud runtime requires grant-enforced Box admission and zero managed processes')
     try:
         policy = SandboxAdmissionPolicy.model_validate(raw)
     except ValidationError as exc:
         raise BoxAdmissionError('Cloud Box sandbox admission policy is invalid') from exc
     if box.get('backend') != policy.required_backend:
         raise BoxAdmissionError(f'Cloud runtime requires box.backend={policy.required_backend}')
+    if policy.required_backend == 'opensandbox' and (
+        policy.read_only_rootfs or (box.get('opensandbox') or {}).get('allow_writable_rootfs') is not True
+    ):
+        raise BoxAdmissionError('Managed OpenSandbox requires explicit writable rootfs approval')
     return policy

@@ -31,7 +31,7 @@ from pkg.agent_core import (
     ToolExecutionMode,
 )
 from pkg.agent_core.langbot import LangBotSteeringPuller
-from pkg.context_pipeline import ContextBudget
+from pkg.context_pipeline import ContextBudget, ContextCompactor
 from pkg.model_calling import ModelCallError, StreamingModelCaller
 
 
@@ -144,8 +144,10 @@ async def test_attachment_tokens_participate_in_budget_and_cannot_be_silently_dr
         streaming=streaming,
         max_tool_iterations=2,
         hooks=LangBotContextHooks(
-            ContextBudget(window_tokens=40, reserve_tokens=0, keep_recent_tokens=0, summary_tokens=0),
-            token_counter=counter,
+            ContextCompactor(
+                ContextBudget(window_tokens=40, reserve_tokens=0, keep_recent_tokens=0, summary_tokens=0),
+                token_counter=counter,
+            )
         ),
     )
     loop._model_only_messages = [Message(role="user", content=[ContentElement.from_image_base64(payload)])]
@@ -416,6 +418,9 @@ async def test_loop_aggregates_usage_across_tool_turns():
 
     events = [event async for event in loop.run()]
     assert events[-1].type == AgentLoopEventType.AGENT_END
+    first_turn = next(event for event in events if event.type == AgentLoopEventType.TURN_END)
+    assert first_turn.usage["model_calls"] == 1
+    assert first_turn.usage["turns"] == [{"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}]
     assert events[-1].usage == {
         "model_calls": 2,
         "turns": [
@@ -565,22 +570,15 @@ async def test_streaming_loop_pulls_steering_after_tool_batch():
         async def call_tool(self, *, tool_name, parameters):
             return {"value": "done"}
 
-    class SteeringPuller:
-        def __init__(self):
-            self.calls = 0
-
-        async def pull_messages(self, *, mode="all"):
-            self.calls += 1
-            if self.calls == 1:
-                return [Message(role="user", content="steering follow-up")]
-            return []
+    api = ToolAPI()
+    api.steering_pull = AsyncMock(side_effect=[{"items": [{"input": {"text": "steering follow-up"}}]}, {"items": []}])
 
     class NoopTokenCounter:
         async def count(self, messages: list[Message]) -> int:
             return 0
 
     model_adapter = RecordingModelAdapter()
-    steering_puller = SteeringPuller()
+    steering_puller = LangBotSteeringPuller(api)
     loop = AgentLoop(
         model_adapter=model_adapter,
         tool_executor=LangBotToolExecutor(ToolAPI(), {"sleep_tool"}),
@@ -590,15 +588,14 @@ async def test_streaming_loop_pulls_steering_after_tool_batch():
         streaming=True,
         max_tool_iterations=10,
         hooks=LangBotContextHooks(
-            ContextBudget(window_tokens=0, reserve_tokens=0),
-            token_counter=NoopTokenCounter(),
+            ContextCompactor(ContextBudget(window_tokens=0, reserve_tokens=0), token_counter=NoopTokenCounter()),
             steering_puller=steering_puller,
         ),
     )
 
     events = await _collect_events(loop)
 
-    assert steering_puller.calls == 2
+    assert api.steering_pull.await_count == 2
     assert len(model_adapter.messages_by_turn) == 2
     assert any(
         message.role == "user" and message.content == "steering follow-up"
@@ -1503,6 +1500,7 @@ async def test_streaming_empty_first_answer_falls_back_to_next_model():
     final = [e.message for e in events if e.type == AgentLoopEventType.MESSAGE_END and e.message is not None]
     assert final[-1].content == "Hello from fallback"
     assert all(m.content.strip() for m in loop.messages if m.role == "assistant")
+    assert [e.chunk.content for e in events if e.type == AgentLoopEventType.MESSAGE_UPDATE] == ["Hello from fallback"]
 
 
 @pytest.mark.asyncio
@@ -1536,7 +1534,7 @@ async def test_non_streaming_empty_first_answer_falls_back_then_fails():
 
     events = await _collect_events(loop)
 
-    assert adapter.calls == [["model-1", "model-2"], ["model-2"]]
+    assert adapter.calls == [["model-1"], ["model-2"]]
     assert events[-1].type == AgentLoopEventType.RUN_FAILED
     assert events[-1].code == "runner.empty_response"
     assert events[-1].usage["model_calls"] == 2

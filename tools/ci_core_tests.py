@@ -366,10 +366,25 @@ def suggest(paths):
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
             'tests/integration/box/test_outbox_export.py',
         )
+    if touches('sdk/src/langbot_plugin/box/opensandbox', 'sdk/tests/box/test_opensandbox'):
+        notes.append(
+            'Run sdk/tests/box/test_opensandbox*.py with SDK dev dependencies. '
+            'On a configured Linux Box, repeat network_plugin with LANGBOT_CORE_NETWORK_BACKEND=opensandbox. '
+            'For Docker volumes on the same daemon, also test with LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1 '
+            'and LANGBOT_NETWORK_AGENT_WORKSPACES=1. For API-only snapshots unset the Docker volume flag and '
+            'set LANGBOT_OPENSANDBOX_STORAGE=snapshot and LANGBOT_TEST_EXTERNAL_BOX=1.'
+        )
     if touches('src/langbot/pkg/box/agent_', 'sdk/src/langbot_plugin/box/juicefs_'):
         notes.append(
             'For private Agent restart and isolation, run network_plugin on Docker with '
             'LANGBOT_NETWORK_AGENT_WORKSPACES=1. Check real mounts in Box cold workspace recovery.'
+        )
+    if touches('src/langbot/pkg/render/', 'src/langbot/pkg/api/application/render_operations.py', 'renderer/'):
+        pytest('Check rendering, fallback and migration.', 'tests/unit_tests/render')
+        pytest(
+            'Run against a local renderer with LANGBOT_TEST_RENDER_URL set.',
+            'tests/e2e/test_workflow_e2e.py::test_renderer_onebot_image',
+            'tests/e2e/test_render_plugin.py',
         )
     if touches('src/langbot/pkg/platform/botmgr.py', 'src/langbot/pkg/workflow/'):
         pytest(

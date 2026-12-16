@@ -82,8 +82,8 @@ async def _require_existing_docker_image():
 @pytest.fixture
 async def network_files(tmp_path, monkeypatch, artifact_store):
     backend_name = os.environ.get('LANGBOT_CORE_NETWORK_BACKEND', 'host')
-    if backend_name not in {'host', 'docker', 'nsjail', 'e2b'}:
-        pytest.fail('LANGBOT_CORE_NETWORK_BACKEND must select host, docker, nsjail or e2b')
+    if backend_name not in {'host', 'docker', 'nsjail', 'e2b', 'opensandbox'}:
+        pytest.fail('LANGBOT_CORE_NETWORK_BACKEND must select host, docker, nsjail, opensandbox or e2b')
     monkeypatch.delenv('LANGBOT_BOX_CONFIG', raising=False)
     monkeypatch.delenv('LANGBOT_BOX_INSTANCE_ID', raising=False)
     monkeypatch.setenv(PLUGIN_FILE_STORAGE_DIR_ENV, str(tmp_path / 'runtime-transfers'))
@@ -106,6 +106,11 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
             tmp_path.chmod(0o755)
             backend = NsjailBackend(logger, base_dir=str(tmp_path / 'nsjail-sessions'))
             config['nsjail'] = {'cgroup_v1_parent': os.environ['LANGBOT_NSJAIL_CGROUP_V1_PARENT']}
+    elif backend_name == 'opensandbox':
+        from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
+
+        backend = OpenSandboxBackend(logger)
+        output_root = '/tmp/core-network-files-' + uuid.uuid4().hex
     elif backend_name == 'e2b':
         from e2b import AsyncSandbox
         from langbot_plugin.box.models import E2BConnectionConfig
@@ -204,6 +209,8 @@ async def network_files(tmp_path, monkeypatch, artifact_store):
             )
             ap.instance_config.data['box']['backend'] = config['backend']
             ap.instance_config.data['box']['runtime']['endpoint'] = url
+            if backend_name == 'opensandbox':
+                ap.instance_config.data['box']['local']['profile'] = 'network_extended'
             await artifact_store(ap, context)
             service = BoxService(ap, client=client)
             service._available = True

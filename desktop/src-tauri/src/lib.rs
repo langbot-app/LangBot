@@ -8,6 +8,7 @@ mod session;
 mod settings;
 mod sysproxy;
 mod telemetry;
+mod updates;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -37,11 +38,14 @@ struct AppState {
     /// Set once LangBot has been stopped as part of quitting, so the final
     /// `RunEvent::Exit` does not stop it a second time.
     stopped_for_exit: AtomicBool,
+    /// Version the launcher was updated from, when this launch follows a
+    /// launcher update.
+    updated_from: Mutex<Option<String>>,
 }
 
 #[derive(Serialize, Clone)]
 struct Status {
-    /// not_installed | installing | starting | running | stopping | stopped | upgrading | restarting | configuring | migrating
+    /// not_installed | installing | starting | running | stopping | stopped | upgrading | restarting | configuring | migrating | updating_app
     phase: String,
     version: Option<String>,
     endpoint: Option<String>,
@@ -63,6 +67,7 @@ fn compute_status(app: &AppHandle, state: &AppState) -> Status {
             "restart" => "restarting",
             "configure" => "configuring",
             "migrate" => "migrating",
+            "app_update" => "updating_app",
             _ => "starting",
         }
         .to_string()
@@ -156,6 +161,8 @@ fn run_op_from(app: &AppHandle, op: &str, source: &str) -> Result<(), String> {
         let _ = app.emit("op-finished", serde_json::json!({ "op": op, "ok": result.is_ok(), "error": result.err() }));
         let status = compute_status(&app, &state);
         let _ = app.emit("status", status);
+        // An install or upgrade changes what counts as "update available".
+        let _ = app.emit("updates", updates::snapshot(&app));
         if op == "quit" {
             app.exit(0);
         }
@@ -304,31 +311,35 @@ async fn save_settings(
     result
 }
 
-#[derive(Serialize)]
-struct UpdateInfo {
-    current: Option<String>,
-    latest: Option<String>,
-    available: bool,
+/// The last update check's results (launcher and LangBot).
+#[tauri::command]
+fn get_updates(app: AppHandle) -> updates::Info {
+    updates::snapshot(&app)
 }
 
-/// `lbctl upgrade --dry-run`: which Core release an upgrade would install.
+/// Checks for a newer launcher and a newer LangBot release now.
 #[tauri::command]
-async fn check_update(app: AppHandle) -> Result<UpdateInfo, String> {
-    let mut args = lbctl::dir_args("upgrade");
-    args.push("--dry-run".into());
-    let data = lbctl::call(&app, "check_update", &args).await;
-    let mut event = telemetry::Event::ok("check_update").with("source", "settings");
-    if let Err(message) = &data {
-        event.outcome = "error";
-        event.error = Some(message.as_str());
-    }
-    telemetry::send(&app, event);
-    let data = data?;
-    let field = |name: &str| data.get(name).and_then(|v| v.as_str()).map(String::from);
-    let current = field("source_version");
-    let latest = field("latest_version").or_else(|| field("target_version"));
-    let available = matches!((&current, &latest), (Some(c), Some(l)) if c != l);
-    Ok(UpdateInfo { current, latest, available })
+async fn check_updates(app: AppHandle, source: Option<String>) -> updates::Info {
+    updates::check(&app, source.as_deref().unwrap_or("panel")).await
+}
+
+#[tauri::command]
+fn set_auto_check_updates(app: AppHandle, enabled: bool) -> Result<(), String> {
+    settings::set_auto_check_updates(&app, enabled)
+}
+
+/// Downloads and installs the launcher update found by the last check, then
+/// restarts the app. Progress arrives as `app-update` events.
+#[tauri::command]
+fn install_app_update(app: AppHandle) -> Result<(), String> {
+    updates::install_app_update(&app)
+}
+
+/// The version this launch was updated from, when the previous run installed
+/// a launcher update (shown once as "updated to ...").
+#[tauri::command]
+fn updated_from(state: State<'_, AppState>) -> Option<String> {
+    state.updated_from.lock().unwrap().clone()
 }
 
 /// Opens config.yaml in the default editor; falls back to revealing it.
@@ -595,6 +606,7 @@ fn default_tray_labels() -> std::collections::HashMap<String, String> {
         ("start", "启动", "Start"),
         ("stop", "停止", "Stop"),
         ("settings", "设置", "Settings"),
+        ("updates", "检查更新", "Check for updates"),
         ("cloud", "需要 24 小时在线？试试 LangBot Cloud", "Need 24/7 uptime? Try LangBot Cloud"),
         ("quit", "退出（停止 LangBot）", "Quit (stops LangBot)"),
     ]
@@ -611,12 +623,13 @@ fn tray_menu(app: &AppHandle, labels: &std::collections::HashMap<String, String>
     let start = MenuItem::with_id(app, "start", label("start"), true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", label("stop"), true, None::<&str>)?;
     let settings_item = MenuItem::with_id(app, "settings", label("settings"), true, None::<&str>)?;
+    let updates_item = MenuItem::with_id(app, "updates", label("updates"), true, None::<&str>)?;
     let cloud = MenuItem::with_id(app, "cloud", label("cloud"), true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", label("quit"), true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    Menu::with_items(app, &[&panel, &dashboard, &sep1, &start, &stop, &settings_item, &sep2, &cloud, &sep3, &quit_item])
+    Menu::with_items(app, &[&panel, &dashboard, &sep1, &start, &stop, &settings_item, &updates_item, &sep2, &cloud, &sep3, &quit_item])
 }
 
 /// Language and tray labels chosen in the panel. Rebuilds the tray menu and
@@ -660,6 +673,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 show_main(app);
                 let _ = app.emit_to("main", "open-settings", ());
             }
+            "updates" => {
+                show_main(app);
+                let _ = app.emit_to("main", "check-updates", ());
+            }
             "cloud" => {
                 let _ = open_cloud(app.clone(), Some("tray".into()));
             }
@@ -676,11 +693,23 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn run() {
+    // The update test kit is built with its own home, so a test build never
+    // manages the instance of a real install on the same machine. lbctl
+    // inherits the variable.
+    if let Some(name) = option_env!("LANGBOT_DESKTOP_TEST_HOME").filter(|name| !name.is_empty()) {
+        if std::env::var_os("LANGBOT_HOME").filter(|v| !v.is_empty()).is_none() {
+            if let Some(home) = dirs::home_dir() {
+                std::env::set_var("LANGBOT_HOME", home.join(name));
+            }
+        }
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
+        .manage(updates::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             status,
             install,
@@ -696,7 +725,11 @@ pub fn run() {
             log_tail,
             get_settings,
             save_settings,
-            check_update,
+            get_updates,
+            check_updates,
+            set_auto_check_updates,
+            install_app_update,
+            updated_from,
             open_config_file,
             get_telemetry,
             set_telemetry,
@@ -717,6 +750,10 @@ pub fn run() {
                     let _ = run_op_from(&handle, "start", "startup");
                 }
             }
+            // How a launcher update started by the previous run ended, then
+            // background update checks.
+            *app.state::<AppState>().updated_from.lock().unwrap() = updates::report_finished_update(app.handle());
+            updates::start_background(app.handle());
             // app_launch after learning the bundled lbctl version.
             let launch = app.handle().clone();
             tauri::async_runtime::spawn(async move {

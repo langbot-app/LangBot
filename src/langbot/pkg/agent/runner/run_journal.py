@@ -272,6 +272,9 @@ class AgentRunJournal:
         """Return the persisted run ledger record."""
         return await self._get_run_ledger_store().get_run(run_id)
 
+    async def get_cancel_reason(self, run_id: str) -> str | None:
+        return await self._get_run_ledger_store().get_cancel_reason(run_id)
+
     async def handle_state_updated_event(
         self,
         result_dict: dict[str, typing.Any],

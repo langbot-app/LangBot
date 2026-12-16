@@ -6,6 +6,8 @@ import asyncio
 import dataclasses
 import logging
 import os
+import secrets
+import time
 
 from langbot.pkg.api.context import RequestContext
 from langbot.pkg.core.errors import TaskCapacityError
@@ -398,10 +400,25 @@ class CredentialSetupService:
 
                         loop.call_soon_threadsafe(_update)
 
+                    def on_status(upstream_status: str):
+                        # The phone can stop a login (risk prompt, pairing code,
+                        # redirect) while this poll keeps answering; the status
+                        # name is the only trace of where a login got stuck.
+                        if session.get('upstream_status') == upstream_status:
+                            return
+                        session['upstream_status'] = upstream_status
+                        self.ap.logger.info(
+                            'WeChat QR login %s: upstream status %s after %.0fs',
+                            session_id[:8],
+                            upstream_status,
+                            time.time() - session['created_at'],
+                        )
+
                     result = await client.login(
                         max_retries=1,
                         poll_timeout_ms=180_000,
                         on_qrcode=on_qrcode,
+                        on_status=on_status,
                     )
                     session['status'] = 'success'
                     session['token'] = result.token
@@ -416,6 +433,13 @@ class CredentialSetupService:
                         session['status'] = 'error'
                         session['error'] = error_message
                 finally:
+                    self.ap.logger.info(
+                        'WeChat QR login %s: ended %s (last upstream status %s) after %.0fs',
+                        session_id[:8],
+                        session['status'],
+                        session.get('upstream_status'),
+                        time.time() - session['created_at'],
+                    )
                     await client.close()
 
             task = _start_adapter_session_task(
@@ -1083,6 +1107,56 @@ class CredentialSetupService:
                 session['task'].cancel()
             return {}
 
+        from .adapters.zalo import login as zalo_login
+
+        _zalo_sessions: dict[str, dict] = {}
+
+        async def zalo_start(request_context: RequestContext) -> dict:
+            _sweep_credential_sessions([(_zalo_sessions, zalo_login.TTL)])
+            try:
+                url, secret = await zalo_login.start()
+            except zalo_login.LoginError:
+                raise CredentialSetupError(502, 'zalo_login_unavailable') from None
+            session_id = secrets.token_urlsafe(32)
+            session = {'created_at': time.time(), 'secret': secret, 'polling': False}
+            _bind_session_scope(session, request_context)
+            _make_room_for_session(_zalo_sessions, request_context)
+            _zalo_sessions[session_id] = session
+            return {'session_id': session_id, 'qr_url': url, 'expire_at': session['created_at'] + zalo_login.TTL}
+
+        async def zalo_status(session_id: str, request_context: RequestContext) -> dict:
+            session = _get_owned_session(_zalo_sessions, session_id, request_context)
+            if session is None:
+                raise CredentialSetupError(404, 'session_not_found')
+            if session['polling']:
+                return {'status': 'waiting'}
+            expires = session['created_at'] + zalo_login.TTL
+            result = {'status': 'expired'}
+            if time.time() < expires:
+                session['polling'] = True
+                try:
+                    result = await zalo_login.poll(session['secret'])
+                except zalo_login.LoginError:
+                    raise CredentialSetupError(502, 'zalo_login_unavailable') from None
+                finally:
+                    session['polling'] = False
+                # Cancellation or eviction during the upstream request invalidates the response.
+                if _zalo_sessions.get(session_id) is not session:
+                    raise CredentialSetupError(404, 'session_not_found')
+                if time.time() >= expires:
+                    result = {'status': 'expired'}
+            if result['status'] != 'waiting':
+                _zalo_sessions.pop(session_id)
+                _scrub_credential_fields(session)
+            return result
+
+        async def zalo_cancel(session_id: str, request_context: RequestContext) -> dict:
+            session = _pop_owned_session(_zalo_sessions, session_id, request_context)
+            if session is None:
+                raise CredentialSetupError(404, 'session_not_found')
+            _scrub_credential_fields(session)
+            return {}
+
         # ---- credential-session TTL enforcement ----
         #
         # Every store above holds a short-lived secret (app_secret,
@@ -1098,6 +1172,7 @@ class CredentialSetupService:
                 (_dingtalk_sessions, _DINGTALK_SESSION_TTL),
                 (_wecombot_sessions, _WECOMBOT_SESSION_TTL),
                 (_qqofficial_sessions, _QQOFFICIAL_SESSION_TTL),
+                (_zalo_sessions, zalo_login.TTL),
             ]
 
         def _sweep_now() -> int:
@@ -1124,6 +1199,9 @@ class CredentialSetupService:
                 name='platform-credential-session-sweeper',
             )
 
+        self.zalo_start = zalo_start
+        self.zalo_status = zalo_status
+        self.zalo_cancel = zalo_cancel
         self.lark_start = lark_start
         self.lark_status = lark_status
         self.lark_cancel = lark_cancel

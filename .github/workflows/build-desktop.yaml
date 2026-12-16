@@ -12,6 +12,11 @@ on:
         description: 'lbctl release bundled as the sidecar (empty = version pinned in desktop/scripts/fetch-lbctl.mjs)'
         required: false
         default: ''
+      updater_test:
+        description: 'Also build the in-app update test kit (an older build, a newer signed package and a local manifest per platform)'
+        type: boolean
+        required: false
+        default: false
   pull_request:
     paths:
       - 'desktop/**'
@@ -97,4 +102,158 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: desktop/out/*
+          if-no-files-found: error
+
+  # A self-contained kit for testing the launcher's in-app update on a real
+  # machine without publishing anything: build A (this version) looks for
+  # updates at http://127.0.0.1:8765/updater.json, and build B (a higher
+  # version) is the signed update package that manifest points to. Both use a
+  # throwaway key generated here, never the release key. See README.txt in the
+  # artifact for the steps.
+  updater-test:
+    if: github.event_name == 'workflow_dispatch' && inputs.updater_test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+            platform: darwin-aarch64
+            artifact: langbot-desktop-updater-test-macos-arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+            platform: darwin-x86_64
+            artifact: langbot-desktop-updater-test-macos-x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+            platform: windows-x86_64
+            artifact: langbot-desktop-updater-test-windows-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: ${{ matrix.target }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Fetch lbctl sidecar
+        env:
+          LBCTL_VERSION: ${{ inputs.lbctl_version }}
+        run: |
+          if [ -z "$LBCTL_VERSION" ]; then unset LBCTL_VERSION; fi
+          node scripts/fetch-lbctl.mjs --target ${{ matrix.target }}
+
+      - name: Prepare test key and configuration
+        run: |
+          set -euo pipefail
+          npx tauri signer generate --ci -p updater-test -w "$RUNNER_TEMP/updater-test.key" > /dev/null
+          current=$(jq -r .version src-tauri/tauri.conf.json)
+          # A version above the current one: another pre-release field
+          # ("0.1.0-beta.3" -> "0.1.0-beta.3.1"), or the next patch for a stable version.
+          if [[ "$current" == *-* ]]; then
+            next="$current.1"
+          else
+            next="${current%.*}.$(( ${current##*.} + 1 ))"
+          fi
+          # Its own name, identifier and home (LANGBOT_DESKTOP_TEST_HOME below),
+          # so the kit installs next to a real LangBot Desktop instead of
+          # replacing it: separate app, settings, single-instance lock and instance.
+          jq -n --arg pubkey "$(cat "$RUNNER_TEMP/updater-test.key.pub")" '{
+            productName: "LangBotUpdateTest",
+            identifier: "app.langbot.desktop.updatetest",
+            bundle: {createUpdaterArtifacts: true},
+            plugins: {updater: {
+              pubkey: $pubkey,
+              endpoints: ["http://127.0.0.1:8765/updater.json"],
+              dangerousInsecureTransportProtocol: true
+            }}
+          }' > old.conf.json
+          jq --arg version "$next" '. + {version: $version}' old.conf.json > new.conf.json
+          echo "CURRENT_VERSION=$current" >> "$GITHUB_ENV"
+          echo "NEXT_VERSION=$next" >> "$GITHUB_ENV"
+
+      - name: Build A (installed first)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updater-test
+          LANGBOT_DESKTOP_TEST_HOME: .langbot-update-test
+        run: |
+          set -euo pipefail
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/updater-test.key")"
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci --config old.conf.json
+          mkdir -p kit
+          bundle=src-tauri/target/${{ matrix.target }}/release/bundle
+          find "$bundle" -maxdepth 2 -type f \( -name '*.dmg' -o -name '*-setup.exe' \) -exec cp {} kit/ \;
+          for file in kit/*; do mv "$file" "kit/A-install-first-$(basename "$file")"; done
+          # Build B must not pick up A's bundles.
+          rm -rf "$bundle"
+
+      - name: Build B (the update)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: updater-test
+          LANGBOT_DESKTOP_TEST_HOME: .langbot-update-test
+        run: |
+          set -euo pipefail
+          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/updater-test.key")"
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci --config new.conf.json
+          bundle=src-tauri/target/${{ matrix.target }}/release/bundle
+          package=$(find "$bundle" -maxdepth 2 -type f \( -name '*.app.tar.gz' -o -name '*-setup.exe' \))
+          [ "$(echo "$package" | grep -c .)" = 1 ] || { echo "expected exactly one update package, got: $package" >&2; exit 1; }
+          name="B-update-$(basename "$package")"
+          cp "$package" "kit/$name"
+          echo "Signature trusted comment:"; base64 -d < "$package.sig" | sed -n 3p || base64 -D < "$package.sig" | sed -n 3p
+          jq -n --arg version "$NEXT_VERSION" --arg url "http://127.0.0.1:8765/$name" \
+            --rawfile signature "$package.sig" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{version: $version, notes: "In-app update test build", pub_date: $date,
+              platforms: {"${{ matrix.platform }}": {signature: ($signature | gsub("\\s+$"; "")), url: $url}}}' > kit/updater.json
+          cat kit/updater.json
+          cat > kit/README.txt <<EOF
+          LangBot Desktop in-app update test kit (${{ matrix.platform }})
+          Built from ${{ github.sha }}. Test builds only: they use a throwaway signing key and a local manifest.
+          The test app is separate from a real LangBot Desktop: it installs as "LangBotUpdateTest"
+          (identifier app.langbot.desktop.updatetest) and keeps its LangBot under ~/.langbot-update-test
+          (LANGBOT_HOME overrides that). An installed LangBot Desktop is not replaced and can keep running.
+
+          A-install-first-*   version $CURRENT_VERSION. Checks http://127.0.0.1:8765/updater.json for updates.
+          B-update-*          version $NEXT_VERSION, the signed update package.
+          updater.json        the manifest that offers B.
+
+          1. Install and open A. Install LangBot in it if it is not installed yet.
+          2. In this folder run:  python3 -m http.server 8765 --bind 127.0.0.1
+          3. In the app: Settings -> Updates -> Check for updates (or wait ~20 s after launch).
+             Expected: "LangBot Desktop $NEXT_VERSION is available".
+          4. Click the update. Expected: download progress, signature check, LangBot stops,
+             the new version installs, the app reopens as $NEXT_VERSION, LangBot starts again,
+             and the panel shows "LangBot Desktop is now $NEXT_VERSION".
+          5. Stop the HTTP server. "Check for updates" now reports a failed check for the
+             desktop app only; nothing else is affected.
+          EOF
+          ls -la kit
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: desktop/kit/*
           if-no-files-found: error

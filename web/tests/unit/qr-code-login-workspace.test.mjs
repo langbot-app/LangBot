@@ -54,6 +54,7 @@ test('WeChat QR login never reuses Feishu progress copy', () => {
     'es-ES.ts',
     'ja-JP.ts',
     'ru-RU.ts',
+    'pt-BR.ts',
     'th-TH.ts',
     'vi-VN.ts',
     'zh-Hans.ts',
@@ -69,5 +70,22 @@ test('WeChat QR login never reuses Feishu progress copy', () => {
         `${locale} is missing weixin.${key}`,
       );
     }
+  }
+});
+
+test('Zalo QR login fills only the Bot API token', () => {
+  const block = dialogSource.match(/  zalo: \{[\s\S]*?\n  \},/)?.[0];
+  assert.ok(block?.includes('/api/v1/platform/adapters/zalo/login'));
+  assert.match(
+    block,
+    /extractSuccess: \(data\) => \(\{ token: data.token \}\)/,
+  );
+  for (const name of fs
+    .readdirSync(localeDir)
+    .filter((name) => /^[a-z]{2}-.*\.ts$/.test(name))) {
+    const source = fs.readFileSync(path.join(localeDir, name), 'utf8');
+    const locale = source.match(/  zalo: \{[\s\S]*?\n  \},/)?.[0];
+    for (const [, key] of block.matchAll(/'zalo\.(\w+)'/g))
+      assert.ok(locale?.includes(key + ':'), name + ' missing zalo.' + key);
   }
 });

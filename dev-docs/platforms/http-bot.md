@@ -74,6 +74,10 @@ Sent as headers:
 Verify outbound callbacks the same way, using the **outbound** secret (or the
 inbound secret if you left it blank).
 
+After signature verification, Core parses inbound JSON bodies of at most
+4 KiB inline. Larger bodies and configurations that disable signature checks
+use the bounded executor. The 1 MiB request limit applies to both paths.
+
 A six-line reference implementation is in `examples/http-bot/client.py`
 (`sign()` / `verify()`); a Node/TS version is in `client.ts`.
 

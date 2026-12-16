@@ -99,6 +99,11 @@ class InProcessBoxRuntimeClient(BoxRuntimeClient):
         created = await self._runtime.create_session(spec, action_context=ctx)
         return self._logical_session_dict(created, ctx)
 
+    async def finish_managed_turn(self, session_id, generation, turn_id, action_context=None):
+        return await self._runtime.finish_managed_turn(
+            self._physical_session_id(session_id, action_context), generation, turn_id, action_context
+        )
+
     async def upload_file(
         self,
         session_id: str,

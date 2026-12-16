@@ -38,6 +38,7 @@ test('each Agent concurrency hint explains the limit, queue and zero setting', (
     'очеред',
     'คิว',
     'hàng đợi',
+    'fila',
   ];
   for (const locale of locales) {
     const hint = loadLocale(locale).agents.concurrencyHint;

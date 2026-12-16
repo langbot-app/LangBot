@@ -23,15 +23,11 @@ from langbot_plugin.api.entities.builtin.runner import (
     RunnerResult,
 )
 
-from pkg.agent_core import (
-    AgentLoop,
-    AgentLoopEvent,
-    AgentLoopEventType,
-    LangBotModelAdapter,
-)
-from pkg.box import LocalAgentBox
-from pkg.config import get_run_timeout_seconds, model_reasoning_levels
-from pkg.run_assembly import NO_AUTHORIZED_MODEL_MESSAGE, AgentRunAssembler, AgentRunAssembly, NoAuthorizedModelError
+from pkg import perf
+from pkg.agent_core import AgentLoop, AgentLoopEvent, AgentLoopEventType
+from pkg.config import get_run_timeout_seconds
+from pkg.model_calling import is_deadline_exceeded_error
+from pkg.run_assembly import NO_AUTHORIZED_MODEL_MESSAGE, AgentRunAssembler, NoAuthorizedModelError
 
 logger = logging.getLogger(__name__)
 
@@ -102,26 +98,31 @@ class RunInterruptChecker:
                             return self._cancelled.is_set()
                 if self._cancelled.is_set():
                     return True
-                return await self._poll()
+                with perf.span("agent.cancel_poll", run_id=self.ctx.run_id, operation="watcher"):
+                    return await self._poll()
         async with self._check_lock:
             if self._cancelled.is_set():
                 return True
             # A fresh boundary must not wait for an older background snapshot.
-            return await self._poll()
+            with perf.span("agent.cancel_poll", run_id=self.ctx.run_id, operation="boundary"):
+                return await self._poll()
 
     async def _poll(self) -> bool:
+        started = perf.start()
         request = asyncio.ensure_future(self.api.run_get(self.ctx.run_id))
         try:
             # wait_for can swallow cancellation when the RPC completes at
             # the same instant on Python 3.11. Keep task ownership explicit.
             done, _ = await asyncio.wait({request}, timeout=1.0)
             if not done:
+                perf.record("agent.cancel_timeout", started, run_id=self.ctx.run_id, outcome="timeout")
                 return self._cancelled.is_set()
             run = request.result()
             self._check_generation += 1
             if _run_cancel_requested(run):
                 self._cancelled.set()
         except Exception:
+            perf.record("agent.cancel_failure", started, run_id=self.ctx.run_id, outcome="error")
             logger.debug("Failed to check AgentRun cancellation state", exc_info=True)
         finally:
             if not request.done():
@@ -175,20 +176,6 @@ class RunInterruptChecker:
             await asyncio.gather(*pending, return_exceptions=True)
 
 
-class RunUsageTracker:
-    """Share already observed model usage across run-control cancellation paths."""
-
-    def __init__(self):
-        self._usage: dict[str, Any] | None = None
-
-    def update(self, usage: dict[str, Any] | None) -> None:
-        if usage is not None:
-            self._usage = usage
-
-    def current(self) -> dict[str, Any] | None:
-        return dict(self._usage) if self._usage is not None else None
-
-
 def _run_cancel_requested(run: Any) -> bool:
     if run is None:
         return False
@@ -210,171 +197,67 @@ class DefaultRunner(Runner):
     """
 
     async def run(self, ctx: RunnerContext) -> AsyncGenerator[RunnerResult, None]:
-        async with RunInterruptChecker(self.get_run_api(ctx), ctx) as interrupt_checker:
-            async with aclosing(self._run_controlled(ctx, interrupt_checker)) as results:
-                async for result in results:
-                    yield result
-
-    async def _run_controlled(
-        self, ctx: RunnerContext, interrupt_checker: RunInterruptChecker
-    ) -> AsyncGenerator[RunnerResult, None]:
-        """Run the agent with full LLM capabilities.
-
-        Implementation:
-        1. Get authorized models and parse model config
-        2. Retrieve knowledge base context (if configured)
-        3. Build messages from prompt + history + input
-        4. Stream/Invoke LLM with fallback support
-        5. Handle tool calling loop
-        6. Yield RunnerResult events
-        """
         api = self.get_run_api(ctx)
         config = ctx.config if isinstance(ctx.config, dict) else {}
         timeout_seconds = get_run_timeout_seconds(config)
         deadline = RunDeadline(timeout_seconds, ctx.runtime) if timeout_seconds is not None else None
-        usage_tracker = RunUsageTracker()
+        loop = None
 
-        if await interrupt_checker.is_cancelled(force=True):
-            yield RunnerResult.run_failed(
-                ctx.run_id,
-                error=CANCELLED_ERROR,
-                code=CANCELLED_CODE,
-                retryable=False,
-            )
-            return
+        async with RunInterruptChecker(api, ctx) as checker:
+            try:
+                if await checker.is_cancelled(force=True):
+                    raise RunCancelledError(CANCELLED_ERROR)
 
-        box = LocalAgentBox(ctx, api)
-        try:
-            needs_box = box.needed()
-            if needs_box and ctx.input.attachments:
-                await interrupt_checker.wait_for(box.prepare(), deadline=deadline)
-            assembly = await interrupt_checker.wait_for(
-                AgentRunAssembler(api, ctx).assemble(),
-                deadline=deadline,
-            )
-            if needs_box:
-                box.install_tool(assembly)
-                assembly.tool_executor.api = box
-        except NoAuthorizedModelError as exc:
-            yield RunnerResult.run_failed(
-                ctx.run_id,
-                error=str(exc) or NO_AUTHORIZED_MODEL_MESSAGE,
-                code="runner.no_model",
-            )
-            return
-        except RunCancelledError:
-            yield _cancelled_result(ctx.run_id)
-            return
-        except asyncio.TimeoutError:
-            yield _timeout_result(ctx.run_id)
-            return
-        except Exception as e:
-            logger.exception("Agent run assembly failed")
-            yield RunnerResult.run_failed(
-                ctx.run_id,
-                error=str(e) or "Agent run assembly failed",
-                code="runner.error",
-                retryable=False,
-            )
-            return
+                assembler = AgentRunAssembler(api, ctx)
+                with perf.span("agent.assemble", run_id=ctx.run_id):
+                    loop = await checker.wait_for(assembler.assemble(), deadline=deadline)
+                if await checker.is_cancelled(force=True):
+                    raise RunCancelledError(CANCELLED_ERROR)
 
-        if await interrupt_checker.is_cancelled(force=True):
-            yield RunnerResult.run_failed(
-                ctx.run_id,
-                error=CANCELLED_ERROR,
-                code=CANCELLED_CODE,
-                retryable=False,
-            )
-            return
-
-        try:
-            results = self._run_runner_loop(
-                run_id=ctx.run_id,
-                api=api,
-                assembly=assembly,
-                interrupt_checker=interrupt_checker,
-                usage_tracker=usage_tracker,
-                reasoning_levels=model_reasoning_levels(config),
-            )
-            async with aclosing(_iterate_with_run_controls(results, interrupt_checker, deadline)) as owned_stream:
-                async for result in owned_stream:
-                    if box.binding is not None and getattr(result.type, "value", result.type) == "message.completed":
-                        result.data["file_ids"] = box.file_ids
-                    yield result
-                    if _is_terminal_result(result):
-                        return
-        except RunCancelledError:
-            yield _cancelled_result(ctx.run_id, usage=usage_tracker.current())
-        except asyncio.TimeoutError:
-            yield _timeout_result(ctx.run_id, usage=usage_tracker.current())
-        except Exception as e:
-            logger.exception("Agent run failed")
-            yield RunnerResult.run_failed(
-                ctx.run_id,
-                error=str(e) or "Agent run failed",
-                code="runner.error",
-                retryable=False,
-                usage=usage_tracker.current(),
-            )
+                results = self._run_runner_loop(ctx.run_id, loop, checker)
+                async with aclosing(_iterate_with_run_controls(results, checker, deadline)) as stream:
+                    async for result in stream:
+                        if assembler.box.binding is not None and result.type == "message.completed":
+                            result.data["file_ids"] = assembler.box.file_ids
+                        yield result
+                        if _is_terminal_result(result):
+                            return
+            except NoAuthorizedModelError as exc:
+                yield RunnerResult.run_failed(
+                    ctx.run_id, error=str(exc) or NO_AUTHORIZED_MODEL_MESSAGE, code="runner.no_model"
+                )
+            except RunCancelledError:
+                yield _cancelled_result(ctx.run_id, usage=loop.current_usage() if loop else None)
+            except asyncio.TimeoutError:
+                yield _timeout_result(ctx.run_id, usage=loop.current_usage() if loop else None)
+            except Exception as exc:
+                usage = loop.current_usage() if loop else None
+                if is_deadline_exceeded_error(exc):
+                    yield _timeout_result(ctx.run_id, usage=usage)
+                    return
+                message = "Agent run failed" if loop else "Agent run assembly failed"
+                logger.exception(message)
+                yield RunnerResult.run_failed(
+                    ctx.run_id, error=str(exc) or message, code="runner.error", retryable=False, usage=usage
+                )
 
     async def _run_runner_loop(
-        self,
-        run_id: str,
-        api: Any,
-        assembly: AgentRunAssembly,
-        interrupt_checker: RunInterruptChecker | None = None,
-        usage_tracker: RunUsageTracker | None = None,
-        reasoning_levels: dict[str, str] | None = None,
+        self, run_id: str, loop: AgentLoop, interrupt_checker: RunInterruptChecker
     ) -> AsyncGenerator[RunnerResult, None]:
-        """Run the LangBot-native Pi-style agent loop."""
-        loop = AgentLoop(
-            model_adapter=LangBotModelAdapter(
-                api, remove_think=assembly.remove_think, reasoning_levels=reasoning_levels
-            ),
-            tool_executor=assembly.tool_executor,
-            model_ids=assembly.model_ids,
-            messages=assembly.messages,
-            tools=assembly.tools,
-            streaming=assembly.streaming,
-            max_tool_iterations=assembly.max_tool_iterations,
-            tool_execution_mode=assembly.tool_execution_mode,
-            hooks=assembly.hooks,
-        )
-
+        """Translate loop events to the Host protocol and check cancellation before delivery."""
         final_message: Message | None = None
-        terminal_usage: dict[str, Any] | None = None
         async with aclosing(loop.run()) as owned_stream:
             async for event in owned_stream:
-                if event.usage is not None:
-                    terminal_usage = event.usage
-                    if usage_tracker is not None:
-                        usage_tracker.update(event.usage)
+                if await interrupt_checker.is_cancelled():
+                    raise RunCancelledError(CANCELLED_ERROR)
 
-                if interrupt_checker is not None and await interrupt_checker.is_cancelled():
-                    yield RunnerResult.run_failed(
-                        run_id,
-                        error=CANCELLED_ERROR,
-                        code=CANCELLED_CODE,
-                        retryable=False,
-                        usage=terminal_usage,
-                    )
-                    return
-
-                result = self._loop_event_to_result(run_id, event, streaming=assembly.streaming)
+                result = self._loop_event_to_result(run_id, event, streaming=loop.streaming)
                 if result is not None:
                     yield result
-                    if getattr(result.type, "value", result.type) == "run.failed":
+                    if result.type == "run.failed":
                         return
-
-                    if interrupt_checker is not None and await interrupt_checker.is_cancelled():
-                        yield RunnerResult.run_failed(
-                            run_id,
-                            error=CANCELLED_ERROR,
-                            code=CANCELLED_CODE,
-                            retryable=False,
-                            usage=terminal_usage,
-                        )
-                        return
+                    if await interrupt_checker.is_cancelled():
+                        raise RunCancelledError(CANCELLED_ERROR)
 
                 if (
                     event.type == AgentLoopEventType.MESSAGE_END
@@ -385,22 +268,11 @@ class DefaultRunner(Runner):
                     final_message = event.message
 
                 if event.type == AgentLoopEventType.AGENT_END:
-                    if interrupt_checker is not None and await interrupt_checker.is_cancelled(force=True):
-                        yield RunnerResult.run_failed(
-                            run_id,
-                            error=CANCELLED_ERROR,
-                            code=CANCELLED_CODE,
-                            retryable=False,
-                            usage=terminal_usage,
-                        )
-                        return
+                    if await interrupt_checker.is_cancelled(force=True):
+                        raise RunCancelledError(CANCELLED_ERROR)
                     if final_message is not None:
                         yield RunnerResult.message_completed(run_id, final_message)
-                    yield RunnerResult.run_completed(
-                        run_id,
-                        finish_reason="stop",
-                        usage=event.usage or terminal_usage,
-                    )
+                    yield RunnerResult.run_completed(run_id, finish_reason="stop", usage=loop.current_usage())
 
     def _loop_event_to_result(
         self,

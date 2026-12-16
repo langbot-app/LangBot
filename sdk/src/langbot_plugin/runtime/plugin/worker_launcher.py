@@ -39,6 +39,7 @@ from langbot_plugin.runtime.security import (
     PLUGIN_RUNTIME_PROFILE_ENV,
 )
 from langbot_plugin.utils.platform import get_platform
+from langbot_plugin.utils import perf
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +337,7 @@ class PluginWorkerLauncher:
         # explicit profile cross this process boundary.
         del policy
         worker_environment = self._windows_worker_environment()
+        worker_environment.update(perf.worker_environment())
         worker_environment.update(
             {
                 PLUGIN_FILE_STORAGE_DIR_ENV: str(

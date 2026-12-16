@@ -54,10 +54,13 @@ import {
   Card,
   CardContent,
   CardFooter,
+  CardDescription,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Select,
@@ -75,14 +78,19 @@ import {
   WorkflowPreview,
   type WorkflowPreviewData,
 } from './AssistantApproval';
+import AssistantApprovalMode, {
+  DEFAULT_APPROVAL_MODE,
+  isApprovalMode,
+} from './AssistantApprovalMode';
 import AssistantPlan from './AssistantPlan';
+import AssistantQuotaNotice from './AssistantQuotaNotice';
 import { type AssistantTool, useToolLabel } from './AssistantToolResult';
 import { ShellBarContext } from '../app-shell/shell-bar';
 import AssistantSandbox from './AssistantSandbox';
 import AssistantTurn from './AssistantTurn';
 import { onAskAssistant, onStopAssistant } from './assistant-bridge';
 import PageChip, { useMessagePage } from './PageChip';
-import type { Conversation, Rating, TurnFeedback } from './types';
+import type { ApprovalMode, Conversation, Rating, TurnFeedback } from './types';
 import { useAssistantChanges } from './useAssistantChanges';
 import { VIEWER_ID, useAssistantView } from './useAssistantView';
 import {
@@ -93,7 +101,7 @@ import {
 } from './workflow-draft';
 import { LANGBOT_MODELS_PROVIDER_REQUESTER } from '../models-dialog/types';
 
-type ModelRef = { uuid: string; name?: string };
+type ModelRef = { uuid: string; name?: string; langbot?: boolean };
 
 export default function WorkspaceAssistant() {
   const workspace = useCurrentWorkspace();
@@ -140,7 +148,14 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
                   !systemInfo.disable_models_service)),
           );
           setAvailable(usableModels.length > 0);
-          setModels(usableModels.map(({ uuid, name }) => ({ uuid, name })));
+          setModels(
+            usableModels.map(({ uuid, name, provider }) => ({
+              uuid,
+              name,
+              langbot:
+                provider?.requester === LANGBOT_MODELS_PROVIDER_REQUESTER,
+            })),
+          );
           const firstLocalModel =
             userInfo?.account_type !== 'space' ? usableModels[0] : undefined;
           setLocalModel(
@@ -184,6 +199,10 @@ function AssistantEntry({ storageKey }: { storageKey: string }) {
         canUseModels={available === true && !failed}
         models={models}
         initialModel={localModel}
+        onModelSettings={() => {
+          setSection('models');
+          setSettingsOpen(true);
+        }}
         setup={
           <div className="mx-4 mb-2 shrink-0 border-t pt-3">
             <p
@@ -247,6 +266,7 @@ type AssistantPanelProps = {
   canUseModels: boolean;
   models: ModelRef[];
   initialModel?: ModelRef;
+  onModelSettings: () => void;
   setup: ReactNode;
 };
 
@@ -285,6 +305,16 @@ function writeStorage(key: string, value: string) {
   }
 }
 
+/** Whether a write already ran since the member last spoke in this conversation. */
+function wroteSomethingSinceUserSpoke(messages: Conversation['messages']) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role === 'user') return false;
+    if (message.tool?.write) return true;
+  }
+  return false;
+}
+
 const ASSISTANT_WIDTH_STORAGE_KEY = 'langbot-assistant-width';
 const ASSISTANT_OPEN_STORAGE_KEY = 'langbot-assistant-open';
 const WIDTH_MIN = 320;
@@ -296,6 +326,7 @@ const FINE_POINTER = '(pointer: fine)';
 
 const QR_PLATFORMS = new Set<string>([
   'qqofficial',
+  'zalo',
   'feishu',
   'dingtalk',
   'weixin',
@@ -321,6 +352,7 @@ function AssistantPanel({
   canUseModels,
   models,
   initialModel,
+  onModelSettings,
   setup,
   reopen,
   onSelect,
@@ -332,8 +364,10 @@ function AssistantPanel({
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const toolLabel = useToolLabel();
+  const isWorkspaceOwner = useCurrentWorkspace()?.membership.role === 'owner';
   const initialModelUuid = initialModel?.uuid;
   const modelStorageKey = `${storageKey}:model`;
+  const approvalModeStorageKey = `${storageKey}:approval-mode`;
   const bar = useContext(ShellBarContext);
   const [open, setOpen] = useState(
     () =>
@@ -451,6 +485,38 @@ function AssistantPanel({
   const [chosenModel, setChosenModel] = useState(() =>
     readStorage(modelStorageKey),
   );
+  // New conversations start in the mode picked last; each keeps its own.
+  const [preferredMode, setPreferredMode] = useState<ApprovalMode>(() => {
+    const saved = readStorage(approvalModeStorageKey);
+    return isApprovalMode(saved) ? saved : DEFAULT_APPROVAL_MODE;
+  });
+  const [savingMode, setSavingMode] = useState(false);
+  // Servers without approval modes leave the field out; nothing to switch there.
+  const modeSupported =
+    !conversation || conversation.approval_mode !== undefined;
+  const approvalMode = conversation?.approval_mode ?? preferredMode;
+  // Checkpoint mode pauses with the plan to approve; it is answered like an approval.
+  const awaitingApproval =
+    conversation?.status === 'approval' ||
+    conversation?.status === 'checkpoint';
+  // The server names the pause when it can. Older servers only say `checkpoint`,
+  // where writes that already ran since the user last spoke are the one signal
+  // that a plan was approved earlier and this pause is for steps outside it.
+  const checkpointReason = conversation?.checkpoint_reason;
+  const pausedOutsidePlan =
+    conversation?.status === 'checkpoint' &&
+    (checkpointReason
+      ? checkpointReason !== 'initial_plan'
+      : wroteSomethingSinceUserSpoke(conversation.messages));
+  const [dangerConfirmed, setDangerConfirmed] = useState(false);
+  const needsDangerConfirm =
+    awaitingApproval &&
+    !!conversation &&
+    conversation.approval_mode !== undefined &&
+    conversation.pending.some((call) => call.operation?.risk === 'dangerous');
+  useEffect(() => {
+    setDangerConfirmed(false);
+  }, [conversation?.uuid, conversation?.revision]);
   const [recommended, setRecommended] = useState<ModelRef | undefined>();
   const exists = (uuid?: string | null): uuid is string =>
     !!uuid && models.some((model) => model.uuid === uuid);
@@ -539,7 +605,7 @@ function AssistantPanel({
   useEffect(() => {
     if (!conversation || conversation.status === 'running') return;
     const save =
-      conversation.status === 'approval'
+      conversation.status === 'approval' || conversation.status === 'checkpoint'
         ? conversation.pending.find((call) => call.name === 'save_workflow')
         : undefined;
     if (save?.arguments.workflow_uuid)
@@ -637,6 +703,28 @@ function AssistantPanel({
       clearTimeout(timer);
     };
   }, [conversation?.uuid, sending]);
+
+  // Switching only changes the policy; a waiting batch still needs its own answer.
+  async function changeApprovalMode(mode: ApprovalMode) {
+    setPreferredMode(mode);
+    writeStorage(approvalModeStorageKey, mode);
+    if (!conversation) return;
+    setSavingMode(true);
+    try {
+      const updated = await backendClient.request<Conversation>({
+        method: 'PATCH',
+        url: `/api/v1/assistant/conversations/${encodeURIComponent(conversation.uuid)}/approval-mode`,
+        data: { revision: conversation.revision, approval_mode: mode },
+        signal: controller.current.signal,
+      });
+      setConversation(updated);
+    } catch {
+      if (controller.current.signal.aborted) return;
+      toast.error(t('assistant.approvalMode.saveFailed'));
+    } finally {
+      setSavingMode(false);
+    }
+  }
 
   async function stop() {
     if (!conversation || stopping) return;
@@ -914,6 +1002,7 @@ function AssistantPanel({
         current = await backendClient.request<Conversation>({
           method: 'POST',
           url: '/api/v1/assistant/conversations',
+          data: { approval_mode: preferredMode },
           signal: controller.current.signal,
         });
         localStorage.setItem(storageKey, current.uuid);
@@ -936,7 +1025,12 @@ function AssistantPanel({
               ? { continue_run: true }
               : choices !== undefined
                 ? { choices }
-                : { approved }),
+                : {
+                    approved,
+                    ...(approved && needsDangerConfirm && dangerConfirmed
+                      ? { confirm_dangerous: true }
+                      : {}),
+                  }),
           ...(modelUuid && (sendingText || modelUuid !== current.model_uuid)
             ? { model_uuid: modelUuid }
             : {}),
@@ -1029,8 +1123,7 @@ function AssistantPanel({
     }
   }
 
-  const waiting =
-    conversation?.status === 'approval' || conversation?.status === 'choice';
+  const waiting = awaitingApproval || conversation?.status === 'choice';
   const ratingOf = (turn: string) =>
     turn in localFeedback
       ? localFeedback[turn]
@@ -1202,7 +1295,8 @@ function AssistantPanel({
                       <span className="block truncate">
                         {session.status === 'running'
                           ? '◌ '
-                          : session.status === 'approval'
+                          : session.status === 'approval' ||
+                              session.status === 'checkpoint'
                             ? '… '
                             : ''}
                         {session.title || t('assistant.newChat')}
@@ -1365,12 +1459,23 @@ function AssistantPanel({
                   </span>
                 </div>
               ))}
-              {conversation?.status === 'approval' && (
+              {conversation && awaitingApproval && (
                 <Card className="gap-3 rounded-xl py-3 shadow-none">
                   <CardHeader className="px-3">
                     <CardTitle className="text-sm leading-snug">
-                      {t('assistant.review')}
+                      {conversation.status !== 'checkpoint'
+                        ? t('assistant.review')
+                        : pausedOutsidePlan
+                          ? t('assistant.approvalMode.outsidePlanTitle')
+                          : t('assistant.approvalMode.planTitle')}
                     </CardTitle>
+                    {conversation.status === 'checkpoint' && (
+                      <CardDescription className="text-xs">
+                        {pausedOutsidePlan
+                          ? t('assistant.approvalMode.outsidePlanHint')
+                          : t('assistant.approvalMode.planHint')}
+                      </CardDescription>
+                    )}
                   </CardHeader>
                   <CardContent className="space-y-3 px-3">
                     {conversation.pending.map((call, index) => {
@@ -1394,32 +1499,40 @@ function AssistantPanel({
                       return (
                         <div
                           key={index}
+                          data-testid="assistant-approval-item"
                           className={`space-y-2 rounded-lg border p-3 ${
                             isDangerous
                               ? 'border-destructive/40 bg-destructive/5'
                               : 'bg-muted/30'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              {isWorkspaceCall && opLabel ? (
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-sm font-semibold">
-                                    {opLabel}
-                                  </span>
-                                  {opLabel === opId && (
-                                    <span className="text-xs text-muted-foreground font-mono">
-                                      ({opId})
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <p className="text-sm font-medium">
-                                  {t(`assistant.operations.${call.name}`, {
-                                    defaultValue: call.name,
-                                  })}
-                                </p>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 items-start gap-1.5">
+                              {conversation.status === 'checkpoint' && (
+                                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                                  {index + 1}.
+                                </span>
                               )}
+                              <div className="min-w-0">
+                                {isWorkspaceCall && opLabel ? (
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-sm font-semibold">
+                                      {opLabel}
+                                    </span>
+                                    {opLabel === opId && (
+                                      <span className="text-xs text-muted-foreground font-mono">
+                                        ({opId})
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <p className="text-sm font-medium">
+                                    {t(`assistant.operations.${call.name}`, {
+                                      defaultValue: call.name,
+                                    })}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                             {risk && (
                               <Badge
@@ -1457,10 +1570,31 @@ function AssistantPanel({
                       );
                     })}
                   </CardContent>
+                  {needsDangerConfirm && (
+                    <div className="flex items-start gap-2 px-3">
+                      <Checkbox
+                        id="assistant-confirm-dangerous"
+                        checked={dangerConfirmed}
+                        disabled={busy}
+                        onCheckedChange={(checked) =>
+                          setDangerConfirmed(checked === true)
+                        }
+                      />
+                      <Label
+                        htmlFor="assistant-confirm-dangerous"
+                        className="text-xs leading-snug font-normal"
+                      >
+                        {t('assistant.approvalMode.confirmDangerous')}
+                      </Label>
+                    </div>
+                  )}
                   <CardFooter className="gap-2 px-3">
                     <Button
                       size="sm"
-                      disabled={busy}
+                      variant={needsDangerConfirm ? 'destructive' : 'default'}
+                      disabled={
+                        busy || (needsDangerConfirm && !dangerConfirmed)
+                      }
                       onClick={() => submit(true)}
                     >
                       {t('assistant.confirm')}
@@ -1486,23 +1620,39 @@ function AssistantPanel({
                     onRevise={() => input.current?.focus()}
                   />
                 )}
-              {resumable && (
+              {resumable && conversation.error === 'model_quota_exceeded' && (
+                <AssistantQuotaNotice
+                  langbotModels={
+                    !!models.find(
+                      (model) =>
+                        model.uuid === (conversation.model_uuid || modelUuid),
+                    )?.langbot
+                  }
+                  topUpUrl={
+                    isWorkspaceOwner && systemInfo.cloud_service_url
+                      ? `${systemInfo.cloud_service_url}/profile?tab=billing`
+                      : undefined
+                  }
+                  busy={busy}
+                  onModelSettings={onModelSettings}
+                  onRetry={() => void submit(undefined, undefined, true)}
+                />
+              )}
+              {resumable && conversation.error !== 'model_quota_exceeded' && (
                 <div className="space-y-2">
                   <p className="text-sm text-muted-foreground">
                     {t(
                       conversation.error === 'time_budget'
                         ? 'assistant.timeBudget'
-                        : conversation.error === 'model_quota_exceeded'
-                          ? 'assistant.modelQuotaExceeded'
-                          : conversation.error === 'model_auth_failed'
-                            ? 'assistant.modelAuthFailed'
-                            : conversation.error === 'model_permission_denied'
-                              ? 'assistant.modelPermissionDenied'
-                              : conversation.error === 'model_request_failed'
-                                ? 'assistant.modelRequestFailed'
-                                : conversation.error === 'model_unavailable'
-                                  ? 'assistant.modelUnavailable'
-                                  : 'assistant.roundLimit',
+                        : conversation.error === 'model_auth_failed'
+                          ? 'assistant.modelAuthFailed'
+                          : conversation.error === 'model_permission_denied'
+                            ? 'assistant.modelPermissionDenied'
+                            : conversation.error === 'model_request_failed'
+                              ? 'assistant.modelRequestFailed'
+                              : conversation.error === 'model_unavailable'
+                                ? 'assistant.modelUnavailable'
+                                : 'assistant.roundLimit',
                     )}
                   </p>
                   <Button
@@ -1513,7 +1663,6 @@ function AssistantPanel({
                   >
                     {t(
                       [
-                        'model_quota_exceeded',
                         'model_auth_failed',
                         'model_permission_denied',
                         'model_request_failed',
@@ -1679,7 +1828,7 @@ function AssistantPanel({
                   }}
                   className="max-h-40 min-h-12 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
                 />
-                <div className="flex w-full items-center justify-between gap-3">
+                <div className="@container flex w-full items-center gap-1.5">
                   <input
                     ref={fileInput}
                     type="file"
@@ -1691,6 +1840,8 @@ function AssistantPanel({
                       event.target.value = '';
                     }}
                   />
+                  {/* Tools that shape the message sit on the left; what runs
+                      it, the model and the send button, sits on the right. */}
                   <Button
                     type="button"
                     variant="ghost"
@@ -1703,44 +1854,64 @@ function AssistantPanel({
                     <Paperclip className="size-4" />
                   </Button>
                   {open && (
-                    <div
-                      className="max-w-72 min-w-0 flex-1"
-                      title={t('assistant.modelHint')}
+                    <span
+                      className="shrink-0"
+                      title={
+                        modeSupported
+                          ? undefined
+                          : t('assistant.approvalMode.unsupported')
+                      }
                     >
-                      <DynamicFormItemComponent
-                        config={{
-                          id: 'assistant-model',
-                          name: 'assistant-model',
-                          type: DynamicFormItemType.LLM_MODEL_SELECTOR,
-                          default: '',
-                          required: false,
-                          label: {
-                            en_US: 'Assistant model',
-                            zh_Hans: '助手模型',
-                          },
-                        }}
-                        field={{
-                          name: 'assistant-model',
-                          value: modelUuid,
-                          onChange: (value: string) => {
-                            // Radix's native form bridge can emit an empty value while
-                            // async options mount. It is not a user model selection.
-                            if (!value) return;
-                            setChosenModel(value);
-                            writeStorage(modelStorageKey, value);
-                            setModelError(false);
-                          },
-                          onBlur: () => {},
-                          ref: () => {},
-                          disabled: false,
-                        }}
-                        requiredModelAbility="func_call"
-                        compactModelSelector
-                        selectedModelLabel={modelName}
+                      <AssistantApprovalMode
+                        value={approvalMode}
+                        disabled={
+                          !modeSupported || working || loading || savingMode
+                        }
+                        saving={savingMode}
+                        onChange={(mode) => void changeApprovalMode(mode)}
+                        iconOnly
                       />
-                    </div>
+                    </span>
                   )}
-                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                  <div className="ml-auto flex min-w-0 items-center gap-1">
+                    {open && (
+                      <div
+                        className="max-w-56 min-w-0"
+                        title={t('assistant.modelHint')}
+                      >
+                        <DynamicFormItemComponent
+                          config={{
+                            id: 'assistant-model',
+                            name: 'assistant-model',
+                            type: DynamicFormItemType.LLM_MODEL_SELECTOR,
+                            default: '',
+                            required: false,
+                            label: {
+                              en_US: 'Assistant model',
+                              zh_Hans: '助手模型',
+                            },
+                          }}
+                          field={{
+                            name: 'assistant-model',
+                            value: modelUuid,
+                            onChange: (value: string) => {
+                              // Radix's native form bridge can emit an empty value while
+                              // async options mount. It is not a user model selection.
+                              if (!value) return;
+                              setChosenModel(value);
+                              writeStorage(modelStorageKey, value);
+                              setModelError(false);
+                            },
+                            onBlur: () => {},
+                            ref: () => {},
+                            disabled: false,
+                          }}
+                          requiredModelAbility="func_call"
+                          compactModelSelector
+                          selectedModelLabel={modelName}
+                        />
+                      </div>
+                    )}
                     {conversation?.status === 'running' && (
                       <Button
                         type="button"

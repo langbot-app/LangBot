@@ -5,7 +5,7 @@ import pytest
 
 import langbot.pkg.pipeline.pipelinemgr  # noqa: F401
 from langbot.pkg.message_policy import schema
-from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+from langbot.pkg.message_policy.runtime import FilterVerdict, MessagePolicyRuntime
 from langbot.pkg.pipeline.cntfilter import entities as filter_entities
 from langbot.pkg.pipeline import plugin_diagnostics
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
@@ -109,6 +109,35 @@ async def test_admit_releases_rate_limit_after_filter_rejection():
     assert query._policy_drop_notice == 'not allowed'
     limiter.require_access.assert_awaited_once()
     limiter.release_access.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_filter_verdicts_report_rewritten_only_when_text_changes():
+    runtime_instance = runtime()
+    passthrough = SimpleNamespace(
+        name='passthrough',
+        enable_stages={filter_entities.EnableStage.PRE, filter_entities.EnableStage.POST},
+        process=AsyncMock(
+            return_value=filter_entities.FilterResult(
+                level=filter_entities.ResultLevel.PASS,
+                replacement='fixture',
+                user_notice='',
+                console_notice='',
+            )
+        ),
+    )
+    runtime_instance.filter_chain = [passthrough]
+    query = text_query('fixture')
+
+    assert await runtime_instance.filter_inbound(query, 'fixture') == FilterVerdict(
+        allowed=True, text='fixture', rewritten=False
+    )
+    assert await runtime_instance.filter_outbound(query, 'fixture') == FilterVerdict(
+        allowed=True, text='fixture', rewritten=False
+    )
+    assert await runtime_instance.filter_outbound(query, '  fixture  ') == FilterVerdict(
+        allowed=True, text='fixture', rewritten=True
+    )
 
 
 @pytest.mark.asyncio
@@ -235,17 +264,53 @@ async def test_send_reply_final_stream_chunk_falls_back_to_non_streaming(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_initialize_long_text_rejects_unknown_strategy_and_falls_back_without_font():
+async def test_send_notice_after_stream_chunk_updates_the_stream():
     runtime_instance = runtime()
-    runtime_instance.policy['output']['long-text-processing']['strategy'] = 'unknown'
+    query = _reply_query(streaming=True, final=False)
+    notice = runtime_instance.build_notice(query.message_event, 'failed')
+
+    await runtime_instance.send_notice(query, notice, is_final=True)
+
+    query.adapter.reply_message.assert_not_awaited()
+    kwargs = query.adapter.reply_message_chunk.await_args.kwargs
+    assert kwargs['bot_message'] is query.resp_messages[-1]
+    assert kwargs['is_final'] is True
+
+
+@pytest.mark.asyncio
+async def test_send_notice_after_plugin_reply_chain_uses_plain_reply():
+    """A plugin reply chain is not a stream message; adapters read tool_calls from it and crash."""
+    from langbot.pkg.platform.sources.websocket_adapter import WebSocketAdapter
+
+    runtime_instance = runtime()
+    query = _reply_query(streaming=True)
+    query.resp_messages = [query.message_chain]
+    # The real adapter method, so a regression fails the way production did.
+    adapter = Mock(_get_message_context=AsyncMock(return_value=('pipe-1', 'session-1')))
+
+    async def real_chunk_reply(**kwargs):
+        return await WebSocketAdapter.reply_message_chunk(adapter, **kwargs)
+
+    query.adapter.reply_message_chunk = AsyncMock(side_effect=real_chunk_reply)
+    notice = runtime_instance.build_notice(query.message_event, 'failed')
+
+    await runtime_instance.send_notice(query, notice, reply_options={'error': {'code': 'x'}})
+
+    query.adapter.reply_message_chunk.assert_not_awaited()
+    query.adapter.reply_message.assert_awaited_once()
+    assert query.adapter.reply_message.await_args.kwargs['error'] == {'code': 'x'}
+
+
+@pytest.mark.asyncio
+async def test_initialize_conversion_rejects_unknown_strategy_but_remote_render_needs_no_local_font():
+    runtime_instance = runtime()
+    runtime_instance.policy['output']['message-conversion']['strategy'] = 'unknown'
     with pytest.raises(ValueError, match='Long message processing strategy not found'):
         await runtime_instance._initialize_long_text()
 
-    runtime_instance.policy['output']['long-text-processing'].update(
-        {'strategy': 'image', 'font-path': '/missing/font'}
-    )
+    runtime_instance.policy['output']['message-conversion'].update({'strategy': 'image', 'font-path': '/missing/font'})
     await runtime_instance._initialize_long_text()
-    assert runtime_instance.policy['output']['long-text-processing']['strategy'] == 'forward'
+    assert runtime_instance.policy['output']['message-conversion']['strategy'] == 'image'
 
 
 @pytest.mark.asyncio

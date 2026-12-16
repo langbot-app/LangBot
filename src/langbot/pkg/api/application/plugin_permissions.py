@@ -9,6 +9,7 @@ import sqlalchemy
 from langbot_plugin.api.entities.permissions import PluginPermissions
 
 from ...entity.persistence.plugin import PluginSetting
+from ...persistence.pending_reads import UNGROUPED, read_pending, workspace_lookup
 from ...utils import constants
 from ..authz import Permission, has_permission, require_permission
 from ..context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
@@ -17,7 +18,8 @@ from .operation_docs import DOMAINS, get_operation_doc
 from .plugin_capabilities import (
     CAPABILITY_PERMISSIONS,
     DANGEROUS_CAPABILITIES,
-    LEGACY_CAPABILITIES,
+    COMPATIBILITY_DEFAULT_GRANTS,
+    WORKSPACE_ALIAS_CAPABILITIES,
     TOOL_SOURCE_CAPABILITIES,
 )
 from .tool_grants import validate_grant_change
@@ -71,7 +73,7 @@ def _plugin_operation(operation: Operation, *, public_only: bool) -> bool:
 
 def expand_declaration(ap, declaration: dict | None) -> dict:
     if declaration is None:
-        return {'workspace_operations': [], 'capabilities': sorted(LEGACY_CAPABILITIES)}
+        return {'workspace_operations': [], 'capabilities': sorted(COMPATIBILITY_DEFAULT_GRANTS)}
     parsed = PluginPermissions.model_validate(declaration)
     app_api = getattr(ap, 'application_api', None)
     if app_api is None:
@@ -108,7 +110,7 @@ def effective_grants(ap, setting) -> dict:
     declaration = expand_declaration(ap, setting.permission_declaration)
     grants = setting.permission_grants
     if grants is None:
-        grants = {'workspace_operations': [], 'capabilities': sorted(LEGACY_CAPABILITIES)}
+        grants = {'workspace_operations': [], 'capabilities': sorted(COMPATIBILITY_DEFAULT_GRANTS)}
     return {
         key: sorted(set(grants.get(key, ())) & set(declaration[key]))
         for key in ('workspace_operations', 'capabilities')
@@ -138,9 +140,23 @@ async def workspace_operation_grants(ap, context) -> dict[str, list[str]]:
     return grants
 
 
-async def load_installation(ap, workspace_uuid: str, installation_uuid: str):
+_INSTALLATION_FLAGS = workspace_lookup(
+    sqlalchemy.select(PluginSetting.installation_uuid, PluginSetting.enabled),
+    PluginSetting.workspace_uuid,
+    PluginSetting.installation_uuid,
+)
+
+
+async def load_installation(ap, workspace_uuid: str, installation_uuid: str, *, enabled_only: bool = False):
+    """Read current installation state. Only the enabled field is available in the narrow projection."""
+    if enabled_only:
+        flag = await read_pending(ap.persistence_mgr, workspace_uuid, _INSTALLATION_FLAGS, installation_uuid)
+        if flag is not UNGROUPED:
+            if flag is None:
+                fail('not_found', 'Plugin installation not found')
+            return flag
     result = await ap.persistence_mgr.execute_async(
-        sqlalchemy.select(PluginSetting).where(
+        sqlalchemy.select(PluginSetting.enabled if enabled_only else PluginSetting).where(
             PluginSetting.workspace_uuid == workspace_uuid,
             PluginSetting.installation_uuid == installation_uuid,
         )
@@ -150,6 +166,8 @@ async def load_installation(ap, workspace_uuid: str, installation_uuid: str):
         fail('not_found', 'Plugin installation not found')
     if isinstance(row[0], PluginSetting):
         return row[0]
+    if enabled_only:
+        return row
     return PluginSetting(**dict(row._mapping))
 
 
@@ -182,10 +200,13 @@ async def authorize_action(ap, binding, action: str, data: dict) -> None:
     from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
     from .plugin_capabilities import ACTION_CAPABILITIES, APPLICATION_ACTIONS, BINARY_STORAGE_ACTIONS, CONTEXT_ACTIONS
 
-    setting = await load_installation(ap, binding.workspace_uuid, binding.installation_uuid)
+    # Context APIs still check the live installation on every call. They do
+    # not consume the configuration, manifest or grant documents.
+    context_only = action in CONTEXT_ACTIONS or action in APPLICATION_ACTIONS
+    setting = await load_installation(ap, binding.workspace_uuid, binding.installation_uuid, enabled_only=context_only)
     if not setting.enabled:
         fail('permission_denied', 'Plugin installation is not enabled')
-    if action in CONTEXT_ACTIONS or action in APPLICATION_ACTIONS:
+    if context_only:
         return
     if data.get('bot_uuid') == constants.WEBSOCKET_PROXY_BOT_UUID:
         # The debug proxy bot is in-memory only and never has a ``bots`` row;
@@ -275,6 +296,8 @@ def describe_permissions(ap, context, setting) -> dict:
                 risk = (
                     'dangerous' if name in DANGEROUS_CAPABILITIES else 'write' if name == 'bot.message.send' else 'read'
                 )
+                if name in WORKSPACE_ALIAS_CAPABILITIES:
+                    extra = {'same_as': list(WORKSPACE_ALIAS_CAPABILITIES[name])}
             rows.append(
                 {
                     'id': name,

@@ -176,6 +176,8 @@ database:
     use: sqlite
     sqlite:
         path: 'data/langbot.db'
+        # Use a separate queue for message status updates. Set false to disable write queues.
+        experimental_write_queue: split
     postgresql:
         # Optional SQLAlchemy URL (postgresql[+asyncpg]://...). When set, it
         # overrides the structured fields and preserves TLS/query options.
@@ -185,9 +187,10 @@ database:
         user: 'postgres'
         password: 'postgres'
         database: 'postgres'
-        # One bounded pool is shared by business data and Cloud pgvector.
-        pool_size: 10
-        max_overflow: 10
+        # Omit both for OSS 20 + 0 or Cloud 10 + 10. Connections open on demand.
+        # Setting just one keeps the other at 10. To retain fewer idle connections, uncomment both.
+        # pool_size: 10
+        # max_overflow: 10
         pool_timeout_seconds: 30
         pool_recycle_seconds: 1800
         # Applied only to Cloud runtime connections. The one-shot release
@@ -497,6 +500,8 @@ Convert a nested key to uppercase and join levels with double underscores:
 - `BOX__DEFAULT_MEMORY_MB` → `box.default_memory_mb`
 
 At startup, LangBot applies these overrides and writes the resulting configuration to `data/config.yaml`.
+
+For SQLite, `DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE` accepts `split` (separate status queue), `artifact_ledger` (Artifact and Ledger only), `true` (shared queue), or `false` (off), regardless of the previous YAML value. To change a persisted mode, set a new override or remove it and edit the YAML; removing the variable alone keeps the last saved mode.
 
 <Note>
 In Docker deployments, set unified `BOX__*` variables on the `langbot` service. LangBot sends Box configuration to `langbot_box` through INIT RPC; variables set directly on `langbot_box` are not read.

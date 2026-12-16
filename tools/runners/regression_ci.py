@@ -25,6 +25,11 @@ def main():
         '--extra-plugins', nargs='*', default=[], help='Additional paths under --plugins, e.g. misc/HelloPlugin'
     )
     parser.add_argument('--suite', choices=tuple(SUITE_BUDGETS), default='smoke')
+    parser.add_argument(
+        '--perf-trace',
+        action='store_true',
+        help='Record local performance spans and summarize Endurance requests under OUTPUT/perf',
+    )
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument(
         '--list-cases',

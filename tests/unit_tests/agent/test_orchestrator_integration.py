@@ -961,14 +961,14 @@ async def test_consumer_exit_finalizes_cancelled_ledger(clean_agent_state, cance
     await anext(stream)
     if cancel_while_waiting:
         snapshot_read = asyncio.Event()
-        get_run = orchestrator.journal.get_run
+        get_cancel_reason = orchestrator.journal.get_cancel_reason
 
-        async def get_run_then_signal(*args, **kwargs):
-            snapshot = await get_run(*args, **kwargs)
+        async def read_cancel_then_signal(*args, **kwargs):
+            reason = await get_cancel_reason(*args, **kwargs)
             snapshot_read.set()
-            return snapshot
+            return reason
 
-        orchestrator.journal.get_run = get_run_then_signal
+        orchestrator.journal.get_cancel_reason = read_cancel_then_signal
         pending = asyncio.create_task(anext(stream))
         # Prefetch can start before the Host finishes its post-message ledger read.
         await asyncio.wait_for(connector.delay_entered.wait(), timeout=2)

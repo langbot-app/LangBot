@@ -20,6 +20,7 @@ export default {
   revoke: 'Thu hồi',
   dangerous: 'Nguy hiểm',
   sendsMessages: 'Gửi tin nhắn bot',
+  sameAs: 'Tương đương thao tác không gian làm việc {{operations}}',
   requires: 'Yêu cầu {{permissions}}',
   review: 'Xem xét',
   reviewLabel: 'Xem xét quyền',

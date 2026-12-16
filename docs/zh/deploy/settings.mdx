@@ -141,6 +141,8 @@ database:
     use: sqlite
     sqlite:
         path: 'data/langbot.db'
+        # 消息状态更新单独排队。设为 false 可禁用写队列。
+        experimental_write_queue: split
     # PostgreSQL 连接池及超时设置。
     postgresql:
         # 非空时优先于拆分字段，并保留 TLS 与查询参数。
@@ -150,8 +152,10 @@ database:
         user: 'postgres'
         password: 'postgres'
         database: 'postgres'
-        pool_size: 10
-        max_overflow: 10
+        # 连接按需建立。两项都省略时，开源版默认保留最多 20 条连接，无额外连接。Cloud 默认各 10 条。
+        # 只设置一项时，另一项默认为 10。要减少开源版空闲连接数，可取消以下两行注释。
+        # pool_size: 10     # 最多保留 10 条连接
+        # max_overflow: 10  # 高峰时最多额外打开 10 条连接
         pool_timeout_seconds: 30
         pool_recycle_seconds: 1800
         statement_timeout_ms: 60000
@@ -441,6 +445,8 @@ space:
 - `BOX__DEFAULT_MEMORY_MB` → `box.default_memory_mb`
 
 启动时，LangBot 会读取环境变量、应用对应配置，并写入 `data/config.yaml`。
+
+SQLite 的 `DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE` 支持 `split`（独立状态队列）、`artifact_ledger`（仅 Artifact 和 Ledger）、`true`（共享队列）和 `false`（关闭），不受原 YAML 值类型影响。要修改已保存的模式，请设置新的覆盖值，或移除环境变量后编辑 YAML；只移除环境变量会保留上次保存的模式。
 
 <Note>
 Docker 部署中，统一把 `BOX__*` 环境变量设置在 `langbot` 服务上。LangBot 会通过 INIT RPC 将 Box 配置传给 `langbot_box`；直接在 `langbot_box` 服务上设置 `LANGBOT_BOX_*` 或 `BOX__*` 不会被读取。

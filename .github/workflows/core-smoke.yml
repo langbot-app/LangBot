@@ -25,8 +25,26 @@ jobs:
   p0:
     uses: ./.github/workflows/p0-acceptance.yml
 
+  changes:
+    name: Select smoke checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      smoke: ${{ steps.select.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: select
+        uses: ./.github/actions/classify-test-changes
+
+  # Documentation, README assets and other files the stack never reads skip the
+  # two jobs below. The verdict job rejects any skip the selection did not ask for.
   tools:
     name: Regression tools
+    needs: changes
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -42,6 +60,8 @@ jobs:
 
   smoke:
     name: Core runtime smoke
+    needs: changes
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -160,12 +180,25 @@ jobs:
 
   verdict:
     name: Core smoke (60s)
-    needs: [p0, smoke]
+    needs: [changes, p0, tools, smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require P0 acceptance and runtime smoke
+      - name: Require P0 acceptance and the selected smoke checks
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SMOKE_SELECTED: ${{ needs.changes.outputs.smoke }}
           P0_RESULT: ${{ needs.p0.result }}
+          TOOLS_RESULT: ${{ needs.tools.result }}
           SMOKE_RESULT: ${{ needs.smoke.result }}
-        run: test "$P0_RESULT" = success && test "$SMOKE_RESULT" = success
+        run: |
+          # One test per line: errexit ignores a failure on the left of &&.
+          test "$CHANGES_RESULT" = success
+          test "$P0_RESULT" = success
+          case "$SMOKE_SELECTED" in
+            true) expected=success ;;
+            false) expected=skipped ;;
+            *) echo "Smoke selection is missing"; exit 1 ;;
+          esac
+          test "$TOOLS_RESULT" = "$expected"
+          test "$SMOKE_RESULT" = "$expected"

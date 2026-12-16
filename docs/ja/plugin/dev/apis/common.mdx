@@ -7,7 +7,7 @@ title: "LangBot API"
 リトライ、タイムアウト、数値思考予算、prompt caching、ヘッダー、ストリーム終了は [LLM リクエスト設定](/ja/plugin/dev/apis/llm-requests)を参照してください。
 
 <Info>
-このページのほとんどのメソッドには、プラグインが `manifest.yaml` で宣言し、インストール後にワークスペースのメンバーが許可した機能が必要です。たとえば `invoke_llm` には `models.invoke`、`send_message` には `bot.message.send` が必要です。許可のない呼び出しは `permission_denied` になります。各メソッドに必要な機能は[プラグインの権限](/ja/plugin/dev/permissions#機能)を参照してください。Agent、チャット、ボットなどのワークスペースリソースを管理するには[ワークスペース API](/ja/plugin/dev/apis/workspace) を使います。
+このページのほとんどのメソッドには、プラグインが `manifest.yaml` で宣言し、インストール後にワークスペースのメンバーが許可した機能が必要です。たとえば `invoke_llm` には `models.invoke`、`send_message` には `bot.message.send` が必要です。許可のない呼び出しは `permission_denied` になります。各メソッドに必要な機能は[プラグインの権限](/ja/plugin/dev/permissions#機能)を参照してください。Agent、チャット、ボットなどのワークスペースリソースを管理するには[ワークスペース API](/ja/plugin/dev/apis/workspace) を使います。ストレージ、設定ファイル、モデル呼び出し、ベクトルストア、パーサー、ツール、サンドボックスはプラグイン専用の正式な API で、今後も維持されます。ワークスペース操作と重複する一部のメソッドも引き続き使えます。対応は[プラグインの権限](/ja/plugin/dev/permissions#機能)を参照してください。
 </Info>
 
 ## LangBot API
@@ -274,7 +274,7 @@ class DigestPlugin(BasePlugin):
 | `timeout_seconds` | 1 回の実行のタイムアウト。10〜3600 秒、既定 300 |
 | `retry_policy` | 例：`{"max_attempts": 2}`。`max_attempts` は 0〜3、既定 0（再試行なし） |
 | `misfire_policy` | LangBot の停止中に過ぎた発火時刻の扱い：`skip`（既定）または `fire_once`（1 回だけ追いつき実行） |
-| `jitter_seconds` | 多数のスケジュールの発火を分散させるため `cron` に加えるランダム遅延の上限 |
+| `jitter_seconds` | cron タスクごとに決まる遅延の上限（秒）。各実行を同じ時間だけ遅らせ、実行間隔は変えません。 |
 | `remaining_runs` | 終了までの残り実行回数。省略すると無制限 |
 
 注意事項：

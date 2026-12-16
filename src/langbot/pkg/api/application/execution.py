@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, TypeAda
 
 from .contracts import ApplicationAPIError, ApplicationAPIException, Input
 from .streaming import isolated_stream
+from ...utils import perf
 
 Text = Annotated[str, Field(min_length=1)]
 Positive = Annotated[int, Field(gt=0)]
@@ -89,6 +90,11 @@ class ExecutionOperation:
     error_details: Callable[[dict], dict | None] | None = field(default=None, kw_only=True)
     # Standalone callbacks may share a transaction for placement and grant checks only.
     shared_admission: bool = field(default=False, kw_only=True)
+    output_adapter: TypeAdapter = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        # Compile union schemas once per operation, not once per stream chunk.
+        object.__setattr__(self, 'output_adapter', TypeAdapter(self.output_type))
 
     @property
     def operation_id(self) -> str:
@@ -103,7 +109,7 @@ class ExecutionOperation:
             'side_effect': self.side_effect,
             'streaming': self.streaming,
             'input_schema': self.input_type.model_json_schema(),
-            'output_schema': TypeAdapter(self.output_type).json_schema(),
+            'output_schema': self.output_adapter.json_schema(),
         }
 
 
@@ -197,6 +203,10 @@ ModelCall = _input(
     # Monitoring attribution only; see EventContext.origin_attribution.
     origin_query_uuid=(Text | None, None),
 )
+TokenSuffix = _input('ExecutionTokenSuffix', start=(Nonnegative, ...), max_tokens=(Nonnegative, ...))
+CountTokens = create_model(
+    'ExecutionCountTokensInput', __base__=ModelCall, suffix=(TokenSuffix, None), history_budget=(Nonnegative, None)
+)
 Retrieval = _input(
     'ExecutionRetrievalInput',
     kb_id=(Text, ...),
@@ -258,6 +268,11 @@ RuntimeOutput = _output('ExecutionRuntimeOutput', runtime_id=(str, ...))
 EventOutput = _output('ExecutionEventOutput', event_id=(str, ...))
 SuccessOutput = _output('ExecutionSuccessOutput', success=(bool, ...))
 ToolOutput = _output('ExecutionToolResultOutput', tool_response=(JsonValue, ...)) | ResultOutput
+TokensOutput = (
+    _output('ExecutionHistoryTokensOutput', history_start=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensWithSuffixOutput', suffix_tokens=(Nonnegative, ...), tokens=(Nonnegative | None, ...))
+    | _output('ExecutionTokensOutput', tokens=(int, ...))
+)
 StreamOutput = _output('ExecutionModelChunkOutput', chunk=(Object, ...)) | _output(
     'ExecutionModelUsageOutput', usage=(Object, ...)
 )
@@ -338,7 +353,7 @@ EXECUTION_OPERATIONS = (
         True,
     ),
     ExecutionOperation('get_llm_models', Empty, _output('ExecutionModelsOutput', llm_models=(list[str], ...))),
-    ExecutionOperation('count_tokens', ModelCall, _output('ExecutionTokensOutput', tokens=(int, ...)), 'plugin_or_run'),
+    ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run'),
     ExecutionOperation(
         'invoke_llm', ModelCall, _output('ExecutionModelOutput', message=(Object, ...)), 'plugin_or_run', True
     ),
@@ -1000,7 +1015,8 @@ class ExecutionAPI:
                     await audit.enter_async_context(
                         audit_action(self.ap, context.binding, operation.action, side_effect=operation.side_effect)
                     )
-                    await authorize_action(self.ap, context.binding, operation.action, data)
+                    with perf.span('execution.authorize', run_id=context.run_id, operation=operation.action):
+                        await authorize_action(self.ap, context.binding, operation.action, data)
 
                 action_handler = getattr(handler, '_raw_actions', {}).get(
                     operation.action, handler.actions[operation.action]
@@ -1027,7 +1043,7 @@ class ExecutionAPI:
             details = operation.error_details(response.data) if operation.error_details else None
             raise ApplicationAPIException(ApplicationAPIError('application_error', response.message, 400, details))
         try:
-            result = TypeAdapter(operation.output_type).validate_python(response.data, strict=True)
+            result = operation.output_adapter.validate_python(response.data, strict=True)
             return result.model_dump(mode='json')
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
@@ -1059,7 +1075,7 @@ class ExecutionAPI:
             # The step that asked shows what went wrong, so domain errors pass through.
             result = await handler(self.ap, context, data)
         try:
-            return TypeAdapter(operation.output_type).validate_python(result or {}, strict=True).model_dump(mode='json')
+            return operation.output_adapter.validate_python(result or {}, strict=True).model_dump(mode='json')
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
 
@@ -1072,14 +1088,19 @@ class ExecutionAPI:
         if isinstance(context, WorkflowExecutionContext):
             return await self._invoke_workflow(operation_id, context, {} if payload is None else payload)
         try:
-            async with self._invocation(
-                operation_id, context, {} if payload is None else payload, streaming=False
-            ) as call:
-                operation, action, data = call
-                result = action(data)
-                if inspect.isawaitable(result):
-                    result = await result
-                return self._result(operation, result)
+            with perf.span(
+                'execution.invoke',
+                run_id=getattr(context, 'run_id', None),
+                operation=getattr(_BY_ID.get(operation_id), 'operation_id', 'unknown'),
+            ):
+                async with self._invocation(
+                    operation_id, context, {} if payload is None else payload, streaming=False
+                ) as call:
+                    operation, action, data = call
+                    result = action(data)
+                    if inspect.isawaitable(result):
+                        result = await result
+                    return self._result(operation, result)
         except ApplicationAPIException:
             raise
         except Exception:

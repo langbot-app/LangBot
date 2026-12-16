@@ -114,6 +114,8 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
         async with transaction(scope) as uow:
             await touch(uow, scope, old, throttle=False)
         assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
+        assert await tombstone.tombstoned_count(app, scope) == 2
+        before = tombstone.stats_snapshot(app)
         assert (await tombstone.info(app, scope))['notice_at']
         assert (await tombstone.info(app, scope, dismiss=True))['notice_at'] is None
         limits['plugins.max'] = 1
@@ -124,6 +126,13 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
         limits['plugins.max'] = 2
         app.instance_config.data['system']['limitation'].clear()
         await tombstone.restore(app, execution)
+        after = tombstone.stats_snapshot(app)
+        assert after['enabled'] is True and after['sweep_interval_seconds'] == tombstone.SWEEP_INTERVAL_SECONDS
+        assert after['restore_rejected'] - before['restore_rejected'] == 1
+        assert after['restores'] - before['restores'] == 2
+        assert after['restored_installations'] - before['restored_installations'] == 2
+        assert after['last_restore_at']
+        assert await tombstone.tombstoned_count(app, scope) == 0
         assert await tombstone.sweep_one(app, execution, dry_run=True) == 0
         async with sessions.begin() as session:
             assert (await session.scalars(sa.select(BinaryStorage.value))).one() == b'saved'
@@ -134,3 +143,41 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
                 assert row.artifact_digest == 'a' * 64
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sweep_loop_records_last_sweep(monkeypatch):
+    import asyncio
+
+    bindings = ['ws-a', 'ws-b', 'ws-c']
+    results = {'ws-a': (2, 2), 'ws-b': (0, 1), 'ws-c': RuntimeError('boom')}
+
+    async def fake_sweep(ap, binding, *, dry_run):
+        result = results[binding]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    async def stop(_seconds):
+        raise asyncio.CancelledError
+
+    app = SimpleNamespace(
+        logger=SimpleNamespace(info=lambda *a: None, warning=lambda *a: None, exception=lambda *a: None),
+        instance_config=SimpleNamespace(data={'plugin': {'tombstone': {'enabled': True, 'dry_run': False}}}),
+        deployment=SimpleNamespace(mode='cloud'),
+        workspace_service=SimpleNamespace(list_active_execution_bindings=AsyncMock(return_value=bindings)),
+    )
+    monkeypatch.setattr(tombstone, '_sweep_and_count', fake_sweep)
+    monkeypatch.setattr(tombstone.asyncio, 'sleep', stop)
+    before = tombstone.stats_snapshot(app)
+
+    with pytest.raises(asyncio.CancelledError):
+        await tombstone.sweep_loop(app)
+
+    after = tombstone.stats_snapshot(app)
+    assert after['sweeps'] == before['sweeps'] + 1
+    assert after['tombstoned_total'] == before['tombstoned_total'] + 2
+    last = after['last_sweep']
+    assert last['workspaces_scanned'] == 3 and last['workspaces_hit'] == 1 and last['installations'] == 2
+    assert last['failures'] == 1 and last['tombstoned_installations'] == 3 and last['workspaces_with_tombstones'] == 2
+    assert last['dry_run'] is False and last['duration_ms'] >= 0

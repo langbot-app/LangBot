@@ -40,7 +40,8 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
         if not item:
             raise ValueError('cron contains an empty list item')
         step = 1
-        if '/' in item:
+        has_step = '/' in item
+        if has_step:
             item, step_raw = item.split('/', 1)
             try:
                 step = int(step_raw)
@@ -58,7 +59,8 @@ def _parse_field(raw: str, index: int) -> frozenset[int]:
                 raise ValueError('cron ranges must be ascending')
         else:
             start = _field_value(item, index)
-            end = start
+            # 5/15 starts at 5 and repeats to the end of the field, as cron does.
+            end = high if has_step else start
         if start < low or end > high:
             raise ValueError(f'cron value {start}-{end} outside {low}-{high}')
         values.update(range(start, end + 1, step))
@@ -241,7 +243,9 @@ class ScheduleSpec:
         if self.schedule_type == 'interval':
             return after + dt.timedelta(seconds=self.interval_seconds)  # type: ignore[arg-type]
         zone = ZoneInfo(self.timezone)
-        local_after = after.replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
+        # Search in unshifted UTC so a pending occurrence is not skipped when its cron minute has passed.
+        jitter = dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
+        local_after = (after - jitter).replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
         start = local_after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
         assert self._cron is not None
         for candidate in self._cron.matching_minutes(start):
@@ -252,7 +256,7 @@ class ScheduleSpec:
                 if warning_sink is not None:
                     warning_sink.append(message)
             due = aware.astimezone(dt.timezone.utc).replace(tzinfo=None)
-            due += dt.timedelta(seconds=_jitter(self.task_uuid, self.jitter_seconds))
+            due += jitter
             if due > after:
                 return due
         raise ValueError('could not find a matching cron occurrence within search horizon')

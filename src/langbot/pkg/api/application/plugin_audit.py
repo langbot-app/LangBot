@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from langbot_plugin.api.proxies.invocation import current_audit_correlation
 
 from .contracts import ApplicationAPIError, ApplicationAPIException
+from ...utils import perf
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,7 @@ async def audit_action(ap, binding, action, *, side_effect=False):
             await _record(ap, binding, action, call, observed_at, side_effect)
 
 
+@perf.timed('execution.audit')
 async def _record(ap, binding, action, call, observed_at, side_effect):
     service = getattr(ap, 'workspace_settings_service', None)
     if service is None:
@@ -122,7 +124,8 @@ async def _record(ap, binding, action, call, observed_at, side_effect):
     from ...operation_trace.service import ActionRule, bucket_allows
 
     try:
-        level = await service.get_configured_level(binding.workspace_uuid)
+        with perf.span('execution.audit_level'):
+            level = await service.get_configured_level(binding.workspace_uuid)
         bucket = 'write' if side_effect else 'read'
         if not bucket_allows(bucket, level):
             return

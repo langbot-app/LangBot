@@ -1,5 +1,6 @@
 import { DateRange, TimeRangeOption } from '../types/monitoring';
 
+import { uiLocale } from '@/i18n/locale';
 /**
  * Get date range based on preset time range option
  */
@@ -53,7 +54,7 @@ export function formatTimestamp(date: Date): string {
   if (hours < 24) return `${hours}h ago`;
   if (days < 7) return `${days}d ago`;
 
-  return date.toLocaleString();
+  return date.toLocaleString(uiLocale());
 }
 
 /**

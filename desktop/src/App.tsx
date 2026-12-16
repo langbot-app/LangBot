@@ -5,7 +5,6 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
-  Circle,
   Cloud,
   Copy,
   ExternalLink,
@@ -16,16 +15,17 @@ import {
   ArrowRightLeft,
   Settings2,
   Square,
-  X,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import logo from './assets/logo.png';
 import { lbctlLanguage, t, useLanguage, useTheme } from './i18n';
 import Settings from './Settings';
 import MigrateDialog, { useOtherInstances } from './MigrateDialog';
+import { Card, LiveDetail, PrimaryButton, Step } from './ui';
+import { AppUpdateCard, downloadPage, UpdateBanners, UpdatedNotice, UpgradeSteps, useUpdates } from './Updates';
 import { formatBytes, useCoreLogLine, useDesktop, useDownloadProgress, useElapsed, type Phase } from './useDesktop';
 
-const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting', 'configuring', 'migrating'];
+const BUSY: Phase[] = ['installing', 'starting', 'stopping', 'upgrading', 'restarting', 'configuring', 'migrating', 'updating_app'];
 
 export default function App() {
   // Re-render everything on a language or theme switch (t reads the active
@@ -53,6 +53,19 @@ export default function App() {
   const error = actionError ?? status?.last_error ?? null;
   const [view, setView] = useState<'main' | 'settings'>('main');
   const login = useDesktopLogin();
+  const updates = useUpdates();
+  // A launcher update in flight (not a failed one) blocks other operations.
+  const appUpdating = !!updates.progress && !updates.progress.failed;
+  const openDownloadPage = () => call('open_link', { url: downloadPage() });
+  const upgradeCore = () => {
+    setView('main');
+    run('upgrade');
+  };
+  const updateApp = () => {
+    setView('main');
+    updates.installApp();
+  };
+  const updated = useUpdatedNotice(status?.version ?? null);
 
   // The tray's "Runtime settings" item asks the panel to switch views.
   useEffect(() => {
@@ -80,7 +93,17 @@ export default function App() {
   if (view === 'settings' && status) {
     return (
       <>
-        <Settings status={status} onBack={() => setView('main')} onMigrate={() => setMigrateFrom('settings')} />
+        <Settings
+          status={status}
+          updates={updates.info}
+          updating={appUpdating}
+          onCheckUpdates={() => updates.check('settings')}
+          onUpdateApp={updateApp}
+          onUpgradeCore={upgradeCore}
+          onDownloadPage={openDownloadPage}
+          onBack={() => setView('main')}
+          onMigrate={() => setMigrateFrom('settings')}
+        />
         {migrateDialog}
       </>
     );
@@ -111,6 +134,17 @@ export default function App() {
           flex item it would otherwise be squeezed (and clipped) instead of the
           panel scrolling when the log is expanded. */}
       <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-4 [&>*]:shrink-0">
+        {updates.progress && (
+          <AppUpdateCard
+            progress={updates.progress}
+            onRetry={updateApp}
+            onClose={updates.dismissProgress}
+            onDownloadPage={openDownloadPage}
+          />
+        )}
+        {updated.app && <UpdatedNotice text={t.updates.appUpdated(updated.app)} onClose={updated.closeApp} />}
+        {updated.core && <UpdatedNotice text={t.updates.coreUpdated(updated.core)} onClose={updated.closeCore} />}
+
         {!status ? (
           <Card>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -152,7 +186,18 @@ export default function App() {
             </div>
             <LogPanel lines={opLog} defaultOpen />
           </Card>
-        ) : phase === 'installing' ? (
+        ) : phase === 'upgrading' ? (
+          <Card>
+            <StatusLine phase="upgrading" extra={opStartedAt ? t.elapsed(elapsed) : undefined} />
+            {status.version && updates.info?.core.latest && updates.info.core.latest !== status.version && (
+              <p className="mt-1.5 font-mono text-[13px] text-muted-foreground">
+                {status.version} → {updates.info.core.latest}
+              </p>
+            )}
+            <UpgradeSteps doneLines={doneSteps} failedLine={failedStep} live={live} fetched={fetched} coreLine={coreLine} />
+            <LogPanel lines={opLog} fileTail={doneSteps >= 11} />
+          </Card>
+        ) : phase === 'updating_app' ? null : phase === 'installing' ? (
           <Card>
             <StatusLine phase="installing" extra={opStartedAt ? t.elapsed(elapsed) : undefined} />
             <ol className="mt-4 flex flex-col gap-2.5">
@@ -220,15 +265,15 @@ export default function App() {
                   <IconButton title={t.openBrowser} onClick={() => call('open_in_browser')}>
                     <ExternalLink className="size-4" />
                   </IconButton>
-                  <IconButton title={t.restart} onClick={() => run('restart')}>
+                  <IconButton title={t.restart} disabled={appUpdating} onClick={() => run('restart')}>
                     <RotateCw className="size-4" />
                   </IconButton>
-                  <IconButton title={t.stop} onClick={() => run('stop')}>
+                  <IconButton title={t.stop} disabled={appUpdating} onClick={() => run('stop')}>
                     <Square className="size-4" />
                   </IconButton>
                 </>
               ) : phase === 'stopped' ? (
-                <PrimaryButton className="flex-1" onClick={() => run('start')}>
+                <PrimaryButton className="flex-1" disabled={appUpdating} onClick={() => run('start')}>
                   <Play className="size-4" />
                   {t.start}
                 </PrimaryButton>
@@ -241,6 +286,15 @@ export default function App() {
             </div>
             <LogPanel lines={opLog} fileTail />
           </Card>
+        )}
+
+        {status && updates.info && !updates.progress && !busy && (
+          <UpdateBanners
+            info={updates.info}
+            onUpdateApp={updateApp}
+            onUpgradeCore={upgradeCore}
+            onDownloadPage={openDownloadPage}
+          />
         )}
 
         {login?.phase === 'waiting' && (
@@ -302,10 +356,6 @@ export default function App() {
   );
 }
 
-function Card({ children }: { children: ReactNode }) {
-  return <section className="rounded-xl border border-border bg-card p-4 shadow-xs">{children}</section>;
-}
-
 function StatusLine({ phase, extra }: { phase: Phase; extra?: string }) {
   const color =
     phase === 'running'
@@ -321,55 +371,6 @@ function StatusLine({ phase, extra }: { phase: Phase; extra?: string }) {
       <span className="text-sm font-semibold">{t.phase[phase]}</span>
       {extra && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{extra}</span>}
     </div>
-  );
-}
-
-function Step({
-  label,
-  state,
-  children,
-}: {
-  label: string;
-  state: 'done' | 'active' | 'todo' | 'failed';
-  children?: ReactNode;
-}) {
-  return (
-    <li className="flex gap-2.5 text-sm">
-      <span className="mt-0.5 shrink-0">
-        {state === 'done' ? (
-          <span className="flex size-4 items-center justify-center rounded-full bg-emerald-500 text-white">
-            <Check className="size-3" strokeWidth={3} />
-          </span>
-        ) : state === 'active' ? (
-          <Loader2 className="size-4 animate-spin text-primary" />
-        ) : state === 'failed' ? (
-          <span className="flex size-4 items-center justify-center rounded-full bg-destructive text-white">
-            <X className="size-3" strokeWidth={3} />
-          </span>
-        ) : (
-          <Circle className="size-4 text-border" />
-        )}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className={state === 'todo' ? 'text-muted-foreground' : state === 'active' ? 'font-medium' : ''}>{label}</span>
-        {children}
-      </span>
-    </li>
-  );
-}
-
-/** One live progress line (uv download / Core log) under the active step. */
-function LiveDetail({ text, counter }: { text: string; counter?: string }) {
-  if (!text && !counter) return null;
-  return (
-    <span className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-      {counter && <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary tabular-nums">{counter}</span>}
-      {text && (
-        <span className="min-w-0 truncate font-mono text-[11px]" title={text}>
-          {text}
-        </span>
-      )}
-    </span>
   );
 }
 
@@ -495,27 +496,11 @@ function CloudCard({ onClick }: { onClick: () => void }) {
   );
 }
 
-function PrimaryButton({
-  children,
-  className = '',
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      type="button"
-      className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-60 ${className}`}
-      {...props}
-    >
-      {children}
-    </button>
-  );
-}
-
 function IconButton({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button
       type="button"
-      className="inline-flex size-9 items-center justify-center rounded-lg border border-border bg-card text-foreground/80 transition hover:bg-muted"
+      className="inline-flex size-9 items-center justify-center rounded-lg border border-border bg-card text-foreground/80 transition hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
       {...props}
     >
       {children}
@@ -543,4 +528,38 @@ function useDesktopLogin(): LoginEvent | null {
     };
   }, []);
   return state;
+}
+
+/**
+ * "Updated to ..." notices: the launcher's when this launch follows a
+ * launcher update, LangBot's when an upgrade just finished.
+ */
+function useUpdatedNotice(coreVersion: string | null) {
+  const [app, setApp] = useState<string | null>(null);
+  const [coreDone, setCoreDone] = useState(false);
+  useEffect(() => {
+    // The launcher reports the version it was updated from; the notice names
+    // the version running now.
+    Promise.all([invoke<string | null>('updated_from'), invoke<{ app_version: string }>('status')])
+      .then(([from, status]) => {
+        const key = 'langbot-desktop.update-noticed';
+        if (from && localStorage.getItem(key) !== status.app_version) {
+          localStorage.setItem(key, status.app_version);
+          setApp(status.app_version);
+        }
+      })
+      .catch(() => {});
+    const off = listen<{ op: string; ok: boolean }>('op-finished', (event) => {
+      if (event.payload.op === 'upgrade') setCoreDone(event.payload.ok);
+    });
+    return () => {
+      off.then((f) => f());
+    };
+  }, []);
+  return {
+    app,
+    core: coreDone ? coreVersion : null,
+    closeApp: () => setApp(null),
+    closeCore: () => setCoreDone(false),
+  };
 }

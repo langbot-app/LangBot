@@ -74,6 +74,7 @@ class BoxRuntimeClient(abc.ABC):
         refresh: bool = False,
         e2b_config: E2BConnectionConfig | None = None,
         validate_e2b_template: bool = False,
+        workspace_uuid: str | None = None,
     ) -> list[dict]:
         raise NotImplementedError(
             "Workspace backend selection requires an updated Box Runtime"
@@ -186,6 +187,8 @@ def _translate_action_error(exc: Exception) -> BoxError:
         BoxManagedProcessConflictError,
         BoxManagedProcessNotFoundError,
         BoxCapacityExceededError,
+        BoxQueueFullError,
+        BoxQueueTimeoutError,
         BoxReadinessError,
         BoxSessionConflictError,
         BoxSessionNotFoundError,
@@ -199,6 +202,8 @@ def _translate_action_error(exc: Exception) -> BoxError:
     ):
         return BoxArtifactNotPreparedError(msg)
     _ERROR_PREFIX_MAP: list[tuple[str, type[BoxError]]] = [
+        ("BoxQueueFullError:", BoxQueueFullError),
+        ("BoxQueueTimeoutError:", BoxQueueTimeoutError),
         ("BoxAdmissionError:", BoxAdmissionError),
         ("BoxReadinessError:", BoxReadinessError),
         ("BoxCapacityExceededError:", BoxCapacityExceededError),
@@ -220,6 +225,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     """Client that talks to BoxRuntime via the action RPC protocol."""
 
     supports_juicefs_workspace = True
+    supports_workspace_probes = True
 
     def __init__(self, logger: logging.Logger):
         self._logger = logger
@@ -371,7 +377,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "size": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 },
-                timeout=60.0,
+                timeout=120.0 if self._managed_turn_release else 60.0,
                 action_context=action_context,
             )
         except Exception as exc:
@@ -406,7 +412,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "file_key": file_key,
                     **({"directory_archive": True} if directory_archive else {}),
                 },
-                timeout=60.0,
+                timeout=120.0 if self._managed_turn_release else 60.0,
                 action_context=action_context,
             )
             content = await self.handler.read_local_file(
@@ -506,8 +512,11 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         refresh: bool = False,
         e2b_config: E2BConnectionConfig | None = None,
         validate_e2b_template: bool = False,
+        workspace_uuid: str | None = None,
     ) -> list[dict]:
         payload = {"refresh": refresh}
+        if workspace_uuid:
+            payload["workspace_uuid"] = workspace_uuid
         if validate_e2b_template:
             payload.update(validate_e2b_template=True)
         if e2b_config is not None:
@@ -705,7 +714,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             # Backend session startup may run a full sandbox/container create
             # path. The Docker backend itself allows up to 30s, so the RPC
             # client must wait longer than the backend's own operation limit.
-            timeout=60.0,
+            timeout=180.0,
             action_context=action_context,
         )
 
@@ -895,7 +904,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     else {}
                 ),
             },
-            timeout=45.0,
+            timeout=105.0 if self._managed_turn_release else 45.0,
             action_context=action_context,
         )
 

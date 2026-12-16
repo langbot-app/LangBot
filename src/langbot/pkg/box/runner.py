@@ -239,7 +239,11 @@ class RunnerBoxService:
             'limit': capacity.get('limit'),
             'used': capacity.get('used'),
             'remaining': capacity.get('remaining'),
-            'required_reuse_key': 'global' if self.box.managed_admission_required else None,
+            'required_reuse_key': 'global'
+            if self.box.managed_admission_required
+            and status.get('available')
+            and not await self.box.custom_session_scope(context)
+            else None,
             'reason': status.get('connector_error'),
         }
 
@@ -282,9 +286,7 @@ class RunnerBoxService:
         if agent_turn is not None:
             agent_turn.authorize(context, installation_uuid)
             session_id = agent_turn.name
-        elif self.box.managed_admission_required:
-            if key != 'global':
-                raise BoxValidationError('This deployment requires the global Box reuse key')
+        elif self.box.managed_admission_required and key == 'global':
             session_id = 'global'
         else:
             session_id = 'runner-' + hashlib.sha256(key.encode()).hexdigest()
@@ -330,8 +332,6 @@ class RunnerBoxService:
         )
         if item is None:
             raise BoxValidationError(t('Box not found in the current Workspace'))
-        if self.box.managed_admission_required and box_id != 'global':
-            raise BoxValidationError('This deployment requires the global Box reuse key')
         backend = getattr(query, '_sandbox_backend', None)
         if backend is not None and item.get('backend_name') != backend:
             raise BoxValidationError('Box does not match the task sandbox backend')

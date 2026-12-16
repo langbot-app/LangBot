@@ -6,6 +6,7 @@ import pytest
 import langbot_plugin.api.entities.builtin.platform.message as platform_message
 from langbot.pkg.pipeline.longtext.strategies.image import Text2ImageStrategy
 from langbot.pkg.pipeline.longtext.strategies import image
+from langbot.pkg.render import text_image
 
 
 class _WideFont:
@@ -30,7 +31,7 @@ def test_image_strategy_numeric_boundaries_are_found_in_linear_order():
 
 def test_image_strategy_rejects_unbounded_line_count_before_allocating_canvas(monkeypatch):
     strategy = Text2ImageStrategy(Mock())
-    monkeypatch.setattr(image, '_MAX_TEXT_TO_IMAGE_LINES', 2)
+    monkeypatch.setattr(text_image, '_MAX_TEXT_TO_IMAGE_LINES', 2)
 
     with pytest.raises(ValueError, match='2 lines'):
         strategy._split_text_lines('one\ntwo\nthree', 1000, _WideFont())

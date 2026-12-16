@@ -55,6 +55,23 @@ const zhHant = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: '獨立環境',
+      description: '需要獨享的執行環境？可以在 LangBot Space 訂閱獨立環境。',
+      isolated: '獨享 LangBot 執行個體，資料庫和儲存空間與其他工作區隔離',
+      publicUrl: '附帶公網存取位址，24×7 不間斷處理訊息',
+      business: '適合正式業務和長期穩定運作',
+      cta: '查看獨立環境方案',
+    },
+    sandboxHelp:
+      'Agent 和工作區助手可以在沙箱中執行程式碼、處理檔案。每個沙箱 1 vCPU / 512 MiB，依實際執行秒數扣除點數，暫停期間不計費；接入自有 E2B 時不消耗平台點數。',
+    sandboxScopeCustom:
+      '可以在聊天應用中設定沙箱重用範圍，例如每個會話一個沙箱。',
+    sandboxScopeGlobal: '工作區內所有 Agent 和助手共用一個沙箱。',
+    sandboxLabel: '雲端沙箱',
+    sandboxNone: '不含平台雲端沙箱',
+    sandbox: '雲端沙箱 · 最多同時執行 {{count}} 個',
+    annualSave: '-17%',
     subscriptionUnavailable: '暫不可訂閱',
     subscriptionUnavailableHint:
       '此方案暫不接受新訂閱，請選擇其他方案。既有訂閱和已簽約的自動續費不受影響。',
@@ -108,9 +125,10 @@ const zhHant = {
     retention: '訊息記錄保留 {{count}} 天',
     retentionLabel: '訊息記錄保留時間',
     retentionHelp: '超過保留時間的訊息記錄會自動清理。',
-    credits: '每月贈送 {{count}} 模型積分',
-    creditsLabel: '每月贈送積分',
-    creditsHelp: '每個訂閱月自動發放，年付方案同樣按月發放。',
+    credits: '每月贈送 {{count}} 點數',
+    creditsLabel: '點數',
+    creditsHelp:
+      '每個訂閱月自動發放，年繳方案同樣按月發放。點數可用於 LangBot Models 模型呼叫、聯網搜尋和平台雲端沙箱。用完後可以在 LangBot Space 儲值，模型也可以改用自行接入的供應商。',
     platforms: '支援主流平台',
     excludedPlatforms: '不支援：{{platforms}}',
     allPlatforms: '支援目前所有可用平台',
@@ -199,6 +217,8 @@ const zhHant = {
       customDesc: '使用自有 E2B / CubeSandbox 位址與金鑰，不消耗平台積分。',
       platformSummary:
         '預設規格：{{cpus}} 核 / {{gib}} GiB · 費率：{{perSec}} 積分/秒（{{perHour}} 積分/小時）',
+      openSandboxPolicy:
+        '同一沙箱累計執行至少按 {{minSeconds}} 秒計費，暫停免費，恢復後只補差額 · 最低啟動餘額 {{minBalance}} 積分',
       platformPolicy:
         '首次啟動最低計費 {{minSeconds}} 秒（續計按實際秒數） · 最低啟動餘額 {{minBalance}} 積分',
       billingRulesLink: '檢視沙箱計費規則',
@@ -262,6 +282,11 @@ const zhHant = {
       nsjail_missing: '未安裝 nsjail',
       cgroup_unavailable: 'nsjail 的 cgroup 資源限制未就緒',
       isolation_unavailable: 'nsjail 命名空間、掛載或網路隔離偵測未通過',
+      opensandbox_sdk_missing: '請在 Box Runtime 安裝 OpenSandbox SDK',
+      opensandbox_authentication_failed: 'OpenSandbox 驗證失敗，請檢查服務金鑰',
+      opensandbox_profile:
+        'OpenSandbox 需要可寫入的根檔案系統，請檢查 box.opensandbox.allow_writable_rootfs',
+      opensandbox_offline: 'Box 尚未確認 OpenSandbox 可封鎖對外連線',
       sdk_missing: '未安裝 E2B SDK',
       missing_credentials: '未設定 E2B API Key',
       connection_failed: '無法連線 E2B，請檢查位址和網路',
@@ -278,6 +303,10 @@ const zhHant = {
     saveFailed: '語言設定儲存失敗',
   },
   workspaceSettings: {
+    services: {
+      title: '服務',
+      description: '工作區呼叫的外部服務，例如聯網搜尋和訊息渲染',
+    },
     preferences: '偏好',
     seats: '已用 {{used}} / {{max}} 席位',
     memberCount: '{{count}} 位成員',
@@ -363,6 +392,73 @@ const zhHant = {
     keepHelp: '超期的會話和記錄每小時清理一次。',
     exportLabel: '導出記錄',
   },
+  renderTemplate: {
+    label: '範本',
+    builtIn: '內建',
+    custom: '自訂',
+    reset: '還原內建範本',
+    help: '可用變數：{{variables}}。頁面不執行 JS，也不能載入外部資源；固定高度的範本不會自動分頁。',
+  },
+  workspaceServices: {
+    loadFailed: '無法載入服務設定',
+    saved: '已儲存',
+    saveFailed: '儲存失敗',
+    saveBeforeTest: '請先儲存，再測試連線',
+    testButton: '測試',
+    search: {
+      title: '聯網搜尋',
+      description: '助手、Agent 和工作流程聯網搜尋時使用的服務',
+      provider: '搜尋服務',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: '需要登入 LangBot 帳號，按次扣點數',
+      deepseekHelp: '使用工作區自己的 DeepSeek API key，不扣 LangBot 點數',
+      apiKey: 'API key',
+      apiKeyHelp: '填寫 DeepSeek 開放平台的 API key',
+      apiKeySaved: '已儲存一個 key；填寫新的 key 會取代它',
+      apiKeyKeep: '留空則保持不變',
+      test: '測試連線',
+      testHelp: '會用已儲存的設定實際搜尋一次',
+      testSpaceHelp: '會用已儲存的設定實際搜尋一次，按一次搜尋扣點數',
+      testPassed: '搜尋服務可用',
+      testFailed: '測試失敗',
+    },
+    render: {
+      title: '訊息渲染',
+      description:
+        '機器人「訊息轉換」、工作流程和外掛把文字或 HTML 渲染成圖片時使用的服務',
+      provider: '渲染服務',
+      auto: '自動',
+      space: 'LangBot Space',
+      custom: '自行部署',
+      off: '關閉',
+      autoHelp: '實例設定了渲染服務時用它，否則在登入 LangBot 帳號後使用 Space',
+      spaceHelp:
+        '透過 LangBot Models 閘道渲染，每張圖扣 0.01 點數，需要登入 LangBot 帳號',
+      customHelp:
+        '使用自行部署的 langbot-renderer，例如 docker compose --profile all 啟動的服務',
+      offHelp: '不使用渲染服務：文字轉圖片改用內建繪製，HTML 渲染不可用',
+      url: '服務位址',
+      urlHelp: 'renderer 的根位址，不含 /v1/render',
+      token: '存取權杖',
+      tokenHelp: 'renderer 設定了 RENDERER_TOKEN 時填寫',
+      tokenSaved: '已儲存一個權杖；修改位址或填寫新權杖會取代它',
+      tokenOptional: '選填',
+      test: '測試連線',
+      testSpaceHelp: '會用 Space 渲染一張小圖，扣 0.01 點數',
+      testCustomHelp: '會請求已儲存服務的 /healthz',
+      testOffHelp: '關閉時沒有可測試的服務',
+      testPassed: '渲染服務可用',
+      testFailed: '測試失敗',
+      errors: {
+        needsAccount:
+          '需要先在「帳戶」中登入 LangBot 帳號，才能使用 Space 渲染',
+        noCredits: 'LangBot 帳號點數不足',
+        unavailable: '渲染服務暫時無法使用，請檢查位址或稍後再試',
+        unauthorized: '渲染服務拒絕了存取權杖',
+      },
+    },
+  },
   workspaceTimezone: {
     label: '工作區時區',
     description: '定時任務的預設時區，也是告訴 Agent「現在幾點」時使用的時區。',
@@ -405,6 +501,31 @@ const zhHant = {
     close: '關閉',
   },
   assistant: {
+    approvalMode: {
+      label: '審批模式',
+      current: '審批模式：{{mode}}',
+      default: '預設',
+      scopeHint: '對目前對話生效，新對話會沿用你上次的選擇。',
+      auto: '自動',
+      autoDescription:
+        '自動執行所有步驟（包括修改），只在需要你決策方案時停下。',
+      pre_approval: '預先審批',
+      pre_approvalDescription: '每次修改前先徵求同意，危險操作需要再次確認。',
+      checkpoint: '檢查點',
+      checkpointDescription:
+        '先由你批准計畫。計畫內的修改自動執行，危險或計畫外的步驟會停下等你。',
+      unsupported: '目前伺服器尚不支援審批模式。',
+      saveFailed: '切換審批模式失敗。',
+      autoApproved: '已自動執行',
+      autoApprovedHint: '依審批模式未經詢問直接執行。',
+      confirmDangerous: '我了解此操作有危險，且可能無法復原。',
+      planTitle: '確認這個計畫',
+      planHint:
+        '核准後，計畫內的修改會自動執行；危險或計畫外的操作仍會暫停等你確認。',
+      outsidePlanTitle: '計畫外的步驟需要確認',
+      outsidePlanHint:
+        '計畫內的修改已自動執行。下面的步驟不在已核准的計畫中或有危險，需要你再次確認。',
+    },
     feedback: {
       up: '有幫助',
       down: '沒幫助',
@@ -418,6 +539,8 @@ const zhHant = {
       title: '助手沙盒',
       about:
         '助手在這裡執行程式碼、處理檔案、寫外掛。整個工作區共用一個，檔案和裝過的相依套件會一直保留，成員之間看得到彼此的檔案。',
+      aboutEphemeral:
+        '雲端的助手沙盒是臨時的：閒置約 5 分鐘後會清空，裡面的檔案和裝過的依賴不會保留。需要留下的結果，請讓助手匯出成檔案。',
       enabled: '啟用',
       network: '允許連網',
       usage: '已用空間',
@@ -429,6 +552,7 @@ const zhHant = {
       fileGone: '檔案已過期或無法下載，可以讓助手重新匯出。',
       states: {
         running: '執行中',
+        ephemeral: '可用（臨時）',
         awake: '就緒',
         asleep: '休眠',
         empty: '未使用',
@@ -607,6 +731,15 @@ const zhHant = {
       '所選模型的存取權限不足。請檢查權限或切換模型後重試。',
     modelQuotaExceeded:
       '所選模型的額度不足以完成本次請求。請儲值或切換模型後重試。',
+    quotaTitle: '積分不足',
+    quotaLangBotModels:
+      'LangBot Models 積分不足以完成本次請求。儲值後可繼續，也可以換成自己接入的模型。',
+    quotaLangBotModelsMember:
+      'LangBot Models 積分不足以完成本次請求。積分由工作區擁有者的 LangBot 帳號支付，請聯絡擁有者儲值，或切換到其他模型。',
+    quotaOwnModel:
+      '所選模型的服務商回報額度不足。請到該服務商檢查餘額，或切換到其他模型。',
+    quotaTopUp: '儲值',
+    quotaModelSettings: '模型設定',
     modelRequestFailed: '所選模型請求失敗。請檢查模型服務或切換模型後重試。',
     error:
       '本輪未完成。請先檢查資源和操作結果，再傳訊息繼續；系統不會自動重試變更。',
@@ -1558,7 +1691,7 @@ const zhHant = {
     },
     langbotModels: 'LangBot 模型',
     spaceTrialTooltip:
-      '免費試用積分已就緒！使用 LangBot 帳號登入即可零設定使用雲端模型。',
+      '免費試用點數已就緒！透過 LangBot 帳號登入即可零設定使用雲端模型，點數也可用於聯網搜尋。',
     unlockModels: '登入以使用',
     editProvider: '編輯供應商',
     addProvider: '新增供應商',
@@ -1820,18 +1953,27 @@ const zhHant = {
           wait: '等待',
         },
         long: {
-          title: '長文本',
-          none: '不處理',
+          title: '訊息轉換',
+          none: '不轉換',
           summary: '超過 {{threshold}} 字時{{strategy}}',
+          summaryAll: '所有文字回覆{{strategy}}',
           when: '超過',
-          chars: '字時',
+          chars: '字時轉換',
+          zeroMeansAll: '填 0 表示所有文字回覆都轉換',
           strategy: {
-            none: '不處理',
-            forward: '轉為合併轉發',
+            none: '不轉換',
             image: '轉為圖片',
+            html: 'HTML 範本渲染',
+            forward: '轉為合併轉發',
           },
-          font: '圖片字型路徑',
-          fontPlaceholder: '留空使用預設字型',
+          hint: {
+            image:
+              '把回覆的 Markdown 渲染成卡片圖片，使用工作區設定裡的渲染服務',
+            html: '用 HTML 範本把回覆渲染成圖片，可以換成自己的範本',
+            forward: '轉為合併轉發訊息，部分平台不支援',
+          },
+          font: '備用字型路徑',
+          fontPlaceholder: '渲染服務無法使用時用於內建繪製，留空使用預設字型',
         },
         errors: {
           title: '出錯時',
@@ -4009,10 +4151,10 @@ const zhHant = {
     adminAccountNote: '您在此處初始化使用的帳號將作為管理員帳號',
     register: '註冊',
     initWithSpace: '透過 LangBot 帳號初始化',
-    spaceRecommended: '推薦：使用官方提供的穩定模型 API 和雲服務',
+    spaceRecommended: '推薦：使用官方模型 API、聯網搜尋等雲端服務',
     spaceInfoTip1: 'Space 提供統一的帳戶鑑權服務，不會上傳您的任何敏感資訊。',
     spaceInfoTip2:
-      '使用 LangBot 帳號登入可使用 LangBot Models 等雲服務，您將會獲得一定的免費模型調用額度幫助您快速起步。',
+      '使用 LangBot 帳號登入後，可以用點數呼叫 LangBot Models 和聯網搜尋，並獲得一定的免費點數協助你快速起步。',
     spaceInfoTip3:
       '登入方式不會影響其他功能，您在任何情況下都可以配置使用其他來源的模型。',
     registerLocal: '註冊本地帳號',
@@ -4097,7 +4239,8 @@ const zhHant = {
     spaceStatus: 'LangBot 帳號',
     spaceBound: '已綁定',
     spaceNotBound: '未綁定',
-    spaceBoundDescription: '已綁定 LangBot 帳號，可使用官方模型 API 和雲服務',
+    spaceBoundDescription:
+      '已綁定 LangBot 帳號，可使用官方模型 API、聯網搜尋等雲端服務',
     bindSpace: '綁定 LangBot 帳號',
     bindSpaceDescription: '綁定後可使用官方模型 API 和雲服務',
     bindSpaceButton: '綁定',
@@ -4814,6 +4957,7 @@ const zhHant = {
   settingsDialog: {
     title: '設定',
     nav: {
+      services: '服務',
       workspace: '工作區',
       operationTrace: '操作日誌',
       alerts: '告警',
@@ -5374,6 +5518,15 @@ const zhHant = {
     retry: '重試',
     robotNameNote: '機器人名稱無法自動取得，請手動填寫。',
   },
+  zalo: {
+    connect: '連接 Zalo 私人機器人',
+    connecting: '正在連接 Zalo…',
+    scanQRCode: '請使用 Zalo 掃碼並在手機上確認。此機器人僅限掃碼者私訊。',
+    waitingForScan: '等待掃碼',
+    success: '已自動填入機器人權杖',
+    failed: '連接 Zalo 失敗',
+    retry: '重試',
+  },
   qqofficial: {
     createBinding: '一鍵掃碼綁定 QQ 機器人',
     scanQRCode: '請使用手機 QQ 掃描以下 QR Code，在「QQ 機器人助手」中授權綁定',
@@ -5419,7 +5572,7 @@ const zhHant = {
       share: '分享到範本市集',
       useTitle: '使用工作流程範本',
       useHint:
-        '將在目前工作區建立一個未啟用的工作流程，模型會自動選好，檢查後啟用即可。',
+        '將在目前工作區建立一個工作流程，模型會自動選好，檢查後綁定到機器人即可。',
       createFromTemplate: '建立工作流程',
       created: '已建立工作流程「{{name}}」',
       notFound: '範本不存在或已下架',
@@ -5489,6 +5642,7 @@ const zhHant = {
       loop: '迴圈',
       delay: '等待',
       table: '資料表',
+      convert: '訊息轉換',
     },
     stepDesc: {
       start: '這條流程什麼時候執行',
@@ -5518,6 +5672,7 @@ const zhHant = {
       loop: '對清單中的每一項各執行一次後面的步驟',
       delay: '暫停一段時間再繼續',
       table: '在資料表中新增、尋找、修改或刪除列',
+      convert: '把文字或 HTML 渲染成圖片',
     },
     picker: {
       search: '搜尋步驟',
@@ -5566,6 +5721,7 @@ const zhHant = {
       is_group: '是否群聊',
       group_id: '群 ID',
       platform: '平台',
+      image: '第一張圖片',
       images: '圖片',
       voice: '語音',
       args: '命令參數',
@@ -5952,6 +6108,18 @@ const zhHant = {
       codeHint: '在沙箱裡執行，最長 10 秒，最後 return 一個字典',
       outputs: '結果欄位',
       outputsHint: '回傳字典裡的鍵名，填了後面步驟才能插入',
+    },
+    convert: {
+      mode: '轉換方式',
+      modes: {
+        text_image: '文字轉圖片',
+        html: 'HTML 渲染',
+      },
+      inputText: '要轉換的文字',
+      inputHtml: '要渲染的 HTML',
+      hint: '結果裡的 image 可以放進「回覆訊息」的圖片；渲染失敗時 text 是原文，可以照常回覆。走 LangBot Space 時每張圖扣 0.01 點數。',
+      width: '寬度',
+      widthHint: '頁面寬度（CSS 像素），預設 800',
     },
     tts: {
       text: '要朗讀的文字',

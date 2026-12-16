@@ -220,6 +220,129 @@ def _create_onebot_bot(
     return _data(client.post('/api/v1/platform/bots', headers=headers, json=payload))['uuid']
 
 
+@pytest.fixture(scope='module')
+def render_workspace(tmp_path_factory, unused_tcp_port_factory):
+    port = unused_tcp_port_factory()
+    process = _start_langbot(tmp_path_factory.mktemp('render-workspace'), port)
+    base_url = f'http://127.0.0.1:{port}'
+    try:
+        with httpx.Client(base_url=base_url, timeout=30, trust_env=False) as client:
+            headers = _bootstrap_workspace(client, 'render-e2e@example.com')['owner_headers']
+            endpoint = '/api/v1/workspaces/current/services/render'
+            _data(
+                client.put(
+                    endpoint,
+                    headers=headers,
+                    json={'services': {'render': {'provider': 'custom', 'url': os.environ['LANGBOT_TEST_RENDER_URL']}}},
+                )
+            )
+            assert _data(client.post(endpoint + '/test', headers=headers))['ok']
+            yield client, base_url, headers
+    finally:
+        process.stop()
+
+
+@pytest.mark.skipif(not os.getenv('LANGBOT_TEST_RENDER_URL'), reason='needs a local renderer')
+@pytest.mark.parametrize('convert_node', [False, True], ids=['bot-policy', 'workflow-convert'])
+@pytest.mark.parametrize('fixed_height', [False, True], ids=['normal', 'fixed-height'])
+def test_renderer_onebot_image(render_workspace, convert_node, tmp_path, fixed_height):
+    import base64
+    from io import BytesIO
+    from PIL import Image
+
+    client, workflow_base_url, headers = render_workspace
+    nodes = [_node('start', 'start')]
+    template = '<main style="height:12000px">{{ content }}</main>' if fixed_height else '<main>{{ content }}</main>'
+    if convert_node:
+        nodes += [
+            _node('card', 'convert', mode='html', input='<p>Workflow QA</p>', template=template),
+            _node('reply', 'reply', content=[{'type': 'image', 'ref': '{{ card.image }}'}]),
+        ]
+    else:
+        nodes.append(_node('reply', 'reply', text='甲乙' if fixed_height else 'Message policy QA'))
+    graph = {
+        'nodes': nodes,
+        'edges': [{'from': first['id'], 'to': second['id']} for first, second in zip(nodes, nodes[1:])],
+    }
+    flow = _data(client.post(WORKFLOWS, headers=headers, json={'name': 'Render QA', 'graph': graph}))
+    assert not flow['issues'], flow['issues']
+    policy = (
+        {}
+        if convert_node
+        else {
+            'output': {
+                'message-conversion': {
+                    'strategy': 'html',
+                    'template': template,
+                }
+            }
+        }
+    )
+    token = secrets.token_urlsafe(24)
+    bot = _create_onebot_bot(
+        client,
+        headers,
+        name='Render QA',
+        self_id='42',
+        access_token=token,
+        event_bindings=[
+            {
+                'id': 'render',
+                'event_pattern': 'message.received',
+                'target_type': 'workflow',
+                'target_uuid': flow['workflow']['uuid'],
+                'enabled': True,
+                'priority': 0,
+                'policy': policy,
+            }
+        ],
+    )
+
+    async def drive():
+        async with _onebot_peer(workflow_base_url, bot, token, '42') as peer:
+            await peer.emit(peer.message('private', 'friend'))
+            async with (
+                httpx.AsyncClient(base_url=workflow_base_url, headers=headers, trust_env=False) as observer,
+                asyncio.timeout(60),
+            ):
+                while True:
+                    executions = _data(await observer.get(f'{WORKFLOWS}/{flow["workflow"]["uuid"]}/executions'))
+                    if any(row['status'] == 'completed' for row in executions['executions']):
+                        break
+                    await asyncio.sleep(0.1)
+            if fixed_height and convert_node:
+                item = await _wait_peer_text(peer, '<p>Workflow QA</p>', timeout=60)
+                assert any(
+                    part['type'] == 'text' and part['data']['text'] == '<p>Workflow QA</p>'
+                    for part in item['params']['message']
+                )
+                return
+            item = await _wait_peer_text(peer, '' if fixed_height else 'base64://', timeout=60)
+            parts = item['params']['message']
+            if fixed_height and any(part['type'] == 'text' for part in parts):
+                assert [part['data']['text'] for part in parts if part['type'] == 'text'] == ['甲乙']
+                return
+            data = next(part['data']['file'] for part in parts if part['type'] == 'image')
+            raw = base64.b64decode(data.removeprefix('base64://'))
+            with Image.open(BytesIO(raw)) as picture:
+                assert picture.width == (800 if fixed_height else 1600)
+                if fixed_height:
+                    from PIL import ImageChops
+
+                    gray = picture.convert('L')
+                    first = gray.crop((20, 30, 52, 90))
+                    second = gray.crop((52, 30, 84, 90))
+                    assert first.getextrema()[0] < 255 and second.getextrema()[0] < 255
+                    assert ImageChops.difference(first, second).getbbox()
+            (tmp_path / 'reply.png').write_bytes(raw)
+
+    try:
+        asyncio.run(drive())
+    finally:
+        _data(client.delete(f'/api/v1/platform/bots/{bot}', headers=headers))
+        _data(client.delete(f'{WORKFLOWS}/{flow["workflow"]["uuid"]}', headers=headers))
+
+
 def _wait_schedule_terminal_run(
     client: httpx.Client,
     headers: dict[str, str],
@@ -687,12 +810,6 @@ def test_workflow_command_and_webhook_triggers(
                     assert ok['status'] == 'completed', ok
                     await _wait_peer_text(peer, 'hook Release 1.0', actions=('send_group_msg', 'send_msg'))
 
-                    # Disabling the workflow immediately turns off its webhook endpoint.
-                    _data(await aclient.put(f'{WORKFLOWS}/{hook_uuid}', headers=owner, json={'is_enabled': False}))
-                    assert (
-                        await aclient.post(f'{hook_path}/{hook_secret}', json={'title': 'After disable'})
-                    ).status_code == 404
-
         asyncio.run(_drive())
     finally:
         for wf_uuid in created_workflows:
@@ -785,17 +902,7 @@ def test_workflow_schedule_trigger_bridge_e2e(
         wf_execs = _data(client.get(f'{WORKFLOWS}/{bot_wf_uuid}/executions', headers=owner))['executions']
         assert any(row['status'] == 'completed' and row['trigger'] == 'schedule' for row in wf_execs), wf_execs
 
-        # Disabling archives the projected schedule; re-enabling reactivates it; deleting archives it.
-        _data(client.put(f'{WORKFLOWS}/{bot_wf_uuid}', headers=owner, json={'is_enabled': False}))
-        active_ids = {row['uuid'] for row in _data(client.get(SCHEDULES, headers=owner))['schedules']}
-        assert schedule_uuid not in active_ids
-        archived = _data(client.get(f'{SCHEDULES}/{schedule_uuid}', headers=owner))
-        assert archived['status'] == 'archived', archived
-
-        _data(client.put(f'{WORKFLOWS}/{bot_wf_uuid}', headers=owner, json={'is_enabled': True}))
-        reactivated = _data(client.get(f'{SCHEDULES}/{schedule_uuid}', headers=owner))
-        assert reactivated['status'] == 'active', reactivated
-
+        # Deleting the workflow archives its projected schedule.
         _data(client.delete(f'{WORKFLOWS}/{bot_wf_uuid}', headers=owner))
         bot_wf_uuid = None
         after_delete = _data(client.get(f'{SCHEDULES}/{schedule_uuid}', headers=owner))

@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from langbot.pkg.entity.persistence.plugin import PluginSetting
@@ -5,11 +7,11 @@ from langbot.pkg.entity.persistence.plugin import PluginSetting
 
 @pytest.fixture
 def installed_legacy_plugin(monkeypatch):
-    async def load_installation(application, workspace_uuid, installation_uuid):
+    async def load_installation(application, workspace_uuid, installation_uuid, *, enabled_only=False):
         setting = application.test_plugin_installation
         assert setting.workspace_uuid == workspace_uuid
         assert setting.installation_uuid == installation_uuid
-        return setting
+        return SimpleNamespace(enabled=setting.enabled) if enabled_only else setting
 
     monkeypatch.setattr('langbot.pkg.api.application.plugin_permissions.load_installation', load_installation)
 

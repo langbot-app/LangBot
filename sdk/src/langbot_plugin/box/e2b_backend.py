@@ -20,9 +20,21 @@ import httpx
 
 from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
-from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
-from .errors import BoxError, BoxSessionNotFoundError, BoxValidationError
-from .e2b_recovery import E2BCreateRejected, MANAGED_OWNER, managed_sandbox_states
+from .backend import MeteredSandboxBackend, _MAX_RAW_OUTPUT_BYTES
+from .errors import (
+    BoxAdmissionError,
+    BoxError,
+    BoxSessionNotFoundError,
+    BoxValidationError,
+)
+from .facts import BoundedCounter
+from .e2b_recovery import (
+    E2BCreateBusy,
+    E2BCreateRejected,
+    E2BCreateUnconfirmed,
+    MANAGED_OWNER,
+    managed_sandbox_states,
+)
 from .models import (
     ARTIFACT_MOUNT_ROOT,
     BoxExecutionResult,
@@ -169,7 +181,7 @@ def _drop_shield_exception_log(operation: "asyncio.Future") -> None:
         operation.remove_done_callback(logger)
 
 
-class E2BSandboxBackend(BaseSandboxBackend):
+class E2BSandboxBackend(MeteredSandboxBackend):
     """E2B/CubeSandbox sandbox backend.
 
     Supports both E2B cloud service and self-hosted CubeSandbox.
@@ -180,6 +192,8 @@ class E2BSandboxBackend(BaseSandboxBackend):
 
     content_addressed_mounts = True
     name = "e2b"
+    uses_runtime_directory = False
+    resource_limits = {"workspace_quota_mb": True}
     strict_readiness_checks = ("sdk_available",)
 
     def __init__(
@@ -194,6 +208,31 @@ class E2BSandboxBackend(BaseSandboxBackend):
         self._sandbox_url: str | None = None
         self._template: str | None = None
         self._config_from_langbot: dict = {}
+        self.event_counts = BoundedCounter()
+
+    def session_spec(self, spec: BoxSpec) -> BoxSpec:
+        return spec.model_copy(
+            update={"host_path": None, "host_path_mode": BoxHostMountMode.NONE}
+        )
+
+    def prepare_session(
+        self, spec: BoxSpec, *, default_idle_sec: int, managed_grace_sec: int | None
+    ) -> tuple[BoxSpec, int | None]:
+        prepared = self.session_spec(spec)
+        idle = spec.idle_ttl_sec
+        if (
+            spec.credential_source == "platform"
+            and not spec.durable_workspace
+            and idle is None
+            and default_idle_sec > 0
+        ):
+            # The provider clock starts before the command. Runtime idle time
+            # starts after it, so keep one command and one reaper cycle in reserve.
+            prepared.idle_ttl_sec = default_idle_sec
+            if managed_grace_sec is not None:
+                idle = default_idle_sec
+                prepared.idle_ttl_sec = min(86400, idle + managed_grace_sec)
+        return prepared, idle
 
     def configure(self, config: dict) -> None:
         """Apply configuration from LangBot config.yaml.
@@ -679,6 +718,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 f"Cannot resume managed E2B sandbox ({type(exc).__name__})"
             ) from None
         finally:
+            self.event_counts.add(f"resume.{outcome}")
             self.logger.info(
                 "box_e2b_resume sandbox_ref=%s session_ref=%s outcome=%s "
                 "provider_timeout_sec=%s idle_sec=%.1f resume_ms=%.1f",
@@ -794,6 +834,16 @@ class E2BSandboxBackend(BaseSandboxBackend):
             # A rejected credential cannot list sandboxes either. Enqueuing
             # it would permanently occupy this workspace's only slot.
             rejected = (400, 401, 403, 404, 405, 422, 429)
+            if MANAGED_OWNER in metadata:
+                status = self._provider_status(exc)
+                if status == 429 or isinstance(
+                    exc, (httpx.ConnectError, httpx.ConnectTimeout)
+                ):
+                    raise E2BCreateBusy(message) from None
+                if (status is not None and 500 <= status <= 599) or isinstance(
+                    exc, (httpx.TransportError, ConnectionError, TimeoutError)
+                ):
+                    raise E2BCreateUnconfirmed(message) from None
             if MANAGED_OWNER in metadata and self._provider_status(exc) in rejected:
                 raise E2BCreateRejected(message) from None
             raise BoxError(message) from None
@@ -1147,6 +1197,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
                     if session.session_generation
                     else None
                 )
+                self.event_counts.add(f"command.{outcome}")
                 self.logger.info(
                     f"box_e2b_command sandbox_ref={sandbox_ref} session_ref={session_ref} "
                     f"timeout_sec={spec.timeout_sec} outcome={outcome} exit_code={exit_code} "
@@ -1882,6 +1933,15 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             raise BoxError(
                 f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"
             ) from None
+
+    def validate_platform_connection(self, spec: BoxSpec) -> None:
+        if spec.e2b_config is None:
+            raise BoxAdmissionError("Platform usage requires an E2B connection")
+
+    def billing_template(self, spec: BoxSpec, session: BoxSessionInfo) -> str:
+        if spec.e2b_config and spec.e2b_config.template:
+            return spec.e2b_config.template
+        return session.image
 
     async def confirm_platform_allocation(self, session: BoxSessionInfo) -> bool:
         """Only attest running time for the requested, provider-confirmed size."""

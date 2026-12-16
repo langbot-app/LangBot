@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from contextlib import contextmanager
 from langbot_plugin.runtime.io import connection
 from langbot_plugin.entities.io.req import ActionRequest
+from langbot_plugin.utils import perf
 from langbot_plugin.utils.log import log_scope, trace_id
 from langbot_plugin.entities.io.context import (
     ActionEnvelopeContext,
@@ -42,7 +43,14 @@ from langbot_plugin.entities.io.errors import (
     ActionCallTimeoutError,
     ActionCallError,
 )
-from langbot_plugin.entities.io.actions.enums import ActionType, CommonAction
+from langbot_plugin.entities.io.actions.enums import (
+    ActionType,
+    CommonAction,
+    LangBotToRuntimeAction,
+    PluginToRuntimeAction,
+    RuntimeToLangBotAction,
+    RuntimeToPluginAction,
+)
 from langbot_plugin.runtime.security import (
     PLUGIN_FILE_STORAGE_DIR_ENV,
     PLUGIN_RUNTIME_PROFILE_ENV,
@@ -58,6 +66,52 @@ from langbot_plugin.runtime.bounded_executor import (
 logger = logging.getLogger(__name__)
 _ORIGINAL_ASYNCIO_TO_THREAD = asyncio.to_thread
 
+_RPC_ACTIONS = frozenset(
+    action.value
+    for actions in (
+        CommonAction,
+        LangBotToRuntimeAction,
+        PluginToRuntimeAction,
+        RuntimeToLangBotAction,
+        RuntimeToPluginAction,
+    )
+    for action in actions
+)
+
+
+def _rpc_operation(action: str) -> str:
+    """Only protocol-defined labels may enter the diagnostic file."""
+    if action in _RPC_ACTIONS:
+        return action
+    if action.startswith("box_"):
+        # Box's client imports Handler during initialization.
+        from langbot_plugin.box.actions import LangBotToBoxAction
+
+        try:
+            return LangBotToBoxAction(action).value
+        except ValueError:
+            pass
+    return "other"
+
+
+def _perf_run(data, action):
+    if action == LangBotToRuntimeAction.RUN_RUNNER.value and isinstance(data, dict):
+        data = data.get("context")
+    run_id = data.get("run_id") if isinstance(data, dict) else None
+    return run_id if isinstance(run_id, str) and 0 < len(run_id) <= 255 else None
+
+
+def _rpc_span(name: str, request: ActionRequest):
+    if not perf.enabled():
+        return contextlib.nullcontext()
+    return perf.span(
+        name,
+        rpc_id=request.seq_id,
+        operation=_rpc_operation(request.action),
+        run_id=_perf_run(request.data, request.action),
+    )
+
+
 FILE_STORAGE_DIR = "data/temp/lbp"
 SHARED_WORKER_FILE_STORAGE_DIR = "/tmp/lbp-rpc"
 FILE_CHUNK_LENGTH = 1024 * 16  # 16KB
@@ -71,6 +125,7 @@ _BINARY_FILE_CHUNK_MAGIC = b"LBF1"
 _MAX_BINARY_FILE_CHUNK_HEADER_BYTES = 64 * 1024
 MAX_INFLIGHT_ACTIONS = 128
 MAX_RESERVED_ACTIONS = 4
+_INLINE_MESSAGE_BYTES = 4096
 MAX_STREAM_QUEUE_SIZE = 128
 STREAM_WINDOW = 8
 MAX_STREAM_FRAME_BYTES = 1024 * 1024
@@ -88,6 +143,43 @@ _TRANSFER_OWNER_DIR = ".transfer-owners"
 _TRANSFER_LOCKS_GUARD = threading.Lock()
 _TRANSFER_LOCKS: dict[tuple[str, str], tuple[threading.RLock, int]] = {}
 _ACTIVE_TRANSFER_HANDLERS: dict[tuple[str, str], weakref.ReferenceType[Any]] = {}
+
+
+def _inline_budget(value: Any, remaining: int, depth: int = 8) -> int:
+    """Conservatively bound both JSON bytes and work before running a serializer."""
+    # Charge every node for separators and traversal, even empty containers.
+    remaining -= 12
+    if remaining < 0 or depth == 0:
+        return -1
+    kind = type(value)
+    if value is None or kind is bool:
+        return remaining
+    if kind is str:
+        if len(value) > remaining:
+            return -1
+        return remaining - len(json.encoder.encode_basestring_ascii(value))
+    if kind is float or (kind is int and value.bit_length() <= 63):
+        return remaining - 24
+    if kind is ChunkStatus:
+        return remaining - 12
+    if kind is not list and kind is not dict:
+        return -1
+    if len(value) * 12 > remaining:
+        return -1
+    if kind is dict:
+        for key, item in value.items():
+            if type(key) is not str:
+                return -1
+            remaining = _inline_budget(key, remaining, depth - 1)
+            remaining = _inline_budget(item, remaining, depth - 1)
+            if remaining < 0:
+                return -1
+    else:
+        for item in value:
+            remaining = _inline_budget(item, remaining, depth - 1)
+            if remaining < 0:
+                return -1
+    return remaining
 
 
 class _StreamQueue(asyncio.Queue):
@@ -790,6 +882,7 @@ class Handler(abc.ABC):
 
     seq_id_index: int = 0
     supports_log_trace: bool = False
+    inline_small_messages: bool = False
 
     _disconnect_callback: Callable[[Handler], Coroutine[Any, Any, bool]] | None
 
@@ -818,6 +911,9 @@ class Handler(abc.ABC):
         self.requests_total = 0
         self.resp_waiters = {}
         self.resp_queues = {}
+        # Response frames carry no trace field. Remember only the caller's
+        # trace while the request is pending on this connection.
+        self._rpc_traces: dict[int, tuple[str, str | None]] = {}
         self._stream_senders: dict[int, _StreamSender] = {}
         self._stream_contexts: dict[int, ActionEnvelopeContext | None] = {}
         self._stream_cancellations: dict[int, asyncio.Task] = {}
@@ -985,6 +1081,7 @@ class Handler(abc.ABC):
             can_request_cancel = (
                 target is not None
                 and target is not current
+                and not target.done()
                 and (not target_context_known or target_context == request_context)
             )
             if can_request_cancel:
@@ -1028,13 +1125,25 @@ class Handler(abc.ABC):
         action_context: ActionEnvelopeContext | None = None,
         blocking_scope: str | None = None,
     ) -> str:
-        """Serialize protocol JSON outside the shared event loop."""
+        """Offload serialization unless a plain Core reply has bounded work."""
 
         serialize = lambda: json.dumps(  # noqa: E731
             payload.model_dump() if hasattr(payload, "model_dump") else payload
         )
         if blocking_scope == TRANSPORT_CONTROL_SCOPE:
             return await run_transport_control_work(serialize)
+        if (
+            self.inline_small_messages
+            and type(payload) is ActionResponse
+            and _inline_budget(vars(payload), _INLINE_MESSAGE_BYTES) >= 0
+        ):
+            started = perf.start()
+            encoded = serialize()
+            if started:
+                perf.record("rpc.encode_inline", started, rpc_id=payload.seq_id)
+            # A stream producer and a writable socket might never suspend.
+            await asyncio.sleep(0)
+            return encoded
         with blocking_work_scope(
             blocking_scope or self._message_blocking_scope(action_context),
         ):
@@ -1137,11 +1246,13 @@ class Handler(abc.ABC):
         with blocking_work_scope(
             blocking_scope or self._message_blocking_scope(action_context),
         ):
-            encoded = await self._encode_message(
-                payload,
-                action_context=action_context,
-                blocking_scope=blocking_scope,
-            )
+            rpc_id = getattr(payload, "seq_id", None)
+            with perf.span("rpc.encode", rpc_id=rpc_id):
+                encoded = await self._encode_message(
+                    payload,
+                    action_context=action_context,
+                    blocking_scope=blocking_scope,
+                )
             if (
                 isinstance(payload, ActionResponse)
                 and payload.stream_index is not None
@@ -1151,7 +1262,8 @@ class Handler(abc.ABC):
                     f"Streaming response exceeds frame byte limit ({MAX_STREAM_FRAME_BYTES} bytes). "
                     "Return smaller chunks or pass attachments by reference instead of inline base64."
                 )
-            await self.conn.send(encoded)
+            with perf.span("rpc.send", rpc_id=rpc_id):
+                await self.conn.send(encoded)
 
     async def _format_protocol_error(
         self,
@@ -1182,8 +1294,14 @@ class Handler(abc.ABC):
 
     async def run(self) -> None:
         disconnect_error = ConnectionClosedError("Connection closed")
+        inline = False
         try:
             while True:
+                # Buffered WebSocket reads may complete without yielding. Give
+                # action tasks and other sockets a turn even on malformed input.
+                if inline:
+                    inline = False
+                    await asyncio.sleep(0)
                 try:
                     message = await self.conn.receive()
                 except ConnectionClosedError as exc:
@@ -1204,6 +1322,7 @@ class Handler(abc.ABC):
                 if message is None:
                     continue
 
+                decode_started = perf.start()
                 if isinstance(message, (bytes, bytearray)):
                     control_candidate = False
                     try:
@@ -1245,9 +1364,18 @@ class Handler(abc.ABC):
                                 json.loads,
                                 message,
                             )
+                        elif (
+                            self.inline_small_messages
+                            and len(message) <= _INLINE_MESSAGE_BYTES
+                            and message.isascii()
+                        ):
+                            # Bound both the work and the exact wire bytes. Keep
+                            # the same JSON and envelope checks on both paths.
+                            inline = True
+                            req_data = json.loads(message)
                         else:
                             req_data = await self._decode_message(message)
-                    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                    except (TypeError, ValueError, RecursionError) as exc:
                         logger.warning("Ignored malformed runtime message: %s", exc)
                         continue
                 if not isinstance(req_data, dict):
@@ -1258,9 +1386,48 @@ class Handler(abc.ABC):
                 if type(seq_id) is not int:
                     logger.warning("Ignored runtime message without an integer seq_id")
                     continue
+                if decode_started:
+                    trace, run_id = (
+                        self._rpc_traces.get(seq_id, (None, None))
+                        if "code" in req_data
+                        else (
+                            req_data.get("log_trace_id"),
+                            _perf_run(req_data.get("data"), req_data.get("action")),
+                        )
+                    )
+                    if not isinstance(trace, str) or not re.fullmatch(
+                        r"Y-[0-9a-f]{16}", trace
+                    ):
+                        trace = None
+                    if trace or run_id:
+                        perf.record(
+                            "rpc.decode",
+                            decode_started,
+                            trace_id=trace,
+                            rpc_id=seq_id,
+                            run_id=run_id,
+                        )
+                        timing = getattr(self.conn, "last_receive_timing", None)
+                        if isinstance(timing, tuple) and len(timing) == 2:
+                            perf.record(
+                                "rpc.receive_queue",
+                                timing[0],
+                                finished_ns=timing[1],
+                                trace_id=trace,
+                                rpc_id=seq_id,
+                                run_id=run_id,
+                                operation="response"
+                                if "code" in req_data
+                                else "request",
+                            )
                 if "code" in req_data:
                     await self._route_response(
-                        seq_id, req_data, wire_size=len(message.encode("utf-8"))
+                        seq_id,
+                        req_data,
+                        wire_size=len(message)
+                        if inline
+                        else len(message.encode("utf-8")),
+                        inline=inline,
                     )
                     continue
 
@@ -1299,6 +1466,8 @@ class Handler(abc.ABC):
                 task = asyncio.create_task(
                     self._handle_action(
                         req_data,
+                        inline=inline,
+                        dispatched_at=perf.start(),
                         control_scope=(
                             TRANSPORT_CONTROL_SCOPE
                             if control_candidate and effective_registration
@@ -1357,12 +1526,18 @@ class Handler(abc.ABC):
                 await self._cleanup_owned_transfers(close_root=True)
 
     async def _route_response(
-        self, seq_id: int, req_data: dict[str, Any], *, wire_size: int | None = None
+        self,
+        seq_id: int,
+        req_data: dict[str, Any],
+        *,
+        wire_size: int | None = None,
+        inline: bool = False,
     ) -> None:
         try:
-            response = await self._validate_message_model(
-                ActionResponse,
-                req_data,
+            response = (
+                ActionResponse.model_validate(req_data)
+                if inline
+                else await self._validate_message_model(ActionResponse, req_data)
             )
         except Exception as exc:
             logger.warning(
@@ -1408,19 +1583,25 @@ class Handler(abc.ABC):
                         self._cancel_peer_action(seq_id, self._stream_contexts[seq_id])
                     )
 
+    def _record_action_failure(self, action_name: str, exc: BaseException) -> None:
+        """Hook for subclasses that keep aggregate failure counters."""
+
     async def _handle_action(
         self,
         req_data: dict[str, Any],
         *,
         control_scope: str | None = None,
+        inline: bool = False,
+        dispatched_at: int = 0,
     ) -> None:
+        started = perf.start() if dispatched_at else 0
         seq_id = req_data.get("seq_id", -1)
         action_name = str(req_data.get("action", ""))
         context_token = None
         try:
             request = (
                 ActionRequest.model_validate(req_data)
-                if control_scope == TRANSPORT_CONTROL_SCOPE
+                if inline or control_scope == TRANSPORT_CONTROL_SCOPE
                 else await self._validate_message_model(ActionRequest, req_data)
             )
             action_name = request.action
@@ -1431,13 +1612,34 @@ class Handler(abc.ABC):
                 action_name,
                 request.context,
             )
+            if started:
+                validated = perf.start()
+                run_id = _perf_run(request.data, action_name)
+                for name, begin, finish in (
+                    ("rpc.dispatch_wait", dispatched_at, started),
+                    ("rpc.request_validate", started, validated),
+                ):
+                    perf.record(
+                        name,
+                        begin,
+                        finished_ns=finish,
+                        trace_id=request.log_trace_id,
+                        run_id=run_id,
+                        rpc_id=seq_id,
+                    )
             context_token = self._current_action_context.set(action_context)
             current_task = asyncio.current_task()
             if current_task is not None:
                 self._action_task_contexts[current_task] = action_context
-                pending_context = self._pending_action_cancellations.get(current_task)
-                if pending_context is not None and pending_context != action_context:
-                    self._pending_action_cancellations.pop(current_task, None)
+                if current_task in self._pending_action_cancellations:
+                    pending_context = self._pending_action_cancellations[current_task]
+                    if pending_context != action_context:
+                        self._pending_action_cancellations.pop(current_task)
+                    elif self.inline_small_messages:
+                        # A small cancel can overtake an offloaded request.
+                        # Compare the validated contexts before running any
+                        # business code. CLI slot handlers retain their fence.
+                        raise asyncio.CancelledError
 
             from langbot_plugin.api.proxies.invocation import (
                 AUDIT_CORRELATION_FIELD,
@@ -1453,6 +1655,7 @@ class Handler(abc.ABC):
                     request.data.pop(AUDIT_CORRELATION_FIELD, None)
                 ),
                 self.action_invocation_scope(action_name, action_context),
+                _rpc_span("rpc.server", request),
             ):
                 if not action_name.startswith("__"):
                     logger.debug("[Action] %s", action_name)
@@ -1482,7 +1685,10 @@ class Handler(abc.ABC):
                                         >= STREAM_WINDOW
                                     ):
                                         sender.ready.clear()
-                                        await sender.ready.wait()
+                                        with perf.span(
+                                            "rpc.credit_wait", rpc_id=seq_id
+                                        ):
+                                            await sender.ready.wait()
                                 try:
                                     chunk = await anext(response)
                                 except StopAsyncIteration:
@@ -1510,6 +1716,7 @@ class Handler(abc.ABC):
                 action_name or "<unknown>",
                 exc.__class__.__name__,
             )
+            self._record_action_failure(action_name or "<unknown>", exc)
             if control_scope == TRANSPORT_CONTROL_SCOPE:
                 message = str(exc)
                 if len(message) > MAX_PROTOCOL_ERROR_CHARS:
@@ -1584,6 +1791,7 @@ class Handler(abc.ABC):
         seq_id: int | None = None,
     ) -> None:
         self._action_tasks.discard(task)
+        self._pending_action_cancellations.pop(task, None)
         self._reserved_action_tasks.discard(task)
         self._stream_ack_tasks.discard(task)
         if seq_id is not None and self._action_tasks_by_seq.get(seq_id) is task:
@@ -1662,12 +1870,13 @@ class Handler(abc.ABC):
             self._outbound_action_data(data),
             self.resolve_outbound_action_context(action_context),
         )
-        return await self._call_action_request(
-            request,
-            timeout,
-            invocation=invocation,
-            cancel_peer_on_cancel=cancel_peer_on_cancel,
-        )
+        with _rpc_span("rpc.client", request):
+            return await self._call_action_request(
+                request,
+                timeout,
+                invocation=invocation,
+                cancel_peer_on_cancel=cancel_peer_on_cancel,
+            )
 
     async def _call_action_request(
         self,
@@ -1684,6 +1893,11 @@ class Handler(abc.ABC):
             raise self._close_error or ConnectionClosedError("Connection closed")
         future = asyncio.get_running_loop().create_future()
         self.resp_waiters[this_seq_id] = future
+        if perf.enabled():
+            self._rpc_traces[this_seq_id] = (
+                trace_id.get(),
+                _perf_run(request.data, request.action),
+            )
         try:
             if invocation is not None:
                 invocation.require_active()
@@ -1691,7 +1905,8 @@ class Handler(abc.ABC):
                 request,
                 action_context=resolved_context,
             )
-            response = await asyncio.wait_for(future, timeout)
+            with perf.span("rpc.wait", rpc_id=this_seq_id):
+                response = await asyncio.wait_for(future, timeout)
             if invocation is not None:
                 invocation.require_active()
             if response.code != 0:
@@ -1712,6 +1927,7 @@ class Handler(abc.ABC):
         except Exception as e:
             raise ActionCallError(f"{e.__class__.__name__}: {str(e)}")
         finally:
+            self._rpc_traces.pop(this_seq_id, None)
             if this_seq_id in self.resp_waiters:
                 del self.resp_waiters[this_seq_id]
             if this_seq_id in self.resp_queues:
@@ -1791,6 +2007,15 @@ class Handler(abc.ABC):
         queue = _StreamQueue()
         self.resp_queues[this_seq_id] = queue
         self._stream_contexts[this_seq_id] = resolved_context
+        # Streaming lifetime includes consumer time. Measure queue waits
+        # separately and never leave a span context open across a yield.
+        stream_started = perf.start()
+        if stream_started:
+            self._rpc_traces[this_seq_id] = (
+                trace_id.get(),
+                _perf_run(request.data, request.action),
+            )
+        outcome = "error"
         completed = False
         consumed = 0
         try:
@@ -1802,7 +2027,8 @@ class Handler(abc.ABC):
             )
             while True:
                 try:
-                    response = await asyncio.wait_for(queue.get(), timeout)
+                    with perf.span("rpc.wait", rpc_id=this_seq_id):
+                        response = await asyncio.wait_for(queue.get(), timeout)
                     if invocation is not None:
                         invocation.require_active()
                     if isinstance(response, BaseException):
@@ -1831,6 +2057,7 @@ class Handler(abc.ABC):
                             )
                     elif response.chunk_status == ChunkStatus.END:
                         completed = True
+                        outcome = "ok"
                         break
                 except asyncio.CancelledError:
                     raise
@@ -1844,7 +2071,21 @@ class Handler(abc.ABC):
                     raise
                 except Exception as e:
                     raise ActionCallError(f"{e.__class__.__name__}: {str(e)}")
+        except (GeneratorExit, asyncio.CancelledError):
+            outcome = "cancelled"
+            raise
         finally:
+            if stream_started:
+                trace, run_id = self._rpc_traces.pop(this_seq_id, (None, None))
+                perf.record(
+                    "rpc.stream",
+                    stream_started,
+                    trace_id=trace,
+                    run_id=run_id,
+                    rpc_id=this_seq_id,
+                    operation=_rpc_operation(request.action),
+                    outcome=outcome,
+                )
             if this_seq_id in self.resp_queues:
                 del self.resp_queues[this_seq_id]
             stream_connected = this_seq_id in self._stream_contexts

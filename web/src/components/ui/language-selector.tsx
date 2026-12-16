@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/select';
 import { Globe } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import i18n from '@/i18n';
+import i18n, { toSupportedLanguage } from '@/i18n';
 
 interface LanguageSelectorProps {
   className?: string;
@@ -49,12 +49,19 @@ export function LanguageSelector({
     } else if (i18n.language === 'ru' || i18n.language === 'ru-RU') {
       setCurrentLanguage('ru-RU');
       localStorage.setItem('langbot_language', 'ru-RU');
+    } else if (i18n.language === 'pt' || i18n.language === 'pt-BR') {
+      setCurrentLanguage('pt-BR');
+      localStorage.setItem('langbot_language', 'pt-BR');
     } else {
       setCurrentLanguage('en-US');
       localStorage.setItem('langbot_language', 'en-US');
     }
 
-    const savedLanguage = localStorage.getItem('langbot_language');
+    // The browser detector may have cached a raw code such as zh-CN.
+    const storedLanguage = localStorage.getItem('langbot_language');
+    const savedLanguage = storedLanguage
+      ? toSupportedLanguage(storedLanguage)
+      : null;
     if (savedLanguage) {
       // Only switch when the active language actually differs. Calling
       // i18n.changeLanguage() unconditionally on every mount emits a
@@ -70,30 +77,7 @@ export function LanguageSelector({
     } else {
       const browserLanguage = navigator.language;
       if (browserLanguage) {
-        let detectedLanguage = 'zh-Hans';
-        if (browserLanguage === 'zh-CN') {
-          detectedLanguage = 'zh-Hans';
-        } else if (browserLanguage === 'zh-TW') {
-          detectedLanguage = 'zh-Hant';
-        } else if (browserLanguage === 'ja' || browserLanguage === 'ja-JP') {
-          detectedLanguage = 'ja-JP';
-        } else if (browserLanguage === 'th' || browserLanguage === 'th-TH') {
-          detectedLanguage = 'th-TH';
-        } else if (browserLanguage === 'vi' || browserLanguage === 'vi-VN') {
-          detectedLanguage = 'vi-VN';
-        } else if (
-          browserLanguage === 'es' ||
-          browserLanguage.startsWith('es-')
-        ) {
-          detectedLanguage = 'es-ES';
-        } else if (
-          browserLanguage === 'ru' ||
-          browserLanguage.startsWith('ru-')
-        ) {
-          detectedLanguage = 'ru-RU';
-        } else {
-          detectedLanguage = 'en-US';
-        }
+        const detectedLanguage = toSupportedLanguage(browserLanguage);
         i18n.changeLanguage(detectedLanguage);
         setCurrentLanguage(detectedLanguage);
         localStorage.setItem('langbot_language', detectedLanguage);
@@ -116,7 +100,7 @@ export function LanguageSelector({
       onValueChange={handleLanguageChange}
       onOpenChange={onOpenChange}
     >
-      <SelectTrigger className={triggerClassName || 'w-[140px]'}>
+      <SelectTrigger className={triggerClassName || 'w-[150px]'}>
         <Globe className="h-4 w-4 mr-2" />
         <SelectValue placeholder={t('common.language')} />
       </SelectTrigger>
@@ -129,6 +113,7 @@ export function LanguageSelector({
         <SelectItem value="vi-VN">Tiếng Việt</SelectItem>
         <SelectItem value="es-ES">Español</SelectItem>
         <SelectItem value="ru-RU">Русский</SelectItem>
+        <SelectItem value="pt-BR">Português</SelectItem>
       </SelectContent>
     </Select>
   );

@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from langbot_plugin.box.errors import BoxValidationError
+from langbot_plugin.box.models import BoxSpec
 
 from langbot.pkg.box import assistant as assistant_module
 from langbot.pkg.box.assistant import LAST_USED_KEY, AssistantSandbox
@@ -33,6 +35,7 @@ def sandbox(monkeypatch):
     monkeypatch.setattr(assistant_module, 'upsert_workspace_metadata', upsert)
     client = SimpleNamespace(delete_durable_workspace=AsyncMock())
     box = SimpleNamespace(
+        managed_admission_required=False,
         client=client,
         _action_context=lambda execution: 'action',
         ap=SimpleNamespace(
@@ -44,7 +47,8 @@ def sandbox(monkeypatch):
     item = AssistantSandbox(box)
     item.state = AsyncMock(return_value={'state': 'ready'})
     item.describe = AsyncMock(return_value={'state': 'ready', 'exists': True})
-    item._spec = AsyncMock(return_value=('execution', 'spec'))
+    spec = BoxSpec(session_id='assistant', backend='docker', durable_workspace='assistant')
+    item._spec = AsyncMock(return_value=('execution', spec))
     return item, stored, client
 
 
@@ -76,12 +80,23 @@ async def test_idle_past_retention_deletes_the_files_once(sandbox):
     item, stored, client = sandbox
     stored[('ws', LAST_USED_KEY)] = (NOW - datetime.timedelta(days=31)).isoformat()
     assert await item.cleanup_idle(CTX, now=NOW) is True
-    client.delete_durable_workspace.assert_awaited_once_with('spec', action_context='action')
+    client.delete_durable_workspace.assert_awaited_once_with(item._spec.return_value[1], action_context='action')
     assert stored[('ws', LAST_USED_KEY)] == ''
     # Nothing recorded and nothing kept: the next sweep does not delete again.
     item.describe.return_value = {'state': 'ready', 'exists': False}
     assert await item.cleanup_idle(CTX, now=NOW) is False
     client.delete_durable_workspace.assert_awaited_once()
+
+
+async def test_cleanup_rechecks_storage_binding_before_deleting(sandbox):
+    item, stored, client = sandbox
+    old = (NOW - datetime.timedelta(days=31)).isoformat()
+    stored['ws', LAST_USED_KEY] = old
+    item._spec.return_value = ('execution', SimpleNamespace(backend='opensandbox'))
+    with pytest.raises(BoxValidationError, match='volume configuration mismatch'):
+        await item.cleanup_idle(CTX, now=NOW)
+    client.delete_durable_workspace.assert_not_awaited()
+    assert stored['ws', LAST_USED_KEY] == old
 
 
 async def test_zero_keeps_everything_and_custom_days_apply(sandbox):
@@ -122,3 +137,22 @@ async def test_cleanup_sees_use_by_current_lock_holder(sandbox):
         stored[('ws', LAST_USED_KEY)] = NOW.isoformat()
     assert not await cleanup
     client.delete_durable_workspace.assert_not_called()
+
+
+async def test_opensandbox_retention_retries_if_a_turn_reopened(sandbox):
+    item, stored, client = sandbox
+    item.ap.instance_config.data['box'] = {
+        'backend': 'opensandbox',
+        'local': {'profile': 'network_extended'},
+        'workspace_storage': {'provider': 'opensandbox'},
+    }
+    spec = SimpleNamespace(backend='opensandbox')
+    item._spec.return_value = ('execution', spec)
+    old = (NOW - datetime.timedelta(days=40)).isoformat()
+    stored['ws', LAST_USED_KEY] = old
+    client.delete_durable_workspace.side_effect = [False, True]
+    assert not await item.cleanup_idle(CTX, now=NOW)
+    client.delete_durable_workspace.assert_awaited_once_with(spec, action_context='action', only_if_asleep=True)
+    assert stored['ws', LAST_USED_KEY] == old
+    assert await item.cleanup_idle(CTX, now=NOW)
+    assert not await item.last_used('ws')

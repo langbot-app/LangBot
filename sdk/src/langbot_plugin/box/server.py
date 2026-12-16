@@ -48,6 +48,7 @@ from langbot_plugin.runtime.bounded_executor import (
     configure_bounded_default_executor_from_env,
     run_blocking_with_backpressure,
 )
+from langbot_plugin.utils import perf
 from langbot_plugin.utils.log import configure_process_logging, install_loop_logging
 
 from .actions import LangBotToBoxAction
@@ -472,6 +473,11 @@ class BoxServerHandler(Handler):
         self._register_actions()
         self._wrap_tenant_actions_with_generation_fence()
 
+    def _record_action_failure(self, action_name: str, exc: BaseException) -> None:
+        counts = getattr(self._runtime, "event_counts", None)
+        if counts is not None:
+            counts.add(f"action_failed.{action_name}.{type(exc).__name__}")
+
     def _wrap_tenant_actions_with_generation_fence(self) -> None:
         for action, action_handler in tuple(self.actions.items()):
             if (
@@ -561,11 +567,6 @@ class BoxServerHandler(Handler):
 
     def _session_id(self, logical_session_id: str) -> str:
         context = self._action_context()
-        if self._runtime.admission_required:
-            canonical_id = self._runtime.admission_policy.logical_session_id
-            if str(logical_session_id or "").strip() != canonical_id:
-                raise BoxAdmissionError("Managed sandbox session_id is runtime-owned")
-            logical_session_id = canonical_id
         return namespace_session_id(context, logical_session_id)
 
     def _workspace_sessions(self) -> list[dict]:
@@ -644,10 +645,11 @@ class BoxServerHandler(Handler):
                         )
                     validate_ms = (time.perf_counter() - started) * 1000
                     runtime_started = time.perf_counter()
-                    result = await self._runtime.execute(
-                        spec,
-                        action_context=context,
-                    )
+                    with perf.span("box.execute"):
+                        result = await self._runtime.execute(
+                            spec,
+                            action_context=context,
+                        )
                     runtime_ms = (time.perf_counter() - runtime_started) * 1000
                 except BoxArtifactNotPreparedError as exc:
                     return ActionResponse.error(f"BoxArtifactNotPreparedError: {exc}")
@@ -955,6 +957,8 @@ class BoxServerHandler(Handler):
             from .models import E2BConnectionConfig
 
             options = {}
+            if isinstance(data.get("workspace_uuid"), str) and data["workspace_uuid"]:
+                options["workspace_uuid"] = data["workspace_uuid"]
             if data.get("validate_e2b_template") is True:
                 options["validate_e2b_template"] = True
             if data.get("e2b_config") is not None:
@@ -1355,6 +1359,10 @@ async def handle_readyz(request: web.Request) -> web.Response:
     runtime: BoxRuntime = request.app[_APP_RUNTIME_KEY]
     readiness = dict(await runtime.get_readiness())
     readiness["resources"] = _runtime_resource_stats(runtime)
+    try:
+        readiness["facts"] = await runtime.get_runtime_facts()
+    except Exception as exc:  # facts are diagnostic and never decide readiness
+        readiness["facts"] = {"error": type(exc).__name__}
     return web.json_response(
         readiness,
         status=200 if readiness.get("ready") else 503,

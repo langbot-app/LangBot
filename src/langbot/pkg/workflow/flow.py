@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from .graph import CATALOG, reachable, render, settings_value, validate
 from .steps import run_step
+from .templates import single_reference
 
 
 # Config whose lone references keep their type instead of becoming text.
@@ -115,6 +116,11 @@ async def execute_flow(
                     if kind == 'start':
                         # Trigger settings are not run input and may hold a webhook secret.
                         inputs = {}
+                    elif kind == 'convert':
+                        inputs = render(
+                            {key: value for key, value in config.items() if key != 'template'}, results, memory, now
+                        )
+                        inputs['template'] = config.get('template', '')
                     elif kind == 'code':
                         inputs = {
                             **render(
@@ -137,6 +143,21 @@ async def execute_flow(
                             as_json=kind == 'http',
                         )
                     step['inputs'] = inputs
+                    if kind in ('reply', 'send') and 'content' in inputs:
+                        parts = []
+                        for raw, part in zip(config['content'], inputs['content']):
+                            ref = single_reference(raw.get('ref', '')) if raw['type'] == 'image' else None
+                            source = ref.removesuffix('.image') if ref and ref.endswith('.image') else None
+                            if nodes.get(source, {}).get('type') == 'convert' and source in results:
+                                card = results[source]
+                                if card.get('images'):
+                                    parts.extend({'type': 'image', 'ref': page['image']} for page in card['images'])
+                                    continue
+                                if card.get('text'):
+                                    parts.append({'type': 'text', 'text': card['text']})
+                                    continue
+                            parts.append(part)
+                        inputs['content'] = parts
                     if kind in WAITING:
                         if on_wait is not None:
                             await on_wait()

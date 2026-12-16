@@ -87,6 +87,16 @@ def test_yes_and_no_read_naturally_in_text_and_stay_json_elsewhere():
     assert set(YES_NO) == set(SUPPORTED_LANGUAGES)
 
 
+@pytest.mark.parametrize('language', SUPPORTED_LANGUAGES)
+@pytest.mark.parametrize('value', [True, False])
+def test_localized_boolean_round_trips_through_conditions_and_conversion(language, value):
+    label = convert('text', value, YES_NO[language])
+    answer = f' {label.upper()} '
+    assert check(answer, 'is_true') is value
+    assert check(answer, 'is_false') is not value
+    assert convert('boolean', answer) is value
+
+
 def test_typed_constants():
     assert convert('number', ' 1,200.0 ') == 1200
     assert convert('boolean', '否') is False

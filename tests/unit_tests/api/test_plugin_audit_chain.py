@@ -67,8 +67,9 @@ def host(monkeypatch):
         ),
     }
 
-    async def load(ap, workspace, installation):
-        return settings[installation]
+    async def load(ap, workspace, installation, *, enabled_only=False):
+        setting = settings[installation]
+        return SimpleNamespace(enabled=setting.enabled) if enabled_only else setting
 
     monkeypatch.setattr('langbot.pkg.api.application.plugin_permissions.load_installation', load)
     return SimpleNamespace(ap=ap, handler=handler, caller=caller, target=target, settings=settings)

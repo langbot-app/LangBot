@@ -58,6 +58,26 @@ const enUS = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: 'Dedicated environment',
+      description:
+        'Need an environment of your own? Subscribe to a dedicated environment in LangBot Space.',
+      isolated:
+        'Your own LangBot instance, with its database and storage isolated from other workspaces',
+      publicUrl: 'Its own public URL, processing messages 24/7',
+      business: 'Built for production and long-term operation',
+      cta: 'View dedicated plans',
+    },
+    sandboxHelp:
+      'Agents and the workspace assistant can run code and work with files in a sandbox. Each sandbox has 1 vCPU / 512 MiB and is billed in credits per second of run time; paused time is free. Bringing your own E2B uses no platform credits.',
+    sandboxScopeCustom:
+      'Set the sandbox reuse scope in each chat app, for example one sandbox per conversation.',
+    sandboxScopeGlobal:
+      'All Agents and the assistant in this workspace share one sandbox.',
+    sandboxLabel: 'Cloud sandbox',
+    sandboxNone: 'No platform cloud sandbox',
+    sandbox: 'Cloud sandbox · up to {{count}} running at once',
+    annualSave: '-17%',
     subscriptionUnavailable: 'Not available to subscribe',
     subscriptionUnavailableHint:
       'This plan is not accepting new subscriptions. Please choose another plan. Existing subscriptions and scheduled automatic renewals are unaffected.',
@@ -113,10 +133,10 @@ const enUS = {
     retentionLabel: 'Message history retention',
     retentionHelp:
       'Message history is automatically removed after this period.',
-    credits: '{{count}} model credits every month',
-    creditsLabel: 'Model credits',
+    credits: '{{count}} credits each month',
+    creditsLabel: 'Credits',
     creditsHelp:
-      'Credits are granted each subscription month, including on yearly plans. When credits run out, you can still use your own configured model providers.',
+      'Granted every subscription month, including on annual plans. Credits pay for LangBot Models, web search and the platform cloud sandbox. When they run out, top up in LangBot Space or switch models to your own provider.',
     platforms: 'Mainstream platforms supported',
     excludedPlatforms: 'Excluded: {{platforms}}',
     allPlatforms: 'All currently available platforms',
@@ -213,6 +233,8 @@ const enUS = {
         'Use your own E2B / CubeSandbox endpoint and key; no credits billed.',
       platformSummary:
         'Default spec: {{cpus}} vCPU / {{gib}} GiB · Rate: {{perSec}} credits/s ({{perHour}} credits/hr)',
+      openSandboxPolicy:
+        'Minimum {{minSeconds}}s per sandbox across all runs. Pauses are free. Resuming only charges the difference. Minimum balance {{minBalance}} credits.',
       platformPolicy:
         'Minimum charge: {{minSeconds}}s on initial window · Minimum balance: {{minBalance}} credits',
       billingRulesLink: 'View sandbox billing rules',
@@ -286,6 +308,13 @@ const enUS = {
       cgroup_unavailable: 'nsjail cgroup resource limits are not ready',
       isolation_unavailable:
         'nsjail namespace, mount or network isolation failed',
+      opensandbox_sdk_missing: 'Install the OpenSandbox SDK on Box Runtime',
+      opensandbox_authentication_failed:
+        'OpenSandbox authentication failed. Check the service key.',
+      opensandbox_profile:
+        'OpenSandbox needs a writable root filesystem. Check box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'Box has no confirmation of OpenSandbox egress enforcement.',
       sdk_missing: 'E2B SDK is not installed',
       missing_credentials: 'E2B API key is missing',
       connection_failed: 'Cannot connect to E2B; check URLs and network',
@@ -303,6 +332,11 @@ const enUS = {
     saveFailed: 'Failed to save language',
   },
   workspaceSettings: {
+    services: {
+      title: 'Services',
+      description:
+        'External services this Workspace calls, such as web search and message rendering',
+    },
     preferences: 'Preferences',
     seats: '{{used}} / {{max}} seats',
     memberCount: '{{count}} members',
@@ -391,6 +425,81 @@ const enUS = {
     keepHelp: 'Older conversations and records are deleted every hour.',
     exportLabel: 'Export records',
   },
+  renderTemplate: {
+    label: 'Template',
+    builtIn: 'Built-in',
+    custom: 'Custom',
+    reset: 'Restore built-in template',
+    help: 'Variables: {{variables}}. Pages run no JavaScript and cannot load external resources; fixed-height templates are not split into pages.',
+  },
+  workspaceServices: {
+    loadFailed: 'Could not load service settings',
+    saved: 'Saved',
+    saveFailed: 'Could not save',
+    saveBeforeTest: 'Save before testing',
+    testButton: 'Test',
+    search: {
+      title: 'Web search',
+      description:
+        'The service the assistant, Agents and workflows use to search the web',
+      provider: 'Search service',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'Requires a LangBot account; each search uses credits',
+      deepseekHelp:
+        "Uses this Workspace's own DeepSeek API key; no LangBot credits are used",
+      apiKey: 'API key',
+      apiKeyHelp: 'Your DeepSeek platform API key',
+      apiKeySaved: 'A key is saved; entering a new one replaces it',
+      apiKeyKeep: 'Leave empty to keep it',
+      test: 'Test connection',
+      testHelp: 'Runs one real search with the saved settings',
+      testSpaceHelp:
+        'Runs one real search with the saved settings and uses credits for one search',
+      testPassed: 'Search service is working',
+      testFailed: 'Test failed',
+    },
+    render: {
+      title: 'Message rendering',
+      description:
+        'The service bot message conversion, workflows and plugins use to render text or HTML as images',
+      provider: 'Render service',
+      auto: 'Automatic',
+      space: 'LangBot Space',
+      custom: 'Self-hosted',
+      off: 'Off',
+      autoHelp:
+        'Uses the instance renderer if one is configured, otherwise Space once a LangBot account is logged in',
+      spaceHelp:
+        'Renders through the LangBot Models gateway; each image uses 0.01 credits and needs a LangBot account',
+      customHelp:
+        'Uses your own langbot-renderer, such as the one started by docker compose --profile all',
+      offHelp:
+        'No render service: text-to-image falls back to built-in drawing and HTML rendering is unavailable',
+      url: 'Service URL',
+      urlHelp: 'Base URL of the renderer, without /v1/render',
+      token: 'Access token',
+      tokenHelp: 'Required if the renderer sets RENDERER_TOKEN',
+      tokenSaved:
+        'A token is saved; changing the URL or entering a new token replaces it',
+      tokenOptional: 'Optional',
+      test: 'Test connection',
+      testSpaceHelp:
+        'Renders one small image through Space and uses 0.01 credits',
+      testCustomHelp: 'Calls /healthz on the saved service',
+      testOffHelp: 'There is no service to test while it is off',
+      testPassed: 'Render service is working',
+      testFailed: 'Test failed',
+      errors: {
+        needsAccount:
+          'Log in to a LangBot account under Account to render with Space',
+        noCredits: 'The LangBot account does not have enough credits',
+        unavailable:
+          'The render service is unavailable; check the URL or try again later',
+        unauthorized: 'The render service rejected the access token',
+      },
+    },
+  },
   workspaceTimezone: {
     label: 'Workspace time zone',
     description:
@@ -434,6 +543,34 @@ const enUS = {
     close: 'Close',
   },
   assistant: {
+    approvalMode: {
+      label: 'Approval mode',
+      current: 'Approval mode: {{mode}}',
+      default: 'Default',
+      scopeHint:
+        'Applies to this conversation. New conversations start with your last choice.',
+      auto: 'Auto',
+      autoDescription:
+        'Runs every step, including changes, and only stops when you need to choose a plan.',
+      pre_approval: 'Pre-approval',
+      pre_approvalDescription:
+        'Asks before each change. Dangerous operations need an extra confirmation.',
+      checkpoint: 'Checkpoint',
+      checkpointDescription:
+        'You approve a plan first. Changes in the plan run on their own; dangerous or unplanned steps stop for you.',
+      unsupported: 'This server does not support approval modes yet.',
+      saveFailed: 'Could not change the approval mode.',
+      autoApproved: 'Auto-run',
+      autoApprovedHint: 'Ran without asking because of the approval mode.',
+      confirmDangerous:
+        'I understand this operation is dangerous and may not be reversible.',
+      planTitle: 'Approve this plan',
+      planHint:
+        'Writes in this plan then run on their own. Dangerous or unplanned steps still stop for you.',
+      outsidePlanTitle: 'Confirm steps outside the plan',
+      outsidePlanHint:
+        'Changes in the approved plan already ran. The steps below are outside it or dangerous, so they need your confirmation.',
+    },
     feedback: {
       up: 'Helpful',
       down: 'Not helpful',
@@ -447,6 +584,8 @@ const enUS = {
       title: 'Assistant sandbox',
       about:
         'Where the assistant runs code, works with files and builds plugins. The Workspace has one; its files and installed packages are kept, and members see each other’s files.',
+      aboutEphemeral:
+        'On Cloud the assistant sandbox is temporary: it is cleared after about 5 minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
       enabled: 'Enabled',
       network: 'Network access',
       usage: 'Space used',
@@ -459,6 +598,7 @@ const enUS = {
         'The file has expired or cannot be downloaded. Ask the assistant to export it again.',
       states: {
         running: 'Running',
+        ephemeral: 'Ready (temporary)',
         awake: 'Ready',
         asleep: 'Asleep',
         empty: 'Not used yet',
@@ -647,6 +787,15 @@ const enUS = {
       'Access to the selected model was denied. Check permissions or switch models and try again.',
     modelQuotaExceeded:
       'The selected model has insufficient quota for this request. Add credits or switch models and try again.',
+    quotaTitle: 'Out of credits',
+    quotaLangBotModels:
+      'Your LangBot Models credits ran out before this request finished. Top up to continue, or switch to a model you provide.',
+    quotaLangBotModelsMember:
+      "LangBot Models credits ran out before this request finished. They are billed to the workspace owner's LangBot account. Ask the owner to top up, or switch to another model.",
+    quotaOwnModel:
+      "The selected model's provider reported insufficient quota. Check the balance with that provider, or switch to another model.",
+    quotaTopUp: 'Top up',
+    quotaModelSettings: 'Model settings',
     modelRequestFailed:
       'The selected model request failed. Check the model service or switch models and try again.',
     error:
@@ -1651,7 +1800,7 @@ const enUS = {
     },
     langbotModels: 'LangBot Models',
     spaceTrialTooltip:
-      'Free trial credits available! Login with LangBot Account to access cloud models with zero configuration.',
+      'Free trial credits are ready! Sign in with a LangBot account to use cloud models with zero setup. Credits also pay for web search.',
     unlockModels: 'Login to use',
     editProvider: 'Edit Provider',
     addProvider: 'Add Provider',
@@ -1918,18 +2067,29 @@ const enUS = {
           wait: 'Wait',
         },
         long: {
-          title: 'Long text',
+          title: 'Message conversion',
           none: 'Unchanged',
           summary: 'Over {{threshold}} characters: {{strategy}}',
+          summaryAll: 'All text replies: {{strategy}}',
           when: 'Over',
-          chars: 'characters:',
+          chars: 'characters',
+          zeroMeansAll: '0 converts every text reply',
           strategy: {
             none: 'Unchanged',
-            forward: 'Merged forward',
             image: 'Image',
+            html: 'HTML template',
+            forward: 'Merged forward',
           },
-          font: 'Image font path',
-          fontPlaceholder: 'Leave empty for the default font',
+          hint: {
+            image:
+              'Renders the reply Markdown as a card image with the render service from workspace settings',
+            html: 'Renders the reply as an image with an HTML template you can replace',
+            forward:
+              'Sends a merged forward message; some platforms do not support it',
+          },
+          font: 'Fallback font path',
+          fontPlaceholder:
+            'Used for built-in drawing when the render service is unavailable; leave empty for the default font',
         },
         errors: {
           title: 'When something fails',
@@ -4263,11 +4423,11 @@ const enUS = {
     register: 'Register',
     initWithSpace: 'Initialize with LangBot Account',
     spaceRecommended:
-      'Recommended: Use official stable model APIs and cloud services',
+      'Recommended: use the official model API, web search and other cloud services',
     spaceInfoTip1:
       'Space provides unified account authentication services without uploading any of your sensitive information.',
     spaceInfoTip2:
-      'Logging in with a LangBot Account gives you access to LangBot Models and other cloud services, including free model call credits to help you get started quickly.',
+      'Sign in with a LangBot account to spend credits on LangBot Models and web search, with free credits to get you started.',
     spaceInfoTip3:
       'Your login method does not affect other features. You can configure and use models from other sources at any time.',
     registerLocal: 'Register local account',
@@ -4359,7 +4519,7 @@ const enUS = {
     spaceBound: 'Bound',
     spaceNotBound: 'Not Bound',
     spaceBoundDescription:
-      'LangBot Account bound, official model APIs and cloud services available',
+      'LangBot account bound. Official model API, web search and other cloud services are available',
     bindSpace: 'Bind LangBot Account',
     bindSpaceDescription: 'Bind to use official model APIs and cloud services',
     bindSpaceButton: 'Bind',
@@ -5098,6 +5258,7 @@ const enUS = {
   settingsDialog: {
     title: 'Settings',
     nav: {
+      services: 'Services',
       workspace: 'Workspace',
       operationTrace: 'Operation Log',
       alerts: 'Alerts',
@@ -5697,6 +5858,16 @@ const enUS = {
     robotNameNote:
       'Robot Name cannot be obtained automatically. Please fill it in manually.',
   },
+  zalo: {
+    connect: 'Connect a private Zalo bot',
+    connecting: 'Connecting to Zalo…',
+    scanQRCode:
+      'Scan with Zalo and confirm on your phone. Only you can chat with this bot.',
+    waitingForScan: 'Waiting for scan',
+    success: 'Bot token filled in',
+    failed: 'Could not connect to Zalo',
+    retry: 'Retry',
+  },
   qqofficial: {
     createBinding: 'One-Click QR Binding for QQ Official Bot',
     scanQRCode:
@@ -5745,7 +5916,7 @@ const enUS = {
       share: 'Share to template market',
       useTitle: 'Use a workflow template',
       useHint:
-        'Creates a disabled workflow in this Workspace with models picked for you. Review it, then enable it.',
+        'Creates a workflow in this Workspace with models picked for you. Review it, then bind it to a bot.',
       createFromTemplate: 'Create workflow',
       created: 'Workflow “{{name}}” created',
       notFound: 'This template does not exist or was removed',
@@ -5819,6 +5990,7 @@ const enUS = {
       loop: 'Loop',
       delay: 'Wait',
       table: 'Data table',
+      convert: 'Message conversion',
     },
     stepDesc: {
       start: 'When this flow runs',
@@ -5848,6 +6020,7 @@ const enUS = {
       loop: 'Run the next steps once for every item of a list',
       delay: 'Pause for a while, then go on',
       table: 'Add, find, update or delete rows of a data table',
+      convert: 'Render text or HTML as images',
     },
     picker: {
       search: 'Search steps',
@@ -5898,6 +6071,7 @@ const enUS = {
       is_group: 'Is group chat',
       group_id: 'Group ID',
       platform: 'Platform',
+      image: 'First image',
       images: 'Images',
       voice: 'Voice',
       args: 'Command arguments',
@@ -6294,6 +6468,18 @@ const enUS = {
       codeHint: 'Runs in the sandbox for up to 10 seconds; return a dict',
       outputs: 'Results',
       outputsHint: 'Keys of the returned dict, so later steps can insert them',
+    },
+    convert: {
+      mode: 'Conversion',
+      modes: {
+        text_image: 'Text to image',
+        html: 'HTML rendering',
+      },
+      inputText: 'Text to convert',
+      inputHtml: 'HTML to render',
+      hint: "Put the result's image into a Reply step image. If rendering fails, text holds the original so you can still reply. Through LangBot Space each image uses 0.01 credits.",
+      width: 'Width',
+      widthHint: 'Page width in CSS pixels; default 800',
     },
     tts: {
       text: 'Text to read',

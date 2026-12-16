@@ -112,7 +112,7 @@ async def _start(root, *, platform=False):
         }
     runtime.init(config)
     await runtime.initialize()
-    worker = runtime._e2b_recovery._worker
+    worker = runtime._managed_recovery._worker
     if worker is not None:
         await asyncio.wait_for(worker, timeout=5)
     return runtime
@@ -274,7 +274,8 @@ async def test_lost_create_reply_recovers_by_unique_marker(tmp_path, monkeypatch
 
     monkeypatch.setattr(e2b.AsyncSandbox, "create", lose_reply)
     # Simulate process death before the failed request can initiate recovery.
-    monkeypatch.setattr(runtime._e2b_recovery, "retry", lambda: None)
+    monkeypatch.setattr(runtime._managed_recovery, "retry", lambda: None)
+    runtime.queue_timeout = 0.1
     with pytest.raises(BoxError):
         await _create(runtime, _context())
     assert (await runtime.get_capacity(_context()))["used"] == 1
@@ -291,7 +292,7 @@ async def test_lost_create_reply_recovers_by_unique_marker(tmp_path, monkeypatch
 async def test_recovery_retries_without_exposing_or_reusing_a_slot(
     tmp_path, monkeypatch, caplog
 ):
-    from langbot_plugin.box.errors import BoxAdmissionError
+    from langbot_plugin.box.errors import BoxQueueTimeoutError
 
     provider = _Provider(monkeypatch)
     first = await _start(tmp_path, platform=True)
@@ -308,14 +309,15 @@ async def test_recovery_retries_without_exposing_or_reusing_a_slot(
         assert "platform-test-key" not in caplog.text
         await restarted.upsert_sandbox_admission_grant(_grant(ctx))
         assert (await restarted.get_capacity(ctx))["used"] == 1
-        with pytest.raises(BoxAdmissionError, match="limit reached"):
+        restarted.queue_timeout = 0.15
+        with pytest.raises(BoxQueueTimeoutError):
             await _create(restarted, ctx)
         # Unrelated work can proceed even if this account is unavailable.
         other = _context(workspace="other")
         await _create(restarted, other)
         old, new = provider.created
         monkeypatch.setattr(e2b.AsyncSandbox, "kill", provider.kill)
-        recovery = restarted._e2b_recovery
+        recovery = restarted._managed_recovery
         recovery._retry_at = 0
         recovery.retry()
         await asyncio.wait_for(recovery._worker, timeout=5)
@@ -397,7 +399,8 @@ async def test_unknown_create_never_guesses_between_multiple_ids(tmp_path, monke
         raise TimeoutError
 
     monkeypatch.setattr(e2b.AsyncSandbox, "create", ambiguous)
-    monkeypatch.setattr(first._e2b_recovery, "retry", lambda: None)
+    monkeypatch.setattr(first._managed_recovery, "retry", lambda: None)
+    first.queue_timeout = 0.15
     with pytest.raises(BoxError):
         await _create(first, _context())
     await _stop(first, crash=True)
@@ -444,7 +447,7 @@ async def test_rejected_key_does_not_block_the_corrected_key(
         with pytest.raises(BoxError, match="Failed to create"):
             await _create(runtime, ctx, E2BConnectionConfig(api_key="wrong-key"))
         assert (await runtime.get_capacity(ctx))["used"] == 0
-        assert not runtime._e2b_recovery._owners()
+        assert not runtime._managed_recovery._owners()
         assert not provider.calls
         monkeypatch.setattr(e2b.AsyncSandbox, "create", provider.create)
         await _create(runtime, ctx, E2BConnectionConfig(api_key="corrected"))

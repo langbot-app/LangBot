@@ -141,6 +141,8 @@ database:
     use: sqlite
     sqlite:
         path: 'data/langbot.db'
+        # メッセージの状態更新は別のキューを使います。false で書き込みキューを無効にできます。
+        experimental_write_queue: split
     # PostgreSQL の接続プールとタイムアウト設定です。
     postgresql:
         # 空でない場合は個別フィールドより優先され、TLS とクエリオプションを保持します。
@@ -150,8 +152,10 @@ database:
         user: 'postgres'
         password: 'postgres'
         database: 'postgres'
-        pool_size: 10
-        max_overflow: 10
+        # 接続は必要に応じて開きます。両方を省略した場合、OSS は 20 + 0、Cloud は 10 + 10 です。
+        # 片方だけ指定すると、もう一方は 10 です。OSS の待機接続を減らすには次の 2 行を有効にします。
+        # pool_size: 10     # 最大 10 接続をプールに保持します
+        # max_overflow: 10  # 混雑時に最大 10 接続を追加します
         pool_timeout_seconds: 30
         pool_recycle_seconds: 1800
         statement_timeout_ms: 60000
@@ -405,6 +409,8 @@ space:
 - `BOX__DEFAULT_MEMORY_MB` → `box.default_memory_mb`
 
 起動時に LangBot が環境変数を適用し、結果を `data/config.yaml` に書き込みます。
+
+SQLite の `DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE` では、YAML の元の値の型にかかわらず、`split`（ステータス専用キュー）、`artifact_ledger`（Artifact と Ledger のみ）、`true`（共有キュー）、`false`（無効）を指定できます。保存済みのモードを変えるには、新しい値で上書きするか、環境変数を削除して YAML を編集します。変数を削除するだけでは、最後に保存したモードが残ります。
 
 <Note>
 Docker では統一された `BOX__*` 環境変数を `langbot` サービスに設定してください。LangBot は INIT RPC で Box 設定を `langbot_box` へ渡すため、`langbot_box` に直接設定した変数は読み取られません。

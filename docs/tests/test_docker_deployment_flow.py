@@ -14,7 +14,7 @@ class DockerDeploymentFlowTests(unittest.TestCase):
                 headings = re.findall(r"^## (\d+)\. .+$", text, re.MULTILINE)
                 self.assertEqual(headings, ["1", "2", "3", "4"])
                 download = "git clone https://github.com/langbot-app/LangBot\ncd LangBot/docker"
-                start = "docker compose --profile all up -d"
+                start = "docker compose --profile default up -d"
                 mirror = "docker.langbot.app/langbot-public/rockchin/langbot:latest"
                 self.assertIn(download, text)
                 self.assertEqual(text.count(start), 1)
@@ -35,11 +35,11 @@ class DockerDeploymentFlowTests(unittest.TestCase):
                 commands = re.findall(r"```bash\n(.*?)\n```", text, re.DOTALL)
                 self.assertEqual(commands, [
                     "git clone https://github.com/langbot-app/LangBot\ncd LangBot/docker",
-                    "docker compose --profile all up -d",
+                    "docker compose --profile default up -d",
                 ])
                 for nonportable in ("&&", "cd /opt", "export ", "sudo "):
                     self.assertNotIn(nonportable, "\n".join(commands))
-                self.assertLess(text.index("<Note>"), text.index("docker compose --profile all up -d"))
+                self.assertLess(text.index("<Note>"), text.index("docker compose --profile default up -d"))
                 for target in ("usage/models/readme", "usage/platforms/readme"):
                     self.assertIn(f"/{locale}/{target}", text)
 

@@ -23,8 +23,8 @@ async def test_explicit_export_error_then_retry():
     box = LocalAgentBox(ctx, None)
     box.prepare = AsyncMock()
     executor = LangBotToolExecutor(None, set())
-    assembly = SimpleNamespace(tools=[], tool_executor=executor)
-    box.install_tool(assembly)
+    tools = []
+    box.install_tool(tools, executor)
     request = ToolCallRequest.from_raw(
         {
             "id": "export",
@@ -75,7 +75,7 @@ async def test_platform_failure_is_fatal_and_cannot_reexport_or_redeliver(failur
     box = LocalAgentBox(ctx, None)
     box.prepare = AsyncMock()
     executor = LangBotToolExecutor(None, set())
-    box.install_tool(SimpleNamespace(tools=[], tool_executor=executor))
+    box.install_tool([], executor)
     request = ToolCallRequest.from_raw(
         {"id": "call", "function": {"name": "export_box_files", "arguments": '{"paths":["/out/a"]}'}}
     )

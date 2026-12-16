@@ -67,6 +67,7 @@ const SANDBOX_LABELS: Record<string, string> = {
   docker: 'Docker',
   e2b: 'E2B',
   nsjail: 'nsjail',
+  opensandbox: 'OpenSandbox',
 };
 
 const DEFAULT_E2B_API_URL = 'https://api.e2b.app';
@@ -89,10 +90,71 @@ function renderBackendIcon(name: string) {
     case 'nsjail':
       return <Shield className="size-4 shrink-0" />;
     case 'e2b':
+    case 'opensandbox':
       return <Cloud className="size-4 shrink-0" />;
     default:
       return <Container className="size-4 shrink-0" />;
   }
+}
+
+function PlatformPricing({
+  ps,
+}: {
+  ps: NonNullable<WorkspaceSandboxSettings['platform_sandbox']>;
+}) {
+  const { t } = useTranslation();
+  const memoryMb = Math.max(
+    256,
+    Math.round(ps.default_cpus * ps.memory_mb_per_vcpu),
+  );
+  const gib = memoryMb / 1024;
+  const rate =
+    (ps.default_cpus * ps.credits_per_vcpu_second +
+      gib * ps.credits_per_gib_second) /
+    CREDITS_PER_DISPLAY_CREDIT;
+  const perSec = Number(rate.toPrecision(6));
+  const perHour = (rate * 3600).toFixed(2);
+  const minBalance = ps.min_balance_credits / CREDITS_PER_DISPLAY_CREDIT;
+  const notice = ps.display_notice?.trim() || '';
+  const rulesUrl = ps.billing_rules_url?.trim() || '';
+  const safeRulesUrl =
+    rulesUrl.startsWith('https://') || rulesUrl.startsWith('http://')
+      ? rulesUrl
+      : '';
+  return (
+    <div className="space-y-1.5 rounded-md border bg-muted/30 p-3 text-xs">
+      <div className="font-medium text-foreground">
+        {t('workspaceSandbox.e2bModes.platformSummary', {
+          cpus: ps.default_cpus,
+          gib: Number(gib.toFixed(3)),
+          perSec,
+          perHour,
+        })}
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        {t(
+          ps.backend === 'opensandbox'
+            ? 'workspaceSandbox.e2bModes.openSandboxPolicy'
+            : 'workspaceSandbox.e2bModes.platformPolicy',
+          { minSeconds: ps.min_charge_seconds, minBalance },
+        )}
+      </p>
+      {notice && <p className="text-[11px] text-muted-foreground">{notice}</p>}
+      {safeRulesUrl && (
+        <div>
+          <a
+            href={safeRulesUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+          >
+            {t('workspaceSandbox.e2bModes.billingRulesLink')}
+            <ExternalLink className="size-3" />
+          </a>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function ExecutionEnvironmentPanel({
@@ -241,11 +303,16 @@ export default function ExecutionEnvironmentPanel({
     return true;
   });
 
+  const platform = sandbox?.platform_sandbox;
   const switchingBackend =
     Boolean(draftBackend) &&
-    draftBackend !== (sandbox?.effective_backend || '');
+    (draftBackend !== (sandbox?.effective_backend || '') ||
+      (platform?.backend === draftBackend &&
+        platform.requires_confirmation === true));
 
-  const platformReady = Boolean(sandbox?.platform_sandbox?.ready);
+  const platformReady = Boolean(
+    platform?.ready && (platform.backend ?? 'e2b') === 'e2b',
+  );
   const activeE2bMode = activeSource(sandbox);
   const platformSelected = e2bMode === 'platform' && platformReady;
   const targetSource =
@@ -380,14 +447,20 @@ export default function ExecutionEnvironmentPanel({
     }
     try {
       const result =
-        testRun && !platformSelected
-          ? await backendClient.testWorkspaceSandbox(e2bDraft, targetSource)
-          : draftBackend === 'e2b' && (testRun || sandboxDirty)
-            ? await backendClient.checkWorkspaceSandbox(
-                e2bPayload,
-                targetSource,
-              )
-            : await backendClient.getWorkspaceSandbox(true);
+        testRun && draftBackend === 'opensandbox'
+          ? await backendClient.testWorkspaceSandbox(
+              undefined,
+              undefined,
+              draftBackend,
+            )
+          : testRun && !platformSelected
+            ? await backendClient.testWorkspaceSandbox(e2bDraft, targetSource)
+            : draftBackend === 'e2b' && (testRun || sandboxDirty)
+              ? await backendClient.checkWorkspaceSandbox(
+                  e2bPayload,
+                  targetSource,
+                )
+              : await backendClient.getWorkspaceSandbox(true);
       if (!testRun && !sandboxDirty) {
         setSandbox(result);
         resetSandboxDraft(result);
@@ -732,6 +805,37 @@ export default function ExecutionEnvironmentPanel({
           </div>
         </section>
 
+        {platform?.ready &&
+          platform.backend === selectedEnvironment?.name &&
+          platform.backend !== 'e2b' && <PlatformPricing ps={platform} />}
+
+        {selectedEnvironment?.capabilities?.execution_probe && (
+          <section className="flex flex-wrap items-center gap-3 rounded-lg border p-4">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => refreshSandbox(true)}
+              disabled={
+                busy ||
+                !canUpdate ||
+                (!selectedEnvironment.available && !selectedEnvironment.probe)
+              }
+            >
+              {testingE2b ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Play className="size-3.5" />
+              )}
+              {t('workspaceSandbox.testConnection')}
+            </Button>
+            <span className="text-xs text-muted-foreground" role="status">
+              {selectedEnvironment.probe
+                ? `${t(selectedEnvironment.probe.ok ? 'workspaceSandbox.connectionOk' : 'workspaceSandbox.reasons.probe_failed')} · ${selectedEnvironment.probe.duration_ms} ms`
+                : t('workspaceSandbox.testRunCost')}
+            </span>
+          </section>
+        )}
+
         {/* E2B connection configuration */}
         {selectedEnvironment?.name === 'e2b' && (
           <section className="space-y-4 rounded-lg border p-4">
@@ -864,69 +968,7 @@ export default function ExecutionEnvironmentPanel({
                 </div>
 
                 {e2bMode === 'platform' && (
-                  <div className="space-y-1.5 rounded-md border bg-muted/30 p-3 text-xs">
-                    {(() => {
-                      const ps = sandbox.platform_sandbox;
-                      const memoryMb = Math.max(
-                        256,
-                        Math.round(ps.default_cpus * ps.memory_mb_per_vcpu),
-                      );
-                      const gib = memoryMb / 1024;
-                      const rate =
-                        (ps.default_cpus * ps.credits_per_vcpu_second +
-                          gib * ps.credits_per_gib_second) /
-                        CREDITS_PER_DISPLAY_CREDIT;
-                      const perSec = Number(rate.toPrecision(6));
-                      const perHour = (rate * 3600).toFixed(2);
-                      const minBalance =
-                        ps.min_balance_credits / CREDITS_PER_DISPLAY_CREDIT;
-                      const notice = ps.display_notice?.trim() || '';
-                      const rulesUrl = ps.billing_rules_url?.trim() || '';
-                      const safeRulesUrl =
-                        rulesUrl.startsWith('https://') ||
-                        rulesUrl.startsWith('http://')
-                          ? rulesUrl
-                          : '';
-                      return (
-                        <>
-                          <div className="font-medium text-foreground">
-                            {t('workspaceSandbox.e2bModes.platformSummary', {
-                              cpus: ps.default_cpus,
-                              gib: Number(gib.toFixed(3)),
-                              perSec,
-                              perHour,
-                            })}
-                          </div>
-                          <p className="text-[11px] text-muted-foreground">
-                            {t('workspaceSandbox.e2bModes.platformPolicy', {
-                              minSeconds: ps.min_charge_seconds,
-                              minBalance,
-                            })}
-                          </p>
-                          {notice && (
-                            <p className="text-[11px] text-muted-foreground">
-                              {notice}
-                            </p>
-                          )}
-                          {safeRulesUrl && (
-                            <div>
-                              <a
-                                href={safeRulesUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                              >
-                                {t(
-                                  'workspaceSandbox.e2bModes.billingRulesLink',
-                                )}
-                                <ExternalLink className="size-3" />
-                              </a>
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </div>
+                  <PlatformPricing ps={sandbox.platform_sandbox} />
                 )}
               </div>
             )}

@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { AlertTriangle, ArrowLeft, ArrowRightLeft, Check, FileCog, FolderOpen, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { LANGUAGES, setLanguage, setTheme, t, useLanguage, useTheme, type Language, type Theme } from './i18n';
+import type { UpdatesInfo } from './Updates';
 import type { Status } from './useDesktop';
 
 const s = t.settings;
@@ -22,12 +23,6 @@ interface RuntimeSettings {
   endpoint: string | null;
   version: string | null;
   instance_dir: string;
-}
-
-interface UpdateInfo {
-  current: string | null;
-  latest: string | null;
-  available: boolean;
 }
 
 type BoxMode = 'host' | 'docker' | 'off' | 'other';
@@ -95,10 +90,23 @@ function envKey(env: EnvVar[]) {
 
 export default function Settings({
   status,
+  updates,
+  updating,
+  onCheckUpdates,
+  onUpdateApp,
+  onUpgradeCore,
+  onDownloadPage,
   onBack,
   onMigrate,
 }: {
   status: Status;
+  updates: UpdatesInfo | null;
+  /** A launcher update is downloading or installing. */
+  updating: boolean;
+  onCheckUpdates: () => Promise<void>;
+  onUpdateApp: () => void;
+  onUpgradeCore: () => void;
+  onDownloadPage: () => void;
   onBack: () => void;
   onMigrate: () => void;
 }) {
@@ -170,6 +178,16 @@ export default function Settings({
 
       <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-4 [&>*]:shrink-0">
         <AppearanceSection />
+        {updates && (
+          <UpdatesSection
+            info={updates}
+            busy={busy || updating}
+            onCheck={onCheckUpdates}
+            onUpdateApp={onUpdateApp}
+            onUpgradeCore={onUpgradeCore}
+            onDownloadPage={onDownloadPage}
+          />
+        )}
         {!installed ? (
           <Section>
             <p className="text-sm text-muted-foreground">{s.notInstalled}</p>
@@ -180,8 +198,6 @@ export default function Settings({
           </Section>
         ) : (
           <>
-            <VersionSection version={settings.version} busy={busy} />
-
             <fieldset disabled={saving} className="contents">
               <Section title={s.systemProxyTitle}>
                 <Toggle
@@ -437,50 +453,132 @@ function TelemetrySection() {
   );
 }
 
-function VersionSection({ version, busy }: { version: string | null; busy: boolean }) {
-  const [info, setInfo] = useState<UpdateInfo | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const check = async () => {
-    setChecking(true);
-    setError(null);
-    try {
-      setInfo(await invoke<UpdateInfo>('check_update'));
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setChecking(false);
-    }
-  };
+/** Versions of the launcher and of LangBot, the update check and its switch. */
+function UpdatesSection({
+  info,
+  busy,
+  onCheck,
+  onUpdateApp,
+  onUpgradeCore,
+  onDownloadPage,
+}: {
+  info: UpdatesInfo;
+  busy: boolean;
+  onCheck: () => Promise<void>;
+  onUpdateApp: () => void;
+  onUpgradeCore: () => void;
+  onDownloadPage: () => void;
+}) {
+  const u = t.updates;
+  const language = useLanguage();
+  const [auto, setAuto] = useState(info.auto_check);
+  const checkedAt = info.checked_at
+    ? new Date(info.checked_at * 1000).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' })
+    : null;
   return (
-    <Section title={s.versionTitle}>
-      <div className="flex items-center gap-3 text-sm">
-        <span className="text-muted-foreground">{s.current}</span>
-        <span className="font-mono">{version ?? '—'}</span>
+    <Section title={u.title}>
+      <VersionRow
+        name="LangBot Desktop"
+        current={info.app.current}
+        latest={info.app.latest}
+        available={info.app.available}
+        checked={info.checked_at !== null}
+        error={info.app.error}
+        action={info.app.blocked ? u.downloadPage : u.update}
+        onAction={info.app.blocked ? onDownloadPage : onUpdateApp}
+        disabled={busy && !info.app.blocked}
+        note={
+          info.app.available && info.app.blocked
+            ? info.app.blocked === 'read_only'
+              ? u.blockedReadOnly
+              : u.blockedUnsupported
+            : undefined
+        }
+      />
+      <VersionRow
+        name="LangBot"
+        current={info.core.current}
+        latest={info.core.latest}
+        available={info.core.available}
+        checked={info.checked_at !== null}
+        error={info.core.error}
+        action={s.upgrade}
+        onAction={onUpgradeCore}
+        disabled={busy}
+      />
+      <div className="flex items-center gap-3">
+        <SmallButton onClick={() => onCheck()} disabled={info.checking}>
+          {info.checking ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+          {info.checking ? s.checking : s.checkUpdate}
+        </SmallButton>
+        {checkedAt && !info.checking && <span className="text-xs text-muted-foreground">{u.lastChecked(checkedAt)}</span>}
+      </div>
+      <Toggle
+        label={u.autoCheck}
+        hint={u.autoCheckHint}
+        checked={auto}
+        onChange={(v) => {
+          setAuto(v);
+          invoke('set_auto_check_updates', { enabled: v }).catch(() => setAuto(!v));
+        }}
+      />
+    </Section>
+  );
+}
+
+function VersionRow({
+  name,
+  current,
+  latest,
+  available,
+  checked,
+  error,
+  action,
+  onAction,
+  disabled,
+  note,
+}: {
+  name: string;
+  /** null: not installed. */
+  current: string | null;
+  latest: string | null;
+  available: boolean;
+  /** A check has finished, so "up to date" can be claimed. */
+  checked: boolean;
+  error: string | null;
+  action: string;
+  onAction: () => void;
+  disabled: boolean;
+  note?: string;
+}) {
+  const u = t.updates;
+  return (
+    <div>
+      <div className="flex min-h-8 items-center gap-3 text-sm">
+        <span className="font-medium">{name}</span>
+        <span className="font-mono text-[13px] text-muted-foreground">{current ?? u.notInstalled}</span>
         <span className="flex-1" />
-        {info?.available ? (
+        {available && latest ? (
           <button
             type="button"
-            disabled={busy}
-            onClick={() => invoke('upgrade')}
-            className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+            disabled={disabled}
+            onClick={onAction}
+            className="inline-flex h-8 shrink-0 items-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50"
           >
-            {s.upgrade} {info.latest}
+            {action} {latest}
           </button>
-        ) : (
-          <SmallButton onClick={check} disabled={checking || busy}>
-            {checking ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-            {checking ? s.checking : s.checkUpdate}
-          </SmallButton>
-        )}
+        ) : error ? (
+          <span className="text-xs text-destructive">{u.checkFailed}</span>
+        ) : checked && current ? (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+            {s.upToDate}
+          </span>
+        ) : null}
       </div>
-      {info && (
-        <p className="text-xs text-muted-foreground">
-          {info.available && info.latest ? `${s.updateAvailable(info.latest)} · ${s.upgradeHint}` : s.upToDate}
-        </p>
-      )}
-      {error && <p className="text-xs break-words text-destructive">{error}</p>}
-    </Section>
+      {note && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{note}</p>}
+      {error && <p className="mt-1 text-xs leading-relaxed break-words text-destructive/80">{error}</p>}
+    </div>
   );
 }
 

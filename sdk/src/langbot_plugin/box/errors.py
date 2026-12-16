@@ -5,6 +5,10 @@ class BoxError(RuntimeError):
     """Base error for LangBot Box failures."""
 
 
+class BoxExecutionInterruptedError(BoxError):
+    """The provider lost the command stream and cannot confirm termination."""
+
+
 class BoxValidationError(BoxError):
     """Raised when exec tool arguments are invalid."""
 
@@ -35,6 +39,14 @@ class BoxReadinessError(BoxError):
 
 class BoxCapacityExceededError(BoxError):
     """Raised when a configured runtime capacity limit is reached."""
+
+
+class BoxQueueFullError(BoxCapacityExceededError):
+    """The sandbox admission queue has no free slots."""
+
+
+class BoxQueueTimeoutError(BoxCapacityExceededError):
+    """The sandbox admission wait budget expired."""
 
 
 class BoxSessionConflictError(BoxError):

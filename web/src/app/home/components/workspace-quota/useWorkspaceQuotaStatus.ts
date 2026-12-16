@@ -56,16 +56,22 @@ export function useWorkspaceQuotaStatus(): WorkspaceQuotaStatus {
   const loaded = quotaDataLoaded && (!cloud || limitation != null);
 
   const botQuota = quotaItem(bots.length, limitation?.max_bots, loaded);
-  const pipelineQuota = quotaItem(
-    pipelines.filter((item) => item.kind !== 'workflow').length,
-    limitation?.max_pipelines,
-    loaded,
-  );
-  const workflowQuota = quotaItem(
-    pipelines.filter((item) => item.kind === 'workflow').length,
-    limitation?.max_workflows,
-    loaded,
-  );
+  // Cloud plans sell one processor quota (pipelines.max) shared by pipelines
+  // and workflows; self-hosted instances keep separate limits.
+  const pipelineQuota = cloud
+    ? quotaItem(pipelines.length, limitation?.max_pipelines, loaded)
+    : quotaItem(
+        pipelines.filter((item) => item.kind !== 'workflow').length,
+        limitation?.max_pipelines,
+        loaded,
+      );
+  const workflowQuota = cloud
+    ? pipelineQuota
+    : quotaItem(
+        pipelines.filter((item) => item.kind === 'workflow').length,
+        limitation?.max_workflows,
+        loaded,
+      );
   const knowledgeBaseQuota = quotaItem(
     knowledgeBases.length,
     limitation?.max_knowledge_bases,

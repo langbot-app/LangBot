@@ -11,7 +11,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const articleManifest = JSON.parse(await readFile(path.join(root, "scripts/blog-articles-manifest.json"), "utf8"));
 // The fixed documentation baseline excludes synchronized Blog pages.
 const recipeDocuments = LANGS.length * (1 + SOURCES.length * PLATFORMS.length);
-const expectedDocuments = 342 + articleManifest.articles.length + recipeDocuments;
+const expectedDocuments = 348 + articleManifest.articles.length + recipeDocuments;
 
 const publicRoot = path.join(root, "dist/public");
 
@@ -210,6 +210,7 @@ test("canonical sitemap preserves legacy routes and includes current documents",
   // New guides added after migration extend, rather than replace, the legacy routes.
   for (const locale of ["en", "zh", "ja"]) {
     legacy.add(`/${locale}/usage/platforms/mattermost`);
+    legacy.add(`/${locale}/usage/platforms/zalo`);
     legacy.add(`/${locale}/plugin/certified-plugins`);
   }
   for (const route of zhOnlyArticleRoutes) legacy.add(`/zh/${route}`);
@@ -528,7 +529,7 @@ test("beta deployment instructions render in all six localized deployment pages"
         for (const literal of ["compose.yaml", "rockchin/langbot:beta", "langbot", "langbot_plugin_runtime", "langbot_box"]) {
           assert.ok(article.includes(`<code>${literal}</code>`), `${locale}/${page}: ${literal}`);
         }
-        assert.ok(commands.includes("docker compose --profile all pull\ndocker compose --profile all up -d"));
+        assert.ok(commands.includes("docker compose --profile default pull\ndocker compose --profile default up -d"));
       } else {
         assert.ok(commands.includes("uvx langbot@latest"));
         assert.ok(commands.includes("uvx --prerelease=allow --refresh langbot==4.11.0b3"));

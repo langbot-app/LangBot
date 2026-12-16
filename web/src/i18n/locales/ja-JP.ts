@@ -58,6 +58,26 @@ const jaJP = {
     },
   },
   cloudPlans: {
+    dedicated: {
+      title: '専用環境',
+      description:
+        '専用の実行環境が必要ですか？LangBot Space で専用環境を申し込めます。',
+      isolated:
+        '専用の LangBot インスタンス。データベースとストレージは他のワークスペースから分離',
+      publicUrl: '専用の公開 URL で 24 時間 365 日メッセージを処理',
+      business: '本番運用と長期の安定稼働向け',
+      cta: '専用環境プランを見る',
+    },
+    sandboxHelp:
+      'Agent とワークスペースアシスタントはサンドボックスでコードを実行し、ファイルを扱えます。各サンドボックスは 1 vCPU / 512 MiB で、実行秒数に応じてクレジットを消費します。一時停止中は課金されません。独自の E2B を接続した場合はプラットフォームのクレジットを消費しません。',
+    sandboxScopeCustom:
+      'チャットアプリごとにサンドボックスの共有範囲を設定できます（例：会話ごとに 1 つ）。',
+    sandboxScopeGlobal:
+      'ワークスペース内のすべての Agent とアシスタントで 1 つのサンドボックスを共有します。',
+    sandboxLabel: 'クラウドサンドボックス',
+    sandboxNone: 'プラットフォームのクラウドサンドボックスなし',
+    sandbox: 'クラウドサンドボックス · 同時に最大 {{count}} 個',
+    annualSave: '-17%',
     subscriptionUnavailable: '現在お申し込みできません',
     subscriptionUnavailableHint:
       'このプランは新規申込を停止しています。他のプランをお選びください。既存の契約と自動更新には影響しません。',
@@ -112,10 +132,10 @@ const jaJP = {
     retention: 'メッセージ履歴 · {{count}} 日間',
     retentionLabel: 'メッセージ履歴の保存期間',
     retentionHelp: '保存期間を過ぎた履歴は自動的に削除されます。',
-    credits: '毎月 {{count}} モデルクレジット',
-    creditsLabel: 'モデルクレジット',
+    credits: '毎月 {{count}} クレジット',
+    creditsLabel: 'クレジット',
     creditsHelp:
-      '年払いでも、契約の各月にクレジットが付与されます。クレジットが不足しても、独自に設定したモデルプロバイダーを引き続き利用できます。',
+      'サブスクリプションの月ごとに付与され、年払いでも毎月付与されます。クレジットは LangBot Models、Web 検索、プラットフォームのクラウドサンドボックスに使えます。不足したら LangBot Space でチャージするか、モデルを独自のプロバイダーに切り替えられます。',
     platforms: '主要プラットフォームに対応',
     excludedPlatforms: '対象外：{{platforms}}',
     allPlatforms: '現在利用可能なすべてのプラットフォーム',
@@ -212,6 +232,8 @@ const jaJP = {
         '独自の E2B / CubeSandbox エンドポイントとキーを使用（課金なし）。',
       platformSummary:
         '標準仕様: {{cpus}} vCPU / {{gib}} GiB · 料金: {{perSec}} クレジット/秒 ({{perHour}} クレジット/時)',
+      openSandboxPolicy:
+        '同じサンドボックスの累計稼働時間に対して最低 {{minSeconds}} 秒分を課金します。一時停止中は無料で、再開後は差額のみ精算します。必要な最低残高は {{minBalance}} クレジットです。',
       platformPolicy:
         '初回最小課金: {{minSeconds}}秒 · 最小残高: {{minBalance}} クレジット',
       billingRulesLink: 'サンドボックス課金ルールを見る',
@@ -290,6 +312,14 @@ const jaJP = {
       cgroup_unavailable: 'nsjail cgroup の制限が未準備',
       isolation_unavailable:
         'nsjail の名前空間・マウント・ネットワーク隔離に失敗',
+      opensandbox_sdk_missing:
+        'Box Runtime に OpenSandbox SDK をインストールしてください',
+      opensandbox_authentication_failed:
+        'OpenSandbox の認証に失敗しました。サービスキーを確認してください',
+      opensandbox_profile:
+        'OpenSandbox には書き込み可能なルートファイルシステムが必要です。box.opensandbox.allow_writable_rootfs を確認してください。',
+      opensandbox_offline:
+        'Box は OpenSandbox の外向き通信の遮断を確認できません。',
       sdk_missing: 'E2B SDK が未インストール',
       missing_credentials: 'E2B API キーが未設定',
       connection_failed:
@@ -308,6 +338,11 @@ const jaJP = {
     saveFailed: '言語設定の保存に失敗しました',
   },
   workspaceSettings: {
+    services: {
+      title: 'サービス',
+      description:
+        'ワークスペースが呼び出す外部サービス（Web 検索やメッセージのレンダリングなど）',
+    },
     preferences: '基本設定',
     seats: '{{used}} / {{max}} 席使用中',
     memberCount: 'メンバー {{count}} 人',
@@ -398,6 +433,80 @@ const jaJP = {
     keepHelp: '期限を過ぎた会話と記録は 1 時間ごとに削除されます。',
     exportLabel: '記録をエクスポート',
   },
+  renderTemplate: {
+    label: 'テンプレート',
+    builtIn: '組み込み',
+    custom: 'カスタム',
+    reset: '組み込みテンプレートに戻す',
+    help: '使える変数：{{variables}}。ページでは JS は実行されず、外部リソースも読み込めません。高さ固定のテンプレートは自動でページ分割されません。',
+  },
+  workspaceServices: {
+    loadFailed: 'サービス設定を読み込めませんでした',
+    saved: '保存しました',
+    saveFailed: '保存できませんでした',
+    saveBeforeTest: 'テストの前に保存してください',
+    testButton: 'テスト',
+    search: {
+      title: 'Web 検索',
+      description: 'アシスタント、Agent、ワークフローが Web 検索に使うサービス',
+      provider: '検索サービス',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'LangBot アカウントが必要で、検索ごとにクレジットを消費します',
+      deepseekHelp:
+        'ワークスペース独自の DeepSeek API キーを使い、LangBot クレジットは消費しません',
+      apiKey: 'API キー',
+      apiKeyHelp: 'DeepSeek プラットフォームの API キー',
+      apiKeySaved: 'キーは保存済みです。新しいキーを入力すると置き換わります',
+      apiKeyKeep: '空欄のままなら変更しません',
+      test: '接続テスト',
+      testHelp: '保存済みの設定で実際に 1 回検索します',
+      testSpaceHelp:
+        '保存済みの設定で実際に 1 回検索し、1 回分のクレジットを消費します',
+      testPassed: '検索サービスは利用可能です',
+      testFailed: 'テストに失敗しました',
+    },
+    render: {
+      title: 'メッセージのレンダリング',
+      description:
+        'ボットのメッセージ変換、ワークフロー、プラグインがテキストや HTML を画像にするときに使うサービス',
+      provider: 'レンダリングサービス',
+      auto: '自動',
+      space: 'LangBot Space',
+      custom: 'セルフホスト',
+      off: 'オフ',
+      autoHelp:
+        'インスタンスにレンダラーが設定されていればそれを使い、なければ LangBot アカウントにログインしている場合に Space を使います',
+      spaceHelp:
+        'LangBot Models ゲートウェイでレンダリングし、画像 1 枚ごとに 0.01 クレジットを消費します。LangBot アカウントが必要です',
+      customHelp:
+        '自分でデプロイした langbot-renderer（docker compose --profile all で起動したものなど）を使います',
+      offHelp:
+        'レンダリングサービスを使いません。テキストの画像化は組み込みの描画になり、HTML のレンダリングは使えません',
+      url: 'サービス URL',
+      urlHelp: 'レンダラーのベース URL（/v1/render は含めない）',
+      token: 'アクセストークン',
+      tokenHelp: 'レンダラーで RENDERER_TOKEN を設定している場合に入力します',
+      tokenSaved:
+        'トークンは保存済みです。URL を変えるか新しいトークンを入力すると置き換わります',
+      tokenOptional: '任意',
+      test: '接続テスト',
+      testSpaceHelp:
+        'Space で小さな画像を 1 枚レンダリングし、0.01 クレジットを消費します',
+      testCustomHelp: '保存済みサービスの /healthz を呼び出します',
+      testOffHelp: 'オフの間はテストするサービスがありません',
+      testPassed: 'レンダリングサービスは利用可能です',
+      testFailed: 'テストに失敗しました',
+      errors: {
+        needsAccount:
+          'Space でレンダリングするには「アカウント」で LangBot アカウントにログインしてください',
+        noCredits: 'LangBot アカウントのクレジットが不足しています',
+        unavailable:
+          'レンダリングサービスを利用できません。URL を確認するか、しばらくしてから再試行してください',
+        unauthorized: 'レンダリングサービスがアクセストークンを拒否しました',
+      },
+    },
+  },
   workspaceTimezone: {
     label: 'ワークスペースのタイムゾーン',
     description:
@@ -441,6 +550,33 @@ const jaJP = {
     close: '閉じる',
   },
   assistant: {
+    approvalMode: {
+      label: '承認モード',
+      current: '承認モード：{{mode}}',
+      default: 'デフォルト',
+      scopeHint: 'この会話に適用されます。新しい会話は前回の選択で始まります。',
+      auto: '自動',
+      autoDescription:
+        '変更を含むすべての手順を実行し、プランの選択が必要なときだけ停止します。',
+      pre_approval: '事前承認',
+      pre_approvalDescription:
+        '変更の前に毎回確認します。危険な操作には追加の確認が必要です。',
+      checkpoint: 'チェックポイント',
+      checkpointDescription:
+        '最初にプランを承認します。プラン内の変更は自動で実行され、危険な手順やプラン外の手順は停止します。',
+      unsupported: 'このサーバーはまだ承認モードに対応していません。',
+      saveFailed: '承認モードを変更できませんでした。',
+      autoApproved: '自動実行',
+      autoApprovedHint: '承認モードにより確認なしで実行されました。',
+      confirmDangerous:
+        'この操作が危険で、元に戻せない可能性があることを理解しました。',
+      planTitle: 'このプランを承認',
+      planHint:
+        '承認後、プラン内の変更は自動で実行されます。危険な操作やプラン外の操作は引き続き確認のため停止します。',
+      outsidePlanTitle: 'プラン外の手順を確認',
+      outsidePlanHint:
+        '承認済みプラン内の変更は自動で実行されました。以下の手順はプラン外または危険なため、確認が必要です。',
+    },
     feedback: {
       up: '役に立った',
       down: '役に立たなかった',
@@ -454,6 +590,8 @@ const jaJP = {
       title: 'アシスタントのサンドボックス',
       about:
         'アシスタントがコードの実行、ファイル処理、プラグイン作成に使います。ワークスペースに 1 つで、ファイルとインストールしたパッケージは保持され、メンバー同士でファイルが見えます。',
+      aboutEphemeral:
+        'クラウドのアシスタントサンドボックスは一時的です。約 5 分アイドルが続くと消去され、ファイルやインストールしたパッケージは残りません。残したい結果はアシスタントにファイルとして書き出させてください。',
       enabled: '有効',
       network: 'ネットワーク接続',
       usage: '使用容量',
@@ -466,6 +604,7 @@ const jaJP = {
         'ファイルの期限が切れたか、ダウンロードできません。アシスタントに再度書き出しを依頼してください。',
       states: {
         running: '実行中',
+        ephemeral: '利用可（一時）',
         awake: '準備完了',
         asleep: '休止中',
         empty: '未使用',
@@ -654,6 +793,15 @@ const jaJP = {
       '選択したモデルへのアクセスが拒否されました。権限を確認するか、モデルを切り替えて再試行してください。',
     modelQuotaExceeded:
       '選択したモデルの利用枠が不足しています。残高を追加するかモデルを切り替えて再試行してください。',
+    quotaTitle: 'クレジット不足',
+    quotaLangBotModels:
+      'LangBot Models のクレジットが不足し、このリクエストを完了できませんでした。チャージすると続行できます。自分で用意したモデルに切り替えることもできます。',
+    quotaLangBotModelsMember:
+      'LangBot Models のクレジットが不足し、このリクエストを完了できませんでした。クレジットはワークスペース所有者の LangBot アカウントに請求されます。所有者にチャージを依頼するか、別のモデルに切り替えてください。',
+    quotaOwnModel:
+      '選択したモデルのプロバイダーがクォータ不足を返しました。プロバイダー側で残高を確認するか、別のモデルに切り替えてください。',
+    quotaTopUp: 'チャージ',
+    quotaModelSettings: 'モデル設定',
     modelRequestFailed:
       '選択したモデルへのリクエストが失敗しました。モデルを確認するか切り替えて再試行してください。',
     error:
@@ -1660,7 +1808,7 @@ const jaJP = {
     },
     langbotModels: 'LangBot モデル',
     spaceTrialTooltip:
-      '無料トライアルクレジットが利用可能！LangBot アカウントでログインして、設定不要でクラウドモデルを使用できます。',
+      '無料トライアルクレジットを用意しました！LangBot アカウントでログインすると設定不要でクラウドモデルを使えます。クレジットは Web 検索にも使えます。',
     unlockModels: 'ログインして使用',
     editProvider: 'プロバイダーを編集',
     addProvider: 'プロバイダーを追加',
@@ -1928,18 +2076,29 @@ const jaJP = {
           wait: '待機',
         },
         long: {
-          title: '長文',
-          none: 'そのまま',
+          title: 'メッセージ変換',
+          none: '変換しない',
           summary: '{{threshold}} 文字を超えたら{{strategy}}',
+          summaryAll: 'すべてのテキスト返信を{{strategy}}',
           when: '',
-          chars: '文字を超えたら',
+          chars: '文字を超えたら変換',
+          zeroMeansAll: '0 にするとすべてのテキスト返信を変換します',
           strategy: {
-            none: 'そのまま',
-            forward: 'まとめて転送',
+            none: '変換しない',
             image: '画像に変換',
+            html: 'HTML テンプレートで描画',
+            forward: '転送メッセージにまとめる',
           },
-          font: '画像のフォントパス',
-          fontPlaceholder: '空欄で既定のフォント',
+          hint: {
+            image:
+              '返信の Markdown をカード画像にします。ワークスペース設定のレンダリングサービスを使います',
+            html: 'HTML テンプレートで返信を画像にします。テンプレートは置き換えられます',
+            forward:
+              '転送メッセージにまとめます。対応していないプラットフォームもあります',
+          },
+          font: '予備フォントのパス',
+          fontPlaceholder:
+            'レンダリングサービスが使えないときの組み込み描画用。空欄なら既定のフォント',
         },
         errors: {
           title: 'エラー時',
@@ -4282,11 +4441,11 @@ const jaJP = {
     register: '登録',
     initWithSpace: 'LangBot アカウントで初期化',
     spaceRecommended:
-      'おすすめ：公式の安定したモデル API とクラウドサービスを利用',
+      'おすすめ：公式モデル API や Web 検索などのクラウドサービスを利用',
     spaceInfoTip1:
       'Space は統一されたアカウント認証サービスを提供し、機密情報をアップロードすることはありません。',
     spaceInfoTip2:
-      'LangBot アカウントでログインすると、LangBot Models などのクラウドサービスを利用でき、無料のモデル呼び出しクレジットで迅速に開始できます。',
+      'LangBot アカウントでログインすると、クレジットで LangBot Models と Web 検索を利用でき、すぐ始められる無料クレジットも付与されます。',
     spaceInfoTip3:
       'ログイン方法は他の機能に影響しません。いつでも他のソースからモデルを設定して使用できます。',
     registerLocal: 'ローカルアカウントを登録',
@@ -4377,7 +4536,7 @@ const jaJP = {
     spaceBound: '連携済み',
     spaceNotBound: '未連携',
     spaceBoundDescription:
-      'LangBot アカウントと連携済み、公式モデル API とクラウドサービスが利用可能',
+      'LangBot アカウント連携済み。公式モデル API、Web 検索などのクラウドサービスを利用できます',
     bindSpace: 'LangBot アカウントを連携',
     bindSpaceDescription: '連携して公式モデル API とクラウドサービスを利用',
     bindSpaceButton: '連携',
@@ -5121,6 +5280,7 @@ const jaJP = {
   settingsDialog: {
     title: '設定',
     nav: {
+      services: 'サービス',
       workspace: 'ワークスペース',
       operationTrace: '操作ログ',
       alerts: 'アラート',
@@ -5716,6 +5876,16 @@ const jaJP = {
     retry: '再試行',
     robotNameNote: 'ロボット名は自動取得できません。手動で入力してください。',
   },
+  zalo: {
+    connect: 'Zalo の個人用ボットに接続',
+    connecting: 'Zalo に接続中…',
+    scanQRCode:
+      'Zalo でスキャンし、スマートフォンで承認してください。利用できるのは本人のみです。',
+    waitingForScan: 'スキャン待ち',
+    success: 'トークンを入力しました',
+    failed: 'Zalo に接続できませんでした',
+    retry: '再試行',
+  },
   qqofficial: {
     createBinding: 'ワンクリックで QQ 公式ボットを QR バインド',
     scanQRCode:
@@ -5765,7 +5935,7 @@ const jaJP = {
       share: 'テンプレートマーケットに共有',
       useTitle: 'ワークフローテンプレートを使う',
       useHint:
-        'このワークスペースに無効状態のワークフローを作成し、モデルは自動で選択します。確認してから有効にしてください。',
+        'このワークスペースにワークフローを作成し、モデルは自動で選択します。確認してから Bot にバインドしてください。',
       createFromTemplate: 'ワークフローを作成',
       created: 'ワークフロー「{{name}}」を作成しました',
       notFound: 'テンプレートが存在しないか、公開停止されています',
@@ -5839,6 +6009,7 @@ const jaJP = {
       loop: 'ループ',
       delay: '待機',
       table: 'データテーブル',
+      convert: 'メッセージ変換',
     },
     stepDesc: {
       start: 'この流れが実行される条件',
@@ -5868,6 +6039,7 @@ const jaJP = {
       loop: 'リストの項目ごとに、後続のステップを1回ずつ実行します',
       delay: 'しばらく待ってから続行します',
       table: 'データテーブルの行を追加・検索・更新・削除します',
+      convert: 'テキストや HTML を画像にする',
     },
     picker: {
       search: '手順を検索',
@@ -5918,6 +6090,7 @@ const jaJP = {
       is_group: 'グループか',
       group_id: 'グループ ID',
       platform: 'プラットフォーム',
+      image: '最初の画像',
       images: '画像',
       voice: '音声',
       args: 'コマンド引数',
@@ -6308,6 +6481,18 @@ const jaJP = {
       codeHint: 'サンドボックスで最大10秒実行。dict を return します',
       outputs: '結果の項目',
       outputsHint: '返す dict のキー。後の手順で挿入できます',
+    },
+    convert: {
+      mode: '変換方法',
+      modes: {
+        text_image: 'テキストを画像に',
+        html: 'HTML をレンダリング',
+      },
+      inputText: '変換するテキスト',
+      inputHtml: 'レンダリングする HTML',
+      hint: '結果の image は「メッセージを返信」の画像に使えます。失敗した場合は text に元の文が入るので、そのまま返信できます。LangBot Space 経由では 1 枚ごとに 0.01 クレジットを消費します。',
+      width: '幅',
+      widthHint: 'ページ幅（CSS ピクセル）。既定は 800',
     },
     tts: {
       text: '読み上げる文章',

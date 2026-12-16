@@ -129,3 +129,27 @@ async def test_missing_feature_and_storage_mismatch_do_not_delete(provisioned):
         assert not await cleanup_idle_agent_directories(box, ctx, now=dt.datetime.now(dt.UTC) + dt.timedelta(days=2))
     box.client.get_durable_workspace.assert_not_awaited()
     box.client.delete_durable_workspace.assert_not_awaited()
+
+
+async def test_opensandbox_cleanup_requires_matching_runtime_and_inactive_owner(provisioned):
+    box, ctx, _ = provisioned
+    box.ap.instance_config.data['box'].update(
+        backend='opensandbox',
+        local={'profile': 'network_extended'},
+        workspace_storage={'provider': 'opensandbox'},
+    )
+    box.resolve_workspace_selection.return_value = {'backend': 'opensandbox'}
+    await reserve_agent_directory(box, ctx, _A, 'opensandbox')
+    with pytest.raises(BoxValidationError):
+        await reserve_agent_directory(box, ctx, _A, 'docker')
+    now = dt.datetime.now(dt.UTC) + dt.timedelta(days=2)
+    assert not await cleanup_idle_agent_directories(box, ctx, now=now)
+    box.client.get_durable_workspace.assert_not_awaited()
+    box.get_status.return_value['features'].append('opensandbox_workspace')
+    box.client.get_durable_workspace.return_value['awake'] = True
+    assert not await cleanup_idle_agent_directories(box, ctx, now=now)
+    box.client.delete_durable_workspace.assert_not_awaited()
+    box.client.get_durable_workspace.return_value['awake'] = False
+    assert await cleanup_idle_agent_directories(box, ctx, now=now) == 1
+    assert box.client.delete_durable_workspace.await_args.kwargs['only_if_asleep']
+    await reserve_agent_directory(box, ctx, _B, 'opensandbox')

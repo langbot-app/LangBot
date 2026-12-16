@@ -96,10 +96,11 @@ def status(box, **changes):
     'change,state',
     [
         (lambda b: setattr(b, 'enabled', False), 'disabled'),
-        (lambda b: setattr(b, 'managed_admission_required', True), 'unsupported'),
+        (lambda b: setattr(b, 'managed_admission_required', True), 'ready'),
         (lambda b: status(b, available=False, backend=None, connector_error='gone'), 'unreachable'),
         (lambda b: status(b, available=False, backend={'name': 'nsjail'}), 'backend_unavailable'),
         (lambda b: status(b, backend={'name': 'host', 'available': True}), 'unsafe'),
+        (lambda b: status(b, backend={'name': 'opensandbox', 'available': True}), 'backend_unavailable'),
         (lambda b: status(b, features=[]), 'outdated'),
         (lambda b: None, 'ready'),
     ],
@@ -115,6 +116,27 @@ async def test_it_says_why_it_cannot_be_used(box, change, state):
         box.create_session.assert_not_awaited()
         assert (await sandbox.describe(context()))['state'] == state
         box.client.get_durable_workspace.assert_not_awaited()
+
+
+async def test_cloud_assistant_binds_workspace_byo_session_without_durable_storage(box):
+    box.managed_admission_required = True
+    box.assistant_session_name = AsyncMock(return_value='global')
+    box.resolve_workspace_selection.return_value = {'backend': 'e2b', 'e2b': {'revision': 'workspace'}, 'limits': {}}
+    item = {**SESSION, 'session_id': 'global', 'backend_name': 'e2b', 'durable_workspace': None}
+    box.create_session.return_value = item
+    box.client.get_sessions.return_value = [item]
+    sandbox = AssistantSandbox(box)
+    assert (await sandbox.describe(context()))['ephemeral'] is True
+    await sandbox.call(context(), 'exec', {'command': 'pwd'})
+    assert box.create_session.await_args.args[1] == {'session_id': 'global', 'preserve_existing': True}
+    assert box.create_session.await_args.kwargs['selected_e2b_config'] == {'revision': 'workspace'}
+    assert (
+        'durable_workspace' not in box.ap.tool_mgr.native_tool_loader.invoke_tool.await_args.args[2]._box_binding.spec
+    )
+    with pytest.raises(BoxValidationError, match='Temporary'):
+        await sandbox.reset(context())
+    box.client.delete_session.assert_not_awaited()
+    box.client.get_durable_workspace.assert_not_awaited()
 
 
 async def test_commands_run_in_the_one_kept_sandbox_with_a_plain_environment(box):
@@ -251,3 +273,25 @@ async def test_assistant_releases_once_at_turn_end(box, tracked):
         assert box.client.finish_durable_turn.await_args.args[:3] == (SESSION['session_id'], 'g1', first)
     else:
         box.client.finish_durable_turn.assert_not_awaited()
+
+
+async def test_opensandbox_requires_acknowledged_volume_support(box):
+    box.ap.instance_config = SimpleNamespace(
+        data={
+            'box': {
+                'backend': 'opensandbox',
+                'local': {'profile': 'network_extended'},
+                'workspace_storage': {'provider': 'opensandbox'},
+            }
+        }
+    )
+    status(box, backend={'name': 'opensandbox', 'available': True}, features=['durable_workspace'])
+    sandbox = AssistantSandbox(box)
+    assert (await sandbox.state(context()))['state'] == 'backend_unavailable'
+    status(box, features=['durable_workspace', 'opensandbox_workspace', 'juicefs_workspace'])
+    assert (await sandbox.state(context()))['state'] == 'backend_unavailable'
+    status(box, features=['durable_workspace', 'opensandbox_workspace', 'durable_turn_release'])
+    state = await sandbox.state(context())
+    assert state['state'] == 'ready' and state['supports_turn_release']
+    status(box, backend={'name': 'docker', 'available': True})
+    assert (await sandbox.state(context()))['state'] == 'backend_unavailable'

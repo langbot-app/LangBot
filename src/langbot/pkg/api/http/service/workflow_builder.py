@@ -634,7 +634,6 @@ async def compact_graph(ap, context, workflow, only=None) -> dict:
         'uuid': workflow['uuid'],
         'name': workflow['name'],
         'description': workflow.get('description') or '',
-        'is_enabled': workflow.get('is_enabled'),
         'nodes': [node for node in nodes if not only or node['id'] in only],
         'edges': graph['edges'],
         'settings': graph.get('settings') or [],

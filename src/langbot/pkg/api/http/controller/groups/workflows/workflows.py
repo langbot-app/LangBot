@@ -47,7 +47,7 @@ class WorkflowsRouterGroup(group.RouterGroup):
 
             async def run():
                 workflow = await self.ap.workflow_service.get_workflow(bot.execution_context, workflow_uuid)
-                if not workflow or not workflow.get('is_enabled', True):
+                if not workflow:
                     return None
                 trigger = next(
                     (

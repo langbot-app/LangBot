@@ -14,6 +14,7 @@ on:
       - 'uv.lock'
       - 'scripts/build/generate_plugin_workspace_api.py'
       - 'scripts/build/check_sdk_release_pin.py'
+      - 'scripts/gates/check_agent_mutations.py'
       - 'Dockerfile'
       - 'packaging/**'
       - '.github/workflows/**'
@@ -161,6 +162,8 @@ jobs:
       - id: install
         name: Install SDK development environment
         run: uv sync --python 3.12
+      - name: Prove SDK tests reject duplicate delivery
+        run: uv run --no-sync python ../scripts/gates/check_agent_mutations.py duplicate
       - name: Ruff check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync ruff check src tests --output-format=concise

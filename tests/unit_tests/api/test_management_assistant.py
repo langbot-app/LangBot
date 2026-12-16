@@ -27,6 +27,7 @@ from langbot.pkg.api.http.service.assistant import (
 )
 from langbot.pkg.api.http.service.assistant_tools import execute_tool, validate_call
 from langbot.pkg.entity.persistence.assistant import AssistantConversation
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 from langbot.pkg.provider.modelmgr.errors import RequesterError
 
 
@@ -139,6 +140,7 @@ async def assistant(tmp_path):
     sa.Table('users', metadata, sa.Column('uuid', sa.String, primary_key=True))
     sa.Table('workspaces', metadata, sa.Column('uuid', sa.String, primary_key=True))
     AssistantConversation.__table__.to_metadata(metadata)
+    WorkspaceMetadata.__table__.to_metadata(metadata)
     async with engine.begin() as connection:
         await connection.run_sync(metadata.create_all)
 
@@ -1038,3 +1040,11 @@ def test_turn_input_accepts_up_to_ten_setup_plan_choices():
     assert parsed.choices == choices
     ten_choices = {f'field_{i}': f'option_{i}' for i in range(10)}
     assert TurnInput.model_validate({'revision': 1, 'choices': ten_choices}).choices == ten_choices
+
+
+def test_checkpoint_plan_consumes_one_exact_occurrence():
+    item = {'name': 'workspace_call', 'arguments': {'operation_id': 'pipeline.create', 'arguments': {'name': 'x'}}}
+    other = {'name': 'workspace_call', 'arguments': {'operation_id': 'pipeline.create', 'arguments': {'name': 'y'}}}
+    assert AssistantService._consume_plan_item([item, item, other], item) == [item, other]
+    assert AssistantService._consume_plan_item([item], other) == [item]
+    assert AssistantService._consume_plan_item([item], item) is None
