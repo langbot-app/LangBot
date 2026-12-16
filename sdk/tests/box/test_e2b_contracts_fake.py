@@ -1,0 +1,181 @@
+"""Cross-check E2B pause_unknown, kill_confirmed, and recovery against FakeE2B."""
+
+import asyncio
+
+import pytest
+
+from langbot_plugin.box.errors import BoxError
+from langbot_plugin.box.models import BoxSpec, SandboxAdmissionGrant
+from langbot_plugin.runtime.io.context import ActionContext
+from tests.helpers.fake_e2b import FakeE2B, page
+
+from .test_managed_e2b_recovery import _start, _stop
+
+_CTX = ActionContext(
+    instance_uuid="host-a", workspace_uuid="ws-1", placement_generation=1
+)
+
+
+def _grant(context: ActionContext = _CTX) -> SandboxAdmissionGrant:
+    return SandboxAdmissionGrant(
+        instance_uuid=context.instance_uuid,
+        workspace_uuid=context.workspace_uuid,
+        placement_generation=context.placement_generation,
+        max_sessions=1,
+        max_managed_processes=0,
+    )
+
+
+def test_provider_windows_and_metadata_pages():
+    now = 10
+    fake = FakeE2B(clock=lambda: now, page_size=1)
+    tags = {"langbot-managed-owner": "receipt", "workspace": "a"}
+    vm = fake.add("first", tags)
+    vm.transition("pausing", 15)
+    vm.transition("paused", 16)
+    vm.transition("running", 30)
+    vm.transition("running", 31)
+    fake.add("foreign", {**tags, "workspace": "b"})
+    fake.add("last", tags, "paused")
+    query = {"metadata": "langbot-managed-owner=receipt&workspace=a"}
+    rows = fake.listing(query)
+    first, headers = page(rows, query, fake.page_size)
+    last, tail = page(rows, {"nextToken": headers["x-next-token"]}, fake.page_size)
+    assert [r["sandboxID"] for r in first + last] == ["first", "last"]
+    assert tail == {}
+    vm.transition("stopped", 40)
+    assert vm.billed_active_windows == [(10, 16), (30, 40)]
+    assert [r["sandboxID"] for r in fake.listing(query)] == ["last"]
+
+
+@pytest.fixture
+async def provider(monkeypatch):
+    monkeypatch.delenv("E2B_DEBUG", raising=False)
+    fake = FakeE2B(page_size=1)
+    async with fake.serve() as options:
+        spec = BoxSpec(
+            session_id=f"{_CTX.instance_uuid}:{_CTX.workspace_uuid}:global",
+            backend="e2b",
+            image="base",
+            credential_source="workspace",
+            e2b_config=options,
+        )
+        yield fake, spec
+
+
+@pytest.fixture
+async def managed(provider, tmp_path):
+    fake, spec = provider
+    runtime = await _start(tmp_path)
+    try:
+        await runtime.upsert_sandbox_admission_grant(_grant(_CTX))
+        created = await runtime.create_session(spec, _CTX)
+        session = runtime._sessions[created["session_id"]]
+        session.managed_turns = set()
+        yield runtime, session, fake.rows[session.info.backend_session_id]
+    finally:
+        fake.errors.clear()
+        fake.lost_ack.clear()
+        await _stop(runtime)
+
+
+async def test_failed_pause_keeps_slot_and_resumes_workspace_e2b(managed, provider):
+    runtime, session, vm = managed
+    fake, spec = provider
+    fake.errors["pause"] = 500
+    await runtime._pause_managed_session(session)
+    assert session.pause_state == "pause_unknown" and vm.state == "running"
+    assert runtime.event_counts.snapshot()["pause.unconfirmed"] == 1
+    assert runtime._occupied_session_slots() == 1
+    assert session.info.session_id not in runtime._paused_session_ids
+
+    fake.errors.clear()
+    await runtime.create_session(spec, _CTX)
+    assert session.pause_state == "active"
+    assert runtime._occupied_session_slots() == 1
+
+
+@pytest.mark.parametrize("purge", [False, True])
+async def test_false_delete_requires_detail_not_found(managed, provider, purge):
+    _, session, vm = managed
+    fake, _ = provider
+    session.info._admission_required = not purge
+    session.info._durable_purge = purge
+    fake.errors["kill"] = 404
+    with pytest.raises(BoxError, match="E2B deletion has not been confirmed"):
+        await session.backend.stop_session(session.info)
+    assert vm.state == "running"
+    fake.disappear(vm.sandbox_id)
+    await session.backend.stop_session(session.info)
+    assert fake.calls[-1] == ("GET", f"/sandboxes/{vm.sandbox_id}")
+
+
+async def test_failed_delete_retains_capacity_until_retry(managed, provider):
+    runtime, session, vm = managed
+    fake, _ = provider
+    fake.errors["kill"] = 404
+    fake.listings.append([])
+    with pytest.raises(BoxError, match="deletion has not been confirmed"):
+        await runtime.delete_session(session.info.session_id)
+    assert runtime._occupied_session_slots() == 1
+    assert vm.state == "running"
+    fake.errors.clear()
+    await runtime.delete_session(session.info.session_id)
+    assert vm.state == "stopped"
+    assert runtime._occupied_session_slots() == 0
+
+
+async def test_confirmation_error_retains_receipt_and_cause(managed, provider):
+    runtime, session, _ = managed
+    fake, _ = provider
+    recovery = runtime._managed_recovery
+    with pytest.raises(BoxError) as error:
+        await recovery.confirm_stopped(session.recovery_owner, session.workspace_key)
+    assert isinstance(error.value.__cause__, BoxError)
+    assert fake.api_key not in str(error.value)
+    assert runtime.event_counts.snapshot()["recovery.confirm_stopped_failed"] == 1
+
+
+@pytest.mark.parametrize("operation", ["create", "kill"])
+async def test_lost_ack_restart_rechecks_paginated_listing(
+    provider, tmp_path, monkeypatch, operation
+):
+    fake, spec = provider
+    first = await _start(tmp_path)
+    try:
+        await first.upsert_sandbox_admission_grant(_grant(_CTX))
+        # Simulate a crash before the online worker can consume the receipt.
+        monkeypatch.setattr(first._managed_recovery, "retry", lambda: None)
+        fake.lost_ack[operation] = 500
+        if operation == "create":
+            with pytest.raises(BoxError):
+                await first.create_session(spec, _CTX)
+            (vm,) = fake.rows.values()
+            assert vm.state == "running"
+        else:
+            created = await first.create_session(spec, _CTX)
+            session = first._sessions[created["session_id"]]
+            vm = fake.rows[session.info.backend_session_id]
+            with pytest.raises(BoxError) as error:
+                await session.backend.stop_session(session.info)
+            assert error.value.__cause__ is not None
+            assert fake.api_key not in str(error.value)
+            assert vm.state == "stopped"
+        other = fake.add("unrelated", {"workspace": "another"})
+        stale = [other.summary(), {**vm.summary(), "state": "running"}]
+    finally:
+        await _stop(first, crash=True)
+    fake.lost_ack.clear()
+    fake.listings.extend([stale, stale])
+    second = await _start(tmp_path)
+    try:
+        recovery = second._managed_recovery
+        await asyncio.wait_for(recovery._worker, timeout=5)
+        assert any(q.get("nextToken") == "1" for q in fake.queries)
+        if operation == "kill":
+            assert ("GET", f"/sandboxes/{vm.sandbox_id}") in fake.calls
+        assert vm.state == "stopped"
+        assert recovery.pending_count == 0
+        assert other.state == "running"
+    finally:
+        await _stop(second)

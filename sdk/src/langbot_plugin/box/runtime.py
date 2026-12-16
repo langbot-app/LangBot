@@ -18,7 +18,7 @@ import tempfile
 import time
 import uuid
 import weakref
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pydantic
 
@@ -214,8 +214,11 @@ class _RuntimeSession:
     # OpenSandbox retains the allocation while paused. Wall-clock changes
     # must not extend its retention deadline.
     paused_at: float | None = None
-    # Also true on an ambiguous provider response, when the slot remains charged.
-    needs_resume: bool = False
+    pause_state: Literal["active", "paused", "pause_unknown"] = "active"
+
+    @property
+    def needs_resume(self) -> bool:
+        return self.pause_state == "paused"
 
     def cancel_pause(self) -> None:
         if self.pause_timer is not None:
@@ -457,8 +460,9 @@ class BoxRuntime:
             data_dir,
         )
         self.instance_id = self._identity.instance_id
+        self.event_counts = BoundedCounter()
         self._managed_recovery = ManagedSandboxRecovery(
-            self._identity.data_dir, self.instance_id, logger
+            self._identity.data_dir, self.instance_id, logger, self.event_counts
         )
         pool = os.environ.get("LANGBOT_MANAGED_WORKSPACE_POOL")
         self._managed_files = (
@@ -505,7 +509,6 @@ class BoxRuntime:
         self._readiness_cache: tuple[float, dict] | None = None
         self.event_loop_monitor = EventLoopLagMonitor()
         self.started_at = dt.datetime.now(dt.timezone.utc)
-        self.event_counts = BoundedCounter()
         # Shared by every backend instance, including the per-session E2B
         # backends created for Workspace or platform connection configs.
         self.backend_event_counts = BoundedCounter()
@@ -1101,7 +1104,7 @@ done
                 }
             )
         async with runtime_session.lock:
-            if runtime_session.needs_resume:
+            if runtime_session.pause_state != "active":
                 return {}  # Storage diagnostics must never wake a sandbox.
             if runtime_session.closing:
                 raise BoxSessionNotFoundError(
@@ -2383,8 +2386,10 @@ done
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                self.event_counts.add("reaper.failed")
                 self.logger.warning(
-                    f"LangBot Box background reaper failed: {exc}", exc_info=True
+                    f"LangBot Box background reaper failed: {exc}",
+                    exc_info=not isinstance(exc, BoxError),
                 )
 
     async def finalize_usage(self) -> None:
@@ -2542,7 +2547,7 @@ done
         return (
             session.managed_turns == set()
             and not session.closing
-            and not session.needs_resume
+            and session.pause_state == "active"
             and session.pause_timer is None
             and self.managed_turn_release
             and not self._shutdown_in_progress
@@ -2581,15 +2586,16 @@ done
                 if opensandbox and not self.opensandbox_pause_ttl_sec:
                     self._drop_session_locked(sid)
                     return
-                session.needs_resume = True
                 session.liveness_checked_at = None
+                # Fence concurrent acquires before the first provider call. Cancellation
+                # or a lost reply must leave the open window billable.
+                session.pause_state = "pause_unknown"
             try:
                 if session.meter is not None:
                     async with session.meter.lock:
                         running = await session.meter.confirm(time.time())
                         if opensandbox and not running:
                             raise BoxError("Cannot confirm OpenSandbox before pause")
-                        await session.meter.emit(final=True)
                 pause = (
                     session.backend.pause_managed_session(
                         session.info, retain_sec=self.opensandbox_pause_ttl_sec
@@ -2599,6 +2605,7 @@ done
                 )
                 await asyncio.wait_for(pause, timeout=35)
             except (Exception, asyncio.CancelledError) as exc:
+                self.event_counts.add("pause.unconfirmed")
                 if opensandbox:
                     await self._retire_unconfirmed_session(session)
                 if isinstance(exc, asyncio.CancelledError):
@@ -2608,13 +2615,29 @@ done
                     type(exc).__name__,
                 )
                 return
-            async with self._lock:
-                if self._sessions.get(sid) is session and not session.closing:
-                    self._paused_session_ids.add(sid)
-                    if opensandbox:
-                        session.paused_at = time.monotonic()
-                        self._expirable_session_ids.add(sid)
-                        self._reaper_wakeup.set()
+            await self._record_managed_pause(session, opensandbox=opensandbox)
+
+    async def _record_managed_pause(
+        self, session: _RuntimeSession, *, opensandbox: bool
+    ) -> None:
+        sid = session.info.session_id
+        async with self._lock:
+            session.pause_state = "paused"
+            if self._sessions.get(sid) is session and not session.closing:
+                self._paused_session_ids.add(sid)
+                if opensandbox:
+                    session.paused_at = time.monotonic()
+                    self._expirable_session_ids.add(sid)
+                    self._reaper_wakeup.set()
+        if session.meter is not None:
+            try:
+                async with session.meter.lock:
+                    await session.meter.emit(final=True)
+            except Exception as exc:
+                self.event_counts.add("pause.usage_failed")
+                self.logger.warning(
+                    "Failed to finalize paused usage (%s)", type(exc).__name__
+                )
 
     async def _retire_unconfirmed_session(self, session: _RuntimeSession) -> None:
         # A lost pause or resume response may leave compute running outside a
@@ -2640,7 +2663,7 @@ done
     async def _resume_managed_session(
         self, session: _RuntimeSession, context: ActionContext
     ) -> None:
-        if session.needs_resume:
+        if session.pause_state != "active":
             await self._reserve_managed_start(session.info, context, resume=session)
 
     async def _connect_managed_session(self, session, context):
@@ -2658,7 +2681,7 @@ done
             self._require_admission_locked(context)
             if self._sessions.get(sid) is not session or session.closing:
                 raise BoxSessionNotFoundError("Managed session is no longer available")
-            session.needs_resume = False
+            session.pause_state = "active"
             session.liveness_checked_at = time.monotonic()
 
     def _durable_session_busy(self, session: _RuntimeSession) -> bool:
@@ -3837,7 +3860,7 @@ done
                     if retained or not units or shortage <= 0:
                         shared.leave(key, ticket, served=True)
                         if resume is not None:
-                            self._paused_session_ids.remove(spec.session_id)
+                            self._paused_session_ids.discard(spec.session_id)
                             if resume.paused_at is not None:
                                 resume.paused_at = None
                                 if (
@@ -3876,7 +3899,7 @@ done
                     async with self._lock:
                         admitted, cleanup = try_admit_locked()
                     if admitted:
-                        if resume is not None and resume.needs_resume:
+                        if resume is not None and resume.pause_state != "active":
                             try:
                                 await self._connect_managed_session(resume, context)
                             except BaseException:
@@ -4307,7 +4330,7 @@ done
                     )
                     probe_started = time.perf_counter()
                     try:
-                        if existing.needs_resume:
+                        if existing.pause_state != "active":
                             await operation.aclose()
                             try:
                                 await self._resume_managed_session(
@@ -4959,6 +4982,7 @@ done
                     try:
                         running = await meter.confirm(ts)
                     except BoxValidationError as exc:
+                        self.event_counts.add("checkpoint.invalid_allocation")
                         self.logger.warning(
                             "Retiring unverified sandbox %s: %s",
                             session.info.session_id,
@@ -4973,6 +4997,7 @@ done
                         if self._sessions.get(session.info.session_id) is session:
                             self._drop_session_locked(session.info.session_id)
             except Exception as exc:
+                self.event_counts.add("checkpoint.failed")
                 self.logger.warning(
                     "Sandbox usage checkpoint failed for %s: %s",
                     session.info.session_id,
@@ -5122,6 +5147,7 @@ done
                             if not runtime_session.needs_resume:
                                 await meter.confirm(time.time())
                         except BoxError as exc:
+                            self.event_counts.add("cleanup.unconfirmed_usage")
                             self.logger.warning(
                                 "Unconfirmed sandbox stop for %s: %s", session_id, exc
                             )
@@ -5157,7 +5183,7 @@ done
         except Exception as exc:
             self.logger.warning(
                 f"Failed to finalize box session cleanup {session_id}: {exc}",
-                exc_info=True,
+                exc_info=not isinstance(exc, BoxError),
             )
             raise
         finally:
@@ -5215,7 +5241,7 @@ done
             label = f" {session_id}" if session_id is not None else ""
             self.logger.warning(
                 f"LangBot Box session cleanup task failed{label}: {exc}",
-                exc_info=True,
+                exc_info=not isinstance(exc, BoxError),
             )
             raise BoxError(f"Failed to clean up box session{label}: {exc}") from exc
 

@@ -21,6 +21,8 @@ Core 在 `BoxService._managed_policy_payload` 中用 `box.admission.max_timeout_
 
 `required_backend` 指定平台沙箱；只有 OpenSandbox 注册了平台计量能力。`workspace_backends` 默认为空。开放 E2B 后，Core 和 Runtime 都校验工作区提供的两个 HTTPS 端点；Runtime 在探测、准入和创建后端连接前执行 `workspace_e2b_allowed_hosts` 策略。自有 E2B 使用零个平台单位，仍占工作区会话名额，不写入平台 usage outbox。切换为平台算力需要在工作区设置中明确保存。
 
+托管会话发起暂停时先进入 `pause_unknown`（保留容量与计量窗口）。确认暂停后进入 `paused`，释放计算槽位并在有 `SessionMeter` 时按最后确认运行时间结算。若 E2B 暂停回执不明，则保留槽位直至下次恢复时校验并重连；OpenSandbox 暂停未确认则直接清理退役。删除返回 `False` 时，只有详情明确返回实例不存在才视为已删除；托管会话还需通过所有权列表复核才能清除恢复记录。
+
 ## 持久助手工作区的存储选择
 
 Core 在 INIT 中发送 `box.workspace_storage.provider`，选择 JuiceFS 时要求 SDK 与 Box Runtime 确认能力。普通临时工作区保持 Runtime 私有目录。部署方在每个写入节点上为同一持久 owner 准备专属挂载，Box 只向 Docker 或 nsjail 绑定 `files/`。Core、Runner 和沙盒均不接收 JuiceFS 凭据。详细步骤见[助手沙盒配置](../../docs/zh/usage/sandbox/readme.mdx)。

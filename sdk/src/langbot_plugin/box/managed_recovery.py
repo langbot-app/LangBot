@@ -27,6 +27,7 @@ from . import e2b_recovery, opensandbox_managed
 from .admission_queue import platform_units
 from .e2b_recovery import E2BCreateBusy, E2BCreateRejected, E2BCreateUnconfirmed
 from .errors import BoxError
+from .facts import BoundedCounter
 from .security import BOX_CONTROL_TOKEN_ENV
 
 # Receipts must remain recoverable after the active backend changes.
@@ -56,7 +57,14 @@ class ManagedSandboxRecovery:
     queue. A current session, even a paused one, belongs to normal admission.
     """
 
-    def __init__(self, data_dir: Path, instance_id: str, logger: logging.Logger):
+    def __init__(
+        self,
+        data_dir: Path,
+        instance_id: str,
+        logger: logging.Logger,
+        event_counts: BoundedCounter | None = None,
+    ):
+        self.event_counts = event_counts or BoundedCounter()
         # Keep the original directory and key derivation across upgrades.
         self.root = data_dir / "e2b-recovery" / instance_id.replace(":", "%3A")
         self.db = self.root / "sessions.sqlite3"
@@ -213,9 +221,10 @@ class ManagedSandboxRecovery:
                 raise BoxError("Provider still lists the sandbox")
             await self.forget(owner)
         except Exception as exc:
+            self.event_counts.add("recovery.confirm_stopped_failed")
             raise BoxError(
                 f"Cannot confirm managed sandbox deletion ({type(exc).__name__})"
-            ) from None
+            ) from exc
 
     async def forget(self, owner: str) -> None:
         await run_blocking_cleanup(self._forget, owner)
@@ -258,6 +267,7 @@ class ManagedSandboxRecovery:
                     if await asyncio.wait_for(self._remove(receipt), timeout=30):
                         await self.forget(receipt.owner)
                 except Exception as exc:
+                    self.event_counts.add("recovery.cleanup_failed")
                     # Provider errors can contain credentials.
                     self.logger.warning(
                         "Managed sandbox cleanup pending for owner %s (%s)",

@@ -75,6 +75,23 @@ async def managed_sandbox_states(
     return matches
 
 
+async def kill_confirmed(sandbox, sandbox_id: str, **options) -> bool:
+    """A DELETE 404 can also mean that the provider disables this route."""
+    from e2b import SandboxNotFoundException
+
+    try:
+        deleted = await sandbox.kill(sandbox_id=sandbox_id, **options)
+    except SandboxNotFoundException:
+        deleted = False
+    if deleted is not False:
+        return True
+    try:
+        await sandbox.get_info(sandbox_id=sandbox_id, **options)
+    except SandboxNotFoundException:
+        return True
+    return False
+
+
 async def owned_ids(record, *, remove: bool = False) -> set[str]:
     matches = set(await managed_sandbox_states(record.connection, record.owner))
     if not remove:
@@ -101,13 +118,13 @@ async def owned_ids(record, *, remove: bool = False) -> set[str]:
             or (info.metadata or {}).get(MANAGED_OWNER) != record.owner
         ):
             raise BoxError("E2B sandbox ownership could not be verified")
-    deleted = await AsyncSandbox.kill(
-        sandbox_id=record.sandbox,
+    deleted = await kill_confirmed(
+        AsyncSandbox,
+        record.sandbox,
         request_timeout=10,
         debug=False,
         **record.connection,
     )
-    # SDK False can be an unsupported DELETE route. Check absence on the next sweep.
     if deleted is False or record.sandbox in await managed_sandbox_states(
         record.connection, record.owner
     ):

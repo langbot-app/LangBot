@@ -36,6 +36,7 @@ from .e2b_recovery import (
     E2BCreateRejected,
     E2BCreateUnconfirmed,
     MANAGED_OWNER,
+    kill_confirmed,
     managed_sandbox_states,
 )
 from .models import (
@@ -644,13 +645,13 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 **self.recovery_connection(),
             )
         except Exception:
+            self.event_counts.add("pause.request_failed")
             paused = None
         # E2B 2.21 returns the ID for both success and conflict. Later SDKs
         # return True for success, False for conflict. Check ambiguous outcomes.
-        if (
-            paused is not True
-            and await self._managed_state(session, include_pausing=True) != "paused"
-        ):
+        if paused is True:
+            return
+        if await self._managed_state(session, include_pausing=True) != "paused":
             raise BoxError("The managed E2B sandbox is not confirmed paused")
 
     async def resume_managed_session(self, session: BoxSessionInfo) -> None:
@@ -1813,8 +1814,9 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             f"session_id={session.session_id} sandbox_id={session.backend_session_id}"
         )
 
+        required = session._admission_required or session._durable_purge
         if not _check_e2b_available():
-            if session._admission_required or session._durable_owner is not None:
+            if required or session._durable_owner is not None:
                 raise BoxError("Cannot confirm E2B sandbox cleanup without the SDK")
             return
 
@@ -1823,22 +1825,21 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             return
 
         try:
-            await _AsyncSandbox.kill(
-                sandbox_id=session.backend_session_id,
-                **self._connection_kwargs(),
+            deleted = await kill_confirmed(
+                _AsyncSandbox, session.backend_session_id, **self._connection_kwargs()
             )
         except Exception as exc:
-            if session._admission_required:
-                if getattr(exc, "status_code", None) == 404:
-                    return
-                raise BoxError(
-                    f"Failed to stop E2B sandbox: {self._safe_error(exc)}"
-                ) from None
-            if session._durable_purge:
-                raise BoxError(
-                    f"Failed to delete E2B sandbox: {self._safe_error(exc)}"
-                ) from None
-            self.logger.warning(f"Failed to stop E2B sandbox: {self._safe_error(exc)}")
+            action = "delete" if session._durable_purge else "stop"
+            message = f"Failed to {action} E2B sandbox: {self._safe_error(exc)}"
+            if required:
+                raise BoxError(message) from exc
+            self.logger.warning(message)
+            return
+        if not deleted:
+            message = "E2B deletion has not been confirmed"
+            if required:
+                raise BoxError(message)
+            self.logger.warning(message)
 
     async def delete_durable_workspace(self, owner: str) -> None:
         if not _check_e2b_available():
@@ -1863,6 +1864,7 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             raise BoxError(
                 f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"
             ) from None
+
 
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         """Probe the remote sandbox rather than trusting stale local metadata."""
