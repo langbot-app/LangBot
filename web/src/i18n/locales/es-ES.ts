@@ -589,7 +589,7 @@ const esES = {
       about:
         'Aquí el asistente ejecuta código, trabaja con archivos y crea plugins. Hay uno por espacio de trabajo; los archivos y paquetes se conservan y los miembros ven los archivos de los demás.',
       aboutEphemeral:
-        'En Cloud el sandbox del asistente es temporal: se borra tras unos 5 minutos de inactividad y no conserva archivos ni paquetes instalados. Pide al asistente que exporte lo que quieras conservar.',
+        'En Cloud el sandbox del asistente es temporal: se borra tras unos {{minutes}} minutos de inactividad y no conserva archivos ni paquetes instalados. Pide al asistente que exporte lo que quieras conservar.',
       enabled: 'Activado',
       network: 'Acceso a la red',
       networkUnavailable:

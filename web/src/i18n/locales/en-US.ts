@@ -576,7 +576,7 @@ const enUS = {
       about:
         'Where the assistant runs code, works with files and builds plugins. The Workspace has one; its files and installed packages are kept, and members see each other’s files.',
       aboutEphemeral:
-        'On Cloud the assistant sandbox is temporary: it is cleared after about 5 minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
+        'On Cloud the assistant sandbox is temporary: it is cleared after about {{minutes}} minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
       enabled: 'Enabled',
       network: 'Network access',
       networkUnavailable:

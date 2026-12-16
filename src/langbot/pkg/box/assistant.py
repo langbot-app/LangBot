@@ -149,6 +149,10 @@ class AssistantSandbox:
         if storage is None:
             if backend.get('name') == 'opensandbox':
                 result['effective_network'] = settings.network and box.assistant_public_network is True
+                retention = status.get('opensandbox_pause_ttl_sec')
+                if isinstance(retention, int) and not isinstance(retention, bool):
+                    # How long files stay in the paused sandbox after the last turn.
+                    result['retention_sec'] = retention
             elif backend.get('name') == 'e2b':
                 result['effective_network'] = box.profile.network.value == 'on'
             if 'managed_turn_release' in features:

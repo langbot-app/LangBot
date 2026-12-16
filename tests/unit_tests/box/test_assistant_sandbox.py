@@ -180,6 +180,9 @@ async def test_managed_public_network_uses_only_the_assistant_session(box):
     payload, _ = await sandbox._payload(context())
     assert payload == {'session_id': 'global', 'preserve_existing': True}
     assert not (await sandbox.state(context()))['effective_network']
+    assert 'retention_sec' not in await sandbox.state(context())
+    status(box, backend={'name': 'opensandbox', 'available': True}, opensandbox_pause_ttl_sec=600)
+    assert (await sandbox.state(context()))['retention_sec'] == 600
 
 
 @pytest.mark.parametrize(('caps', 'quota'), [({}, 2048), ({'workspace_quota_mb': 512}, 512)])

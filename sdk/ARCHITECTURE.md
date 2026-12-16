@@ -648,7 +648,10 @@ commit advances both the window index and that total. Space charges the
 difference against the highest cumulative amount settled for that generation.
 A paused allocation keeps its global memory reservation until removal is
 confirmed. The retention limit is `limits.opensandbox_pause_ttl_sec` (120 by
-default), subject to earlier idle expiry or capacity reclamation.
+default), counted from the pause and independent of the Runtime-wide
+`session_ttl_sec`, which bounds running idle time. An explicit, shorter
+per-session `idle_ttl_sec` or capacity reclamation can end it sooner. Before
+pausing, the backend extends the provider lease to cover the retention.
 
 ## Backend Selection
 

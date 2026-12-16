@@ -2532,9 +2532,14 @@ done
                         if opensandbox and not running:
                             raise BoxError("Cannot confirm OpenSandbox before pause")
                         await session.meter.emit(final=True)
-                await asyncio.wait_for(
-                    session.backend.pause_managed_session(session.info), timeout=35
+                pause = (
+                    session.backend.pause_managed_session(
+                        session.info, retain_sec=self.opensandbox_pause_ttl_sec
+                    )
+                    if opensandbox
+                    else session.backend.pause_managed_session(session.info)
                 )
+                await asyncio.wait_for(pause, timeout=35)
             except (Exception, asyncio.CancelledError) as exc:
                 if opensandbox:
                     await self._retire_unconfirmed_session(session)
@@ -2566,10 +2571,12 @@ done
         remaining = (
             session.paused_at + self.opensandbox_pause_ttl_sec - time.monotonic()
         )
-        ttl = session.idle_ttl_sec or self.session_ttl_sec
-        if ttl > 0:
+        # A paused allocation is not billed, so only the file retention limit
+        # applies. The Runtime-wide session_ttl_sec bounds running idle time;
+        # an explicit per-session idle_ttl_sec still wins when it is shorter.
+        if session.idle_ttl_sec:
             idle = (dt.datetime.now(_UTC) - session.info.last_used_at).total_seconds()
-            remaining = min(remaining, ttl - idle)
+            remaining = min(remaining, session.idle_ttl_sec - idle)
         return remaining
 
     async def _resume_managed_session(
@@ -3891,6 +3898,7 @@ done
                 if mp.is_running
             ),
             "session_ttl_sec": self.session_ttl_sec,
+            "opensandbox_pause_ttl_sec": self.opensandbox_pause_ttl_sec,
             "features": [
                 "durable_workspace",
                 "durable_turn_release",

@@ -576,7 +576,7 @@ const viVN = {
       about:
         'Nơi trợ lý chạy mã, xử lý tệp và tạo plugin. Mỗi không gian làm việc có một sandbox; tệp và gói được giữ lại, thành viên thấy tệp của nhau.',
       aboutEphemeral:
-        'Trên Cloud, sandbox của trợ lý là tạm thời: sẽ bị xóa sau khoảng 5 phút không dùng, tệp và gói đã cài không được giữ lại. Hãy nhờ trợ lý xuất ra tệp những gì bạn muốn giữ.',
+        'Trên Cloud, sandbox của trợ lý là tạm thời: sẽ bị xóa sau khoảng {{minutes}} phút không dùng, tệp và gói đã cài không được giữ lại. Hãy nhờ trợ lý xuất ra tệp những gì bạn muốn giữ.',
       enabled: 'Bật',
       network: 'Truy cập mạng',
       networkUnavailable:

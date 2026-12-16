@@ -117,10 +117,10 @@ class _Remote:
     public_network: bool = False
     paused: bool = False
 
-    async def ensure_lease(self, timeout: int) -> None:
+    async def ensure_lease(self, timeout: int, *, idle: int | None = None) -> None:
         # No lifecycle round trip on warm commands with sufficient time left.
         now = time.monotonic()
-        minimum = self.idle + timeout + 30
+        minimum = (self.idle if idle is None else idle) + timeout + 30
         if self.expires_at >= now + minimum:
             return
         lease = max(600, minimum + 60)
@@ -454,9 +454,14 @@ class OpenSandboxBackend(
             remote.sandbox, remote.owner, session.image, session.cpus, session.memory_mb
         )
 
-    async def pause_managed_session(self, session: BoxSessionInfo):
+    async def pause_managed_session(
+        self, session: BoxSessionInfo, *, retain_sec: int = 0
+    ):
         remote = self._clients[session.backend_session_id]
         try:
+            # The provider lease must outlive the Runtime's paused retention,
+            # otherwise the server deletes the files before the Runtime does.
+            await remote.ensure_lease(retain_sec, idle=0)
             await remote.sandbox.pause()
             # The lifecycle API accepts a pause asynchronously. The Runtime
             # bounds the entire transition and holds the running slot until

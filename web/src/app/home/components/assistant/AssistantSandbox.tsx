@@ -92,6 +92,11 @@ export default function AssistantSandbox() {
               : 'empty'
       : sandbox.state;
   const size = sandbox?.size_bytes;
+  // Older Box Runtimes do not report retention; they cleared after ~5 idle minutes.
+  const retentionMinutes = Math.max(
+    1,
+    Math.round((sandbox?.retention_sec ?? 300) / 60),
+  );
 
   return (
     <>
@@ -162,6 +167,7 @@ export default function AssistantSandbox() {
                     : `assistant.sandbox.reasons.${sandbox.state}`,
                   {
                     defaultValue: t('assistant.sandbox.reasons.unreachable'),
+                    minutes: retentionMinutes,
                   },
                 )}
               </p>

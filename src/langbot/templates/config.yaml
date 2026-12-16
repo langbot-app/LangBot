@@ -518,8 +518,9 @@ box:
         # Runtime-owned immutable package cache; active session mounts stay pinned.
         max_artifact_cache_bytes: 268435456
         artifact_cache_ttl_sec: 300
-        # Managed OpenSandbox retains paused allocations for at most this many
-        # seconds. They continue to count against the runtime max_units budget.
+        # Managed OpenSandbox retains paused allocations, and the files in them,
+        # for at most this many seconds after the pause, independent of the
+        # running idle timeout. They continue to count against max_units.
         opensandbox_pause_ttl_sec: 120
     # Managed E2B and OpenSandbox. After the last Agent releases its turn, wait this many
     # seconds before pausing. Set -1 for TTL only or 0 for immediate pause.
