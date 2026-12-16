@@ -4264,6 +4264,30 @@ const viVN = {
       'Không thể thay đổi công cụ tri thức sau khi tạo',
     basicInfo: 'Thông tin cơ bản',
     basicInfoDescription: 'Đặt tên, biểu tượng và mô tả cơ sở tri thức',
+    page: {
+      settings: 'Cấu hình',
+      chooseEngine: 'Chọn công cụ tri thức',
+      retrieveDescription:
+        'Chạy một truy vấn để xem cơ sở tri thức này trả về những đoạn nào với cài đặt hiện tại.',
+      retrieveAfterSetup:
+        'Kiểm tra truy xuất sẽ khả dụng sau khi lưu cài đặt công cụ.',
+      setupRequired: 'Cần thiết lập',
+      setupRequiredHint:
+        'Hoàn tất cài đặt công cụ tri thức bên dưới và lưu để bắt đầu thêm nội dung vào cơ sở tri thức này.',
+      engineHint:
+        'Công cụ quyết định cách lưu trữ và tìm kiếm nội dung. Không thể thay đổi sau khi tạo.',
+      setupAfterCreate:
+        'Các cài đặt riêng của công cụ này được điền sau khi tạo cơ sở tri thức.',
+      indexing: 'Lập chỉ mục',
+      indexingDescription:
+        'Chọn cách lập chỉ mục tài liệu và có giữ lại tệp gốc đã tải lên hay không.',
+      capabilities: {
+        doc_ingestion: 'Tải lên tài liệu',
+        doc_parsing: 'Phân tích tích hợp',
+        parsed_markdown: 'Markdown có thể chỉnh sửa',
+        retrieve_only: 'Chỉ truy xuất',
+      },
+    },
     librarySettings: 'Cài đặt cơ sở tri thức',
     documentExcerpts: 'Trích đoạn tài liệu',
     originalUnavailable: 'Tệp gốc không khả dụng.',

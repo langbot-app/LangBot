@@ -109,13 +109,12 @@ test('LangRAG creates a full-text library in one save without loading embedding 
     page.getByText('Knowledge base created.', { exact: true }),
   ).toBeVisible();
   await expect(page.getByText(/Draft saved/)).toHaveCount(0);
-  await expect(
-    page.getByRole('button', { name: 'Knowledge base settings' }),
-  ).toBeVisible();
+  // The new library opens on its documents; settings wait on another tab.
+  await expect(page.getByRole('tab', { name: 'Configuration' })).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
-  ).toHaveCount(0);
-  await expect(toggle).toHaveCount(0);
+  ).toBeHidden();
+  await expect(toggle).toBeHidden();
   expect(modelRequests).toEqual([]);
 });
 
@@ -157,9 +156,7 @@ test('vector opt-in requires a model and initializes hybrid search in one save',
     retrieval_settings: { search_type: 'hybrid' },
     defer_initialization: false,
   });
-  await expect(
-    page.getByRole('button', { name: 'Knowledge base settings' }),
-  ).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Configuration' })).toBeVisible();
 });
 
 test('turning off vector opt-in before creation clears the model and keeps tuning', async ({
@@ -241,7 +238,7 @@ test('an initialized legacy base keeps its existing vector configuration', async
     route.fulfill({ json: { code: 0, data: { base } } }),
   );
   await page.goto('/home/knowledge?id=old');
-  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
+  await page.getByRole('tab', { name: 'Configuration' }).click();
   await expect(
     page.getByRole('switch', { name: 'Enable vector search' }),
   ).toHaveCount(0);
@@ -255,10 +252,13 @@ test('an initialized legacy base keeps its existing vector configuration', async
   ).toBeVisible();
   const selects = page.getByRole('combobox');
   await expect(selects.filter({ hasText: 'Tiny' })).toBeVisible();
-  await expect(page.getByText('Search Type')).toBeHidden();
-  await page.getByText('Retrieval tuning').click();
+  // Retrieval settings stay open; indexing parameters are read-only.
+  await expect(page.getByText('Search Type')).toBeVisible();
   await expect(selects.filter({ hasText: 'vector' })).toBeVisible();
-  await expect(page.getByRole('spinbutton').last()).toBeDisabled();
+  const indexing = page.getByText('Document indexing', { exact: true });
+  await indexing.click();
+  await expect(page.getByRole('spinbutton').first()).toBeDisabled();
+  await indexing.click();
   await expect(page.getByText('Advanced options')).toHaveCount(0);
   await expect(
     page.getByRole('button', { name: 'Save', exact: true }),
@@ -267,10 +267,17 @@ test('an initialized legacy base keeps its existing vector configuration', async
   await expect(originals).toBeChecked();
   await originals.click();
   expect(await save(page, 'PUT')).toEqual({ retain_originals: false });
-  await page.locator('input[name=description]').fill('Revised description');
-  expect(await save(page, 'PUT')).toEqual({
+  // Basic information is edited from the title and saved on its own.
+  await page.getByRole('button', { name: 'Edit basic information' }).click();
+  await page
+    .getByRole('dialog')
+    .getByLabel('Description')
+    .fill('Revised description');
+  expect(await save(page, 'PUT')).toMatchObject({
+    name: 'Legacy',
     description: 'Revised description',
   });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('spinbutton').first().fill('8');
   const patch = await save(page, 'PUT');
   expect(patch).not.toHaveProperty('creation_settings');
@@ -343,15 +350,15 @@ test('a document list refresh during auto-upload does not submit the same file t
   expect(uploads).toBe(1);
 });
 
-test('a rejected vector change keeps the successful rename and retries only the index', async ({
+test('a rejected vector change keeps the other saved settings and retries only the index', async ({
   page,
 }) => {
   const path = '**/api/v1/knowledge/bases/partial';
-  const nameUpdates: string[] = [];
+  const updates: Record<string, unknown>[] = [];
   let attempts = 0;
   await page.route(path, async (route) => {
     if (route.request().method() === 'PUT') {
-      nameUpdates.push(route.request().postDataJSON().name);
+      updates.push(route.request().postDataJSON());
       return route.fulfill({ json: { code: 0, data: { uuid: 'partial' } } });
     }
     return route.fulfill({
@@ -360,7 +367,7 @@ test('a rejected vector change keeps the successful rename and retries only the 
         data: {
           base: {
             uuid: 'partial',
-            name: nameUpdates.at(-1) ?? 'Initial',
+            name: 'Initial',
             initialized: true,
             knowledge_engine_plugin_id: engine.plugin_id,
             knowledge_engine: engine,
@@ -387,8 +394,10 @@ test('a rejected vector change keeps the successful rename and retries only the 
     });
   });
   await page.goto('/home/knowledge?id=partial');
-  await page.getByRole('button', { name: 'Knowledge base settings' }).click();
-  await page.locator('input[name=name]').fill('Renamed');
+  await page.getByRole('tab', { name: 'Configuration' }).click();
+  const originals = page.getByRole('switch', { name: 'Keep original uploads' });
+  const keepOriginals = !(await originals.isChecked());
+  await originals.click();
   await page.getByRole('switch', { name: 'Enable vector search' }).click();
   await page
     .locator('[data-guide="knowledge-vector-model"]')
@@ -398,13 +407,10 @@ test('a rejected vector change keeps the successful rename and retries only the 
   const button = page.getByRole('button', { name: 'Save', exact: true });
   await button.click();
   await expect(page.getByText(/Other settings were saved/)).toBeVisible();
-  await expect(
-    page.locator('[data-knowledge-reader] aside h2').first(),
-  ).toHaveText('Renamed');
   await expect(button).toBeEnabled();
   await button.click();
   await expect.poll(() => attempts).toBe(2);
-  expect(nameUpdates).toEqual(['Renamed']);
+  expect(updates).toEqual([{ retain_originals: keepOriginals }]);
 });
 
 test('an initialized LangRAG library builds, retries and removes its index from settings', async ({
@@ -459,9 +465,7 @@ test('an initialized LangRAG library builds, retries and removes its index from 
     },
   );
   await page.goto('/home/knowledge?id=toggle');
-  const settings = page.getByRole('button', {
-    name: 'Knowledge base settings',
-  });
+  const settings = page.getByRole('tab', { name: 'Configuration' });
   await settings.click();
   const toggle = page.getByRole('switch', { name: 'Enable vector search' });
   const saveButton = page.getByRole('button', { name: 'Save', exact: true });
@@ -479,7 +483,7 @@ test('an initialized LangRAG library builds, retries and removes its index from 
   await saveButton.click();
   await expect(page.getByRole('progressbar')).toHaveAttribute('value', '2');
   await expect(toggle).toBeDisabled();
-  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Documents' }).click();
   await settings.click();
   await expect(page.getByRole('progressbar')).toBeVisible();
   phase = 'failed';

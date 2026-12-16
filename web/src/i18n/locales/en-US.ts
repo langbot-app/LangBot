@@ -4290,6 +4290,30 @@ const enUS = {
       'Knowledge engine cannot be changed after creation',
     basicInfo: 'Basic Information',
     basicInfoDescription: 'Set the knowledge base name, icon and description',
+    page: {
+      settings: 'Configuration',
+      chooseEngine: 'Choose a knowledge engine',
+      retrieveDescription:
+        'Run a query to see which passages this knowledge base returns with the current settings.',
+      retrieveAfterSetup:
+        'Retrieval testing is available after the engine settings are saved.',
+      setupRequired: 'Setup required',
+      setupRequiredHint:
+        'Finish the knowledge engine settings below and save to start adding content to this knowledge base.',
+      engineHint:
+        'The engine decides how content is stored and searched. It cannot be changed after creation.',
+      setupAfterCreate:
+        "This engine's own settings are filled in after the knowledge base is created.",
+      indexing: 'Indexing',
+      indexingDescription:
+        'Choose how documents are indexed and whether uploaded originals are kept.',
+      capabilities: {
+        doc_ingestion: 'Document upload',
+        doc_parsing: 'Built-in parsing',
+        parsed_markdown: 'Editable Markdown',
+        retrieve_only: 'Retrieval only',
+      },
+    },
     librarySettings: 'Knowledge base settings',
     documentExcerpts: 'Document excerpts',
     originalUnavailable: 'The original file is unavailable.',

@@ -4357,6 +4357,30 @@ const esES = {
     basicInfo: 'Información básica',
     basicInfoDescription:
       'Establece el nombre, icono y descripción de la base de conocimiento',
+    page: {
+      settings: 'Configuración',
+      chooseEngine: 'Elige un motor de conocimiento',
+      retrieveDescription:
+        'Ejecuta una consulta para ver qué fragmentos devuelve esta base de conocimiento con la configuración actual.',
+      retrieveAfterSetup:
+        'La prueba de recuperación estará disponible después de guardar la configuración del motor.',
+      setupRequired: 'Configuración pendiente',
+      setupRequiredHint:
+        'Completa la configuración del motor de conocimiento y guarda para empezar a añadir contenido a esta base de conocimiento.',
+      engineHint:
+        'El motor determina cómo se almacena y se busca el contenido. No se puede cambiar después de crearla.',
+      setupAfterCreate:
+        'La configuración propia de este motor se completa después de crear la base de conocimiento.',
+      indexing: 'Indexación',
+      indexingDescription:
+        'Elige cómo se indexan los documentos y si se conservan los archivos originales subidos.',
+      capabilities: {
+        doc_ingestion: 'Subida de documentos',
+        doc_parsing: 'Análisis integrado',
+        parsed_markdown: 'Markdown editable',
+        retrieve_only: 'Solo recuperación',
+      },
+    },
     librarySettings: 'Configuración de la base de conocimiento',
     documentExcerpts: 'Fragmentos del documento',
     originalUnavailable: 'El archivo original no está disponible.',

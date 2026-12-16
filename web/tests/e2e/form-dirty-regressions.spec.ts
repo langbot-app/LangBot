@@ -296,14 +296,9 @@ test('knowledge: early edits are not absorbed into initialization, and save uses
     return route.fulfill({ json: { code: 0, data: { base } } });
   });
   await page.goto('/home/knowledge?id=kb-draft');
-  const settings = page.getByRole('button', {
-    name: 'Knowledge base settings',
-  });
+  // Settings sit beside the retrieval test on the configuration view.
   const retrieval = page.getByPlaceholder('Enter query text...');
   await expect(retrieval).toBeVisible();
-  await settings.click();
-  const dialog = page.getByRole('dialog', { name: 'Knowledge base settings' });
-  await expect(dialog).toBeVisible();
   const input = page.locator('textarea[name="instructions"]');
   const save = page.getByRole('button', { name: 'Save', exact: true });
   await expect(input).toHaveValue('Original');
@@ -311,41 +306,22 @@ test('knowledge: early edits are not absorbed into initialization, and save uses
   await expect(save).toBeEnabled();
   await input.fill('Original');
   await expect(save).toBeDisabled();
-  const name = dialog.locator('input[name="name"]');
-  await name.fill('   ');
-  await save.click();
-  await expect(
-    dialog.getByText('Knowledge base name cannot be empty'),
-  ).toBeVisible();
-  expect(writes).toHaveLength(0);
-  await name.fill('  Submitted name  ');
   await input.fill('Submitted value');
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(retrieval).toBeVisible();
-  await settings.click();
-  await expect(input).toHaveValue('Submitted value');
-  expect(saving).toBe(false);
-  await expect(name).toHaveValue('  Submitted name  ');
   await save.click();
   await expect.poll(() => writes.length).toBe(1);
   await expect(save).toBeEnabled();
-  await expect(name).toHaveValue('  Submitted name  ');
+  await expect(input).toHaveValue('Submitted value');
+  expect(saving).toBe(false);
   await save.click();
   await expect.poll(() => saving).toBe(true);
-  await expect(
-    dialog.getByRole('button', { name: 'Saving...' }),
-  ).toBeDisabled();
-  await name.fill('Typed name while saving');
+  await expect(page.getByRole('button', { name: 'Saving...' })).toBeDisabled();
   await input.fill('Typed while saving');
   release();
   await expect
     .poll(() => base.retrieval_settings.instructions)
     .toBe('Submitted value');
   await expect(save).toBeEnabled();
-  expect(base.name).toBe('Submitted name');
   expect(writes[1]).toEqual({
-    name: 'Submitted name',
     retrieval_settings: { instructions: 'Submitted value' },
   });
   await save.click();
@@ -354,8 +330,6 @@ test('knowledge: early edits are not absorbed into initialization, and save uses
     .toBe('Typed while saving');
   await expect(save).toBeDisabled();
   await page.reload();
-  await settings.click();
-  await expect(name).toHaveValue('Typed name while saving');
   await expect(input).toHaveValue('Typed while saving');
   await expect(save).toBeDisabled();
 });

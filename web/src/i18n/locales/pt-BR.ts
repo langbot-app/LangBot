@@ -4375,6 +4375,30 @@ const ptBR = {
     basicInfo: 'Informações básicas',
     basicInfoDescription:
       'Defina o nome, o ícone e a descrição da base de conhecimento',
+    page: {
+      settings: 'Configuração',
+      chooseEngine: 'Escolha um mecanismo de conhecimento',
+      retrieveDescription:
+        'Faça uma consulta para ver quais trechos esta base de conhecimento retorna com as configurações atuais.',
+      retrieveAfterSetup:
+        'O teste de recuperação fica disponível depois que as configurações do mecanismo forem salvas.',
+      setupRequired: 'Configuração pendente',
+      setupRequiredHint:
+        'Conclua as configurações do mecanismo de conhecimento abaixo e salve para começar a adicionar conteúdo a esta base de conhecimento.',
+      engineHint:
+        'O mecanismo define como o conteúdo é armazenado e pesquisado. Não pode ser alterado após a criação.',
+      setupAfterCreate:
+        'As configurações próprias deste mecanismo são preenchidas depois que a base de conhecimento é criada.',
+      indexing: 'Indexação',
+      indexingDescription:
+        'Escolha como os documentos são indexados e se os arquivos originais enviados são mantidos.',
+      capabilities: {
+        doc_ingestion: 'Envio de documentos',
+        doc_parsing: 'Análise integrada',
+        parsed_markdown: 'Markdown editável',
+        retrieve_only: 'Somente recuperação',
+      },
+    },
     librarySettings: 'Configurações da base de conhecimento',
     documentExcerpts: 'Trechos do documento',
     originalUnavailable: 'O arquivo original está indisponível.',

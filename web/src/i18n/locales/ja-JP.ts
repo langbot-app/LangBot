@@ -4309,6 +4309,29 @@ const jaJP = {
       '作成後にナレッジエンジンを変更することはできません',
     basicInfo: '基本情報',
     basicInfoDescription: 'ナレッジベースの名前、アイコン、説明を設定',
+    page: {
+      settings: '設定',
+      chooseEngine: 'ナレッジエンジンを選択',
+      retrieveDescription:
+        'クエリを実行して、現在の設定でこのナレッジベースが返す内容を確認します。',
+      retrieveAfterSetup: 'エンジン設定を保存すると検索テストを利用できます。',
+      setupRequired: '設定が必要',
+      setupRequiredHint:
+        '下のナレッジエンジン設定を完了して保存すると、このナレッジベースにコンテンツを追加できます。',
+      engineHint:
+        'エンジンはコンテンツの保存方法と検索方法を決定します。作成後は変更できません。',
+      setupAfterCreate:
+        'このエンジン固有の設定は、ナレッジベースの作成後に入力します。',
+      indexing: 'インデックス',
+      indexingDescription:
+        'ドキュメントのインデックス方法と、アップロードした元ファイルを保持するかを選択します。',
+      capabilities: {
+        doc_ingestion: 'ドキュメントのアップロード',
+        doc_parsing: '組み込み解析',
+        parsed_markdown: '編集可能な Markdown',
+        retrieve_only: '検索のみ',
+      },
+    },
     librarySettings: 'ナレッジベース設定',
     documentExcerpts: 'ドキュメントの抜粋',
     originalUnavailable: '元のファイルは利用できません。',
