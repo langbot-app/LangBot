@@ -41,6 +41,18 @@ class TestVectorDBManagerInitialization:
         return mocks
 
     @pytest.mark.asyncio
+    async def test_explicit_none_does_not_fall_back_to_chroma(self):
+        from langbot.pkg.vector.mgr import VectorDBManager
+
+        mgr = VectorDBManager(self._create_mock_app({'use': 'none'}))
+        await mgr.initialize()
+        assert not mgr.enabled
+        assert mgr.get_supported_search_types() == []
+        with pytest.raises(RuntimeError, match='disabled'):
+            await mgr._ensure_backend()
+        assert mgr.vector_db is None
+
+    @pytest.mark.asyncio
     async def test_initialize_no_config_defaults_to_chroma(self):
         """No vdb config defaults to Chroma."""
         mock_app = self._create_mock_app(None)

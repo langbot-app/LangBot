@@ -1412,6 +1412,7 @@ const jaJP = {
     },
   },
   common: {
+    advancedSettings: '詳細設定',
     refresh: '更新',
     clickToCopy: 'クリックしてコピー',
     finish: '完了',

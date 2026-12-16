@@ -755,6 +755,7 @@ export interface KnowledgeBase {
   knowledge_engine_plugin_id?: string;
   creation_settings?: Record<string, unknown>;
   retrieval_settings?: Record<string, unknown>;
+  retrieval_mode?: 'legacy' | 'full_text' | 'vector';
   initialized?: boolean;
   defer_initialization?: boolean;
   initialize_engine?: boolean;

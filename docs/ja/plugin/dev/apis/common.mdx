@@ -691,11 +691,13 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 
 ホストのベクトルデータベースにベクトルを書き込みます。
 
+全文検索のみの LangRAG では `vectors=None`、チャンク本文の `documents`、各チャンクの `metadata.file_id` を渡します。検索には `search_type="full_text"` と `query_text` を指定します。ベクトル検索を使う場合は埋め込みが必要です。
+
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict[str, Any]] | None = None,
     documents: list[str] | None = None,
@@ -729,7 +731,7 @@ await self.plugin.vector_upsert(
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict[str, Any] | None = None,
     search_type: str = "vector",

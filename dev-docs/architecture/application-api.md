@@ -199,6 +199,18 @@ uses the existing session without nesting a unit of work. A permission denial
 that the caller handles must not force a rollback of unrelated writes. This
 internal setting stays out of the public catalog.
 
+### LangRAG storage
+
+Core decides the storage path when a knowledge base is initialized, including
+the second save of a draft. Only LangRAG without an embedding model uses
+`full_text`. The existing `vector_upsert` action accepts explicit null vectors
+for that path and requires text and the processing file ID for each chunk.
+Search and list expose only completed files in the current Workspace and base.
+The SDK sends an empty query vector for a text query. The existing
+`knowledge.vector` grant still applies. New LangRAG bases with an embedding
+model use `vector` storage and retain their configured retrieval settings.
+Pre-upgrade bases and other engines keep the `legacy` storage path.
+
 ### Workflow runs
 
 A running workflow is the third trusted caller, next to an installation and a run: `WorkflowExecutionContext`, built by

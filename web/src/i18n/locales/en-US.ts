@@ -1409,6 +1409,7 @@ const enUS = {
     },
   },
   common: {
+    advancedSettings: 'Advanced Settings',
     refresh: 'Refresh',
     clickToCopy: 'Click to copy',
     finish: 'Finish',

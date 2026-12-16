@@ -691,11 +691,13 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 
 Upsert vectors to the host's vector database.
 
+For text-only LangRAG bases, pass `vectors=None`, chunk text in `documents`, and a `metadata.file_id` for each chunk. Search with `search_type="full_text"` and `query_text`. Vector-backed bases still require embeddings.
+
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict[str, Any]] | None = None,
     documents: list[str] | None = None,
@@ -729,7 +731,7 @@ Search similar vectors in the host's vector database.
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict[str, Any] | None = None,
     search_type: str = "vector",

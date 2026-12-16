@@ -222,6 +222,7 @@ database:
         # runtime role above; never put its password in this file or CLI args.
         operator_dsn_env: 'LANGBOT_CLOUD_MIGRATION_DSN'
 vdb:
+    # Set to none to disable vector storage. Text-only LangRAG does not open a vector backend.
     use: chroma
     # Bound process-local collection/index handles across all Workspaces.
     runtime_cache_limit: 1024

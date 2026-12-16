@@ -915,6 +915,8 @@ class TestPostgreSQLTenantRuntime:
                 workspace_uuid = await conn.scalar(text("SELECT uuid FROM workspaces WHERE source = 'local'"))
                 tenant_setting = await conn.scalar(text("SELECT current_setting('langbot.workspace_uuid', true)"))
                 visible_workspaces = await conn.scalar(text('SELECT COUNT(*) FROM workspaces'))
+                assert await conn.scalar(text("SELECT to_regclass('langbot_vectors')")) is None
+                assert await conn.scalar(text("SELECT to_regclass('ix_knowledge_text_search')")) is not None
             assert workspace_uuid == tenant_setting
             assert visible_workspaces == 1
 

@@ -11,10 +11,13 @@ Knowledge bases are powered by Knowledge Engine plugins, with different Knowledg
 
 On the knowledge base page, click the `Create Knowledge Base` button:
 
-1. Fill in the knowledge base name
-2. Select a Knowledge Engine (provided by installed plugins)
-3. Fill in the relevant parameters based on the selected engine's configuration form (e.g., embedding model, chunk size, etc.)
-4. Click the `Create` button
+1. Enter a name, choose the installed LangRAG engine and save.
+2. In the engine settings, leave **Embedding Model** at **None** and save. You can now upload documents and search by text. Answering questions still requires a chat model.
+3. For vector retrieval, enable a vector database on the instance and select an embedding model before saving the engine settings for the first time. Existing knowledge bases keep their indexes.
+
+Expand **Advanced Settings** below **Chunking Strategy** to adjust chunk size and overlap. By default, chunks contain up to 512 characters and overlap by up to 50 characters. Both full-text and vector retrieval use these settings.
+
+If the embedding model is still required, check that both Core and the LangRAG plugin support text-only knowledge bases.
 
 <Info>
 Different Knowledge Engines have different configuration parameters, depending on the engine's `creation_schema` definition. Some engines may require configuring an embedding model first. Please read [Configure Models](/en/usage/models/readme).

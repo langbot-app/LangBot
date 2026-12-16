@@ -44,6 +44,13 @@ import GuidedTour, {
 const KNOWLEDGE_ENGINE_MARKETPLACE_URL =
   'https://space.langbot.app/market?type=plugin&component=KnowledgeEngine';
 
+const LANGRAG_CHUNK_SETTINGS = [
+  'chunk_size',
+  'overlap',
+  'parent_chunk_size',
+  'child_chunk_size',
+];
+
 const getFormSchema = (t: (key: string) => string) =>
   z.object({
     name: z.string().min(1, { message: t('knowledge.kbNameRequired') }),
@@ -104,6 +111,7 @@ export default function KBForm({
   >({});
   const [isEditing, setIsEditing] = useState(Boolean(initKbId));
   const [engineInitialized, setEngineInitialized] = useState(true);
+  const [storedFullTextOnly, setStoredFullTextOnly] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [initialDataLoaded, setInitialDataLoaded] = useState(false);
@@ -207,7 +215,9 @@ export default function KBForm({
       }
       const firstEngine = ragEngines[0];
       setSelectedEngineId(firstEngine.plugin_id);
-      form.setValue('ragEngineId', firstEngine.plugin_id);
+      form.setValue('ragEngineId', firstEngine.plugin_id, {
+        shouldValidate: true,
+      });
       const formItems = parseCreationSchema(firstEngine.creation_schema);
       if (formItems.length > 0) {
         setConfigSettings(getDefaultValues(formItems));
@@ -217,7 +227,7 @@ export default function KBForm({
         setRetrievalSettings(getDefaultValues(retrievalItems));
       }
     }
-  }, [ragEngines, selectedEngineId, isEditing]);
+  }, [ragEngines, selectedEngineId, isEditing, form]);
 
   const loadRagEngines = async (version: number) => {
     setLoading(true);
@@ -254,6 +264,7 @@ export default function KBForm({
       setConfigSettings(kb.creation_settings || {});
       setRetrievalSettings(kb.retrieval_settings || {});
       setEngineInitialized(kb.initialized !== false);
+      setStoredFullTextOnly(kb.retrieval_mode === 'full_text');
 
       draftRef.current = {
         config: kb.creation_settings || {},
@@ -275,6 +286,9 @@ export default function KBForm({
 
   const handleEngineChange = useCallback(
     (engineId: string, installedEngine?: KnowledgeEngine) => {
+      // Radix can emit an empty value and then echo the current selection
+      // while mounting its native select. Neither is a user change.
+      if (!engineId || engineId === form.getValues('ragEngineId')) return;
       initialSettings.current.clear();
       setSelectedEngineId(engineId);
       form.setValue('ragEngineId', engineId, {
@@ -282,8 +296,6 @@ export default function KBForm({
         shouldTouch: true,
         shouldValidate: true,
       });
-      form.clearErrors('ragEngineId');
-      void form.trigger('ragEngineId');
 
       const engine =
         installedEngine ??
@@ -334,7 +346,9 @@ export default function KBForm({
       emoji: data.emoji,
       knowledge_engine_plugin_id: selectedEngineId,
       creation_settings: configSettings,
-      retrieval_settings: retrievalSettings,
+      retrieval_settings: fullTextOnly
+        ? { ...retrievalSettings, search_type: 'full_text' }
+        : retrievalSettings,
       ...(initKbId
         ? { initialize_engine: !engineInitialized }
         : { defer_initialization: true }),
@@ -349,6 +363,7 @@ export default function KBForm({
       httpClient
         .updateKnowledgeBase(initKbId, kbData)
         .then((res) => {
+          setStoredFullTextOnly(fullTextOnly);
           setEngineInitialized(true);
           savedSnapshotRef.current = submittedSnapshot;
           const dirty =
@@ -382,10 +397,32 @@ export default function KBForm({
     }
   };
 
-  const configFormItems = useMemo(
-    () => parseCreationSchema(selectedEngine?.creation_schema),
-    [selectedEngine?.creation_schema],
-  );
+  const isLangRAG = selectedEngineId === 'langbot-team/LangRAG';
+  const configFormItems = useMemo(() => {
+    const items = parseCreationSchema(selectedEngine?.creation_schema);
+    if (!isLangRAG) return items;
+
+    // Installed LangRAG versions may still call this field "Index Type".
+    const strategy = items.find((item) => item.name === 'index_type');
+    if (strategy) {
+      strategy.label = {
+        ...strategy.label,
+        en_US: 'Chunking Strategy',
+        zh_Hans: '分块策略',
+      };
+    }
+    return items;
+  }, [isLangRAG, selectedEngine?.creation_schema]);
+
+  // Only a draft using a LangRAG version with optional embeddings can choose.
+  const fullTextOnly = engineInitialized
+    ? storedFullTextOnly
+    : isLangRAG &&
+      !configSettings.embedding_model_uuid &&
+      configFormItems.some(
+        (item) =>
+          item.name === 'embedding_model_uuid' && item.required === false,
+      );
 
   const retrievalFormItems = useMemo(
     () => parseCreationSchema(selectedEngine?.retrieval_schema),
@@ -562,6 +599,9 @@ export default function KBForm({
                 <Separator />
                 <DynamicFormComponent
                   itemConfigList={configFormItems}
+                  advancedItemNames={
+                    isLangRAG ? LANGRAG_CHUNK_SETTINGS : undefined
+                  }
                   initialValues={configSettings as Record<string, object>}
                   onSubmit={(val) =>
                     updateSettings('config', val as Record<string, unknown>)
@@ -589,6 +629,9 @@ export default function KBForm({
             <CardContent>
               <DynamicFormComponent
                 itemConfigList={retrievalFormItems}
+                hiddenItemNames={
+                  fullTextOnly ? ['search_type', 'vector_weight'] : undefined
+                }
                 initialValues={retrievalSettings as Record<string, object>}
                 onSubmit={(val) =>
                   updateSettings('retrieval', val as Record<string, unknown>)

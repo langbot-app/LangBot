@@ -1380,6 +1380,7 @@ const thTH = {
     },
   },
   common: {
+    advancedSettings: 'การตั้งค่าขั้นสูง',
     refresh: 'รีเฟรช',
     clickToCopy: 'คลิกเพื่อคัดลอก',
     finish: 'เสร็จสิ้น',

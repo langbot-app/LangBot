@@ -81,11 +81,14 @@ class KnowledgeBaseRouterGroup(group.RouterGroup):
                     )
                 except Exception:
                     previous = None
-                await self.ap.knowledge_service.update_knowledge_base(
-                    request_context,
-                    knowledge_base_uuid,
-                    json_data,
-                )
+                try:
+                    await self.ap.knowledge_service.update_knowledge_base(
+                        request_context,
+                        knowledge_base_uuid,
+                        json_data,
+                    )
+                except ValueError as e:
+                    return self.http_status(400, -1, str(e))
                 changes = settings_service.changed_fields(
                     previous if isinstance(previous, dict) else {},
                     json_data if isinstance(json_data, dict) else {},

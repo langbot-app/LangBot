@@ -1444,6 +1444,7 @@ const ptBR = {
     },
   },
   common: {
+    advancedSettings: 'Configurações avançadas',
     refresh: 'Atualizar',
     clickToCopy: 'Clique para copiar',
     finish: 'Concluir',

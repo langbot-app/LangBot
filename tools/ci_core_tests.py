@@ -356,6 +356,11 @@ def suggest(paths):
                 'reason': 'Run LangRAG itself in the isolated plugin environment described in .github/workflows/plugins-knowledgeengine-shared-tests.yml.',
             }
         )
+    if touches('src/langbot/pkg/rag/', 'plugins/KnowledgeEngine/LangRAG/'):
+        pytest(
+            'Verify text-only ingestion, publication, retrieval and cleanup on SQLite and PostgreSQL.',
+            'tests/integration/persistence/test_rag_document_identity.py',
+        )
     if touches('src/langbot/pkg/rag/', 'tests/e2e/utils/local_agent.py'):
         pytest(
             'Verify the Host query and context delivery with a scripted knowledge base.',

@@ -1405,6 +1405,7 @@ const viVN = {
     },
   },
   common: {
+    advancedSettings: 'Cài đặt nâng cao',
     refresh: 'Làm mới',
     clickToCopy: 'Nhấp để sao chép',
     finish: 'Hoàn tất',

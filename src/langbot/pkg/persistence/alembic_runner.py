@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from alembic.config import Config
 from alembic import command
+from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
@@ -38,9 +39,10 @@ def _build_config(connection: Connection) -> Config:
     return cfg
 
 
-def _do_upgrade(connection: Connection, revision: str = 'head') -> None:
+def _do_upgrade(connection: Connection, revision: str = 'head', skip_pgvector: bool = False) -> None:
     """Synchronous upgrade — runs inside run_sync."""
     cfg = _build_config(connection)
+    cfg.attributes['skip_pgvector'] = skip_pgvector
     command.upgrade(cfg, revision)
 
 
@@ -48,6 +50,35 @@ def _do_stamp(connection: Connection, revision: str = 'head') -> None:
     """Synchronous stamp — runs inside run_sync."""
     cfg = _build_config(connection)
     command.stamp(cfg, revision)
+
+
+def ensure_sqlite_knowledge_fts(connection: Connection) -> bool:
+    """Finish a pending text index on restart after SQLite gains FTS5 support."""
+    if connection.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE name = 'knowledge_text_fts'").scalar():
+        return True
+    scripts = ScriptDirectory.from_config(_build_config(connection))
+    return scripts.get_revision('0075_knowledge_full_text').module.install_sqlite_fts(connection)
+
+
+def install_deferred_pgvector(connection: Connection) -> None:
+    """Finish a deferred OSS install in one transaction without moving the Alembic head."""
+    import sqlalchemy as sa
+
+    marker = connection.scalar(
+        sa.text(
+            "DELETE FROM metadata WHERE key = 'oss_pgvector_deferred' AND value = '0013_tenant_pgvector' RETURNING key"
+        )
+    )
+    if not marker:
+        return
+    if {'langbot_vectors', 'langbot_vectors_legacy_0013'} & set(sa.inspect(connection).get_table_names()):
+        raise RuntimeError('Deferred pgvector installation found unexpected vector tables')
+
+    # Reuse the exact table, RLS rules and partial indexes from the release migrations.
+    scripts = ScriptDirectory.from_config(_build_config(connection))
+    with Operations.context(MigrationContext.configure(connection)):
+        for revision in ('0013_tenant_pgvector', '001a_pgvector_dimension_3072', '0055_pgvector_dimension_2048'):
+            scripts.get_revision(revision).module.upgrade()
 
 
 def _do_downgrade(connection: Connection, revision: str) -> None:
@@ -85,10 +116,12 @@ def _do_autogenerate(connection: Connection, message: str = 'auto migration') ->
     command.revision(cfg, message=message, autogenerate=True)
 
 
-async def run_alembic_upgrade(async_engine: AsyncEngine, revision: str = 'head') -> None:
+async def run_alembic_upgrade(
+    async_engine: AsyncEngine, revision: str = 'head', *, skip_pgvector: bool = False
+) -> None:
     """Run Alembic upgrade to the given revision."""
     async with async_engine.connect() as conn:
-        await conn.run_sync(_do_upgrade, revision)
+        await conn.run_sync(_do_upgrade, revision, skip_pgvector)
         await conn.commit()
 
 

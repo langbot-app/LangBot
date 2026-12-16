@@ -25,8 +25,14 @@ class VectorDBManager:
         self._closed = False
         self._init_lock = asyncio.Lock()
 
+    @property
+    def enabled(self) -> bool:
+        # Preserve the implicit Chroma backend on installations without a vdb section.
+        return (self.ap.instance_config.data.get('vdb') or {}).get('use') != 'none'
+
     async def initialize(self):
-        await self._ensure_backend()
+        if self.enabled:
+            await self._ensure_backend()
 
     async def _ensure_backend(self) -> VectorDatabase:
         """Create the backend off the event loop on first use.
@@ -58,6 +64,8 @@ class VectorDBManager:
         return self.vector_db
 
     def _initialize_backend(self):
+        if not self.enabled:
+            raise RuntimeError('Vector storage is disabled (vdb.use=none)')
         kb_config = self.ap.instance_config.data.get('vdb')
         if kb_config:
             vdb_type = kb_config.get('use')
@@ -161,6 +169,8 @@ class VectorDBManager:
 
     def get_supported_search_types(self) -> list[str]:
         """Return the search types supported by the current VDB backend."""
+        if self.vector_db is None and not self.enabled:
+            return []
         return [st.value for st in self._get_backend().supported_search_types()]
 
     @staticmethod

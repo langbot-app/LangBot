@@ -1433,6 +1433,7 @@ const esES = {
     },
   },
   common: {
+    advancedSettings: 'Configuración avanzada',
     refresh: 'Actualizar',
     clickToCopy: 'Clic para copiar',
     finish: 'Finalizar',
