@@ -1,0 +1,46 @@
+tools/runners/ci_engine.py
+  s_e27ad828acf609::t_f6cd593ce59adb 239-240,242-244
+tools/runners/endurance_baseline.py
+  s_e27ad828acf609::t_4bae17facb17ac 50,65,68-69
+  s_e27ad828acf609::t_97f09405c514c7 55-62
+.github/workflows/daily-endurance.yml
+  s_e27ad828acf609::t_ed51166c26113e 976,982,1155-1160,1220-1228,1244-1251
+tools/tests/test_regression_ci.py
+  s_e27ad828acf609::t_97f09405c514c7 1373-1380
+tools/tests/test_endurance_baseline.py
+  s_e27ad828acf609::t_4bae17facb17ac 132-147
+tools/capabilities/endurance_baseline.py
+  s_e27ad828acf609::t_4bae17facb17ac 47,54-55,186,192,206,268-269
+  s_e27ad828acf609::t_97f09405c514c7 51-53,56-58
+tools/tests/test_opensandbox_ci.py
+  s_e27ad828acf609::t_07695dcf0d3201 56-62
+  s_e27ad828acf609::t_fe5cbbb1109885 1-55,63-70
+.github/workflows/opensandbox-mixload.yml
+  s_e27ad828acf609::t_ed51166c26113e 182-183,185-188
+tools/docs/mixload.md
+  s_e27ad828acf609::t_f6cd593ce59adb 3-4,6,22-50,95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ceabfcf3ccb0224e07dd827608235675585fba29",
+  "prompts": {},
+  "sessions": {
+    "s_e27ad828acf609": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27775-15f6-7c02-b5c5-8211c1688fc4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07695dcf0d3201": 19,
+    "t_4bae17facb17ac": 19,
+    "t_97f09405c514c7": 19,
+    "t_ed51166c26113e": 19,
+    "t_f6cd593ce59adb": 19,
+    "t_fe5cbbb1109885": 19
+  }
+}
