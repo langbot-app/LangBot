@@ -598,9 +598,11 @@ When the user wants a file, export_files it; they download it from the step."""
 def sandbox_note(state: dict) -> str:
     """What the model has to know about the sandbox in this run."""
     if state['state'] == 'ready':
-        return SANDBOX_PROMPT + (
-            '' if state['network'] else ' The sandbox has no network access; nothing can be installed.'
-        )
+        if not state.get('effective_network', state['network']):
+            return SANDBOX_PROMPT + ' The sandbox has no outbound network access.'
+        if state.get('ephemeral') and state.get('backend') == 'opensandbox':
+            return SANDBOX_PROMPT + ' The sandbox can download public packages; private services are not reachable.'
+        return SANDBOX_PROMPT
     return (
         f'There is no sandbox or shell in this run ({state["state"]}). When the user asks for something that needs one, '
         'say so and that an administrator finds it under the sandbox button of this panel; offer what you can do without. '

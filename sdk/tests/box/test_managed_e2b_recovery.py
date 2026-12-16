@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import asyncio
 import logging
 from types import SimpleNamespace
@@ -97,20 +99,27 @@ class _Provider:
         return self.rows.pop(sandbox_id, None) is not None
 
 
-async def _start(root, *, platform=False):
+def _cloud_config():
+    return {
+        "backend": "opensandbox",
+        "admission": {
+            "required": True,
+            "required_backend": "opensandbox",
+            "workspace_backends": ["e2b"],
+            "workspace_e2b_allowed_hosts": ["*.e2b.app", "*.example.invalid"],
+            "read_only_rootfs": False,
+        },
+    }
+
+
+async def _start(root):
     runtime = BoxRuntime(
         _LOG, backends=[e2b_backend.E2BSandboxBackend(_LOG)], data_dir=root
     )
-    config = {
-        "backend": "e2b",
-        "admission": {"required": True, "required_backend": "e2b"},
-    }
-    if platform:
-        config["e2b"] = {
-            "api_key": "platform-test-key",
-            "api_url": "https://platform.example.invalid",
-        }
-    runtime.init(config)
+    runtime.init(_cloud_config())
+    runtime.get_readiness = AsyncMock(
+        return_value={"mode": "grant_enforced", "ready": True}
+    )
     await runtime.initialize()
     worker = runtime._managed_recovery._worker
     if worker is not None:
@@ -133,7 +142,8 @@ async def _create(runtime, ctx, connection=None):
     spec = BoxSpec(
         session_id=namespace_session_id(ctx, "global"),
         backend="e2b",
-        e2b_config=connection,
+        e2b_config=connection or E2BConnectionConfig(api_key="workspace-test-key"),
+        credential_source="workspace",
     )
     await runtime.create_session(spec, ctx)
 
@@ -171,7 +181,7 @@ async def test_crash_recovers_only_the_recorded_byo_sandbox(
             data = path.read_bytes()
             assert key.encode() not in data and _CONTROL_TOKEN.encode() not in data
 
-    other = await _start(tmp_path / "active", platform=True)
+    other = await _start(tmp_path / "active")
     try:
         await _create(other, _context())
         await _create(other, _context(workspace="workspace-b"))
@@ -215,9 +225,9 @@ async def test_crash_recovers_only_the_recorded_byo_sandbox(
 
 
 @pytest.mark.asyncio
-async def test_platform_revoke_is_not_repeated_after_restart(tmp_path, monkeypatch):
+async def test_workspace_revoke_is_not_repeated_after_restart(tmp_path, monkeypatch):
     provider = _Provider(monkeypatch)
-    runtime = await _start(tmp_path, platform=True)
+    runtime = await _start(tmp_path)
     ctx = _context()
     try:
         await _create(runtime, ctx)
@@ -237,7 +247,7 @@ async def test_platform_revoke_is_not_repeated_after_restart(tmp_path, monkeypat
     finally:
         await _stop(runtime)
     provider.calls.clear()
-    restarted = await _start(tmp_path, platform=True)
+    restarted = await _start(tmp_path)
     await _stop(restarted)
     assert provider.calls == []
 
@@ -247,7 +257,7 @@ async def test_a_known_id_with_different_ownership_cannot_be_reaped(
     tmp_path, monkeypatch
 ):
     provider = _Provider(monkeypatch)
-    runtime = await _start(tmp_path, platform=True)
+    runtime = await _start(tmp_path)
     try:
         await _create(runtime, _context())
     finally:
@@ -256,7 +266,7 @@ async def test_a_known_id_with_different_ownership_cannot_be_reaped(
     (row,) = provider.created
     row.metadata[_OWNER] = uuid4().hex
     provider.calls.clear()
-    await _stop(await _start(tmp_path, platform=True))
+    await _stop(await _start(tmp_path))
     assert row.sandbox_id in provider.rows
     assert any(method == "list" for method, _, _ in provider.calls)
     assert not any(method == "kill" for method, _, _ in provider.calls)
@@ -266,7 +276,7 @@ async def test_lost_create_reply_recovers_by_unique_marker(tmp_path, monkeypatch
     from langbot_plugin.box.errors import BoxError
 
     provider = _Provider(monkeypatch)
-    runtime = await _start(tmp_path, platform=True)
+    runtime = await _start(tmp_path)
 
     async def lose_reply(**kwargs):
         await provider.create(**kwargs)
@@ -295,7 +305,7 @@ async def test_recovery_retries_without_exposing_or_reusing_a_slot(
     from langbot_plugin.box.errors import BoxQueueTimeoutError
 
     provider = _Provider(monkeypatch)
-    first = await _start(tmp_path, platform=True)
+    first = await _start(tmp_path)
     ctx = _context()
     await _create(first, ctx)
     await _stop(first, crash=True)
@@ -304,9 +314,9 @@ async def test_recovery_retries_without_exposing_or_reusing_a_slot(
         raise RuntimeError("sensitive response " + kwargs["api_key"])
 
     monkeypatch.setattr(e2b.AsyncSandbox, "kill", busy)
-    restarted = await _start(tmp_path, platform=True)
+    restarted = await _start(tmp_path)
     try:
-        assert "platform-test-key" not in caplog.text
+        assert "workspace-test-key" not in caplog.text
         await restarted.upsert_sandbox_admission_grant(_grant(ctx))
         assert (await restarted.get_capacity(ctx))["used"] == 1
         restarted.queue_timeout = 0.15
@@ -336,7 +346,7 @@ async def test_failed_online_delete_is_retried_by_reaper(
     from langbot_plugin.box.errors import BoxError
 
     provider = _Provider(monkeypatch)
-    runtime = await _start(tmp_path, platform=True)
+    runtime = await _start(tmp_path)
     ctx = _context()
     await _create(runtime, ctx)
 
@@ -368,14 +378,14 @@ async def test_failed_online_delete_is_retried_by_reaper(
 
 async def test_control_token_rotation_cannot_redirect_deletion(tmp_path, monkeypatch):
     provider = _Provider(monkeypatch)
-    first = await _start(tmp_path, platform=True)
+    first = await _start(tmp_path)
     await _create(first, _context())
     await _stop(first, crash=True)
     provider.calls.clear()
     monkeypatch.setenv(
         "LANGBOT_BOX_CONTROL_TOKEN", "other-runtime-token-12345678901234567890"
     )
-    locked = await _start(tmp_path, platform=True)
+    locked = await _start(tmp_path)
     try:
         assert (await locked.get_status())["active_sessions"] == 1
     finally:
@@ -391,7 +401,7 @@ async def test_unknown_create_never_guesses_between_multiple_ids(tmp_path, monke
     from langbot_plugin.box.errors import BoxError
 
     provider = _Provider(monkeypatch)
-    first = await _start(tmp_path, platform=True)
+    first = await _start(tmp_path)
 
     async def ambiguous(**kwargs):
         row = await provider.create(**kwargs)
@@ -416,7 +426,7 @@ async def test_unknown_create_never_guesses_between_multiple_ids(tmp_path, monke
 async def test_concurrent_tokenless_runtime_uses_one_private_key(tmp_path, monkeypatch):
     provider = _Provider(monkeypatch)
     monkeypatch.delenv("LANGBOT_BOX_CONTROL_TOKEN")
-    runtime = await _start(tmp_path, platform=True)
+    runtime = await _start(tmp_path)
     await asyncio.gather(
         *(_create(runtime, _context(workspace=str(i))) for i in range(4))
     )

@@ -172,6 +172,11 @@ const ptBR = {
       docker: 'Isolamento local em contêiner',
       e2b: 'Sandbox remoto na nuvem',
       nsjail: 'Isolamento leve no kernel',
+      opensandbox: 'Sandbox remoto em contêiner',
+      platform:
+        'Hospedado pelo LangBot; cobrado por segundo dos créditos do workspace',
+      e2bWorkspace:
+        'Use sua própria conta E2B; não consome créditos da plataforma',
     },
     limitGroups: {
       perSandbox: 'Recursos por sandbox',
@@ -209,12 +214,6 @@ const ptBR = {
       'Valores em branco herdam os padrões da implantação. As alterações se aplicam apenas a novas tarefas.',
     inherit: 'Herdar padrão',
     limitMax: 'Máximo: {{value}}',
-    limitUnsupported:
-      'Não suportado por este backend ou pela política de implantação',
-    e2bLimitUnsupported:
-      'Controlado pelo template/serviço do E2B; esta configuração não é suportada',
-    nsjailCgroupUnsupported:
-      'Os limites de cgroup do nsjail não estão ativados neste host; são ativados automaticamente quando o host suporta cgroup v2 (ou configura box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Digite valores dentro dos limites exibidos',
 
     confirm: 'Confirmar e salvar',
@@ -222,16 +221,9 @@ const ptBR = {
     current: 'Ativo no momento: {{backend}}',
     unsaved: 'Não salvo',
     configureE2b: 'Configurar E2B',
+    configureE2bWorkspace: 'Sua conta E2B',
+    billingTitle: 'Cobrança',
     e2bModes: {
-      platformCheckHint:
-        'Verifica apenas a conectividade. Nenhum sandbox é criado e nenhum crédito é cobrado.',
-      title: 'Origem das credenciais do E2B',
-      platformTitle: 'Sandbox oficial do LangBot',
-      platformDesc:
-        'CubeSandbox gerenciado, cobrado por segundo a partir dos créditos do espaço de trabalho.',
-      customTitle: 'E2B personalizado (BYO)',
-      customDesc:
-        'Use seu próprio endpoint e chave do E2B / CubeSandbox; nenhum crédito é cobrado.',
       platformSummary:
         'Especificação padrão: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
       openSandboxPolicy:
@@ -605,6 +597,10 @@ const ptBR = {
         'No Cloud o sandbox do assistente é temporário: ele é limpo após cerca de 5 minutos ocioso, e arquivos e pacotes instalados não são mantidos. Peça ao assistente para exportar o que quiser guardar.',
       enabled: 'Ativado',
       network: 'Acesso à rede',
+      networkUnavailable:
+        'O acesso à rede ainda não está disponível para este sandbox. Ele continua offline.',
+      networkIsolated:
+        'Com o acesso à rede ativado, o assistente usa um sandbox próprio. Ele acessa a internet pública, mas não redes privadas, e não compartilha arquivos com os Agents.',
       usage: 'Espaço usado',
       check: 'Verificar novamente',
       reset: 'Esvaziar o sandbox',

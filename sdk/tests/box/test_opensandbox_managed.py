@@ -123,6 +123,68 @@ def info():
     )
 
 
+def test_free_grant_separates_public_assistant_and_offline_global(account, tmp_path):
+    from langbot_plugin.box.models import BoxNetworkMode
+
+    runtime = BoxRuntime(LOG, backends=[account], data_dir=tmp_path)
+    runtime.init(
+        {
+            **POLICY,
+            "admission": {**POLICY["admission"], "assistant_public_network": True},
+        }
+    )
+    context = _context()
+    grant = _grant(context).model_copy(update={"custom_scope": False})
+    spec = allocation(account).model_copy(
+        update={"session_id": "assistant", "network": BoxNetworkMode.ON}
+    )
+    public = runtime._normalize_admitted_spec(spec, context, grant)
+    assert public.session_id == namespace_session_id(context, "assistant")
+    assert public.network == BoxNetworkMode.ON
+    with pytest.raises(BoxAdmissionError, match="network access"):
+        runtime._normalize_admitted_spec(
+            spec.model_copy(update={"session_id": "global"}), context, grant
+        )
+    offline = runtime._normalize_admitted_spec(
+        spec.model_copy(update={"network": BoxNetworkMode.OFF}), context, grant
+    )
+    assert offline.session_id == namespace_session_id(context, "global")
+    assert offline.network == BoxNetworkMode.OFF
+
+
+async def test_public_assistant_requires_node_and_complete_readback(
+    account, monkeypatch
+):
+    from opensandbox.models.sandboxes import NetworkPolicy
+    from langbot_plugin.box.models import BoxNetworkMode
+
+    spec = allocation(account).model_copy(
+        update={"session_id": "assistant", "network": BoxNetworkMode.ON}
+    )
+    monkeypatch.delenv("LANGBOT_OPENSANDBOX_NODE_IPS", raising=False)
+    with pytest.raises(BoxAdmissionError, match="node addresses"):
+        account.validate_platform_connection(spec)
+    monkeypatch.setenv("LANGBOT_OPENSANDBOX_NODE_IPS", "8.8.4.4")
+    account.validate_platform_connection(spec)
+    expected = account._network_policy(spec.network)
+    assert expected.default_action == "allow"
+    assert {
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "fc00::/7",
+        "169.254.0.0/16",
+        "8.8.4.4/32",
+    } <= {r.target for r in expected.egress if r.action == "deny"}
+    sandbox = AsyncMock()
+    sandbox.get_egress_policy.return_value = NetworkPolicy(
+        default_action="allow", egress=[]
+    )
+    with pytest.raises(BoxValidationError):
+        await account._verify_network_policy(sandbox, expected)
+    sandbox.get_egress_policy.return_value = expected
+    await account._verify_network_policy(sandbox, expected)
+
+
 async def test_ownership_state_image_and_allocation_must_match():
     sandbox = AsyncMock()
     sandbox.id = "id"

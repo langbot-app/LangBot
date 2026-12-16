@@ -48,9 +48,7 @@ async def cloud(account, tmp_path, monkeypatch, request):
         sandbox.get_metrics.return_value = SimpleNamespace(
             cpu_count=1, memory_total_in_mib=1024
         )
-        sandbox.get_egress_policy.return_value = SimpleNamespace(
-            default_action="deny", egress=[]
-        )
+        sandbox.get_egress_policy.return_value = kwargs["network_policy"]
         sandbox.pause.side_effect = lambda: setattr(row.status, "state", "Paused")
         sandbox.kill.side_effect = lambda: live.pop(row.id)
         live[row.id] = sandbox
@@ -106,6 +104,31 @@ async def cloud(account, tmp_path, monkeypatch, request):
         )
     finally:
         await _stop(runtime)
+
+
+async def test_readiness_rejects_public_sandbox_missing_deny_rules(cloud, monkeypatch):
+    from langbot_plugin.box.models import BoxNetworkMode
+
+    monkeypatch.setenv("LANGBOT_OPENSANDBOX_NODE_IPS", "8.8.4.4")
+    monkeypatch.setattr(
+        cloud.runtime,
+        "_admission_policy",
+        cloud.runtime.admission_policy.model_copy(
+            update={"assistant_public_network": True}
+        ),
+    )
+    row = await cloud.acquire(session_id="assistant", network=BoxNetworkMode.ON)
+    assert row["network"] == "on"
+    assert cloud.runtime._units_used() == 2
+    assert (await cloud.runtime.get_readiness(force=True))["ready"]
+    (sandbox,) = cloud.opened
+    sandbox.get_egress_policy.return_value = SimpleNamespace(
+        default_action="allow", egress=[]
+    )
+    readiness = await cloud.runtime.get_readiness(force=True)
+    assert (
+        not readiness["ready"] and not readiness["checks"]["assistant_public_network"]
+    )
 
 
 @pytest.mark.parametrize("cloud", [{"max_units": 2}], indirect=True)

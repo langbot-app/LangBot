@@ -411,7 +411,7 @@ async def test_network_policy_is_sent_and_verified_before_bootstrap(provider):
     remote.get_egress_policy.return_value = SimpleNamespace(
         default_action="allow", egress=[]
     )
-    with pytest.raises(BoxValidationError, match="network-off"):
+    with pytest.raises(BoxValidationError, match="network policy"):
         await backend.start_session(spec(network="off"))
     policy = Sandbox.create.call_args.kwargs["network_policy"]
     assert policy.default_action == "deny" and policy.egress == []

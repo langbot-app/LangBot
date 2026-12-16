@@ -5,6 +5,13 @@ import {
 } from './fixtures/langbot-api';
 
 const settingsUrl = '/home?action=showExecutionEnvironmentSettings';
+
+/** The whole choice row of a backend: its radio plus the label text. */
+function option(page: Page, name: RegExp) {
+  return page
+    .locator('label')
+    .filter({ has: page.getByRole('radio', { name }) });
+}
 const sandboxUrl = '**/api/v1/workspaces/current/sandbox**';
 
 async function installWorkspace(
@@ -29,22 +36,52 @@ async function installWorkspace(
 
 async function setup(
   page: Page,
-  mode: 'owner' | 'viewer' | 'unavailable' | 'platform' = 'owner',
+  mode: 'owner' | 'viewer' | 'unavailable' | 'cloud' = 'owner',
 ) {
-  await installWorkspace(page, 'local', mode === 'viewer');
+  await installWorkspace(
+    page,
+    mode === 'cloud' ? 'cloud_projection' : 'local',
+    mode === 'viewer',
+  );
+  if (mode === 'cloud') {
+    await page.route('**/api/v1/system/info', (route) =>
+      route.fulfill({
+        json: {
+          code: 0,
+          msg: 'ok',
+          data: {
+            debug: false,
+            version: 'frontend-smoke',
+            edition: 'community',
+            deployment_mode: 'cloud',
+            cloud_service_url: 'https://space.langbot.app',
+            enable_marketplace: true,
+            allow_modify_login_info: true,
+            disable_models_service: false,
+            limitation: { max_bots: -1, max_pipelines: -1, max_extensions: -1 },
+            outbound_ips: [],
+            wizard_status: 'completed',
+            wizard_progress: null,
+          },
+        },
+      }),
+    );
+  }
   let backend =
-    mode === 'viewer' || mode === 'platform'
+    mode === 'viewer'
       ? 'e2b'
       : mode === 'unavailable'
         ? 'nsjail'
-        : 'docker';
-  let source = mode === 'platform' ? 'deployment' : 'workspace';
+        : mode === 'cloud'
+          ? 'opensandbox'
+          : 'docker';
+  let source = 'workspace';
   let config = {
     api_url: 'http://e2b-api.test:3000',
     sandbox_url: 'http://e2b-proxy.test:3001',
     template: 'base',
   };
-  let e2bAvailable = mode !== 'unavailable';
+  let e2bAvailable = mode !== 'unavailable' && mode !== 'cloud';
   let reason: string | null = e2bAvailable ? null : 'missing_credentials';
   const writes: unknown[] = [];
   const checks: unknown[] = [];
@@ -70,8 +107,7 @@ async function setup(
       expect(request.headers()['x-workspace-id']).toBe('sandbox-workspace');
       const body = request.postDataJSON();
       writes.push(body);
-      if (body.e2b_source)
-        source = body.e2b_source === 'platform' ? 'deployment' : 'workspace';
+      if (body.e2b_source) source = body.e2b_source;
       backend = body.backend;
       limits = body.limits || limits;
       if (body.e2b)
@@ -111,13 +147,21 @@ async function setup(
           },
           e2b: {
             ...config,
-            api_key_configured: mode !== 'unavailable' || writes.length > 0,
+            api_key_configured:
+              (mode !== 'unavailable' && mode !== 'cloud') ||
+              writes.some((write) => (write as { e2b?: unknown }).e2b),
             source,
           },
           platform_sandbox:
-            mode === 'platform'
+            mode === 'cloud'
               ? {
+                  backend: 'opensandbox',
+                  enabled: true,
                   ready: true,
+                  revision: 6,
+                  default_template: 'python',
+                  min_cpus: 0.5,
+                  max_cpus: 0.5,
                   default_cpus: 0.5,
                   memory_mb_per_vcpu: 1027,
                   credits_per_vcpu_second: 10,
@@ -130,8 +174,13 @@ async function setup(
             {
               name: 'docker',
               limit_capabilities: local,
-              available: mode !== 'unavailable',
-              reason: mode === 'unavailable' ? 'docker_unreachable' : null,
+              available: mode !== 'unavailable' && mode !== 'cloud',
+              reason:
+                mode === 'unavailable'
+                  ? 'docker_unreachable'
+                  : mode === 'cloud'
+                    ? 'policy_restricted'
+                    : null,
             },
             {
               name: 'e2b',
@@ -149,6 +198,17 @@ async function setup(
               available: mode === 'unavailable',
               reason: mode === 'unavailable' ? null : 'policy_restricted',
             },
+            ...(mode === 'cloud'
+              ? [
+                  {
+                    name: 'opensandbox',
+                    limit_capabilities: { timeout_sec: true },
+                    managed_processes: false,
+                    available: true,
+                    reason: null,
+                  },
+                ]
+              : []),
           ],
         },
       },
@@ -192,9 +252,10 @@ test('disabled Box and an empty detection result have distinct guidance and reco
   await page.unroute(sandboxUrl);
   await refresh.click();
   await expect(panel.getByRole('radio', { name: /Docker/ })).toBeChecked();
+  // The default Docker fixture exposes no editable limits, so none are shown.
   await expect(
     panel.getByText('Workspace limits', { exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     panel.getByText('No execution environments detected'),
   ).toHaveCount(0);
@@ -239,7 +300,7 @@ test('unavailable backends without a saved selection retain their reasons across
   );
   await page.goto(settingsUrl);
   const panel = page.getByRole('dialog');
-  const docker = panel.getByRole('radio', { name: /Docker/ });
+  const docker = option(page, /Docker/);
   await expect(panel.getByRole('status')).toContainText(
     'No available environment',
   );
@@ -300,61 +361,60 @@ test('cloud workspaces keep policy and credential reasons without local setup in
     panel.getByRole('button', { name: 'Test connection' }),
   ).toHaveCount(0);
   await panel.getByRole('button', { name: 'Check again' }).click();
-  await expect(panel.getByRole('radio', { name: /Docker/ })).toContainText(
-    'Restricted by platform policy',
-  );
-  await expect(panel.getByRole('radio', { name: /E2B/ })).toContainText(
-    'E2B API key is missing',
-  );
+  // Backends the platform policy forbids are not offered at all.
+  await expect(panel.getByRole('radio', { name: /Docker/ })).toHaveCount(0);
+  await expect(panel).not.toContainText('Restricted by platform policy');
+  await expect(option(page, /E2B/)).toContainText('E2B API key is missing');
   await expect(panel.getByLabel('API Key', { exact: true })).toBeEnabled();
   await expect(panel).not.toContainText('No execution environments detected');
 });
 
-test('platform checks are read-only and switching sources keeps the saved BYO credentials private', async ({
+test('cloud offers the platform sandbox and the workspace E2B account, hiding restricted backends and locked limits', async ({
   page,
 }) => {
-  const state = await setup(page, 'platform');
-  const platform = page.getByRole('radio', {
-    name: /LangBot Official Sandbox/,
-  });
-  const custom = page.getByRole('radio', { name: /Custom E2B/ });
-  const save = page.getByRole('button', { name: 'Save changes', exact: true });
+  const state = await setup(page, 'cloud');
+  const platform = page.getByRole('radio', { name: /OpenSandbox/ });
+  const e2b = page.getByRole('radio', { name: /E2B/ });
   await expect(platform).toHaveAttribute('aria-checked', 'true');
+  await expect(option(page, /OpenSandbox/)).toContainText('Active');
+  await expect(page.getByRole('radio')).toHaveCount(2);
+  await expect(page.getByRole('radio', { name: /Docker/ })).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: /nsjail/ })).toHaveCount(0);
   // 0.5 vCPU at 1027 MiB/vCPU rounds to 514 MiB before pricing.
   await expect(page.getByText(/5\.41 credits\/hr/)).toBeVisible();
+  await expect(page.getByText(/Minimum balance 1\.0002 credits/)).toBeVisible();
+
+  // Only the fields this backend lets the Workspace change are shown.
+  await page.getByRole('button', { name: 'Customize', exact: true }).click();
   await expect(
-    page.getByText(/Minimum balance: 1\.0002 credits/),
+    page.getByLabel('Command timeout (seconds)', { exact: true }),
+  ).toBeEnabled();
+  await expect(page.getByLabel('CPU cores', { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByLabel('Maximum sandboxes', { exact: true }),
+  ).toHaveCount(0);
+
+  await e2b.click();
+  await expect(page.getByText(/credits\/hr/)).toHaveCount(0);
+  await expect(
+    page.getByText('Your E2B account', { exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Test connection', exact: true })
-    .click();
-  await expect(page.getByText('Connected', { exact: true })).toBeVisible();
-  expect(state.checks).toEqual([{ e2b_source: 'platform' }]);
-  expect(state.runs).toHaveLength(0);
-  await custom.click();
-  await expect(page.getByText('Connected', { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel('API Key', { exact: true })).toHaveValue('');
-  await save.click();
-  await expect(custom).toContainText('Active');
-  expect(state.writes[0]).toEqual({
+  const saveAndSwitch = page.getByRole('button', {
+    name: 'Save & switch to E2B',
+    exact: true,
+  });
+  await expect(saveAndSwitch).toBeDisabled();
+  await page.getByLabel('API Key', { exact: true }).fill('byo-key');
+  await saveAndSwitch.click();
+  await expect(option(page, /E2B/)).toContainText('Active');
+  expect(state.checks.at(-1)).toMatchObject({ e2b_source: 'workspace' });
+  expect(state.writes).toHaveLength(1);
+  expect(state.writes[0]).toMatchObject({
     backend: 'e2b',
     e2b_source: 'workspace',
-    limits: {},
+    e2b: { api_key: 'byo-key' },
   });
-  await page.getByLabel('API Key', { exact: true }).fill('unsubmitted-key');
-  await platform.click();
-  await save.click();
-  await expect(platform).toContainText('Active');
-  expect(state.writes[1]).toEqual({
-    backend: 'e2b',
-    e2b_source: 'platform',
-    limits: {},
-  });
-  expect(state.checks).toEqual([
-    { e2b_source: 'platform' },
-    { e2b_source: 'workspace' },
-    { e2b_source: 'platform' },
-  ]);
+  await expect(page.getByLabel('API Key', { exact: true })).toHaveValue('');
   expect(state.runs).toHaveLength(0);
 });
 
@@ -428,13 +488,12 @@ test('unavailable choices show reasons and E2B can be configured directly before
 }) => {
   const state = await setup(page, 'unavailable');
   const nsjailCard = page.getByRole('radio', { name: /nsjail/ });
-  const dockerCard = page.getByRole('radio', { name: /Docker/ });
   const e2bCard = page.getByRole('radio', { name: /E2B/ });
   await expect(nsjailCard).toHaveAttribute('aria-checked', 'true');
-  await expect(dockerCard).toContainText(
+  await expect(option(page, /Docker/)).toContainText(
     'Docker daemon is stopped or access is denied',
   );
-  await expect(e2bCard).toContainText('E2B API key is missing');
+  await expect(option(page, /E2B/)).toContainText('E2B API key is missing');
   await e2bCard.click();
   const saveAndSwitch = page.getByRole('button', {
     name: 'Save & switch to E2B',
@@ -468,7 +527,7 @@ test('viewer can read configuration without receiving an API key or editing sett
   expect(state.writes).toHaveLength(0);
 });
 
-test('workspace limits persist, reject out-of-range values and disable unsupported E2B controls', async ({
+test('workspace limits persist, reject out-of-range values and hide unsupported E2B controls', async ({
   page,
 }) => {
   const state = await setup(page);
@@ -519,10 +578,10 @@ test('workspace limits persist, reject out-of-range values and disable unsupport
   await page.getByRole('button', { name: 'Customize', exact: true }).click();
   await expect(cpu).toHaveValue('0.5');
   await page.getByRole('radio', { name: /E2B/ }).click();
-  await expect(cpu).toBeDisabled();
+  await expect(cpu).toHaveCount(0);
   await expect(
     page.getByLabel('Sandbox disk quota (MiB)', { exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(
     page.getByLabel('Command timeout (seconds)', { exact: true }),
   ).toBeEnabled();

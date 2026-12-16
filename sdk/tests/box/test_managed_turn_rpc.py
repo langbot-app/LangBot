@@ -1,6 +1,7 @@
 """Managed turn ownership over the authenticated Box control connection."""
 
 import asyncio
+from contextlib import asynccontextmanager
 import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,15 +14,21 @@ import websockets
 from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.errors import BoxError, BoxRuntimeCompatibilityError
-from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.box.models import BoxSpec, E2BConnectionConfig
 from langbot_plugin.box.security import BOX_CONTROL_TOKEN_HEADER, BOX_INSTANCE_HEADER
 from langbot_plugin.box.server import create_app
 from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.runtime.io.handler import Handler
 from langbot_plugin.runtime.security import PLUGIN_FILE_STORAGE_DIR_ENV
 
+from . import test_opensandbox_capacity
+from .test_opensandbox_capacity import wait_until
+
 from .test_admission import _context, _grant
 from .test_managed_e2b_recovery import _CONTROL_TOKEN, _Provider, _start, _stop
+
+platform_cloud = test_opensandbox_capacity.cloud
+account = test_opensandbox_capacity.account
 
 _LOG = logging.getLogger(__name__)
 _TURN = "a" * 32
@@ -35,7 +42,13 @@ _INIT = {
 
 
 def _spec():
-    return BoxSpec(session_id="global", backend="e2b", managed_turn_id=_TURN)
+    return BoxSpec(
+        session_id="global",
+        backend="e2b",
+        managed_turn_id=_TURN,
+        credential_source="workspace",
+        e2b_config=E2BConnectionConfig(api_key="workspace-test-key"),
+    )
 
 
 @pytest.mark.parametrize("ack", [None, False, 1, "true", True])
@@ -106,38 +119,44 @@ async def managed_rpc(tmp_path, monkeypatch):
         return True
 
     monkeypatch.setattr(e2b.AsyncSandbox, "pause", pause)
-    runtime = await _start(tmp_path / "runtime", platform=True)
+    runtime = await _start(tmp_path / "runtime")
     context = _context(generation=2)
+    try:
+        async with _rpc_client(runtime, context, tmp_path) as client:
+            await client.upsert_sandbox_admission_grant(_grant(context))
+            yield client, context, paused, provider
+    finally:
+        await _stop(runtime)
+
+
+@asynccontextmanager
+async def _rpc_client(runtime, context, tmp_path):
     app = create_app(
         runtime,
         control_token=_CONTROL_TOKEN,
         trusted_instance_uuid=context.instance_uuid,
     )
-    try:
-        async with HTTPTestServer(app, host="127.0.0.1") as server:
-            async with websockets.connect(
-                str(server.make_url("/rpc/ws")).replace("http://", "ws://", 1),
-                additional_headers={
-                    BOX_CONTROL_TOKEN_HEADER: _CONTROL_TOKEN,
-                    BOX_INSTANCE_HEADER: context.instance_uuid,
-                },
-                proxy=None,
-            ) as websocket:
-                handler = Handler(
-                    WebSocketConnection(websocket), file_storage_dir=tmp_path / "core"
-                )
-                task = asyncio.create_task(handler.run())
-                try:
-                    client = ActionRPCBoxClient(_LOG)
-                    client.set_handler(handler)
-                    await client.init({"managed_turn_idle_sec": 0})
-                    await client.upsert_sandbox_admission_grant(_grant(context))
-                    yield client, context, paused, provider
-                finally:
-                    await handler.close()
-                    await asyncio.gather(task, return_exceptions=True)
-    finally:
-        await _stop(runtime)
+    async with HTTPTestServer(app, host="127.0.0.1") as server:
+        async with websockets.connect(
+            str(server.make_url("/rpc/ws")).replace("http://", "ws://", 1),
+            additional_headers={
+                BOX_CONTROL_TOKEN_HEADER: _CONTROL_TOKEN,
+                BOX_INSTANCE_HEADER: context.instance_uuid,
+            },
+            proxy=None,
+        ) as websocket:
+            handler = Handler(
+                WebSocketConnection(websocket), file_storage_dir=tmp_path / "core"
+            )
+            task = asyncio.create_task(handler.run())
+            try:
+                client = ActionRPCBoxClient(_LOG)
+                client.set_handler(handler)
+                await client.init({"managed_turn_idle_sec": 0})
+                yield client
+            finally:
+                await handler.close()
+                await asyncio.gather(task, return_exceptions=True)
 
 
 async def test_managed_rpc_releases_only_the_last_registered_turn(managed_rpc):
@@ -205,3 +224,22 @@ async def test_managed_rpc_checks_admission_placement_session_and_turn(
         == provider.created[0].sandbox_id
     )
     assert provider.created[1].state == e2b.SandboxState.RUNNING
+
+
+async def test_platform_rpc_finishes_turn_and_resumes_same_allocation(
+    platform_cloud, tmp_path, monkeypatch
+):
+    monkeypatch.setenv(PLUGIN_FILE_STORAGE_DIR_ENV, str(tmp_path / "transfers"))
+    cloud = platform_cloud
+    context = cloud.contexts[0]
+    async with _rpc_client(cloud.runtime, context, tmp_path) as client:
+        spec = cloud.spec.model_copy(update={"session_id": "global"})
+        row = await client.create_session(spec, context)
+        generation = row["session_generation"]
+        assert row["managed_turn_tracked"]
+        assert await client.finish_managed_turn("global", generation, _TURN, context)
+        await wait_until(lambda: bool(cloud.runtime._paused_session_ids))
+        resumed = await client.create_session(
+            spec.model_copy(update={"managed_turn_id": _PEER}), context
+        )
+        assert resumed["session_generation"] == generation and len(cloud.opened) == 1

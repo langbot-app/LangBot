@@ -69,6 +69,7 @@ def application_with_box(connector, db, runtime):
         client=runtime,
         enabled=True,
         managed_admission_required=True,
+        allows_workspace_e2b=True,
         _action_context=lambda ctx: ctx,
         resolve_workspace_selection=AsyncMock(return_value={'backend': 'e2b', 'e2b': {}}),
         require_workspace_sandbox=AsyncMock(side_effect=lambda ctx: ctx),
@@ -182,6 +183,7 @@ async def test_unmanaged_caller_never_registers_a_holder(mode):
     box = SimpleNamespace(
         client=runtime,
         managed_admission_required=True,
+        allows_workspace_e2b=True,
         create_session=runtime.acquire,
         _action_context=lambda ctx: ctx,
     )
@@ -264,6 +266,7 @@ async def test_concurrent_runs_keep_independent_holds_when_one_finishes():
     runtime = ManagedRuntime()
     box = SimpleNamespace(
         managed_admission_required=True,
+        allows_workspace_e2b=True,
         client=runtime,
         _action_context=lambda c: c,
         require_workspace_sandbox=AsyncMock(return_value='ctx'),
@@ -334,6 +337,7 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
     box = SimpleNamespace(
         client=runtime,
         managed_admission_required=True,
+        allows_workspace_e2b=True,
         require_workspace_sandbox=AsyncMock(return_value='ctx'),
         _query_execution_context=lambda q: 'ctx',
         _action_context=lambda c: c,

@@ -172,6 +172,9 @@ const enUS = {
       docker: 'Local container isolation',
       e2b: 'Cloud remote sandbox',
       nsjail: 'Lightweight kernel isolation',
+      opensandbox: 'Remote container sandbox',
+      platform: 'Hosted by LangBot, billed per second from Workspace credits',
+      e2bWorkspace: 'Use your own E2B account; no platform credits are used',
     },
     limitGroups: {
       perSandbox: 'Per-sandbox resources',
@@ -209,11 +212,6 @@ const enUS = {
       'Blank values inherit deployment defaults. Changes apply to new tasks only.',
     inherit: 'Inherit default',
     limitMax: 'Maximum: {{value}}',
-    limitUnsupported: 'Unsupported by this backend or deployment policy',
-    e2bLimitUnsupported:
-      'Controlled by the E2B template/service; this setting is unsupported',
-    nsjailCgroupUnsupported:
-      'nsjail cgroup limits are not enabled on this host; enabled automatically when the host supports cgroup v2 (or configures box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Enter values within the displayed bounds',
 
     confirm: 'Confirm and save',
@@ -221,16 +219,9 @@ const enUS = {
     current: 'Currently active: {{backend}}',
     unsaved: 'Unsaved',
     configureE2b: 'Configure E2B',
+    configureE2bWorkspace: 'Your E2B account',
+    billingTitle: 'Billing',
     e2bModes: {
-      platformCheckHint:
-        'Checks connectivity only. No sandbox is created and no credits are charged.',
-      title: 'E2B Credential Source',
-      platformTitle: 'LangBot Official Sandbox',
-      platformDesc:
-        'Managed CubeSandbox billed per second from Workspace credits.',
-      customTitle: 'Custom E2B (BYO)',
-      customDesc:
-        'Use your own E2B / CubeSandbox endpoint and key; no credits billed.',
       platformSummary:
         'Default spec: {{cpus}} vCPU / {{gib}} GiB · Rate: {{perSec}} credits/s ({{perHour}} credits/hr)',
       openSandboxPolicy:
@@ -588,6 +579,10 @@ const enUS = {
         'On Cloud the assistant sandbox is temporary: it is cleared after about 5 minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
       enabled: 'Enabled',
       network: 'Network access',
+      networkUnavailable:
+        'Network access is not available for this sandbox yet. It stays offline.',
+      networkIsolated:
+        'With network access on, the assistant uses its own sandbox. It can reach the public internet but not private networks, and it does not share files with Agents.',
       usage: 'Space used',
       check: 'Check again',
       reset: 'Empty the sandbox',

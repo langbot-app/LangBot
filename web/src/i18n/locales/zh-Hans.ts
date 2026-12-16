@@ -164,6 +164,9 @@ const zhHans = {
       docker: '本地容器隔离',
       e2b: '云端远程沙箱',
       nsjail: '轻量内核隔离',
+      opensandbox: '远程容器沙箱',
+      platform: 'LangBot 平台托管，按秒扣除工作区积分',
+      e2bWorkspace: '使用你自己的 E2B 账号，不消耗平台积分',
     },
     limitGroups: {
       perSandbox: '单个沙箱资源',
@@ -181,7 +184,7 @@ const zhHans = {
       apiUrl:
         'E2B 控制面 API 地址，用于创建和管理沙箱（对应 E2B_API_URL）。使用 E2B 官方服务通常为 https://api.e2b.app；自建或第三方兼容服务请从服务商控制台或部署文档获取。',
       sandboxUrl:
-        '沙箱实例代理入口地址，用于执行命令和传输文件（对应 E2B_SANDBOX_URL）。E2B 官方服务默认为 https://sandbox.e2b.app；自建或第三方兼容服务（如 CubeSandbox）请在服务商控制台获取。',
+        '沙箱实例代理入口地址，用于执行命令和传输文件（对应 E2B_SANDBOX_URL）。E2B 官方服务默认为 https://sandbox.e2b.app；自建或第三方兼容服务请在服务商控制台获取。',
       apiKey:
         '用于鉴权的 E2B API Key，可在 E2B 控制台或服务商管理后台创建。保存后不回显；修改服务地址时需重新填写。',
       template:
@@ -198,10 +201,6 @@ const zhHans = {
     limitsHelp: '留空继承部署默认值；修改只对新任务生效。',
     inherit: '继承默认值',
     limitMax: '上限：{{value}}',
-    limitUnsupported: '此后端或部署策略不支持此项',
-    e2bLimitUnsupported: '由 E2B 模板或服务控制，不支持此配置项',
-    nsjailCgroupUnsupported:
-      '当前宿主机未启用 nsjail cgroup 限制；宿主机启用 cgroup v2（或配置 box.nsjail.cgroup_v1_parent）后自动支持',
     invalidLimits: '请输入显示范围内的有效数值',
 
     confirm: '确认保存',
@@ -209,13 +208,9 @@ const zhHans = {
     current: '当前生效：{{backend}}',
     unsaved: '未保存',
     configureE2b: '配置 E2B',
+    configureE2bWorkspace: '自带 E2B 账号',
+    billingTitle: '计费',
     e2bModes: {
-      platformCheckHint: '仅检查连通性，不创建沙箱，也不扣积分。',
-      title: 'E2B 来源模式',
-      platformTitle: 'LangBot 官方云沙箱',
-      platformDesc: '平台托管 CubeSandbox，免填密钥，按秒扣除工作区积分。',
-      customTitle: '自有 E2B（BYO）',
-      customDesc: '使用自有 E2B / CubeSandbox 地址与密钥，不消耗平台积分。',
       platformSummary:
         '默认规格：{{cpus}} 核 / {{gib}} GiB · 费率：{{perSec}} 积分/秒（{{perHour}} 积分/小时）',
       openSandboxPolicy:
@@ -542,6 +537,9 @@ const zhHans = {
         '云端的助手沙盒是临时的：空闲约 5 分钟后会清空，里面的文件和装过的依赖不会保留。需要留下的结果，请让助手导出成文件。',
       enabled: '启用',
       network: '允许联网',
+      networkUnavailable: '当前沙箱暂不支持联网，仍处于断网状态。',
+      networkIsolated:
+        '开启联网后，助手使用单独的沙箱：可以访问公网，不能访问内网，也不与 Agent 共享文件。',
       usage: '已用空间',
       check: '重新检测',
       reset: '清空沙盒',

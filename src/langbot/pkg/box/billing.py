@@ -64,7 +64,7 @@ class SandboxBilling:
             and type(version) is int
             and provider.billing_version == version
             and 'sandbox_config_revision' in BoxSpec.model_fields
-            and (version == 1 or 'platform_connection_id' in BoxSpec.model_fields)
+            and 'platform_connection_id' in BoxSpec.model_fields
             and getattr(self.ap, 'cloud_usage_reporter', None) is not None
         )
 

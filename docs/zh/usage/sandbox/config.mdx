@@ -235,10 +235,9 @@ Box 日志中的 `box_provider` 记录各阶段耗时和结果。设置 `LANGBOT
 
 E2B 不需要本机 Docker 或 Nsjail，每次执行都走远程沙箱。
 
-在 LangBot Cloud 的工作区设置中打开「执行环境」，选择 E2B。平台提供托管沙箱时，可在两种来源之间切换，保存后重新获取全局 Box 即可使用新配置。
+在 Cloud 的工作区设置中打开「执行环境」。选择并保存 **OpenSandbox** 即确认使用平台付费算力；选择 **E2B** 并保存自己的 API Key 则使用自有账户，由 E2B 服务商计费，不扣 LangBot 积分。两者均受工作区会话数限制。
 
-- **平台沙箱**使用平台凭据，禁止访问外网。「测试连接」只检查连通性，不会启动沙箱或扣费。切换到平台沙箱会保留工作区已保存的自有凭据。
-- **自有 E2B（BYO）**需要 API Key 和公网 HTTPS 地址。API 地址默认为 `https://api.e2b.app`，沙箱代理地址默认为 `https://sandbox.e2b.app`。可改用 CubeSandbox 等兼容服务。更换地址时需重新填写密钥。「测试连接」会创建临时沙箱并执行命令，服务商可能收费。网络权限沿用 `box.local.profile`，`default` 允许联网。
+运维通过 `box.admission.workspace_backends: [e2b]` 开放自有账户。两个端点都必须使用 HTTPS 的 443 端口，并匹配 `workspace_e2b_allowed_hosts`（默认 `api.e2b.app` 和 `*.e2b.app`）。其他端点需要运维批准。更换地址时需重新填写密钥。
 
 ### 命令超时
 

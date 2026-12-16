@@ -172,6 +172,11 @@ const esES = {
       docker: 'Aislamiento en contenedor local',
       e2b: 'Sandbox remoto en la nube',
       nsjail: 'Aislamiento ligero de kernel',
+      opensandbox: 'Sandbox remoto en contenedor',
+      platform:
+        'Alojado por LangBot; se cobra por segundo de los créditos del espacio de trabajo',
+      e2bWorkspace:
+        'Usa tu propia cuenta de E2B; no consume créditos de la plataforma',
     },
     limitGroups: {
       perSandbox: 'Recursos por sandbox',
@@ -209,11 +214,6 @@ const esES = {
       'Vacío hereda los valores del despliegue. Solo afecta a tareas nuevas.',
     inherit: 'Heredar valor',
     limitMax: 'Máximo: {{value}}',
-    limitUnsupported: 'No compatible con el entorno o la política',
-    e2bLimitUnsupported:
-      'Controlado por la plantilla o el servicio E2B; no configurable',
-    nsjailCgroupUnsupported:
-      'Los límites cgroup de nsjail no están habilitados en este host; se habilitan automáticamente con cgroup v2 (o configurando box.nsjail.cgroup_v1_parent)',
     invalidLimits: 'Introduzca valores dentro de los límites',
 
     confirm: 'Confirmar y guardar',
@@ -221,16 +221,9 @@ const esES = {
     current: 'Activo: {{backend}}',
     unsaved: 'Sin guardar',
     configureE2b: 'Configurar E2B',
+    configureE2bWorkspace: 'Tu cuenta de E2B',
+    billingTitle: 'Facturación',
     e2bModes: {
-      platformCheckHint:
-        'Solo comprueba la conexión. No se crea ningún sandbox ni se descuentan créditos.',
-      title: 'Origen de credenciales E2B',
-      platformTitle: 'Sandbox oficial de LangBot',
-      platformDesc:
-        'CubeSandbox administrado con facturación por segundo con créditos.',
-      customTitle: 'E2B propio (BYO)',
-      customDesc:
-        'Usa tu propio endpoint y clave E2B; sin consumo de créditos.',
       platformSummary:
         'Especificación base: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
       openSandboxPolicy:
@@ -599,6 +592,10 @@ const esES = {
         'En Cloud el sandbox del asistente es temporal: se borra tras unos 5 minutos de inactividad y no conserva archivos ni paquetes instalados. Pide al asistente que exporte lo que quieras conservar.',
       enabled: 'Activado',
       network: 'Acceso a la red',
+      networkUnavailable:
+        'El acceso a la red aún no está disponible para este sandbox. Sigue sin conexión.',
+      networkIsolated:
+        'Con el acceso a la red activado, el asistente usa su propio sandbox. Puede acceder a internet pública, pero no a redes privadas, y no comparte archivos con los Agents.',
       usage: 'Espacio usado',
       check: 'Comprobar de nuevo',
       reset: 'Vaciar el entorno',
