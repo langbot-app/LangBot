@@ -579,6 +579,10 @@ const viVN = {
         'Trên Cloud, sandbox của trợ lý là tạm thời: sẽ bị xóa sau khoảng 5 phút không dùng, tệp và gói đã cài không được giữ lại. Hãy nhờ trợ lý xuất ra tệp những gì bạn muốn giữ.',
       enabled: 'Bật',
       network: 'Truy cập mạng',
+      networkUnavailable:
+        'Sandbox này chưa hỗ trợ truy cập mạng và vẫn ở chế độ ngoại tuyến.',
+      networkIsolated:
+        'Khi bật truy cập mạng, trợ lý dùng sandbox riêng. Trợ lý truy cập được internet công cộng nhưng không truy cập được mạng riêng, và không dùng chung tệp với Agent.',
       usage: 'Dung lượng đã dùng',
       check: 'Kiểm tra lại',
       reset: 'Xóa sạch sandbox',

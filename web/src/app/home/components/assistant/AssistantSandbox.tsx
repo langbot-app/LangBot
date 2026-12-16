@@ -69,6 +69,15 @@ export default function AssistantSandbox() {
   };
   const usable = sandbox?.state === 'ready';
   const ephemeral = sandbox?.ephemeral === true;
+  const networkHint = !sandbox?.network
+    ? null
+    : sandbox.effective_network === false
+      ? 'assistant.sandbox.networkUnavailable'
+      : sandbox.effective_network &&
+          ephemeral &&
+          sandbox.backend === 'opensandbox'
+        ? 'assistant.sandbox.networkIsolated'
+        : null;
   const status = !sandbox
     ? null
     : usable
@@ -199,6 +208,11 @@ export default function AssistantSandbox() {
                   />
                 </div>
               ))}
+              {networkHint && (
+                <p className="text-xs text-muted-foreground">
+                  {t(networkHint)}
+                </p>
+              )}
               {canManage && sandbox.exists && !ephemeral && (
                 <Button
                   variant="outline"

@@ -597,6 +597,10 @@ const ptBR = {
         'No Cloud o sandbox do assistente é temporário: ele é limpo após cerca de 5 minutos ocioso, e arquivos e pacotes instalados não são mantidos. Peça ao assistente para exportar o que quiser guardar.',
       enabled: 'Ativado',
       network: 'Acesso à rede',
+      networkUnavailable:
+        'O acesso à rede ainda não está disponível para este sandbox. Ele continua offline.',
+      networkIsolated:
+        'Com o acesso à rede ativado, o assistente usa um sandbox próprio. Ele acessa a internet pública, mas não redes privadas, e não compartilha arquivos com os Agents.',
       usage: 'Espaço usado',
       check: 'Verificar novamente',
       reset: 'Esvaziar o sandbox',

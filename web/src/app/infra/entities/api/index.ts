@@ -1615,4 +1615,6 @@ export interface AssistantSandboxState {
   quota_bytes?: number;
   /** Cloud: a temporary sandbox whose files are cleared once idle. */
   ephemeral?: boolean;
+  /** Whether the running sandbox actually has outbound network access. */
+  effective_network?: boolean;
 }

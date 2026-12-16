@@ -592,6 +592,10 @@ const esES = {
         'En Cloud el sandbox del asistente es temporal: se borra tras unos 5 minutos de inactividad y no conserva archivos ni paquetes instalados. Pide al asistente que exporte lo que quieras conservar.',
       enabled: 'Activado',
       network: 'Acceso a la red',
+      networkUnavailable:
+        'El acceso a la red aún no está disponible para este sandbox. Sigue sin conexión.',
+      networkIsolated:
+        'Con el acceso a la red activado, el asistente usa su propio sandbox. Puede acceder a internet pública, pero no a redes privadas, y no comparte archivos con los Agents.',
       usage: 'Espacio usado',
       check: 'Comprobar de nuevo',
       reset: 'Vaciar el entorno',

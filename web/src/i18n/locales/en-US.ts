@@ -579,6 +579,10 @@ const enUS = {
         'On Cloud the assistant sandbox is temporary: it is cleared after about 5 minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
       enabled: 'Enabled',
       network: 'Network access',
+      networkUnavailable:
+        'Network access is not available for this sandbox yet. It stays offline.',
+      networkIsolated:
+        'With network access on, the assistant uses its own sandbox. It can reach the public internet but not private networks, and it does not share files with Agents.',
       usage: 'Space used',
       check: 'Check again',
       reset: 'Empty the sandbox',
