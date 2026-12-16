@@ -4,7 +4,7 @@ metadata:
   author: langbot-team
   name: LangRAG
   repository: https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG
-  version: 0.2.6
+  version: 0.2.7
   description:
     en_US: LangRAG uses full-text search by default. You can also enable vector or hybrid search.
     zh_Hans: 默认使用全文检索查找文档内容，可按需启用向量或混合检索。
