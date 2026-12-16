@@ -434,7 +434,7 @@ async def test_live_assistant_files_across_compute_expiry(tmp_path):
         )
         first = await runtime.create_session(spec, ctx)
         sid = first["session_id"]
-        await runtime.upload_file(sid, "note", b"kept", ctx)
+        await runtime.upload_file(sid, "/workspace/note", b"kept", ctx)
         started = time.monotonic()
         await runtime.finish_managed_turn(
             sid, first["session_generation"], spec.managed_turn_id, ctx
@@ -451,7 +451,7 @@ async def test_live_assistant_files_across_compute_expiry(tmp_path):
         )
         second = await runtime.create_session(offline, ctx)
         assert second["backend_session_id"] != first["backend_session_id"]
-        assert await runtime.download_file(sid, "note", ctx) == b"kept"
+        assert await runtime.download_file(sid, "/workspace/note", ctx) == b"kept"
         check = await runtime.execute(
             offline.model_copy(
                 update={
@@ -471,7 +471,26 @@ PY"""
         )
         assert check.ok
         await runtime.delete_session(sid)
+        from pathlib import Path
+
+        leases = list(
+            Path(os.environ["LANGBOT_MANAGED_WORKSPACE_POOL"]).glob(
+                "langbot-slot-*/*/note"
+            )
+        )
+        assert len(leases) == 1
+        await runtime.shutdown()
+        runtime = BoxRuntime(
+            LOG,
+            backends=[OpenSandboxBackend(LOG)],
+            data_dir=tmp_path,
+            instance_id=runtime.instance_id,
+        )
         runtime.init({**POLICY, "limits": {"managed_workspace_ttl_sec": 1}})
+        await runtime.initialize()
+        await runtime.upsert_sandbox_admission_grant(
+            _grant(ctx).model_copy(update={"max_units": 2})
+        )
         await asyncio.sleep(1.1)
         runtime._reaper_wakeup.set()
 
@@ -480,6 +499,7 @@ PY"""
                 await asyncio.sleep(0.25)
 
         await asyncio.wait_for(expired(), 30)
+        assert not leases[0].parent.exists()
     finally:
         try:
             await runtime.managed_assistant_files(ctx, reset=True)
