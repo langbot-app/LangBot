@@ -11,6 +11,9 @@ from langbot_plugin.api.entities.builtin.rag import (
 )
 
 
+_KEYWORD_QUERY_BUG = 'Unsupported query shape'
+
+
 def _normalize_base_url(value):
     url = httpx.URL(value.strip())
     if url.scheme not in ('http', 'https') or not url.host or url.query or url.fragment or url.userinfo:
@@ -69,7 +72,17 @@ class WeKnoraConnector(ConfigStore, KnowledgeEngine):
             raise ValueError('At least one search mode must be enabled')
         params.update(query_text=context.query, match_count=max(1, min(30, int(settings.get('match_count', 5)))))
         async with self.http_client() as client:
-            hits = _response(await client.post(target + '/hybrid-search', json=params, headers=headers, timeout=30))
+            response = await client.post(target + '/hybrid-search', json=params, headers=headers, timeout=30)
+            if (response.status_code >= 500 and not params.get('disable_keywords_match')
+                    and not params.get('disable_vector_match') and _KEYWORD_QUERY_BUG in response.text):
+                # WeKnora <= 0.9.1 on ParadeDB fails the whole hybrid search when its keyword
+                # query hits "Unsupported query shape". Retry vector-only; keep the original
+                # error when that finds nothing, so keyword-only knowledge bases still fail loudly.
+                fallback = await client.post(target + '/hybrid-search', headers=headers, timeout=30,
+                                             json={**params, 'disable_keywords_match': True})
+                if fallback.status_code == 200 and _response(fallback):
+                    response = fallback
+            hits = _response(response)
         results = []
         for hit in hits or []:
             score = hit.get('score')

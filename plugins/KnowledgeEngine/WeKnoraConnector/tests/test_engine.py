@@ -27,6 +27,8 @@ def fixture():
         requests.append(request)
         assert request.headers['X-API-Key'] == 'fixture'
         status, data = responses.pop(0)
+        if status != 200 and isinstance(data, dict) and 'error' in data:
+            return httpx.Response(status, json=data)
         return httpx.Response(status, json={'success': status == 200, 'data': data})
 
     @asynccontextmanager
@@ -94,3 +96,30 @@ async def test_fence_and_local_cleanup(fixture):
     await engine.on_knowledge_base_delete('host')
     assert await engine._load_document('host', 'local') is None
     assert len(requests) == 1
+
+
+KEYWORD_BUG = {'error': {'code': 1007, 'message': 'ERROR: Unsupported query shape. (SQLSTATE XX000)'}}
+HIT = {'id': 'c1', 'content': 'pelican', 'score': 0.9, 'knowledge_id': 'k1', 'knowledge_title': 'a.txt', 'chunk_index': 0}
+
+
+@pytest.mark.asyncio
+async def test_retrieve_falls_back_to_vector_on_keyword_query_bug(fixture):
+    import json
+    engine, requests, responses, _ = fixture
+    responses.extend([(500, KEYWORD_BUG), (200, [HIT])])
+    result = await engine.retrieve(RetrievalContext(query='pelican', knowledge_base_id='host',
+                                                    creation_settings=CONFIG, retrieval_settings={}))
+    assert [entry.id for entry in result.results] == ['c1']
+    assert 'disable_keywords_match' not in json.loads(requests[0].content)
+    assert json.loads(requests[1].content)['disable_keywords_match'] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('settings, followups', [({}, [(200, None)]), ({'disable_vector_match': True}, [])])
+async def test_retrieve_keeps_keyword_query_bug_without_vector_hits(fixture, settings, followups):
+    engine, requests, responses, _ = fixture
+    responses.extend([(500, KEYWORD_BUG), *followups])
+    with pytest.raises(httpx.HTTPStatusError):
+        await engine.retrieve(RetrievalContext(query='pelican', knowledge_base_id='host',
+                                               creation_settings=CONFIG, retrieval_settings=settings))
+    assert len(requests) == 1 + len(followups)
