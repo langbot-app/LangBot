@@ -179,10 +179,13 @@ async def test_platform_reaper_owns_default_expiry(cloud):
     row = await cloud.pause()
     before = runtime.peek_usage_records()
     session = runtime._sessions[row["session_id"]]
-    session.info.last_used_at -= dt.timedelta(seconds=runtime.session_ttl_sec - 10)
+    # Paused retention follows opensandbox_pause_ttl_sec only; idle time past
+    # the Runtime-wide session_ttl_sec does not end a paused allocation.
+    session.info.last_used_at -= dt.timedelta(seconds=runtime.session_ttl_sec + 1)
+    session.paused_at -= runtime.opensandbox_pause_ttl_sec - 10
     async with runtime._lock:
         assert not await runtime._reap_expired_sessions_locked()
-        session.info.last_used_at -= dt.timedelta(seconds=11)
+        session.paused_at -= 11
         jobs = await runtime._reap_expired_sessions_locked()
     assert len(jobs) == 1
     await asyncio.gather(*jobs)
