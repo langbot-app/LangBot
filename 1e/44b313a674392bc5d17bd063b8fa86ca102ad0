@@ -1,0 +1,27 @@
+docs/en/plugin/dev/components/page.mdx
+  s_d55f162894b9a3::t_fafb5572de1015 7-8
+docs/ja/plugin/dev/components/page.mdx
+  s_d55f162894b9a3::t_d0c1cfd5a19791 7-8
+docs/zh/plugin/dev/components/page.mdx
+  s_d55f162894b9a3::t_ca321c7dc33f68 7-8
+web/src/app/home/components/home-sidebar/HomeSidebar.tsx
+  s_d55f162894b9a3::t_7e1a6cc2650dcb 1776,1783,1788
+web/tests/e2e/plugin-page-auth.spec.ts
+  s_d55f162894b9a3::t_3766f589aa2595 121-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "1e44b313a674392bc5d17bd063b8fa86ca102ad0",
+  "prompts": {},
+  "sessions": {
+    "s_d55f162894b9a3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27cea-45c0-7fd3-8fca-0b39a2ba49cd",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
