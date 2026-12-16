@@ -1,0 +1,61 @@
+sdk/src/langbot_plugin/api/definition/components/tool/__init__.py
+  s_323d7cd3ce097a::t_ef863b722069cd 1
+src/langbot/pkg/plugin/install_source.py
+  s_323d7cd3ce097a::t_ddecc61252e537 1-11
+src/langbot/pkg/api/application/plugin_operations.py
+  s_323d7cd3ce097a::t_ddecc61252e537 24
+sdk/src/langbot_plugin/api/definition/components/common/__init__.py
+  s_323d7cd3ce097a::t_ef863b722069cd 1
+sdk/src/langbot_plugin/api/definition/components/command/__init__.py
+  s_323d7cd3ce097a::t_ef863b722069cd 1
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  s_323d7cd3ce097a::t_ddecc61252e537 36
+src/langbot/pkg/api/http/service/pipeline_migration.py
+  s_323d7cd3ce097a::t_ddecc61252e537 31
+src/langbot/pkg/api/http/controller/groups/plugins.py
+  s_323d7cd3ce097a::t_ddecc61252e537 31
+tests/unit_tests/plugin/test_install_source_imports.py
+  s_323d7cd3ce097a::t_6bc9fa60fc8091 1-64
+sdk/src/langbot_plugin/runtime/plugin/install_source.py
+  s_323d7cd3ce097a::t_ddecc61252e537 1-16
+src/langbot/pkg/plugin/connector.py
+  s_323d7cd3ce097a::t_ddecc61252e537 30
+sdk/src/langbot_plugin/api/definition/components/__init__.py
+  s_323d7cd3ce097a::t_ddecc61252e537 3-11,20-45
+src/langbot/pkg/api/http/controller/groups/knowledge/migration.py
+  s_323d7cd3ce097a::t_ddecc61252e537 18
+sdk/tests/api/definition/components/test_imports.py
+  s_323d7cd3ce097a::t_6bc9fa60fc8091 8-31,35-56
+  s_323d7cd3ce097a::t_ef863b722069cd 32-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "cd01f4655b3761de3508a5698e07141e046edd62",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_11cf531ecd8391": 44,
+    "t_1aaa89b4cfbaf8": 7,
+    "t_23b2be0466d779": 44,
+    "t_3f79bfda16e457": 44,
+    "t_45fa796b8be5b3": 44,
+    "t_48593eb167a045": 7,
+    "t_6bc9fa60fc8091": 7,
+    "t_af72cb7e987381": 44,
+    "t_b5d4dcf689103a": 44,
+    "t_b661701eab0440": 44,
+    "t_ddecc61252e537": 7,
+    "t_dfcd7c40bb6efb": 44,
+    "t_ef863b722069cd": 44
+  }
+}

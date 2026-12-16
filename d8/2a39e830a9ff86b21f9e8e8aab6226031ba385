@@ -1,0 +1,22 @@
+src/langbot/pkg/api/mcp/declarative.py
+  s_323d7cd3ce097a::t_48593eb167a045 218-221
+tests/unit_tests/api/test_mcp_declarative.py
+  s_323d7cd3ce097a::t_1aaa89b4cfbaf8 7,11,15,18,20,32-51
+  s_323d7cd3ce097a::t_4aab83f15b5f04 52-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "d82a39e830a9ff86b21f9e8e8aab6226031ba385",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
