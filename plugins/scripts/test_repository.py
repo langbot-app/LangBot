@@ -96,31 +96,67 @@ class RepositoryTests(unittest.TestCase):
                     self.assertNotIn(relative, archive.namelist())
 
     def test_fnos_real_staging_command_excludes_sources_and_packages(self):
-        script = (CORE / 'packaging/fnos/build.sh').read_text()
-        command = 'rsync -a ' + script.split('rsync -a ', 1)[1].split('\n\n', 1)[0]
+        # The builder stages committed source paths with git archive, so
+        # exercise the real snapshot and the explicit allowlist instead of
+        # matching the old rsync flags.
+        script = (CORE / 'packaging/fnos/build.py').read_text()
+        self.assertIn('def snapshot(', script)
+        self.assertIn("'git', 'archive'", script)
+        self.assertNotIn('rsync', script)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = root / 'source'
-            destination = root / 'fnos'
             (source / 'plugins/Runner/LocalAgent').mkdir(parents=True)
             (source / 'plugins/Runner/LocalAgent/main.py').write_text('plugin')
-            (source / 'unexpected.lbpkg').write_text('package')
             (source / 'main.py').write_text('core')
             write_sdk_fixture(source)
-            (destination / 'app/langbot').mkdir(parents=True)
-            subprocess.run(
-                ['bash', '-c', command],
-                cwd=source,
-                env={**os.environ, 'FPK_DIR': str(destination)},
-                check=True,
-                capture_output=True,
+            # The builder's explicit manifest references files that the old
+            # rsync fixture did not need.
+            for relative in (
+                'pyproject.toml', 'uv.lock', 'LICENSE', 'README.md',
+                'web/index.html', 'web/vite.config.ts', 'web/package.json',
+                'res/logo-blue.png', 'scripts/build/check_core_artifacts.py',
+                'src/langbot/__init__.py', 'web/src/.keep', 'web/public/.keep',
+                'web/pnpm-lock.yaml', 'web/tsconfig.json', 'web/postcss.config.mjs',
+                'web/components.json',
+            ):
+                path = source / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f'fixture: {relative}')
+            destination = root / 'fnos'
+            (source / 'packaging/fnos').mkdir(parents=True)
+            (source / 'packaging/fnos/build.py').write_bytes(
+                (CORE / 'packaging/fnos/build.py').read_bytes()
             )
-            core_artifacts.check_artifact(destination / 'app/langbot', source=True)
-            self.assertTrue((destination / 'app/langbot/main.py').is_file())
+            subprocess.run(['git', 'init', '-q'], cwd=source, check=True)
+            subprocess.run(['git', 'add', '-A'], cwd=source, check=True)
+            subprocess.run(
+                ['git', '-c', 'user.name=LangBot Tests', '-c', 'user.email=tests@langbot.invalid',
+                 'commit', '-qm', 'fixture'],
+                cwd=source, check=True,
+            )
+            # Untracked artifacts must not leak into the staged tree.
+            (source / 'unexpected.lbpkg').write_text('package')
+            spec = importlib.util.spec_from_file_location(
+                'fnos_build', source / 'packaging/fnos/build.py'
+            )
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            module.ROOT = source
+            module.HERE = source / 'packaging/fnos'
+            destination.mkdir(parents=True)
+            module.snapshot(destination)
+            matches = list(destination.glob('src/langbot'))
+            self.assertEqual(len(matches), 1)
+            self.assertFalse((destination / 'plugins').exists())
+            self.assertFalse((destination / 'packaging').exists())
+            self.assertFalse((destination / 'unexpected.lbpkg').exists())
+            self.assertTrue((destination / 'main.py').is_file())
             for relative in SDK_RUNTIME_FILES:
-                self.assertEqual((destination / 'app/langbot' / relative).read_text(), f'fixture: {relative}')
+                self.assertEqual((destination / relative).read_text(), f'fixture: {relative}')
             for relative in SDK_EXCLUDED_FILES:
-                self.assertFalse((destination / 'app/langbot' / relative).exists())
+                self.assertFalse((destination / relative).exists())
+            core_artifacts.check_artifact(destination, source=True)
 
     def test_catalog_and_readme_cover_all_plugins(self):
         catalog = check_catalog()
@@ -214,7 +250,14 @@ class RepositoryTests(unittest.TestCase):
             ('publish-to-pypi.yml', 'build-and-publish'),
         ):
             condition = workflow(filename)['jobs'][job]['if']
-            self.assertIn("!startsWith(github.event.release.tag_name, 'plugins/')", condition)
+            if filename == 'build-fnos-fpk.yaml':
+                # The fnOS job gates on the ref prefix and release version shape.
+                self.assertIn("!startsWith(github.ref, 'refs/tags/plugins/')", condition)
+                self.assertIn("!startsWith(github.ref, 'refs/tags/sdk/')", condition)
+                self.assertIn("startsWith(github.event.release.tag_name, 'v')", condition)
+                self.assertIn('!github.event.release.prerelease', condition)
+            else:
+                self.assertIn("!startsWith(github.event.release.tag_name, 'plugins/')", condition)
 
     def test_core_consumer_hashes_match_in_tree_sources(self):
         lock = json.loads((CORE / 'tests/fixtures/legacy_plugin_identity_sources.json').read_text())
@@ -233,7 +276,11 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn('prune plugins', (CORE / 'MANIFEST.in').read_text())
         self.assertIn('plugins/', (CORE / '.dockerignore').read_text().splitlines())
         self.assertIn('/plugins export-ignore', (CORE / '.gitattributes').read_text())
-        self.assertIn("--exclude='/plugins/'", (CORE / 'packaging/fnos/build.sh').read_text())
+        # fnOS staging lists committed Core paths explicitly instead of rsync.
+        fnos_build = (CORE / 'packaging/fnos/build.py').read_text()
+        for path in ("'main.py'", "'pyproject.toml'", "'uv.lock'", "'src/langbot'", "'sdk/src/langbot_plugin'"):
+            self.assertIn(path, fnos_build)
+        self.assertNotIn("'plugins'", fnos_build)
         release = (CORE / '.github/workflows/build-release-artifacts.yaml').read_text()
         self.assertIn('!plugins/**', release)
         self.assertIn("-x 'plugins/*' '*.lbpkg'", release)
