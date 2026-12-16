@@ -1,0 +1,216 @@
+web/src/i18n/locales/zh-Hant.ts
+  s_37b83cc1daaa30::t_2c6519615997fb 1101-1102
+  s_37b83cc1daaa30::t_7aefa3f1ded074 1103,1187-1188,1269,6519-6521
+src/langbot/pkg/api/http/service/assistant_skill_catalog/langbot-docs/resources/usage/sandbox/readme.txt
+  s_37b83cc1daaa30::t_0d50f88c219de0 31-34,37
+src/langbot/pkg/telemetry/usage.py
+  s_37b83cc1daaa30::t_87046adc5d185a 93
+web/src/i18n/locales/vi-VN.ts
+  s_37b83cc1daaa30::t_2c6519615997fb 1175-1177,1264-1265,1350,6847-6849
+src/langbot/pkg/workflow/schedule_executor.py
+  s_37b83cc1daaa30::t_9452bbb61a8867 12,21,23,137,139,141-144
+  s_37b83cc1daaa30::t_0c59fcabf4808e 140
+src/langbot/pkg/schedule/schemas.py
+  s_37b83cc1daaa30::t_87046adc5d185a 42,54-59,148,158-159,168-169
+tools/ci_core_tests.py
+  s_37b83cc1daaa30::t_df041c49e07541 369-374
+web/src/i18n/locales/zh-Hans.ts
+  s_37b83cc1daaa30::t_2c6519615997fb 1104-1106,1190,1271,6521
+  s_37b83cc1daaa30::t_54e08840b427d5 6522-6523
+tests/unit_tests/schedule/test_pr3_service_api.py
+  s_37b83cc1daaa30::t_7dae34c95d32f9 252-267,271,274-291,293,296-436
+  s_37b83cc1daaa30::t_0fd01e6a4854b9 268-270
+  s_37b83cc1daaa30::t_71332a23d5c8f3 209-223
+  s_37b83cc1daaa30::t_00683bf9b725bc 272-273,292,294-295
+web/src/app/home/workflows/editor/WorkflowSettings.tsx
+  s_37b83cc1daaa30::t_04c663bf1fc28b 104,108,141-162
+tests/unit_tests/workflow/test_sandbox_handoff.py
+  s_37b83cc1daaa30::t_eba7b51c67cd22 1-113
+src/langbot/pkg/agent/runner/orchestrator.py
+  s_37b83cc1daaa30::t_3f38f2aeb82908 532
+  s_37b83cc1daaa30::t_370f1c3683df7c 269-270
+docs/en/usage/sandbox/readme.mdx
+  s_37b83cc1daaa30::t_d9baf754829343 43-48,53
+  s_37b83cc1daaa30::t_e76f25af94074d 54
+web/tests/e2e/schedules.spec.ts
+  s_37b83cc1daaa30::t_8540b4c50dea7d 433-435,443-476
+  s_37b83cc1daaa30::t_84e17f6802a7cd 172,414-432,436-442,477
+  s_37b83cc1daaa30::t_f02a0cc9c66d21 478
+web/tests/unit/workflow-market.test.mjs
+  s_37b83cc1daaa30::t_a85e7c1a10e18f 104-110
+tests/unit_tests/workflow/test_shared_sandbox.py
+  s_37b83cc1daaa30::t_370f1c3683df7c 1-85,95-126
+  s_37b83cc1daaa30::t_0fd01e6a4854b9 86-94
+web/src/i18n/locales/ru-RU.ts
+  s_37b83cc1daaa30::t_2c6519615997fb 1186-1188,1276-1277,1361,6911-6913
+web/tests/unit/schedules.test.mjs
+  s_37b83cc1daaa30::t_2787d3443bc4a1 12-13,281-282,292
+  s_37b83cc1daaa30::t_a85e7c1a10e18f 14,210-223,228-234,239-242,248-250,253-259,264-265,268-280,283-285,288-291,297
+  s_37b83cc1daaa30::t_c2a221eeb73e7f 224-227,235-238,243-247,251-252,260-263,266-267,286-287,293-296
+  s_37b83cc1daaa30::t_2405d62887fef2 298
+src/langbot/pkg/workflow/graph.py
+  s_37b83cc1daaa30::t_df041c49e07541 150-151
+web/tests/e2e/workflow.spec.ts
+  s_37b83cc1daaa30::t_84e17f6802a7cd 61,500-509,513-530,556-568,573-579
+  s_37b83cc1daaa30::t_8540b4c50dea7d 2-5,510-512,531-555,569-572
+  s_37b83cc1daaa30::t_c7550992564c44 580
+src/langbot/pkg/api/http/service/workflow.py
+  s_37b83cc1daaa30::t_d9baf754829343 1057-1071
+  s_37b83cc1daaa30::t_3f38f2aeb82908 21,821-822,824-850,881,887
+  s_37b83cc1daaa30::t_370f1c3683df7c 1079-1083
+  s_37b83cc1daaa30::t_df041c49e07541 39,533-537
+  s_37b83cc1daaa30::t_348d029ec95f87 823,875,882-886,1077-1078
+src/langbot/pkg/box/runner.py
+  s_37b83cc1daaa30::t_7f1428f768bb53 27-28,235-249,252,255,259,262,281,317,322-324,327,343-344,347-348,352
+src/langbot/pkg/api/http/service/agent.py
+  s_37b83cc1daaa30::t_760ba52666f40b 48,177-188,190-193,455
+tests/unit_tests/agent/test_context_extensions.py
+  s_37b83cc1daaa30::t_9eb9738908f43c 284-315
+tests/unit_tests/box/test_box_service.py
+  s_37b83cc1daaa30::t_0fd01e6a4854b9 1980-1986
+  s_37b83cc1daaa30::t_23cb1c4a57255d 40,1898-1933,1975-1979,1987-2008,2172-2178
+  s_37b83cc1daaa30::t_609dd17169928f 1934-1974
+  s_37b83cc1daaa30::t_8c4a60adf4c0d9 2179
+src/langbot/pkg/workflow/runtime.py
+  s_37b83cc1daaa30::t_df041c49e07541 16-17,86-88,91-97
+  s_37b83cc1daaa30::t_348d029ec95f87 89-90,98-99
+.github/actions/classify-test-changes/classify.py
+  s_37b83cc1daaa30::t_df041c49e07541 259-261,267
+src/langbot/pkg/api/http/service/workflow_run.py
+  s_37b83cc1daaa30::t_df041c49e07541 119
+  s_37b83cc1daaa30::t_760ba52666f40b 109-115
+web/src/app/home/schedules/helpers.ts
+  s_37b83cc1daaa30::t_0fd01e6a4854b9 424-425,459-461
+  s_37b83cc1daaa30::t_04c663bf1fc28b 52,91,323-329,365,418,434,520-525,692
+  s_37b83cc1daaa30::t_c2a221eeb73e7f 2,391-394,419-423,432-433,451,473,480
+  s_37b83cc1daaa30::t_87e9395699cd5d 349-354,362
+  s_37b83cc1daaa30::t_2787d3443bc4a1 355-360,366
+web/src/app/home/schedules/ActionFields.tsx
+  s_37b83cc1daaa30::t_04c663bf1fc28b 2,30,36,185-199
+src/langbot/pkg/workflow/agents.py
+  s_37b83cc1daaa30::t_df041c49e07541 128-130
+src/langbot/pkg/workflow/operations.py
+  s_37b83cc1daaa30::t_df041c49e07541 37,44
+web/src/app/home/workflows/lib/market.ts
+  s_37b83cc1daaa30::t_04c663bf1fc28b 159-160,162
+src/langbot/pkg/box/service.py
+  s_37b83cc1daaa30::t_e0200c3be83cd1 981,985-991,994,1019-1034,2269-2273
+  s_37b83cc1daaa30::t_c28ca832a2d760 39,773-774,1045,1052-1063,1079-1081,1087-1095,2268,2274
+  s_37b83cc1daaa30::t_0c1235a6d829ab 1035
+src/langbot/pkg/entity/shared_sandbox.py
+  s_37b83cc1daaa30::t_d3639d5d01313a 1-48
+web/src/app/home/schedules/TaskActions.tsx
+  s_37b83cc1daaa30::t_87e9395699cd5d 58,101,130,163,165-166
+  s_37b83cc1daaa30::t_2787d3443bc4a1 25,59,142,164
+tests/e2e/test_workflow_e2e.py
+  s_37b83cc1daaa30::t_1cca795bd18aa8 1019,1030,1074-1079
+  s_37b83cc1daaa30::t_e823459f33cb02 1008-1018,1037-1067,1071-1073,1080-1086,1144
+  s_37b83cc1daaa30::t_0fd01e6a4854b9 1020-1029,1031-1036,1068-1070
+dev-docs/architecture/scheduled-conversations.md
+  s_37b83cc1daaa30::t_d9baf754829343 108-111
+web/src/app/home/schedules/ScheduleSheet.tsx
+  s_37b83cc1daaa30::t_c2a221eeb73e7f 202-206
+  s_37b83cc1daaa30::t_04c663bf1fc28b 148-152
+web/src/i18n/locales/es-ES.ts
+  s_37b83cc1daaa30::t_2c6519615997fb 1195-1197,1288-1289,1377-1378,6985-6987
+src/langbot/pkg/schedule/spi.py
+  s_37b83cc1daaa30::t_9452bbb61a8867 61-62
+  s_37b83cc1daaa30::t_71332a23d5c8f3 231
+  s_37b83cc1daaa30::t_87046adc5d185a 44,46,56-58
+  s_37b83cc1daaa30::t_809ae572ff4ed7 59-60
+web/src/i18n/locales/th-TH.ts
+  s_37b83cc1daaa30::t_2c6519615997fb 1157-1159,1245-1246,1328,6740-6742
+web/src/app/infra/entities/schedule.ts
+  s_37b83cc1daaa30::t_c2a221eeb73e7f 33,67-70
+  s_37b83cc1daaa30::t_04c663bf1fc28b 31-32,90
+tests/integration/box/test_box_integration.py
+  s_37b83cc1daaa30::t_609dd17169928f 436,484-486
+  s_37b83cc1daaa30::t_6948fa74fef76c 29,429-435,437-483,487-491
+web/src/i18n/locales/pt-BR.ts
+  s_37b83cc1daaa30::t_2c6519615997fb 1207-1209,1300-1301,1389-1390,7023-7025
+web/src/app/home/schedules/ScheduleEditor.tsx
+  s_37b83cc1daaa30::t_04c663bf1fc28b 24,69-70,72-73,202
+  s_37b83cc1daaa30::t_84e17f6802a7cd 71
+web/src/app/infra/entities/api/index.ts
+  s_37b83cc1daaa30::t_04c663bf1fc28b 1340
+src/langbot/pkg/api/http/service/schedule.py
+  s_37b83cc1daaa30::t_fa8c7e9ffacb47 6,13,17,53,243-245,297,306,334-335,338,342,351-352,357-360,365-378,380,382-400,402-405,505,519-521,524,526,685,724
+  s_37b83cc1daaa30::t_71332a23d5c8f3 350,353-356,361-364,491,522-523,525,527-531,694,772
+  s_37b83cc1daaa30::t_0c59fcabf4808e 71-74
+  s_37b83cc1daaa30::t_00683bf9b725bc 15,56-59,379,381,532
+  s_37b83cc1daaa30::t_df94443fe6a84a 54-55
+src/langbot/pkg/api/http/service/workflow_builder.py
+  s_37b83cc1daaa30::t_df041c49e07541 230-231,643-644
+tests/unit_tests/schedule/test_pr3_adapters.py
+  s_37b83cc1daaa30::t_9eb9738908f43c 177-200
+docs/zh/usage/sandbox/readme.mdx
+  s_37b83cc1daaa30::t_d9baf754829343 43-48,53
+  s_37b83cc1daaa30::t_c03393e82f34d7 54
+web/src/i18n/locales/ja-JP.ts
+  s_37b83cc1daaa30::t_2c6519615997fb 1185-1187,1275
+  s_37b83cc1daaa30::t_13f8c1bdb09e03 1276,1359-1360,6893-6895
+web/tests/unit/workflow-graph.test.mjs
+  s_37b83cc1daaa30::t_87e9395699cd5d 53
+  s_37b83cc1daaa30::t_a85e7c1a10e18f 17,54-59
+  s_37b83cc1daaa30::t_59367f74c3bcb9 60
+tests/unit_tests/box/test_runner_box.py
+  s_37b83cc1daaa30::t_9d5de9d7d4efee 8,10,736-784
+web/src/app/home/workflows/WorkflowDetailContent.tsx
+  s_37b83cc1daaa30::t_87e9395699cd5d 613-615
+  s_37b83cc1daaa30::t_04c663bf1fc28b 1054-1058
+src/langbot/pkg/core/stages/build_app.py
+  s_37b83cc1daaa30::t_9452bbb61a8867 452,455-456,463
+tests/unit_tests/workflow/test_workflow_schedule_bridge.py
+  s_37b83cc1daaa30::t_9eb9738908f43c 465-480,484-497
+  s_37b83cc1daaa30::t_71332a23d5c8f3 481-483
+web/src/i18n/locales/en-US.ts
+  s_37b83cc1daaa30::t_2c6519615997fb 1181-1183,1269-1270,1354-1355,6886-6888
+docs/ja/usage/sandbox/readme.mdx
+  s_37b83cc1daaa30::t_d9baf754829343 43-48,53
+  s_37b83cc1daaa30::t_ac6800721d1c06 54
+src/langbot/pkg/agent/schedule_executor.py
+  s_37b83cc1daaa30::t_9452bbb61a8867 16,57,66,312-317,319-320
+src/langbot/pkg/platform/botmgr.py
+  s_37b83cc1daaa30::t_8f71db8fda04b1 2834-2844
+  s_37b83cc1daaa30::t_df041c49e07541 2730
+  s_37b83cc1daaa30::t_3ca5745e33fac5 2019,2163-2165,2243-2246,2318-2320,2345-2351,2375,2731,2736-2737,2742,2895-2897,2906,2926,2931
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "11cc696df1ba6cb24697b97615967363254b71ad",
+  "prompts": {},
+  "sessions": {
+    "s_37b83cc1daaa30": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9f-56ce-7632-b2b3-4ff6285dacb7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04c663bf1fc28b": 10,
+    "t_0c59fcabf4808e": 12,
+    "t_0d50f88c219de0": 21,
+    "t_0fd01e6a4854b9": 21,
+    "t_1cca795bd18aa8": 21,
+    "t_2c6519615997fb": 10,
+    "t_348d029ec95f87": 21,
+    "t_370f1c3683df7c": 21,
+    "t_3f38f2aeb82908": 21,
+    "t_7f1428f768bb53": 12,
+    "t_84e17f6802a7cd": 12,
+    "t_87046adc5d185a": 10,
+    "t_9452bbb61a8867": 10,
+    "t_9eb9738908f43c": 12,
+    "t_a85e7c1a10e18f": 10,
+    "t_c28ca832a2d760": 12,
+    "t_d3639d5d01313a": 10,
+    "t_d9baf754829343": 21,
+    "t_df041c49e07541": 20,
+    "t_e823459f33cb02": 21,
+    "t_fa8c7e9ffacb47": 10
+  }
+}
