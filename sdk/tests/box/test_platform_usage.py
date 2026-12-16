@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 from unittest.mock import AsyncMock, MagicMock
@@ -9,19 +10,218 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from langbot_plugin.box.actions import LangBotToBoxAction
+from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.errors import (
     BoxAdmissionError,
+    BoxError,
+    BoxSessionNotFoundError,
 )
 from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.server import BoxServerHandler
 from langbot_plugin.entities.io.context import ActionContext
+from opensandbox import Sandbox
+
+from . import test_opensandbox_capacity as capacity
+from .test_admission import _grant
+
+cloud = capacity.cloud
+account = capacity.account
 
 
 _LOG = logging.getLogger(__name__)
 _CONTEXT = ActionContext(
     instance_uuid="host-a", workspace_uuid="ws-1", placement_generation=1
 )
+
+
+async def test_usage_survives_restart_and_rpc_finalization(
+    cloud, tmp_path, monkeypatch
+):
+    runtime = cloud.runtime
+    created = await cloud.acquire()
+    started = runtime._sessions[created["session_id"]].meter.started_at
+    await runtime.emit_active_usage_checkpoints(now=started + 62.25)
+    await cloud.acquire(sandbox_config_revision=10)
+    monkeypatch.setattr("langbot_plugin.box.runtime.time.time", lambda: started + 67.5)
+    handler = BoxServerHandler(
+        MagicMock(),
+        runtime,
+        host_control_authenticated=True,
+        trusted_instance_uuid=cloud.contexts[0].instance_uuid,
+    )
+
+    async def call(action, data, **kwargs):
+        handler.validate_inbound_action_context(action.value, kwargs["action_context"])
+        return (await handler.actions[action.value](data)).data
+
+    client = ActionRPCBoxClient(_LOG)
+    client.set_handler(MagicMock(call_action=AsyncMock(side_effect=call)))
+    await client.finalize_usage()
+    first, last = await client.peek_usage_records()
+    assert not cloud.live
+    assert [first["duration_seconds"], last["duration_seconds"]] == [62, 6]
+    assert [first["cumulative_active_ms"], last["cumulative_active_ms"]] == [
+        62000,
+        67500,
+    ]
+    assert first["sandbox_config_revision"] == last["sandbox_config_revision"] == 9
+    assert (
+        first["session_generation"]
+        == last["session_generation"]
+        == created["session_generation"]
+    )
+    assert await client.peek_usage_records(limit=1, offset=1) == [last]
+    assert await client.ack_usage_records([last["event_id"]]) == 1
+    await runtime.shutdown()
+    recovered = BoxRuntime(_LOG, data_dir=tmp_path)
+    assert recovered.peek_usage_records() == [first]
+    assert (
+        BoxRuntime(_LOG, data_dir=tmp_path, instance_id="other").peek_usage_records()
+        == []
+    )
+    assert recovered.ack_usage_records([last["event_id"]]) == 0
+    assert recovered.ack_usage_records([first["event_id"]]) == 1
+    assert not recovered.peek_usage_records()
+
+
+async def test_managed_pause_excludes_sleep_from_usage(cloud, monkeypatch):
+    runtime = cloud.runtime
+    row = await cloud.acquire()
+    start = runtime._sessions[row["session_id"]].meter.started_at
+    clock = "langbot_plugin.box.runtime.time.time"
+    monkeypatch.setattr(clock, lambda: start + 10)
+    await cloud.finish(row)
+    await capacity.wait_until(lambda: row["session_id"] in runtime._paused_session_ids)
+    await runtime.emit_active_usage_checkpoints(now=start + 100)
+    monkeypatch.setattr(clock, lambda: start + 105)
+    assert (await cloud.acquire())["session_generation"] == row["session_generation"]
+    monkeypatch.setattr(clock, lambda: start + 110)
+    await runtime.finalize_usage()
+    assert [
+        (r["duration_seconds"], r["cumulative_active_ms"])
+        for r in runtime.peek_usage_records()
+    ] == [(10, 10000), (5, 15000)]
+
+
+async def test_outbox_write_failure_does_not_advance_window(cloud, monkeypatch):
+    row = await cloud.acquire()
+    runtime = cloud.runtime
+    meter = runtime._sessions[row["session_id"]].meter
+    start = meter.started_at
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            runtime._usage_outbox, "append", MagicMock(side_effect=OSError("disk full"))
+        )
+        await runtime.emit_active_usage_checkpoints(now=start + 63)
+    assert not runtime.peek_usage_records() and meter.billed_up_to == start
+    await runtime.emit_active_usage_checkpoints(now=start + 75)
+    (record,) = runtime.peek_usage_records()
+    assert (
+        record["window_index"],
+        record["duration_seconds"],
+        record["cumulative_active_ms"],
+    ) == (0, 75, 75000)
+
+
+async def test_scoped_sessions_meter_separately_and_reclaim_oldest_before_queue(cloud):
+    runtime = cloud.runtime
+    grant = _grant(cloud.contexts[0], revision=2, max_sessions=3).model_copy(
+        update={"custom_scope": True, "max_units": 4}
+    )
+    await runtime.upsert_sandbox_admission_grant(grant)
+    first = await cloud.acquire(session_id="first")
+    second = await cloud.acquire(session_id="second")
+    now = max(session.meter.started_at for session in runtime._sessions.values()) + 61
+    await runtime.emit_active_usage_checkpoints(now=now)
+    records = runtime.peek_usage_records()
+    assert {r["session_id"] for r in records} == {
+        first["session_id"],
+        second["session_id"],
+    }
+    assert len({r["event_id"] for r in records}) == 2
+    await cloud.finish(first)
+    await capacity.wait_until(
+        lambda: first["session_id"] in runtime._paused_session_ids
+    )
+    third = await cloud.acquire(session_id="third")
+    assert set(runtime._sessions) == {second["session_id"], third["session_id"]}
+    assert runtime._units_used() == 4
+
+
+@pytest.mark.parametrize("cloud", [{"max_units": 2}], indirect=True)
+async def test_resume_and_create_share_unit_queue(cloud):
+    runtime = cloud.runtime
+    row = await cloud.pause()
+    assert await runtime.retain_managed_turn(
+        row["session_id"], row["session_generation"], "b" * 32, cloud.contexts[0]
+    )
+    pending = asyncio.create_task(cloud.acquire(1))
+    try:
+        await capacity.wait_until(lambda: runtime._global_queue.facts()["length"] == 1)
+        assert (await cloud.acquire())["session_generation"] == row[
+            "session_generation"
+        ]
+        assert not pending.done() and runtime._units_used() == 2
+        await runtime.delete_session(row["session_id"])
+        other = await asyncio.wait_for(pending, 5)
+        assert (
+            other["session_generation"] != row["session_generation"]
+            and runtime._units_used() == 2
+        )
+    finally:
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+
+
+async def test_platform_reaper_owns_default_expiry(cloud):
+    runtime = cloud.runtime
+    row = await cloud.pause()
+    before = runtime.peek_usage_records()
+    session = runtime._sessions[row["session_id"]]
+    session.info.last_used_at -= dt.timedelta(seconds=runtime.session_ttl_sec - 10)
+    async with runtime._lock:
+        assert not await runtime._reap_expired_sessions_locked()
+        session.info.last_used_at -= dt.timedelta(seconds=11)
+        jobs = await runtime._reap_expired_sessions_locked()
+    assert len(jobs) == 1
+    await asyncio.gather(*jobs)
+    assert not cloud.live and runtime.peek_usage_records() == before
+
+
+@pytest.mark.parametrize("idle", [None, 750])
+async def test_managed_create_timeout(cloud, monkeypatch, idle):
+    create = AsyncMock(wraps=Sandbox.create)
+    monkeypatch.setattr(Sandbox, "create", create)
+    row = await cloud.acquire(idle_ttl_sec=idle)
+    session = cloud.runtime._sessions[row["session_id"]]
+    assert session.idle_ttl_sec == idle
+    timeout = create.await_args.kwargs["timeout"].total_seconds()
+    assert timeout == max(
+        600, (idle or cloud.backend._ttl) + cloud.spec.timeout_sec + 90
+    )
+
+
+@pytest.mark.parametrize("bound", [True, False])
+async def test_platform_resume_missing(cloud, bound):
+    row = await cloud.pause()
+    before = cloud.runtime.peek_usage_records()
+    cloud.opened[0].get_info.side_effect = LookupError("missing allocation")
+    with pytest.raises(BoxError):
+        await cloud.acquire(
+            expected_session_generation=row["session_generation"] if bound else None
+        )
+    assert len(cloud.opened) == 1 and cloud.runtime.peek_usage_records() == before
+
+
+async def test_bound_session_is_not_recreated_when_provider_loses_it(cloud):
+    row = await cloud.acquire()
+    session = cloud.runtime._sessions[row["session_id"]]
+    session.liveness_checked_at = None
+    cloud.opened[0].get_info.return_value.status.state = "Terminated"
+    with pytest.raises(BoxSessionNotFoundError):
+        await cloud.acquire(expected_session_generation=row["session_generation"])
+    assert len(cloud.opened) == 1 and not cloud.runtime.peek_usage_records()
 
 
 @pytest.mark.parametrize(
