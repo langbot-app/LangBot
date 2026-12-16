@@ -585,6 +585,12 @@ const jaJP = {
         'アシスタントがコードの実行、ファイル処理、プラグイン作成に使います。ワークスペースに 1 つで、ファイルとインストールしたパッケージは保持され、メンバー同士でファイルが見えます。',
       aboutEphemeral:
         'クラウドのアシスタントサンドボックスは一時的です。約 {{minutes}} 分アイドルが続くと消去され、ファイルやインストールしたパッケージは残りません。残したい結果はアシスタントにファイルとして書き出させてください。',
+      aboutPersistent:
+        'クラウドでは /workspace のファイルを最終利用から {{duration}} 保持し、その後自動で消去します。サンドボックスごとの上限は 4 GB です。/workspace 以外にインストールしたパッケージは毎回リセットされます。',
+      workspaceDisk:
+        'ワークスペースのファイル領域：{{used}} / {{limit}} を予約中',
+      durationMinutes: '{{count}} 分',
+      durationHours: '{{count}} 時間',
       enabled: '有効',
       network: 'ネットワーク接続',
       networkUnavailable:

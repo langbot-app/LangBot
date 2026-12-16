@@ -535,6 +535,11 @@ const zhHans = {
         '助手在这里运行代码、处理文件、写插件。整个工作区共用一个，文件和装过的依赖会一直保留，成员之间看得到彼此的文件。',
       aboutEphemeral:
         '云端的助手沙盒是临时的：空闲约 {{minutes}} 分钟后会清空，里面的文件和装过的依赖不会保留。需要留下的结果，请让助手导出成文件。',
+      aboutPersistent:
+        '云端的助手沙盒：/workspace 里的文件在最后一次使用后保留 {{duration}}，到期自动清空；单个沙盒最多 4 GB。/workspace 以外装的依赖每次都会重置。',
+      workspaceDisk: '工作区文件空间：已预留 {{used}} / {{limit}}',
+      durationMinutes: '{{count}} 分钟',
+      durationHours: '{{count}} 小时',
       enabled: '启用',
       network: '允许联网',
       networkUnavailable: '当前沙箱暂不支持联网，仍处于断网状态。',

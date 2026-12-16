@@ -590,6 +590,12 @@ const esES = {
         'Aquí el asistente ejecuta código, trabaja con archivos y crea plugins. Hay uno por espacio de trabajo; los archivos y paquetes se conservan y los miembros ven los archivos de los demás.',
       aboutEphemeral:
         'En Cloud el sandbox del asistente es temporal: se borra tras unos {{minutes}} minutos de inactividad y no conserva archivos ni paquetes instalados. Pide al asistente que exporte lo que quieras conservar.',
+      aboutPersistent:
+        'En Cloud, los archivos de /workspace se conservan {{duration}} tras el último uso y luego se borran automáticamente. Cada sandbox admite hasta 4 GB. Los paquetes instalados fuera de /workspace se restablecen cada vez.',
+      workspaceDisk:
+        'Espacio de archivos del espacio de trabajo: {{used}} / {{limit}} reservado',
+      durationMinutes: '{{count}} min',
+      durationHours: '{{count}} h',
       enabled: 'Activado',
       network: 'Acceso a la red',
       networkUnavailable:

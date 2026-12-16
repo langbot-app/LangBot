@@ -60,6 +60,40 @@ class ManagedFiles:
             db.execute("DELETE FROM leases WHERE slot=?", (row["slot"],))
             db.commit()
 
+    def _free_slot(self, db, node_mb):
+        occupied = {item[0] for item in db.execute("SELECT slot FROM leases")}
+        return next(
+            (index for index in range(node_mb // QUOTA_MB) if index not in occupied),
+            None,
+        )
+
+    def _evict(self, db, owners, scope=None):
+        # Retention is best effort: when the pool or a workspace is full, the
+        # least recently used idle lease gives way instead of failing compute.
+        query = "SELECT * FROM leases WHERE NOT deleting"
+        args = ()
+        if scope is not None:
+            query += " AND scope=?"
+            args = (scope,)
+        for row in db.execute(query + " ORDER BY used", args).fetchall():
+            if row["owner"] in owners:
+                continue
+            path = self._slot(row["slot"]) / row["directory"]
+            db.execute("UPDATE leases SET deleting=1 WHERE slot=?", (row["slot"],))
+            db.commit()
+            try:
+                shutil.rmtree(path)
+            except FileNotFoundError:
+                if path.exists():
+                    return False
+            except OSError:
+                # Keep the fenced reservation; the reaper retries the removal.
+                return False
+            db.execute("DELETE FROM leases WHERE slot=?", (row["slot"],))
+            db.commit()
+            return True
+        return False
+
     def reap(self, ttl):
         with self.lock, closing(self._connect()) as db:
             self._reap(db, self.owners(), ttl)
@@ -89,17 +123,13 @@ class ManagedFiles:
                 reserved = db.execute(
                     "SELECT COUNT(*) FROM leases WHERE scope=?", (scope,)
                 ).fetchone()[0]
-                if (reserved + 1) * QUOTA_MB > workspace_mb:
+                if (reserved + 1) * QUOTA_MB > workspace_mb and not self._evict(
+                    db, owners, scope
+                ):
                     raise BoxAdmissionError("managed_workspace_disk_quota")
-                occupied = {item[0] for item in db.execute("SELECT slot FROM leases")}
-                slot = next(
-                    (
-                        index
-                        for index in range(node_mb // QUOTA_MB)
-                        if index not in occupied
-                    ),
-                    None,
-                )
+                slot = self._free_slot(db, node_mb)
+                if slot is None and self._evict(db, owners):
+                    slot = self._free_slot(db, node_mb)
                 if slot is None:
                     raise BoxAdmissionError("managed_node_disk_quota")
                 root = self._slot(slot)

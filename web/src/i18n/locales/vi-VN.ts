@@ -577,6 +577,12 @@ const viVN = {
         'Nơi trợ lý chạy mã, xử lý tệp và tạo plugin. Mỗi không gian làm việc có một sandbox; tệp và gói được giữ lại, thành viên thấy tệp của nhau.',
       aboutEphemeral:
         'Trên Cloud, sandbox của trợ lý là tạm thời: sẽ bị xóa sau khoảng {{minutes}} phút không dùng, tệp và gói đã cài không được giữ lại. Hãy nhờ trợ lý xuất ra tệp những gì bạn muốn giữ.',
+      aboutPersistent:
+        'Trên Cloud, tệp trong /workspace được giữ {{duration}} sau lần dùng cuối rồi tự động xóa. Mỗi sandbox chứa tối đa 4 GB. Các gói cài ngoài /workspace sẽ được đặt lại mỗi lần.',
+      workspaceDisk:
+        'Dung lượng tệp của không gian làm việc: đã đặt trước {{used}} / {{limit}}',
+      durationMinutes: '{{count}} phút',
+      durationHours: '{{count}} giờ',
       enabled: 'Bật',
       network: 'Truy cập mạng',
       networkUnavailable:

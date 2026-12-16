@@ -1938,6 +1938,61 @@ test('the sandbox shows its state, is managed and says why it cannot be used', a
   }
 });
 
+test('Cloud keeps assistant files for a while and they can be emptied', async ({
+  page,
+}) => {
+  const entry = makeWorkspaceEntry(
+    'workspace-playwright',
+    'Playwright',
+    'local',
+  );
+  entry.permissions = [...entry.permissions, 'workspace.update'];
+  await showChat(page, {}, { workspaces: [entry] });
+  let sandbox: Record<string, unknown> = {
+    state: 'ready',
+    backend: 'opensandbox',
+    enabled: true,
+    network: false,
+    ephemeral: true,
+    effective_network: false,
+    persistent_files: true,
+    retention_sec: 3600,
+    exists: true,
+    size_bytes: 1048576,
+    quota_bytes: 4294967296,
+    workspace_disk_reserved_bytes: 8589934592,
+    workspace_disk_limit_bytes: 42949672960,
+  };
+  let resets = 0;
+  await page.route('**/api/v1/assistant/sandbox', (route) =>
+    route.fulfill({ json: { code: 0, data: sandbox } }),
+  );
+  await page.route('**/api/v1/assistant/sandbox/reset', (route) => {
+    resets += 1;
+    sandbox = { ...sandbox, exists: false, size_bytes: 0 };
+    return route.fulfill({ json: { code: 0, data: sandbox } });
+  });
+  await page.goto('/home/bots');
+  await page.getByRole('button', { name: 'Assistant sandbox' }).click();
+  const panel = page.getByRole('dialog', { name: 'Assistant sandbox' });
+  await expect(panel).toContainText('kept for 1 h after the last use');
+  await expect(panel).toContainText('1.0 MB / 4.0 GB · opensandbox');
+  await expect(panel).toContainText('8.0 GB / 40.0 GB reserved');
+  await expect(panel.getByRole('status')).toHaveText('Ready');
+  await panel.getByRole('button', { name: 'Empty the sandbox' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Confirm' })
+    .click();
+  await expect.poll(() => resets).toBe(1);
+  if (!(await panel.isVisible()))
+    await page.getByRole('button', { name: 'Assistant sandbox' }).click();
+  await expect(panel.getByRole('status')).toHaveText('Not used yet');
+  await expect(
+    panel.getByRole('button', { name: 'Empty the sandbox' }),
+  ).toHaveCount(0);
+});
+
 test('files handed over can be downloaded from the answer', async ({
   page,
 }) => {

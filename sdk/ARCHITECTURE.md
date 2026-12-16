@@ -661,6 +661,9 @@ The SQLite lease journal under the locked runtime data directory records the
 slot, last use and provider recovery receipt. Deletion waits for confirmation
 that the writer is gone. Failed cleanup keeps its reservation. Storage is not
 metered; compute still passes through unit admission and provider recovery.
+Retention is best effort: when the workspace or node reservation is full, the
+least recently used lease without a live writer is fenced and deleted to make
+room; a failed deletion keeps its reservation for the reaper.
 
 ### Provisioning a managed file pool (Linux Docker provider)
 

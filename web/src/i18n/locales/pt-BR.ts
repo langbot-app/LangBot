@@ -595,6 +595,12 @@ const ptBR = {
         'Onde o assistente executa código, trabalha com arquivos e cria plugins. O espaço de trabalho tem um; seus arquivos e pacotes instalados são mantidos, e os membros veem os arquivos uns dos outros.',
       aboutEphemeral:
         'No Cloud o sandbox do assistente é temporário: ele é limpo após cerca de {{minutes}} minutos ocioso, e arquivos e pacotes instalados não são mantidos. Peça ao assistente para exportar o que quiser guardar.',
+      aboutPersistent:
+        'No Cloud, os arquivos em /workspace são mantidos por {{duration}} após o último uso e depois apagados automaticamente. Cada sandbox comporta até 4 GB. Pacotes instalados fora de /workspace são redefinidos a cada vez.',
+      workspaceDisk:
+        'Espaço de arquivos do workspace: {{used}} / {{limit}} reservado',
+      durationMinutes: '{{count}} min',
+      durationHours: '{{count}} h',
       enabled: 'Ativado',
       network: 'Acesso à rede',
       networkUnavailable:
