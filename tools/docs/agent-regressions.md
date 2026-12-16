@@ -60,7 +60,9 @@ python -m tools.runners.endurance_baseline "$BASE_RUN" "$NEW_RUN" \
 
 Specify `sqlite` for the SQLite lane. Each input is a run root containing `gate/` and `plugins/` or a downloaded lane artifact. Compare identical untraced profiles. For a short local run, supply the actual profile JSON to both the load generator and the comparator.
 
-Scheduled and extended untraced Daily jobs compare each phase to the latest earlier successful scheduled Daily on the default branch. The workflow selects artifacts per database, including partial reruns. Hosted comparisons ignore ephemeral host names and require the same architecture and CPU count. Missing evidence, a failed business gate, a changed workload, or fewer than 30 successes per scenario and phase makes the verdict `INCOMPLETE` and fails the job.
+Scheduled and extended untraced Daily jobs compare each phase to the latest eligible earlier scheduled Daily on the default branch. A successful run qualifies. If the run failed elsewhere, both mixed jobs and the combined coverage and performance job must have succeeded. Runs predating that gate require the original coverage dashboard job instead. A failed or incomplete comparison cannot advance the rolling reference.
+
+The workflow selects artifacts per database, including partial reruns. Hosted comparisons ignore ephemeral host names and require the same architecture and CPU count. Missing evidence, a failed business gate, a changed workload, or fewer than 30 successes per scenario and phase makes the verdict `INCOMPLETE` and fails the job.
 
 | Metric | Regression threshold |
 | --- | --- |
@@ -72,4 +74,4 @@ Scheduled and extended untraced Daily jobs compare each phase to the latest earl
 
 The report warns about unmet target RPS even when the relative comparison passes. It reports short-phase GC changes separately because one collection can cross a phase boundary. A legacy baseline without any process GC counters produces a warning. A missing candidate counter or a counter reset invalidates the comparison.
 
-A rolling comparison can miss gradual degradation. To freeze a reference or change the workload, set the repository variable `DAILY_PERFORMANCE_BASELINE_RUN_ID` to an earlier completed scheduled Daily from the default branch with passing mixed evidence on both databases. The run must remain in the latest 50 eligible runs with unexpired artifacts. Clear the pin after a successful comparison to return to the rolling baseline.
+A rolling comparison can miss gradual degradation. To freeze a reference or change the workload, set the repository variable `DAILY_PERFORMANCE_BASELINE_RUN_ID` to an earlier completed scheduled Daily from the default branch with passing mixed evidence on both databases. This overrides rolling selection. The run must remain in the latest 50 completed scheduled runs with unexpired artifacts. Clear the pin after a successful comparison to return to the rolling baseline.
