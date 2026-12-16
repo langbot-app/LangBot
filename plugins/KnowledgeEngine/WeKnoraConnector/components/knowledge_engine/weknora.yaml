@@ -1,0 +1,83 @@
+apiVersion: v1
+kind: KnowledgeEngine
+metadata:
+  name: weknora-connector
+  label:
+    en_US: WeKnora Knowledge Base
+    zh_Hans: WeKnora 知识库
+    zh_Hant: WeKnora 知識庫
+    ja_JP: WeKnora ナレッジベース
+    th_TH: ฐานความรู้ WeKnora
+    vi_VN: Cơ sở tri thức WeKnora
+    es_ES: Base de conocimiento WeKnora
+    ru_RU: База знаний WeKnora
+  description:
+    en_US: Search, upload and remove documents in a WeKnora knowledge base.
+    zh_Hans: 在 WeKnora 知识库中检索、上传和删除文档。
+    zh_Hant: 在 WeKnora 知識庫中檢索、上傳及刪除文件。
+    ja_JP: WeKnora のナレッジベースで文書の検索、アップロード、削除ができます。
+    th_TH: ค้นหา อัปโหลด และลบเอกสารในฐานความรู้ WeKnora
+    vi_VN: Tìm kiếm, tải lên và xóa tài liệu trong cơ sở tri thức WeKnora.
+    es_ES: Busca, sube y elimina documentos en una base de conocimiento WeKnora.
+    ru_RU: Поиск, загрузка и удаление документов в базе знаний WeKnora.
+spec:
+  creation_schema:
+  - name: api_base_url
+    label:
+      en_US: API base URL
+      zh_Hans: API 基础地址
+    type: string
+    required: true
+    default: http://localhost:8080/api/v1
+  - name: api_key
+    label:
+      en_US: API key
+      zh_Hans: API 密钥
+    type: password
+    required: true
+  - name: knowledge_base_id
+    label:
+      en_US: WeKnora knowledge base ID
+      zh_Hans: WeKnora 知识库 ID
+    type: string
+    required: true
+  retrieval_schema:
+  - name: match_count
+    label:
+      en_US: Number of matches (1–30)
+      zh_Hans: 检索条数（1–30）
+    type: integer
+    required: false
+    default: 5
+  - name: vector_threshold
+    label:
+      en_US: Minimum vector similarity
+      zh_Hans: 向量匹配阈值
+    type: float
+    required: false
+    default: 0.0
+  - name: keyword_threshold
+    label:
+      en_US: Minimum keyword score
+      zh_Hans: 关键词匹配阈值
+    type: float
+    required: false
+    default: 0.0
+  - name: disable_keywords_match
+    label:
+      en_US: Disable keyword matching
+      zh_Hans: 关闭关键词匹配
+    type: boolean
+    required: false
+    default: false
+  - name: disable_vector_match
+    label:
+      en_US: Disable vector matching
+      zh_Hans: 关闭向量匹配
+    type: boolean
+    required: false
+    default: false
+execution:
+  python:
+    path: engine.py
+    attr: WeKnoraConnector

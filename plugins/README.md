@@ -38,6 +38,7 @@ publication. Plugins are not included in Core release artifacts.
 - [LangRAG](KnowledgeEngine/LangRAG/README.md)
 - [LongTermMemory](KnowledgeEngine/LongTermMemory/README.md)
 - [RAGFlowConnector](KnowledgeEngine/RAGFlowConnector/README.md)
+- [WeKnoraConnector](KnowledgeEngine/WeKnoraConnector/README.md)
 
 ## misc
 
