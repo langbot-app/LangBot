@@ -24,8 +24,10 @@ def _load_catalog() -> list[dict]:
 
 def test_catalog_has_all_operations():
     catalog = _load_catalog()
-    assert len(catalog) == 84
-    assert "execution.request_interaction" in {item["id"] for item in catalog}
+    assert len(catalog) == 85
+    assert {"execution.request_interaction", "execution.read_knowledge_base"} <= {
+        item["id"] for item in catalog
+    }
     for item in catalog:
         assert item["id"].startswith("execution.")
         assert "input_schema" in item
@@ -70,7 +72,7 @@ def test_catalog_operations_map_to_sdk_action_enums():
 
 
 def test_runtime_forwards_all_catalog_operations_and_storage_proxies():
-    """Verify all 65 catalog actions have Runtime handlers and storage operations have dedicated proxy methods."""
+    """Verify all catalog actions have Runtime handlers and storage operations have dedicated proxy methods."""
     from langbot_plugin.runtime.io.handlers.plugin import PluginConnectionHandler
 
     catalog = _load_catalog()

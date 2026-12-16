@@ -230,6 +230,105 @@ class TextStore:
             )
             return [_item(row, knowledge_base_uuid) for row in await self.db.execute_async(query)], total
 
+    async def read_passages(
+        self,
+        execution_context: ExecutionContext,
+        knowledge_base_uuid: str,
+        *,
+        chunk_id: str | None = None,
+        document_id: str | None = None,
+        window: int = 1,
+        offset: int = 0,
+        limit: int = 5,
+        text_offset: int = 0,
+    ) -> dict[str, Any]:
+        """Read an ordered page or the source passages around a search hit."""
+        if (chunk_id is None) == (document_id is None):
+            raise ValueError('Provide one chunk_id or document_id')
+        if not 0 <= window <= 3 or not 1 <= limit <= 10 or offset < 0 or text_offset < 0:
+            raise ValueError('Invalid passage range')
+
+        workspace_uuid = execution_context.workspace_uuid
+        scope = sa.and_(
+            _published_chunks(workspace_uuid, knowledge_base_uuid),
+            sa.exists().where(
+                KnowledgeBase.workspace_uuid == workspace_uuid,
+                KnowledgeBase.uuid == knowledge_base_uuid,
+                KnowledgeBase.retrieval_mode == 'full_text',
+                KnowledgeBase.initialized.is_(True),
+                KnowledgeBase.deleting.is_(False),
+            ),
+        )
+        async with self.db.tenant_uow(workspace_uuid) as uow:
+            row_id = sa.func.min(_chunks.c.id)
+            if chunk_id is not None:
+                anchor = (
+                    await uow.execute(
+                        sa.select(_chunks.c.document_id, _chunks.c.position).where(
+                            scope, _chunks.c.chunk_id == chunk_id
+                        )
+                    )
+                ).one_or_none()
+                if anchor is None:
+                    raise WorkspaceNotFoundError('Knowledge passage not found')
+                document_id, position = anchor
+                # Keep the exact hit ID even when several children or QA pairs share its position.
+                hit_id = sa.case((_chunks.c.chunk_id == chunk_id, _chunks.c.id))
+                row_id = sa.func.coalesce(sa.func.min(hit_id), row_id)
+
+            scope = sa.and_(scope, _chunks.c.document_id == document_id)
+            if chunk_id is not None:
+                # QA generation can skip source positions. Count real passages, not index values.
+                before = (
+                    await uow.execute(
+                        sa.select(sa.func.count(sa.distinct(_chunks.c.position))).where(
+                            scope, _chunks.c.position < position
+                        )
+                    )
+                ).scalar_one()
+                offset = max(0, before - window)
+                limit = before - offset + 1 + window
+
+            page = (
+                sa.select(row_id.label('row_id'))
+                .where(scope)
+                .group_by(_chunks.c.position)
+                .order_by(_chunks.c.position)
+                .offset(offset)
+                .limit(limit + 1)
+                .subquery()
+            )
+            source = sa.func.coalesce(
+                _chunks.c.attributes['source_chunk'].as_string(),
+                _chunks.c.attributes['text'].as_string(),
+                _chunks.c.text,
+            )
+            chars = 4096
+            start = min(text_offset + 1, 2**31 - 1)
+            rows = (
+                await uow.execute(
+                    sa.select(_chunks.c.chunk_id, _chunks.c.position, sa.func.substr(source, start, chars + 1))
+                    .join(page, page.c.row_id == _chunks.c.id)
+                    .order_by(_chunks.c.position)
+                )
+            ).all()
+            if not rows:
+                # An exhausted page is valid only for a document that is still readable.
+                if not offset or not (await uow.execute(sa.select(sa.exists().where(scope)))).scalar_one():
+                    raise WorkspaceNotFoundError('Knowledge passage not found')
+
+        items = []
+        for stored_id, index, text in rows[:limit]:
+            item = {'chunk_id': stored_id, 'position': index, 'text': text[:chars]}
+            if len(text) > chars:
+                item['next_text_offset'] = text_offset + chars
+            items.append(item)
+        return {
+            'document_id': document_id,
+            'items': items,
+            'next_offset': offset + limit if len(rows) > limit else None,
+        }
+
     async def delete(self, execution_context, knowledge_base_uuid, file_ids=None, filters=None) -> int:
         workspace_uuid = execution_context.workspace_uuid
         conditions = [_chunks.c.document_id.in_(file_ids)] if file_ids else _filters(filters)

@@ -477,6 +477,41 @@ class AgentRunResourceAPIMixin:
             PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE,
         )
 
+    async def read_knowledge_base(
+        self,
+        kb_id: str,
+        *,
+        chunk_id: str | None = None,
+        document_id: str | None = None,
+        window: int | None = None,
+        offset: int | None = None,
+        limit: int | None = None,
+        text_offset: int | None = None,
+    ) -> dict[str, Any]:
+        """Read indexed passages in a full-text base granted to this run.
+
+        Supply a hit's chunk_id and window, or a document_id with offset/limit.
+        Continue a clipped passage with its next_text_offset and window=0.
+        """
+        self._validate_knowledge_base_access(kb_id, "retrieve")
+        selection = {
+            "chunk_id": chunk_id,
+            "document_id": document_id,
+            "window": window,
+            "offset": offset,
+            "limit": limit,
+            "text_offset": text_offset,
+        }
+        return await self._api.plugin_runtime_handler.call_action(
+            PluginToRuntimeAction.READ_KNOWLEDGE_BASE,
+            {
+                "run_id": self.run_id,
+                "kb_id": kb_id,
+                **{k: v for k, v in selection.items() if v is not None},
+            },
+            self._bounded_timeout(default=30.0),
+        )
+
     # ================= Storage APIs (delegated with validation) =================
 
     async def set_plugin_storage(self, key: str, value: bytes) -> None:
