@@ -1,0 +1,88 @@
+src/langbot/pkg/plugin/runner_actions.py
+  s_323d7cd3ce097a::t_fc527b8bd7132f 9,94-95,97-106
+src/langbot/pkg/agent/runner/run_ledger_store.py
+  s_323d7cd3ce097a::t_fc527b8bd7132f 131-132,874,876,881-882,884-885,890-898
+docs/zh/plugin/dev/apis/agent-run.mdx
+  s_323d7cd3ce097a::t_0f0b55ed13b07f 331
+  s_323d7cd3ce097a::t_afa5c164223804 341
+  s_323d7cd3ce097a::t_6be43a59ea44cd 342
+sdk/src/langbot_plugin/api/proxies/runner/ledger.py
+  s_323d7cd3ce097a::t_89d1fa90380e28 40-42
+  s_323d7cd3ce097a::t_16de443c720fd3 30-39,45-47,49
+sdk/tests/data/execution_api_catalog.json
+  s_323d7cd3ce097a::t_a1d48228c61c9f 4604-4608
+tests/unit_tests/api/test_execution_application_api.py
+  s_323d7cd3ce097a::t_838b536d6ea7b4 542,572-573
+tests/unit_tests/agent/test_run_ledger_store.py
+  s_323d7cd3ce097a::t_838b536d6ea7b4 83,99-101,103-106
+  s_323d7cd3ce097a::t_f55eb571b1c47e 89,92,102
+tests/unit_tests/agent/test_run_ledger_api_auth.py
+  s_323d7cd3ce097a::t_2132357657b617 216-256,443-445,453,460
+src/langbot/pkg/agent/runner/context_builder.py
+  s_323d7cd3ce097a::t_fc527b8bd7132f 605
+sdk/src/langbot_plugin/api/entities/builtin/runner/context_access.py
+  s_323d7cd3ce097a::t_16de443c720fd3 85-87
+tests/unit_tests/agent/test_context_builder_state.py
+  s_323d7cd3ce097a::t_838b536d6ea7b4 314-315
+src/langbot/pkg/api/application/execution.py
+  s_323d7cd3ce097a::t_fc527b8bd7132f 267
+docs/en/plugin/dev/apis/agent-run.mdx
+  s_323d7cd3ce097a::t_32eb53574865c3 329
+  s_323d7cd3ce097a::t_b881bfdfdeafdc 339
+  s_323d7cd3ce097a::t_54669bd590a738 340
+sdk/src/langbot_plugin/api/entities/builtin/runner/context.py
+  s_323d7cd3ce097a::t_16de443c720fd3 350-353
+tests/integration/persistence/test_runner_timestamps_postgres.py
+  s_323d7cd3ce097a::t_b9234fb94e633f 280-281
+  s_323d7cd3ce097a::t_838b536d6ea7b4 247,249-251,265-279
+sdk/tests/api/proxies/test_agent_run_api_proxy.py
+  s_323d7cd3ce097a::t_be716f7eccc6d1 1375-1380,1384-1392,1394,1396-1399,1403-1420
+  s_323d7cd3ce097a::t_89d1fa90380e28 1400-1402
+  s_323d7cd3ce097a::t_07d4680789c49e 1381-1383,1393,1395
+docs/ja/plugin/dev/apis/agent-run.mdx
+  s_323d7cd3ce097a::t_635aa52f0d24b4 339
+  s_323d7cd3ce097a::t_949c9ebf0dc536 329
+  s_323d7cd3ce097a::t_4e0b1fbc8f03d6 340
+sdk/tests/runtime/io/handlers/test_plugin_handler.py
+  s_323d7cd3ce097a::t_ddce70032580d7 333-355
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "840708ad19e59604f90e31576fc3ca2b83d7539f",
+  "prompts": {},
+  "sessions": {
+    "s_323d7cd3ce097a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f08-02a7-79b1-a47f-52d9a0d32bc1",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07d4680789c49e": 40,
+    "t_0d41258ea57f8d": 40,
+    "t_0f0b55ed13b07f": 40,
+    "t_16de443c720fd3": 40,
+    "t_2132357657b617": 7,
+    "t_32eb53574865c3": 40,
+    "t_635aa52f0d24b4": 40,
+    "t_7cea5cb1686d72": 40,
+    "t_838b536d6ea7b4": 7,
+    "t_89d1fa90380e28": 40,
+    "t_949c9ebf0dc536": 40,
+    "t_a1d48228c61c9f": 40,
+    "t_afa5c164223804": 40,
+    "t_b881bfdfdeafdc": 40,
+    "t_b9234fb94e633f": 7,
+    "t_be716f7eccc6d1": 40,
+    "t_c0d63f7456126d": 7,
+    "t_ddce70032580d7": 40,
+    "t_e9dd214ad57fbe": 40,
+    "t_ea7dbeb06af6d6": 7,
+    "t_f55eb571b1c47e": 7,
+    "t_fc527b8bd7132f": 7
+  }
+}
