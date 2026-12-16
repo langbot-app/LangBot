@@ -6,10 +6,12 @@ from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
+from langbot_plugin.box.errors import BoxValidationError
 
 from langbot.pkg.agent.runner.errors import RunnerExecutionError
 from langbot.pkg.agent.runner.orchestrator import AgentRunOrchestrator
 from langbot.pkg.agent.runner.session_registry import get_session_registry
+from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
 from tests.unit_tests.agent.test_interaction_manager import Adapter, _callback, _request, _session
 from tests.unit_tests.agent.test_orchestrator_integration import (
@@ -189,8 +191,6 @@ async def test_unmanaged_caller_never_registers_a_holder(mode):
     )
     query = None if mode == 'without_query' else SimpleNamespace(_sandbox_backend='e2b')
     if mode == 'old_client':
-        from langbot.pkg.box.managed_turn import ManagedBoxTurn
-
         box.client = SimpleNamespace()
         assert ManagedBoxTurn.for_run(box, query, 'run-id', 'ctx') is None
     await RunnerBoxService(box).acquire('ctx', {'reuse_key': 'global'}, query)
@@ -198,9 +198,59 @@ async def test_unmanaged_caller_never_registers_a_holder(mode):
     assert not runtime.holders
 
 
-async def test_wait_return_does_not_replace_a_session_or_renew_an_expired_grant():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
+@pytest.mark.parametrize('backend, required', [('e2b', False), ('e2b', None), ('docker', True)])
+def test_turn_requires_both_e2b_and_explicit_managed_admission(backend, required):
+    box = SimpleNamespace(client=ManagedRuntime(), _action_context=lambda ctx: ctx)
+    if required is not None:
+        box.managed_admission_required = required
+    assert ManagedBoxTurn.for_run(box, SimpleNamespace(_sandbox_backend=backend), 'run', 'ctx') is None
 
+
+async def test_wrong_run_and_finished_turn_cannot_take_holds():
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    with pytest.raises(BoxValidationError):
+        await turn.bind(runtime, 'other', 'global', 'g1')
+    assert not turn.receipts
+    await turn.finish(runtime)
+    assert turn.closed
+    with pytest.raises(BoxValidationError):
+        await turn.bind(runtime, 'run', 'global', 'g1')
+    create = AsyncMock()
+    with pytest.raises(BoxValidationError):
+        await turn.acquire(runtime, create)
+    create.assert_not_awaited()
+    assert not turn.receipts and not runtime.calls
+
+
+async def test_generation_replacement_only_retires_the_replaced_session():
+    runtime = SimpleNamespace(retain_managed_turn=AsyncMock(return_value=True), finish_managed_turn=AsyncMock())
+    turn = ManagedBoxTurn('run', 'ctx')
+    await turn.bind(runtime, 'run', 'first', 'g1')
+    await turn.bind(runtime, 'run', 'second', 'g1')
+    await turn.bind(runtime, 'run', 'first', 'g2')
+    await turn.finish(runtime)
+    assert {call.args for call in runtime.finish_managed_turn.await_args_list} == {
+        ('first', 'g2', turn.id, 'ctx'),
+        ('second', 'g1', turn.id, 'ctx'),
+    }
+
+
+async def test_failed_wait_release_is_retried_alongside_resumed_hold_for_same_generation():
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    await turn.bind(runtime, 'run', 'global', 'g1')
+    original = turn.id
+    release = runtime.finish_managed_turn
+    runtime.finish_managed_turn = AsyncMock(side_effect=TimeoutError)
+    async with turn.waiting(runtime):
+        runtime.finish_managed_turn = release
+    assert runtime.holders == {original, turn.id}
+    await turn.finish(runtime)
+    assert not runtime.holders
+
+
+async def test_wait_return_does_not_replace_a_session_or_renew_an_expired_grant():
     runtime = ManagedRuntime()
     turn = ManagedBoxTurn('run', 'context')
     await turn.bind(runtime, 'run', 'global', 'g1')
@@ -213,8 +263,6 @@ async def test_wait_return_does_not_replace_a_session_or_renew_an_expired_grant(
 
 
 async def test_finalization_serializes_with_a_bind_in_flight():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
-
     runtime = ManagedRuntime()
     started = asyncio.Event()
     proceed = asyncio.Event()
@@ -238,7 +286,6 @@ async def test_finalization_serializes_with_a_bind_in_flight():
 
 
 async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the_replacement():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
     from langbot.pkg.box.runner import RunBoxBinding
     from langbot.pkg.box.service import BoxService
 
@@ -261,8 +308,6 @@ async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the
 
 
 async def test_concurrent_runs_keep_independent_holds_when_one_finishes():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
-
     runtime = ManagedRuntime()
     box = SimpleNamespace(
         managed_admission_required=True,
@@ -290,8 +335,6 @@ async def test_concurrent_runs_keep_independent_holds_when_one_finishes():
 
 
 async def test_first_of_overlapping_interactions_to_return_reclaims_the_hold():
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
-
     runtime = ManagedRuntime()
     turn = ManagedBoxTurn('run', 'ctx')
     await turn.bind(runtime, 'run', 'global', 'g1')
@@ -307,8 +350,6 @@ async def test_first_of_overlapping_interactions_to_return_reclaims_the_hold():
 
 @pytest.mark.parametrize('error', [asyncio.TimeoutError, asyncio.CancelledError])
 async def test_lost_retain_reply_is_released_without_claiming_a_successful_bind(error):
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
-
     runtime = ManagedRuntime()
     retain = runtime.retain_managed_turn
 
@@ -327,7 +368,6 @@ async def test_lost_retain_reply_is_released_without_claiming_a_successful_bind(
 
 @pytest.mark.parametrize('activity', ['bind_only', 'upload_timeout', 'import', 'legacy'])
 async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity):
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
     from langbot.pkg.box.service import BoxService
 
     runtime = ManagedRuntime(tracked=activity != 'legacy')
@@ -367,8 +407,6 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
 
 @pytest.mark.parametrize('cancel,finish_first', [(True, False), (True, True), (False, True)])
 async def test_managed_late_receipt(cancel, finish_first):
-    from langbot_plugin.box.errors import BoxValidationError
-    from langbot.pkg.box.managed_turn import ManagedBoxTurn
     from langbot.pkg.box.runner import acquire_run_session
 
     client = ManagedRuntime()

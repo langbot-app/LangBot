@@ -2,7 +2,7 @@ import pytest
 
 from langbot_plugin.box import errors
 from langbot_plugin.box.client import _translate_action_error
-from langbot_plugin.box.error_codec import encode_box_error
+from langbot_plugin.box.error_codec import decode_box_error, encode_box_error
 from langbot_plugin.entities.io.errors import ActionCallError
 
 
@@ -92,3 +92,26 @@ def test_fence_compatibility():
     assert isinstance(errors.BoxStalePlacementError(), PermissionError)
     assert isinstance(errors.BoxFenceCapacityError(), PermissionError)
     assert isinstance(errors.BoxFenceCapacityError(), errors.BoxCapacityExceededError)
+
+
+def test_unknown_execution_outcome_roundtrips_as_transport_failure():
+    wire = encode_box_error(errors.BoxExecutionOutcomeUnknownError("lost reply"))
+    assert wire == {
+        "v": 1,
+        "code": "BoxExecutionOutcomeUnknownError",
+        "phase": "transport",
+        "details": {},
+    }
+    decoded = decode_box_error(wire, "lost reply")
+    assert type(decoded) is errors.BoxExecutionOutcomeUnknownError
+    assert str(decoded) == "lost reply"
+
+
+def test_unregistered_box_subclass_uses_base_wire_code():
+    class CustomError(errors.BoxError):
+        pass
+
+    for cls in (errors.BoxError, CustomError):
+        wire = encode_box_error(cls("failure"))
+        assert wire == {"v": 1, "code": "BoxError", "phase": "unknown", "details": {}}
+        assert type(decode_box_error(wire, "failure")) is errors.BoxError
