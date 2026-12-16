@@ -45,6 +45,7 @@ from ....agent.runner.platform_tools import (
 from ....command import processor as command_processor
 from ....command import runs as command_runs
 from ....entity.persistence import agent as persistence_agent
+from ....entity.shared_sandbox import SharedSandbox
 from ....storage.artifacts import ArtifactError
 from ....workspace.errors import WorkspaceNotFoundError
 from ...application.contracts import ApplicationAPIException
@@ -173,7 +174,23 @@ class AgentService:
         delivers outputs to a real platform, and supports both message and
         non-message event envelopes.
         """
+        return await self.run_debug_event(context, agent_uuid, payload, on_result=on_result)
+
+    async def run_debug_event(
+        self,
+        context: RequestContext,
+        agent_uuid: str,
+        payload: dict[str, typing.Any],
+        *,
+        on_result: typing.Callable[[dict[str, typing.Any]], typing.Awaitable[None]] | None = None,
+        shared_sandbox: SharedSandbox | None = None,
+    ) -> dict[str, typing.Any]:
+        """Keep the host-only workflow handoff outside the agent.debug input contract."""
         agent = await self.get_agent(context, agent_uuid)
+        if shared_sandbox is not None:
+            shared_sandbox.require_workspace(context.workspace_uuid)
+            if not agent or agent.get('kind') != AGENT_KIND_AGENT:
+                raise ValueError('Agent not found')
         if agent is not None and agent.get('kind') == AGENT_KIND_COMMAND_PROCESSOR:
             result = await self._debug_command_processor(context, agent, payload)
             if on_result is not None:
@@ -435,6 +452,7 @@ class AgentService:
                         '_query': execution_query,
                         '_execution_context': execution_context,
                         '_result_observer': observe_result,
+                        **({'_sandbox_scope': shared_sandbox} if shared_sandbox is not None else {}),
                     },
                 )
             ) as owned_stream:

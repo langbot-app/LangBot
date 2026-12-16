@@ -1173,6 +1173,9 @@ const enUS = {
     instructionHint:
       'What it should do at that time. It is given as an instruction, not as a user message.',
     instructionPlaceholder: "e.g. Greet everyone and list today's meetings.",
+    sandboxGroup: 'Shared sandbox group (optional)',
+    sandboxGroupHint:
+      'Use the same group for your schedules in this workspace to share temporary files and processes. Leave blank to use the default settings.',
     backgroundHint: 'Nothing is posted to a chat; the result is kept in Runs.',
     allowSkip: 'Let it stay silent',
     allowSkipHint: 'If there is nothing worth saying, it may skip this time.',
@@ -1258,6 +1261,8 @@ const enUS = {
     errors: {
       name: 'Give the schedule a name.',
       weekdays: 'Pick at least one day.',
+      sandboxGroup:
+        'Use 1–128 letters (A–Z, a–z), digits, or . _ : - for the sandbox group.',
       runAt: 'Pick a time in the future.',
       cron: 'Enter a cron expression.',
       interval: 'Repeat at most once a minute.',
@@ -1341,6 +1346,8 @@ const enUS = {
       delivery_failed: 'The message could not be sent.',
       task_not_active: 'The schedule was paused or archived before the retry.',
       invalid_action_spec: 'The schedule settings are incomplete.',
+      sandbox_scope_denied:
+        'This schedule no longer has access to the shared sandbox.',
       workflow_delivery_failed: 'The workflow could not reply.',
     },
     confirm: {
@@ -6887,6 +6894,9 @@ const enUS = {
       defaultKey: 'setting',
       valuePlaceholder: 'Value',
       listPlaceholder: 'One per line',
+      shareSandbox: 'Share this run’s sandbox',
+      shareSandboxHint:
+        'Authorized Local Agent and code steps share temporary files and processes. If the caller provides a sandbox, these steps reuse it.',
       secretPlaceholder: 'Hidden after saving',
     },
     listeners: {

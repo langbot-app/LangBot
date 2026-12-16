@@ -89,6 +89,11 @@ export default {
     },
     mcp: { label: 'MCP', description: '呼叫 MCP 工具、讀取 MCP 資源' },
     sandbox: { label: '沙盒', description: '申請 Box 沙盒並執行程式碼' },
+    schedule_sandbox: {
+      label: '排程任務中的沙箱工具',
+      description:
+        '允許外掛安排智慧體在隔離的沙箱中使用已獲授權的工具執行指令或讀寫檔案。外掛本身無法直接存取沙箱。',
+    },
     plugin_read: { label: '讀取外掛', description: '列出已安裝的外掛和指令' },
   },
 };

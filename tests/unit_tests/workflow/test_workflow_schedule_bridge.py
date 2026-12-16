@@ -355,6 +355,7 @@ async def test_schedules_run_inside_a_tenant_scope_on_cloud(tmp_path):
         {'start_step_id': 'step'},
         {'input_text': '  '},
         {'input_text': None, 'expected_updated_at': 'x'},
+        {'input_text': None, 'sandbox_scope': 'card-1'},
     ],
 )
 async def test_isolated_message_does_not_accept_delivery_or_arbitrary_steps(extra):
@@ -403,3 +404,94 @@ async def test_workflow_message_validates_revision_start_and_returns_only_bounde
     assert 'redact-me' not in failure.result_summary
     service.execute_workflow.side_effect = TimeoutError()
     assert (await executor.execute(_ctx(data))).error_bucket == ErrorBucket.DELIVERY_UNKNOWN
+
+
+@pytest.mark.parametrize('requested', [None, 'card-1'])
+async def test_scheduled_workflow_only_passes_host_resolved_sandbox_scope_to_agents(monkeypatch, requested):
+    from langbot.pkg.api.context import ExecutionContext
+    from langbot.pkg.workflow import schedule_executor
+    from langbot.pkg.workflow.agents import run_agent
+    from langbot.pkg.workflow.runtime import WorkflowRuntime
+
+    source = {'type': 'workflow', 'workflow_uuid': 'wf-1', 'input_text': 'Draft', 'sandbox_scope': requested}
+    task = _ctx(source)
+    graph = {'nodes': [{'id': 'start', 'type': 'start', 'config': {'type': 'message'}}], 'edges': []}
+    service = SimpleNamespace(
+        get_workflow=AsyncMock(return_value={'graph': graph}),
+        execution_context_for_workspace=AsyncMock(
+            return_value=ExecutionContext(instance_uuid='i', workspace_uuid='ws-1', placement_generation=1)
+        ),
+    )
+    calls = []
+
+    async def run(envelope, binding, *, adapter_context):
+        calls.append(adapter_context)
+        yield SimpleNamespace(content='answer')
+
+    async def execute(context, workflow_uuid, *, runtime=None, **kwargs):
+        runtime = runtime or WorkflowRuntime(context)
+        await run_agent(
+            app,
+            runtime,
+            {},
+            config={'runner': {'id': 'plugin:a/b/c'}, 'runner_config': {'plugin:a/b/c': {}}},
+            text='Draft',
+            deliver=False,
+            use_history=True,
+            step_id='agent',
+            processor_id='worker',
+        )
+        return 'execution-id', runtime
+
+    service.execute_workflow = AsyncMock(side_effect=execute)
+    app = SimpleNamespace(workflow_service=service, agent_run_orchestrator=SimpleNamespace(run=run))
+    resolver = AsyncMock(return_value=('owner/board', 'host-resolved'))
+    monkeypatch.setattr(schedule_executor, 'resolve_schedule_plugin', resolver)
+    executor = WorkflowScheduledExecutor(app)
+    result = await executor.execute(task)
+    assert result.status == 'completed'
+    assert len(calls) == 1
+    assert 'host-resolved' not in result.result_summary
+    if requested is None:
+        resolver.assert_not_awaited()
+        assert '_sandbox_scope' not in calls[0]
+    else:
+        resolver.assert_awaited_once_with(app, task, requested)
+        assert calls[0]['_sandbox_scope'] == 'host-resolved'
+        resolver.side_effect = PermissionError('denied')
+        denied = await executor.execute(task)
+        assert denied.error_bucket == ErrorBucket.PERMISSION_DENIED
+        assert service.execute_workflow.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_message_schedule_only_receives_the_creating_members_resolved_group():
+    from dataclasses import replace
+
+    from langbot.pkg.api.context import ExecutionContext
+
+    action = {'type': 'workflow', 'workflow_uuid': 'wf-1', 'input_text': 'Draft', 'sandbox_group': 'reports'}
+    task = replace(_ctx(action), agent_creator='schedule:member:alice')
+    graph = {'nodes': [{'id': 'start', 'type': 'start', 'config': {'type': 'message'}}], 'edges': []}
+    service = SimpleNamespace(
+        get_workflow=AsyncMock(return_value={'graph': graph}),
+        execution_context_for_workspace=AsyncMock(
+            return_value=ExecutionContext(instance_uuid='i', workspace_uuid='ws-1', placement_generation=1)
+        ),
+        execute_workflow=AsyncMock(
+            return_value=('execution', SimpleNamespace(replies=[], step_count=0, step_summaries=[]))
+        ),
+    )
+    resolver = AsyncMock(return_value='scheduled-' + 'a' * 64)
+    executor = WorkflowScheduledExecutor(SimpleNamespace(workflow_service=service), member_sandbox=resolver)
+    assert (await executor.execute(task)).status == 'completed'
+    resolver.assert_awaited_once_with(task, 'reports')
+    assert service.execute_workflow.await_args.kwargs['runtime'].sandbox_scope == resolver.return_value
+    for invalid in (replace(task, trigger_depth=1), replace(task, agent_creator='schedule:plugin:alice'), _ctx(action)):
+        assert (await executor.execute(invalid)).error_bucket == ErrorBucket.PERMISSION_DENIED
+    assert resolver.await_count == 1
+    resolver.side_effect = PermissionError('membership removed')
+    assert (await executor.execute(task)).status_reason == 'sandbox_scope_denied'
+    executor.member_sandbox = None
+    assert (await executor.execute(task)).status_reason == 'sandbox_scope_denied'
+    assert service.execute_workflow.await_count == 1

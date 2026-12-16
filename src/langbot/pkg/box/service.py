@@ -36,6 +36,7 @@ from ..telemetry import features as telemetry_features
 from ..utils import perf
 from ..api.http.context import ExecutionContext
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
+from ..entity.shared_sandbox import SharedSandbox
 from langbot_plugin.box.errors import (
     BoxAdmissionError,
     BoxError,
@@ -788,6 +789,8 @@ class BoxService:
             binding_for(query)
             if not binding.timed_out_reset or binding.session_generation is None:
                 return
+            if getattr(query, '_sandbox_scope', None) is not None:
+                raise BoxSessionNotFoundError('The shared sandbox expired. Restart the task.')
             execution_context = await self._validated_execution_context(self._query_execution_context(query))
             reacquire_spec = {
                 key: value
@@ -995,12 +998,20 @@ class BoxService:
         session_id: str,
         action_context: ActionContext,
         *,
+        expected_generation: str | None = None,
         timeout_sec: float = 15.0,
         require_confirmation: bool = False,
     ) -> asyncio.CancelledError | None:
+        async def cleanup() -> None:
+            if expected_generation is not None:
+                current = await self.client.get_session(session_id, action_context=action_context)
+                if current.get('session_generation') != expected_generation:
+                    return
+            await self.client.delete_session(session_id, action_context=action_context)
+
         deferred_cancel: asyncio.CancelledError | None = None
         deadline = asyncio.get_running_loop().time() + timeout_sec
-        task = asyncio.create_task(self.client.delete_session(session_id, action_context=action_context))
+        task = asyncio.create_task(cleanup())
         try:
             while not task.done():
                 remaining = deadline - asyncio.get_running_loop().time()
@@ -1025,6 +1036,23 @@ class BoxService:
                 raise BoxError('Box session cleanup was not confirmed') from None
         return deferred_cancel
 
+    async def release_workflow_sandbox(self, context: TenantContext, shared_sandbox: SharedSandbox) -> None:
+        """Release only a run's own temporary session. Scheduled groups survive the run."""
+        if not shared_sandbox.scope.startswith('workflow-') or shared_sandbox.receipt is None:
+            return
+        shared_sandbox.require_workspace(require_workspace_uuid(context))
+        session_id, generation = shared_sandbox.receipt
+        try:
+            execution_context = await self._validated_execution_context(context)
+        except Exception as exc:
+            self.ap.logger.warning(f'Failed to validate workflow Box cleanup: {type(exc).__name__}')
+            return
+        deferred_cancel = await self._cleanup_ephemeral_session(
+            session_id, self._action_context(execution_context), expected_generation=generation
+        )
+        if deferred_cancel is not None:
+            raise deferred_cancel
+
     async def execute_in_context(
         self,
         context: TenantContext,
@@ -1034,12 +1062,25 @@ class BoxService:
         selected_e2b_config: dict | None = None,
         selected_limits: dict | None = None,
         ephemeral: bool = False,
+        shared_sandbox: SharedSandbox | None = None,
         require_cleanup: bool = False,
         on_session_resolved: Callable[[str], None] | None = None,
     ) -> BoxExecutionResult:
         """Execute trusted internal Box work inside one Workspace namespace."""
 
         raw_payload = dict(spec_payload)
+        if shared_sandbox is not None:
+            shared_sandbox.require_workspace(require_workspace_uuid(context))
+            identity_fields = {
+                'session_id',
+                'expected_session_generation',
+                'durable_workspace',
+                'durable_turn_id',
+                'managed_turn_id',
+            }
+            if ephemeral or identity_fields.intersection(raw_payload):
+                raise BoxValidationError('Shared execution must use its own sandbox identity')
+            raw_payload['session_id'] = shared_sandbox.scope
         if ephemeral:
             if raw_payload.get('session_id'):
                 raise BoxValidationError('Ephemeral execution allocates its own session_id')
@@ -1055,12 +1096,23 @@ class BoxService:
         payload = self._managed_policy_payload(
             execution_context, raw_payload, workspace_credentials=selected.credential_source == 'workspace'
         )
-        await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
+        grant = await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
+        if shared_sandbox is not None and self._cloud_managed and not (grant and grant.custom_scope):
+            raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
         payload = self._workspace_backend_payload(payload, selected)
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')
         spec = self.build_spec(payload, max_timeout_sec=workspace_timeout)
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
         action_context = self._action_context(execution_context)
+        if shared_sandbox is not None:
+            # Acquire before the first command so even that command is generation-fenced.
+            receipt = shared_sandbox.receipt
+            if receipt is None:
+                session = await self.client.create_session(spec, action_context=action_context)
+                receipt = shared_sandbox.pin(session)
+            if receipt[0] != spec.session_id:
+                raise BoxSessionNotFoundError('The shared sandbox configuration changed. Restart the task.')
+            spec = spec.model_copy(update={'expected_session_generation': receipt[1]})
         if on_session_resolved is not None:
             on_session_resolved(spec.session_id)
         try:
@@ -2232,7 +2284,13 @@ class BoxService:
             workspace_credentials=selected.credential_source == 'workspace',
             assistant_public_network=getattr(query, '_assistant_public_network', False) is True,
         )
-        await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
+        grant = await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
+        if (
+            getattr(query, '_sandbox_scope', None) is not None
+            and self._cloud_managed
+            and not (grant and grant.custom_scope)
+        ):
+            raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
         spec_payload = self._workspace_backend_payload(spec_payload, selected)
         workspace_timeout = (selected.limits.get('config') or {}).get('timeout_sec')
         spec = self.build_spec(spec_payload, max_timeout_sec=workspace_timeout)

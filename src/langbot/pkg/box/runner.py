@@ -24,6 +24,8 @@ from ..agent.runner.output_files import (
     run_artifact_context,
     validate_exported_files,
 )
+from ..api.http.service.tenant import require_workspace_uuid
+from ..entity.shared_sandbox import SharedSandbox
 from ..i18n import t
 
 
@@ -230,24 +232,53 @@ class RunnerBoxService:
     def __init__(self, box):
         self.box = box
 
-    async def status(self, context):
+    @staticmethod
+    def _shared_sandbox(context, query) -> SharedSandbox | None:
+        shared = getattr(query, '_sandbox_scope', None)
+        if shared is None:
+            return None
+        workspace = require_workspace_uuid(context)
+        if isinstance(shared, str) and shared.startswith('scheduled-'):
+            # Legacy scheduled queries provide only the host-derived scope.
+            shared = SharedSandbox(workspace, shared)
+            shared.receipt = getattr(query, '_scheduled_box_receipt', None)
+        if not isinstance(shared, SharedSandbox) or getattr(query, '_agent_box_turn', None) is not None:
+            raise BoxValidationError('Invalid shared sandbox scope')
+        shared.require_workspace(workspace)
+        return shared
+
+    @staticmethod
+    def _visible(query, item) -> bool:
+        # Even when two nodes share one Box, each must acquire it before binding.
+        scope = getattr(query, '_sandbox_scope', None)
+        if scope is None:
+            return not item['session_id'].startswith(('scheduled-', 'workflow-'))
+        return (item['session_id'], item.get('session_generation')) == getattr(query, '_scheduled_box_receipt', None)
+
+    async def status(self, context, query=None):
+        shared = self._shared_sandbox(context, query)
         status = await self.box.get_status(context)
         capacity = status.get('capacity', {})
+        scope = shared.scope if shared else None
+        global_only = (
+            self.box.managed_admission_required
+            and status.get('available')
+            and not await self.box.custom_session_scope(context)
+        )
+        if scope and global_only:
+            raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
         return {
             'enabled': self.box.enabled,
             'available': status.get('available', False),
             'limit': capacity.get('limit'),
             'used': capacity.get('used'),
             'remaining': capacity.get('remaining'),
-            'required_reuse_key': 'global'
-            if self.box.managed_admission_required
-            and status.get('available')
-            and not await self.box.custom_session_scope(context)
-            else None,
+            'required_reuse_key': 'global' if global_only else scope,
             'reason': status.get('connector_error'),
         }
 
     async def sessions(self, context, query=None, *, installation_uuid=None):
+        self._shared_sandbox(context, query)
         agent_turn = getattr(query, '_agent_box_turn', None)
         if agent_turn is not None:
             agent_turn.authorize(context, installation_uuid)
@@ -260,7 +291,11 @@ class RunnerBoxService:
                 and (item['session_id'], item.get('session_generation')) == agent_turn.receipt
             ]
         # Do not hide connection failures behind an empty list.
-        return [item for item in await self._all_sessions(context) if not item.get('durable_workspace')]
+        return [
+            item
+            for item in await self._all_sessions(context)
+            if not item.get('durable_workspace') and self._visible(query, item)
+        ]
 
     async def _all_sessions(self, context):
         context = await self.box.require_workspace_sandbox(context)
@@ -279,11 +314,18 @@ class RunnerBoxService:
             object.__setattr__(query, '_sandbox_limits', selection.get('limits', {}))
 
     async def acquire(self, context, data, query=None, *, installation_uuid=None):
+        shared = self._shared_sandbox(context, query)
         await self._pin_selection(context, query)
         request = BoxAcquireRequest.model_validate(data)
         key = request.reuse_key
         agent_turn = getattr(query, '_agent_box_turn', None)
-        if agent_turn is not None:
+        if shared is not None:
+            if key != shared.scope:
+                raise BoxValidationError('The run requires its own sandbox scope')
+            if self.box.managed_admission_required and not await self.box.custom_session_scope(context):
+                raise BoxValidationError('Isolated sandbox scopes are unavailable on this plan')
+            session_id = shared.scope
+        elif agent_turn is not None:
             agent_turn.authorize(context, installation_uuid)
             session_id = agent_turn.name
         elif self.box.managed_admission_required and key == 'global':
@@ -298,11 +340,16 @@ class RunnerBoxService:
         if set(request.options) - {'image'}:
             raise BoxValidationError('Only the Box image can be specified; resource limits are Host-owned')
         spec = {'session_id': session_id, **request.options}
+        if shared is not None and shared.receipt is not None:
+            spec['expected_session_generation'] = shared.receipt[1]
         backend = getattr(query, '_sandbox_backend', None) if query is not None else None
         result = await acquire_run_session(self.box, context, query, spec, backend)
+        if shared is not None:
+            object.__setattr__(query, '_scheduled_box_receipt', shared.pin(result))
         return self.public_session(result)
 
     async def bind(self, context, query, run_id, box_id, *, durable=None, installation_uuid=None):
+        self._shared_sandbox(context, query)
         # A durable workspace belongs to its owner alone: nothing else can name it.
         if getattr(query, '_run_files_closing', False):
             raise BoxValidationError(t('Run file access has ended.'))
@@ -326,7 +373,9 @@ class RunnerBoxService:
             (
                 item
                 for item in sessions
-                if item['session_id'] == box_id and (item.get('durable_workspace') or None) == durable
+                if item['session_id'] == box_id
+                and (item.get('durable_workspace') or None) == durable
+                and self._visible(query, item)
             ),
             None,
         )

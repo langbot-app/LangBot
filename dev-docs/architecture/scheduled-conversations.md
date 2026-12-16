@@ -102,3 +102,15 @@ A reminder is a scheduled task with `owner_type='conversation'` and `owner_ref='
 
 - Unit: `tests/unit_tests/schedule/test_conversation_schedule.py` (event shape, routes to Agent/Chat/workflow/discard/filters, fixed Agent, `[NO_REPLY]`, ban, block, bot states, transcript and monitoring ids, legacy actions) and `plugins/Runner/LocalAgent/tests/test_schedule_event.py`.
 - Real E2E (LANG-781): real Core, HTTP Bot callback to a local server, in-tree LocalAgent package, mock OpenAI model recording requests. Both Chat and Agent routes pass: the callback receives the message, the model sees local time and the instruction in system with no fabricated user turn, the next user turn's history contains the proactive message, and `[NO_REPLY]` is not delivered and is recorded as `agent_skipped`.
+
+## Isolated sandbox scope
+
+The optional boolean `graph.share_sandbox` requires runtime permission to enable. The workflow that first opts in owns a lazy, per-execution sandbox and releases it on exit, including cancellation. Inline and saved Agents, Python steps and nested workflows inherit one Host-only receipt. A child never releases a parent sandbox. A changed generation fails the operation. Unscoped Python steps retain their per-step ephemeral sessions.
+
+Members can set `action_spec.sandbox_group` on isolated Agent or message workflow schedules. Only the original account with resource management and runtime permissions can edit, resume or trigger a grouped task. Dispatch rechecks current membership and account state. Group identities include the Workspace and account, separate from plugin scopes. A scheduled scope takes precedence over a workflow's local switch and remains eligible for normal idle cleanup between runs.
+
+A targetless Agent schedule uses its stable schedule conversation ID as the Runner session ID. Custom Runner templates still apply. Bot deliveries keep the usual chat identity.
+
+A plugin may request `sandbox_scope` for an isolated Agent or an isolated message workflow. The scheduler stamps the installation separately from the action. Execution requires current `schedule.create` and `schedule.sandbox` grants. The Host hashes the Workspace UUID, installation UUID and label into a separate Box namespace and passes it through the private adapter context. No model input, conversation data or public variable sets this identity. Workflow Agent calls inherit it through their runtime.
+
+Direct assignments intersect the requested built-in sandbox tools with the Agent selection, resolved catalog and Runner grants. Other plugin tools are limited to callbacks from the creating installation. The scheduling capability provides no direct Box commands. The Runner must honor the required reuse key and acquire before binding. The acquisition receipt pins the actual backend-specific session and generation. Ordinary Runner lists and bindings exclude scheduled Boxes, and global-only deployments reject isolated acquisition. Scopes do not preserve files across cleanup.

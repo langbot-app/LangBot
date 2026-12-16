@@ -193,6 +193,39 @@ async def test_agent_schedule_origin_is_pinned_by_the_service_and_cannot_be_prom
         ):
             with pytest.raises(ValueError):
                 await service.create_schedule(plugin, invalid)
+        for action in (
+            _agent_action(),
+            {'type': 'workflow', 'workflow_uuid': 'wf', 'input_text': 'start'},
+        ):
+            scoped = dict(request, action_spec=dict(action, sandbox_scope='task:123'))
+            for caller_context in (member, api, WORKSPACE):
+                with pytest.raises(PermissionError):
+                    await service.create_schedule(caller_context, scoped)
+            created = await service.create_schedule(plugin, scoped)
+            key = created['uuid']
+            assert (await repository.get_task(WORKSPACE, key)).created_by == 'schedule:plugin:plugin'
+            with pytest.raises(PermissionError):
+                await service.update_schedule(member, key, {'action_spec': scoped['action_spec']})
+            foreign = caller(PrincipalType.PLUGIN, installation_uuid='other')
+            for unauthorized in (member, foreign, api):
+                with pytest.raises(PermissionError):
+                    await service.update_schedule(unauthorized, key, {'name': 'edited'})
+                with pytest.raises(PermissionError):
+                    await service.trigger_schedule(unauthorized, key)
+                with pytest.raises(PermissionError):
+                    await service.resume_schedule(unauthorized, key)
+            with pytest.raises(PermissionError):
+                await service.update_schedule(_group_caller(), key, {'action_spec': action})
+            await service.update_schedule(plugin, key, {'name': 'edited'})
+            assert (await repository.get_task(WORKSPACE, key)).created_by == 'schedule:plugin:plugin'
+            await service.pause_schedule(_group_caller(), key)
+            assert await service.resume_schedule(_group_caller(), key)
+            assert await service.trigger_schedule(_group_caller(), key)
+        for invalid_scope in ('', 'a/b', 'x' * 129, '{global}'):
+            with pytest.raises(ValueError):
+                await service.create_schedule(
+                    plugin, dict(request, action_spec=dict(_agent_action(), sandbox_scope=invalid_scope))
+                )
         for context, expected in [
             (member, 'schedule:member:account'),
             (plugin, 'schedule:plugin:plugin'),
@@ -214,5 +247,190 @@ async def test_agent_schedule_origin_is_pinned_by_the_service_and_cannot_be_prom
             else:
                 await service.update_schedule(member, key, {'interval_seconds': 1200})
             assert (await repository.get_task(WORKSPACE, key)).created_by is None
+    finally:
+        await engine.dispose()
+
+
+def _group_caller(account='alice', *, permissions=('resource.manage', 'runtime.operate'), **principal):
+    from langbot.pkg.api.context import PrincipalContext, PrincipalType, RequestContext, WorkspaceContext
+
+    kind = principal.pop('kind', PrincipalType.ACCOUNT)
+    return RequestContext(
+        'instance',
+        1,
+        'call',
+        'test',
+        PrincipalContext(kind, account_uuid=account, **principal),
+        WorkspaceContext(WORKSPACE, 'membership', 'developer', frozenset(permissions)),
+    )
+
+
+@pytest.mark.parametrize(
+    'action', [_agent_action(), {'type': 'workflow', 'workflow_uuid': 'wf', 'input_text': 'start'}]
+)
+async def test_member_sandbox_group_is_bound_to_creator_across_edits_and_manual_execution(action):
+    from langbot.pkg.api.application.errors import error_from_exception
+
+    engine, repository, service, executed = await _service()
+    try:
+        owner = _group_caller()
+        other = _group_caller('bob')
+        grouped = dict(action, sandbox_group='daily:work_1.x-id')
+        request = {'name': 'work', 'schedule_type': 'interval', 'interval_seconds': 600, 'action_spec': grouped}
+        created = await service.create_schedule(owner, request)
+        key = created['uuid']
+        assert created['created_by'] is None and created['can_edit_sandbox_group'] is True
+        assert created['action_spec']['sandbox_group'] == grouped['sandbox_group']
+        assert 'sandbox_scope' not in created['action_spec']
+        assert (await repository.get_task(WORKSPACE, key)).created_by == 'schedule:member:alice'
+        assert (await service.get_schedule(other, key))['can_edit_sandbox_group'] is False
+        assert (await service.list_schedules(owner))[0]['can_edit_sandbox_group'] is True
+        for caller in (other, _group_caller(permissions=('resource.manage',))):
+            for patch in ({'name': 'other'}, {'action_spec': action}, {'action_spec_json': grouped}, {'enabled': True}):
+                with pytest.raises(PermissionError):
+                    await service.update_schedule(caller, key, patch)
+            with pytest.raises(PermissionError) as denial:
+                await service.trigger_schedule(caller, key)
+            error = error_from_exception(denial.value)
+            assert (error.status_code, error.code) == (403, 'permission_denied')
+        assert not executed
+        await service.pause_schedule(other, key)
+        with pytest.raises(PermissionError):
+            await service.resume_schedule(other, key)
+        await service.resume_schedule(owner, key)
+        await service.update_schedule(owner, key, {'name': 'renamed'})
+        edited = await service.update_schedule(owner, key, {'action_spec_json': dict(action, sandbox_group='other')})
+        assert edited['action_spec']['sandbox_group'] == 'other'
+        assert edited['can_edit_sandbox_group'] is True
+        cleared = await service.update_schedule(owner, key, {'action_spec': action})
+        assert 'sandbox_group' not in cleared['action_spec']
+        with pytest.raises(PermissionError):
+            await service.update_schedule(other, key, {'action_spec': grouped})
+        assert (await repository.get_task(WORKSPACE, key)).created_by == 'schedule:member:alice'
+    finally:
+        await engine.dispose()
+
+
+async def test_sandbox_group_requires_a_direct_member_grant():
+    from langbot.pkg.api.context import PrincipalType
+
+    engine, _, service, _ = await _service()
+    try:
+        grouped = dict(_agent_action(), sandbox_group='daily')
+        request = {'name': 'work', 'schedule_type': 'interval', 'interval_seconds': 600, 'action_spec': grouped}
+        for caller in (
+            WORKSPACE,
+            _group_caller(permissions=('resource.manage',)),
+            _group_caller(permissions=('runtime.operate',)),
+            _group_caller(kind=PrincipalType.PLUGIN, installation_uuid='plugin'),
+            _group_caller(kind=PrincipalType.API_KEY, api_key_uuid='key'),
+            _group_caller(processor_uuid='processor'),
+            _group_caller(run_id='run'),
+            _group_caller(actor_account_uuid='operator'),
+            _group_caller(support_session_id='support'),
+        ):
+            with pytest.raises(PermissionError):
+                await service.create_schedule(caller, request)
+        for overrides in (
+            {'created_by': 'schedule:member:alice'},
+            {'can_edit_sandbox_group': True},
+            {'action_spec_json': _agent_action()},
+        ):
+            with pytest.raises(ValueError):
+                await service.create_schedule(_group_caller(), dict(request, **overrides))
+        ordinary = await service.create_schedule(_group_caller(), dict(request, action_spec=_agent_action()))
+        assert 'sandbox_group' not in ordinary['action_spec'] and 'sandbox_scope' not in ordinary['action_spec']
+        assert ordinary['can_edit_sandbox_group'] is True
+        grouped_task = await service.update_schedule(_group_caller(), ordinary['uuid'], {'action_spec': grouped})
+        assert grouped_task['action_spec']['sandbox_group'] == 'daily'
+    finally:
+        await engine.dispose()
+
+
+async def test_member_sandbox_rechecks_account_and_membership_on_each_dispatch():
+    from dataclasses import replace
+
+    from langbot.pkg.api.http.service.user import UserService
+    from langbot.pkg.entity.persistence.workspace import WorkspaceExecutionState, WorkspaceMembership
+    from langbot.pkg.persistence.mgr import PersistenceManager, PersistenceMode
+    from langbot.pkg.schedule.spi import ScheduledExecutionContext
+    from langbot.pkg.workspace.collaboration import WorkspaceCollaborationService
+    from langbot.pkg.workspace.service import WorkspaceService
+
+    engine, _, service, _ = await _service()
+    try:
+        other = '00000000-0000-0000-0000-00000000000b'
+        async with engine.begin() as conn:
+            await conn.execute(
+                sa.insert(Workspace).values(
+                    uuid=other, instance_uuid='instance', name='Other', slug='other', source='cloud_projection'
+                )
+            )
+            for account in ('alice', 'bob'):
+                await conn.execute(
+                    sa.insert(user.User).values(uuid=account, user=account, normalized_email=account, password='')
+                )
+            for workspace, source in ((WORKSPACE, 'local'), (other, 'cloud')):
+                await conn.execute(
+                    sa.insert(WorkspaceExecutionState).values(
+                        workspace_uuid=workspace, instance_uuid='instance', source=source
+                    )
+                )
+                for account in ('alice', 'bob'):
+                    await conn.execute(
+                        sa.insert(WorkspaceMembership).values(
+                            workspace_uuid=workspace, account_uuid=account, role='developer'
+                        )
+                    )
+        app = service.ap
+        app.persistence_mgr = PersistenceManager(app, mode=PersistenceMode.CLOUD_RUNTIME)
+        app.persistence_mgr.db = SimpleNamespace(get_engine=lambda: engine)
+        app.workspace_service = WorkspaceService(app, instance_uuid='instance')
+        app.workspace_collaboration_service = WorkspaceCollaborationService(app, app.workspace_service)
+        app.user_service = UserService(app)
+        context = ScheduledExecutionContext(
+            workspace_uuid=WORKSPACE,
+            task_uuid='task',
+            run_uuid='run',
+            occurrence_key='occurrence',
+            trigger_source='schedule',
+            scheduled_for=None,
+            action_type='agent',
+            agent_creator='schedule:member:alice',
+        )
+
+        async def resolve(group='reports', **changes):
+            task = replace(context, **changes)
+            async with app.persistence_mgr.tenant_scope(task.workspace_uuid):
+                return await service.resolve_member_sandbox(task, group)
+
+        scope = await resolve()
+        assert scope.startswith('scheduled-') and 'reports' not in scope
+        assert scope == await resolve(action_type='workflow', task_uuid='another', run_uuid='another')
+        assert scope == await resolve(trigger_source='manual')
+        assert scope != await resolve('another')
+        assert scope != await resolve(agent_creator='schedule:member:bob')
+        assert scope != await resolve(workspace_uuid=other)
+        for creator in (None, 'schedule:member:', 'schedule:member:missing', 'schedule:plugin:alice'):
+            with pytest.raises(PermissionError):
+                await resolve(agent_creator=creator)
+        membership = sa.update(WorkspaceMembership).where(
+            WorkspaceMembership.workspace_uuid == WORKSPACE, WorkspaceMembership.account_uuid == 'alice'
+        )
+        for change in (
+            membership.values(role='operator'),
+            membership.values(role='developer', status='removed'),
+            membership.values(status='disabled'),
+        ):
+            async with engine.begin() as conn:
+                await conn.execute(change)
+            with pytest.raises(PermissionError):
+                await resolve(trigger_source='retry')
+            assert scope != await resolve(workspace_uuid=other)
+        async with engine.begin() as conn:
+            await conn.execute(membership.values(status='active'))
+            await conn.execute(sa.update(user.User).where(user.User.uuid == 'alice').values(status='disabled'))
+        with pytest.raises(PermissionError):
+            await resolve()
     finally:
         await engine.dispose()

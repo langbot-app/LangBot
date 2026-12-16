@@ -147,6 +147,8 @@ def validate(graph, *, models=None, targets=None):
     if not isinstance(graph, dict) or not all(isinstance(graph.get(key), list) for key in ('nodes', 'edges')):
         issue('invalid_graph')
         return issues
+    if 'share_sandbox' in graph and type(graph['share_sandbox']) is not bool:
+        issue('invalid_graph', field='share_sandbox')
     nodes = {}
     outputs = {}
     branches = {}

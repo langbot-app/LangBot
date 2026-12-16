@@ -1,5 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { installLangBotApiMocks } from './fixtures/langbot-api';
+import {
+  installLangBotApiMocks,
+  makeWorkspaceEntry,
+} from './fixtures/langbot-api';
 
 test('workflow quota does not consume pipeline quota or block unrelated resources', async ({
   page,
@@ -55,6 +58,7 @@ test('workflow quota does not consume pipeline quota or block unrelated resource
 });
 
 interface Graph {
+  share_sandbox?: boolean;
   nodes: { id: string; config: Record<string, unknown> }[];
   edges: { from: string; to: string }[];
 }
@@ -595,6 +599,87 @@ test('long text stays readable and the details pane can be widened', async ({
   await expect
     .poll(async () => (await panel.boundingBox())!.width)
     .toBeGreaterThan(before.width + 80);
+});
+
+test('workflow sandbox sharing is opt-in and survives saving and reopening', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const header = page.locator('header').first();
+  const open = header.getByRole('button', { name: 'Workflow settings' });
+  const save = header.getByRole('button', { name: 'Save', exact: true });
+  const settings = page.getByTestId('workflow-settings');
+  const toggle = settings.getByRole('switch', {
+    name: 'Share this run’s sandbox',
+  });
+  await open.click();
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
+  await save.click();
+  await expect.poll(() => calls.saved?.graph.share_sandbox).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId('step-welcome')).toBeVisible();
+  await open.click();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeHidden();
+  await save.click();
+  await expect.poll(() => calls.saved?.graph.share_sandbox).toBeUndefined();
+});
+
+test('a workflow file cannot enable sandbox sharing on import', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  const calls = await mockWorkflow(page, twoFlows());
+  await openEditor(page);
+  const graph = {
+    nodes: [
+      step('msg', 'start', { type: 'message' }),
+      step('imported', 'reply', { text: 'Imported' }, 0, 300),
+    ],
+    edges: [{ from: 'msg', to: 'imported' }],
+    share_sandbox: true,
+  };
+  await page.locator('input[type=file][accept*="json"]').setInputFiles({
+    name: 'workflow.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ graph })),
+  });
+  await expect(page.getByTestId('step-imported')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => calls.saved?.graph.nodes.length).toBe(2);
+  expect(calls.saved?.graph).not.toHaveProperty('share_sandbox');
+});
+
+test('workflow editors without runtime permission cannot change sandbox sharing', async ({
+  page,
+}) => {
+  const workspace = makeWorkspaceEntry(
+    'workspace-playwright',
+    'Playwright Workspace',
+    'local',
+  );
+  workspace.permissions = workspace.permissions.filter(
+    (permission) => permission !== 'runtime.operate',
+  );
+  await installLangBotApiMocks(page, {
+    authenticated: true,
+    workspaces: [workspace],
+  });
+  await mockWorkflow(page, { ...twoFlows(), share_sandbox: true });
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Workflow settings' }).click();
+  const toggle = page.getByRole('switch', { name: 'Share this run’s sandbox' });
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeDisabled();
 });
 
 test('the canvas gets all the room below one bar', async ({ page }) => {

@@ -1189,6 +1189,9 @@ const esES = {
       'Lo que debe hacer en ese momento. Se le da como instrucción, no como mensaje de usuario.',
     instructionPlaceholder:
       'p. ej. Saluda a todos y enumera las reuniones de hoy.',
+    sandboxGroup: 'Grupo de sandbox compartido (opcional)',
+    sandboxGroupHint:
+      'Usa el mismo grupo en tus programaciones de este espacio para compartir archivos temporales y procesos. En blanco se usa la configuración predeterminada.',
     backgroundHint:
       'No se publica nada en un chat; el resultado se conserva en Ejecuciones.',
     allowSkip: 'Permitir que guarde silencio',
@@ -1279,6 +1282,8 @@ const esES = {
     errors: {
       name: 'Ponle un nombre a la tarea programada.',
       weekdays: 'Elige al menos un día.',
+      sandboxGroup:
+        'El grupo admite entre 1 y 128 caracteres de las letras A–Z, a–z, números y . _ : -',
       runAt: 'Elige una hora futura.',
       cron: 'Introduce una expresión cron.',
       interval: 'Repite como máximo una vez por minuto.',
@@ -1366,6 +1371,8 @@ const esES = {
         'La tarea programada se pausó o archivó antes del reintento.',
       invalid_action_spec:
         'Los ajustes de la tarea programada están incompletos.',
+      sandbox_scope_denied:
+        'Esta programación no tiene acceso al sandbox compartido.',
       workflow_delivery_failed: 'El flujo de trabajo no pudo responder.',
     },
     confirm: {
@@ -6989,6 +6996,9 @@ const esES = {
       defaultKey: 'ajuste',
       valuePlaceholder: 'Valor',
       listPlaceholder: 'Uno por línea',
+      shareSandbox: 'Compartir el sandbox de esta ejecución',
+      shareSandboxHint:
+        'Los pasos de código y de Agente local autorizados comparten archivos temporales y procesos. Si la tarea de origen proporciona un sandbox, se utiliza ese.',
       secretPlaceholder: 'Oculto tras guardar',
     },
     listeners: {

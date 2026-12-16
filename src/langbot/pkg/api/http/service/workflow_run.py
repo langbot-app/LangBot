@@ -143,12 +143,17 @@ async def run_workflow(
                     raise ValueError(result.get('error') or 'The chat did not answer')
                 answers = [MessageChain([Plain(text=item['content'])]) for item in result['replies']]
             elif kind == 'agent':
-                result = await ap.agent_service.debug_agent(
-                    context, target, {'text': text, 'conversation_id': session_id}
-                )
+                inputs = {'text': text, 'conversation_id': session_id}
+                if parent.sandbox_scope is None:
+                    result = await ap.agent_service.debug_agent(context, target, inputs)
+                else:
+                    result = await ap.agent_service.run_debug_event(
+                        context, target, inputs, shared_sandbox=parent.sandbox_scope
+                    )
                 answers = [MessageChain([Plain(text=result['final_text'])])] if result['final_text'] else []
             elif kind == 'workflow':
                 child = WorkflowRuntime(execution_context, depth=parent.depth + 1, test=True, simulate=parent.simulate)
+                child.sandbox_scope = parent.sandbox_scope
                 child.platform_session = parent.platform_session
                 child.ask_tester = parent.ask_tester
                 child.call = caller(child)

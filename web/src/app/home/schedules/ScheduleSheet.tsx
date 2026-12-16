@@ -145,6 +145,11 @@ export function ActionSummary({ task }: { task: ScheduledTask }) {
         <Detail label={t('schedules.agent')}>
           {named(agents[action.agent_uuid]?.name, action.agent_uuid)}
         </Detail>
+        {task.can_edit_sandbox_group && action.sandbox_group && (
+          <Detail label={t('schedules.sandboxGroup')}>
+            {action.sandbox_group}
+          </Detail>
+        )}
         <Detail label={t('schedules.prompt')}>
           <span className="line-clamp-4 whitespace-pre-wrap">
             {action.prompt_template || '—'}
@@ -194,6 +199,11 @@ export function ActionSummary({ task }: { task: ScheduledTask }) {
             {task.name}
           </Link>
         </Detail>
+        {task.can_edit_sandbox_group && action.sandbox_group && (
+          <Detail label={t('schedules.sandboxGroup')}>
+            {action.sandbox_group}
+          </Detail>
+        )}
         {action.bot_uuid && (
           <Detail label={t('schedules.bot')}>{botName(action.bot_uuid)}</Detail>
         )}

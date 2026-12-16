@@ -41,9 +41,9 @@ class ScheduledExecutionContext:
     agent_creator: str | None = None
 
     @property
-    def is_member_agent_task(self) -> bool:
+    def is_member_task(self) -> bool:
         return bool(
-            self.action_type == 'agent'
+            self.action_type in {'agent', 'workflow'}
             and (self.agent_creator or '').startswith('schedule:member:')
             and self.agent_creator.removeprefix('schedule:member:')
             and self.task_uuid
@@ -52,6 +52,13 @@ class ScheduledExecutionContext:
             and not self.trigger_depth
             and self.trigger_source in {'schedule', 'retry', 'manual'}
         )
+
+    @property
+    def is_member_agent_task(self) -> bool:
+        return self.action_type == 'agent' and self.is_member_task
+
+
+MemberSandboxResolver = Callable[[ScheduledExecutionContext, str], Awaitable[str]]
 
 
 @dataclass(slots=True)
@@ -221,6 +228,7 @@ __all__ = [
     'DefaultAdmissionChecker',
     'ErrorBucket',
     'ExecutorRegistry',
+    'MemberSandboxResolver',
     'RecursionGuard',
     'ScheduledActionExecutor',
     'ScheduledExecutionContext',

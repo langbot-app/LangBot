@@ -14,7 +14,7 @@ const platform = load('platform');
 const types = load('types');
 const template = load('template');
 const { routeWires, roundedPath } = load('route');
-const { layout, withPositions, NODE_WIDTH } = load('layout');
+const { layout, normalize, withPositions, NODE_WIDTH } = load('layout');
 
 const start = (id, config) => ({ id, type: 'start', name: '', config });
 const step = (id, type, config) => ({ id, type, name: id, config });
@@ -49,6 +49,14 @@ function graph() {
     ],
   };
 }
+
+test('loading and laying out saved graphs preserve the sharing choice and keep old graphs unchanged', () => {
+  assert.equal('share_sandbox' in normalize(graph()), false);
+  for (const share_sandbox of [true, false]) {
+    const copy = structuredClone({ ...graph(), share_sandbox });
+    assert.equal(layout(normalize(copy)).share_sandbox, share_sandbox);
+  }
+});
 
 test('variable lines come from the references steps use', () => {
   const links = ports

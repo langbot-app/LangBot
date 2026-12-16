@@ -34,6 +34,7 @@ CAPABILITY_PERMISSIONS: dict[str, frozenset[Permission]] = {
     'plugin_tools': frozenset({Permission.RUNTIME_OPERATE}),
     'mcp': frozenset({Permission.RUNTIME_OPERATE}),
     'sandbox': frozenset({Permission.RUNTIME_OPERATE}),
+    'schedule.sandbox': frozenset({Permission.RUNTIME_OPERATE}),
     'plugin.read': frozenset({Permission.RESOURCE_VIEW}),
 }
 
@@ -55,6 +56,7 @@ PLUGIN_NATIVE_CAPABILITIES = frozenset(
         'plugin_tools',
         'mcp',
         'sandbox',
+        'schedule.sandbox',
     }
 )
 
@@ -93,11 +95,13 @@ COMPATIBILITY_DEFAULT_GRANTS = frozenset(
 # Earlier name of COMPATIBILITY_DEFAULT_GRANTS; kept for existing imports.
 LEGACY_CAPABILITIES = COMPATIBILITY_DEFAULT_GRANTS
 
-DANGEROUS_CAPABILITIES = frozenset({'bot.platform_api', 'mcp', 'sandbox', 'agent.context'})
+DANGEROUS_CAPABILITIES = frozenset({'bot.platform_api', 'mcp', 'sandbox', 'agent.context', 'schedule.sandbox'})
 
 CAPABILITY_ACTIONS = {
     # Inbound only. An explicit installation grant is required even on legacy hosts.
     'agent.context': (),
+    # Delegation to a scheduled Agent only. Never grants the caller Box actions.
+    'schedule.sandbox': (),
     'langbot.info': (PluginAction.GET_LANGBOT_VERSION,),
     'bot.read': (PluginAction.GET_BOTS, PluginAction.GET_BOT_INFO),
     'bot.message.send': (PluginAction.SEND_MESSAGE,),

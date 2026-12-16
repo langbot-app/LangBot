@@ -5,8 +5,9 @@ import base64
 
 import pytest
 from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
-from langbot_plugin.box.errors import BoxValidationError
+from langbot_plugin.box.errors import BoxSessionNotFoundError, BoxValidationError
 from langbot.pkg.box.runner import RunnerBoxService, RunBoxBinding, exported_message
+from langbot.pkg.entity.shared_sandbox import SharedSandbox
 from tests.utils.artifact_store import seed_run, _artifact_store  # noqa: F401 -- fixture
 from tests.utils.box import BOX_CONTEXT as _CONTEXT
 
@@ -688,3 +689,96 @@ def test_bound_run_refuses_two_output_registries_even_for_the_same_run_id():
     with pytest.raises(BoxValidationError, match='does not belong'):
         outputs_for(query, run_id='run', allow_closed=True)
     assert query._run_outputs is not binding.outputs
+
+
+@pytest.mark.asyncio
+async def test_scheduled_box_requires_its_own_acquisition_and_generation():
+    api = service()
+    api.box.get_status = AsyncMock(return_value={'available': True})
+    task = 'scheduled-' + 'a' * 64
+    first = SimpleNamespace(_sandbox_scope=task)
+    second = SimpleNamespace(_sandbox_scope=task)
+    other = SimpleNamespace(_sandbox_scope='scheduled-' + 'b' * 64)
+    ordinary = await api.acquire('ws', {'reuse_key': task})
+    assert (await api.status('ws', first))['required_reuse_key'] == task
+    with pytest.raises(BoxValidationError):
+        await api.acquire('ws', {'reuse_key': 'global'}, first)
+    box = await api.acquire('ws', {'reuse_key': task}, first)
+    assert box != ordinary
+    assert [item['session_id'] for item in await api.sessions('ws')] == [ordinary['id']]
+    assert [item['session_id'] for item in await api.sessions('ws', first)] == [box['id']]
+    assert not await api.sessions('ws', other)
+    for query, candidate in [(other, box), (second, box), (SimpleNamespace(), box), (first, ordinary)]:
+        with pytest.raises(BoxValidationError, match='not found'):
+            await api.bind('ws', query, 'run', candidate['id'])
+    assert await api.acquire('ws', {'reuse_key': task}, second) == box
+    a = await api.bind('ws', first, 'order', box['id'])
+    b = await api.bind('ws', second, 'finance', box['id'])
+    assert a['box_id'] == b['box_id'] and a['outbox'] != b['outbox']
+    stale = SimpleNamespace(_sandbox_scope=task, _scheduled_box_receipt=(box['id'], 'expired'))
+    with pytest.raises(BoxValidationError, match='not found'):
+        await api.bind('ws', stale, 'stale', box['id'])
+
+
+@pytest.mark.asyncio
+async def test_global_only_policy_never_merges_scoped_tasks():
+    api = service()
+    api.box.managed_admission_required = True
+    api.box.get_status = AsyncMock(return_value={'available': True})
+    api.box.custom_session_scope = AsyncMock(return_value=False)
+    assert (await api.status('ws'))['required_reuse_key'] == 'global'
+    query = SimpleNamespace(_sandbox_scope='scheduled-' + 'c' * 64)
+    with pytest.raises(BoxValidationError, match='Isolated'):
+        await api.status('ws', query)
+    with pytest.raises(BoxValidationError, match='Isolated'):
+        await api.acquire('ws', {'reuse_key': query._sandbox_scope}, query)
+    api.box.create_session.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_shared_workflow_box_pins_generation_and_requires_each_runner_to_acquire():
+    api = service()
+    api.box.get_status = AsyncMock(return_value={'available': True})
+    shared = SharedSandbox.for_workflow('ws', 'run')
+    first = SimpleNamespace(_sandbox_scope=shared)
+    second = SimpleNamespace(_sandbox_scope=shared)
+    key = (await api.status('ws', first))['required_reuse_key']
+    assert key == shared.scope
+    with pytest.raises(BoxValidationError, match='own sandbox scope'):
+        await api.acquire('ws', {'reuse_key': 'global'}, first)
+    handle = await api.acquire('ws', {'reuse_key': key}, first)
+    assert shared.receipt == (handle['id'], f'gen-{key}')
+    assert not await api.sessions('ws', second)
+    assert not await api.sessions('ws')
+    with pytest.raises(BoxValidationError, match='not found'):
+        await api.bind('ws', second, 'two', handle['id'])
+    assert await api.acquire('ws', {'reuse_key': key}, second) == handle
+    assert api.box.create_session.await_args.args[1]['expected_session_generation'] == shared.receipt[1]
+    await api.bind('ws', second, 'two', handle['id'])
+    # An incompatible Runtime must not silently swap a session even if its logical ID matches.
+    api.box.create_session = AsyncMock(return_value={'session_id': handle['id'], 'session_generation': 'new'})
+    third = SimpleNamespace(_sandbox_scope=shared)
+    with pytest.raises(BoxSessionNotFoundError, match='expired'):
+        await api.acquire('ws', {'reuse_key': key}, third)
+    assert not await api.sessions('ws', third)
+    assert shared.receipt == (handle['id'], f'gen-{key}')
+
+
+@pytest.mark.asyncio
+async def test_shared_workflow_box_rejects_invalid_or_conflicting_scopes_before_rpc():
+    api = service()
+    shared = SharedSandbox.for_workflow('ws', 'run')
+    for query in (
+        SimpleNamespace(_sandbox_scope=SharedSandbox.for_workflow('other', 'run')),
+        SimpleNamespace(_sandbox_scope=shared, _agent_box_turn=object()),
+        SimpleNamespace(_sandbox_scope=shared.scope),
+        SimpleNamespace(_sandbox_scope='scheduled-unsafe'),
+    ):
+        with pytest.raises(BoxValidationError):
+            await api.acquire('ws', {'reuse_key': shared.scope}, query)
+        with pytest.raises(BoxValidationError):
+            await api.sessions('ws', query)
+        with pytest.raises(BoxValidationError):
+            await api.bind('ws', query, 'invocation', shared.scope)
+    api.box.create_session.assert_not_awaited()
+    api.box.client.get_sessions.assert_not_awaited()

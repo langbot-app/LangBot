@@ -11,6 +11,13 @@ Declaring a permission does not grant it. Only a member's confirmation does.
 Plugins may explicitly request `artifact.create`, `artifact.get`, `artifact.read`, `artifact.read_content`, `artifact.retain`, `artifact.release` and `artifact.delete`. List the seven needed operation IDs individually: `artifact.*` is rejected because it also includes account-only publication and Skill-source operations. Typed calls use `self.plugin.workspace.artifact.<method>(...)`, or the run-bound `ctx.api.workspace` proxy.
 
 ## Declare permissions
+To render a card, declare `render.html` (or `render.text`) in `spec.permissions.workspace_operations`. Granting either requires `runtime.operate`. Use the returned workspace key directly in the reply:
+```python
+result = await self.plugin.workspace.render_html('<b>Leaderboard</b>')
+if result['ok']:
+    await ctx.reply(MessageChain([Image(url=result['result']['image'])]))
+```
+Pages do not execute JavaScript. Fixed-height templates are not paginated or cropped. If the page still exceeds 8,000,000 pixels at device scale factor 1, `render.html` returns `too_large`. Maximum CSS height is `floor(8000000 / (width × DSF²))`: at width 800 and DSF 1 it is 10,000 px.
 Permissions belong to the plugin as a whole, so they live under the plugin-level `spec` in `manifest.yaml`, not inside a component. The same grants apply to every component of the plugin: commands, event listeners, tools, knowledge engines, parsers and Runners.
 ```yaml
 apiVersion: v1
@@ -32,7 +39,7 @@ spec:
   components: {}
 ```
 The two lists cover different kinds of access:
-- **`capabilities`** unlock the classic SDK methods on `self.plugin`, such as `invoke_llm`, `send_message` or `set_plugin_storage`. The table below lists all 16.
+- **`capabilities`** control SDK methods such as `invoke_llm`, event hooks, and delegated access. The table below lists the available capabilities.
 - **`workspace_operations`** unlock operations of the Workspace API, the same operations the LangBot HTTP API, MCP server and Workspace assistant use. Each entry is an operation ID such as `pipeline.list`.
 Declare only what the plugin actually uses. Members are far more willing to approve a short, sensible list, and a smaller grant limits the damage if the plugin is ever misused.
 
@@ -55,28 +62,30 @@ These wildcards are valid today:
 The Workspace API reference lists every operation a plugin can request. A separate plugin-only set, `schedule.self.*`, manages the plugin's own schedules; see Plugin scheduled tasks.
 
 ## Capabilities
-Each capability unlocks a group of SDK methods. The member confirming it needs the Workspace permissions in the third column; the last column tells them what they are approving.
-Capabilities come in two kinds. Plugin-only capabilities mean something only to a plugin: its own storage and config files, model calls from Runners, cooperation between knowledge engines and parsers, running tools and the sandbox, native platform calls and the version check. The Workspace API has no equivalent, and they are permanent, first-class plugin APIs. A few capabilities mirror Workspace API operations and are marked "Same as" that operation; they keep working, and new plugins may use either.
-
+The third column lists the Workspace permissions a member needs to grant each capability. The fourth describes what the plugin can do.
+Capabilities come in two kinds. **Plugin-only** capabilities mean something only to a plugin: its own storage and config files, model calls from Runners, cooperation between knowledge engines and parsers, running tools and the sandbox, native platform calls and the version check. The Workspace API has no equivalent, and they are permanent, first-class plugin APIs. A few capabilities mirror Workspace API operations and are marked "Same as" that operation; they keep working, and new plugins may use either.
 | Capability | SDK methods it unlocks | Member needs | What it means | Kind |
 | --- | --- | --- | --- | --- |
 | `langbot.info` | `get_langbot_version` | `resource.view` | Read-only | Plugin-only |
-| `bot.read` | `get_bots`, `get_bot_info` | `resource.view` | Read-only | Same as bot.list, bot.get |
+| `bot.read` | `get_bots`, `get_bot_info` | `resource.view` | Read-only | Same as `bot.list`, `bot.get` |
 | `agent.context` | `AgentContextRequested` | `resource.manage`, `runtime.operate` | Contribute short, per-turn Agent context. Explicit grant only. | Plugin-only |
-| `bot.message.send` | `send_message` | `runtime.operate` | Sends messages to users and groups | Same as bot.message.send |
+| `bot.message.send` | `send_message` | `runtime.operate` | Sends messages to users and groups | Same as `bot.message.send` |
 | `bot.platform_api` | `call_platform_api` | `runtime.operate`, `resource.manage` | **Dangerous**: raw access to the IM platform | Plugin-only |
-| `models.read` | `get_llm_models` | `resource.view` | Read-only | Same as model.llm.list |
+| `models.read` | `get_llm_models` | `resource.view` | Read-only | Same as `model.llm.list` |
 | `models.invoke` | `invoke_llm`, `invoke_llm_with_usage`, `invoke_llm_stream`, `invoke_llm_stream_events`, `invoke_embedding`, `invoke_rerank` | `runtime.operate` | Consumes model provider quota | Plugin-only |
 | `storage.plugin` | `get/set/delete_plugin_storage`, `get_plugin_storage_keys` | `resource.manage` | Writes the plugin's own storage | Plugin-only |
 | `storage.workspace` | `get/set/delete_workspace_storage`, `get_workspace_storage_keys` | `resource.manage` | Writes storage shared by all plugins | Plugin-only |
-| `knowledge.read` | `list_knowledge_bases`, `retrieve_knowledge`, `get_knowledge_file_stream` | `resource.view` | Reads knowledge bases | Same as knowledge.base.list, knowledge.base.retrieve |
+| `knowledge.read` | `list_knowledge_bases`, `retrieve_knowledge`, `read_knowledge_base`, `get_knowledge_file_stream` | `resource.view` | Reads knowledge bases | Same as `knowledge.base.list`, `knowledge.base.retrieve` |
 | `knowledge.vector` | `vector_upsert`, `vector_search`, `vector_delete`, `vector_list` | `resource.manage` | Writes vector stores | Plugin-only |
 | `knowledge.parser` | `list_parsers`, `invoke_parser` | `runtime.operate` | Runs document parsers | Plugin-only |
 | `config.read` | `get_config_file` | `resource.view` | Reads uploaded config files | Plugin-only |
 | `plugin_tools` | `list_tools`, `get_tool_detail`, `call_tool` on plugin tools | `runtime.operate` | Runs other plugins' tools | Plugin-only |
 | `mcp` | `call_tool` on MCP tools | `runtime.operate` | **Dangerous**: runs MCP tools | Plugin-only |
 | `sandbox` | `get_box_status`, `list_boxes`, `acquire_box`, and `call_tool` on sandbox tools | `runtime.operate` | **Dangerous**: runs code in the sandbox | Plugin-only |
-| `plugin.read` | `list_plugins_manifest`, `list_commands` | `resource.view` | Lists installed plugins | Same as plugin.list, plugin.commands.list |
+| `schedule.sandbox` | Scheduled Agent tasks via `schedule.create` | `runtime.operate` | **Dangerous**. The plugin can ask Agents to use approved built-in tools in an isolated sandbox. It receives no direct access to Box. | Plugin-only |
+| `plugin.read` | `list_plugins_manifest`, `list_commands` | `resource.view` | Lists installed plugins | Same as `plugin.list`, `plugin.commands.list` |
+To share files across scheduled Agents, request `schedule.create` and `schedule.sandbox` separately. The member must grant both. Use the same sandbox scope only for tasks that can safely share files and processes. Each Agent keeps its own tool restrictions, and its Runner still needs `sandbox`. Legacy installations do not receive `schedule.sandbox` automatically.
+For a plugin-created isolated Agent task or an isolated message workflow with `input_text`, set `action_spec.sandbox_scope` to a stable local label such as `task:42`. Use 1–128 ASCII letters, digits, periods, underscores, hyphens or colons. For an Agent, include only the required names from `exec`, `read`, `write`, `edit`, `glob` and `grep` in `requested_tools`. The Host checks the creator and current grants at execution. A workflow's Agent nodes keep their own tool selections. The label cannot select a chat sandbox or another installation's sandbox.
 Two notes on tools. When your plugin calls another plugin's tool, that tool runs with **its own** installation's grants, not yours. And a capability is checked per tool source: `plugin_tools` alone does not let you call an MCP or sandbox tool.
 Calls that act only on the event or run your plugin is currently handling need no capability. Replying to the triggering conversation, reading the current query's variables, or using the tools LangBot provides to a Runner are all authorized by that event or run, not by the installation. See Agent run API and Message lifecycle event API.
 

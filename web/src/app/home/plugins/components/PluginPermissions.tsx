@@ -45,6 +45,7 @@ const CATEGORIES: PermissionCategory[] = [
 
 const CAPABILITY_GROUPS: Record<string, string> = {
   'agent.context': 'runtime',
+  'schedule.sandbox': 'runtime',
   'bot.read': 'bot',
   'bot.message.send': 'bot',
   'bot.platform_api': 'bot',

@@ -174,3 +174,27 @@ async def test_agent_executor_delivers_on_failure_without_masking_error():
     assert result.status == 'failed'
     assert len(calls) == 1
     assert calls[0][0][4] == {'type': 'text', 'text': 'Scheduled agent execution failed.'}
+
+
+def test_sandbox_group_requires_an_isolated_member_action_and_valid_label():
+    workflow = {'type': 'workflow', 'workflow_uuid': 'workflow', 'input_text': 'summary'}
+    for action in (agent_action(), workflow):
+        assert validate_action_spec(dict(action, sandbox_group='x' * 128)).sandbox_group == 'x' * 128
+        for label in ('', ' ', 'a/b', 'x' * 129, 'a\nb', 1, False, {'id': 'a'}):
+            with pytest.raises(ValueError):
+                validate_action_spec(dict(action, sandbox_group=label))
+        with pytest.raises(ValueError):
+            validate_action_spec(dict(action, sandbox_scope='plugin', sandbox_group='member'))
+    delivery = {'mode': 'bot_target', 'bot_uuid': 'bot', 'target': {'target_type': 'person', 'target_id': 'user'}}
+    for action in (
+        agent_action(conversation_mode='target_session'),
+        agent_action(response_delivery=delivery),
+        dict(workflow, input_text=None),
+        dict(workflow, input_text=' '),
+        dict(workflow, start_step_id='step'),
+        dict(workflow, targets=[{'target_id': 'user'}]),
+        dict(workflow, bot_uuid='bot'),
+        bot_action(),
+    ):
+        with pytest.raises(ValueError):
+            validate_action_spec(dict(action, sandbox_group='member'))

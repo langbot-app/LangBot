@@ -2016,6 +2016,7 @@ class RuntimeBot:
         execution_id: str | None = None,
         *,
         admitted_query=None,
+        workflow_parent=None,
     ) -> dict[str, typing.Any]:
         event_type = getattr(event, 'type', None) or event.__class__.__name__
 
@@ -2159,7 +2160,9 @@ class RuntimeBot:
                     if outcome is not None:
                         return outcome
                 with trace_mod.stage_scope() as node:
-                    return await self._dispatch_eba_workflow(event, adapter, event_binding, query, altered, node)
+                    return await self._dispatch_eba_workflow(
+                        event, adapter, event_binding, query, altered, node, workflow_parent=workflow_parent
+                    )
         if target_type not in {'agent', 'event_processor'}:
             return await self._record_event_route_trace(
                 event_type=event_type,
@@ -2237,7 +2240,10 @@ class RuntimeBot:
                 event, altered, outcome = await self._admit_normal_message(stack, event, event_binding, query)
                 if outcome is not None:
                     return outcome
-            return await self._deliver_runner_event(event, adapter, execution_id, event_binding, binding, altered)
+            shared = workflow_parent.sandbox_scope if workflow_parent is not None and target_type == 'agent' else None
+            return await self._deliver_runner_event(
+                event, adapter, execution_id, event_binding, binding, altered, shared_sandbox=shared
+            )
 
     async def _admit_normal_message(self, stack, event, event_binding, query):
         runtime = query._message_policy
@@ -2309,7 +2315,9 @@ class RuntimeBot:
             text=reason,
         )
 
-    async def _deliver_runner_event(self, event, adapter, execution_id, event_binding, binding, altered):
+    async def _deliver_runner_event(
+        self, event, adapter, execution_id, event_binding, binding, altered, *, shared_sandbox=None
+    ):
         target_type = event_binding['target_type']
         target_uuid = event_binding.get('target_uuid')
         event_type = event.type
@@ -2334,8 +2342,13 @@ class RuntimeBot:
         with trace_mod.stage_scope() as route_node:
             try:
                 with trace_mod.scope(route_ref=self._route_ref(event_binding, target_type, target_uuid)):
-                    if target_type == 'agent' and await self.ap.agent_run_orchestrator.try_claim_steering_from_event(
-                        envelope, binding, self.execution_context
+                    # Steering an already running Agent would lose this handoff's sandbox.
+                    if (
+                        target_type == 'agent'
+                        and shared_sandbox is None
+                        and await self.ap.agent_run_orchestrator.try_claim_steering_from_event(
+                            envelope, binding, self.execution_context
+                        )
                     ):
                         return await self._record_event_route_trace(
                             event_type=event_type,
@@ -2359,6 +2372,7 @@ class RuntimeBot:
                                 '_delivery_adapter': adapter,
                                 '_platform_event': event,
                                 '_execution_context': self.execution_context,
+                                **({'_sandbox_scope': shared_sandbox} if shared_sandbox is not None else {}),
                                 **(
                                     {'_entry_query': event._entry_query}
                                     if target_type == 'agent' and hasattr(event, '_entry_query')
@@ -2713,17 +2727,19 @@ class RuntimeBot:
                 self.execution_context, runtime.reply_sender if deliver else collect, runtime.target_sender
             )
             child.depth = runtime.depth + 1
-            for name in ('platform_session', 'envelope', 'call', 'dispatch'):
+            child.sandbox_scope = runtime.sandbox_scope
+            for name in ('platform_session', 'envelope'):
                 setattr(child, name, getattr(runtime, name))
             child.pause, child.idle = runtime.pause, runtime.idle
             child.delivery = runtime.delivery if deliver else None
             child.call = lambda *args: self._call_from_workflow(child, event, adapter, binding, *args, dispatch)
-            message = runtime.message.model_copy(update={'message_content': text})
+            child.dispatch = lambda handoff: dispatch(child, handoff)
+            child.message = runtime.message.model_copy(update={'message_content': text})
             await self.ap.workflow_service.execute_workflow(
                 self.execution_context,
                 target,
                 trigger_type='workflow',
-                message_context=message,
+                message_context=child.message,
                 session_id=runtime.session_id,
                 user_id=runtime.user_id,
                 runtime=child,
@@ -2815,7 +2831,17 @@ class RuntimeBot:
         )
 
     async def _dispatch_eba_workflow(
-        self, event, adapter, binding, query=None, altered=None, node=None, command=None, listening=False
+        self,
+        event,
+        adapter,
+        binding,
+        query=None,
+        altered=None,
+        node=None,
+        command=None,
+        listening=False,
+        *,
+        workflow_parent=None,
     ):
         from ..api.http.service.workflow import WorkflowExecutionFailedError
         from ..telemetry import trace as trace_mod
@@ -2866,7 +2892,9 @@ class RuntimeBot:
                 )
 
             runtime = WorkflowRuntime(self.execution_context, reply_sender, adapter.send_message)
-            runtime.depth = getattr(event, '_workflow_depth', 0)
+            if workflow_parent is not None:
+                runtime.depth = workflow_parent.depth + 1
+                runtime.sandbox_scope = workflow_parent.sandbox_scope
             runtime.platform_session = platform_session(
                 bot_uuid=self.bot_entity.uuid,
                 context=self._workflow_platform_context(event, adapter),
@@ -2875,7 +2903,7 @@ class RuntimeBot:
             if not target.get('target_id'):
                 target.update(target_type=reply_type, target_id=reply_id)
 
-            async def dispatch(handoff):
+            async def dispatch(parent, handoff):
                 if not is_message:
                     raise ValueError('Handoff requires a message')
                 forwarded = event.model_copy()
@@ -2887,7 +2915,6 @@ class RuntimeBot:
                         raise ValueError(verdict.user_notice or 'The bot content filter blocked the handoff message')
                     text = verdict.text if verdict.rewritten else handoff['text']
                     forwarded.message_chain = platform_message.MessageChain([platform_message.Plain(text=text)])
-                object.__setattr__(forwarded, '_workflow_depth', runtime.depth + 1)
                 target = 'pipeline' if handoff['target_type'] == 'chat' else handoff['target_type']
                 if query is not None and target == 'pipeline':
                     object.__setattr__(query, '_workflow_admitted', True)
@@ -2896,11 +2923,12 @@ class RuntimeBot:
                     adapter,
                     event_binding={**binding, 'target_type': target, 'target_uuid': handoff['target_uuid']},
                     admitted_query=query,
+                    workflow_parent=parent,
                 )
                 if outcome.get('status') == 'failed':
                     raise ValueError(outcome.get('reason') or 'Workflow handoff failed')
 
-            runtime.dispatch = dispatch
+            runtime.dispatch = lambda handoff: dispatch(runtime, handoff)
             runtime.envelope = lambda: self._eba_event_to_agent_envelope(event, adapter)
             if is_message:
                 runtime.delivery = {

@@ -108,6 +108,11 @@ export default {
     },
     mcp: { label: 'MCP', description: 'Gọi công cụ và đọc tài nguyên MCP' },
     sandbox: { label: 'Sandbox', description: 'Xin sandbox Box và chạy mã' },
+    schedule_sandbox: {
+      label: 'Công cụ sandbox cho tác vụ theo lịch',
+      description:
+        'Cho phép plugin lên lịch để tác tử chạy lệnh hoặc xử lý tệp bằng các công cụ đã được cấp phép trong sandbox cô lập. Plugin không được truy cập trực tiếp vào sandbox.',
+    },
     plugin_read: {
       label: 'Đọc plugin',
       description: 'Liệt kê plugin và lệnh đã cài',
