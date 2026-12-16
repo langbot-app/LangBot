@@ -247,6 +247,9 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
             await manager.create_tables()
 
         await manager._run_alembic_migrations()
+        if manager.mode == PersistenceMode.OSS_COMPAT and manager._requires_business_pgvector():
+            async with self.engine.begin() as conn:
+                await conn.run_sync(alembic_runner.install_deferred_pgvector)
         await manager._validate_postgres_tenant_schema(validate_runtime_role=False)
 
         if manager.mode == PersistenceMode.OSS_COMPAT:

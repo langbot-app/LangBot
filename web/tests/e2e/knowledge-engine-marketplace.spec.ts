@@ -1,6 +1,31 @@
 import { expect, test } from '@playwright/test';
 import { installLangBotApiMocks } from './fixtures/langbot-api';
 
+test('the default knowledge engine is valid without opening the selector', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await page.goto('/home/knowledge?id=new');
+  const engine = page.locator('[data-guide="knowledge-engine"]');
+  await expect(engine.getByRole('combobox')).toHaveText(
+    'Minimal Knowledge Engine',
+  );
+  await page.locator('input[name="name"]').fill('Handbook');
+  await page.locator('input[name="description"]').focus();
+  await expect(engine.locator('[data-slot="form-label"]')).toHaveAttribute(
+    'data-error',
+    'false',
+  );
+  await expect(engine.locator('[data-slot="form-message"]')).toHaveCount(0);
+  const creation = page.waitForRequest(
+    (req) => req.method() === 'POST' && req.url().endsWith('/knowledge/bases'),
+  );
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  expect((await creation).postDataJSON().knowledge_engine_plugin_id).toBe(
+    'builtin/minimal-knowledge',
+  );
+});
+
 for (const reload of [false, true]) {
   test(`knowledge engine installation keeps fields and requires explicit selection${reload ? ' after reload' : ''}`, async ({
     page,

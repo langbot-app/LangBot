@@ -440,3 +440,130 @@ async def test_fresh_metadata_then_migration_is_idempotent(database):
         assert 'engine_document_id' in await conn.run_sync(
             lambda sync: {col['name'] for col in sa.inspect(sync).get_columns('knowledge_base_files')}
         )
+
+
+@pytest.mark.asyncio
+async def test_full_text_migration_preserves_legacy_and_guards_downgrade(database):
+    previous = '0074_drop_workflow_is_enabled'
+    await create_schema(database)
+    async with database.begin() as conn:
+        await conn.execute(
+            sa.update(KnowledgeBase)
+            .where(KnowledgeBase.uuid == 'kb-a')
+            .values(creation_settings={'embedding_model_uuid': 'model'}, retrieval_settings={'search_type': 'hybrid'})
+        )
+        await conn.execute(sa.text('ALTER TABLE knowledge_bases DROP COLUMN retrieval_mode'))
+    await run_alembic_stamp(database, previous)
+    await run_alembic_upgrade(database, '0075_knowledge_full_text')
+    await run_alembic_downgrade(database, previous)
+    await run_alembic_upgrade(database, '0075_knowledge_full_text')
+
+    async with database.begin() as conn:
+        old = (await conn.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a'))).mappings().one()
+        assert old['collection_id'] == 'kb-a' and old['retrieval_mode'] == 'legacy'
+        assert old['creation_settings'] == {'embedding_model_uuid': 'model'}
+        assert old['retrieval_settings'] == {'search_type': 'hybrid'}
+        await conn.execute(
+            sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-b').values(retrieval_mode='full_text')
+        )
+    with pytest.raises(RuntimeError, match='full-text knowledge bases exist'):
+        await run_alembic_downgrade(database, previous)
+    assert await get_alembic_current(database) == '0075_knowledge_full_text'
+
+
+@pytest.mark.asyncio
+async def test_full_text_index_tracks_updates_and_cascading_deletes(database):
+    from langbot.pkg.entity.persistence.rag import KnowledgeDocument, KnowledgeTextChunk
+    from langbot.pkg.persistence.dialect import knowledge_search_query
+
+    await create_schema(database)
+    await run_alembic_stamp(database, '0074_drop_workflow_is_enabled')
+    await run_alembic_upgrade(database)
+    manager = PersistenceManager(SimpleNamespace())
+    manager.db = SimpleNamespace(get_engine=lambda: database)
+    chunks = KnowledgeTextChunk.__table__
+    document = {'workspace_uuid': 'workspace-a', 'kb_id': 'kb-a', 'document_id': 'doc'}
+    async with manager.tenant_uow('workspace-a') as uow:
+        await uow.execute(
+            sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(retrieval_mode='full_text')
+        )
+        await uow.execute(sa.insert(KnowledgeDocument).values(**document))
+        await uow.execute(
+            chunks.insert().values(
+                **document, chunk_id='c1', position=0, text='蓝色柜', indexed_text='蓝色 色柜', attributes={}
+            )
+        )
+        search = knowledge_search_query(database, chunks, '"蓝色"').where(
+            chunks.c.workspace_uuid == 'workspace-a', chunks.c.kb_id == 'kb-a'
+        )
+        assert (await uow.execute(search)).scalar_one() == 'c1'
+        await uow.execute(chunks.update().where(chunks.c.chunk_id == 'c1').values(indexed_text='red'))
+        assert (await uow.execute(search)).first() is None
+        await uow.execute(sa.delete(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a'))
+        assert (await uow.execute(sa.select(chunks.c.chunk_id))).first() is None
+
+
+@pytest.mark.asyncio
+async def test_text_only_runtime_publishes_completed_files_and_scopes_all_operations(runtime, database):
+    from langbot.pkg.rag.service.runtime import RAGRuntimeService
+
+    await run_alembic_stamp(database, '0074_drop_workflow_is_enabled')
+    await run_alembic_upgrade(database)
+    async with database.begin() as conn:
+        await conn.execute(sa.update(KnowledgeBase).values(retrieval_mode='full_text'))
+    service = RAGRuntimeService(runtime.ap)  # No vector manager or embedding model.
+    await seed(runtime, status='processing')
+    attrs = [{'file_id': 'host-id', 'chunk_index': i} for i in range(2)]
+    await service.vector_upsert(CONTEXT, 'kb-a', None, ['a', 'b'], attrs, ['星港列车', '最后一班是七点'])
+    assert await service.vector_search(CONTEXT, 'kb-a', [], 5, query_text='星港') == []
+    assert await service.vector_list(CONTEXT, 'kb-a') == ([], 0)
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.vector_upsert(CONTEXT, 'kb-other', None, ['a'], attrs[:1], ['错误的知识库'])
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.vector_search(CONTEXT, 'kb-b', [], 5, query_text='星港')
+
+    # An interrupted second file must not crowd the completed file out of top-k.
+    await seed(runtime, file_id='aborted', status='processing')
+    with pytest.raises(ValueError, match='another file'):
+        await service.vector_upsert(CONTEXT, 'kb-a', None, ['a'], [{'file_id': 'aborted'}], ['冲突'])
+    await service.vector_upsert(CONTEXT, 'kb-a', None, ['c'], [{'file_id': 'aborted'}], ['星港 星港 星港'])
+    async with database.begin() as conn:
+        await conn.execute(sa.update(File).where(File.uuid == 'aborted').values(status='interrupted'))
+        await conn.execute(sa.update(File).where(File.uuid == 'host-id').values(status='completed'))
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.vector_upsert(CONTEXT, 'kb-a', None, ['a'], attrs[:1], ['迟到的写入'])
+    results = await service.vector_search(CONTEXT, 'kb-a', [], 1, query_text='星港')
+    assert [(r['id'], r['metadata']['text']) for r in results] == [('a', '星港列车')]
+    assert results[0]['metadata']['_langbot_knowledge_base_uuid'] == 'kb-a'
+    filters = {'$and': [{'file_id': 'host-id'}, {'chunk_index': {'$in': [1]}}]}
+    items, count = await service.vector_list(CONTEXT, 'kb-a', filters)
+    assert count == 1 and items[0]['document'] == '最后一班是七点'
+    assert await service.vector_delete(CONTEXT, 'kb-other', file_ids=['host-id']) == 0
+    assert await service.vector_delete(CONTEXT, 'kb-a', file_ids=['host-id']) == 2
+    assert await service.vector_search(CONTEXT, 'kb-a', [], 5, query_text='星港') == []
+    assert await service.vector_list(CONTEXT, 'kb-a') == ([], 0)
+
+
+@pytest.mark.asyncio
+async def test_sqlite_can_upgrade_without_fts5_and_build_index_after_restart(tmp_path):
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "optional-fts.db"}')
+    try:
+        await create_schema(engine)
+        await run_alembic_stamp(engine, '0074_drop_workflow_is_enabled')
+
+        def missing_fts(conn, cursor, statement, parameters, context, executemany):
+            if 'CREATE VIRTUAL TABLE' in statement:
+                raise sa.exc.OperationalError(statement, parameters, Exception('no such module: fts5'))
+
+        sa.event.listen(engine.sync_engine, 'before_cursor_execute', missing_fts)
+        await run_alembic_upgrade(engine)
+        assert await get_alembic_current(engine) == current_head()
+        async with engine.begin() as conn:
+            assert not await conn.run_sync(alembic_runner.ensure_sqlite_knowledge_fts)
+            assert await conn.scalar(sa.select(sa.func.count()).select_from(KnowledgeBase)) == 3
+        sa.event.remove(engine.sync_engine, 'before_cursor_execute', missing_fts)
+        async with engine.begin() as conn:
+            assert await conn.run_sync(alembic_runner.ensure_sqlite_knowledge_fts)
+            assert await conn.run_sync(alembic_runner.ensure_sqlite_knowledge_fts)
+    finally:
+        await engine.dispose()

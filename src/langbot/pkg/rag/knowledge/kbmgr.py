@@ -23,6 +23,7 @@ from langbot.pkg.workspace.errors import WorkspaceInvariantError, WorkspaceNotFo
 from langbot.pkg.telemetry import usage
 
 from .base import KnowledgeBaseInterface
+from .settings import effective_retrieval_settings, retrieval_mode
 
 
 _MAX_ZIP_ARCHIVE_ENTRIES = 1024
@@ -642,7 +643,7 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         await self._assert_execution_context(execution_context)
         # Merge stored retrieval_settings with per-request overrides
         stored = self.knowledge_base_entity.retrieval_settings or {}
-        merged = {**stored, **(settings or {})}
+        merged = effective_retrieval_settings(self.knowledge_base_entity.retrieval_mode, {**stored, **(settings or {})})
         if 'top_k' not in merged:
             merged['top_k'] = 5  # fallback default
 
@@ -758,6 +759,9 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
             )
             await self.ap.plugin_connector.rag_on_kb_delete(plugin_id, self.knowledge_base_entity.uuid)
         except PluginNotInstalledError:
+            if self.knowledge_base_entity.retrieval_mode == 'full_text':
+                # Host-owned text rows cascade with the knowledge base.
+                return
             # The engine was uninstalled after the KB was created, so no plugin can
             # clean up anymore. Purge the Host-owned vectors ourselves so the user
             # can still delete the KB instead of being stuck with a permanent 500.
@@ -771,6 +775,11 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
         except Exception as e:
             self.ap.logger.error('Failed to notify plugin %s on KB delete (%s)', plugin_id, type(e).__name__)
             raise
+        else:
+            # New vector-backed LangRAG collections belong to the Host. The plugin
+            # only clears its local state. Preserve existing engines' cleanup contracts.
+            if self.knowledge_base_entity.retrieval_mode == 'vector':
+                await self.ap.vector_db_mgr.delete_collection(execution_context, self.get_uuid())
 
     async def _ingest_document(
         self,
@@ -1078,15 +1087,17 @@ class RAGManager:
         # Use UUID as collection ID by default for isolation
         collection_id = kb_uuid
 
+        mode = retrieval_mode(self.ap, knowledge_engine_plugin_id, creation_settings) if initialize else 'legacy'
         kb_data = {
             'uuid': kb_uuid,
+            'retrieval_mode': mode,
             'workspace_uuid': execution_context.workspace_uuid,
             'name': name,
             'description': description,
             'knowledge_engine_plugin_id': knowledge_engine_plugin_id,
             'collection_id': collection_id,
             'creation_settings': creation_settings,
-            'retrieval_settings': retrieval_settings or {},
+            'retrieval_settings': effective_retrieval_settings(mode, retrieval_settings or {}),
             'initialized': initialize,
         }
 

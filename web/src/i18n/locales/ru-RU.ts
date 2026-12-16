@@ -1417,6 +1417,7 @@ const ruRU = {
     },
   },
   common: {
+    advancedSettings: 'Расширенные настройки',
     refresh: 'Обновить',
     clickToCopy: 'Нажмите, чтобы скопировать',
     finish: 'Готово',

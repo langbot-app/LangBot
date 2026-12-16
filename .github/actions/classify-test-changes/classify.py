@@ -239,6 +239,7 @@ def classify(paths):
             if under(
                 path,
                 'src/langbot/pkg/persistence/',
+                'src/langbot/pkg/rag/',
                 'src/langbot/pkg/box/agent_retention.py',
                 'tests/unit_tests/box/test_agent_retention.py',
                 'src/langbot/pkg/storage/',

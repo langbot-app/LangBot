@@ -856,6 +856,7 @@ export default function DynamicFormItemComponent({
       );
 
     case DynamicFormItemType.EMBEDDING_MODEL_SELECTOR: {
+      const allowNone = config.required === false;
       const spaceEmbeddingModels = sortModelsByCatalog(
         embeddingModels.filter(
           (m) => m.provider?.requester === LANGBOT_MODELS_PROVIDER_REQUESTER,
@@ -898,13 +899,19 @@ export default function DynamicFormItemComponent({
       return (
         <div className="flex w-full max-w-md min-w-0 items-center gap-1.5">
           <div className="min-w-0 flex-1">
-            <Select value={field.value} onValueChange={field.onChange}>
+            <Select
+              value={allowNone && !field.value ? '__none__' : field.value}
+              onValueChange={(v) => field.onChange(v === '__none__' ? '' : v)}
+            >
               <SelectTrigger className={MODEL_SELECT_TRIGGER_CLASS}>
                 <SelectValue
                   placeholder={t('knowledge.selectEmbeddingModel')}
                 />
               </SelectTrigger>
               <SelectContent>
+                {allowNone && (
+                  <SelectItem value="__none__">{t('common.none')}</SelectItem>
+                )}
                 {Object.entries(groupedEmbeddingModels).map(
                   ([providerName, models]) => (
                     <SelectGroup key={providerName}>

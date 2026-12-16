@@ -15,15 +15,15 @@ spec:
         en_US: Embedding Model
         zh_Hans: 嵌入模型
       description:
-        en_US: Select embedding model for text vectorization
-        zh_Hans: 选择用于文本向量化的嵌入模型
+        en_US: Leave empty for full-text search without a vector database. Select a model for vector indexing.
+        zh_Hans: 留空即可使用全文检索，无需向量数据库。选择嵌入模型后将建立向量索引。
       type: embedding-model-selector
-      required: true
+      required: false
       default: ''
     - name: index_type
       label:
-        en_US: Index Type
-        zh_Hans: 索引类型
+        en_US: Chunking Strategy
+        zh_Hans: 分块策略
       description:
         en_US: 'Chunk: flat chunking; Parent-Child: two-level chunking for richer context; QA: LLM-generated question-answer pairs for better query matching'
         zh_Hans: 'Chunk：平坦分块；Parent-Child：双层分块，检索返回更丰富上下文；QA：LLM 生成问答对，提升查询匹配质量'
@@ -62,8 +62,8 @@ spec:
         en_US: Parent Chunk Size
         zh_Hans: 父块大小
       description:
-        en_US: Size of parent chunks (only used with Parent-Child index type)
-        zh_Hans: 父块大小（仅在 Parent-Child 索引类型下生效）
+        en_US: Size of parent chunks for the Parent-Child strategy
+        zh_Hans: 父块大小（仅用于父子分块）
       type: integer
       required: false
       default: 2048
@@ -76,8 +76,8 @@ spec:
         en_US: Child Chunk Size
         zh_Hans: 子块大小
       description:
-        en_US: Size of child chunks (only used with Parent-Child index type)
-        zh_Hans: 子块大小（仅在 Parent-Child 索引类型下生效）
+        en_US: Size of child chunks for the Parent-Child strategy
+        zh_Hans: 子块大小（仅用于父子分块）
       type: integer
       required: false
       default: 256
@@ -90,8 +90,8 @@ spec:
         en_US: QA Generation LLM
         zh_Hans: QA 生成用 LLM
       description:
-        en_US: LLM model for generating Q&A pairs (required when index type is QA)
-        zh_Hans: 用于生成问答对的 LLM 模型（索引类型为 QA 时需要）
+        en_US: LLM model for generating Q&A pairs (required for the QA strategy)
+        zh_Hans: 用于生成问答对的 LLM 模型（选择问答策略时必填）
       type: llm-model-selector
       required: false
       default: ''
@@ -104,8 +104,8 @@ spec:
         en_US: Questions Per Chunk
         zh_Hans: 每块生成问题数
       description:
-        en_US: Number of Q&A pairs to generate per chunk (only used with QA index type)
-        zh_Hans: 每个文本块生成的问答对数量（仅在 QA 索引类型下生效）
+        en_US: Number of Q&A pairs to generate per chunk (only used for the QA strategy)
+        zh_Hans: 每个文本块生成的问答对数量（仅用于问答策略）
       type: integer
       required: false
       default: 1
@@ -119,8 +119,8 @@ spec:
         en_US: Retrieval Preset
         zh_Hans: 检索预设档位
       description:
-        en_US: 'custom: use explicit settings below; balanced: auto hybrid search + context window; high_precision: balanced plus reranking when configured'
-        zh_Hans: 'custom：按下方细项配置；balanced：自动混合检索 + 上下文窗口；high_precision：在 balanced 基础上自动启用已配置的重排序'
+        en_US: Custom uses the settings below. Balanced adds adjacent chunks and tries hybrid search when an embedding model is configured. High Precision also enables configured reranking.
+        zh_Hans: 自定义使用下方设置。均衡增强会补充相邻片段，在配置嵌入模型时尝试混合检索。高精度还会启用已配置的重排序。
       type: select
       required: false
       default: custom
@@ -262,8 +262,8 @@ spec:
         en_US: Context Window
         zh_Hans: 上下文窗口
       description:
-        en_US: 'Number of adjacent chunks to include as context for each hit (0 = disabled). Requires vector store ID-based lookup support.'
-        zh_Hans: '为每个命中 chunk 附加的相邻 chunk 数量（0 = 禁用）。需要向量库支持按 ID 查询。'
+        en_US: 'Number of adjacent chunks to include as context for each hit (0 = disabled).'
+        zh_Hans: '为每个命中片段附加的相邻片段数量（0 = 禁用）。'
       type: integer
       required: false
       default: 0

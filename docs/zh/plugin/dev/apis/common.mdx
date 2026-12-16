@@ -691,11 +691,13 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 
 将向量写入宿主的向量数据库。
 
+LangRAG 纯全文库使用同一接口。写入时传 `vectors=None`、分块正文 `documents` 和每块的 `metadata.file_id`。检索时传 `search_type="full_text"` 和 `query_text` 即可。向量库仍需提供向量。
+
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict[str, Any]] | None = None,
     documents: list[str] | None = None,
@@ -729,7 +731,7 @@ await self.plugin.vector_upsert(
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict[str, Any] | None = None,
     search_type: str = "vector",

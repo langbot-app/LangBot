@@ -102,7 +102,7 @@ async def test_local_storage_bounded_load_accepts_exact_limit_and_rejects_one_mo
 @pytest.mark.asyncio
 async def test_rag_vector_upsert_excludes_deleting_knowledge_bases_and_defaults_metadata():
     persistence = SimpleNamespace(
-        execute_async=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: 'fixture-kb')),
+        execute_async=AsyncMock(return_value=SimpleNamespace(first=lambda: ('fixture-kb', 'legacy'))),
     )
     app = SimpleNamespace(
         workspace_service=SimpleNamespace(

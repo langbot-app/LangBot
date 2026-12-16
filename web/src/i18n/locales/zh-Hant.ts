@@ -1320,6 +1320,7 @@ const zhHant = {
     },
   },
   common: {
+    advancedSettings: '進階設定',
     refresh: '重新整理',
     clickToCopy: '點擊複製',
     finish: '完成',

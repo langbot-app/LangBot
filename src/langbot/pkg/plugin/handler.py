@@ -2359,12 +2359,12 @@ class RuntimeConnectionHandler(handler.Handler):
             ids = data['ids']
             metadata = data.get('metadata')
             documents = data.get('documents')
-            if len(vectors) != len(ids):
+            if vectors is not None and len(vectors) != len(ids):
                 return handler.ActionResponse.error(message='vectors and ids must have same length')
-            if metadata and len(metadata) != len(vectors):
-                return handler.ActionResponse.error(message='metadata must match vectors length')
-            if documents and len(documents) != len(vectors):
-                return handler.ActionResponse.error(message='documents must match vectors length')
+            if metadata is not None and len(metadata) != len(ids):
+                return handler.ActionResponse.error(message='metadata must match ids length')
+            if documents is not None and len(documents) != len(ids):
+                return handler.ActionResponse.error(message='documents must match ids length')
             try:
                 await self.ap.rag_runtime_service.vector_upsert(
                     execution_context,

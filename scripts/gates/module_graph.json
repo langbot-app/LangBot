@@ -535,6 +535,7 @@
         "i18n",
         "persistence",
         "telemetry",
+        "vector",
         "workspace"
       ],
       "legacy_upward_depends_on": [

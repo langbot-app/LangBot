@@ -432,7 +432,7 @@ EXECUTION_OPERATIONS = (
             'ExecutionVectorUpsertInput',
             collection_id=(Text, ...),
             ids=(list[str], ...),
-            vectors=(list[list[float]], ...),
+            vectors=(list[list[float]] | None, ...),
             documents=(list[str] | None, None),
             metadata=(list[Object] | None, None),
         ),

@@ -2293,14 +2293,21 @@
           "type": "array"
         },
         "vectors": {
-          "items": {
-            "items": {
-              "type": "number"
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
             },
-            "type": "array"
-          },
-          "title": "Vectors",
-          "type": "array"
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Vectors"
         },
         "documents": {
           "anyOf": [

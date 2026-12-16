@@ -85,6 +85,10 @@ class SQLiteDatabaseManager(database.BaseDatabaseManager):
         # tenant tables are deferred until the Workspace/account schema is
         # compatible with their foreign keys.
         await manager.create_tables()
+        async with self.engine.begin() as connection:
+            manager.knowledge_full_text_available = await connection.run_sync(
+                alembic_runner.ensure_sqlite_knowledge_fts
+            )
 
     async def checkpoint_after_migration(self) -> None:
         self.ap.logger.info('Completing SQLite startup WAL checkpoint before starting producers...')

@@ -219,6 +219,52 @@ async def test_update_initializes_a_draft_after_required_settings_are_complete()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('response', [TimeoutError(), {'schema': []}, [{'name': 'embedding_model_uuid'}]])
+async def test_text_only_creation_requires_explicit_support_without_changing_vector_creation(response):
+    app = _app()
+    service = KnowledgeService(app)
+    app.plugin_connector.get_rag_creation_schema.side_effect = [response, response]
+    app.rag_mgr.create_knowledge_base.return_value = SimpleNamespace(uuid='kb')
+    data = {'knowledge_engine_plugin_id': 'langbot-team/LangRAG'}
+    with pytest.raises(ValueError, match='text-only support'):
+        await service.create_knowledge_base(CONTEXT, data)
+    app.rag_mgr.create_knowledge_base.assert_not_awaited()
+    data['creation_settings'] = {'embedding_model_uuid': 'model'}
+    assert await service.create_knowledge_base(CONTEXT, data) == 'kb'
+
+
+@pytest.mark.asyncio
+async def test_langrag_draft_uses_optional_schema_and_restores_storage_mode_after_failure():
+    app = _app()
+    draft = {
+        'uuid': 'draft',
+        'knowledge_engine_plugin_id': 'langbot-team/LangRAG',
+        'retrieval_mode': 'legacy',
+        'retrieval_settings': {'search_type': 'vector'},
+        'initialized': False,
+    }
+    service = KnowledgeService(app)
+    app.rag_mgr.get_knowledge_base_details.return_value = draft
+    schema = [{'name': 'embedding_model_uuid', 'required': True}]
+    app.plugin_connector.get_rag_creation_schema.return_value = schema
+    data = {'initialize_engine': True, 'creation_settings': {}, 'retrieval_settings': {'search_type': 'hybrid'}}
+    with pytest.raises(ValueError, match='required'):
+        await service.update_knowledge_base(CONTEXT, 'draft', data)
+    app.persistence_mgr.execute_async.assert_not_awaited()
+
+    schema[0]['required'] = False
+    app.rag_mgr.get_knowledge_base_details.side_effect = [draft, {**draft, 'initialized': True}]
+    app.rag_mgr.load_knowledge_base.return_value = SimpleNamespace(_on_kb_create=AsyncMock(side_effect=RuntimeError))
+    with pytest.raises(RuntimeError):
+        await service.update_knowledge_base(CONTEXT, 'draft', data)
+    initialize, restore = [call.args[0].compile().params for call in app.persistence_mgr.execute_async.await_args_list]
+    assert initialize['retrieval_mode'] == 'full_text'
+    assert initialize['retrieval_settings']['search_type'] == 'full_text'
+    assert restore['retrieval_mode'] == 'legacy' and restore['retrieval_settings'] == draft['retrieval_settings']
+    assert restore['initialized'] is False
+
+
+@pytest.mark.asyncio
 async def test_create_enforces_workspace_knowledge_base_limit():
     app = _app()
     app.instance_config.data = {'system': {'limitation': {'max_knowledge_bases': 2}}}

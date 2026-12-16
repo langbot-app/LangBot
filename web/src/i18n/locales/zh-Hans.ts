@@ -1323,6 +1323,7 @@ const zhHans = {
     },
   },
   common: {
+    advancedSettings: '高级设置',
     refresh: '刷新',
     clickToCopy: '点击复制',
     finish: '完成',
