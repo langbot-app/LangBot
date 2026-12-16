@@ -133,6 +133,8 @@ def _mixed_phase_metrics(suite_dir, phase):
     span, cpu, legacy = window or (None, None, False)
     concurrency = phase.get('http_concurrency')
     peak = concurrency.get('peak_in_flight') if isinstance(concurrency, dict) else None
+    achieved, target = phase.get('achieved_rps'), phase.get('target_rps')
+    ratio = achieved / target if _valid_metric(achieved) and _valid_metric(target) and target > 0 else None
     metrics = {
         'Planned': show(planned),
         'Sent': show(sent),
@@ -143,6 +145,7 @@ def _mixed_phase_metrics(suite_dir, phase):
         'Unknown': show(status.get('unknown', 0)) if counted else 'n/a',
         'Target RPS': show(phase.get('target_rps'), '.2f'),
         'Successful RPS': show(phase.get('achieved_rps'), '.2f'),
+        'Successful RPS / target': show(ratio, '.2%'),
         'Peak HTTP requests in flight': show(peak),
         'Schedule lag P95 (s)': show(phase.get('schedule_lag_p95_seconds'), '.2f'),
         'Drain (s)': show(phase.get('drain_seconds'), '.2f'),
@@ -176,7 +179,9 @@ def _print_mixed_metrics(suite_dir, phases):
 
 def daily_details(workload, budget, gate, suite, profile, mixed, coverage, suite_dir):
     print(f'Workload: `{workload}`. Configured execution guard: {budget:g} seconds.')
-    if workload == 'mixed':
+    if workload == 'mixed' and 'box_groups_verified' in mixed:
+        print(f'Profiled mixload · Box groups verified: {mixed["box_groups_verified"]}.')
+    elif workload == 'mixed':
         print(
             'Configured for one Workspace, three HTTP Bots and separate mock generation endpoints. '
             'The mixed verdict requires Box hostname isolation and measured tool-event overlap.\n'
@@ -200,11 +205,17 @@ def daily_details(workload, budget, gate, suite, profile, mixed, coverage, suite
     if workload == 'mixed':
         _print_mixed_metrics(suite_dir, suite.get('phases', []))
         print(f'Configured mixed-load phases: `{profile.get("phases", "not reported")}`.')
-        print(
-            f'Mixed evidence: {mixed.get("outcome", "missing")}; counts: `{mixed.get("counts", {})}`; '
-            f'Provider requests: `{mixed.get("provider_requests", {})}`; '
-            f'Box tool-event overlap: `{mixed.get("box_tool_event_overlap", "not reported")}`.\n'
-        )
+        if 'box_groups_verified' in mixed:
+            print(
+                f'Mixload delivery floors passed: {mixed.get("delivery_floor_passed")}. '
+                f'Provider stages: {mixed.get("wire_stages")}.'
+            )
+        else:
+            print(
+                f'Mixed evidence: {mixed.get("outcome", "missing")}; counts: `{mixed.get("counts", {})}`; '
+                f'Provider requests: `{mixed.get("provider_requests", {})}`; '
+                f'Box tool-event overlap: `{mixed.get("box_tool_event_overlap", "not reported")}`.\n'
+            )
         for phase in suite.get('phases', []):
             print(
                 f'Phase `{phase.get("name")}`: ledger closeout `{phase.get("ledger_closeout", {}).get("matched", "not reported")}`; '

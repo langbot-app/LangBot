@@ -61,6 +61,7 @@
         },
         "pid_files": {"type": "object", "additionalProperties": {}},
         "containers": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+        "opensandbox_instance": {"$ref": "#/$defs/text"},
         "box_data_root": {"$ref": "#/$defs/text"},
         "service_logs": {
           "type": "object",

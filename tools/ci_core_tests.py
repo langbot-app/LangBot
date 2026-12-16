@@ -382,7 +382,13 @@ def suggest(paths):
             'Check Docker file ownership, explicit delivery and cleanup on a reused Box.',
             'tests/integration/box/test_outbox_export.py',
         )
-    if touches('sdk/src/langbot_plugin/box/opensandbox', 'sdk/tests/box/test_opensandbox'):
+    if touches(
+        'tools/runners/opensandbox_ci.py',
+        '.github/workflows/opensandbox-mixload.yml',
+        'sdk/src/langbot_plugin/box/opensandbox',
+        'sdk/tests/box/test_opensandbox',
+    ):
+        notes.append('Run Daily Endurance with validation_scope=opensandbox_only for SQLite and PostgreSQL mixload.')
         notes.append(
             'Run sdk/tests/box/test_opensandbox*.py with SDK dev dependencies. '
             'On a configured Linux Box, repeat network_plugin with LANGBOT_CORE_NETWORK_BACKEND=opensandbox. '
