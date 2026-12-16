@@ -96,6 +96,53 @@ async def test_active_runner_can_search_and_read_without_changing_automatic_look
     api.call_tool.assert_not_awaited()
 
 
+async def test_large_document_page_keeps_valid_model_json_and_resumes_at_first_omitted_passage():
+    bases = [_base("selected", "retrieve", "list")]
+    models = [ModelResource(model_id="primary")]
+    api = FakeRunnerAPIProxy(models=models, knowledge_bases=bases)
+    rows = [{"chunk_id": str(i), "position": i, "text": "界" * 4096} for i in range(8)]
+
+    async def page(kb_id, *, document_id, offset):
+        return {"document_id": document_id, "items": rows[offset:], "next_offset": None}
+
+    api.read_knowledge_base = page
+    api.retrieve_knowledge.return_value = []
+    ctx = make_context(
+        config={**_config("selected"), "model": {"primary": "primary"}, "box-enabled": False},
+        resources=AgentResources(models=models, knowledge_bases=bases),
+    )
+    loop = await AgentRunAssembler(api, ctx).assemble()
+
+    async def read(offset):
+        args = {"action": "read", "kb_id": "selected", "document_id": "doc", "offset": offset}
+        request = ToolCallRequest.from_raw(
+            {"id": "read", "function": {"name": "knowledge", "arguments": json.dumps(args)}}
+        )
+        outcome = await loop.tool_executor.execute(loop.tool_executor.prepare(request))
+        assert len(outcome.message.content) <= 20000
+        return json.loads(outcome.message.content)
+
+    first = await read(3)
+    assert first["next_offset"] == 7
+    last = await read(first["next_offset"])
+    assert first["items"] + last["items"] == rows[3:]
+    assert last["next_offset"] is None
+
+
+async def test_escaped_passage_continuation_keeps_absolute_character_offset():
+    api = FakeRunnerAPIProxy(knowledge_bases=[_base("a", "retrieve")])
+    text = '"\\\n' * 100
+    api.read_knowledge_base = AsyncMock(
+        return_value={"document_id": "doc", "items": [{"chunk_id": "id", "text": text}], "next_offset": None}
+    )
+    tool = build_knowledge_tool(api, {**_config("a"), "max-tool-result-chars": 240}, set())
+    result = await tool.func(action="read", kb_id="a", chunk_id="id", window=0, text_offset=4096)
+    assert len(json.dumps(result, ensure_ascii=False)) <= 240
+    item = result["items"][0]
+    assert 0 < len(item["text"]) < len(text)
+    assert item["text"] == text[: item["next_text_offset"] - 4096]
+
+
 async def test_retrieve_only_and_older_sdk_keep_search_without_advertising_other_actions():
     api = FakeRunnerAPIProxy(knowledge_bases=[_base("a", "retrieve"), _base("b", "retrieve")])
     api.retrieve_knowledge.side_effect = [RuntimeError("private provider details"), [{"id": "hit", "content": "ok"}]]

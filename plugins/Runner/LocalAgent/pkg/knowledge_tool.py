@@ -7,9 +7,42 @@ from typing import Any
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
 
-from pkg.config import get_knowledge_base_ids, get_rerank_config, get_retrieval_top_k
-from pkg.model_calling import is_deadline_exceeded_error
+from pkg.config import get_knowledge_base_ids, get_max_tool_result_chars, get_rerank_config, get_retrieval_top_k
+from pkg.model_calling import is_deadline_exceeded_error, serialize_tool_result_content
 from pkg.rag import retrieve_rag_chunks
+
+
+def _fit_page(page: dict, selection: dict, budget: int) -> dict:
+    """Keep valid JSON and resumable source offsets before the generic text truncation step."""
+    if len(serialize_tool_result_content(page)) <= budget:
+        return page
+    items = page["items"]
+    if "document_id" in selection:
+        # A document offset counts returned passages, not the requested limit.
+        for count in range(len(items) - 1, 0, -1):
+            page = {**page, "items": items[:count], "next_offset": selection.get("offset", 0) + count}
+            if len(serialize_tool_result_content(page)) <= budget:
+                return page
+
+    # Keep the anchor and both sides of a window. JSON escaping can expand even a single passage.
+    items = page["items"]
+    low, high = 1, max((len(item["text"]) for item in items), default=0)
+    fitted = None
+    while low <= high:
+        size = (low + high) // 2
+        clipped = [
+            {**item, "text": item["text"][:size], "next_text_offset": selection.get("text_offset", 0) + size}
+            if len(item["text"]) > size
+            else item
+            for item in items
+        ]
+        candidate = {**page, "items": clipped}
+        if len(serialize_tool_result_content(candidate)) <= budget:
+            fitted = candidate
+            low = size + 1
+        else:
+            high = size - 1
+    return fitted or {"error": "Page exceeds tool budget. Reduce window or increase max-tool-result-chars."}
 
 
 def build_knowledge_tool(api: RunnerAPIProxy, config: dict[str, Any], existing: set[str]) -> LLMTool | None:
@@ -123,7 +156,8 @@ def build_knowledge_tool(api: RunnerAPIProxy, config: dict[str, Any], existing: 
         if args.get("text_offset") and args.get("window", 1) != 0:
             return {"error": "Set window=0 to continue a single passage."}
         try:
-            return await read(kb_id, **args)
+            page = await read(kb_id, **args)
+            return _fit_page(page, args, get_max_tool_result_chars(config))
         except Exception as exc:
             if is_deadline_exceeded_error(exc):
                 raise
