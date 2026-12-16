@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ApiRespBoxStatus } from '@/app/infra/entities/api';
 import { httpClient } from '@/app/infra/http/HttpClient';
@@ -23,23 +23,26 @@ export function useBoxStatus(refreshMs = 30_000) {
   const [status, setStatus] = useState<ApiRespBoxStatus | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const sequence = useRef(0);
   const refresh = useCallback(async () => {
+    const reqId = ++sequence.current;
     try {
       const data = await httpClient.getBoxStatus();
-      setStatus(data);
+      if (reqId === sequence.current) setStatus(data);
     } catch {
-      // Keep last-known status; the dashboard polls separately so a
-      // transient failure here should not blank the UI for sandbox
-      // consumers.
+      if (reqId === sequence.current) setStatus(null);
     } finally {
-      setLoading(false);
+      if (reqId === sequence.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void refresh();
     const id = setInterval(() => void refresh(), refreshMs);
-    return () => clearInterval(id);
+    return () => {
+      sequence.current++;
+      clearInterval(id);
+    };
   }, [refresh, refreshMs]);
 
   const available = status?.available === true;
@@ -48,7 +51,7 @@ export function useBoxStatus(refreshMs = 30_000) {
     ? null
     : disabled
       ? 'boxDisabled'
-      : status
+      : !loading
         ? 'boxUnavailable'
         : null;
   // Specific reason from the backend (e.g.

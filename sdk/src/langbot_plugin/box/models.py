@@ -425,6 +425,8 @@ class BoxSpec(pydantic.BaseModel):
     timeout_sec: int = 30
     network: BoxNetworkMode = BoxNetworkMode.OFF
     session_id: str
+    # Only conditional CREATE_SESSION requests carry this field on the wire.
+    recover_from_generation: str | None = pydantic.Field(default=None, min_length=1, exclude=True)
     # Bound executions must target one Runtime incarnation, never auto-create.
     expected_session_generation: str | None = pydantic.Field(default=None, min_length=1)
     preserve_existing: bool = False

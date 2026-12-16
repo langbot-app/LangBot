@@ -1,0 +1,160 @@
+import asyncio
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from langbot_plugin.box.errors import (
+    BoxExecutionOutcomeUnknownError,
+    BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
+    BoxValidationError,
+)
+from langbot_plugin.box.models import BoxExecutionStatus
+from langbot_plugin.box.runtime import BoxRuntime
+
+from langbot.pkg.box.runner import RunnerBoxService
+from langbot.pkg.box.service import BoxService
+from tests.utils.box import BOX_CONTEXT, FakeBackend, InProcessBoxRuntimeClient, make_app, make_query
+
+
+@pytest.fixture
+async def siblings():
+    logger = Mock()
+    backend = FakeBackend(logger)
+    backend.name = 'docker'
+    runtime = BoxRuntime(logger, backends=[backend])
+    service = BoxService(make_app(logger), client=InProcessBoxRuntimeClient(logger, runtime))
+    await service.initialize()
+    try:
+        runner = RunnerBoxService(service)
+        a, b = make_query(1), make_query(2)
+        for query in (a, b):
+            item = await runner.acquire(BOX_CONTEXT, {'reuse_key': 'shared'})
+            object.__setattr__(query, '_box_binding', None)
+            await runner.bind(BOX_CONTEXT, query, str(query.query_id), item['id'])
+        execute = backend.exec
+
+        async def timeout(session, spec):
+            result = await execute(session, spec)
+            if spec.cmd == 'slow':
+                return result.model_copy(update={'status': BoxExecutionStatus.TIMED_OUT})
+            return result
+
+        backend.exec = timeout
+        yield service, backend, runtime, a, b
+    finally:
+        await service.shutdown()
+
+
+async def test_sibling_timeout_recovery(siblings):
+    service, backend, runtime, a, b = siblings
+    assert (await service.execute_tool({'command': 'slow'}, a))['status'] == 'timed_out'
+    async with a._box_binding.lock:
+        results = await asyncio.wait_for(asyncio.gather(*(
+            service.execute_tool({'command': 'next'}, query) for query in (a, b, b)
+        )), 2)
+    assert all(r['ok'] for r in results)
+    assert a._box_binding.session_generation == b._box_binding.session_generation
+    assert len(backend.start_calls) == 2 and len(backend.exec_calls) == 4
+    await runtime.delete_session(b._box_binding.session_id)
+    with pytest.raises(BoxSessionNotFoundError):
+        await service.execute_tool({'command': 'deleted'}, b)
+
+
+async def test_close_during_recovery(siblings):
+    service, backend, _, a, _ = siblings
+    await service.execute_tool({'command': 'slow'}, a)
+    old = a._box_binding.session_generation
+    create = service.create_session
+
+    async def close(*args, **kwargs):
+        result = await create(*args, **kwargs)
+        a._box_binding.outputs.closed = True
+        return result
+
+    service.create_session = close
+    with pytest.raises(BoxValidationError):
+        await service.execute_tool({'command': 'closed'}, a)
+    assert a._box_binding.session_generation == old and len(backend.exec_calls) == 1
+
+
+async def test_cleanup_defers_cancellation(siblings):
+    service, _, _, a, _ = siblings
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def cleanup(*args, **kwargs):
+        started.set()
+        await release.wait()
+
+    service.client.cleanup_run_files = cleanup
+    task = asyncio.create_task(service.cleanup_run_files(a))
+    await started.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.parametrize('stage', ['_verify_cloud_runtime', '_sync_runtime_max_sessions'])
+async def test_disconnect_during_reconnect(siblings, monkeypatch, stage):
+    service, *_ = siblings
+    connector = Mock(reconnect=AsyncMock())
+    monkeypatch.setattr(asyncio, 'sleep', AsyncMock())
+
+    async def interrupt(*args):
+        if connector.reconnect.await_count == 1:
+            await service._on_runtime_disconnect(connector)
+            assert not service._available
+
+    monkeypatch.setattr(service, stage, interrupt)
+    await service._on_runtime_disconnect(connector)
+    await service._reconnect_task
+    assert connector.reconnect.await_count == 2 and service._available
+
+
+@pytest.mark.parametrize('error', [
+    BoxExecutionOutcomeUnknownError('lost response'),
+    BoxSessionRetiredByTimeoutError('other generation', retired_generation='unrelated'),
+])
+async def test_unconfirmed_retirement_never_replays(siblings, error):
+    service, _, _, a, _ = siblings
+    service.client.execute = AsyncMock(side_effect=error)
+    service.create_session = AsyncMock()
+    with pytest.raises(type(error)) as raised:
+        await service.execute_tool({'command': 'once'}, a)
+    assert raised.value is error
+    service.client.execute.assert_awaited_once()
+    service.create_session.assert_not_awaited()
+
+
+async def test_backend_reply_cannot_repopulate_cache_after_disconnect(siblings):
+    service, *_ = siblings
+    connector = Mock(reconnect=AsyncMock())
+
+    async def stale_info():
+        await service._on_runtime_disconnect(connector)
+        return {'available': True, 'name': 'old'}
+
+    service.client.get_backend_info = stale_info
+    assert not (await service.get_backend_status())['available']
+    assert service._runtime_backend_info is None
+
+
+async def test_concurrent_max_sessions_updates_cannot_lower_limit(siblings):
+    service, *_ = siblings
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def init(config):
+        started.set()
+        await release.wait()
+
+    service.client.init = AsyncMock(side_effect=init)
+    high = asyncio.create_task(service._sync_runtime_max_sessions(256))
+    await asyncio.wait_for(started.wait(), 2)
+    low = asyncio.create_task(service._sync_runtime_max_sessions(128))
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(high, low)
+    service.client.init.assert_awaited_once()
+    assert service._runtime_max_sessions == 256

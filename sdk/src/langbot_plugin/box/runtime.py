@@ -52,6 +52,7 @@ from .managed_recovery import ManagedSandboxRecovery
 from .managed_files import ManagedFiles, QUOTA_MB
 from .nsjail_backend import NsjailBackend
 from .opensandbox_backend import OpenSandboxBackend
+from .timeout_retirement import TimeoutRetirementRegistry
 from .async_utils import (
     await_shielded_deferred_cancel,
     await_shielded_background_detach,
@@ -68,6 +69,7 @@ from .errors import (
     BoxReadinessError,
     BoxSessionConflictError,
     BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
     BoxRuntimeUnavailableError,
     BoxValidationError,
 )
@@ -189,6 +191,8 @@ class _RuntimeSession:
     lock: asyncio.Lock
     backend: BaseSandboxBackend | None = None
     workspace_key: tuple[str, str] | None = None
+    placement_generation: int | None = None
+    timed_out: bool = False
     managed_processes: dict[str, _ManagedProcess] = dataclasses.field(
         default_factory=dict
     )
@@ -392,6 +396,7 @@ class BoxRuntime:
         self._initialized_backends: set[str] = set()
         self._can_cleanup_orphans = False
         self._sessions: dict[str, _RuntimeSession] = {}
+        self._timeout_retirements = TimeoutRetirementRegistry()
         self._expirable_session_ids: set[str] = set()
         self._managed_process_session_ids: set[str] = set()
         self._session_ids_by_workspace: dict[tuple[str, str], set[str]] = {}
@@ -1891,6 +1896,8 @@ done
                 else:
                     session.liveness_checked_at = None
                 if result.status == BoxExecutionStatus.TIMED_OUT:
+                    # A concurrent explicit delete takes precedence over timeout.
+                    session.timed_out = not session.closing
                     # Fence queued callers before releasing the execution lock.
                     session.closing = True
             self.logger.info(
@@ -2699,6 +2706,10 @@ done
                 await before_delete()
             cleanup_task: asyncio.Task[None] | None
             async with self._lock:
+                self._timeout_retirements.discard(session_id)
+                retiring = self._closing_sessions.get(session_id) or self._sessions.get(session_id)
+                if retiring is not None:
+                    retiring.timed_out = False
                 cleanup_task = self._closing_session_tasks.get(session_id)
                 if cleanup_task is None and session_id not in self._sessions:
                     raise BoxSessionNotFoundError(f"session {session_id} not found")
@@ -4149,6 +4160,10 @@ done
             if context is not None
             else None
         )
+        placement = context.placement_generation if context else None
+        recovery = spec.recover_from_generation
+        if recovery is not None and (not register_turn or spec.expected_session_generation is not None):
+            raise BoxValidationError("Timeout recovery requires a conditional session create")
         operation_lock = await self._get_session_operation_lock(spec.session_id)
 
         async with contextlib.AsyncExitStack() as operation:
@@ -4173,18 +4188,31 @@ done
                             )
                         self._require_admission_locked(action_context)
 
-                    if spec.expected_session_generation is not None:
-                        bound = self._sessions.get(spec.session_id)
+                    bound = self._sessions.get(spec.session_id)
+                    expected = spec.expected_session_generation
+                    retirement = self._timeout_retirements.match(
+                        workspace_key, placement, spec.session_id, recovery or expected
+                    )
+                    if recovery is not None:
                         if (
-                            bound is None
-                            or bound.closing
-                            or bound.info.session_generation
-                            != spec.expected_session_generation
-                            or spec.session_id in self._closing_session_tasks
+                            retirement is None
+                            or (bound is not None and bound.closing)
+                            or retirement.successor_generation != (bound.info.session_generation if bound else None)
+                            or (spec.backend is not None and retirement.backend_name != spec.backend)
+                            or retirement.sandbox_config_revision != spec.sandbox_config_revision
                         ):
-                            raise BoxSessionNotFoundError(
-                                "Bound Box generation is no longer available; start a new run and explicitly acquire a Box"
+                            raise BoxSessionNotFoundError("Box timeout recovery generation is no longer available")
+                    if expected is not None and (
+                        bound is None or bound.closing or bound.info.session_generation != expected
+                        or spec.session_id in self._closing_session_tasks
+                    ):
+                        if track_active_exec and retirement is not None:
+                            raise BoxSessionRetiredByTimeoutError(
+                                "Bound Box generation retired after command timeout", retired_generation=expected
                             )
+                        raise BoxSessionNotFoundError(
+                            "Bound Box generation is no longer available; start a new run and explicitly acquire a Box"
+                        )
                     cleanup_task = self._closing_session_tasks.get(spec.session_id)
                     if cleanup_task is None:
                         existing = self._sessions.get(spec.session_id)
@@ -4221,7 +4249,8 @@ done
                         ):
                             if (
                                 spec.preserve_existing
-                                or spec.expected_session_generation is not None
+                                or expected is not None
+                                or recovery is not None
                             ):
                                 raise BoxSessionConflictError(
                                     "Bound Box E2B configuration changed; acquire a new Box"
@@ -4524,6 +4553,7 @@ done
                             backend=backend,
                             lock=asyncio.Lock(),
                             workspace_key=workspace_key,
+                            placement_generation=placement,
                             recovery_owner=recovery_owner,
                             managed_turns=(
                                 {spec.managed_turn_id}
@@ -4595,6 +4625,10 @@ done
                                 self._shutdown_in_progress
                                 or admission_error is not None
                             )
+                            if recovery is not None:
+                                retirement.successor_generation = info.session_generation
+                            else:
+                                self._timeout_retirements.discard(spec.session_id)
                             self._sessions[spec.session_id] = runtime_session
                             self.event_counts.add(
                                 f"session.started.{runtime_session.info.credential_source}"
@@ -5017,6 +5051,7 @@ done
         if closing_task is not None:
             return closing_task
 
+        self._timeout_retirements.discard(session_id)
         runtime_session = self._sessions.pop(session_id, None)
         if runtime_session is not None:
             self.event_counts.add(
@@ -5129,7 +5164,17 @@ done
             current_task = asyncio.current_task()
             async with self._lock:
                 if self._closing_session_tasks.get(session_id) is current_task:
+                    if (cleaned_up and runtime_session.timed_out
+                            and runtime_session.workspace_key is not None
+                            and runtime_session.placement_generation is not None):
+                        self._timeout_retirements.record(
+                            runtime_session.workspace_key, runtime_session.placement_generation,
+                            session_id, runtime_session.info.session_generation,
+                            backend_name=runtime_session.info.backend_name,
+                            sandbox_config_revision=runtime_session.sandbox_config_revision,
+                        )
                     if not cleaned_up:
+                        runtime_session.timed_out = False
                         # Retain the fence and resources for the next acquire/delete.
                         self._sessions[session_id] = runtime_session
                         if (
@@ -5347,6 +5392,9 @@ done
         result = info.model_dump(mode="json")
         result["host_path"] = None
         session = self._sessions.get(info.session_id)
+        result["timeout_recovery_supported"] = True
+        if session and session.sandbox_config_revision is not None:
+            result["sandbox_config_revision"] = session.sandbox_config_revision
         if session and session.managed_turns is not None and self.managed_turn_release:
             result["managed_turn_supported"] = True
         result["status"] = (

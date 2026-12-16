@@ -363,3 +363,41 @@ async def test_only_a_passive_managed_binding_can_skip_run_file_cleanup(activity
     }[activity]
     await turn.finish(runtime)
     assert not runtime.holders
+
+
+@pytest.mark.parametrize('cancel,finish_first', [(True, False), (True, True), (False, True)])
+async def test_managed_late_receipt(cancel, finish_first):
+    from langbot_plugin.box.errors import BoxValidationError
+    from langbot.pkg.box.managed_turn import ManagedBoxTurn
+    from langbot.pkg.box.runner import acquire_run_session
+
+    client = ManagedRuntime()
+    turn = ManagedBoxTurn('run', object())
+    registered, reply = asyncio.Event(), asyncio.Event()
+
+    async def create(*args, **kwargs):
+        result = await client.acquire(*args, **kwargs)
+        registered.set()
+        await reply.wait()
+        return result
+
+    box = SimpleNamespace(client=client, create_session=create)
+    query = SimpleNamespace(_managed_box_turn=turn)
+    task = asyncio.create_task(acquire_run_session(box, None, query, {}, 'e2b'))
+    await registered.wait()
+    if cancel:
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+    try:
+        if finish_first:
+            await asyncio.wait_for(turn.finish(client), 1)
+    finally:
+        reply.set()
+    with pytest.raises(asyncio.CancelledError if cancel else BoxValidationError):
+        await task
+    if not finish_first:
+        assert turn.receipts == {('global', 'g1', turn.id)}
+        await turn.finish(client)
+    assert not client.holders and not turn.receipts
+    assert client.calls == [('acquire', turn.id), ('finish', turn.id)]

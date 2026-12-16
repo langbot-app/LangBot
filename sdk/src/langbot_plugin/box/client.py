@@ -721,6 +721,8 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         self, spec: BoxSpec, action_context: ActionContext | None = None
     ) -> dict:
         data = spec.model_dump(mode="json")
+        if spec.recover_from_generation is not None:
+            data["recover_from_generation"] = spec.recover_from_generation
         # Older peers reject unknown spec fields; only an opted-in create carries this ID.
         if spec.managed_turn_id and self._managed_turn_release:
             data["managed_turn_id"] = spec.managed_turn_id

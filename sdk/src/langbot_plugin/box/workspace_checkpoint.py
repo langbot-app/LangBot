@@ -247,15 +247,25 @@ def capture_page(root, known, limit, quota, max_entries, frozen=None):
         pending = (
             frozen or json.dumps([entries, identities], separators=(",", ":")).encode()
         )
-    elif frozen is not None:
+    if frozen is not None:
         # Recheck the recorded directories (including the root) as well as files: an added
         # path, rename, chmod or rewrite between pages invalidates the snapshot. No rehash.
-        paths = [root, *(root / entry["path"] for entry in entries)]
-        if any(
-            _identity(path.lstat()) != expected
-            for path, expected in zip(paths, identities)
-        ):
-            raise ValueError("The workspace changed between checkpoint pages")
+        children = {root: set()}
+        paths = [root]
+        for entry in entries:
+            path = root / entry["path"]
+            paths.append(path)
+            children[path.parent].add(path.name)
+            if entry["kind"] == "directory":
+                children[path] = set()
+        try:
+            for path, expected in zip(paths, identities):
+                if _identity(path.lstat()) != expected or (
+                    path in children and set(os.listdir(path)) != children[path]
+                ):
+                    raise ValueError("The workspace changed between checkpoint pages")
+        except OSError as exc:
+            raise ValueError("The workspace changed between checkpoint pages") from exc
     return encode(entries, page, limit), pending
 
 

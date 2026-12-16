@@ -2528,3 +2528,39 @@ async def test_runtime_facts_collect_counters_from_every_backend_instance(
 
     facts = await runtime.get_runtime_facts()
     assert facts["backend_counters"] == {"command.success": 1, "resume.connected": 1}
+
+
+@pytest.mark.parametrize("invalidate", ["delete", "replace", "placement", "none"])
+async def test_timeout_retirement_successor(logger, invalidate):
+    from langbot_plugin.box.errors import BoxSessionRetiredByTimeoutError
+
+    backend = FakeBackend(logger)
+    runtime = BoxRuntime(logger, backends=[backend])
+    first = await runtime.create_session(_make_spec(), action_context=_CTX)
+    old = first["session_generation"]
+    bound = _make_spec(expected_session_generation=old)
+    backend.exec_status = BoxExecutionStatus.TIMED_OUT
+    await runtime.execute(bound, action_context=_CTX)
+    if invalidate == "delete":
+        with pytest.raises(BoxSessionNotFoundError):
+            await runtime.delete_session("s1")
+    elif invalidate == "replace":
+        await runtime.create_session(_make_spec(), action_context=_CTX)
+    elif invalidate == "placement":
+        newer = _CTX.model_copy(update={"placement_generation": 2})
+        with pytest.raises(BoxSessionNotFoundError):
+            await runtime.execute(bound, action_context=newer)
+    recovery = _make_spec(recover_from_generation=old)
+    if invalidate != "none":
+        with pytest.raises(BoxSessionNotFoundError):
+            await runtime.create_session(recovery, action_context=_CTX)
+        return
+    for _ in range(2):
+        with pytest.raises(BoxSessionRetiredByTimeoutError) as caught:
+            await runtime.execute(bound, action_context=_CTX)
+        assert caught.value.retired_generation == old
+        a, b = await asyncio.gather(
+            *(runtime.create_session(recovery, action_context=_CTX) for _ in range(2))
+        )
+        assert a["session_generation"] == b["session_generation"] != old
+    assert backend.started_sessions == 2
