@@ -58,6 +58,7 @@ HTML_MEDIA = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 LINK = re.compile(r'\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+HTML_ANCHOR = re.compile(r'</?a\b[^>]*>', re.IGNORECASE)
 JSX_TAG = re.compile(r'</?([A-Z][A-Za-z0-9_.]*)(?:\s[^>]*)?/?>')
 ACCORDION_TITLE = re.compile(r'<Accordion\s+[^>]*title="([^"]+)"[^>]*>', re.IGNORECASE)
 IMPORT_EXPORT = re.compile(
@@ -103,6 +104,8 @@ def clean_body(body: str) -> str:
     body = HTML_MEDIA.sub('', body)
     body = IMAGE_LINK.sub('', body)
     body = IMAGE.sub('', body)
+    # Keep the text of HTML anchors but drop the tags, whose hrefs often point at images.
+    body = HTML_ANCHOR.sub('', body)
     body = strip_jsx(body)
 
     lines: list[str] = []

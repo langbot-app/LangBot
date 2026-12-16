@@ -449,6 +449,7 @@ Treat the global API key, JWT secret, database credentials, S3 credentials, emai
 ### Databases and vector stores
 - `database.use` selects SQLite or PostgreSQL. A non-empty `database.postgresql.url` overrides the structured connection fields and preserves TLS/query options.
 - PostgreSQL pool and timeout settings bound shared runtime resources. `database.cloud_migration.operator_dsn_env` names the environment variable containing the operator-only migration DSN; keep that role separate from the runtime role.
+- Set `vdb.use: none` to disable vector storage for the instance. Text-only LangRAG uses SQLite FTS5 or a PostgreSQL GIN index. Keep the existing backend if any knowledge base or plugin still uses vectors.
 - `vdb.use` selects the vector backend. Configure only the selected backend. `runtime_cache_limit` bounds process-local collection/index handles.
 - SeekDB, Milvus and Valkey Search are optional dependencies that neither the default installation nor the default image includes. For `vdb.use: seekdb` / `milvus` / `valkey_search`, run `lbctl install --extra seekdb` (or `milvus`, `valkey`) for the one-line (lbctl native) install, `uv sync --extra seekdb` (or `milvus`, `valkey`) for a source deployment, `uvx --from 'langbot[seekdb]@latest' langbot` (or `[milvus]`, `[valkey]`) for a package deployment, and switch the `langbot` service to the matching image tag for Docker/Kubernetes, such as `rockchin/langbot:latest-seekdb`, `latest-milvus` or `latest-valkey`. Chroma, Qdrant and pgvector need nothing extra.
 - `vdb.pgvector.use_business_database` reuses `database.postgresql`; `allowed_dimensions` controls the partial ANN indexes created by release migrations.
@@ -484,6 +485,7 @@ Convert a nested key to uppercase and join levels with double underscores:
 - `MCP__STDIO__ENABLED` → `mcp.stdio.enabled`
 - `BOX__DEFAULT_MEMORY_MB` → `box.default_memory_mb`
 At startup, LangBot applies these overrides and writes the resulting configuration to `data/config.yaml`.
+For SQLite, `DATABASE__SQLITE__EXPERIMENTAL_WRITE_QUEUE` accepts `split` (separate status queue), `artifact_ledger` (Artifact and Ledger only), `true` (shared queue), or `false` (off), regardless of the previous YAML value. To change a persisted mode, set a new override or remove it and edit the YAML; removing the variable alone keeps the last saved mode.
 In Docker deployments, set unified `BOX__*` variables on the `langbot` service. LangBot sends Box configuration to `langbot_box` through INIT RPC; variables set directly on `langbot_box` are not read.
 
 ## Optional telemetry

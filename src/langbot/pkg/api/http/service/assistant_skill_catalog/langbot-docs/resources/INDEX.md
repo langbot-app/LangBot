@@ -18,13 +18,13 @@ resources/
 ## Sections
 
 - `articles/` — 17 pages
-- `deploy/` — 14 pages
+- `deploy/` — 15 pages
 - `develop/` — 5 pages
 - `enterprise/` — 4 pages
 - `insight/` — 6 pages
 - `plugin/` — 29 pages
 - `recipes/` — 141 pages
-- `usage/` — 40 pages
+- `usage/` — 42 pages
 - `workshop/` — 7 pages
 
 ## articles
@@ -56,6 +56,7 @@ resources/
 - `deploy/langbot/manual.txt` — Manual Deployment
 - `deploy/langbot/one-click/1panel.txt` — 1Panel Deployment
 - `deploy/langbot/one-click/bt.txt` — aaPanel Deployment
+- `deploy/langbot/one-click/fnos.txt` — fnOS Deployment
 - `deploy/langbot/one-line.txt` — One-Line Install (Recommended)
 - `deploy/langbot/package.txt` — Deploy with Package Manager
 - `deploy/lbctl.txt` — Manage LangBot with lbctl
@@ -272,6 +273,7 @@ resources/
 - `usage/pipelines/coze.txt` — Integrating Coze API
 - `usage/pipelines/deerflow.txt` — Using DeerFlow with LangBot
 - `usage/pipelines/dify.txt` — Using Dify with LangBot
+- `usage/pipelines/katonic.txt` — Using Katonic with LangBot
 - `usage/pipelines/langflow.txt` — Using Langflow with LangBot
 - `usage/pipelines/n8n.txt` — Using n8n with LangBot
 - `usage/pipelines/readme.txt` — Chat
@@ -300,6 +302,7 @@ resources/
 - `usage/platforms/wecom/wecomcs.txt` — WeCom Customer Service
 - `usage/platforms/whatsapp.txt` — WhatsApp
 - `usage/platforms/wxoa.txt` — WeChat Official Account
+- `usage/platforms/zalo.txt` — Zalo Bot
 - `usage/sandbox/config.txt` — Sandbox Configuration
 - `usage/sandbox/readme.txt` — Sandbox
 - `usage/sandbox/runtime-relationships.txt` — Runtimes and Extensions

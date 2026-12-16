@@ -1,0 +1,52 @@
+# Using Katonic with LangBot
+
+> Use an agent built on Katonic as the runner of a LangBot pipeline, through the Katonic Agent plugin.
+
+Katonic (https://www.katonic.ai) is an enterprise AI agent platform that runs on the customer's own infrastructure. Agents are built, governed and published on Katonic: the model, tools, knowledge and guardrails all stay on the Katonic side.
+LangBot can use a published Katonic agent as a runner through the Katonic Agent (https://space.langbot.app/market/katonic/KatonicAgent) plugin. The plugin is open source under the Apache 2.0 licence: katonic-dev/langbot-katonic-agent (https://github.com/katonic-dev/langbot-katonic-agent).
+Unlike the runners built into LangBot, this one is added by a plugin. It requires LangBot 4.12.2 or later.
+
+## Installing the Plugin
+Open the LangBot WebUI, go to the extensions page, search for `Katonic Agent` in the marketplace and install it. The plugin asks for no LangBot permissions.
+
+## Getting the Values from Katonic
+1. In Katonic, publish the agent you want to use and copy its ID.
+2. In the Katonic Developer Hub, create an API key with the `Chat` scope. The agent must be one the key's owner is allowed to use.
+3. Note the address of your Katonic platform, for example `https://katonic.example.com`.
+- The `Katonic URL` must start with `http://` or `https://`, and LangBot must be able to reach it.
+- If your Katonic platform uses a certificate from a private authority, either add that authority to the LangBot container or switch off `Verify the Katonic TLS certificate` for testing only.
+
+## Configuring LangBot
+Open the LangBot WebUI page, add a new pipeline or switch to the `AI Capabilities` configuration page in an existing pipeline.
+1. Select `Katonic` in `Runner`.
+2. In the runner configuration items, fill in:
+   - `Katonic URL`: The address of your Katonic platform.
+   - `Katonic API key`: The key with the `Chat` scope.
+   - `Agent ID`: The ID of the published agent.
+   - `Keep one Katonic conversation per chat`: When enabled, the plugin sends the Katonic conversation ID with each later message from the same chat. Enabled by default.
+   - `Timeout (seconds)`: How long to wait for the agent's answer, default `120`.
+   - `Verify the Katonic TLS certificate`: Enabled by default.
+3. Click `Save` to complete the configuration.
+To serve several Katonic agents, create one pipeline for each agent and bind each to a bot.
+
+## How It Works
+For each message, the runner calls `POST {Katonic URL}/public/v1/chat` with the agent ID and the message text, and returns the agent's answer to the chat. The agent runs on Katonic exactly as it does in Katonic's own chat, including its guardrails.
+
+## Limitations
+- Text only. Images, voice messages and files are not sent to Katonic.
+- The answer is returned whole, not streamed.
+- All chat users reach Katonic as the owner of the API key.
+
+## Frequently Asked Questions
+
+### The run fails with "Invalid or expired API key"
+The key is wrong, revoked or expired. Create a new key in the Katonic Developer Hub.
+
+### The run fails with a 403 error
+The key does not have the `Chat` scope, or its owner is not allowed to use the agent.
+
+### The run fails with "Agent not found"
+The agent ID is wrong, or the agent has not been published.
+
+### The run fails because Katonic could not be reached
+LangBot has no network path to the `Katonic URL`. If both run in Docker, see Network Configuration Details.
