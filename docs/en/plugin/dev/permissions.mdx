@@ -100,7 +100,7 @@ Capabilities come in two kinds. **Plugin-only** capabilities mean something only
 | `models.invoke` | `invoke_llm`, `invoke_llm_with_usage`, `invoke_llm_stream`, `invoke_llm_stream_events`, `invoke_embedding`, `invoke_rerank` | `runtime.operate` | Consumes model provider quota | Plugin-only |
 | `storage.plugin` | `get/set/delete_plugin_storage`, `get_plugin_storage_keys` | `resource.manage` | Writes the plugin's own storage | Plugin-only |
 | `storage.workspace` | `get/set/delete_workspace_storage`, `get_workspace_storage_keys` | `resource.manage` | Writes storage shared by all plugins | Plugin-only |
-| `knowledge.read` | `list_knowledge_bases`, `retrieve_knowledge`, `get_knowledge_file_stream` | `resource.view` | Reads knowledge bases | Same as `knowledge.base.list`, `knowledge.base.retrieve` |
+| `knowledge.read` | `list_knowledge_bases`, `retrieve_knowledge`, `read_knowledge_base`, `get_knowledge_file_stream` | `resource.view` | Reads knowledge bases | Same as `knowledge.base.list`, `knowledge.base.retrieve` |
 | `knowledge.vector` | `vector_upsert`, `vector_search`, `vector_delete`, `vector_list` | `resource.manage` | Writes vector stores | Plugin-only |
 | `knowledge.parser` | `list_parsers`, `invoke_parser` | `runtime.operate` | Runs document parsers | Plugin-only |
 | `config.read` | `get_config_file` | `resource.view` | Reads uploaded config files | Plugin-only |

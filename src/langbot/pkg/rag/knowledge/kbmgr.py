@@ -658,6 +658,14 @@ class RuntimeKnowledgeBase(KnowledgeBaseInterface):
                 entries.append(r)
         return entries
 
+    async def read_passages(self, execution_context: ExecutionContext, **selection) -> dict:
+        await self._assert_execution_context(execution_context)
+        if self.knowledge_base_entity.retrieval_mode != 'full_text':
+            raise ValueError('Ordered passage reading is unavailable for this knowledge base; use search instead')
+        return await self.ap.rag_runtime_service.text_store.read_passages(
+            execution_context, self.get_uuid(), **selection
+        )
+
     @usage.observe_runtime('kb.file.delete')
     async def delete_file(self, execution_context: ExecutionContext, file_id: str):
         await self._assert_execution_context(execution_context)

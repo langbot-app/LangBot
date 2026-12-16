@@ -1877,6 +1877,30 @@ class TestQueryEntryAdapterParams:
     """Tests for params handling in Query entry adapter."""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize('available,granted', [(True, True), (True, False), (False, True)])
+    async def test_agentic_rag_skips_only_automatic_search_when_callable(self, clean_agent_state, available, granted):
+        connector = FakePluginConnector(results=[{'type': 'run.completed', 'data': {'finish_reason': 'stop'}}])
+        ap = FakeApplication(connector, clean_agent_state)
+        orchestrator = AgentRunOrchestrator(ap, FakeRegistry(make_descriptor()))
+        query = make_query()
+        query.variables['_knowledge_base_uuids'] = ['kb_001']
+        query.variables['_host_query_knowledge_available'] = available
+        query.variables['_skip_automatic_knowledge_retrieval'] = True
+        if granted:
+            query.use_funcs[0].name = 'query_knowledge'
+            query.variables['_host_tool_source_refs']['query_knowledge'] = {
+                'source': 'plugin',
+                'source_id': 'langbot-team/AgenticRAG',
+            }
+
+        _ = [message async for message in orchestrator.run_from_query(query)]
+
+        context = connector.contexts[0]
+        assert context['config']['knowledge-bases'] == ([] if available and granted else ['kb_001'])
+        assert query.variables['_knowledge_base_uuids'] == ['kb_001']
+        assert [kb['kb_id'] for kb in context['resources']['knowledge_bases']] == ['kb_001']
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize('automatic_kbs', [['kb_001'], []], ids=['documents-only', 'disabled'])
     async def test_preprocessed_auto_retrieval_keeps_explicit_resource_grants(self, clean_agent_state, automatic_kbs):
         connector = FakePluginConnector(results=[{'type': 'run.completed', 'data': {'finish_reason': 'stop'}}])
