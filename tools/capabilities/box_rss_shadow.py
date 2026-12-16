@@ -25,7 +25,8 @@ def _identity(row):
     return pair
 
 
-def _measure(directory: Path):
+def measure_box_rss(directory: Path):
+    """Measure one phase even if no comparable earlier Daily is available."""
     samples = _read_jsonl(directory / 'box-rss.jsonl')
     # The observer surrounds the traffic subprocess. Use its actual load
     # clock, including drain, to exclude startup and cooldown samples.
@@ -33,16 +34,21 @@ def _measure(directory: Path):
     start = reference[0]['time'] - reference[0]['elapsed']
     duration = json.loads((directory / 'summary.json').read_text())['load_elapsed_seconds']
     identities = set()
+    coarse_peak = 0
     for row in reference:
         box = row['targets']['box']
+        if row['phase'] == 'load':
+            if not _positive(box['rss_bytes']):
+                raise InvalidSample('invalid legacy RSS sample')
+            coarse_peak = max(coarse_peak, box['rss_bytes'])
         # read_process_snapshot omits both identity fields with the CPU
         # counters if a child exits mid-read. Require a unique known root.
         if 'pid' in box or 'start_ticks' in box:
             identities.add(_identity(box))
         if not _positive(row['time']) or abs(row['time'] - start - row['elapsed']) > 0.5:
             raise InvalidSample('inconsistent phase clock')
-    if not identities:
-        raise InvalidSample('missing reference process identity')
+    if not identities or not coarse_peak:
+        raise InvalidSample('missing reference load or process identity')
     if len(identities) != 1:
         raise InvalidSample('Box process changed')
     (identity,) = identities
@@ -77,6 +83,7 @@ def _measure(directory: Path):
     peak = max(load, key=lambda s: s['rss_bytes'])
     return {
         'samples': len(load),
+        'legacy_peak_rss_bytes': coarse_peak,
         'max_30s_mean_bytes': best / WINDOW,
         'window_end_seconds': load[end]['time'] - start,
         'peak_rss_bytes': peak['rss_bytes'],
@@ -98,12 +105,12 @@ def compare_box_rss(roots, phases, metrics, limit):
         try:
             old, new = (root / 'gate/suite' / name for root in roots)
             source = 'candidate'
-            item['candidate'] = _measure(new)
+            item['candidate'] = measure_box_rss(new)
             source = 'baseline'
             if not (old / 'box-rss.jsonl').exists():
                 item['status'] = 'NO_BASELINE'
                 continue
-            item['baseline'] = _measure(old)
+            item['baseline'] = measure_box_rss(old)
             for key, metric in [('sustained', 'max_30s_mean_bytes'), ('sampled_peak', 'peak_rss_bytes')]:
                 change = _comparison(item['baseline'][metric], item['candidate'][metric])
                 item[f'{key}_change_ratio'] = change['change_ratio']

@@ -11,6 +11,7 @@ import unittest
 import yaml
 
 from tools.capabilities.endurance_baseline import compare_endurance
+from tools.capabilities.report import _mixed_phase_metrics
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = yaml.safe_load((REPO / '.github/workflows/daily-endurance.yml').read_text())['jobs']
@@ -207,7 +208,7 @@ class DailyBaselineTests(unittest.TestCase):
         self.assertEqual(item['candidate']['samples'], 910)
 
     def test_box_shadow_uses_only_complete_windows_and_one_process_identity(self):
-        from tools.capabilities.box_rss_shadow import InvalidSample, _measure
+        from tools.capabilities.box_rss_shadow import InvalidSample, measure_box_rss
 
         summary = self.phase / 'summary.json'
         for seconds in (29, 30, 31):
@@ -215,15 +216,27 @@ class DailyBaselineTests(unittest.TestCase):
             box_samples(self.after, [100] * (seconds - 1) + [130])
             if seconds < 30:
                 with self.assertRaises(InvalidSample):
-                    _measure(self.phase)
+                    measure_box_rss(self.phase)
             else:
-                self.assertEqual(_measure(self.phase)['max_30s_mean_bytes'], 101)
+                self.assertEqual(measure_box_rss(self.phase)['max_30s_mean_bytes'], 101)
         reference = self.phase / 'resources.jsonl'
         rows = [json.loads(line) for line in reference.read_text().splitlines()]
         rows[1]['targets']['box']['pid'] += 1
         write(reference, rows)
         with self.assertRaisesRegex(InvalidSample, 'process changed'):
-            _measure(self.phase)
+            measure_box_rss(self.phase)
+
+    def test_daily_observations_show_both_measurements_without_a_comparable_run(self):
+        phase = {'name': 'mixed-pressure'}
+        label = 'Box highest 30 s mean RSS (MiB, shadow)'
+        self.assertNotIn(label, _mixed_phase_metrics(self.phase.parent, phase))
+        path, _ = box_samples(self.after, [100 * 2**20] * 909 + [130 * 2**20])
+        metrics = _mixed_phase_metrics(self.phase.parent, phase)
+        self.assertIn('Box 3 s peak RSS (MiB)', metrics)
+        self.assertEqual(metrics['Box 1 s peak RSS (MiB)'], '130.00')
+        self.assertEqual(metrics[label], '101.00')
+        path.write_text('{')
+        self.assertEqual(_mixed_phase_metrics(self.phase.parent, phase)['Box RSS shadow evidence'], 'INCOMPLETE')
 
     def test_box_shadow_cannot_override_an_incompatible_workload(self):
         for root in (self.before, self.after):

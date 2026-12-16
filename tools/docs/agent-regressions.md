@@ -86,4 +86,4 @@ The second measurement reads only the Box process tree from Linux procfs once pe
 - A rise above 10% in either sustained or cooldown RSS gives `REGRESSION`. If only a raw peak rises above 10% at either cadence, the result is `WARN`. Inspect the recorded peak time, process count and root RSS to distinguish a larger Box process from overlapping CLI children.
 - `NO_BASELINE` means the reference lacks one-second evidence. Keep the candidate measurements for the next comparison. Missing candidate data, gaps, invalid timestamps, a changed process identity or an incompatible primary comparison give `INCOMPLETE`. Never substitute the old three-second samples.
 
-The additional verdict is advisory. Review disagreements on both databases before switching gates. Use the explicit pin to hold a known reference while investigating a shadow-only change.
+The mixed job's observation table shows current peaks and the highest 30 s mean even when a plugin or workload change prevents comparison. The additional verdict is advisory. Review disagreements on both databases before switching gates. Use the explicit pin to hold a known reference while investigating a shadow-only change.
