@@ -1,0 +1,24 @@
+# fnOS Deployment
+
+> Install LangBot from the fnOS App Center and run the open-source AI bot platform on a NAS without a command line.
+
+Install LangBot from the fnOS (https://www.fnnas.com/) App Center. The whole flow is graphical and needs no command line.
+  Installation installs the required runtime dependencies automatically. First-time setup takes about 5–10 minutes, and the web page may be unreachable meanwhile. Wait for it to finish instead of reinstalling or restarting the app.
+
+## Open the App Center
+Open the App Center from the fnOS desktop.
+
+## Search and install
+Enter `LangBot` in the App Center search box, then start the installation from the result.
+Accept the license agreement and continue.
+
+## Set the access port
+The web access port defaults to `5300`. Keep it or change it, then continue.
+
+## Confirm the first-time setup time
+Acknowledge the estimated first-time setup time and continue to start the installation.
+
+## Open LangBot
+Wait until the installation finishes and the button changes to open, then click it to enter the WebUI.
+The first visit asks you to create an administrator account. Configure everything from the web interface afterwards.
+Next, please continue reading the Configure Message Platform page.

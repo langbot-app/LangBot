@@ -19,11 +19,20 @@ Access-control entries can have optional notes. Notes are only labels and do not
 Notes:
 - The policy applies only to incoming messages (`message.received`); other platform events are not affected.
 - Plugin commands match before route rules but use the policy of the route the message would otherwise match. When no route matches, the bot default policy applies.
-- Streaming Agent replies apply only delay, @sender and quote; long text handling does not apply. Messages a plugin sends on its own (`send_message`) are not affected by the policy.
+- Streaming Agent replies apply only delay, @sender and quote; message conversion does not apply. Messages a plugin sends on its own (`send_message`) are not affected by the policy.
 - The Chat debug dialog does not go through a bot and uses a neutral policy, so it cannot preview long text, @mention and similar effects.
 - After upgrading, existing bots get a default policy that blocks and changes nothing, and every route that points to a pipeline copies that pipeline's former settings as a route override, so behavior stays the same.
 Use `lbctl bot get <bot>` to find a route ID. With `lbctl bot routes bind <bot> --binding <id> --agent <agent> --dry-run` you can check a change before applying it with `--yes`. Use `--pipeline` for a Chat target and `--workflow` for a workflow. If the binding changes concurrently, Core returns a conflict and the CLI can read the latest configuration.
 **Route one group to its own Chat or Agent**: open the bot's **Sessions** tab and select a session from that group. The full **Group ID** (copyable) appears under the title. Click **Route this group** to add a rule at the top of the event routes that matches chat type = group and chat ID = that group. Choose the target processor and save; other groups keep using the rules below it. The execution detail drawer shows the same Group ID and shortcut.
+
+### Message conversion
+For plain-text replies longer than the threshold, `image` renders the built-in Markdown card. `html` uses the same card unless you supply a Jinja template, for example `<article>{{ content_html }}</article>`. HTML tags in the reply are shown as text; Markdown, including code blocks and block quotes, is rendered. A new policy defaults to no conversion and threshold 0. Old policies keep their threshold (1000 if an enabled legacy strategy omitted it).
+A fixed-height template does not paginate automatically. Pages do not run JavaScript. On a size error, Core reduces the scale to 1, then reflows smaller portions of the reply. If they still exceed 8,000,000 pixels, Core tries a PIL image, then sends the original text.
+
+### Rendering service
+Under Workspace settings → Services, choose a custom renderer, the LangBot Models gateway (Space), or Off. Without a selection, self-hosted Core tries the instance renderer first (`RENDER__URL` or `render.url`), then the linked gateway if the instance cannot be reached. Cloud uses the gateway, not the instance URL.
+For a self-hosted renderer run `docker compose --profile all up -d` and configure its base URL, not `/v1/render`. A custom connection test uses `/healthz`. The gateway uses the Models API key and `space.models_gateway_api_url` plus `/tools/render`; a successful image (including a connection test) costs 0.01 credits. A 402 means insufficient credits; Core does not retry another paid service.
+Raw HTML is not split: at scale 1 a size rejection gives the `convert` step the original text and `code: too_large`; `render.html` returns a 413 error.
 
 ## Session Monitoring & Upgrade Checks
 - **Session monitoring**: session lists and execution records can be filtered by handling type and show four status badges: **AI**, **Command** (system commands, plugin commands, and command denied), **Plugin** (event processors / lifecycle hook interceptions), and **Blocked by policy** (with the rule name and whether it came from the bot default or a route override). Execution details include a four-stage **Message policy** timeline (**Admission** → **Lifecycle hooks** → **Processor** → **Output**), and the **Routes** tab shows **Last 24h** counts (AI / Commands / Plugins / Blocked) per route.
@@ -33,6 +42,7 @@ Use `lbctl bot get <bot>` to find a route ID. With `lbctl bot routes bind <bot> 
 | ------ | ---- | ---- | ---- |
 | Discord | ✅ |  | Tutorial |
 | Telegram | ✅ |  | Tutorial |
+| Zalo Bot | ✅ | Use a Bot Token or scan for a private bot. Supports long polling and webhooks. | Tutorial |
 | Slack | ✅ |  | Tutorial |
 | Mattermost | ✅ | Supports the open-source, Free, Professional, and Enterprise editions | Tutorial |
 | LINE | ✅ |  | Tutorial |
