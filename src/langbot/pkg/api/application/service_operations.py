@@ -1284,6 +1284,15 @@ class WorkflowTestInput(WorkflowGetInput):
     history: list | None = None
     session_id: str | None = None
     simulate: bool = Field(default=True, description='Simulate tools, writes and requests other than GET')
+    interactive: bool = Field(
+        default=False,
+        description='Stop at ask steps with status waiting and a question, instead of taking the first choice',
+    )
+    answer: dict | None = Field(
+        default=None,
+        description='Answer the question of a waiting test: interaction_id plus action_id (choice), '
+        'values (form) or cancel: true; the run goes on to its next question or end',
+    )
 
 
 def _workflow_result(context, payload, data):

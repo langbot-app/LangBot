@@ -204,7 +204,19 @@ class WorkflowsRouterGroup(group.RouterGroup):
             payload = await quart.request.json
             if not isinstance(payload, dict):
                 return self.http_status(400, -1, 'The request body must be a JSON object')
-            keys = ('session_type', 'graph', 'triggers', 'event', 'start', 'payload', 'memory', 'history', 'session_id')
+            keys = (
+                'session_type',
+                'graph',
+                'triggers',
+                'event',
+                'start',
+                'payload',
+                'memory',
+                'history',
+                'session_id',
+                'interactive',
+                'answer',
+            )
             return await self._execute(
                 request_context,
                 'workflow.test',

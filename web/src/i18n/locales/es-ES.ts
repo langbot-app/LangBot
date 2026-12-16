@@ -6465,6 +6465,10 @@ const esES = {
       startFrom: 'Empezar desde',
       live: 'Enviar peticiones y usar herramientas de verdad',
       liveHint: 'Se ejecutan de verdad y pueden enviar o cambiar cosas',
+      questionWaiting: 'Esperando tu respuesta…',
+      questionAnswer: 'Enviar',
+      questionCancelled: 'Detenido',
+      questionChoose: 'Elige',
     },
     run: {
       status: {
@@ -7071,7 +7075,7 @@ const esES = {
       timeoutHint: 'Sin respuesta sigue por «Otro»',
       minutes: '{{count}} min',
       hours: '{{count}} h',
-      note: 'Sin botones se pregunta con texto. Reiniciar LangBot termina la espera. Las pruebas eligen el primer botón.',
+      note: 'Sin botones se pregunta con texto. Reiniciar LangBot termina la espera. Las pruebas muestran aquí los botones o el formulario y esperan tu respuesta.',
     },
     ai: {
       title: 'Descríbelo a la IA',

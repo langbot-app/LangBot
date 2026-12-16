@@ -1471,7 +1471,7 @@ OPERATION_DOCS: dict[str, OperationDoc] = {
         domain='workflow',
         label={'zh_Hans': '试运行工作流', 'en_US': 'Test Workflow'},
         summary='Run a saved workflow or test an unsaved graph.',
-        description='Returns the execution ID, replies and steps. A draft graph also requires resource.manage. Tests can invoke models and create execution records.',
+        description='Returns the execution ID, replies and steps. A draft graph also requires resource.manage. Tests can invoke models and create execution records. Ask steps take their first choice unless interactive is true: then the test returns status waiting with a question, and you answer it with answer {interaction_id, action_id or values} to get the next question or the result.',
         risk='write',
         exposure='all',
     ),

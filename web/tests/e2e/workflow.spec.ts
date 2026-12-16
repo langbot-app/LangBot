@@ -278,6 +278,110 @@ test('a test run starts from the chosen start', async ({ page }) => {
   });
 });
 
+test('a test run waits at an ask step for buttons and forms', async ({
+  page,
+}) => {
+  await installLangBotApiMocks(page, { authenticated: true });
+  await mockWorkflow(page, twoFlows());
+  const sent: Record<string, unknown>[] = [];
+  const ask = 'Which one?\n[Leave / Other]';
+  await page.route('**/api/v1/workflows/workflow-1/test', async (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    const answer = body.answer as Record<string, unknown> | undefined;
+    const base = { execution_uuid: 'run-1', steps: [], session_id: 's' };
+    const data = !answer
+      ? {
+          ...base,
+          status: 'waiting',
+          replies: [ask],
+          question: {
+            interaction_id: 'q1',
+            kind: 'choice',
+            title: 'Which one?',
+            actions: [
+              { id: 'a', label: 'Leave', style: 'primary' },
+              { id: 'b', label: 'Other' },
+            ],
+            fields: [],
+            expires_at: 0,
+          },
+        }
+      : answer.interaction_id === 'q1'
+        ? {
+            ...base,
+            status: 'waiting',
+            replies: [ask, 'Fill in'],
+            question: {
+              interaction_id: 'q2',
+              kind: 'form',
+              title: 'Fill in',
+              actions: [],
+              fields: [
+                { id: 'days', label: 'Days', type: 'number', required: true },
+                {
+                  id: 'urgent',
+                  label: 'Urgent',
+                  type: 'boolean',
+                  required: false,
+                },
+              ],
+              expires_at: 0,
+            },
+          }
+        : {
+            ...base,
+            status: 'completed',
+            replies: [ask, 'Fill in', '2 days'],
+            steps: [
+              {
+                seq: 1,
+                node_id: 'msg',
+                node_type: 'start',
+                node_name: 'msg',
+                status: 'completed',
+              },
+            ],
+          };
+    await route.fulfill({ json: { code: 0, data } });
+  });
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Test run', exact: true }).click();
+  await page.getByLabel('Type a message…').fill('hi');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const question = page.getByTestId('test-question');
+  await expect(question).toContainText('Waiting for your answer');
+  // A new message waits until the question is answered.
+  await page.getByLabel('Type a message…').fill('next');
+  await expect(
+    page.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeDisabled();
+  await question.getByRole('button', { name: 'Leave' }).click();
+  await expect(page.getByTestId('test-answer')).toHaveText('Leave');
+  expect(sent[0]).toMatchObject({ text: 'hi', interactive: true });
+  expect(sent[1]).toMatchObject({
+    answer: { interaction_id: 'q1', action_id: 'a' },
+  });
+  const submit = question.getByRole('button', { name: 'Submit' });
+  await expect(submit).toBeDisabled();
+  await question.getByLabel('Days').fill('2');
+  await question.getByLabel('Urgent').click();
+  await submit.click();
+  await expect(page.getByTestId('test-reply').last()).toHaveText('2 days');
+  await expect(question).toHaveCount(0);
+  await expect(page.getByTestId('test-answer')).toHaveText([
+    'Leave',
+    'Days: 2\nUrgent: ✓',
+  ]);
+  expect(sent[2]).toMatchObject({
+    answer: { interaction_id: 'q2', values: { days: '2', urgent: true } },
+  });
+  // Answered: the conversation goes on.
+  await expect(
+    page.getByRole('button', { name: 'Send', exact: true }),
+  ).toBeEnabled();
+});
+
 test('each pane has one toggle and the canvas scales with the space left', async ({
   page,
 }) => {

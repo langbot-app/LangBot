@@ -6330,6 +6330,10 @@ const viVN = {
       startFrom: 'Bắt đầu từ',
       live: 'Gửi yêu cầu và dùng công cụ thật',
       liveHint: 'Chạy thật, có thể gửi hoặc thay đổi dữ liệu',
+      questionWaiting: 'Đang chờ bạn trả lời…',
+      questionAnswer: 'Gửi',
+      questionCancelled: 'Đã dừng',
+      questionChoose: 'Chọn',
     },
     run: {
       status: {
@@ -6934,7 +6938,7 @@ const viVN = {
       timeoutHint: 'Không trả lời thì đi nhánh "Khác"',
       minutes: '{{count}} phút',
       hours: '{{count}} giờ',
-      note: 'Không có nút thì hỏi bằng chữ. Khởi động lại LangBot sẽ dừng chờ. Chạy thử chọn nút đầu tiên.',
+      note: 'Không có nút thì hỏi bằng chữ. Khởi động lại LangBot sẽ dừng chờ. Chạy thử hiển thị nút hoặc biểu mẫu tại đây và chờ bạn trả lời.',
     },
     ai: {
       title: 'Mô tả cho AI',
