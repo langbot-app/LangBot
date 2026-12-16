@@ -1,0 +1,26 @@
+sdk/tests/box/test_runtime.py
+  s_37b83cc1daaa30::t_7b0626c16f9f4d 1427-1455
+  s_37b83cc1daaa30::t_5aa852adbee203 1426
+sdk/src/langbot_plugin/box/runtime.py
+  s_37b83cc1daaa30::t_f60d09e308d9b4 2312-2315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a8188e5ae799af30a9141a5819a01e40c0e4b058",
+  "prompts": {},
+  "sessions": {
+    "s_37b83cc1daaa30": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27c9f-56ce-7632-b2b3-4ff6285dacb7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_7b0626c16f9f4d": 34,
+    "t_f60d09e308d9b4": 34
+  }
+}
