@@ -1370,7 +1370,14 @@ class MixedScheduleTest(unittest.TestCase):
         coverage_job = jobs['coverage']
         self.assertEqual(
             coverage_job['needs'],
-            ['endurance', 'api-contracts', 'state-isolation-contracts', 'fuzz-contracts', 'postgres-endurance'],
+            [
+                'endurance',
+                'api-contracts',
+                'state-isolation-contracts',
+                'fuzz-contracts',
+                'postgres-endurance',
+                'opensandbox',
+            ],
         )
         steps = {step.get('name'): step for step in coverage_job['steps']}
         self.assertEqual(

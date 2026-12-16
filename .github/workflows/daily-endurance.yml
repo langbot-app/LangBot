@@ -973,11 +973,13 @@ jobs:
       - state-isolation-contracts
       - fuzz-contracts
       - postgres-endurance
+      - opensandbox
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       WORKLOAD: ${{ github.event_name == 'schedule' && 'all' || inputs.workload }}
       RESTART_SERVICES: ${{ github.event_name == 'schedule' || inputs.restart_services }}
+      COMPARE_OPENSANDBOX: ${{ github.event_name == 'schedule' || (inputs.validation_scope == 'full' && inputs.extended_load && !inputs.perf_trace) }}
       COMPARE_NIGHTLY: ${{ github.event_name == 'schedule' || (inputs.extended_load && !inputs.perf_trace) }}
     steps:
       - uses: actions/checkout@v4
@@ -1150,6 +1152,12 @@ jobs:
             .qa/daily-coverage/e2e-coverage-report.md
           if-no-files-found: warn
           retention-days: 30
+      - name: Download OpenSandbox pressure evidence
+        if: always() && env.COMPARE_OPENSANDBOX == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: opensandbox-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .qa/artifacts/opensandbox
       - name: Download scheduled Daily baseline
         if: always() && env.COMPARE_NIGHTLY == 'true'
         env:
@@ -1209,6 +1217,15 @@ jobs:
             gh run download "$baseline" --name "${prefix}$selected" --dir ".qa/baseline/$lane"
           }
           rc=0
+          if [[ "${COMPARE_OPENSANDBOX:-false}" == true ]]; then
+            if grep -q '^opensandbox-' .qa/baseline/artifacts.txt; then
+              for db in sqlite postgresql; do
+                download_lane "opensandbox-$db" "opensandbox-$db" || rc=1
+              done
+            else
+              echo 'OpenSandbox has no prior Daily artifacts. Collecting initial evidence without a relative verdict.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
           download_lane pg daily-pg || rc=1
           if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then
             download_lane daily daily || rc=1
@@ -1224,6 +1241,14 @@ jobs:
             python -m tools.runners.endurance_baseline ".qa/baseline/$1" ".qa/artifacts/$1" \
               --backend "$2" --hosted --output ".qa/performance/$2.json" >> "$GITHUB_STEP_SUMMARY" || status=1
           }
+          if [[ "${COMPARE_OPENSANDBOX:-false}" == true ]] && grep -q '^opensandbox-' .qa/baseline/artifacts.txt; then
+            for db in sqlite postgresql; do
+              python -m tools.runners.endurance_baseline ".qa/baseline/opensandbox-$db" \
+                ".qa/artifacts/opensandbox/opensandbox-$db-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+                --backend "$db" --box-backend opensandbox --hosted --output ".qa/performance/opensandbox-$db.json" \
+                >> "$GITHUB_STEP_SUMMARY" || status=1
+            done
+          fi
           compare_lane pg postgresql
           if [[ "$WORKLOAD" == all || "$WORKLOAD" == both || "$WORKLOAD" == mixed ]]; then
             compare_lane daily sqlite

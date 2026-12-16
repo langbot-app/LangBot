@@ -236,17 +236,12 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
     )
     if host:
         profile.get('resource_limits', {}).pop('containers', None)
-        if args.mixload_profile is None:
-            for case in profile['cases']:
-                oracle = case.get('box_exec')
-                if oracle and oracle.get('backend') == 'docker':
-                    # Preserve the full count/output/exit oracle, but insist
-                    # on actual Host execution rather than mislabel Docker.
-                    oracle['backend'] = 'host'
-    if opensandbox:
+    if (host or opensandbox) and args.mixload_profile is None:
+        # Configurable mixload binds its own oracle in prepare_profile.
         for case in profile['cases']:
-            if 'box_exec' in case:
-                case['box_exec']['backend'] = 'opensandbox'
+            oracle = case.get('box_exec')
+            if oracle and oracle.get('backend') == 'docker':
+                oracle['backend'] = args.box_backend
     cli_config = private / 'lbctl.yaml'
     cli_config.write_text(
         yaml.safe_dump(

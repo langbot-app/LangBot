@@ -179,7 +179,13 @@ jobs:
           name: opensandbox-${{ matrix.database }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             .qa/osb/opensandbox.json
+            .qa/osb/plugins/manifest.json
+            .qa/osb/gate/gate.json
             .qa/osb/gate/mixed.json
+            .qa/osb/gate/run-manifest.json
+            .qa/osb/gate/suite/workload.json
+            .qa/osb/gate/suite/*/requests.jsonl
+            .qa/osb/gate/suite/*/resources.jsonl
             .qa/osb/gate/suite/summary.json
             .qa/osb/gate/suite/*/summary.json
             .qa/osb/perf/summary.*
