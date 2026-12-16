@@ -384,8 +384,8 @@ class RunnerBoxService:
         if (
             self.box.managed_admission_required
             and item.get('backend_name') == 'opensandbox'
-            and item.get('network') == 'on'
-            and not (box_id == 'assistant' and getattr(query, '_assistant_public_network', False) is True)
+            and (box_id == 'assistant' or item.get('network') == 'on')
+            and not (box_id == 'assistant' and getattr(query, '_managed_assistant', False) is True)
         ):
             raise BoxValidationError(t('Box not found in the current Workspace'))
         backend = getattr(query, '_sandbox_backend', None)

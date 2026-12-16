@@ -684,7 +684,7 @@ class BoxService:
         *,
         trusted_artifact_mounts: list[dict] | None = None,
         workspace_credentials: bool = False,
-        assistant_public_network: bool = False,
+        managed_assistant: bool = False,
     ) -> dict:
         """Reject tenant-owned policy fields and apply the Cloud hard policy.
 
@@ -729,6 +729,7 @@ class BoxService:
             'credential_source',
             'sandbox_config_revision',
             'platform_connection_id',
+            'managed_assistant',
         }
         submitted_forged_fields = sorted(forged_fields.intersection(payload))
         if submitted_forged_fields:
@@ -737,10 +738,18 @@ class BoxService:
             )
 
         submitted_session_id = str(payload.get('session_id', '') or '').strip()
+        if (
+            policy.required_backend == 'opensandbox'
+            and not workspace_credentials
+            and submitted_session_id == 'assistant'
+        ):
+            if not managed_assistant:
+                raise BoxAdmissionError('The assistant session is reserved')
+            payload['managed_assistant'] = True
         byo = workspace_credentials and 'e2b' in policy.workspace_backends
         submitted_network = str(getattr(payload.get('network'), 'value', payload.get('network', 'off')) or 'off')
         public = (
-            assistant_public_network
+            managed_assistant
             and self.assistant_public_network
             and submitted_session_id == 'assistant'
             and submitted_network == 'on'
@@ -868,7 +877,7 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected is not None and selected.credential_source == 'workspace',
-            assistant_public_network=getattr(query, '_assistant_public_network', False) is True,
+            managed_assistant=getattr(query, '_managed_assistant', False) is True,
         )
         limits_selection = getattr(query, '_sandbox_limits', {}) or {}
         if selected is not None:
@@ -2282,7 +2291,7 @@ class BoxService:
             spec_payload,
             trusted_artifact_mounts=artifact_mounts,
             workspace_credentials=selected.credential_source == 'workspace',
-            assistant_public_network=getattr(query, '_assistant_public_network', False) is True,
+            managed_assistant=getattr(query, '_managed_assistant', False) is True,
         )
         grant = await self._require_validated_workspace_sandbox(execution_context, selected, may_create=True)
         if (

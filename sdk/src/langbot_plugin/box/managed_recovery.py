@@ -161,7 +161,7 @@ class ManagedSandboxRecovery:
         self._slots = Counter(self._pending.values())
         self.retry()
 
-    async def start(self, backend, spec, context):
+    async def start(self, backend, spec, context, *, prepare_files=None):
         # Keep the original control endpoint and credential sealed together.
         # A different tenant or a rotated deployment key cannot authorize cleanup.
         receipt = _Receipt(
@@ -173,6 +173,14 @@ class ManagedSandboxRecovery:
             provider=backend.name,
         )
         await run_blocking_with_backpressure(self._save, receipt)
+        if prepare_files is not None:
+            try:
+                spec._managed_mount = await run_blocking_with_backpressure(
+                    prepare_files, receipt.owner
+                )
+            except BaseException:
+                await self.forget(receipt.owner)
+                raise
         try:
             info = await backend.start_managed_session(spec, receipt.owner)
             receipt.sandbox = info.backend_session_id

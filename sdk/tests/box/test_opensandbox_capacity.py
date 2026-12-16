@@ -117,7 +117,9 @@ async def test_readiness_rejects_public_sandbox_missing_deny_rules(cloud, monkey
             update={"assistant_public_network": True}
         ),
     )
-    row = await cloud.acquire(session_id="assistant", network=BoxNetworkMode.ON)
+    row = await cloud.acquire(
+        session_id="assistant", network=BoxNetworkMode.ON, managed_assistant=True
+    )
     assert row["network"] == "on"
     assert cloud.runtime._units_used() == 2
     assert (await cloud.runtime.get_readiness(force=True))["ready"]

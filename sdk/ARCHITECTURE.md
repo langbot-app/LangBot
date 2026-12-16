@@ -653,6 +653,38 @@ default), counted from the pause and independent of the Runtime-wide
 per-session `idle_ttl_sec` or capacity reclamation can end it sooner. Before
 pausing, the backend extends the provider lease to cover the retention.
 
+Managed OpenSandbox files can outlive compute. Core reserves `assistant` for its
+assistant service (including network-off turns); Agent `global` files never
+participate in assistant reset. Box derives volume ownership from instance,
+workspace and logical session, independent of placement and network mode.
+The SQLite lease journal under the locked runtime data directory records the
+slot, last use and provider recovery receipt. Deletion waits for confirmation
+that the writer is gone. Failed cleanup keeps its reservation. Storage is not
+metered; compute still passes through unit admission and provider recovery.
+
+### Provisioning a managed file pool (Linux Docker provider)
+
+Use one 4096 MiB ext4 loop filesystem per slot on a single Box node. This
+enforces ENOSPC without ext4 project quotas on the parent disk. The default
+64 GiB pool reserves 16 slots and leaves about 97 GiB of the 161 GiB available
+on the target host for the host and container layers. Each workspace may
+reserve ten slots. Provision a dedicated pool for each Runtime; keep its
+lease journal with it across restarts.
+
+1. For each index from zero to `node_disk_quota_mb / 4096 - 1`, create a fresh
+   Docker local volume `langbot-slot-<index>` and an empty 4096 MiB image
+   (`fallocate -l 4G` on a new file). Format that image with `mkfs.ext4 -m 0`.
+2. Mount the image with `loop,nodev,nosuid` on the empty local volume's
+   `docker volume inspect --format '{{.Mountpoint}}'` directory. Bind-mount
+   that filesystem into Box at `$LANGBOT_MANAGED_WORKSPACE_POOL/langbot-slot-<index>`.
+   Persist the mounts and order them before Box startup. Only Box sees the
+   pool; it needs neither Docker access nor mount privileges. Do not put the
+   journal or any administrative files on a slot filesystem.
+3. Box requests a PVC with `create_if_not_exists=false` and a fresh lease
+   subdirectory as `sub_path`; Docker mounts only that directory at `/workspace`.
+   Box verifies the mounted device/inode before user commands run. Expiry
+   removes the lease directory; the empty backing filesystem stays in the pool.
+
 ## Backend Selection
 
 The Runtime selects a `BaseSandboxBackend` and routes a trusted Workspace
