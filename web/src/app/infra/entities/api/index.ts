@@ -1681,6 +1681,12 @@ export interface AssistantSandboxState {
   quota_bytes?: number;
   /** Cloud: a temporary sandbox whose files are cleared once idle. */
   ephemeral?: boolean;
+  /** Cloud: seconds the files stay after the last turn before the sandbox is cleared. */
+  retention_sec?: number;
+  /** Cloud: /workspace files are kept on disk for retention_sec, apart from compute. */
+  persistent_files?: boolean;
+  workspace_disk_reserved_bytes?: number;
+  workspace_disk_limit_bytes?: number;
   /** Whether the running sandbox actually has outbound network access. */
   effective_network?: boolean;
 }

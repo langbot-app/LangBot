@@ -435,6 +435,7 @@ class BoxServerHandler(Handler):
             LangBotToBoxAction.FINISH_DURABLE_TURN.value,
             LangBotToBoxAction.DELETE_DURABLE_WORKSPACE.value,
             LangBotToBoxAction.GET_DURABLE_WORKSPACE.value,
+            LangBotToBoxAction.MANAGED_ASSISTANT_FILES.value,
             LangBotToBoxAction.WORKSPACE_CHECKPOINT.value,
             LangBotToBoxAction.START_MANAGED_PROCESS.value,
             LangBotToBoxAction.GET_MANAGED_PROCESS.value,
@@ -903,6 +904,18 @@ class BoxServerHandler(Handler):
                 )
             return ActionResponse.success(
                 {"writer": writer, "sha256": hashlib.sha256(archive).hexdigest()}
+            )
+
+        @self.action(LangBotToBoxAction.MANAGED_ASSISTANT_FILES)
+        async def managed_assistant_files(data: dict[str, Any]) -> ActionResponse:
+            if set(data) != {"reset"} or type(data["reset"]) is not bool:
+                return ActionResponse.error(
+                    "BoxValidationError: Invalid managed assistant files request"
+                )
+            return ActionResponse.success(
+                await self._runtime.managed_assistant_files(
+                    self._action_context(), reset=data["reset"]
+                )
             )
 
         @self.action(LangBotToBoxAction.GET_DURABLE_WORKSPACE)

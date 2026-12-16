@@ -149,6 +149,13 @@ class AssistantSandbox:
         if storage is None:
             if backend.get('name') == 'opensandbox':
                 result['effective_network'] = settings.network and box.assistant_public_network is True
+                retention = status.get('managed_workspace_ttl_sec', status.get('opensandbox_pause_ttl_sec'))
+                if isinstance(retention, int) and not isinstance(retention, bool):
+                    result['retention_sec'] = retention
+                if 'managed_workspace_ttl_sec' in status:
+                    execution = await box.require_workspace_sandbox(context)
+                    result.update(await box.client.managed_assistant_files(box._action_context(execution)))
+                    result['persistent_files'] = True
             elif backend.get('name') == 'e2b':
                 result['effective_network'] = box.profile.network.value == 'on'
             if 'managed_turn_release' in features:
@@ -377,14 +384,18 @@ class AssistantSandbox:
 
     async def reset(self, context) -> dict:
         """Delete everything in it."""
-        if self.box.managed_admission_required:
-            raise BoxValidationError('Temporary assistant sandboxes cannot be reset')
         state = await self.state(context)
+        if self.box.managed_admission_required and not state.get('persistent_files'):
+            raise BoxValidationError('Temporary assistant sandboxes cannot be reset')
         if state['state'] not in ('ready', 'off'):
             raise SandboxUnavailable(state['state'])
         async with self._lock(context):
-            execution, spec = await self._spec(context)
-            await self._delete_workspace(execution, spec)
+            if state.get('persistent_files'):
+                execution = await self.box.require_workspace_sandbox(context)
+                await self.box.client.managed_assistant_files(self.box._action_context(execution), reset=True)
+            else:
+                execution, spec = await self._spec(context)
+                await self._delete_workspace(execution, spec)
         return await self.describe(context)
 
     async def call(self, context, name: str, parameters: dict):
@@ -433,8 +444,9 @@ class AssistantSandbox:
         settings = await self.settings(context)
         selection = await self.box.resolve_workspace_selection(context)
         if self.box.managed_admission_required:
-            if selection['backend'] == 'opensandbox' and settings.network and self.box.assistant_public_network is True:
-                return {'session_id': 'assistant', 'network': 'on', 'preserve_existing': True}, selection
+            if selection['backend'] == 'opensandbox':
+                network = 'on' if settings.network and self.box.assistant_public_network is True else 'off'
+                return {'session_id': 'assistant', 'network': network, 'preserve_existing': True}, selection
             return {'session_id': await self.box.assistant_session_name(context), 'preserve_existing': True}, selection
         self._storage().require_backend(selection['backend'])
         payload = {
@@ -456,7 +468,7 @@ class AssistantSandbox:
 
     async def _stop(self, context) -> None:
         box = self.box
-        if not box.enabled or (box.managed_admission_required and not box.assistant_public_network):
+        if not box.enabled:
             return
         execution = await box.require_workspace_sandbox(context)
         action = box._action_context(execution)
@@ -489,7 +501,7 @@ class AssistantSandbox:
             variables={},
             _execution_context=execution,
             _sandbox_backend=selection['backend'],
-            _assistant_public_network=state.get('ephemeral') is True and payload.get('network') == 'on',
+            _managed_assistant=state.get('ephemeral') is True and selection['backend'] == 'opensandbox',
             _sandbox_e2b_config=selection['e2b'],
             _sandbox_limits=selection.get('limits', {}),
         )

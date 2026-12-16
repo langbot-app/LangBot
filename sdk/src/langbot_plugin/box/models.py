@@ -409,6 +409,9 @@ class E2BConnectionConfig(pydantic.BaseModel):
 
 
 class BoxSpec(pydantic.BaseModel):
+    _managed_mount: tuple[str, str, int, int] | None = pydantic.PrivateAttr(
+        default=None
+    )
     # Runtime-only bind sources must not be auto-created by a container daemon.
     _workspace_bind_identity: tuple[int, int] | None = pydantic.PrivateAttr(
         default=None
@@ -465,6 +468,9 @@ class BoxSpec(pydantic.BaseModel):
         exclude_if=lambda v: v is None,
     )
     credential_source: Literal["platform", "workspace", "local"] = "local"
+    managed_assistant: bool = pydantic.Field(
+        default=False, exclude_if=lambda value: not value
+    )
 
     model_config = pydantic.ConfigDict(extra="forbid")
 

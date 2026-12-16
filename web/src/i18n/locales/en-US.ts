@@ -576,7 +576,12 @@ const enUS = {
       about:
         'Where the assistant runs code, works with files and builds plugins. The Workspace has one; its files and installed packages are kept, and members see each other’s files.',
       aboutEphemeral:
-        'On Cloud the assistant sandbox is temporary: it is cleared after about 5 minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
+        'On Cloud the assistant sandbox is temporary: it is cleared after about {{minutes}} minutes idle, and its files and installed packages are not kept. Ask the assistant to export anything you want to keep.',
+      aboutPersistent:
+        'On Cloud, files in /workspace are kept for {{duration}} after the last use, then cleared automatically. Each sandbox holds up to 4 GB. Packages installed outside /workspace are reset every time.',
+      workspaceDisk: 'Workspace file space: {{used}} / {{limit}} reserved',
+      durationMinutes: '{{count}} min',
+      durationHours: '{{count}} h',
       enabled: 'Enabled',
       network: 'Network access',
       networkUnavailable:
