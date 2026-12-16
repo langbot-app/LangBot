@@ -3132,7 +3132,7 @@ const viVN = {
     knowledgeReadOnly: 'Chỉ đọc',
     knowledgeEditable: 'Có thể sửa',
     knowledgeEditsHint:
-      'Khi được phép chỉnh sửa, Agent có thể tạo tài liệu và sửa đoạn văn mà không cần phê duyệt. Thay đổi có hiệu lực ngay. Chỉ bật cho cuộc trò chuyện đáng tin cậy.',
+      'Các cơ sở kiến thức mới liên kết mặc định là “Có thể sửa”. Bất kỳ ai nhắn tin cho Agent này đều có thể khiến nội dung thay đổi và được đăng ngay mà không cần phê duyệt. Nếu không tin cậy cuộc trò chuyện, hãy chọn “Chỉ đọc” trước khi lưu.',
     bindableEventsDescription:
       'Giới hạn những tuyến sự kiện bot có thể chọn Agent này. Mặc định phù hợp với hầu hết trường hợp.',
     configuredEvents: 'Sự kiện đã thêm',

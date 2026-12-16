@@ -3197,7 +3197,7 @@ const esES = {
     knowledgeReadOnly: 'Solo lectura',
     knowledgeEditable: 'Puede editar',
     knowledgeEditsHint:
-      'El agente puede crear documentos y editar pasajes en los chats que lo activan. Los cambios se publican sin aprobación. Úsalo solo en chats de confianza.',
+      'Las bases recién vinculadas se configuran como «Puede editar». Cualquiera que escriba al agente puede provocar cambios que se publican de inmediato sin aprobación. Si el chat no es de confianza, elige «Solo lectura» antes de guardar.',
     bindableEventsDescription:
       'Limita qué rutas de eventos del bot pueden seleccionar este Agent. El valor predeterminado sirve para la mayoría de los casos.',
     configuredEvents: 'Eventos añadidos',

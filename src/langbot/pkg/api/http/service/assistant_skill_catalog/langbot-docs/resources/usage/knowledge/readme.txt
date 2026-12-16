@@ -37,8 +37,9 @@ Click **Save** or press Ctrl+S (⌘S on macOS). The editor saves the text as Mar
 You can also correct the text extracted from an upload. After saving, full-text search and any enabled vector index use the revised text. If you kept the original PDF, you can still preview it to check your edits.
 
 ### Let a specific Agent edit documents
-Select the bases to search in the Agent's knowledge settings. Under **Document access**, change **Read only** to **Can edit** for each base the Agent may update. This requires an initialized LangRAG base with versioned editing. Selecting a base or enabling all tools leaves editing off by default. Switch back to **Read only** and save to revoke editing for subsequent calls.
-Enable this only in trusted chats. Anyone who can message that Agent may trigger a write, and changes publish without individual approval. For example, ask it to change “ships Friday” to “ships Thursday” in the shipping guide and report the new version. The Agent can list files, read a document in pages, create a document or replace one exact passage. A stale version or an ambiguous passage requires another read. You can review and restore revisions in the web editor.
+When you add an initialized LangRAG base with full-text or hybrid search in the WebUI chat Agent editor, **Document access** defaults to **Can edit**. To prevent writes, select **Read only** for that base and save. The change applies to subsequent calls.
+Existing bindings keep their permissions. If you remove and re-add a base in the same editing session, it returns to **Read only**. Enabling all tools or omitting `editable_knowledge_base_uuids` from an API request grants no new write access.
+Keep editing enabled only in trusted chats. Anyone who can message that Agent may trigger a write, and changes publish without individual approval. For example, ask it to change “ships Friday” to “ships Thursday” in the shipping guide and report the new version. The Agent can list files, read a document in pages, create a document or replace one exact passage. A stale version or an ambiguous passage requires another read. You can review and restore revisions in the web editor.
 Use the Workspace assistant to review each proposed write. External agents can use MCP or `lbctl kb document` with the permissions of their account or API key. Per-base Agent grants apply only to the built-in chat tool.
 
 ### Interrupted uploads
@@ -55,7 +56,8 @@ With the AgenticRAG plugin enabled, the agent can follow a LangRAG hit to its ne
 
 ## Using the Knowledge Base
 Go to your Chat configuration, under the "AI" tab, choose `Local Agent` as the runner, then select the knowledge base you just created.
-Enable **Agent knowledge lookup** in LocalAgent’s advanced settings to let the model list and search the selected knowledge bases it can access. This option defaults to off. Automatic retrieval stays on when you enable it. If `query_knowledge` is already available, LocalAgent skips the duplicate tool.
+On supported versions of LocalAgent, adding a knowledge base in the WebUI chat Agent editor turns on **Agent knowledge lookup** by default. If you turned it off, it stays off. This switch is in the knowledge section and applies to all bases selected for that Agent. Other configuration paths keep the runner’s defaults.
+With lookup enabled, the model can use `knowledge` to list authorized bases, run additional searches and read surrounding passages where supported. Automatic retrieval stays on. If `query_knowledge` is already available, LocalAgent skips adding `knowledge`.
 
 ### Configure Reranking (Optional)
 After selecting a knowledge base, you can configure a **Rerank Model** below to improve retrieval quality:

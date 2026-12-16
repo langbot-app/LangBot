@@ -3147,7 +3147,7 @@ const enUS = {
     knowledgeReadOnly: 'Read only',
     knowledgeEditable: 'Can edit',
     knowledgeEditsHint:
-      'In trusted chats, allow this Agent to create documents and edit passages. Changes publish immediately without approval.',
+      'Newly linked bases default to Can edit. Anyone who can message this Agent may trigger changes that publish immediately without approval. For untrusted chats, choose Read only before saving.',
     bindableEventsDescription:
       'Add an event to automatically provide its tools to the Agent.',
     configuredEvents: 'Added events',

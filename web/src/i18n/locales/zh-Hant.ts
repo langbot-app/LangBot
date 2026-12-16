@@ -2951,7 +2951,7 @@ const zhHant = {
     knowledgeReadOnly: '唯讀',
     knowledgeEditable: '可編輯',
     knowledgeEditsHint:
-      '設為可編輯後，聊天觸發此 Agent 時可新增文件、修改段落。變更無須核准，立即生效。請僅在可信任的聊天中啟用。',
+      '新連結的知識庫預設可編輯。任何能傳訊息給此 Agent 的人都可能觸發寫入，變更無須核准就會立即發布。請只在信任的聊天室保留此權限，否則請在儲存前選「唯讀」。',
     bindableEventsDescription:
       '限制此 Agent 可被機器人事件路由選擇的事件範圍。通常保持預設即可。',
     configuredEvents: '已添加事件',

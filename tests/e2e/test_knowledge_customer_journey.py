@@ -72,9 +72,19 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
     def document(action, **args):
         return [{'name': 'knowledge_document', 'arguments': {'action': action, 'kb_uuid': kb, **args}}]
 
+    def lookup(action, **args):
+        return [{'name': 'knowledge', 'arguments': {'action': action, 'kb_id': kb, **args}}]
+
     backend = mock_llm(
         {
             'auto-support': {'steps': [{'expect_current_retrieved': old, 'forbid_prompt': [other], 'content': old}]},
+            'local-tools': {
+                'steps': [
+                    {'tool_calls': lookup('search', query_text='青枫耳机换货', top_k=1)},
+                    {'expect_tool_output': current, 'tool_calls': lookup('read', document_id=file['file_id'])},
+                    {'expect_tool_output': current, 'content': 'LOCAL_LOOKUP_COMPLETE'},
+                ]
+            },
             'kb-editor': {
                 'steps': [
                     {'tool_calls': document('files')},
@@ -146,13 +156,20 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
         )
     )
     assert updated['version'] == 2
-    _install(client, token, tmp_path, 'misc/AgenticRAG', 'tools', 'name', 'query_knowledge')
+    # A newly bound editable library, with only LocalAgent and LangRAG installed.
     question = '青枫耳机换货，仓库搬迁后寄到哪里？'
+    assert 'LOCAL_LOOKUP_COMPLETE' in ask('local-tools', question, agent_config={'editable_knowledge_base_uuids': [kb]})
+    local = next(row['request'] for row in backend.records() if row['request'].get('model') == 'local-tools')
+    names = {tool['function']['name'] for tool in local['tools']}
+    assert {'knowledge', 'knowledge_document'} <= names
+    assert 'query_knowledge' not in names
+
+    _install(client, token, tmp_path, 'misc/AgenticRAG', 'tools', 'name', 'query_knowledge')
     assert current in ask('text-only-model', question, supports_tools=False)
     assert current in ask('tool-disabled', question, enable_tools=False)
     assert current in ask('agent-support', question)
-    rows = backend.records(expected=8)
-    assert len(rows) == 8 and all(row['path'] == '/v1/chat/completions' and row['status'] == 200 for row in rows)
+    rows = backend.records(expected=11)
+    assert len(rows) == 11 and all(row['path'] == '/v1/chat/completions' and row['status'] == 200 for row in rows)
     results = [msg['content'] for msg in rows[-1]['request']['messages'] if msg['role'] == 'tool']
     assert len(results) == 4
     assert old not in ''.join(results)
@@ -177,7 +194,8 @@ def test_support_agent_reads_revised_returns_policy(runner_client, mock_llm, tmp
         tools = [
             tool['function'] for tool in first.get('tools', []) if tool['function']['name'] == 'knowledge_document'
         ]
-        assert any(tool['function']['name'] in ('knowledge', 'query_knowledge') for tool in first.get('tools', []))
+        names = {tool['function']['name'] for tool in first.get('tools', [])}
+        assert len(names & {'knowledge', 'query_knowledge'}) == 1
         if grants:
             assert len(tools) == 1 and tools[0]['parameters']['properties']['kb_uuid']['enum'] == grants
         else:

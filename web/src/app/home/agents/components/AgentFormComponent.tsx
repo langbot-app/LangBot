@@ -118,6 +118,7 @@ const OTHER_TOOL_SCOPES = [
 
 // Prompt fields in Agent configuration search the Agent prompt library (LANG-439).
 const AGENT_FORM_SYSTEM_CONTEXT = { prompt_library_kind: 'agent' };
+const KNOWLEDGE_LOOKUP = 'knowledge-tool-enabled';
 const INSTRUCTION_CONTEXT = {
   ...AGENT_FORM_SYSTEM_CONTEXT,
   edit_instructions: true,
@@ -275,6 +276,10 @@ function AgentFormComponent(
   const [toolsOpen, setToolsOpen] = useState(false);
   const isSavingRef = useRef(false);
   const loadedHostToolPolicyRef = useRef<string[] | undefined>(undefined);
+  // Defaults apply to new choices in this editor only. Removing a base and
+  // selecting it again must not silently restore a revoked write grant.
+  const removedBases = useRef(new Set<string>());
+  const lookupDisabled = useRef(new Set<string>());
 
   const formSchema = z.object({
     basic: z.object({
@@ -394,6 +399,17 @@ function AgentFormComponent(
         const agent = resp.agent;
         setIsChatAgent(agent.kind === 'agent');
         const config = (agent.config ?? {}) as Record<string, any>;
+        removedBases.current.clear();
+        lookupDisabled.current.clear();
+        for (const [id, stored] of Object.entries(config.runner_config ?? {})) {
+          const runner = stored as Record<string, unknown> | null;
+          const bases = runner?.['knowledge-bases'];
+          if (!Array.isArray(bases) || !bases.length) continue;
+          // New agents also store the schema's false default before they
+          // have any bases. Respect a saved "off" on configured runners.
+          if (runner?.[KNOWLEDGE_LOOKUP] === false)
+            lookupDisabled.current.add(id);
+        }
         const configuredHostTools = Array.isArray(config.allowed_tools)
           ? config.allowed_tools.filter(
               (name): name is string => typeof name === 'string',
@@ -725,12 +741,19 @@ function AgentFormComponent(
     const sessionPrompt = fields.find(
       (field) => field.name === 'session-prompt' && field.type === 'text',
     );
+    const lookup =
+      isChatAgent &&
+      fields.find(
+        (field) => field.name === KNOWLEDGE_LOOKUP && field.type === 'boolean',
+      );
     const groups = groupRunnerFields(
       fields.filter((item) => item !== sessionPrompt),
+      lookup ? new Set([lookup.name]) : undefined,
     );
     if (sessionPrompt) groups.prompt.push(sessionPrompt);
+    if (lookup) groups.knowledge.push(lookup);
     return groups;
-  }, [activeRunnerStage]);
+  }, [activeRunnerStage, isChatAgent]);
   const runnerIdItems = useMemo(
     () => (runnerSelectorStage?.config ?? []).filter((i) => i.name === 'id'),
     [runnerSelectorStage],
@@ -764,10 +787,45 @@ function AgentFormComponent(
       currentRunner
     ] ?? {};
   const writeRunnerConfig = (next: Record<string, unknown>) => {
-    // Re-adding a removed base must never silently grant write access again.
     const grants = form.getValues('editable_knowledge_base_uuids');
-    const retained = selectedEditGrants(grants, next['knowledge-bases']);
-    if (retained.length !== grants.length) {
+    const selected = next['knowledge-bases'];
+    const retained = selectedEditGrants(grants, selected);
+    const previous = readRunnerConfig();
+    if (isChatAgent && Array.isArray(selected)) {
+      if (
+        previous[KNOWLEDGE_LOOKUP] === true &&
+        next[KNOWLEDGE_LOOKUP] === false
+      )
+        lookupDisabled.current.add(currentRunner);
+      const before = Array.isArray(previous['knowledge-bases'])
+        ? previous['knowledge-bases']
+        : [];
+      for (const id of before) {
+        if (!selected.includes(id)) removedBases.current.add(id);
+      }
+      const added = selected.filter(
+        (id) =>
+          typeof id === 'string' &&
+          !removedBases.current.has(id) &&
+          !before.includes(id),
+      );
+      if (added.length) {
+        if (
+          !lookupDisabled.current.has(currentRunner) &&
+          runnerGroups.knowledge.some((item) => item.name === KNOWLEDGE_LOOKUP)
+        ) {
+          next = { ...next, [KNOWLEDGE_LOOKUP]: true };
+        }
+        for (const base of knowledgeBases) {
+          if (base.supportsDocumentEditing && added.includes(base.id))
+            retained.push(base.id);
+        }
+      }
+    }
+    if (
+      retained.length !== grants.length ||
+      retained.some((id, i) => id !== grants[i])
+    ) {
       form.setValue('editable_knowledge_base_uuids', retained, {
         shouldDirty: true,
       });

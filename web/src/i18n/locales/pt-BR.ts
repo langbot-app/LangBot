@@ -3212,7 +3212,7 @@ const ptBR = {
     knowledgeReadOnly: 'Somente leitura',
     knowledgeEditable: 'Pode editar',
     knowledgeEditsHint:
-      'Em chats confiáveis, permite que este Agente crie documentos e edite trechos. As alterações são publicadas imediatamente sem aprovação.',
+      'Novas bases vinculadas usam “Pode editar” por padrão. Qualquer pessoa que enviar mensagens ao agente pode provocar alterações que são publicadas imediatamente, sem aprovação. Se o chat não for confiável, escolha “Somente leitura” antes de salvar.',
     bindableEventsDescription:
       'Adicione um evento para fornecer automaticamente suas ferramentas ao Agente.',
     configuredEvents: 'Eventos adicionados',

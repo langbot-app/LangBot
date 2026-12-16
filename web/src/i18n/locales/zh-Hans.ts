@@ -2953,7 +2953,7 @@ const zhHans = {
     knowledgeReadOnly: '只读',
     knowledgeEditable: '可编辑',
     knowledgeEditsHint:
-      '设为可编辑后，聊天触发此 Agent 时可新建文档、修改段落。更改无需审批，立即生效。请仅在可信聊天中启用。',
+      '新绑定的库默认可编辑。任何能给此 Agent 发消息的人都可能触发写入，修改无需审批，立即发布。仅在可信聊天中保留此权限，否则请在保存前选「只读」。',
     bindableEventsDescription: '添加事件后，对应工具会自动提供给 Agent。',
     configuredEvents: '已添加事件',
     configuredEventsCount: '共 {{count}} 项',
