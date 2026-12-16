@@ -22,6 +22,7 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from langbot_plugin.runtime.io import handler
 from langbot_plugin.runtime.io.connection import Connection
+from langbot_plugin.runtime.io.connections.ws import WebSocketConnection
 from langbot_plugin.entities.io.context import (
     ActionContext,
     ApplyPluginInstallationRequest,
@@ -53,6 +54,7 @@ from ..entity.persistence import bstorage as persistence_bstorage
 from ..provider.modelmgr import requester as model_requester
 from ..entity.persistence import bot as persistence_bot
 
+from ..workspace.errors import WorkspaceNotFoundError
 from ..core import app
 from ..utils import constants
 from ..agent.runner.session_registry import get_session_registry
@@ -1090,6 +1092,36 @@ class RuntimeConnectionHandler(handler.Handler):
             return None
         return query
 
+    async def _query_for_pipeline_kb(self, data, action_context):
+        query = await self._resolve_query(data, action_context)
+        if query is None:
+            return None, handler.ActionResponse.error(message=f'Query with query_id {data.get("query_id")} not found')
+        if data['kb_id'] not in await _get_pipeline_knowledge_base_uuids(self.ap, query):
+            return None, handler.ActionResponse.error(
+                message=f'Knowledge base {data["kb_id"]} is not configured for this pipeline'
+            )
+        return query, None
+
+    async def _authorize_passage_read(self, data, action_context):
+        if data.get('run_id'):
+            return await _validate_run_authorization(
+                data['run_id'],
+                'knowledge_base',
+                data['kb_id'],
+                self.ap,
+                data['caller_plugin_identity'],
+                operation='retrieve',
+                workspace_uuid=action_context.workspace_uuid,
+            )
+        query, error = await self._query_for_pipeline_kb(data, action_context)
+        if error:
+            return None, error
+        # Hooks may narrow the selection but cannot grant access to another document collection.
+        configured = _normalize_uuid_list(query.variables.get('_host_configured_knowledge_base_uuids'))
+        if data['kb_id'] not in configured:
+            return None, handler.ActionResponse.error(message='Knowledge base not bound to this pipeline')
+        return query, None
+
     async def _resource_exists(
         self,
         model,
@@ -1188,6 +1220,7 @@ class RuntimeConnectionHandler(handler.Handler):
         ap: app.Application,
     ):
         super().__init__(connection, disconnect_callback, cancel_active_tasks_on_close=True)
+        self.inline_small_messages = isinstance(connection, WebSocketConnection)
         self.ap = ap
         self.supports_event_batch = False
         self._outbound_installation_context: contextvars.ContextVar[InstallationBinding | None | object] = (
@@ -1351,6 +1384,10 @@ class RuntimeConnectionHandler(handler.Handler):
             message_chain_obj = platform_message.MessageChain.model_validate(message_chain)
 
             self.ap.logger.debug(f'Reply message: {message_chain_obj.model_dump(serialize_as_any=False)}')
+
+            from ..render.references import resolve_images
+
+            await resolve_images(self.ap, self._execution_context(action_context), message_chain_obj)
 
             from ..pipeline.monitoring_helper import MonitoringHelper
 
@@ -1600,6 +1637,9 @@ class RuntimeConnectionHandler(handler.Handler):
 
             origin = await self._resolve_origin_query(data, action_context)
             try:
+                from ..render.references import resolve_images
+
+                await resolve_images(self.ap, execution_context, message_chain_obj)
                 result = await bot.adapter.send_message(
                     target_type,
                     target_id,
@@ -2350,12 +2390,12 @@ class RuntimeConnectionHandler(handler.Handler):
             ids = data['ids']
             metadata = data.get('metadata')
             documents = data.get('documents')
-            if len(vectors) != len(ids):
+            if vectors is not None and len(vectors) != len(ids):
                 return handler.ActionResponse.error(message='vectors and ids must have same length')
-            if metadata and len(metadata) != len(vectors):
-                return handler.ActionResponse.error(message='metadata must match vectors length')
-            if documents and len(documents) != len(vectors):
-                return handler.ActionResponse.error(message='documents must match vectors length')
+            if metadata is not None and len(metadata) != len(ids):
+                return handler.ActionResponse.error(message='metadata must match ids length')
+            if documents is not None and len(documents) != len(ids):
+                return handler.ActionResponse.error(message='documents must match ids length')
             try:
                 await self.ap.rag_runtime_service.vector_upsert(
                     execution_context,
@@ -2654,7 +2694,6 @@ class RuntimeConnectionHandler(handler.Handler):
             """
             action_context, _ = await self._require_plugin_action_context()
             execution_context = self._execution_context(action_context)
-            query_id = data.get('query_id')
             kb_id = data['kb_id']
             query_text = data['query_text']
             top_k = data.get('top_k', 5)
@@ -2678,20 +2717,9 @@ class RuntimeConnectionHandler(handler.Handler):
                     self._require_runtime_action_context(),
                 )
             else:
-                query = await self._resolve_query(data, action_context)
-                if query is None:
-                    return handler.ActionResponse.error(
-                        message=f'Query with query_id {query_id} not found',
-                    )
-
-                # Regular plugin call: validate against the runner binding's
-                # schema-defined KB selectors or the preprocessed query scope.
-                allowed_kb_uuids = await _get_pipeline_knowledge_base_uuids(self.ap, query)
-
-                if kb_id not in allowed_kb_uuids:
-                    return handler.ActionResponse.error(
-                        message=f'Knowledge base {kb_id} is not configured for this pipeline',
-                    )
+                query, error = await self._query_for_pipeline_kb(data, action_context)
+                if error:
+                    return error
 
             kb = await self.ap.rag_mgr.get_knowledge_base_by_uuid(
                 execution_context,
@@ -2745,6 +2773,37 @@ class RuntimeConnectionHandler(handler.Handler):
                     f'engine={kb.get_knowledge_engine_plugin_id()} {type(e).__name__}: {e}'
                 )
                 return _make_rag_error_response(e, 'RetrievalError', kb_id=kb_id)
+
+        @self.action(_plugin_runtime_action('READ_KNOWLEDGE_BASE', 'read_knowledge_base'))
+        async def read_knowledge_base(data: dict[str, Any]) -> handler.ActionResponse:
+            action_context, _ = await self._require_plugin_action_context()
+            scope, error = await self._authorize_passage_read(data, action_context)
+            if error:
+                return error
+            execution = self._execution_context(action_context)
+            kb = await self.ap.rag_mgr.get_knowledge_base_by_uuid(execution, data['kb_id'])
+            if kb is None:
+                return handler.ActionResponse.error(message='Knowledge base not found')
+            try:
+                selection = {
+                    key: data[key]
+                    for key in ('chunk_id', 'document_id', 'window', 'offset', 'limit', 'text_offset')
+                    if key in data
+                }
+                result = await kb.read_passages(execution, **selection)
+            except (ValueError, WorkspaceNotFoundError) as exc:
+                return handler.ActionResponse.error(message=str(exc))
+            # A query or run may have ended, or lost its grant, during the SQL read.
+            from ..api.application.plugin_permissions import authorize_action
+
+            await self._require_active_action_context(action_context)
+            await authorize_action(self.ap, action_context, 'read_knowledge_base', data)
+            current, error = await self._authorize_passage_read(data, action_context)
+            if error:
+                return error
+            if current is not scope:
+                return handler.ActionResponse.error(message='Knowledge scope changed during read')
+            return handler.ActionResponse.success(data=result)
 
         # ================= Agent History/Event APIs =================
 

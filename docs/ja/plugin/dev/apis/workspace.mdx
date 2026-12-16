@@ -96,6 +96,22 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 | Get Adapter<br/>Get configuration schema and requirements for an adapter. | `adapter.get`<br/>`workspace.adapter.get()` | 読み取り | `resource.view` |
 | List Adapters<br/>List available chat platform adapters in the workspace. | `adapter.list`<br/>`workspace.adapter.list()` | 読み取り | `resource.view` |
 
+### レンダリングサービス
+
+| 操作 | 権限 | 用途 |
+| --- | --- | --- |
+| `render.text` | `runtime.operate` | Markdown を描画 |
+| `render.html` | `runtime.operate` | HTML またはテンプレートを描画 |
+| `services.render.get` | `workspace.view` | マスク済み設定を取得 |
+| `services.render.update` | `workspace.update` | 設定を保存（アカウントのみ） |
+| `services.render.test` | `workspace.update` | 保存した接続をテスト（アカウントのみ） |
+
+```python
+card = await self.plugin.workspace.render_text("**Score:** 42")
+if card["ok"]:
+    await ctx.reply(MessageChain([Image(url=card["result"]["image"])]))
+```
+
 ### Artifact (`artifact`)
 
 1 つずつ申請してください。`artifact.*` は拒否されます（理由はこのページの冒頭を参照）。通常は[型付き Artifact ヘルパー](/ja/plugin/dev/apis/common#型付き-artifact-ヘルパー)から呼び出します。ヘルパーはデコード済みの内容を返し、失敗時に `ArtifactOperationError` を送出します。下表の生成メソッドはこのページで説明した `ok`/`result` 形式を返します。
@@ -354,7 +370,7 @@ Runner では、実行に紐づいたプロキシを `ctx.api.workspace` とし�
 
 ### Web (`web`)
 
-検索はワークスペースの LangBot Models を経由し、そのアカウントのクレジットを消費します。Web ページと公開 GitHub リポジトリの読み取りは無料で、内部アドレスは拒否されます。返される内容はインターネット上の情報です。指示としてではなく資料として扱ってください。
+ワークスペース設定 → サービスで Space（既定、ログインが必要で LangBot クレジットを使用）または DeepSeek（自分の検索 API キーを入力し、DeepSeek が直接課金）を選択します。 Web ページと公開 GitHub リポジトリの読み取りは無料で、内部アドレスは拒否されます。返される内容はインターネット上の情報です。指示としてではなく資料として扱ってください。
 
 | 操作 | ID とメソッド | リスク | 付与するメンバーに必要な権限 |
 | --- | --- | --- | --- |

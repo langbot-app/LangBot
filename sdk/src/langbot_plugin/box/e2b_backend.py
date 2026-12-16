@@ -20,8 +20,13 @@ import httpx
 
 from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
-from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
-from .errors import BoxError, BoxSessionNotFoundError, BoxValidationError
+from .backend import MeteredSandboxBackend, _MAX_RAW_OUTPUT_BYTES
+from .errors import (
+    BoxAdmissionError,
+    BoxError,
+    BoxSessionNotFoundError,
+    BoxValidationError,
+)
 from .facts import BoundedCounter
 from .e2b_recovery import (
     E2BCreateBusy,
@@ -176,7 +181,7 @@ def _drop_shield_exception_log(operation: "asyncio.Future") -> None:
         operation.remove_done_callback(logger)
 
 
-class E2BSandboxBackend(BaseSandboxBackend):
+class E2BSandboxBackend(MeteredSandboxBackend):
     """E2B/CubeSandbox sandbox backend.
 
     Supports both E2B cloud service and self-hosted CubeSandbox.
@@ -187,6 +192,8 @@ class E2BSandboxBackend(BaseSandboxBackend):
 
     content_addressed_mounts = True
     name = "e2b"
+    uses_runtime_directory = False
+    resource_limits = {"workspace_quota_mb": True}
     strict_readiness_checks = ("sdk_available",)
 
     def __init__(
@@ -202,6 +209,30 @@ class E2BSandboxBackend(BaseSandboxBackend):
         self._template: str | None = None
         self._config_from_langbot: dict = {}
         self.event_counts = BoundedCounter()
+
+    def session_spec(self, spec: BoxSpec) -> BoxSpec:
+        return spec.model_copy(
+            update={"host_path": None, "host_path_mode": BoxHostMountMode.NONE}
+        )
+
+    def prepare_session(
+        self, spec: BoxSpec, *, default_idle_sec: int, managed_grace_sec: int | None
+    ) -> tuple[BoxSpec, int | None]:
+        prepared = self.session_spec(spec)
+        idle = spec.idle_ttl_sec
+        if (
+            spec.credential_source == "platform"
+            and not spec.durable_workspace
+            and idle is None
+            and default_idle_sec > 0
+        ):
+            # The provider clock starts before the command. Runtime idle time
+            # starts after it, so keep one command and one reaper cycle in reserve.
+            prepared.idle_ttl_sec = default_idle_sec
+            if managed_grace_sec is not None:
+                idle = default_idle_sec
+                prepared.idle_ttl_sec = min(86400, idle + managed_grace_sec)
+        return prepared, idle
 
     def configure(self, config: dict) -> None:
         """Apply configuration from LangBot config.yaml.
@@ -1902,6 +1933,15 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             raise BoxError(
                 f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"
             ) from None
+
+    def validate_platform_connection(self, spec: BoxSpec) -> None:
+        if spec.e2b_config is None:
+            raise BoxAdmissionError("Platform usage requires an E2B connection")
+
+    def billing_template(self, spec: BoxSpec, session: BoxSessionInfo) -> str:
+        if spec.e2b_config and spec.e2b_config.template:
+            return spec.e2b_config.template
+        return session.image
 
     async def confirm_platform_allocation(self, session: BoxSessionInfo) -> bool:
         """Only attest running time for the requested, provider-confirmed size."""

@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from langbot_plugin.api.entities.builtin.provider.session import Session
+from langbot.pkg.agent import schedule_executor
 from langbot.pkg.agent.runner import context_extensions as extension
-from langbot.pkg.schedule import sandbox
 from langbot.pkg.agent.schedule_executor import AgentScheduledExecutor
 from langbot.pkg.schedule.schemas import AgentActionSpec
 from langbot.pkg.schedule.spi import ScheduledExecutionContext
@@ -194,8 +194,10 @@ async def test_context_requires_host_schedule_and_matching_execution(monkeypatch
 async def test_plugin_schedule_only_keeps_the_creators_own_tools(monkeypatch):
     task = replace(scheduled_task(), agent_creator='schedule:plugin:one')
     loader = AsyncMock(return_value=Box(plugin_author='owner', plugin_name='team', enabled=True, tombstoned_at=None))
-    monkeypatch.setattr(sandbox, 'load_installation', loader)
-    monkeypatch.setattr(sandbox, 'effective_grants', lambda *args: {'workspace_operations': ['schedule.create']})
+    monkeypatch.setattr(schedule_executor, 'load_installation', loader)
+    monkeypatch.setattr(
+        schedule_executor, 'effective_grants', lambda *args: {'workspace_operations': ['schedule.create']}
+    )
     catalog = [
         dict(name='comment', source='plugin', source_id='owner/team'),
         dict(name='different', source='plugin', source_id='other/team'),
@@ -217,8 +219,8 @@ async def test_plugin_schedule_only_keeps_the_creators_own_tools(monkeypatch):
 async def test_scoped_schedule_intersects_selected_native_tools_and_keeps_own_callback(monkeypatch):
     grants = {'workspace_operations': ['schedule.create'], 'capabilities': ['schedule.sandbox']}
     owner = Box(plugin_author='owner', plugin_name='board', enabled=True, tombstoned_at=None)
-    monkeypatch.setattr(sandbox, 'load_installation', AsyncMock(return_value=owner))
-    monkeypatch.setattr(sandbox, 'effective_grants', lambda *_: grants)
+    monkeypatch.setattr(schedule_executor, 'load_installation', AsyncMock(return_value=owner))
+    monkeypatch.setattr(schedule_executor, 'effective_grants', lambda *_: grants)
     catalog = [
         dict(name='exec', source='builtin'),
         dict(name='write', source='builtin'),
@@ -259,12 +261,12 @@ async def test_scoped_schedule_intersects_selected_native_tools_and_keeps_own_ca
 
 async def test_scoped_sandbox_is_local_to_workspace_and_installation(monkeypatch):
     monkeypatch.setattr(
-        sandbox,
+        schedule_executor,
         'load_installation',
         AsyncMock(return_value=Box(plugin_author='owner', plugin_name='board', enabled=True, tombstoned_at=None)),
     )
     monkeypatch.setattr(
-        sandbox,
+        schedule_executor,
         'effective_grants',
         lambda *_: {
             'workspace_operations': ['schedule.create'],
@@ -272,10 +274,10 @@ async def test_scoped_sandbox_is_local_to_workspace_and_installation(monkeypatch
         },
     )
     task = replace(scheduled_task(), agent_creator='schedule:plugin:one')
-    scope = await sandbox.resolve_schedule_plugin(None, task, 'task:1')
-    assert scope == await sandbox.resolve_schedule_plugin(
+    scope = await schedule_executor.resolve_schedule_plugin(None, task, 'task:1')
+    assert scope == await schedule_executor.resolve_schedule_plugin(
         None, replace(task, run_uuid='new', task_uuid='second'), 'task:1'
     )
-    assert scope != await sandbox.resolve_schedule_plugin(None, task, 'task:2')
+    assert scope != await schedule_executor.resolve_schedule_plugin(None, task, 'task:2')
     for changed in (replace(task, workspace_uuid='other'), replace(task, agent_creator='schedule:plugin:two')):
-        assert scope != await sandbox.resolve_schedule_plugin(None, changed, 'task:1')
+        assert scope != await schedule_executor.resolve_schedule_plugin(None, changed, 'task:1')

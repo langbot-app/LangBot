@@ -10,7 +10,7 @@
 <h3>Sohbetlerinizde çalışan yapay zekâ ajanları.</h3>
 <h4>Topluluğunuzla ilgilenmek, ekibinizi rutin işlerden kurtarmak ve müşteri sorularını yanıtlamak için yapay zekâ asistanlarını Slack, Discord, Telegram, WeChat, QQ, Lark ve diğer sohbet uygulamalarına getirin. Açık kaynak: kendiniz barındırın ya da çevrimiçi kullanın.</h4>
 
-[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / Türkçe / [Português](README_PT.md)
+[English](README.md) / [简体中文](README_CN.md) / [繁體中文](README_TW.md) / [日本語](README_JP.md) / [Español](README_ES.md) / [Français](README_FR.md) / [한국어](README_KO.md) / [Русский](README_RU.md) / [Tiếng Việt](README_VI.md) / Türkçe / [Português](README_PT.md) / [हिन्दी](README_HI.md)
 
 [![Discord](https://img.shields.io/discord/1335141740050649118?logo=discord&labelColor=%20%235462eb&logoColor=%20%23f5f5f5&color=%20%235462eb)](https://discord.gg/wdNEHETs87)
 [![X](https://img.shields.io/badge/X-%40langbotapp-000000?logo=x&logoColor=white)](https://x.com/langbotapp)
@@ -85,15 +85,17 @@ Bu komut, LangBot CLI'ı olan [lbctl](https://github.com/langbot-app/langbot-cli
 ```bash
 git clone https://github.com/langbot-app/LangBot
 cd LangBot/docker
-docker compose --profile all up -d
+docker compose --profile default up -d
 ```
+
+HTML işleme hizmetini de başlatmak için `--profile all` kullanın.
 
 ### Diğer Kurulum Seçenekleri
 
 [![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/en-US/templates/ZKTBDH)
 [![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/template/yRrAyL?referralCode=vogKPF)
 
-Dokümantasyona bakın: [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manuel](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes)
+Dokümantasyona bakın: [Docker](https://langbot.app/docs/en/deploy/langbot/docker) · [Manuel](https://langbot.app/docs/en/deploy/langbot/manual) · [BTPanel](https://langbot.app/docs/en/deploy/langbot/one-click/bt) · [Kubernetes](https://langbot.app/docs/en/deploy/langbot/kubernetes) · [fnOS](https://langbot.app/docs/en/deploy/langbot/one-click/fnos)
 
 ---
 

@@ -40,6 +40,7 @@ from langbot.pkg.api.http.service.assistant_tools import (
 from langbot.pkg.operation_trace.service import WorkspaceSettingsService
 from langbot.pkg.api.http.service.pipeline import PipelineService
 from langbot.pkg.entity.persistence.assistant import AssistantConversation
+from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
 
 
 def make_context(manage: bool = True, audit: bool = False) -> RequestContext:
@@ -401,6 +402,7 @@ async def assistant_env(tmp_path, mock_app):
     sa.Table('users', metadata, sa.Column('uuid', sa.String, primary_key=True))
     sa.Table('workspaces', metadata, sa.Column('uuid', sa.String, primary_key=True))
     AssistantConversation.__table__.to_metadata(metadata)
+    WorkspaceMetadata.__table__.to_metadata(metadata)
     async with engine.begin() as connection:
         await connection.run_sync(metadata.create_all)
 
@@ -422,6 +424,18 @@ async def assistant_env(tmp_path, mock_app):
     service = AssistantService(mock_app)
     yield service, mock_app, provider
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_missing_search_metadata_does_not_interrupt_turn(assistant_env, caplog):
+    service, app, provider = assistant_env
+    await app.persistence_mgr.execute_async(sa.schema.DropTable(WorkspaceMetadata.__table__))
+    provider.invoke_llm.return_value = Message(role='assistant', content='Hello')
+    ctx = make_context(manage=True)
+    conv = await service.create(ctx)
+    result = await service.turn(ctx, conv['uuid'], 0, text='Hi')
+    assert result['status'] == 'ready'
+    assert 'Search settings unavailable for assistant prompt' in caplog.text
 
 
 @pytest.mark.asyncio

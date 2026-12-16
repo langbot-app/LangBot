@@ -171,6 +171,8 @@ def classify(paths):
                 lanes |= ALL - {'production_image'}
         elif path in {'pyproject.toml', 'uv.lock', 'pytest.ini', 'run_tests.sh', 'Makefile'}:
             lanes |= ALL - {'docs', 'workflows'}
+        elif under(path, 'renderer/', 'src/langbot/pkg/render/'):
+            lanes |= {'core', 'permissions', 'plugin_identity'}
         elif under(path, 'sdk/'):
             lanes |= CORE_BOUNDARIES | {'compatibility', 'plugins', 'packaging'}
         elif under(path, 'plugins/'):
@@ -179,6 +181,8 @@ def classify(paths):
                 lanes |= {'core', 'sdk', 'permissions', 'box', 'plugin_identity'}
         elif under(path, 'web/'):
             lanes.add('frontend')
+            if path == 'web/src/app/home/components/workspace-settings/ExecutionEnvironmentPanel.tsx':
+                lanes |= {'core', 'sdk', 'box'}
             if path in {'web/package.json', 'web/package-lock.json', 'web/pnpm-lock.yaml'}:
                 lanes.add('packaging')
         elif under(path, 'docs/'):
@@ -235,6 +239,7 @@ def classify(paths):
             if under(
                 path,
                 'src/langbot/pkg/persistence/',
+                'src/langbot/pkg/rag/',
                 'src/langbot/pkg/box/agent_retention.py',
                 'tests/unit_tests/box/test_agent_retention.py',
                 'src/langbot/pkg/storage/',

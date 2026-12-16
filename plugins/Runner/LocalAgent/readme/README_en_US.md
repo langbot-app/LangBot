@@ -67,6 +67,7 @@ The SDK proxy import path is
 | knowledge-bases | knowledge-base-multi-selector | no | [] | Knowledge bases for RAG |
 | advanced-settings | boolean | no | false | Show advanced retrieval, tool, timeout, and context controls; affects form visibility only |
 | date-grounding | boolean | no | `true` | Add current UTC date and verification guidance |
+| knowledge-tool-enabled | boolean | no | false | Allow the model to use `knowledge` for additional searches of selected and authorized bases. Automatic retrieval stays enabled. With a compatible Core and SDK, the model can read passages around a full-text hit or page through a document. |
 | retrieval-top-k | integer | no | 5 | Retrieval results requested per knowledge base |
 | rerank-model | rerank-model-selector | no | '' | Rerank model for improved retrieval |
 | rerank-top-k | integer | no | 5 | Top-K results after reranking |

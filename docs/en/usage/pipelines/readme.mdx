@@ -8,7 +8,7 @@ A Chat (formerly Pipeline) defines how AI handles and answers messages: which ru
 LangBot automatically creates a default Chat when first started. A new bot routes its messages to the default Chat. When you create the first model, it becomes the default Chat's model.
 
 <Info>
-Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (long text, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See [Bots](/en/usage/platforms/readme#event-routing-plugins-and-message-policy). The plugin list in a Chat only controls which plugin tools the AI may call.
+Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (message conversion, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See [Bots](/en/usage/platforms/readme#event-routing-plugins-and-message-policy). The plugin list in a Chat only controls which plugin tools the AI may call.
 </Info>
 
 ![arch](/images/zh/deploy/pipelines/arch.png)

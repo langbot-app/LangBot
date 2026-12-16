@@ -226,6 +226,8 @@ const viVN = {
       customDesc: 'Dùng endpoint và key E2B riêng; không tiêu tốn credit.',
       platformSummary:
         'Cấu hình mặc định: {{cpus}} vCPU / {{gib}} GiB · Giá: {{perSec}} credit/giây ({{perHour}} credit/giờ)',
+      openSandboxPolicy:
+        'Tính tối thiểu {{minSeconds}} giây trên tổng thời gian chạy của mỗi sandbox. Tạm dừng miễn phí, khi tiếp tục chỉ tính phần chênh lệch. Số dư tối thiểu {{minBalance}} tín dụng.',
       platformPolicy:
         'Tối thiểu lần đầu: {{minSeconds}} giây · Số dư tối thiểu: {{minBalance}} credit',
       billingRulesLink: 'Xem quy tắc tính phí sandbox',
@@ -299,6 +301,13 @@ const viVN = {
       nsjail_missing: 'Chưa cài nsjail',
       cgroup_unavailable: 'Giới hạn cgroup nsjail chưa sẵn sàng',
       isolation_unavailable: 'Kiểm tra cách ly nsjail thất bại',
+      opensandbox_sdk_missing: 'Cài đặt OpenSandbox SDK trên Box Runtime',
+      opensandbox_authentication_failed:
+        'Xác thực OpenSandbox thất bại. Hãy kiểm tra khóa dịch vụ.',
+      opensandbox_profile:
+        'OpenSandbox cần quyền ghi hệ thống tệp gốc. Hãy kiểm tra box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'Box chưa xác nhận khả năng chặn lưu lượng đi của OpenSandbox.',
       sdk_missing: 'Chưa cài E2B SDK',
       missing_credentials: 'Thiếu API Key E2B',
       connection_failed: 'Không thể kết nối E2B; kiểm tra URL và mạng',
@@ -316,6 +325,11 @@ const viVN = {
     saveFailed: 'Không thể lưu ngôn ngữ',
   },
   workspaceSettings: {
+    services: {
+      title: 'Dịch vụ',
+      description:
+        'Các dịch vụ bên ngoài mà không gian làm việc gọi đến, ví dụ tìm kiếm web',
+    },
     preferences: 'Tùy chọn',
     seats: '{{used}} / {{max}} chỗ',
     memberCount: '{{count}} thành viên',
@@ -326,7 +340,8 @@ const viVN = {
     },
     members: {
       title: 'Thành viên',
-      description: 'Mời mọi người và chọn quyền của từng người',
+      description:
+        'Các dịch vụ bên ngoài mà không gian làm việc gọi đến, ví dụ tìm kiếm web và kết xuất tin nhắn',
     },
     sandbox: {
       title: 'Môi trường thực thi',
@@ -408,6 +423,80 @@ const viVN = {
     keepHelp: 'Các cuộc hội thoại và bản ghi cũ hơn sẽ bị xóa mỗi giờ.',
     exportLabel: 'Xuất bản ghi',
   },
+  renderTemplate: {
+    label: 'Mẫu',
+    builtIn: 'Tích hợp',
+    custom: 'Tùy chỉnh',
+    reset: 'Khôi phục mẫu tích hợp',
+    help: 'Biến: {{variables}}. Trang không chạy JavaScript và không tải được tài nguyên bên ngoài; mẫu có chiều cao cố định sẽ không được chia trang.',
+  },
+  workspaceServices: {
+    loadFailed: 'Không tải được cài đặt dịch vụ',
+    saved: 'Đã lưu',
+    saveFailed: 'Không lưu được',
+    saveBeforeTest: 'Hãy lưu trước khi kiểm tra',
+    testButton: 'Kiểm tra',
+    search: {
+      title: 'Tìm kiếm web',
+      description:
+        'Dịch vụ mà trợ lý, Agent và quy trình làm việc dùng để tìm kiếm web',
+      provider: 'Dịch vụ tìm kiếm',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'Cần tài khoản LangBot; mỗi lần tìm kiếm sẽ trừ tín dụng',
+      deepseekHelp:
+        'Dùng API key DeepSeek riêng của không gian làm việc; không trừ tín dụng LangBot',
+      apiKey: 'API key',
+      apiKeyHelp: 'API key nền tảng DeepSeek của bạn',
+      apiKeySaved: 'Đã lưu một key; nhập key mới sẽ thay thế key đó',
+      apiKeyKeep: 'Để trống để giữ nguyên',
+      test: 'Kiểm tra kết nối',
+      testHelp: 'Tìm kiếm thật một lần với cài đặt đã lưu',
+      testSpaceHelp:
+        'Tìm kiếm thật một lần với cài đặt đã lưu và trừ tín dụng cho một lần tìm kiếm',
+      testPassed: 'Dịch vụ tìm kiếm hoạt động',
+      testFailed: 'Kiểm tra thất bại',
+    },
+    render: {
+      title: 'Kết xuất tin nhắn',
+      description:
+        'Dịch vụ mà tính năng chuyển đổi tin nhắn của bot, quy trình làm việc và plugin dùng để chuyển văn bản hoặc HTML thành hình ảnh',
+      provider: 'Dịch vụ kết xuất',
+      auto: 'Tự động',
+      space: 'LangBot Space',
+      custom: 'Tự triển khai',
+      off: 'Tắt',
+      autoHelp:
+        'Dùng trình kết xuất của phiên bản nếu đã cấu hình, nếu không thì dùng Space khi đã đăng nhập tài khoản LangBot',
+      spaceHelp:
+        'Kết xuất qua cổng LangBot Models; mỗi ảnh trừ 0,01 tín dụng và cần tài khoản LangBot',
+      customHelp:
+        'Dùng langbot-renderer do bạn tự triển khai, ví dụ dịch vụ khởi động bằng docker compose --profile all',
+      offHelp:
+        'Không dùng dịch vụ kết xuất: chuyển văn bản thành ảnh dùng cách vẽ tích hợp, không kết xuất được HTML',
+      url: 'URL dịch vụ',
+      urlHelp: 'URL gốc của trình kết xuất, không gồm /v1/render',
+      token: 'Token truy cập',
+      tokenHelp: 'Cần điền nếu trình kết xuất đặt RENDERER_TOKEN',
+      tokenSaved:
+        'Đã lưu một token; đổi URL hoặc nhập token mới sẽ thay thế nó',
+      tokenOptional: 'Không bắt buộc',
+      test: 'Kiểm tra kết nối',
+      testSpaceHelp: 'Kết xuất một ảnh nhỏ qua Space và trừ 0,01 tín dụng',
+      testCustomHelp: 'Gọi /healthz của dịch vụ đã lưu',
+      testOffHelp: 'Không có dịch vụ nào để kiểm tra khi đang tắt',
+      testPassed: 'Dịch vụ kết xuất hoạt động',
+      testFailed: 'Kiểm tra thất bại',
+      errors: {
+        needsAccount:
+          'Hãy đăng nhập tài khoản LangBot trong mục Tài khoản để kết xuất bằng Space',
+        noCredits: 'Tài khoản LangBot không đủ tín dụng',
+        unavailable:
+          'Dịch vụ kết xuất hiện không khả dụng; hãy kiểm tra URL hoặc thử lại sau',
+        unauthorized: 'Dịch vụ kết xuất đã từ chối token truy cập',
+      },
+    },
+  },
   workspaceTimezone: {
     label: 'Múi giờ của không gian làm việc',
     description:
@@ -450,6 +539,34 @@ const viVN = {
     close: 'Đóng',
   },
   assistant: {
+    approvalMode: {
+      label: 'Chế độ phê duyệt',
+      current: 'Chế độ phê duyệt: {{mode}}',
+      default: 'Mặc định',
+      scopeHint:
+        'Áp dụng cho cuộc trò chuyện này. Cuộc trò chuyện mới sẽ dùng lựa chọn gần nhất của bạn.',
+      auto: 'Tự động',
+      autoDescription:
+        'Chạy mọi bước, kể cả thay đổi, và chỉ dừng khi bạn cần chọn phương án.',
+      pre_approval: 'Phê duyệt trước',
+      pre_approvalDescription:
+        'Hỏi trước mỗi thay đổi. Thao tác nguy hiểm cần xác nhận thêm.',
+      checkpoint: 'Điểm kiểm tra',
+      checkpointDescription:
+        'Bạn phê duyệt kế hoạch trước. Thay đổi trong kế hoạch tự chạy; bước nguy hiểm hoặc ngoài kế hoạch sẽ dừng chờ bạn.',
+      unsupported: 'Máy chủ này chưa hỗ trợ chế độ phê duyệt.',
+      saveFailed: 'Không thể đổi chế độ phê duyệt.',
+      autoApproved: 'Đã tự chạy',
+      autoApprovedHint: 'Đã chạy mà không hỏi theo chế độ phê duyệt.',
+      confirmDangerous:
+        'Tôi hiểu thao tác này nguy hiểm và có thể không hoàn tác được.',
+      planTitle: 'Phê duyệt kế hoạch này',
+      planHint:
+        'Sau đó, các thay đổi trong kế hoạch sẽ tự chạy. Các bước nguy hiểm hoặc ngoài kế hoạch vẫn dừng lại để bạn xác nhận.',
+      outsidePlanTitle: 'Xác nhận các bước ngoài kế hoạch',
+      outsidePlanHint:
+        'Các thay đổi trong kế hoạch đã duyệt đã được thực hiện. Các bước dưới đây nằm ngoài kế hoạch hoặc nguy hiểm nên cần bạn xác nhận.',
+    },
     feedback: {
       up: 'Hữu ích',
       down: 'Không hữu ích',
@@ -1288,6 +1405,7 @@ const viVN = {
     },
   },
   common: {
+    advancedSettings: 'Cài đặt nâng cao',
     refresh: 'Làm mới',
     clickToCopy: 'Nhấp để sao chép',
     finish: 'Hoàn tất',
@@ -1950,18 +2068,29 @@ const viVN = {
           wait: 'Chờ',
         },
         long: {
-          title: 'Văn bản dài',
-          none: 'Giữ nguyên',
+          title: 'Chuyển đổi tin nhắn',
+          none: 'Không đổi',
           summary: 'Trên {{threshold}} ký tự: {{strategy}}',
+          summaryAll: 'Mọi câu trả lời văn bản: {{strategy}}',
           when: 'Trên',
-          chars: 'ký tự:',
+          chars: 'ký tự',
+          zeroMeansAll: 'Nhập 0 để chuyển đổi mọi câu trả lời văn bản',
           strategy: {
-            none: 'Giữ nguyên',
-            forward: 'Chuyển tiếp gộp',
-            image: 'Chuyển thành ảnh',
+            none: 'Không đổi',
+            image: 'Hình ảnh',
+            html: 'Mẫu HTML',
+            forward: 'Gộp chuyển tiếp',
           },
-          font: 'Đường dẫn phông chữ ảnh',
-          fontPlaceholder: 'Để trống dùng phông mặc định',
+          hint: {
+            image:
+              'Kết xuất Markdown của câu trả lời thành thẻ hình ảnh bằng dịch vụ kết xuất trong cài đặt không gian làm việc',
+            html: 'Kết xuất câu trả lời thành ảnh bằng mẫu HTML mà bạn có thể thay thế',
+            forward:
+              'Gửi dưới dạng tin nhắn chuyển tiếp gộp; một số nền tảng không hỗ trợ',
+          },
+          font: 'Đường dẫn phông dự phòng',
+          fontPlaceholder:
+            'Dùng cho cách vẽ tích hợp khi dịch vụ kết xuất không khả dụng; để trống để dùng phông mặc định',
         },
         errors: {
           title: 'Khi có lỗi',
@@ -5109,6 +5238,7 @@ const viVN = {
   settingsDialog: {
     title: 'Cài đặt',
     nav: {
+      services: 'Dịch vụ',
       workspace: 'Không gian làm việc',
       operationTrace: 'Nhật ký',
       alerts: 'Cảnh báo',
@@ -5765,7 +5895,7 @@ const viVN = {
       share: 'Chia sẻ lên chợ mẫu',
       useTitle: 'Dùng mẫu quy trình',
       useHint:
-        'Tạo một quy trình đang tắt trong không gian làm việc này, mô hình đã được chọn sẵn. Kiểm tra rồi bật lên.',
+        'Tạo một quy trình trong không gian làm việc này, mô hình đã được chọn sẵn. Kiểm tra rồi gắn vào bot.',
       createFromTemplate: 'Tạo quy trình',
       created: 'Đã tạo quy trình “{{name}}”',
       notFound: 'Mẫu không tồn tại hoặc đã bị gỡ',
@@ -5839,6 +5969,7 @@ const viVN = {
       loop: 'Vòng lặp',
       delay: 'Chờ',
       table: 'Bảng dữ liệu',
+      convert: 'Chuyển đổi tin nhắn',
     },
     stepDesc: {
       start: 'Khi nào luồng này chạy',
@@ -5868,6 +5999,7 @@ const viVN = {
       loop: 'Chạy các bước tiếp theo một lần cho mỗi mục trong danh sách',
       delay: 'Tạm dừng một lúc rồi tiếp tục',
       table: 'Thêm, tìm, cập nhật hoặc xóa hàng trong bảng dữ liệu',
+      convert: 'Kết xuất văn bản hoặc HTML thành hình ảnh',
     },
     picker: {
       search: 'Tìm bước',
@@ -5916,6 +6048,7 @@ const viVN = {
       is_group: 'Là nhóm',
       group_id: 'ID nhóm',
       platform: 'Nền tảng',
+      image: 'Ảnh đầu tiên',
       images: 'Hình ảnh',
       voice: 'Giọng nói',
       args: 'Tham số lệnh',
@@ -6305,6 +6438,18 @@ const viVN = {
       codeHint: 'Chạy trong sandbox tối đa 10 giây; trả về dict',
       outputs: 'Kết quả',
       outputsHint: 'Các khóa của dict để bước sau dùng',
+    },
+    convert: {
+      mode: 'Cách chuyển đổi',
+      modes: {
+        text_image: 'Văn bản thành ảnh',
+        html: 'Kết xuất HTML',
+      },
+      inputText: 'Văn bản cần chuyển',
+      inputHtml: 'HTML cần kết xuất',
+      hint: 'Dùng image trong kết quả làm ảnh ở bước trả lời. Nếu thất bại, text chứa nội dung gốc để vẫn trả lời được. Qua LangBot Space mỗi ảnh trừ 0,01 tín dụng.',
+      width: 'Chiều rộng',
+      widthHint: 'Chiều rộng trang (pixel CSS); mặc định 800',
     },
     tts: {
       text: 'Văn bản cần đọc',

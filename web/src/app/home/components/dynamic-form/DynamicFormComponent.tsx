@@ -33,6 +33,7 @@ import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import {
+  ChevronRight,
   Copy,
   Check,
   Globe,
@@ -491,6 +492,7 @@ export default function DynamicFormComponent({
   onValidate,
   renderItem,
   hiddenItemNames,
+  advancedItemNames,
 }: {
   itemConfigList: IDynamicFormItemSchema[];
   onSubmit?: (val: object) => unknown;
@@ -515,6 +517,8 @@ export default function DynamicFormComponent({
   }) => ReactNode | undefined;
   /** Fields retained in form state but omitted from the rendered form. */
   hiddenItemNames?: readonly string[];
+  /** Show these fields in a collapsed section of the same form. */
+  advancedItemNames?: readonly string[];
 }) {
   const isInitialMount = useRef(true);
   const previousInitialValues = useRef(initialValues);
@@ -681,6 +685,7 @@ export default function DynamicFormComponent({
       systemContext={systemContext}
       renderItem={renderItem}
       hiddenItemNames={hiddenItemNames}
+      advancedItemNames={advancedItemNames}
     />
   );
 }
@@ -699,9 +704,32 @@ type DynamicFormFieldsProps = Omit<
 const DynamicFormFields = memo(function DynamicFormFields(
   props: DynamicFormFieldsProps,
 ) {
+  const { t } = useTranslation();
+  const { itemConfigList, advancedItemNames } = props;
+  const advanced = advancedItemNames
+    ? itemConfigList.filter((item) => advancedItemNames.includes(item.name))
+    : [];
+  const basic = advanced.length
+    ? itemConfigList.filter((item) => !advanced.includes(item))
+    : itemConfigList;
+
   return (
     <Form {...props.form}>
-      <DynamicFormFieldList {...props} />
+      <DynamicFormFieldList {...props} itemConfigList={basic} />
+      {advanced.length > 0 && (
+        <details className="group/advanced border-t pt-2">
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              aria-hidden="true"
+              className="size-4 text-muted-foreground transition-transform group-open/advanced:rotate-90"
+            />
+            {t('common.advancedSettings')}
+          </summary>
+          <div className="pt-2">
+            <DynamicFormFieldList {...props} itemConfigList={advanced} />
+          </div>
+        </details>
+      )}
     </Form>
   );
 });

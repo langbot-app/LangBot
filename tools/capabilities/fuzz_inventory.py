@@ -33,6 +33,11 @@ ROUTE_MATRIX_SKIP_SUBSTRINGS = (
     '/webhooks/',
     '/plugin-webhooks/',
 )
+# These operations ignore the input body and probe the configured provider.
+OUTBOUND_CONNECTION_TESTS = {
+    ('POST', '/api/v1/workspaces/current/services/search/test'),
+    ('POST', '/api/v1/workspaces/current/services/render/test'),
+}
 PATH_PARAM_RE = re.compile(r'<[^>]+>')
 
 
@@ -50,7 +55,7 @@ def discover_matrix_routes(root=None):
             continue
         if any(token in template for token in ROUTE_MATRIX_SKIP_SUBSTRINGS):
             continue
-        if (method, template) in seen:
+        if (method, template) in OUTBOUND_CONNECTION_TESTS or (method, template) in seen:
             continue
         seen.add((method, template))
         discovered.append((method, template))

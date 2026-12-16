@@ -915,6 +915,8 @@ class TestPostgreSQLTenantRuntime:
                 workspace_uuid = await conn.scalar(text("SELECT uuid FROM workspaces WHERE source = 'local'"))
                 tenant_setting = await conn.scalar(text("SELECT current_setting('langbot.workspace_uuid', true)"))
                 visible_workspaces = await conn.scalar(text('SELECT COUNT(*) FROM workspaces'))
+                assert await conn.scalar(text("SELECT to_regclass('langbot_vectors')")) is None
+                assert await conn.scalar(text("SELECT to_regclass('ix_knowledge_text_search')")) is not None
             assert workspace_uuid == tenant_setting
             assert visible_workspaces == 1
 
@@ -959,6 +961,60 @@ class TestPostgreSQLTenantRuntime:
             assert scopes[-1] == (workspace_uuid, None)
             await service.get_execution_binding(workspace_uuid)
             assert writes == before + 2
+
+            # The host read still establishes the transaction-local tenant.
+            # Only its independent checkout can omit the extra probe.
+            from langbot.pkg.agent.runner.run_ledger_store import RunLedgerStore
+            from langbot.pkg.persistence.databases import postgresql
+
+            probes = []
+            ping = postgresql._ping_asyncpg
+
+            def observe(*args):
+                probes.append(True)
+                return ping(*args)
+
+            monkeypatch.setattr(postgresql, '_ping_asyncpg', observe)
+            ledger = RunLedgerStore(manager.get_db_engine())
+            returned_by = []
+
+            @sa.event.listens_for(engine, 'checkin')
+            def capture_return(connection, record):
+                returned_by.append(asyncio.current_task())
+
+            before = writes
+            async with manager.tenant_scope(workspace_uuid):
+                assert await ledger.get_run('absent', manager=manager, workspace_uuid=workspace_uuid) is None
+            assert writes == before + 1 and scopes[-1] == (workspace_uuid, None)
+            assert not probes and engine.pool.checkedout() == 0
+            assert returned_by == [asyncio.current_task()]
+            with pytest.raises(asyncio.CancelledError):
+                async with manager._ledger_read_transaction():
+                    raise asyncio.CancelledError
+            assert engine.pool.checkedout() == 0
+            assert await ledger.get_run('absent') is None
+            assert len(probes) == 1
+
+            # Drop the exact driver after checkout, before scope setup.
+            # Only the recovery path probes, and no business SQL is replayed.
+            @sa.event.listens_for(engine, 'checkout', once=True)
+            def disconnect(connection, record, proxy):
+                connection.driver_connection.terminate()
+
+            ledger_reads = []
+
+            @sa.event.listens_for(engine, 'before_cursor_execute')
+            def observe_reads(conn, cursor, statement, parameters, context, executemany):
+                if 'FROM agent_run ' in statement.replace('\n', ' '):
+                    ledger_reads.append(statement)
+
+            assert await ledger.get_run('absent', manager=manager, workspace_uuid=workspace_uuid) is None
+            assert len(probes) == 2 and len(ledger_reads) == 1
+            assert engine.pool.checkedout() == 0
+            before = writes
+            assert await ledger.get_run('absent', manager=manager, workspace_uuid=workspace_uuid) is None
+            assert writes == before + 1 and scopes[-1] == (workspace_uuid, None)
+            assert len(probes) == 2 and len(ledger_reads) == 2 and engine.pool.checkedout() == 0
         finally:
             await _dispose_manager(manager)
 

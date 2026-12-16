@@ -4,7 +4,7 @@ RAG (Retrieval-Augmented Generation) Engine plugin for LangBot.
 
 Source: [KnowledgeEngine/LangRAG](https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/LangRAG). Run the commands below from this plugin directory.
 
-This plugin demonstrates how to build a Knowledge Engine that handles document ingestion and vector retrieval using LangBot Host's built-in infrastructure (Embedding models and Vector Database).
+On a Core version that supports text-only knowledge bases, leave the embedding model empty when creating a base to search documents without a vector database. Existing vector bases keep their model and storage settings.
 
 ## Features
 
@@ -16,21 +16,21 @@ This plugin demonstrates how to build a Knowledge Engine that handles document i
 - **Configurable Chunking** - Recursive character splitting with custom chunk size and overlap
 - **Section-aware Chunking** - When structured sections are available, chunking preserves headings, page information, and table boundaries
 - **Context Expansion** - Optionally appends adjacent chunks around each hit for richer retrieval context
-- **Document Management** - Delete indexed vectors by document
+- **Document Management** - Delete indexed chunks by document
 
 ## Architecture
 
 ```
 ┌─────────────────────────────────┐
 │         LangBot Core            │
-│  (Embedding / VDB / Storage)    │
+│  (Text index / Vector store)    │
 └──────────┬──────────────────────┘
            │ RPC (IPC)
 ┌──────────▼──────────────────────┐
 │          LangRAG                │
 │  ┌───────────────────────────┐  │
 │  │    Knowledge Engine       │  │
-│  │  Parse → Chunk → Embed   │  │
+│  │  Parse → Chunk → [Embed] │  │
 │  │      → Store / Search    │  │
 │  └───────────────────────────┘  │
 └─────────────────────────────────┘
@@ -45,7 +45,7 @@ LangRAG now prefers parser output provided by LangBot Host:
 3. LangRAG ingests that structured result directly
 4. If no parser output is available, LangRAG falls back to its internal parser
 5. The selected index strategy builds chunks / Q&A pairs
-6. LangBot Host generates embeddings and stores vectors
+6. The Host indexes text in SQLite or PostgreSQL, or stores vectors if you selected an embedding model.
 
 This means LangRAG works best when paired with an external parser plugin.
 
@@ -72,7 +72,7 @@ make vector deletion and Host file-record deletion one atomic transaction.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `embedding_model_uuid` | Embedding model | Required |
+| `embedding_model_uuid` | Optional embedding model for vector indexing | Empty for full-text search |
 | `index_type` | Index strategy: `chunk`, `parent_child`, or `qa` | `chunk` |
 | `chunk_size` | Characters per chunk | 512 |
 | `overlap` | Overlap between chunks | 50 |
@@ -86,7 +86,7 @@ make vector deletion and Host file-record deletion one atomic transaction.
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `top_k` | Number of results to return | 5 |
-| `search_type` | Search mode: `vector`, `full_text`, or `hybrid` | `vector` |
+| `search_type` | Search mode (`full_text`, `vector`, `hybrid`, `auto`) | `full_text` without a model, `vector` with a model |
 | `query_rewrite` | Rewrite strategy: `off`, `hyde`, `multi_query`, or `step_back` | `off` |
 | `rewrite_llm_model_uuid` | LLM for query rewriting (when rewrite is enabled) | - |
 | `rerank` | Reranking strategy: `off`, `rerank_model`, or `llm` | `off` |
@@ -95,6 +95,8 @@ make vector deletion and Host file-record deletion one atomic transaction.
 | `context_window` | Number of adjacent chunks to append around each hit | 0 |
 
 ## Index Strategies
+
+All strategies below can use the text index directly. Embedding a chunk, question or rewritten query requires a configured embedding model.
 
 - **chunk** - Default flat chunking. Splits documents into fixed-size chunks and embeds each directly. When parser sections are available, chunks are created section-by-section instead of flattening the whole document.
 - **parent_child** - Two-level chunking. Splits into large parent chunks, then smaller child chunks. Embeds child chunks but returns parent text for richer context. When parser sections are available, sections are used as natural parent boundaries.
@@ -133,6 +135,10 @@ retrieval, delete, and embedding events, plus production-oriented diagnostics:
   and persistence problems
 - privacy-conscious event data: query text is not stored; query, document, and
   collection identifiers are represented with hashes where possible
+
+The zero-result rate counts only completed searches. Once at least five searches
+have completed in the last five minutes, a zero-result rate of 20% triggers a
+warning and 50% triggers a critical alert. Failed searches count toward the error rate.
 
 Recent diagnostics are stored through the SDK's installation-scoped plugin
 storage and survive plugin restarts. The retained history is bounded to 100

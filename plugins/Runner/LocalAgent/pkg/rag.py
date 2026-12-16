@@ -11,6 +11,8 @@ from dataclasses import dataclass, field, replace
 from langbot_plugin.api.entities.builtin.provider.message import Message
 from langbot_plugin.api.proxies.runner import PermissionDeniedError, RunnerAPIProxy
 
+from pkg.model_calling import is_deadline_exceeded_error
+
 logger = logging.getLogger(__name__)
 
 _MEMORY_BLOCK_RE = re.compile(r"(.*?<memory-records>\n?)(.*?)(\n?</memory-records>.*)", re.DOTALL)
@@ -63,6 +65,8 @@ async def retrieve_rag_chunks(
     top_k: int = 5,
     rerank_model_id: str | None = None,
     rerank_top_k: int = 5,
+    *,
+    failed_kb_ids: list[str] | None = None,
 ) -> list[RagChunk]:
     """Retrieve authorized knowledge chunks while preserving source metadata."""
     if not kb_ids or not query_text:
@@ -83,9 +87,15 @@ async def retrieve_rag_chunks(
                     if chunk is not None:
                         chunks.append(chunk)
         except PermissionDeniedError:
+            if failed_kb_ids is not None:
+                failed_kb_ids.append(kb_id)
             logger.debug("Knowledge base is not authorized for this run: %s", kb_id)
             continue
-        except Exception:
+        except Exception as exc:
+            if failed_kb_ids is not None:
+                if is_deadline_exceeded_error(exc):
+                    raise
+                failed_kb_ids.append(kb_id)
             logger.warning("Knowledge base retrieval failed: %s", kb_id, exc_info=True)
             continue
 

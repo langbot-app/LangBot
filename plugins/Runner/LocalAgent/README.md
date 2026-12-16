@@ -47,6 +47,7 @@ LangBot 负责运行信封、资源授权与结果投递；Local Agent 负责 Ag
 | `box-session-id-template` | `string` | 是 | `{launcher_type}_{launcher_id}` | 预设下拉选择共享范围，支持自定义插值模板 |
 | `advanced-settings` | `boolean` | 否 | `false` | 展开检索、工具、超时和上下文管理的高级参数；仅影响表单显示 |
 | `date-grounding` | `boolean` | 否 | `true` | 注入当前 UTC 日期，并提醒核实时效信息 |
+| `knowledge-tool-enabled` | `boolean` | 否 | `false` | 允许模型用 `knowledge` 工具主动补查已选且获授权的知识库。保留自动检索。支持段落阅读的 Core 和 SDK 可在全文库中按命中块阅读上下文，或按文档分页阅读。 |
 | `retrieval-top-k` | `integer` | 否 | `5` | 每个知识库请求的检索条数 |
 | `rerank-model` | `rerank-model-selector` | 否 | 空 | 可选重排模型 |
 | `rerank-top-k` | `integer` | 否 | `5` | 重排后保留的结果数 |

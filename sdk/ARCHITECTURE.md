@@ -123,6 +123,25 @@ application code processing a yielded value.
 
 The runtime protocol is a bidirectional action RPC protocol over stdio or WebSocket. It is implemented by `runtime/io/handler.py` and data models under `entities/io/`.
 
+Core opts into inline JSON decoding and envelope validation for ASCII text
+messages up to 4 KiB on its Runtime control WebSocket. The reader yields
+after each such message, including malformed input. Larger or non-ASCII
+messages keep the bounded executor path. Other connections retain their
+existing codec policy. This changes neither the wire format nor the
+admission, installation binding, stream credit or cancellation checks.
+
+On the same connection, Core can encode a plain `ActionResponse` inline when a
+bounded walk fits the 4 KiB budget, including JSON escaping, field names and
+per-node work. This path reuses the standard serializer and yields before
+sending. Requests, custom models, deep or oversized values and reserved
+transport-control work retain their original executor paths.
+
+Opt-in local diagnostics can also record process intervals independently of
+request sampling. `utils.perf.record_process` takes a wall-clock start time and
+duration in nanoseconds and never inherits a Run, trace or parent span. Core
+uses this for full GC pauses and observation windows. Older SDKs still support
+request tracing without these process intervals.
+
 Request shape:
 
 ```json
@@ -596,17 +615,113 @@ only removes resources owned by that ID; RPC initialization cannot change it.
 See [Box instance identity](docs/box-instance-identity.md) for configuration,
 deployment persistence, and shared-daemon upgrade requirements.
 
+## Platform compute metering
+
+Only a `MeteredSandboxBackend` can advertise the usage protocol. It checks the
+platform connection before startup and confirms that the allocation is running
+at the requested size. E2B advertises version 1. Managed OpenSandbox uses
+version 2 with a signed account binding and an explicit provider in each event.
+It verifies the image, ownership marker, running state, whole vCPUs and memory
+before bootstrap. Each size check first reads the current hard limits via
+execd's file API when the read-only cgroup v1 or v2 mount matches execd's
+own group. Missing or inconclusive limits fall back to provider metrics.
+A confirmed size mismatch fails immediately. No limits are cached across
+checks. Box checks the network policy again after resume.
+`box/managed_recovery.py` seals each attempt with its original provider.
+It retains the old journal path and reads earlier receipts as E2B. Recovery
+checks provider ownership before deleting an instance, including after a
+backend switch. A self-hosted OpenSandbox account cannot accept a Cloud grant.
+
+`box/usage.py` creates a `SessionMeter` only for a versioned, ephemeral
+platform session. It retains the original config revision across reuse. Each
+checkpoint commits whole seconds through the last confirmed timestamp. Pause
+and stop round up the remaining fraction once. Resume resets the time origin
+after confirmation and keeps the same event sequence. A session lock protects
+confirmation and the durable outbox commit. Failed writes leave the cursor in
+place. Core forwards the existing event ID and resource fields to Space,
+which applies the price, minimum charge and ledger deduplication.
+
+For managed OpenSandbox, each receipt also carries the allocation's
+`session_generation` and `cumulative_active_ms`. Box sums confirmed intervals
+before rounding the running total up to milliseconds. Each successful outbox
+commit advances both the window index and that total. Space charges the
+difference against the highest cumulative amount settled for that generation.
+A paused allocation keeps its global memory reservation until removal is
+confirmed. The retention limit is `limits.opensandbox_pause_ttl_sec` (120 by
+default), subject to earlier idle expiry or capacity reclamation.
+
 ## Backend Selection
+
+The Runtime selects a `BaseSandboxBackend` and routes a trusted Workspace
+through `for_workspace`. Existing backends use the same instance and return
+no extra status fields by default. An explicit-only provider cannot join
+automatic selection. Scoped probes bypass the shared status cache. On reuse
+the Runtime compares the image resolved by the backend with the running image.
+Each backend reports the resource limits it can enforce. Docker checks its CPU
+setting and nsjail checks cgroup delegation. The same `session_spec` rules
+apply at creation and reuse. E2B extends the provider lease where managed
+commands need headroom while retaining the Runtime's original idle deadline.
+
+`VolumeSandboxBackend` binds a provider to the storage handle it accepts.
+The Runtime checks that binding before starting a writer or resetting storage,
+keeps the owner lock and stops active writers before deletion. The backend
+owns attach, recovery and deletion through its own service or volume driver.
+Local bind mounts and managed E2B admission keep their existing lifecycles.
 
 Box can execute through multiple sandbox backends:
 
 - Docker/Podman through the local CLI backend path.
 - nsjail for local Linux sandboxing.
 - E2B for remote cloud sandboxes.
+- OpenSandbox for explicitly selected remote sessions. Only Box Runtime
+  reads its service key file and resolves the image. The optional SDK streams
+  bounded command output. New sandboxes set `EXECD_API_GRACE_SHUTDOWN=0s`
+  to remove execd's post-command delay. Box applies a static network policy
+  before execution and still reads the entire foreground stream through EOF.
+  Each workspace profile reuses SDK connection settings and its TLS context
+  after rereading the key file. Each SDK resource owns its transport. Sandbox
+  clients use a shorter initial backoff for retryable requests during startup
+  and operation. Management clients keep the default retry policy. Readiness
+  and egress validation still precede command execution.
+  Within a Runtime, calls to the same service can run concurrently. For Docker
+  deployments that stall peer streams during container removal, normal removal
+  waits up to 500 ms for current data calls and incoming data calls wait up to
+  one second for active removals. These are bounded scheduling hints. They
+  never replay commands, gate warm pauses or delay an interrupted session's kill.
+  Timeouts, cancellation and interrupted streams retire the sandbox.
+  The provider lease bounds orphan lifetime after a crash.
+  Transfers stage bytes outside the command user's workspace and use the same
+  descriptor-relative helpers as local Box. Single-file transfers send only
+  the functions needed for that direction. Verified artifacts are atomically
+  published as root-owned read-only trees.
+  With `workspace_storage.provider=opensandbox` and the process-level
+  `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1` opt-in, Box provisions one Docker
+  volume per durable owner. OpenSandbox attaches this existing PVC to
+  `/workspace` without permission to create or remove it. The private
+  `.opensandbox` receipt records its random ownership label and placement.
+  A missing, mismatched or attached volume blocks replacement and deletion.
+  For an unconfirmed start, preserve the receipt and inspect the associated
+  OpenSandbox creation and Docker consumers before any manual reconciliation.
+  Reset verifies the owner again and removes only the detached volume.
+  The alternative `LANGBOT_OPENSANDBOX_STORAGE=snapshot` keeps a versioned
+  receipt on Box and uses the lifecycle API exclusively. A unique attempt ID
+  prevents replay after an ambiguous create. Checkpoints are matched to the
+  source and attempt before the previous snapshot is discarded. A paused
+  container retains its source image until it is gone. Changes in CPU or memory
+  require a fresh restore. The Runtime never resumes interrupted execution.
+  The Runtime journals a snapshot attempt before submission, persists the
+  verified Ready checkpoint, then records release and successful cleanup
+  together. A cleanup failure leaves the new checkpoint and old references
+  available for reconciliation. A paused writer that expires during renewal
+  can recover from its verified snapshot. Uncertain renewal failures propagate.
+  Unknown ownership or an uncheckpointed missing sandbox blocks recovery.
+  The optional workspace routing file is read at startup. A host-controlled
+  probe uses the trusted Workspace ID and bypasses the shared detection cache.
+  Runner payloads cannot supply endpoints, keys or arbitrary images.
 - Host processes for explicitly opted-in, trusted local development without
   sandbox isolation.
 
-LangBot sends Box config during initialization. Backend selection is controlled by LangBot's `box.backend` config (`local`, `docker`, `nsjail`, `e2b`, `host`) and the Box runtime's backend availability probes. `host` is never auto-selected and does not participate in the `local` fallback.
+LangBot sends Box config during initialization. Backend selection is controlled by LangBot's `box.backend` config (`local`, `docker`, `nsjail`, `e2b`, `opensandbox`, `host`) and the Box runtime's backend availability probes. `host` is never auto-selected and does not participate in the `local` fallback.
 
 A false “no backend” often means Docker exists but the user cannot access the Docker socket. nsjail inside containers requires host cgroup namespace for cgroup v2 limits if hard memory/pid/cpu enforcement is expected.
 

@@ -2,7 +2,7 @@
 
 Use `self.plugin` for models, tools, knowledge bases, and storage. For the current event, replies, and conversation state, see Context APIs.
 See LLM request configuration for retries, timeouts, numeric reasoning budgets, prompt caching, headers and stream cancellation.
-Most methods on this page need a capability that your plugin declares in `manifest.yaml` and a Workspace member grants after installation, for example `models.invoke` for `invoke_llm` or `bot.message.send` for `send_message`. Calls without the grant fail with `permission_denied`. See Plugin permissions for which capability each method needs. To manage Agents, Chats, bots and other Workspace resources, use the Workspace API.
+Most methods on this page need a capability that your plugin declares in `manifest.yaml` and a Workspace member grants after installation, for example `models.invoke` for `invoke_llm` or `bot.message.send` for `send_message`. Calls without the grant fail with `permission_denied`. See Plugin permissions for which capability each method needs. To manage Agents, Chats, bots and other Workspace resources, use the Workspace API. Storage, config files, model calls, the vector store, parsers, tools and the sandbox are plugin-only APIs and stay supported long term; the few methods that mirror Workspace operations keep working too. See Plugin permissions for which is which.
 
 ## LangBot API
 These APIs can be called in any plugin component. Access methods:
@@ -218,7 +218,7 @@ The handler's return value is converted to a string and shown as the run summary
 | `timeout_seconds` | Timeout per run, 10–3600 seconds, default 300 |
 | `retry_policy` | For example `{"max_attempts": 2}`; `max_attempts` is 0–3, default 0 (no retry) |
 | `misfire_policy` | What to do with a fire time missed while LangBot was down: `skip` (default) or `fire_once` (run once to catch up) |
-| `jitter_seconds` | Upper bound of a random delay added to `cron` schedules to spread many schedules out |
+| `jitter_seconds` | Upper bound in seconds for a stable delay per cron task. The delay shifts each run without changing the cadence. |
 | `remaining_runs` | Runs left before the schedule ends; omit for no limit |
 Notes:
 - Plugin schedules appear on the Workspace schedules page, where members can pause, edit or trigger them. Once a member changes the timing, later `upsert` calls from the plugin keep the member's timing and update the other fields as usual.

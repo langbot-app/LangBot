@@ -355,6 +355,11 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
     def _build_litellm_model_name(self, model_name: str, custom_llm_provider: str | None = None) -> str:
         """Build LiteLLM model name with provider prefix if needed."""
         provider = custom_llm_provider or self.requester_cfg.get('custom_llm_provider', '')
+        if provider == 'gemini' and model_name.startswith('models/'):
+            # Google's model list (and its OpenAI-compatible mirror) returns ids
+            # such as "models/gemini-2.5-flash". LiteLLM's native Gemini route
+            # already adds the "models/" segment, so keep only the bare id.
+            model_name = model_name[len('models/') :]
         if provider:
             # LiteLLM format: provider/model_name
             if model_name.startswith(f'{provider}/'):
@@ -1295,6 +1300,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         """Apply common requester config to args dict."""
         if self.requester_cfg.get('base_url'):
             args['api_base'] = self.requester_cfg['base_url']
+            if self._get_custom_llm_provider() == 'gemini':
+                args['api_base'] = self._gemini_native_api_base(args['api_base'])
         if self.requester_cfg.get('timeout'):
             args['timeout'] = self.requester_cfg['timeout']
         if include_retry_params:
@@ -1305,6 +1312,30 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             if self.requester_cfg.get('api_version'):
                 args['api_version'] = self.requester_cfg['api_version']
         return args
+
+    @staticmethod
+    def _gemini_native_api_base(base_url: str) -> str:
+        """Map a Google AI Studio base URL to the native API root LiteLLM expects.
+
+        The Gemini preset defaults to the OpenAI-compatible root
+        (``.../v1beta/openai``), which model scanning uses. LiteLLM's native
+        Gemini route appends ``/models/{model}:generateContent`` to the base,
+        so the ``/openai`` suffix must be dropped and a bare host needs the
+        API version, otherwise every call returns 404.
+        """
+        base = base_url.rstrip('/')
+        if base.endswith('/openai'):
+            base = base[: -len('/openai')]
+        parts = urlsplit(base)
+        if parts.scheme and parts.netloc and parts.path in ('', '/'):
+            base = f'{base}/v1beta'
+        return base
+
+    @staticmethod
+    def _gemini_openai_models_base(base_url: str) -> str:
+        """Return the OpenAI-compatible root used to list Gemini models."""
+        base = LiteLLMRequester._gemini_native_api_base(base_url)
+        return f'{base}/openai'
 
     _QUOTA_ERROR_CODES = frozenset(
         {
@@ -2388,6 +2419,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             raise errors.RequesterError('Base URL required for model scanning')
 
         native_anthropic = self._requester_name() == 'anthropic-messages'
+        native_gemini = self._get_custom_llm_provider() == 'gemini'
+        if native_gemini:
+            # Bearer auth only works on Google's OpenAI-compatible model list.
+            base_url = self._gemini_openai_models_base(base_url)
         headers = {}
         models_url = f'{base_url}/models'
         if native_anthropic:
@@ -2425,6 +2460,8 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 model_id = item.get('id')
                 if not model_id:
                     continue
+                if native_gemini and model_id.startswith('models/'):
+                    model_id = model_id[len('models/') :]
 
                 models.append(self._enrich_scanned_model(model_id, item))
 

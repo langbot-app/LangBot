@@ -193,10 +193,15 @@ def _current_deadline():
 @asynccontextmanager
 async def _write_timer(deadline, operation_name):
     """Recheck the live budget before interrupting the task that owns the slot."""
+    end = deadline()
+    dynamic = any(callable(source) for source in _write_deadlines.get())
+    if end is None and not dynamic:
+        yield
+        return
+
     loop = asyncio.get_running_loop()
     handle = None
     timer = asyncio.timeout(None)
-    dynamic = any(callable(source) for source in _write_deadlines.get())
 
     getter_error = None
 
@@ -218,7 +223,6 @@ async def _write_timer(deadline, operation_name):
 
     try:
         async with timer:
-            end = deadline()
             if end is not None and end <= monotonic():
                 raise PersistenceWriteTimeoutError(operation_name)
             arm(end)
@@ -232,6 +236,8 @@ async def _write_timer(deadline, operation_name):
     finally:
         if handle is not None:
             handle.cancel()
+        # Break arm -> refresh -> arm so a finished timer releases its task immediately.
+        del refresh
 
 
 def is_independent_write_connection(connection) -> bool:

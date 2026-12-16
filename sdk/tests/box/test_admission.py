@@ -98,7 +98,7 @@ async def test_provider_open_circuit_blocks_creation_until_cooldown(tmp_path):
     runtime.provider_threshold = 1
     runtime.provider_cooldown = 0.5
     start = mock.AsyncMock(side_effect=[E2BCreateBusy("capacity"), "started"])
-    runtime._e2b_recovery.start = start
+    runtime._managed_recovery.start = start
     spec = BoxSpec(session_id="global")
 
     async def acquire(budget):

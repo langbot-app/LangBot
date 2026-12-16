@@ -105,13 +105,7 @@ def _trace_spans(trace_id: str, stage_durations: dict[str, float]) -> list[dict]
 
 
 class LangRAG(KnowledgeEngine):
-    """Simple Knowledge Engine implementation using Plugin IPC.
-
-    Provides:
-    - Document ingestion with parsing, chunking, embedding, and vector storage
-    - Vector-based retrieval
-    - Full integration with Host's embedding models and vector database
-    """
+    """Ingest and retrieve chunks through the Host, with optional embeddings."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -149,7 +143,7 @@ class LangRAG(KnowledgeEngine):
 
     # ========== Helpers ==========
 
-    async def _embed_and_upsert(
+    async def _upsert_batch(
         self,
         collection_id: str,
         embedding_model_uuid: str,
@@ -159,12 +153,32 @@ class LangRAG(KnowledgeEngine):
         trace_id: str | None = None,
         parent_stage_durations: dict[str, float] | None = None,
     ) -> int:
-        """Embed a batch of texts and upsert into the vector store.
+        """Store one batch and return the number of chunks acknowledged by the Host."""
 
-        Returns the number of vectors stored.
-        """
+        async def upsert(vectors: list[list[float]] | None) -> None:
+            await self._state.mutate(
+                self.plugin,
+                collection_id,
+                lambda: self.plugin.vector_upsert(
+                    collection_id=collection_id,
+                    vectors=vectors,
+                    ids=ids,
+                    metadata=metas,
+                    documents=texts,
+                ),
+                'Host vector_upsert outcome unknown',
+            )
+
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
+        if not embedding_model_uuid:
+            try:
+                await upsert(None)
+                return len(texts)
+            finally:
+                if parent_stage_durations is not None:
+                    add_stage_duration(parent_stage_durations, "text_upsert", telemetry.elapsed_ms(started_at))
+
         status = "failed"
         error = None
         vectors_stored = 0
@@ -184,18 +198,7 @@ class LangRAG(KnowledgeEngine):
                     stage_durations["embedding"],
                 )
             stage_started = telemetry.start_timer()
-            await self._state.mutate(
-                self.plugin,
-                collection_id,
-                lambda: self.plugin.vector_upsert(
-                    collection_id=collection_id,
-                    vectors=vectors,
-                    ids=ids,
-                    metadata=metas,
-                    documents=texts,
-                ),
-                'Host vector_upsert outcome unknown',
-            )
+            await upsert(vectors)
             add_stage_duration(
                 stage_durations,
                 "vector_upsert",
@@ -430,12 +433,7 @@ class LangRAG(KnowledgeEngine):
 
     @serialized
     async def ingest(self, context: IngestionContext) -> IngestionResult:
-        """Handle document ingestion: Read -> Parse -> Chunk -> Embed -> Store.
-
-        Uses an async generator pipeline: the strategy yields batches
-        incrementally, and each batch is embedded and upserted as soon as it
-        is ready.  This ensures partial results are persisted early.
-        """
+        """Parse, chunk and store batches, embedding them only when a model is configured."""
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
         trace_id = telemetry.new_trace_id("ingest")
@@ -549,9 +547,7 @@ class LangRAG(KnowledgeEngine):
 
             # 3. Build chunks via strategy (async generator)
             strategy = get_strategy(index_type)
-            embedding_model_uuid = context.creation_settings.get(
-                "embedding_model_uuid", ""
-            )
+            embedding_model_uuid = (context.creation_settings.get("embedding_model_uuid") or "").strip()
             logger.info(f"Strategy: {index_type} ({strategy.__class__.__name__})")
 
             # 4. Progressive ingest: consume generator → accumulate → embed+upsert
@@ -590,7 +586,7 @@ class LangRAG(KnowledgeEngine):
                     pending_texts = pending_texts[EMBEDDING_BATCH_SIZE:]
                     pending_ids = pending_ids[EMBEDDING_BATCH_SIZE:]
                     pending_metas = pending_metas[EMBEDDING_BATCH_SIZE:]
-                    total_stored += await self._embed_and_upsert(
+                    total_stored += await self._upsert_batch(
                         collection_id,
                         embedding_model_uuid,
                         t,
@@ -603,7 +599,7 @@ class LangRAG(KnowledgeEngine):
 
             # Flush remaining
             if pending_texts:
-                total_stored += await self._embed_and_upsert(
+                total_stored += await self._upsert_batch(
                     collection_id,
                     embedding_model_uuid,
                     pending_texts,
@@ -668,6 +664,11 @@ class LangRAG(KnowledgeEngine):
         stage_durations: dict[str, float] = {}
         query = context.query
         effective_settings = _resolve_retrieval_settings(context.retrieval_settings)
+        embedding_model_uuid = (context.creation_settings.get("embedding_model_uuid") or "").strip()
+        if not embedding_model_uuid:
+            # Presets and per-query overrides cannot enable vectors on a text-only index.
+            effective_settings["search_type"] = SearchType.FULL_TEXT
+            effective_settings.pop("vector_weight", None)
         top_k = effective_settings.get("top_k", 5)
         collection_id = context.get_collection_id()
         search_type = effective_settings.get("search_type", SearchType.VECTOR)
@@ -692,7 +693,7 @@ class LangRAG(KnowledgeEngine):
 
         try:
             # Read hybrid fusion weight (YAML default 0.7; vdb fallback handles None)
-            vector_weight = float(effective_settings.get("vector_weight", 0.7))
+            vector_weight = float(effective_settings.get("vector_weight", 0.7)) if embedding_model_uuid else None
 
             # Determine strategy for post-processing
             index_type = context.creation_settings.get("index_type") or "chunk"
@@ -738,9 +739,7 @@ class LangRAG(KnowledgeEngine):
                     query_rewrite=query_rewrite,
                     rewrite_llm=rewrite_llm,
                     collection_id=collection_id,
-                    embedding_model_uuid=context.creation_settings.get(
-                        "embedding_model_uuid", ""
-                    ),
+                    embedding_model_uuid=embedding_model_uuid,
                     fetch_k=fetch_k,
                     filters=context.filters or None,
                     search_type=search_type,
@@ -753,12 +752,8 @@ class LangRAG(KnowledgeEngine):
                     telemetry.elapsed_ms(stage_started),
                 )
             else:
-                # Original logic: embed query → vector_search
                 query_vector: list[float] = []
                 if search_type != SearchType.FULL_TEXT:
-                    embedding_model_uuid = context.creation_settings.get(
-                        "embedding_model_uuid", ""
-                    )
                     stage_started = telemetry.start_timer()
                     query_vectors = await self.plugin.invoke_embedding(
                         embedding_model_uuid, [query]
@@ -783,7 +778,7 @@ class LangRAG(KnowledgeEngine):
                 )
                 add_stage_duration(
                     stage_durations,
-                    "vector_search",
+                    "vector_search" if embedding_model_uuid else "full_text_search",
                     telemetry.elapsed_ms(stage_started),
                 )
 
@@ -1029,7 +1024,7 @@ class LangRAG(KnowledgeEngine):
 
     @serialized
     async def delete_document(self, kb_id: str, document_id: str) -> bool:
-        """Delete a document's vectors by file_id."""
+        """Delete a document's indexed chunks by file_id."""
         telemetry = self.plugin.telemetry
         started_at = telemetry.start_timer()
         trace_id = telemetry.new_trace_id("delete")

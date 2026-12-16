@@ -20,6 +20,7 @@ export default {
   revoke: 'Revoke',
   dangerous: 'Dangerous',
   sendsMessages: 'Sends bot messages',
+  sameAs: 'Same as workspace operations {{operations}}',
   requires: 'Requires {{permissions}}',
   review: 'Review',
   reviewLabel: 'Review permissions',

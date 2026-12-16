@@ -75,6 +75,8 @@
   "stage.rewrite_multi_query": "Multi-query",
   "stage.rewrite_step_back": "Step-back",
   "stage.rewrite_vector_search": "Rewrite search",
+  "stage.full_text_search": "Full-text search",
+  "stage.text_upsert": "Text upsert",
   "stage.vector_search": "Vector search",
   "stage.vector_upsert": "Vector upsert",
   "status.completed": "completed",

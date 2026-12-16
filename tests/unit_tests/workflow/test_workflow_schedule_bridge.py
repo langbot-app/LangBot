@@ -90,7 +90,6 @@ async def test_workflow_service_reconciles_cron_and_interval_triggers():
         'uuid': 'wf-1',
         'name': 'Daily digest',
         'timezone': 'Asia/Shanghai',
-        'is_enabled': True,
         'triggers': [
             {
                 'type': 'schedule',
@@ -122,8 +121,8 @@ async def test_workflow_service_reconciles_cron_and_interval_triggers():
     assert by_key['start-every']['cron_expression'] == '*/15 * * * *'
     assert by_key['start-every']['timezone'] == 'Asia/Shanghai'
 
-    # Disabling archives projected tasks; re-enabling reactivates them cleanly.
-    await service._reconcile_schedules('ws-1', 'wf-1', {**workflow, 'is_enabled': False})
+    # Removing the workflow archives projected tasks; projecting again reactivates them cleanly.
+    await service._reconcile_schedules('ws-1', 'wf-1', None)
     assert await repo.list_tasks('ws-1') == []
     archived = await repo.list_tasks('ws-1', include_archived=True)
     assert all(row['status'] == 'archived' and row['archive_reason'] == 'workflow_start_deleted' for row in archived)
@@ -146,11 +145,10 @@ async def test_startup_projects_schedules_of_workflows_saved_before_the_schedule
         'ws-2': [SimpleNamespace(uuid='wf-3')],
     }
     workflows = {
-        'wf-1': {'name': 'A', 'is_enabled': True, 'triggers': [{'type': 'schedule', 'start': 's', 'every': 45}]},
-        'wf-2': {'name': 'B', 'is_enabled': True, 'triggers': [{'type': 'message', 'start': 'm'}]},
+        'wf-1': {'name': 'A', 'triggers': [{'type': 'schedule', 'start': 's', 'every': 45}]},
+        'wf-2': {'name': 'B', 'triggers': [{'type': 'message', 'start': 'm'}]},
         'wf-3': {
             'name': 'C',
-            'is_enabled': True,
             'triggers': [{'type': 'schedule', 'start': 's', 'cron': '0 8 * * *'}],
         },
     }
@@ -209,7 +207,7 @@ async def test_workflow_scheduled_executor_fans_out_bot_targets_and_isolates_fai
         run_triggered_workflow=run_triggered,
     )
     workflow_service = SimpleNamespace(
-        get_workflow=AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True}),
+        get_workflow=AsyncMock(return_value={'uuid': 'wf-1'}),
     )
     ap = SimpleNamespace(
         workflow_service=workflow_service,
@@ -242,7 +240,7 @@ async def test_workflow_scheduled_executor_fans_out_bot_targets_and_isolates_fai
 async def test_workflow_scheduled_executor_standalone_and_error_classification():
     execute_workflow = AsyncMock(return_value=('exec-9', SimpleNamespace(replies=[])))
     workflow_service = SimpleNamespace(
-        get_workflow=AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True}),
+        get_workflow=AsyncMock(return_value={'uuid': 'wf-1'}),
         execute_workflow=execute_workflow,
     )
     ap = SimpleNamespace(workflow_service=workflow_service, platform_mgr=SimpleNamespace(bots=[]))
@@ -258,13 +256,8 @@ async def test_workflow_scheduled_executor_standalone_and_error_classification()
     missing = await executor.execute(_ctx({'type': 'workflow', 'workflow_uuid': 'wf-404', 'start_step_id': 'start-1'}))
     assert missing.error_bucket == ErrorBucket.PERMANENT_INVALID
 
-    # Disabled workflow -> SKIPPED
-    workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': False})
-    disabled = await executor.execute(_ctx({'type': 'workflow', 'workflow_uuid': 'wf-1', 'start_step_id': 'start-1'}))
-    assert disabled.error_bucket == ErrorBucket.SKIPPED
-
     # Unavailable bot -> TEMPORARY_UNAVAILABLE
-    workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1', 'is_enabled': True})
+    workflow_service.get_workflow = AsyncMock(return_value={'uuid': 'wf-1'})
     no_bot = await executor.execute(
         _ctx({'type': 'workflow', 'workflow_uuid': 'wf-1', 'start_step_id': 'start-1', 'bot_uuid': 'bot-missing'})
     )
@@ -290,7 +283,7 @@ async def test_once_schedule_start_runs_at_the_wall_time_of_the_workflow_zone():
     await service._reconcile_schedules(
         'ws-1',
         'wf-1',
-        {'name': 'Launch', 'timezone': 'Asia/Shanghai', 'is_enabled': True, 'triggers': [trigger]},
+        {'name': 'Launch', 'timezone': 'Asia/Shanghai', 'triggers': [trigger]},
     )
     (task,) = await repo.list_tasks('ws-1')
     assert task['schedule_type'] == 'once'
@@ -383,7 +376,7 @@ async def test_workflow_message_validates_revision_start_and_returns_only_bounde
     data = {'type': 'workflow', 'workflow_uuid': 'wf-1', 'input_text': 'Draft', 'expected_updated_at': 'v1'}
     node = {'type': 'start', 'id': 'start', 'config': {'type': 'message'}}
     graph = {'nodes': [node], 'edges': [], 'settings': [{'key': 'private', 'value': 'redact-me', 'type': 'secret'}]}
-    flow = {'uuid': 'wf-1', 'is_enabled': True, 'updated_at': 'v1', 'graph': graph}
+    flow = {'uuid': 'wf-1', 'updated_at': 'v1', 'graph': graph}
     runtime = WorkflowRuntime(SimpleNamespace(), replies=[MessageChain([Plain(text='redact-me' + 'y' * 4100)])])
     runtime.step_count = 1
     runtime.step_summaries = [{'name': 'redact-me', 'type': 'start', 'state': 'completed'}]

@@ -7,6 +7,7 @@ import logging
 import re
 import typing
 import uuid
+from dataclasses import replace
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message, MessageChunk
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
@@ -300,6 +301,16 @@ class LangBotToolExecutor:
                 try:
                     result = await self.local_tools[prepared.request.name](**prepared.parameters)
                     outcome = self.finalize(prepared, result=result, error=None)
+                    if prepared.request.name == "knowledge":
+                        # Keep passages in the model turn, not in the run's two tool event streams.
+                        action = prepared.parameters.get("action")
+                        records = result.get("results") or result.get("items") or result.get("bases") or []
+                        receipt = {
+                            "action": action if action in ("list", "search", "read") else "invalid",
+                            "count": len(records),
+                            "failed": "error" in result or bool(result.get("failed_kb_ids")),
+                        }
+                        outcome = replace(outcome, event_result=receipt)
                     if is_traced_queue:
                         await results_queue.put(
                             RunnerResult.tool_call_completed(

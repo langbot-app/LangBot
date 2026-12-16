@@ -16,7 +16,7 @@ from tests.factories import text_query
 async def test_nested_handoff_reuses_one_admission_and_filters_replacement(blocked):
     from langbot.pkg.api.http.service.workflow import WorkflowExecutionFailedError
 
-    bot, binding = workflow_bot({'is_enabled': True})
+    bot, binding = workflow_bot({'uuid': 'workflow-1'})
     event = message_received_event()
     query = text_query('hello')
     admissions = []
@@ -83,7 +83,7 @@ def workflow_bot(workflow):
 
 @pytest.mark.asyncio
 async def test_workflow_message_replies_through_adapter():
-    bot, binding = workflow_bot({'uuid': 'workflow-1', 'is_enabled': True})
+    bot, binding = workflow_bot({'uuid': 'workflow-1'})
 
     async def execute(context, workflow_uuid, **kwargs):
         assert context == TEST_CONTEXT
@@ -99,9 +99,8 @@ async def test_workflow_message_replies_through_adapter():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('workflow', [None, {'is_enabled': False}])
-async def test_missing_or_disabled_workflow(workflow):
-    bot, binding = workflow_bot(workflow)
+async def test_missing_workflow():
+    bot, binding = workflow_bot(None)
     await bot._dispatch_eba_workflow(message_received_event(), bot.adapter, binding)
     assert bot._record_event_route_trace.call_args.kwargs['failure_code'] == 'processor_not_found'
     bot.ap.workflow_service.get_workflow.assert_awaited_once_with(TEST_CONTEXT, 'workflow-1')
@@ -110,7 +109,7 @@ async def test_missing_or_disabled_workflow(workflow):
 
 @pytest.mark.asyncio
 async def test_workflow_rejects_non_message_event():
-    bot, binding = workflow_bot({'is_enabled': True})
+    bot, binding = workflow_bot({'uuid': 'workflow-1'})
     event = events.PlatformSpecificEvent(platform='test', action='test', data={})
     await bot._dispatch_eba_workflow(event, bot.adapter, binding)
     assert bot._record_event_route_trace.call_args.kwargs['failure_code'] == 'processor_incompatible'
@@ -176,7 +175,7 @@ async def test_workflow_member_joined_sends_to_event_group():
 
 @pytest.mark.asyncio
 async def test_workflow_failure_is_traced():
-    bot, binding = workflow_bot({'is_enabled': True})
+    bot, binding = workflow_bot({'uuid': 'workflow-1'})
     bot.ap.workflow_service.execute_workflow.side_effect = WorkflowExecutionFailedError('execution', 'failed')
     await bot._dispatch_eba_workflow(message_received_event(), bot.adapter, binding)
     trace = bot._record_event_route_trace.call_args.kwargs
@@ -196,7 +195,7 @@ async def test_binding_cannot_select_invisible_workflow():
 
 @pytest.mark.parametrize('result', ['drop', 'intercept', 'mute', 'rewrite', 'block', 'send'])
 async def test_workflow_policy_and_hooks(result):
-    bot, binding = workflow_bot({'is_enabled': True})
+    bot, binding = workflow_bot({'uuid': 'workflow-1'})
     event = message_received_event()
     query = text_query('hello')
     active = False
@@ -299,7 +298,7 @@ async def test_nested_workflow_keeps_answer_delivery_without_progress_sender(del
     from langbot.pkg.workflow.entities import MessageContext
     from langbot.pkg.workflow.runtime import WorkflowRuntime
 
-    bot, binding = workflow_bot({'is_enabled': True})
+    bot, binding = workflow_bot({'uuid': 'workflow-1'})
     parent = WorkflowRuntime(
         bot.execution_context,
         reply_sender=AsyncMock(return_value=None),

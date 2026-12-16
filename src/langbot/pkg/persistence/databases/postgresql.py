@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import contextvars
+from contextlib import asynccontextmanager
+
 import sqlalchemy
 import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 
@@ -156,8 +160,41 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
             **({'connect_args': connect_args} if connect_args else {}),
         )
         if simple_ping:
-            sqlalchemy.event.listen(self.engine.sync_engine, 'checkout', _ping_asyncpg)
+            self._ledger_checkout = contextvars.ContextVar('ledger_checkout', default=None)
+            sqlalchemy.event.listen(self.engine.sync_engine, 'checkout', self._checkout_asyncpg)
         perf_events.install(self.engine)
+
+    def _checkout_asyncpg(self, connection, record, proxy):
+        owner = self._ledger_checkout.get()
+        if owner is not None and owner is asyncio.current_task() and not connection.driver_connection.is_closed():
+            # The OSS begin hook round-trips to set the transaction-local
+            # Workspace before the read. It also detects a stale connection.
+            return
+        _ping_asyncpg(connection, record, proxy)
+
+    @asynccontextmanager
+    async def ledger_transaction(self):
+        """Independent OSS read with a mandatory Workspace-setting begin hook."""
+        if self.max_overflow or not hasattr(self, '_ledger_checkout'):
+            async with self.engine.begin() as conn:
+                yield conn
+            return
+
+        token = self._ledger_checkout.set(asyncio.current_task())
+        try:
+            conn = await self.engine.connect()
+        finally:
+            self._ledger_checkout.reset(token)
+        try:
+            async with conn.begin():
+                yield conn
+        except BaseException:
+            await asyncio.shield(conn.close())
+            raise
+        else:
+            # After COMMIT an idle asyncpg connection needs no more wire
+            # I/O. Return it in this task instead of scheduling a close task.
+            await conn.close()
 
     def resource_stats(self) -> dict[str, int]:
         """Return aggregate pool gauges without exposing connection details."""
@@ -210,6 +247,9 @@ class PostgreSQLDatabaseManager(database.BaseDatabaseManager):
             await manager.create_tables()
 
         await manager._run_alembic_migrations()
+        if manager.mode == PersistenceMode.OSS_COMPAT and manager._requires_business_pgvector():
+            async with self.engine.begin() as conn:
+                await conn.run_sync(alembic_runner.install_deferred_pgvector)
         await manager._validate_postgres_tenant_schema(validate_runtime_role=False)
 
         if manager.mode == PersistenceMode.OSS_COMPAT:

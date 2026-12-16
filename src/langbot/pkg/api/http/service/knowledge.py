@@ -10,6 +10,12 @@ from ....api.http.context import ExecutionContext, RequestContext
 from ....core import app
 from ....entity.persistence import rag as persistence_rag
 from ....rag.errors import KnowledgeIngestionInProgressError
+from ....rag.knowledge.settings import (
+    effective_retrieval_settings,
+    require_full_text_support,
+    retrieval_mode,
+    wants_full_text,
+)
 from ....workspace.errors import WorkspaceNotFoundError
 from .secrets import redact_secrets, restore_secret_placeholders
 from .tenant import TenantContext, require_workspace_uuid
@@ -136,11 +142,15 @@ class KnowledgeService:
         Raises:
             ValueError: If any required field is missing or empty.
         """
+        text_only = wants_full_text(plugin_id, creation_settings)
         if not self.ap.plugin_connector.is_enable_plugin:
+            if text_only:
+                require_full_text_support(None)
             return
 
         # Validate creation_schema
         await self.ap.plugin_connector.require_workspace_context(context)
+        creation_schema = None
         try:
             creation_schema = await self.ap.plugin_connector.get_rag_creation_schema(plugin_id)
             self._check_required_fields(creation_schema, creation_settings, 'creation_settings')
@@ -148,6 +158,9 @@ class KnowledgeService:
             raise
         except Exception as e:
             self.ap.logger.warning(f'Failed to get creation_schema for validation: {e}')
+
+        if text_only:
+            require_full_text_support(creation_schema)
 
         # Validate retrieval_schema
         await self.ap.plugin_connector.require_workspace_context(context)
@@ -248,7 +261,9 @@ class KnowledgeService:
                 creation_settings,
                 retrieval_settings,
             )
+            mode = retrieval_mode(self.ap, plugin_id, creation_settings)
             filtered_data = {
+                'retrieval_mode': mode,
                 'name': kb_data.get('name', current.get('name', 'Untitled')),
                 'description': kb_data.get('description', current.get('description', '')),
                 'creation_settings': creation_settings,
@@ -258,6 +273,11 @@ class KnowledgeService:
         else:
             filtered_data = {k: v for k, v in kb_data.items() if k in persistence_rag.KnowledgeBase.MUTABLE_FIELDS}
 
+        if 'retrieval_settings' in filtered_data:
+            mode = filtered_data.get('retrieval_mode', current.get('retrieval_mode', 'legacy'))
+            filtered_data['retrieval_settings'] = effective_retrieval_settings(
+                mode, filtered_data['retrieval_settings'] or {}
+            )
         if not filtered_data:
             return
 
@@ -289,6 +309,7 @@ class KnowledgeService:
                         description=current.get('description', ''),
                         creation_settings=current.get('creation_settings', {}),
                         retrieval_settings=current.get('retrieval_settings', {}),
+                        retrieval_mode=current.get('retrieval_mode', 'legacy'),
                         initialized=False,
                     )
                     .where(persistence_rag.KnowledgeBase.workspace_uuid == workspace_uuid)

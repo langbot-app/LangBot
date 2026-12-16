@@ -18,7 +18,17 @@ from typing import Annotated, Any, Literal
 from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
 from langbot_plugin.entities.io.context import InstallationBinding
 from langbot_plugin.entities.io.resp import ActionResponse
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, TypeAdapter, ValidationError, create_model
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    RootModel,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+    model_validator,
+)
 
 from .contracts import ApplicationAPIError, ApplicationAPIException, Input
 from .streaming import isolated_stream
@@ -90,6 +100,11 @@ class ExecutionOperation:
     error_details: Callable[[dict], dict | None] | None = field(default=None, kw_only=True)
     # Standalone callbacks may share a transaction for placement and grant checks only.
     shared_admission: bool = field(default=False, kw_only=True)
+    output_adapter: TypeAdapter = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        # Compile union schemas once per operation, not once per stream chunk.
+        object.__setattr__(self, 'output_adapter', TypeAdapter(self.output_type))
 
     @property
     def operation_id(self) -> str:
@@ -104,7 +119,7 @@ class ExecutionOperation:
             'side_effect': self.side_effect,
             'streaming': self.streaming,
             'input_schema': self.input_type.model_json_schema(),
-            'output_schema': TypeAdapter(self.output_type).json_schema(),
+            'output_schema': self.output_adapter.json_schema(),
         }
 
 
@@ -209,6 +224,39 @@ Retrieval = _input(
     top_k=(Positive, 5),
     filters=(Object | None, None),
 )
+
+
+class ReadKnowledgePassages(_HostInput):
+    query_id: QueryID | None = None
+    query_uuid: Text | None = None
+    kb_id: Text
+    chunk_id: Text | None = None
+    document_id: Text | None = None
+    window: Annotated[int, Field(ge=0, le=3)] = 1
+    offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0
+    limit: Annotated[int, Field(ge=1, le=10)] = 5
+    text_offset: Annotated[int, Field(ge=0, le=2**31 - 1)] = 0
+
+    @classmethod
+    def host_payload(cls, payload: dict, context: ExecutionAPIContext) -> dict:
+        data = super().host_payload(payload, context)
+        if context.run_id is None and data.get('query_id') is None:
+            _fail('invalid_input', 'A query or a trusted run is required to read passages')
+        return data
+
+    @model_validator(mode='after')
+    def check_selection(self):
+        if (self.chunk_id is None) == (self.document_id is None):
+            raise ValueError('Provide one chunk_id or document_id')
+        if self.chunk_id and {'offset', 'limit'} & self.model_fields_set:
+            raise ValueError('offset and limit are for document reads')
+        if self.document_id and {'window', 'text_offset'} & self.model_fields_set:
+            raise ValueError('window and text_offset are for chunk reads')
+        if self.text_offset and self.window:
+            raise ValueError('Continue a single passage with window=0')
+        return self
+
+
 Storage = _input(
     'ExecutionStorageInput',
     owner_type=(Literal['plugin', 'workspace'], ...),
@@ -427,7 +475,7 @@ EXECUTION_OPERATIONS = (
             'ExecutionVectorUpsertInput',
             collection_id=(Text, ...),
             ids=(list[str], ...),
-            vectors=(list[list[float]], ...),
+            vectors=(list[list[float]] | None, ...),
             documents=(list[str] | None, None),
             metadata=(list[Object] | None, None),
         ),
@@ -517,6 +565,17 @@ EXECUTION_OPERATIONS = (
             filters=(Object | None, None),
         ),
         ResultsOutput,
+        'plugin_or_run',
+    ),
+    ExecutionOperation(
+        'read_knowledge_base',
+        ReadKnowledgePassages,
+        _output(
+            'ExecutionKnowledgePassages',
+            document_id=(str, ...),
+            items=(list[Object], ...),
+            next_offset=(int | None, ...),
+        ),
         'plugin_or_run',
     ),
     ExecutionOperation('get_prompt', Empty, _output('ExecutionPromptOutput', prompt=(list[Object], ...)), 'run'),
@@ -1038,7 +1097,7 @@ class ExecutionAPI:
             details = operation.error_details(response.data) if operation.error_details else None
             raise ApplicationAPIException(ApplicationAPIError('application_error', response.message, 400, details))
         try:
-            result = TypeAdapter(operation.output_type).validate_python(response.data, strict=True)
+            result = operation.output_adapter.validate_python(response.data, strict=True)
             return result.model_dump(mode='json')
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
@@ -1070,7 +1129,7 @@ class ExecutionAPI:
             # The step that asked shows what went wrong, so domain errors pass through.
             result = await handler(self.ap, context, data)
         try:
-            return TypeAdapter(operation.output_type).validate_python(result or {}, strict=True).model_dump(mode='json')
+            return operation.output_adapter.validate_python(result or {}, strict=True).model_dump(mode='json')
         except ValidationError:
             _fail('invalid_output', f'Output does not match {operation.action}', 500)
 

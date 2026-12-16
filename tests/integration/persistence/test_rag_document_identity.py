@@ -440,3 +440,240 @@ async def test_fresh_metadata_then_migration_is_idempotent(database):
         assert 'engine_document_id' in await conn.run_sync(
             lambda sync: {col['name'] for col in sa.inspect(sync).get_columns('knowledge_base_files')}
         )
+
+
+@pytest.mark.asyncio
+async def test_full_text_migration_preserves_legacy_and_guards_downgrade(database):
+    previous = '0074_drop_workflow_is_enabled'
+    await create_schema(database)
+    async with database.begin() as conn:
+        await conn.execute(
+            sa.update(KnowledgeBase)
+            .where(KnowledgeBase.uuid == 'kb-a')
+            .values(creation_settings={'embedding_model_uuid': 'model'}, retrieval_settings={'search_type': 'hybrid'})
+        )
+        await conn.execute(sa.text('ALTER TABLE knowledge_bases DROP COLUMN retrieval_mode'))
+    await run_alembic_stamp(database, previous)
+    await run_alembic_upgrade(database, '0075_knowledge_full_text')
+    await run_alembic_downgrade(database, previous)
+    await run_alembic_upgrade(database, '0075_knowledge_full_text')
+
+    async with database.begin() as conn:
+        old = (await conn.execute(sa.select(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a'))).mappings().one()
+        assert old['collection_id'] == 'kb-a' and old['retrieval_mode'] == 'legacy'
+        assert old['creation_settings'] == {'embedding_model_uuid': 'model'}
+        assert old['retrieval_settings'] == {'search_type': 'hybrid'}
+        await conn.execute(
+            sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-b').values(retrieval_mode='full_text')
+        )
+    with pytest.raises(RuntimeError, match='full-text knowledge bases exist'):
+        await run_alembic_downgrade(database, previous)
+    assert await get_alembic_current(database) == '0075_knowledge_full_text'
+
+
+@pytest.mark.asyncio
+async def test_full_text_index_tracks_updates_and_cascading_deletes(database):
+    from langbot.pkg.entity.persistence.rag import KnowledgeDocument, KnowledgeTextChunk
+    from langbot.pkg.persistence.dialect import knowledge_search_query
+
+    await create_schema(database)
+    await run_alembic_stamp(database, '0074_drop_workflow_is_enabled')
+    await run_alembic_upgrade(database)
+    manager = PersistenceManager(SimpleNamespace())
+    manager.db = SimpleNamespace(get_engine=lambda: database)
+    chunks = KnowledgeTextChunk.__table__
+    document = {'workspace_uuid': 'workspace-a', 'kb_id': 'kb-a', 'document_id': 'doc'}
+    async with manager.tenant_uow('workspace-a') as uow:
+        await uow.execute(
+            sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(retrieval_mode='full_text')
+        )
+        await uow.execute(sa.insert(KnowledgeDocument).values(**document))
+        await uow.execute(
+            chunks.insert().values(
+                **document, chunk_id='c1', position=0, text='蓝色柜', indexed_text='蓝色 色柜', attributes={}
+            )
+        )
+        search = knowledge_search_query(database, chunks, '"蓝色"').where(
+            chunks.c.workspace_uuid == 'workspace-a', chunks.c.kb_id == 'kb-a'
+        )
+        assert (await uow.execute(search)).scalar_one() == 'c1'
+        await uow.execute(chunks.update().where(chunks.c.chunk_id == 'c1').values(indexed_text='red'))
+        assert (await uow.execute(search)).first() is None
+        await uow.execute(sa.delete(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a'))
+        assert (await uow.execute(sa.select(chunks.c.chunk_id))).first() is None
+
+
+@pytest_asyncio.fixture
+async def text_runtime(runtime, database):
+    from langbot.pkg.rag.service.runtime import RAGRuntimeService
+
+    await run_alembic_stamp(database, '0074_drop_workflow_is_enabled')
+    await run_alembic_upgrade(database)
+    async with database.begin() as conn:
+        await conn.execute(sa.update(KnowledgeBase).values(retrieval_mode='full_text'))
+    runtime.knowledge_base_entity.retrieval_mode = 'full_text'
+    runtime.ap.rag_runtime_service = RAGRuntimeService(runtime.ap)  # No vector manager or embedding model.
+    return runtime
+
+
+@pytest.mark.asyncio
+async def test_text_only_runtime_publishes_completed_files_and_scopes_all_operations(text_runtime, database):
+    runtime = text_runtime
+    service = runtime.ap.rag_runtime_service
+    await seed(runtime, status='processing')
+    attrs = [{'file_id': 'host-id', 'chunk_index': i} for i in range(2)]
+    await service.vector_upsert(CONTEXT, 'kb-a', None, ['a', 'b'], attrs, ['星港列车', '最后一班是七点'])
+    assert await service.vector_search(CONTEXT, 'kb-a', [], 5, query_text='星港') == []
+    assert await service.vector_list(CONTEXT, 'kb-a') == ([], 0)
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.vector_upsert(CONTEXT, 'kb-other', None, ['a'], attrs[:1], ['错误的知识库'])
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.vector_search(CONTEXT, 'kb-b', [], 5, query_text='星港')
+
+    # An interrupted second file must not crowd the completed file out of top-k.
+    await seed(runtime, file_id='aborted', status='processing')
+    with pytest.raises(ValueError, match='another file'):
+        await service.vector_upsert(CONTEXT, 'kb-a', None, ['a'], [{'file_id': 'aborted'}], ['冲突'])
+    await service.vector_upsert(CONTEXT, 'kb-a', None, ['c'], [{'file_id': 'aborted'}], ['星港 星港 星港'])
+    async with database.begin() as conn:
+        await conn.execute(sa.update(File).where(File.uuid == 'aborted').values(status='interrupted'))
+        await conn.execute(sa.update(File).where(File.uuid == 'host-id').values(status='completed'))
+    with pytest.raises(WorkspaceNotFoundError):
+        await service.vector_upsert(CONTEXT, 'kb-a', None, ['a'], attrs[:1], ['迟到的写入'])
+    results = await service.vector_search(CONTEXT, 'kb-a', [], 1, query_text='星港')
+    assert [(r['id'], r['metadata']['text']) for r in results] == [('a', '星港列车')]
+    assert results[0]['metadata']['_langbot_knowledge_base_uuid'] == 'kb-a'
+    filters = {'$and': [{'file_id': 'host-id'}, {'chunk_index': {'$in': [1]}}]}
+    items, count = await service.vector_list(CONTEXT, 'kb-a', filters)
+    assert count == 1 and items[0]['document'] == '最后一班是七点'
+    assert await service.vector_delete(CONTEXT, 'kb-other', file_ids=['host-id']) == 0
+    assert await service.vector_delete(CONTEXT, 'kb-a', file_ids=['host-id']) == 2
+    assert await service.vector_search(CONTEXT, 'kb-a', [], 5, query_text='星港') == []
+    assert await service.vector_list(CONTEXT, 'kb-a') == ([], 0)
+
+
+@pytest.mark.asyncio
+async def test_read_passages_returns_ordered_scoped_source_text(text_runtime, database):
+    runtime = text_runtime
+    store = runtime.ap.rag_runtime_service.text_store
+    await seed(runtime, file_id='doc', status='processing')
+    long_text = '长' * 4096 + '结尾'
+    # Out-of-order uploads, multiple rows per source passage, and gaps in source positions.
+    await store.upsert(
+        CONTEXT,
+        'kb-a',
+        ['last', 'child0', 'child1', 'qa0', 'qa1', 'first'],
+        [long_text, 'part0', 'part1', 'topic', 'transit', 'first passage'],
+        [
+            {'file_id': 'doc', 'chunk_index': 30},
+            {'file_id': 'doc', 'parent_index': 20, 'text': 'parent passage'},
+            {'file_id': 'doc', 'parent_index': 20, 'text': 'parent passage'},
+            {'file_id': 'doc', 'chunk_index': 8, 'source_chunk': 'source', 'text': 'answer0'},
+            {'file_id': 'doc', 'chunk_index': 8, 'source_chunk': 'source', 'text': 'answer1'},
+            {'file_id': 'doc', 'chunk_index': 0},
+        ],
+    )
+    # The same chunk ID can legitimately exist in other collections and Workspaces.
+    other = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-b', placement_generation=5)
+    for context, kb, file_id, chunk in (
+        (CONTEXT, 'kb-other', 'foreign-kb', 'qa1'),
+        (other, 'kb-b', 'foreign-workspace', 'qa1'),
+        (CONTEXT, 'kb-a', 'other-doc', 'unrelated'),
+    ):
+        await seed(runtime, workspace=context.workspace_uuid, kb=kb, file_id=file_id, status='processing')
+        await store.upsert(context, kb, [chunk], ['unrelated'], [{'file_id': file_id, 'chunk_index': 7}])
+    async with database.begin() as conn:
+        await conn.execute(sa.update(File).values(status='completed'))
+
+    hits = await store.search(CONTEXT, 'kb-a', 'transit', 1)
+    assert hits[0]['id'] == 'qa1'
+    neighbors = await runtime.read_passages(CONTEXT, chunk_id=hits[0]['id'], window=1)
+    assert neighbors == {
+        'document_id': 'doc',
+        'next_offset': 3,
+        'items': [
+            {'chunk_id': 'first', 'position': 0, 'text': 'first passage'},
+            {'chunk_id': 'qa1', 'position': 8, 'text': 'source'},
+            {'chunk_id': 'child0', 'position': 20, 'text': 'parent passage'},
+        ],
+    }
+    parent = await runtime.read_passages(CONTEXT, chunk_id='child1', window=0)
+    assert parent['items'] == [{'chunk_id': 'child1', 'position': 20, 'text': 'parent passage'}]
+    first = await runtime.read_passages(CONTEXT, document_id='doc', limit=2)
+    assert [item['position'] for item in first['items']] == [0, 8]
+    second = await runtime.read_passages(CONTEXT, document_id='doc', offset=first['next_offset'], limit=2)
+    assert second['next_offset'] is None and [item['position'] for item in second['items']] == [20, 30]
+    clipped = second['items'][1]
+    assert clipped['next_text_offset'] == len(clipped['text']) == 4096
+    tail = await runtime.read_passages(
+        CONTEXT, chunk_id=clipped['chunk_id'], window=0, text_offset=clipped['next_text_offset']
+    )
+    assert clipped['text'] + tail['items'][0]['text'] == long_text
+    assert 'next_text_offset' not in tail['items'][0]
+    assert (await runtime.read_passages(CONTEXT, document_id='doc', offset=100))['items'] == []
+    for selection in ({'chunk_id': 'absent'}, {'document_id': 'foreign-kb'}, {'document_id': 'absent', 'offset': 2}):
+        with pytest.raises(WorkspaceNotFoundError):
+            await runtime.read_passages(CONTEXT, **selection)
+    with pytest.raises(WorkspaceNotFoundError):
+        await runtime.read_passages(other, chunk_id='qa1')
+    with pytest.raises(WorkspaceNotFoundError):
+        await store.read_passages(other, 'kb-a', chunk_id='qa1')
+
+
+@pytest.mark.asyncio
+async def test_read_passages_rechecks_visibility_and_storage_mode(text_runtime, database):
+    runtime = text_runtime
+    store = runtime.ap.rag_runtime_service.text_store
+    await seed(runtime, file_id='doc', status='processing')
+    await store.upsert(CONTEXT, 'kb-a', ['hit'], ['content'], [{'file_id': 'doc', 'chunk_index': 0}])
+
+    async def assert_hidden():
+        for selection in ({'chunk_id': 'hit'}, {'document_id': 'doc'}):
+            with pytest.raises(WorkspaceNotFoundError):
+                await runtime.read_passages(CONTEXT, **selection)
+
+    for status in ['processing', 'interrupted', 'failed']:
+        async with database.begin() as conn:
+            await conn.execute(sa.update(File).values(status=status))
+        await assert_hidden()
+    async with database.begin() as conn:
+        await conn.execute(sa.update(File).values(status='completed'))
+    for mode in ('legacy', 'vector'):
+        runtime.knowledge_base_entity.retrieval_mode = mode
+        with pytest.raises(ValueError, match='use search instead'):
+            await runtime.read_passages(CONTEXT, document_id='doc')
+    runtime.knowledge_base_entity.retrieval_mode = 'full_text'
+    assert (await runtime.read_passages(CONTEXT, chunk_id='hit'))['items'][0]['text'] == 'content'
+    async with database.begin() as conn:
+        await conn.execute(sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(deleting=True))
+    await assert_hidden()
+    async with database.begin() as conn:
+        await conn.execute(sa.update(KnowledgeBase).where(KnowledgeBase.uuid == 'kb-a').values(deleting=False))
+        await conn.execute(sa.delete(File).where(File.uuid == 'doc'))
+    # The file row disappears before any obsolete index rows are cleaned up.
+    await assert_hidden()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_can_upgrade_without_fts5_and_build_index_after_restart(tmp_path):
+    engine = create_async_engine(f'sqlite+aiosqlite:///{tmp_path / "optional-fts.db"}')
+    try:
+        await create_schema(engine)
+        await run_alembic_stamp(engine, '0074_drop_workflow_is_enabled')
+
+        def missing_fts(conn, cursor, statement, parameters, context, executemany):
+            if 'CREATE VIRTUAL TABLE' in statement:
+                raise sa.exc.OperationalError(statement, parameters, Exception('no such module: fts5'))
+
+        sa.event.listen(engine.sync_engine, 'before_cursor_execute', missing_fts)
+        await run_alembic_upgrade(engine)
+        assert await get_alembic_current(engine) == current_head()
+        async with engine.begin() as conn:
+            assert not await conn.run_sync(alembic_runner.ensure_sqlite_knowledge_fts)
+            assert await conn.scalar(sa.select(sa.func.count()).select_from(KnowledgeBase)) == 3
+        sa.event.remove(engine.sync_engine, 'before_cursor_execute', missing_fts)
+        async with engine.begin() as conn:
+            assert await conn.run_sync(alembic_runner.ensure_sqlite_knowledge_fts)
+            assert await conn.run_sync(alembic_runner.ensure_sqlite_knowledge_fts)
+    finally:
+        await engine.dispose()

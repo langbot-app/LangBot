@@ -109,7 +109,9 @@ def mcp_module():
 
     # Now load mcp.py via spec_from_file_location
     mod_fqn = 'langbot.pkg.provider.tools.loaders.mcp'
-    sys.modules.pop(mod_fqn, None)
+    # Keep the enum and class identities already imported by the real MCP service.
+    for name in (mod_fqn, 'langbot.pkg.provider.tools.loaders.mcp_stdio', 'langbot.pkg.box.workspace'):
+        saved[name] = sys.modules.get(name)
     mcp_path = os.path.join(
         os.path.dirname(__file__),
         '..',
@@ -134,10 +136,6 @@ def mcp_module():
 
     yield mod
 
-    # Cleanup
-    sys.modules.pop(mod_fqn, None)
-    sys.modules.pop('langbot.pkg.provider.tools.loaders.mcp_stdio', None)
-    sys.modules.pop('langbot.pkg.box.workspace', None)
     for name in reversed(list(saved)):
         if saved[name] is None:
             sys.modules.pop(name, None)

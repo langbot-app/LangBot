@@ -309,6 +309,8 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
     await try_call(query_proxy.create_new_conversation())
     await try_call(query_proxy.list_pipeline_knowledge_bases())
     await try_call(query_proxy.retrieve_knowledge('kb-1', 'query'))
+    if hasattr(query_proxy, 'read_knowledge'):
+        await try_call(query_proxy.read_knowledge('kb-1', chunk_id='chunk-1'))
     await try_call(query_proxy.reply(msg_chain))
 
     # RunnerAdminAPIProxy
@@ -401,7 +403,11 @@ async def _capture_sdk_payloads() -> dict[str, dict[str, typing.Any]]:
 def test_action_audit_and_catalog_completeness(test_host):
     """Audit that all business actions map to ExecutionAPI and transport controls stay internal."""
     operations = test_host.api.operations()
-    expected_count = 84 if hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT') else 83
+    expected_count = (
+        85
+        if hasattr(PluginToRuntimeAction, 'READ_KNOWLEDGE_BASE')
+        else (84 if hasattr(PluginToRuntimeAction, 'REGISTER_RUN_OUTPUT') else 83)
+    )
     assert len(operations) == expected_count
     assert len(test_host.api.catalog()) == expected_count
 

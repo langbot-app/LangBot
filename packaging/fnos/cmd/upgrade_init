@@ -8,6 +8,15 @@
 
 PID_FILE="${TRIM_PKGVAR}/langbot.pid"
 
+# A real legacy data directory under target would be lost during replacement.
+DATA_DIR="${TRIM_DATA_SHARE_PATHS%%:*}"
+DATA_DIR="${DATA_DIR:-${TRIM_PKGVAR:?}/data}"
+OLD_DATA="${TRIM_APPDEST:?}/langbot/data"
+if [[ ( -e $OLD_DATA || -L $OLD_DATA ) && ! $OLD_DATA -ef $DATA_DIR ]]; then
+    echo "Back up and migrate $OLD_DATA to $DATA_DIR before upgrading." > "${TRIM_TEMP_LOGFILE:?}"
+    exit 1
+fi
+
 if [ -f "${PID_FILE}" ]; then
     PID=$(cat "${PID_FILE}" | tr -d '[:space:]')
     if [ -n "${PID}" ] && kill -0 "${PID}" 2>/dev/null; then

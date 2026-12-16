@@ -163,7 +163,7 @@ class WorkflowService:
         result = await self.ap.persistence_mgr.execute_async(statement)
         return [
             {
-                **{key: getattr(row, key) for key in ('uuid', 'name', 'description', 'emoji', 'is_enabled')},
+                **{key: getattr(row, key) for key in ('uuid', 'name', 'description', 'emoji')},
                 'updated_at': row.updated_at.isoformat(),
                 'event_patterns': event_patterns({'triggers': row.triggers}),
                 'step_count': len(row.graph.get('nodes', []))
@@ -174,11 +174,9 @@ class WorkflowService:
         ]
 
     async def workflows_with_trigger(self, context, kind: str) -> list[dict]:
-        """Enabled workflows of the Workspace that declare a trigger of ``kind``."""
+        """Workflows of the Workspace that declare a trigger of ``kind``."""
         model = persistence_workflow.Workflow
-        rows = await self.ap.persistence_mgr.execute_async(
-            scope_statement(sqlalchemy.select(model).where(model.is_enabled.is_(True)), model, context)
-        )
+        rows = await self.ap.persistence_mgr.execute_async(scope_statement(sqlalchemy.select(model), model, context))
         workflows = []
         for row in rows.all():
             triggers = row.triggers if isinstance(row.triggers, list) else []
@@ -238,9 +236,7 @@ class WorkflowService:
     @staticmethod
     def definition_values(data):
         values = {
-            key: data[key]
-            for key in ('name', 'description', 'emoji', 'graph', 'triggers', 'timezone', 'is_enabled')
-            if key in data
+            key: data[key] for key in ('name', 'description', 'emoji', 'graph', 'triggers', 'timezone') if key in data
         }
         if 'graph' in values and not isinstance(values['graph'], dict):
             raise ValueError('graph must be an object')
@@ -272,10 +268,7 @@ class WorkflowService:
             )
             stored, values = await self._update_definition(context, workflow_uuid, workflow_data, note)
         changed = {key for key, value in values.items() if stored.get(key) != value}
-        if 'is_enabled' in changed:
-            action = 'enable' if values['is_enabled'] else 'disable'
-            workflow_usage.workflow_saved(self.ap, context, workspace, action, None, None)
-        if changed - {'is_enabled', 'triggers'}:
+        if changed - {'triggers'}:
             workflow_usage.workflow_saved(
                 self.ap,
                 context,
@@ -478,7 +471,7 @@ class WorkflowService:
         from ....schedule.reconciler import WorkflowScheduleReconciler
 
         nodes: list[dict] = []
-        if workflow is not None and workflow.get('is_enabled', True):
+        if workflow is not None:
             timezone_name = str(workflow.get('timezone') or 'UTC')
             workflow_name = str(workflow.get('name') or 'Workflow')
             schedules = triggers_of(workflow, 'schedule')
@@ -540,14 +533,28 @@ class WorkflowService:
         if wanted:
             validate_grant_change(self.ap, context, access.workspace_operations(stored), wanted)
 
-    async def delete_workflow(self, context: TenantContext, workflow_uuid: str) -> None:
+    async def bound_bots(self, context: TenantContext, workflow_uuid: str) -> list[str]:
+        """Names of the bots that route events to the workflow."""
         result = await self.ap.persistence_mgr.execute_async(scope_statement(sqlalchemy.select(Bot), Bot, context))
-        for bot in result.all():
+        return [
+            bot.name
+            for bot in result.all()
             if any(
                 binding.get('target_type') == 'workflow' and binding.get('target_uuid') == workflow_uuid
                 for binding in (bot.event_bindings or [])
-            ) or any(item.get('processor_uuid') == workflow_uuid for item in (bot.plugin_processors or [])):
-                raise ValueError(f'Workflow is referenced by bot {bot.name}')
+            )
+            or any(item.get('processor_uuid') == workflow_uuid for item in (bot.plugin_processors or []))
+        ]
+
+    async def in_use(self, context: TenantContext, workflow: dict) -> bool:
+        """Whether the workflow runs on its own: a bot routes to it, or it has a schedule or webhook start."""
+        if triggers_of(workflow, 'schedule') or triggers_of(workflow, 'webhook'):
+            return True
+        return bool(await self.bound_bots(context, workflow['uuid']))
+
+    async def delete_workflow(self, context: TenantContext, workflow_uuid: str) -> None:
+        for name in await self.bound_bots(context, workflow_uuid):
+            raise ValueError(f'Workflow is referenced by bot {name}')
         executions = scope_statement(
             sqlalchemy.select(persistence_workflow.WorkflowExecution.uuid).where(
                 persistence_workflow.WorkflowExecution.workflow_uuid == workflow_uuid
@@ -586,7 +593,6 @@ class WorkflowService:
                 'name': f'{original["name"]} (Copy)',
                 'description': original.get('description', ''),
                 'emoji': original.get('emoji'),
-                'is_enabled': False,
                 'graph': without_secrets(original['graph']),
                 'timezone': original['timezone'],
             },
@@ -794,6 +800,18 @@ class WorkflowService:
                     )
         raise failure
 
+    async def _externalize_message_chain(self, workspace: str, chain):
+        """Move inline images of the trigger message into the media cache.
+
+        Persistent storage (the default) publishes media under a Workspace
+        scope. Self-hosted message handling runs without one, so bind the
+        run's Workspace here; Cloud already holds the same scope and nests.
+        """
+        tenant_scope = getattr(self.ap.persistence_mgr, 'tenant_scope', None)
+        scope = tenant_scope(workspace) if callable(tenant_scope) else contextlib.nullcontext()
+        async with scope:
+            return await self.ap.storage_mgr.media_cache.externalize_chain_dump(chain)
+
     async def _execute(
         self,
         execution_context,
@@ -865,7 +883,7 @@ class WorkflowService:
         )
         chain = (trigger_data or {}).get('message_chain', [])
         if chain:
-            chain = await self.ap.storage_mgr.media_cache.externalize_chain_dump(chain)
+            chain = await self._externalize_message_chain(workspace, chain)
             message['images'] = [part['url'] for part in chain if part.get('type') == 'Image' and part.get('url')]
             message['voice'] = next(
                 (part['url'] for part in chain if part.get('type') == 'Voice' and part.get('url')), None
@@ -1149,7 +1167,7 @@ class WorkflowService:
         )
         result = await self.ap.persistence_mgr.execute_async(
             scope_statement(sqlalchemy.select(model).where(*filters), model, context)
-            .order_by(model.started_at.desc())
+            .order_by(model.started_at.desc(), model.uuid.desc())
             .limit(limit)
             .offset(offset)
         )

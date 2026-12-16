@@ -222,6 +222,8 @@ async def test_runner_cannot_select_or_bind_another_owner_or_generation(api, res
     [
         ('local', FEATURES[:-1]),
         ('local', [*FEATURES, 'juicefs_workspace']),
+        ('local', [*FEATURES, 'opensandbox_workspace']),
+        ('juicefs', [*FEATURES, 'juicefs_workspace', 'juicefs_auto_mount', 'opensandbox_workspace']),
         ('juicefs', [*FEATURES, 'juicefs_workspace']),
     ],
 )

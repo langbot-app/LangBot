@@ -107,6 +107,16 @@ class NsjailBackend(BaseSandboxBackend):
         self._cgroup_v1_available = False
         self._cgroup_v1_parent = ""
 
+    @property
+    def resource_limits(self) -> dict[str, bool]:
+        delegated = self._cgroup_v2_available or self._cgroup_v1_available
+        return {
+            "cpus": delegated,
+            "memory_mb": delegated,
+            "pids_limit": delegated,
+            "workspace_quota_mb": True,
+        }
+
     def configure(self, config: dict) -> None:
         parent = config.get("cgroup_v1_parent", "")
         if not isinstance(parent, str) or (

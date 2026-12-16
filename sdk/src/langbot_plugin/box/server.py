@@ -957,6 +957,8 @@ class BoxServerHandler(Handler):
             from .models import E2BConnectionConfig
 
             options = {}
+            if isinstance(data.get("workspace_uuid"), str) and data["workspace_uuid"]:
+                options["workspace_uuid"] = data["workspace_uuid"]
             if data.get("validate_e2b_template") is True:
                 options["validate_e2b_template"] = True
             if data.get("e2b_config") is not None:

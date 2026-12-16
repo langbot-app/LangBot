@@ -264,6 +264,36 @@ class ProfileTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate(invalid)
 
+    def test_box_rss_shadow_wraps_only_enabled_docker_phases_and_preserves_errors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for enabled, docker, traced in [
+                (True, True, False),
+                (False, True, False),
+                (True, False, False),
+                (True, True, True),
+            ]:
+                current = profile()
+                current['observe']['pids'] = {'box': 1234}
+                if docker:
+                    current['observe']['box_data_root'] = str(root / 'box')
+                env = {'LANGBOT_QA_BOX_RSS_SHADOW': str(enabled).lower()}
+                if traced:
+                    env['LANGBOT_PERF_DIR'] = 'trace'
+                suite = Suite(current, root / 'profile.json', root, env=env)
+                with (
+                    patch('tools.runners.suite_engine.capture_box_rss') as capture,
+                    patch('tools.runners.suite_engine.subprocess.run', side_effect=OSError('traffic failed')),
+                    self.assertRaisesRegex(OSError, 'traffic failed'),
+                ):
+                    capture.return_value.__exit__.return_value = False
+                    suite.run()
+                if enabled and docker and not traced:
+                    capture.assert_called_once_with(1234, suite.output / 'normal')
+                    capture.return_value.__exit__.assert_called_once()
+                else:
+                    capture.assert_not_called()
+
     def test_open_loop_arguments_and_arrival_latency_gate(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

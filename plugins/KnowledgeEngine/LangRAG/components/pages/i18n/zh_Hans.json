@@ -75,6 +75,8 @@
   "stage.rewrite_multi_query": "Multi-query",
   "stage.rewrite_step_back": "Step-back",
   "stage.rewrite_vector_search": "改写检索",
+  "stage.full_text_search": "全文检索",
+  "stage.text_upsert": "文本写入",
   "stage.vector_search": "向量检索",
   "stage.vector_upsert": "向量写入",
   "status.completed": "完成",

@@ -6,8 +6,8 @@ import inspect
 import json
 from typing import Any
 
+from ..agent.schedule_executor import resolve_schedule_plugin
 from ..schedule.reconciler import WorkflowScheduleReconciler
-from ..schedule.sandbox import resolve_schedule_plugin
 from ..schedule.schemas import WorkflowActionSpec
 from ..schedule.spi import ErrorBucket, ScheduledExecutionResult
 from .entities import MessageContext
@@ -65,8 +65,6 @@ class WorkflowScheduledExecutor:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.PERMANENT_INVALID, reason='workflow_not_found', error_code='workflow_not_found'
             )
-        if not workflow.get('is_enabled', True):
-            return ScheduledExecutionResult.failure(ErrorBucket.SKIPPED, reason='workflow_disabled')
 
         slot = (
             context.scheduled_for.isoformat()

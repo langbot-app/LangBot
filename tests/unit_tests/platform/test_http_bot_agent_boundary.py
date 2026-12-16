@@ -56,6 +56,43 @@ def envelope(bot, adapter, inbound):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('signed,size,offload', [(True, 4096, False), (True, 4097, True), (False, 64, True)])
+async def test_only_small_verified_bodies_avoid_the_executor(monkeypatch, signed, size, offload):
+    adapter = discovered_adapter()
+    adapter.config['signature_required'] = signed
+    body = b'{"session_id":"sample"}'.ljust(size)
+    timestamp, signature = signing.sign(adapter.config['inbound_secret'], body)
+    request = SimpleNamespace(
+        get_data=AsyncMock(return_value=body),
+        headers={signing.HEADER_TIMESTAMP: timestamp, signing.HEADER_SIGNATURE: signature},
+    )
+    submit = AsyncMock(side_effect=lambda fn, arg: fn(arg))
+    monkeypatch.setattr(asyncio, 'to_thread', submit)
+    assert await adapter._read_and_verify(request) == ({'session_id': 'sample'}, None)
+    if offload:
+        submit.assert_awaited_once_with(json.loads, body)
+    else:
+        submit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('size', [4096, 4097])
+async def test_nested_json_errors_are_bad_requests_on_both_decode_paths(size, monkeypatch):
+    adapter = discovered_adapter()
+    body = b'{"nested":[]}'.ljust(size)
+    timestamp, signature = signing.sign(adapter.config['inbound_secret'], body)
+    request = SimpleNamespace(
+        get_data=AsyncMock(return_value=body),
+        headers={signing.HEADER_TIMESTAMP: timestamp, signing.HEADER_SIGNATURE: signature},
+    )
+    async with quart.Quart(__name__).app_context():
+        monkeypatch.setattr(json, 'loads', Mock(side_effect=RecursionError))
+        data, error = await adapter._read_and_verify(request)
+        assert data is None
+        assert error[1] == 400
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('session_type', ['person', 'group'])
 @pytest.mark.parametrize('mixed', [False, True])
 async def test_signed_http_file_reaches_box_and_authorized_agent_reply_reaches_sync(

@@ -218,6 +218,8 @@ const zhHans = {
       customDesc: '使用自有 E2B / CubeSandbox 地址与密钥，不消耗平台积分。',
       platformSummary:
         '默认规格：{{cpus}} 核 / {{gib}} GiB · 费率：{{perSec}} 积分/秒（{{perHour}} 积分/小时）',
+      openSandboxPolicy:
+        '同一沙箱累计运行至少按 {{minSeconds}} 秒计费，暂停免费，恢复后只补差额 · 最低启动余额 {{minBalance}} 积分',
       platformPolicy:
         '首次启动最低计费 {{minSeconds}} 秒（续计按实际秒数） · 最低启动余额 {{minBalance}} 积分',
       billingRulesLink: '查看沙箱计费规则',
@@ -280,6 +282,11 @@ const zhHans = {
       nsjail_missing: '未安装 nsjail',
       cgroup_unavailable: 'nsjail 的 cgroup 资源限额未就绪',
       isolation_unavailable: 'nsjail 的命名空间、挂载或网络隔离检测未通过',
+      opensandbox_sdk_missing: '请在 Box Runtime 安装 OpenSandbox SDK',
+      opensandbox_authentication_failed: 'OpenSandbox 认证失败，请检查服务密钥',
+      opensandbox_profile:
+        'OpenSandbox 需要可写根文件系统，请检查 box.opensandbox.allow_writable_rootfs',
+      opensandbox_offline: 'Box 未确认 OpenSandbox 的出站阻断能力',
       sdk_missing: '未安装 E2B SDK',
       missing_credentials: '未配置 E2B API Key',
       connection_failed: '无法连接 E2B，请检查地址和网络',
@@ -296,6 +303,10 @@ const zhHans = {
     saveFailed: '语言设置保存失败',
   },
   workspaceSettings: {
+    services: {
+      title: '服务',
+      description: '工作区调用的外部服务，例如联网搜索和消息渲染',
+    },
     preferences: '偏好',
     seats: '已用 {{used}} / {{max}} 席位',
     memberCount: '{{count}} 位成员',
@@ -381,6 +392,72 @@ const zhHans = {
     keepHelp: '超期的会话和记录每小时清理一次。',
     exportLabel: '导出记录',
   },
+  renderTemplate: {
+    label: '模板',
+    builtIn: '内置',
+    custom: '自定义',
+    reset: '恢复内置模板',
+    help: '可用变量：{{variables}}。页面不执行 JS，也不能加载外部资源；固定高度的模板不会自动分页。',
+  },
+  workspaceServices: {
+    loadFailed: '无法加载服务设置',
+    saved: '已保存',
+    saveFailed: '保存失败',
+    saveBeforeTest: '请先保存，再测试连接',
+    testButton: '测试',
+    search: {
+      title: '联网搜索',
+      description: '助手、Agent 和工作流联网搜索时使用的服务',
+      provider: '搜索服务',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: '需要登录 LangBot 账号，按次扣积分',
+      deepseekHelp: '使用工作区自己的 DeepSeek API key，不扣 LangBot 积分',
+      apiKey: 'API key',
+      apiKeyHelp: '填写 DeepSeek 开放平台的 API key',
+      apiKeySaved: '已保存一个 key；填写新的 key 会替换它',
+      apiKeyKeep: '留空则保持不变',
+      test: '测试连接',
+      testHelp: '会用已保存的设置真实搜索一次',
+      testSpaceHelp: '会用已保存的设置真实搜索一次，按一次搜索扣积分',
+      testPassed: '搜索服务可用',
+      testFailed: '测试失败',
+    },
+    render: {
+      title: '消息渲染',
+      description:
+        '机器人“消息转换”、工作流和插件把文字或 HTML 渲染成图片时使用的服务',
+      provider: '渲染服务',
+      auto: '自动',
+      space: 'LangBot Space',
+      custom: '自部署',
+      off: '关闭',
+      autoHelp: '实例配置了渲染服务时用它，否则在登录 LangBot 账号后使用 Space',
+      spaceHelp:
+        '通过 LangBot Models 网关渲染，每张图扣 0.01 积分，需要登录 LangBot 账号',
+      customHelp:
+        '使用自己部署的 langbot-renderer，例如 docker compose --profile all 启动的服务',
+      offHelp: '不使用渲染服务：文本转图片改用内置绘制，HTML 渲染不可用',
+      url: '服务地址',
+      urlHelp: 'renderer 的根地址，不含 /v1/render',
+      token: '访问令牌',
+      tokenHelp: 'renderer 设置了 RENDERER_TOKEN 时填写',
+      tokenSaved: '已保存一个令牌；修改地址或填写新令牌会替换它',
+      tokenOptional: '可选',
+      test: '测试连接',
+      testSpaceHelp: '会用 Space 渲染一张小图，扣 0.01 积分',
+      testCustomHelp: '会请求已保存服务的 /healthz',
+      testOffHelp: '关闭时没有可测试的服务',
+      testPassed: '渲染服务可用',
+      testFailed: '测试失败',
+      errors: {
+        needsAccount: '需要先在“账户”中登录 LangBot 账号，才能使用 Space 渲染',
+        noCredits: 'LangBot 账号积分不足',
+        unavailable: '渲染服务暂时不可用，请检查地址或稍后再试',
+        unauthorized: '渲染服务拒绝了访问令牌',
+      },
+    },
+  },
   workspaceTimezone: {
     label: '工作区时区',
     description: '定时任务的默认时区，也是告诉 Agent「现在几点」时使用的时区。',
@@ -423,6 +500,31 @@ const zhHans = {
     close: '关闭',
   },
   assistant: {
+    approvalMode: {
+      label: '审批模式',
+      current: '审批模式：{{mode}}',
+      default: '默认',
+      scopeHint: '对当前对话生效，新对话会沿用你上次的选择。',
+      auto: '自动',
+      autoDescription:
+        '自动执行所有步骤（包括修改），只在需要你决策方案时停下。',
+      pre_approval: '预先审批',
+      pre_approvalDescription: '每次修改前先征求同意，危险操作需要再次确认。',
+      checkpoint: '检查点',
+      checkpointDescription:
+        '先由你批准计划。计划内的修改自动执行，危险或计划外的步骤会停下等你。',
+      unsupported: '当前服务端尚不支持审批模式。',
+      saveFailed: '切换审批模式失败。',
+      autoApproved: '已自动执行',
+      autoApprovedHint: '根据审批模式未经询问直接执行。',
+      confirmDangerous: '我了解此操作有危险，且可能无法撤销。',
+      planTitle: '确认这个计划',
+      planHint:
+        '批准后，计划内的修改会自动执行；危险或计划外的操作仍会暂停等你确认。',
+      outsidePlanTitle: '计划外的步骤需要确认',
+      outsidePlanHint:
+        '计划内的修改已自动执行。下面的步骤不在已批准的计划中或有危险，需要你再次确认。',
+    },
     feedback: {
       up: '有帮助',
       down: '没帮助',
@@ -1221,6 +1323,7 @@ const zhHans = {
     },
   },
   common: {
+    advancedSettings: '高级设置',
     refresh: '刷新',
     clickToCopy: '点击复制',
     finish: '完成',
@@ -1854,18 +1957,27 @@ const zhHans = {
           wait: '等待',
         },
         long: {
-          title: '长文本',
-          none: '不处理',
+          title: '消息转换',
+          none: '不转换',
           summary: '超过 {{threshold}} 字时{{strategy}}',
+          summaryAll: '所有文字回复{{strategy}}',
           when: '超过',
-          chars: '字时',
+          chars: '字时转换',
+          zeroMeansAll: '填 0 表示所有文字回复都转换',
           strategy: {
-            none: '不处理',
-            forward: '转为合并转发',
+            none: '不转换',
             image: '转为图片',
+            html: 'HTML 模板渲染',
+            forward: '转为合并转发',
           },
-          font: '图片字体路径',
-          fontPlaceholder: '留空使用默认字体',
+          hint: {
+            image:
+              '把回复的 Markdown 渲染成卡片图片，使用工作区设置里的渲染服务',
+            html: '用 HTML 模板把回复渲染成图片，可以替换成自己的模板',
+            forward: '转为合并转发消息，部分平台不支持',
+          },
+          font: '备用字体路径',
+          fontPlaceholder: '渲染服务不可用时用于内置绘制，留空使用默认字体',
         },
         errors: {
           title: '出错时',
@@ -4849,6 +4961,7 @@ const zhHans = {
   settingsDialog: {
     title: '设置',
     nav: {
+      services: '服务',
       workspace: '工作区',
       operationTrace: '操作日志',
       alerts: '告警',
@@ -5463,7 +5576,7 @@ const zhHans = {
       share: '分享到模板市场',
       useTitle: '使用工作流模板',
       useHint:
-        '将在当前工作区创建一个未启用的工作流，模型会自动选好，检查后启用即可。',
+        '将在当前工作区创建一个工作流，模型会自动选好，检查后绑定到机器人即可。',
       createFromTemplate: '创建工作流',
       created: '已创建工作流「{{name}}」',
       notFound: '模板不存在或已下架',
@@ -5533,6 +5646,7 @@ const zhHans = {
       loop: '循环',
       delay: '等待',
       table: '数据表',
+      convert: '消息转换',
     },
     stepDesc: {
       start: '这条流程什么时候运行',
@@ -5562,6 +5676,7 @@ const zhHans = {
       loop: '对列表里的每一项各运行一遍后面的步骤',
       delay: '停一段时间再继续',
       table: '在数据表里新增、查找、修改或删除行',
+      convert: '把文字或 HTML 渲染成图片',
     },
     picker: {
       search: '搜索步骤',
@@ -5610,6 +5725,7 @@ const zhHans = {
       is_group: '是否群聊',
       group_id: '群 ID',
       platform: '平台',
+      image: '第一张图片',
       images: '图片',
       voice: '语音',
       args: '命令参数',
@@ -5996,6 +6112,18 @@ const zhHans = {
       codeHint: '在沙箱里运行，最长 10 秒，最后 return 一个字典',
       outputs: '结果字段',
       outputsHint: '返回字典里的键名，填了后面步骤才能插入',
+    },
+    convert: {
+      mode: '转换方式',
+      modes: {
+        text_image: '文本转图片',
+        html: 'HTML 渲染',
+      },
+      inputText: '要转换的文字',
+      inputHtml: '要渲染的 HTML',
+      hint: '结果里的 image 可以放进「回复消息」的图片；渲染失败时 text 是原文，可以照常回复。走 LangBot Space 时每张图扣 0.01 积分。',
+      width: '宽度',
+      widthHint: '页面宽度（CSS 像素），默认 800',
     },
     tts: {
       text: '要朗读的文字',

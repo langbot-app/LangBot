@@ -5,7 +5,7 @@ import pytest
 
 import langbot.pkg.pipeline.pipelinemgr  # noqa: F401
 from langbot.pkg.message_policy import schema
-from langbot.pkg.message_policy.runtime import MessagePolicyRuntime
+from langbot.pkg.message_policy.runtime import FilterVerdict, MessagePolicyRuntime
 from langbot.pkg.pipeline.cntfilter import entities as filter_entities
 from langbot.pkg.pipeline import plugin_diagnostics
 from langbot_plugin.api.entities.builtin.provider import message as provider_message
@@ -109,6 +109,35 @@ async def test_admit_releases_rate_limit_after_filter_rejection():
     assert query._policy_drop_notice == 'not allowed'
     limiter.require_access.assert_awaited_once()
     limiter.release_access.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_filter_verdicts_report_rewritten_only_when_text_changes():
+    runtime_instance = runtime()
+    passthrough = SimpleNamespace(
+        name='passthrough',
+        enable_stages={filter_entities.EnableStage.PRE, filter_entities.EnableStage.POST},
+        process=AsyncMock(
+            return_value=filter_entities.FilterResult(
+                level=filter_entities.ResultLevel.PASS,
+                replacement='fixture',
+                user_notice='',
+                console_notice='',
+            )
+        ),
+    )
+    runtime_instance.filter_chain = [passthrough]
+    query = text_query('fixture')
+
+    assert await runtime_instance.filter_inbound(query, 'fixture') == FilterVerdict(
+        allowed=True, text='fixture', rewritten=False
+    )
+    assert await runtime_instance.filter_outbound(query, 'fixture') == FilterVerdict(
+        allowed=True, text='fixture', rewritten=False
+    )
+    assert await runtime_instance.filter_outbound(query, '  fixture  ') == FilterVerdict(
+        allowed=True, text='fixture', rewritten=True
+    )
 
 
 @pytest.mark.asyncio
@@ -273,17 +302,15 @@ async def test_send_notice_after_plugin_reply_chain_uses_plain_reply():
 
 
 @pytest.mark.asyncio
-async def test_initialize_long_text_rejects_unknown_strategy_and_falls_back_without_font():
+async def test_initialize_conversion_rejects_unknown_strategy_but_remote_render_needs_no_local_font():
     runtime_instance = runtime()
-    runtime_instance.policy['output']['long-text-processing']['strategy'] = 'unknown'
+    runtime_instance.policy['output']['message-conversion']['strategy'] = 'unknown'
     with pytest.raises(ValueError, match='Long message processing strategy not found'):
         await runtime_instance._initialize_long_text()
 
-    runtime_instance.policy['output']['long-text-processing'].update(
-        {'strategy': 'image', 'font-path': '/missing/font'}
-    )
+    runtime_instance.policy['output']['message-conversion'].update({'strategy': 'image', 'font-path': '/missing/font'})
     await runtime_instance._initialize_long_text()
-    assert runtime_instance.policy['output']['long-text-processing']['strategy'] == 'forward'
+    assert runtime_instance.policy['output']['message-conversion']['strategy'] == 'image'
 
 
 @pytest.mark.asyncio

@@ -160,6 +160,34 @@ async def test_empty_body(host):
     assert response.status_code == 200
 
 
+async def test_single_operation_requests_do_not_render_the_catalog(host, monkeypatch):
+    http = await client(host)
+    headers = {'X-API-Key': 'test-key'}
+    rendered = []
+    as_dict = Operation.as_dict
+
+    def capture(operation):
+        rendered.append(operation.operation_id)
+        return as_dict(operation)
+
+    monkeypatch.setattr(Operation, 'as_dict', capture)
+    response = await http.post('/api/v1/operations/agent.list', json={}, headers=headers)
+    assert response.status_code == 200
+    assert not rendered
+    hidden = await http.get('/api/v1/operations/agent.debug.stream', headers=headers)
+    assert hidden.status_code == 404
+    assert set(rendered) <= {'agent.debug.stream'}
+    rendered.clear()
+    stream = await http.post('/api/v1/operations/agent.debug.stream/stream', json={}, headers=headers)
+    assert b'event: done' in await stream.get_data()
+    unknown = await http.post('/api/v1/operations/missing', data=b'invalid', headers=headers)
+    assert unknown.status_code == 404
+    assert not rendered
+    detail = await http.get('/api/v1/operations/agent.list', headers=headers)
+    assert (await detail.get_json())['id'] == 'agent.list'
+    assert rendered == ['agent.list']
+
+
 async def test_malformed_json(host):
     http = await client(host)
     response = await http.post(

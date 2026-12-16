@@ -61,7 +61,7 @@ Set `box.enabled: false`. Everything that depends on the sandbox (built-in tools
 - Runtimes & Extensions Compared — how the sandbox, Skills, MCP, and plugins divide responsibilities
 
 ## Keep files across private Agent messages
-On self-hosted Docker or nsjail, enable this option in Core's `config.yaml`. It is off by default. It applies when a bot routes a private message to an Agent that uses Box through an installed Runner. Group chats and other runs keep their existing behavior.
+On self-hosted Docker, nsjail or OpenSandbox with persistence, enable this option in Core's `config.yaml`. It is off by default. It applies when a bot routes a private message to an Agent that uses Box through an installed Runner. Group chats and other runs keep their existing behavior.
 ```yaml
 box:
   agent_workspaces:
@@ -81,7 +81,7 @@ The Workspace assistant has a sandbox of its own to run code, work with files an
 - The limit is 2 GB unless the disk quota under **Settings → Workspace → Execution → Workspace limits** sets another. When it is full, ask the assistant to tidy up, or have an administrator **empty the sandbox**, which cannot be undone.
 - Files the assistant exports can be downloaded below its answer. A plugin it built is previewed first and installed when you confirm.
 - Do not put passwords or keys into it.
-It needs Docker, nsjail or E2B with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
+It needs Docker, nsjail, E2B or OpenSandbox with persistence with `box.file_transfer_mode: network` and `box.workspace_mode: private`, the defaults. The `host` backend is not isolated and is not used by the assistant; the cloud is not supported yet. The panel says why it is not available.
 With local storage, Docker and nsjail keep files under `workspaces/.langbot-durable-workspaces` in the Box Runtime data directory. Include it in backups and keep it on a persistent volume in container deployments. E2B keeps files in the paused sandbox.
 If Docker startup fails and Box cannot confirm container removal, Box keeps an `<owner>.docker-start` file in that directory and blocks reuse of the affected workspace. This applies to the assistant and private Agent chats. Stop Box Runtime and check the recorded container name and workspace owner. Once you confirm that the container is gone and all other writers have stopped, remove only that workspace's `.docker-start` file and restart Box Runtime. Keep the file if you cannot confirm this.
 
@@ -132,6 +132,6 @@ On a new placement generation, the first assistant tool call restores a missing 
 The workspace quota covers the entire snapshot, with at most 16,384 entries. Each file plus the manifest must fit in one RPC transfer (20 MiB by default). Directories, empty directories, file permissions and safe relative links to existing files or directories inside the tree are supported. Hard links, external symlinks, special files and unreadable inputs cause the checkpoint to fail while preserving the local tree and previous revision. Restored files are owned by the destination Runtime user.
 
 ## Workspace sandbox settings
-Select Docker, E2B or nsjail in **Settings → Workspace → Execution** and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.
+Select Docker, E2B, OpenSandbox or nsjail in **Settings → Workspace → Execution** and confirm before saving. Changes apply to new tasks. Running tasks and stdio MCP connections retain their backend, E2B credentials, template and limits. This feature requires matching Core, SDK and Box Runtime versions; the older SDK can still start Core but cannot use these settings.
 Connection checks and saving create no sandbox. Test run creates, executes in and deletes a temporary E2B sandbox, consuming capacity and potentially incurring charges. Disk usage is checked around commands rather than continuously enforced. Settings are available to members and API keys and are excluded from plugin and Runner Workspace tools. Administrative MCP clients can call them explicitly; HTTP and MCP share the Application API.
 In network mode, E2B supports a workspace disk limit. LangBot checks it before and after commands. If the Box exceeds the limit after a command, LangBot removes the Box and its working files may be lost.

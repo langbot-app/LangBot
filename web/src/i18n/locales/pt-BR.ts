@@ -234,6 +234,8 @@ const ptBR = {
         'Use seu próprio endpoint e chave do E2B / CubeSandbox; nenhum crédito é cobrado.',
       platformSummary:
         'Especificação padrão: {{cpus}} vCPU / {{gib}} GiB · Tarifa: {{perSec}} créditos/s ({{perHour}} créditos/h)',
+      openSandboxPolicy:
+        'Mínimo de {{minSeconds}} s por sandbox no total. Pausas são gratuitas e ao retomar só se cobra a diferença. Saldo mínimo de {{minBalance}} créditos.',
       platformPolicy:
         'Cobrança mínima: {{minSeconds}}s na janela inicial · Saldo mínimo: {{minBalance}} créditos',
       billingRulesLink: 'Ver regras de cobrança do sandbox',
@@ -313,6 +315,13 @@ const ptBR = {
         'Os limites de recursos de cgroup do nsjail não estão prontos',
       isolation_unavailable:
         'Falha no isolamento de namespace, montagem ou rede do nsjail',
+      opensandbox_sdk_missing: 'Instale o SDK do OpenSandbox no Box Runtime',
+      opensandbox_authentication_failed:
+        'Falha na autenticação do OpenSandbox. Verifique a chave do serviço.',
+      opensandbox_profile:
+        'O OpenSandbox requer gravação no sistema raiz. Confira box.opensandbox.allow_writable_rootfs.',
+      opensandbox_offline:
+        'O Box não confirmou o bloqueio de saída do OpenSandbox.',
       sdk_missing: 'O SDK do E2B não está instalado',
       missing_credentials: 'A chave de API do E2B está ausente',
       connection_failed:
@@ -332,6 +341,11 @@ const ptBR = {
     saveFailed: 'Falha ao salvar o idioma',
   },
   workspaceSettings: {
+    services: {
+      title: 'Serviços',
+      description:
+        'Serviços externos que este espaço de trabalho usa, como a busca na web',
+    },
     preferences: 'Preferências',
     seats: '{{used}} / {{max}} vagas',
     memberCount: '{{count}} membros',
@@ -342,7 +356,8 @@ const ptBR = {
     },
     members: {
       title: 'Membros',
-      description: 'Convide pessoas e escolha o que cada uma pode fazer',
+      description:
+        'Serviços externos que este espaço de trabalho usa, como a busca na web e a renderização de mensagens',
     },
     sandbox: {
       title: 'Ambiente de execução',
@@ -425,6 +440,81 @@ const ptBR = {
     keepHelp: 'Conversas e registros mais antigos são excluídos a cada hora.',
     exportLabel: 'Exportar registros',
   },
+  renderTemplate: {
+    label: 'Modelo',
+    builtIn: 'Embutido',
+    custom: 'Personalizado',
+    reset: 'Restaurar o modelo embutido',
+    help: 'Variáveis: {{variables}}. As páginas não executam JavaScript nem carregam recursos externos; modelos de altura fixa não são divididos em páginas.',
+  },
+  workspaceServices: {
+    loadFailed: 'Não foi possível carregar as configurações de serviços',
+    saved: 'Salvo',
+    saveFailed: 'Não foi possível salvar',
+    saveBeforeTest: 'Salve antes de testar',
+    testButton: 'Testar',
+    search: {
+      title: 'Busca na web',
+      description:
+        'O serviço que o assistente, os Agents e os fluxos de trabalho usam para buscar na web',
+      provider: 'Serviço de busca',
+      space: 'LangBot Space',
+      deepseek: 'DeepSeek',
+      spaceHelp: 'Requer uma conta LangBot; cada busca consome créditos',
+      deepseekHelp:
+        'Usa a chave de API da DeepSeek do próprio espaço de trabalho; não consome créditos da LangBot',
+      apiKey: 'Chave de API',
+      apiKeyHelp: 'Sua chave de API da plataforma DeepSeek',
+      apiKeySaved: 'Há uma chave salva; digitar uma nova a substitui',
+      apiKeyKeep: 'Deixe em branco para mantê-la',
+      test: 'Testar conexão',
+      testHelp: 'Faz uma busca real com as configurações salvas',
+      testSpaceHelp:
+        'Faz uma busca real com as configurações salvas e consome os créditos de uma busca',
+      testPassed: 'O serviço de busca está funcionando',
+      testFailed: 'O teste falhou',
+    },
+    render: {
+      title: 'Renderização de mensagens',
+      description:
+        'O serviço que a conversão de mensagens do bot, os fluxos de trabalho e os plugins usam para transformar texto ou HTML em imagens',
+      provider: 'Serviço de renderização',
+      auto: 'Automático',
+      space: 'LangBot Space',
+      custom: 'Auto-hospedado',
+      off: 'Desativado',
+      autoHelp:
+        'Usa o renderizador da instância, se houver; senão, o Space quando uma conta LangBot estiver conectada',
+      spaceHelp:
+        'Renderiza pelo gateway LangBot Models; cada imagem consome 0,01 crédito e exige uma conta LangBot',
+      customHelp:
+        'Usa o seu próprio langbot-renderer, como o iniciado por docker compose --profile all',
+      offHelp:
+        'Sem serviço de renderização: texto para imagem usa o desenho embutido e a renderização HTML fica indisponível',
+      url: 'URL do serviço',
+      urlHelp: 'URL base do renderizador, sem /v1/render',
+      token: 'Token de acesso',
+      tokenHelp: 'Obrigatório se o renderizador definir RENDERER_TOKEN',
+      tokenSaved:
+        'Há um token salvo; mudar a URL ou digitar um novo o substitui',
+      tokenOptional: 'Opcional',
+      test: 'Testar conexão',
+      testSpaceHelp:
+        'Renderiza uma imagem pequena pelo Space e consome 0,01 crédito',
+      testCustomHelp: 'Chama /healthz do serviço salvo',
+      testOffHelp: 'Não há serviço para testar enquanto estiver desativado',
+      testPassed: 'O serviço de renderização está funcionando',
+      testFailed: 'O teste falhou',
+      errors: {
+        needsAccount:
+          'Entre com uma conta LangBot em Conta para renderizar com o Space',
+        noCredits: 'A conta LangBot não tem créditos suficientes',
+        unavailable:
+          'O serviço de renderização está indisponível; verifique a URL ou tente mais tarde',
+        unauthorized: 'O serviço de renderização rejeitou o token de acesso',
+      },
+    },
+  },
   workspaceTimezone: {
     label: 'Fuso horário do espaço de trabalho',
     description:
@@ -469,6 +559,35 @@ const ptBR = {
     close: 'Fechar',
   },
   assistant: {
+    approvalMode: {
+      label: 'Modo de aprovação',
+      current: 'Modo de aprovação: {{mode}}',
+      default: 'Padrão',
+      scopeHint:
+        'Aplica-se a esta conversa. Novas conversas começam com sua última escolha.',
+      auto: 'Automático',
+      autoDescription:
+        'Executa todas as etapas, inclusive alterações, e só para quando você precisa escolher um plano.',
+      pre_approval: 'Aprovação prévia',
+      pre_approvalDescription:
+        'Pergunta antes de cada alteração. Operações perigosas exigem confirmação extra.',
+      checkpoint: 'Ponto de verificação',
+      checkpointDescription:
+        'Você aprova um plano primeiro. Alterações do plano são executadas automaticamente; etapas perigosas ou não planejadas aguardam sua confirmação.',
+      unsupported:
+        'Este servidor ainda não oferece suporte a modos de aprovação.',
+      saveFailed: 'Não foi possível alterar o modo de aprovação.',
+      autoApproved: 'Execução automática',
+      autoApprovedHint: 'Executado sem perguntar devido ao modo de aprovação.',
+      confirmDangerous:
+        'Entendo que esta operação é perigosa e pode ser irreversível.',
+      planTitle: 'Aprovar este plano',
+      planHint:
+        'As alterações deste plano serão executadas automaticamente. Etapas perigosas ou não planejadas ainda aguardam sua confirmação.',
+      outsidePlanTitle: 'Confirmar etapas fora do plano',
+      outsidePlanHint:
+        'As alterações do plano aprovado já foram executadas. As etapas abaixo estão fora dele ou são perigosas e precisam da sua confirmação.',
+    },
     feedback: {
       up: 'Útil',
       down: 'Não foi útil',
@@ -1325,6 +1444,7 @@ const ptBR = {
     },
   },
   common: {
+    advancedSettings: 'Configurações avançadas',
     refresh: 'Atualizar',
     clickToCopy: 'Clique para copiar',
     finish: 'Concluir',
@@ -1992,18 +2112,29 @@ const ptBR = {
           wait: 'Aguardar',
         },
         long: {
-          title: 'Texto longo',
-          none: 'Inalterado',
+          title: 'Conversão de mensagens',
+          none: 'Sem alteração',
           summary: 'Acima de {{threshold}} caracteres: {{strategy}}',
+          summaryAll: 'Todas as respostas de texto: {{strategy}}',
           when: 'Acima de',
-          chars: 'caracteres:',
+          chars: 'caracteres',
+          zeroMeansAll: '0 converte todas as respostas de texto',
           strategy: {
-            none: 'Inalterado',
-            forward: 'Encaminhamento mesclado',
+            none: 'Sem alteração',
             image: 'Imagem',
+            html: 'Modelo HTML',
+            forward: 'Encaminhamento combinado',
           },
-          font: 'Caminho da fonte da imagem',
-          fontPlaceholder: 'Deixe vazio para usar a fonte padrão',
+          hint: {
+            image:
+              'Transforma o Markdown da resposta em um cartão de imagem com o serviço de renderização das configurações do espaço de trabalho',
+            html: 'Transforma a resposta em imagem com um modelo HTML que você pode substituir',
+            forward:
+              'Envia uma mensagem de encaminhamento combinado; algumas plataformas não suportam',
+          },
+          font: 'Caminho da fonte reserva',
+          fontPlaceholder:
+            'Usada no desenho embutido quando o serviço de renderização está indisponível; vazio para a fonte padrão',
         },
         errors: {
           title: 'Quando algo falha',
@@ -5231,6 +5362,7 @@ const ptBR = {
   settingsDialog: {
     title: 'Configurações',
     nav: {
+      services: 'Serviços',
       workspace: 'Espaço de trabalho',
       operationTrace: 'Log de operações',
       alerts: 'Alertas',
@@ -5896,7 +6028,7 @@ const ptBR = {
       share: 'Compartilhar na loja de templates',
       useTitle: 'Usar um template de fluxo de trabalho',
       useHint:
-        'Cria um fluxo de trabalho desativado neste espaço de trabalho com os modelos escolhidos para você. Revise e depois ative.',
+        'Cria um fluxo de trabalho neste espaço de trabalho com os modelos escolhidos para você. Revise e depois vincule a um bot.',
       createFromTemplate: 'Criar fluxo de trabalho',
       created: 'Fluxo de trabalho “{{name}}” criado',
       notFound: 'Este template não existe ou foi removido',
@@ -5972,6 +6104,7 @@ const ptBR = {
       loop: 'Repetição',
       delay: 'Aguardar',
       table: 'Tabela de dados',
+      convert: 'Conversão de mensagens',
     },
     stepDesc: {
       start: 'Quando este fluxo é executado',
@@ -6004,6 +6137,7 @@ const ptBR = {
       delay: 'Pausa por um tempo e depois continua',
       table:
         'Adiciona, encontra, atualiza ou exclui linhas de uma tabela de dados',
+      convert: 'Transforma texto ou HTML em imagens',
     },
     picker: {
       search: 'Pesquisar etapas',
@@ -6055,6 +6189,7 @@ const ptBR = {
       is_group: 'É chat em grupo',
       group_id: 'ID do grupo',
       platform: 'Plataforma',
+      image: 'Primeira imagem',
       images: 'Imagens',
       voice: 'Voz',
       args: 'Argumentos do comando',
@@ -6466,6 +6601,18 @@ const ptBR = {
       outputs: 'Resultados',
       outputsHint:
         'Chaves do dict retornado, para que as etapas seguintes possam inseri-las',
+    },
+    convert: {
+      mode: 'Conversão',
+      modes: {
+        text_image: 'Texto para imagem',
+        html: 'Renderizar HTML',
+      },
+      inputText: 'Texto a converter',
+      inputHtml: 'HTML a renderizar',
+      hint: 'Use o image do resultado como imagem em uma etapa de resposta. Se falhar, text traz o original para você responder mesmo assim. Pelo LangBot Space cada imagem consome 0,01 crédito.',
+      width: 'Largura',
+      widthHint: 'Largura da página em pixels CSS; padrão 800',
     },
     tts: {
       text: 'Texto a ler',

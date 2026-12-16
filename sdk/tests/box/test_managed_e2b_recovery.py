@@ -112,7 +112,7 @@ async def _start(root, *, platform=False):
         }
     runtime.init(config)
     await runtime.initialize()
-    worker = runtime._e2b_recovery._worker
+    worker = runtime._managed_recovery._worker
     if worker is not None:
         await asyncio.wait_for(worker, timeout=5)
     return runtime
@@ -274,7 +274,7 @@ async def test_lost_create_reply_recovers_by_unique_marker(tmp_path, monkeypatch
 
     monkeypatch.setattr(e2b.AsyncSandbox, "create", lose_reply)
     # Simulate process death before the failed request can initiate recovery.
-    monkeypatch.setattr(runtime._e2b_recovery, "retry", lambda: None)
+    monkeypatch.setattr(runtime._managed_recovery, "retry", lambda: None)
     runtime.queue_timeout = 0.1
     with pytest.raises(BoxError):
         await _create(runtime, _context())
@@ -317,7 +317,7 @@ async def test_recovery_retries_without_exposing_or_reusing_a_slot(
         await _create(restarted, other)
         old, new = provider.created
         monkeypatch.setattr(e2b.AsyncSandbox, "kill", provider.kill)
-        recovery = restarted._e2b_recovery
+        recovery = restarted._managed_recovery
         recovery._retry_at = 0
         recovery.retry()
         await asyncio.wait_for(recovery._worker, timeout=5)
@@ -399,7 +399,7 @@ async def test_unknown_create_never_guesses_between_multiple_ids(tmp_path, monke
         raise TimeoutError
 
     monkeypatch.setattr(e2b.AsyncSandbox, "create", ambiguous)
-    monkeypatch.setattr(first._e2b_recovery, "retry", lambda: None)
+    monkeypatch.setattr(first._managed_recovery, "retry", lambda: None)
     first.queue_timeout = 0.15
     with pytest.raises(BoxError):
         await _create(first, _context())
@@ -447,7 +447,7 @@ async def test_rejected_key_does_not_block_the_corrected_key(
         with pytest.raises(BoxError, match="Failed to create"):
             await _create(runtime, ctx, E2BConnectionConfig(api_key="wrong-key"))
         assert (await runtime.get_capacity(ctx))["used"] == 0
-        assert not runtime._e2b_recovery._owners()
+        assert not runtime._managed_recovery._owners()
         assert not provider.calls
         monkeypatch.setattr(e2b.AsyncSandbox, "create", provider.create)
         await _create(runtime, ctx, E2BConnectionConfig(api_key="corrected"))

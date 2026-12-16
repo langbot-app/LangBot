@@ -194,6 +194,7 @@ async def pending_read(workspace_test_context):
 
     class Manager:
         reads = 0
+        exit_error = None
 
         def can_group_workspace_reads(self, workspace_uuid):
             return True
@@ -210,6 +211,8 @@ async def pending_read(workspace_test_context):
             if first:
                 finishing.set()
                 await allow_exit.wait()
+                if self.exit_error is not None:
+                    raise self.exit_error
 
     service.ap.persistence_mgr = manager = Manager()
     tasks = []
@@ -236,6 +239,7 @@ async def pending_read(workspace_test_context):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        assert not service._pending_bindings
 
 
 async def test_binding_shares_only_before_the_select(pending_read):
@@ -257,18 +261,42 @@ async def test_binding_shares_only_before_the_select(pending_read):
     assert p.manager.reads == 3
 
 
-async def test_binding_waiters_survive_cancellation(pending_read):
+@pytest.mark.parametrize('cancel_leader', [False, True])
+async def test_binding_waiters_survive_cancellation(pending_read, cancel_leader):
     p = pending_read
-    cancelled, retry = p.read(), p.read()
+    cancelled, survivor = p.read(), p.read()
     await asyncio.sleep(0)
     cancelled.cancel()
     with pytest.raises(asyncio.CancelledError):
         await cancelled
     assert not p.leader.done()
-    p.leader.cancel()
-    with pytest.raises(asyncio.CancelledError):
+    if cancel_leader:
+        p.leader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await p.leader
+    else:
+        p.allow_read.set()
+        p.allow_exit.set()
         await p.leader
-    assert (await retry).placement_generation == 1
+    assert (await asyncio.wait_for(survivor, 5)).placement_generation == 1
+    assert p.manager.reads == (2 if cancel_leader else 1)
+
+
+async def test_binding_failed_exit_does_not_publish_a_stale_result(pending_read):
+    p = pending_read
+    follower = p.read()
+    await asyncio.sleep(0)
+    p.allow_read.set()
+    await asyncio.wait_for(p.finishing.wait(), 5)
+    async with p.sessions.begin() as session:
+        state = await session.get(WorkspaceExecutionState, p.workspace.uuid)
+        state.write_fenced = True
+    p.manager.exit_error = RuntimeError('failed checkout cleanup')
+    p.allow_exit.set()
+    with pytest.raises(RuntimeError, match='failed checkout cleanup'):
+        await p.leader
+    with pytest.raises(WorkspaceExecutionUnavailableError):
+        await asyncio.wait_for(follower, 5)
     assert p.manager.reads == 2
 
 

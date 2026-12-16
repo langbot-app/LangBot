@@ -1,9 +1,4 @@
-"""Search the web and read pages.
-
-Search is a service of LangBot Models: it uses the Workspace's own account
-there and is charged per call by the gateway, like a model. Pages are read
-directly and cost nothing.
-"""
+"""Search through the Workspace provider and read pages directly."""
 
 from __future__ import annotations
 
@@ -14,16 +9,18 @@ from collections import OrderedDict, deque
 from typing import Any
 
 import httpx
-import sqlalchemy
+from cryptography.fernet import InvalidToken
 from pydantic import Field
 from typing_extensions import TypedDict
 
-from ...cloud.model_catalog import LANGBOT_MODELS_PROVIDER_REQUESTER
-from ...entity.persistence.model import ModelProvider
+from ...cloud.model_catalog import models_gateway
 from ...utils import httpclient
 from ...utils.web_page import WebPage, WebPageError, read_page
 from ..authz import Permission
 from .contracts import Input, Operation
+from . import search_settings
+from ..context import PrincipalType
+from ...telemetry import usage
 
 #: Billed per call by the gateway; not a chat model, so it is in no catalog.
 SEARCH_MODEL = 'langbot-web-search'
@@ -37,6 +34,7 @@ REPOSITORY_FILES = 200
 
 _recent: dict[tuple[str, str], deque] = {}
 _pages: OrderedDict[tuple[str, str], tuple[float, WebPage]] = OrderedDict()
+_searches = OrderedDict()
 
 
 class SearchInput(Input):
@@ -97,22 +95,81 @@ async def _gateway(ap, context) -> tuple[str, str]:
     """Where the Workspace reaches LangBot Models, and its key there."""
     if ap.instance_config.data.get('space', {}).get('disable_models_service'):
         _fail('web_search_disabled', 'Web search is turned off on this instance', 503)
-    rows = await ap.persistence_mgr.execute_async(
-        sqlalchemy.select(ModelProvider.base_url, ModelProvider.api_keys).where(
-            ModelProvider.workspace_uuid == context.workspace_uuid,
-            ModelProvider.requester == LANGBOT_MODELS_PROVIDER_REQUESTER,
-        )
-    )
-    row = rows.first()
-    keys = [key for key in (row.api_keys or []) if key] if row else []
-    if not keys:
+    gateway = await models_gateway(ap, context.workspace_uuid)
+    if not gateway:
         _fail('web_search_needs_account', 'Web search needs a LangBot account; log in to LangBot Space', 409)
-    return row.base_url.rstrip('/'), keys[0]
+    return gateway
 
 
 async def search(ap, context, payload):
-    base_url, key = await _gateway(ap, context)
-    _limit(context.workspace_uuid, 'search', SEARCHES_PER_MINUTE)
+    return await _search(ap, context, payload, cached=True)
+
+
+async def test_connection(ap, context, payload):
+    await _search(ap, context, SearchInput(query='LangBot', count=1), cached=False)
+    return {'ok': True}
+
+
+async def _search(ap, context, payload, *, cached):
+    workspace = context.workspace_uuid
+    settings = await search_settings.stored(ap, workspace)
+    provider = settings['provider']
+    gateway = await _gateway(ap, context) if provider == 'space' else None
+    _limit(workspace, 'search', SEARCHES_PER_MINUTE)
+    if provider == 'deepseek':
+        try:
+            key = search_settings.cipher(ap, workspace).decrypt(settings['api_key'].encode()).decode()
+        except InvalidToken:
+            _fail('web_search_invalid_key', 'Re-enter the DeepSeek search API key in Workspace settings', 401)
+    index = (workspace, provider, settings['api_key'], payload.query, payload.count)
+    entry = _searches.get(index)
+    if cached and entry and time.monotonic() - entry[0] < CACHE_SECONDS:
+        return entry[1]
+    usage.inc(ap, workspace, 'web.search', provider=provider)
+    if gateway:
+        result = await _space_search(*gateway, payload)
+    else:
+        result = await _deepseek_search(key, payload)
+    if cached:
+        _searches[index] = time.monotonic(), result
+        _searches.move_to_end(index)
+        if len(_searches) > CACHE_PAGES:
+            _searches.popitem(last=False)
+    return result
+
+
+async def _deepseek_search(key, payload):
+    try:
+        async with httpx.AsyncClient(timeout=30, event_hooks=httpclient.httpx_response_limit_hooks()) as client:
+            response = await client.post(
+                'https://api.deepseek.com/v1/tools/search',
+                json=payload.model_dump(),
+                headers={'Authorization': f'Bearer {key}'},
+            )
+            if response.status_code in (401, 403):
+                _fail('web_search_invalid_key', 'DeepSeek rejected the search API key', 401)
+            response.raise_for_status()
+            items = (await httpclient.parse_json_response(response))['results']
+            if not isinstance(items, list):
+                raise ValueError
+            return {
+                'results': [
+                    dict(
+                        title=item.get('title') or '',
+                        url=item['url'],
+                        summary=(item.get('summary') or item.get('snippet') or '')[:800],
+                        site=item.get('site_name') or '',
+                        date=item.get('date') or '',
+                    )
+                    for item in items
+                    if item.get('url', '').startswith(('https://', 'http://'))
+                ][: payload.count]
+            }
+    except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError):
+        _fail('web_search_provider_error', 'DeepSeek search did not answer', 502)
+
+
+async def _space_search(base_url, key, payload):
     body = {
         'model': SEARCH_MODEL,
         'stream': False,
@@ -209,8 +266,32 @@ async def repository(ap, context, payload):
 
 
 def operations() -> list[Operation]:
-    # A feature of the product, not an API of its own: none of these has an HTTP route or an MCP tool.
     return [
+        Operation(
+            'services.search.get',
+            Permission.WORKSPACE_VIEW,
+            search_settings.get_settings,
+            Input,
+            search_settings.SettingsView,
+        ),
+        Operation(
+            'services.search.update',
+            Permission.WORKSPACE_UPDATE,
+            search_settings.update_settings,
+            search_settings.Settings,
+            search_settings.SettingsView,
+            True,
+            principals=frozenset({PrincipalType.ACCOUNT}),
+        ),
+        Operation(
+            'services.search.test',
+            Permission.WORKSPACE_UPDATE,
+            test_connection,
+            Input,
+            dict[str, bool],
+            True,
+            principals=frozenset({PrincipalType.ACCOUNT}),
+        ),
         Operation('web.search', Permission.RUNTIME_OPERATE, search, SearchInput, SearchResult),
         Operation('web.fetch', Permission.RUNTIME_OPERATE, fetch, FetchInput, FetchResult),
         Operation('web.repository.files', Permission.RUNTIME_OPERATE, repository, RepositoryInput, RepositoryResult),

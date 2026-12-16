@@ -7,6 +7,7 @@ from pathlib import Path
 import shlex
 
 from tools.base.log_scan import redact
+from tools.capabilities.box_rss_shadow import measure_box_rss
 
 
 def read_json(path):
@@ -101,6 +102,24 @@ def _core_cpu_window(suite_dir, phase):
     return end - start, final_cpu - initial_cpu, process is None
 
 
+def _box_rss_observations(suite_dir, name):
+    # Always show the current run when a change of workload prevents a comparison.
+    if not name or not isinstance(name, str) or Path(name).name != name or name == '..':
+        return {}
+    directory = suite_dir / name
+    try:
+        if not (directory / 'box-rss.jsonl').exists():
+            return {}
+        values = measure_box_rss(directory)
+        return {
+            'Box 3 s peak RSS (MiB)': f'{values["legacy_peak_rss_bytes"] / 2**20:.2f}',
+            'Box 1 s peak RSS (MiB)': f'{values["peak_rss_bytes"] / 2**20:.2f}',
+            'Box highest 30 s mean RSS (MiB, shadow)': f'{values["max_30s_mean_bytes"] / 2**20:.2f}',
+        }
+    except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError, RecursionError):
+        return {'Box RSS shadow evidence': 'INCOMPLETE'}
+
+
 def _mixed_phase_metrics(suite_dir, phase):
     def show(value, spec=''):
         return format(value, spec) if _valid_metric(value) else 'n/a'
@@ -131,6 +150,7 @@ def _mixed_phase_metrics(suite_dir, phase):
         'Avg Core CPU (cores)': show(cpu / span, '.2f') if window else 'n/a',
         'Est. Core CPU (ms/success)': show(cpu * 1000 / ok, '.0f') if window and _valid_metric(ok) and ok else 'n/a',
     }
+    metrics.update(_box_rss_observations(suite_dir, phase.get('name')))
     cases = phase.get('cases')
     if isinstance(cases, dict):
         for name, case in cases.items():

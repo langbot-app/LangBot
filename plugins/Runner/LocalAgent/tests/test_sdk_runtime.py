@@ -523,3 +523,69 @@ async def test_real_sdk_cancels_while_waiting_for_tool(sdk_runtime):
     assert results[-1].type == "run.failed"
     assert results[-1].data["code"] == "cancelled"
     assert sum(result.type in {"run.failed", "run.completed"} for result in results) == 1
+
+
+@pytest.mark.asyncio
+async def test_knowledge_tool_uses_run_scoped_sdk_for_search_then_passage(sdk_runtime):
+    """An old SDK still searches. The coordinated SDK can follow a hit in the next turn."""
+    import json
+
+    from langbot_plugin.api.entities.builtin.runner.resources import KnowledgeBaseResource
+
+    can_read = hasattr(RunnerAPIProxy, "read_knowledge_base")
+    context = run_context(streaming=False)
+    context.config.update({"knowledge-bases": ["kb-a", "foreign"], "knowledge-tool-enabled": True})
+    context.resources.knowledge_bases = [
+        KnowledgeBaseResource(kb_id=name, operations=["list", "retrieve"]) for name in ("kb-a", "unselected")
+    ]
+
+    @sdk_runtime.host.action(PluginToRuntimeAction.RETRIEVE_KNOWLEDGE_BASE)
+    async def retrieve(data):
+        sdk_runtime.record("retrieve", data)
+        return ActionResponse.success({"results": [{"id": "hit", "content": [{"type": "text", "text": "fact"}]}]})
+
+    if can_read:
+
+        @sdk_runtime.host.action(PluginToRuntimeAction.READ_KNOWLEDGE_BASE)
+        async def read(data):
+            sdk_runtime.record("read", data)
+            return ActionResponse.success(
+                {"document_id": "doc", "items": [{"chunk_id": "prev", "position": 0, "text": "earlier"}]}
+            )
+
+    def reply(data):
+        previous = [json.loads(m["content"]) for m in data["messages"] if m["role"] == "tool"]
+        if not previous:
+            args = {"action": "list"}
+        elif len(previous) == 1:
+            args = {"action": "search", "kb_id": previous[0]["bases"][0]["kb_id"], "query_text": "new question"}
+        elif len(previous) == 2 and can_read:
+            hit = previous[1]["results"][0]
+            args = {"action": "read", "kb_id": hit["kb_id"], "chunk_id": hit["chunk_id"]}
+        else:
+            answer = previous[-1]["items"][0]["text"] if can_read else previous[-1]["results"][0]["text"]
+            return Message(role="assistant", content=answer)
+        return Message.model_validate(
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": f"knowledge-{len(previous)}",
+                        "type": "function",
+                        "function": {"name": "knowledge", "arguments": json.dumps(args)},
+                    }
+                ],
+            }
+        )
+
+    sdk_runtime.reply = reply
+    results = await sdk_runtime.run(context)
+    assert results[-1].type == "run.completed"
+    assert results[-2].data["message"]["content"] == ("earlier" if can_read else "fact")
+    assert [(d["kb_id"], d["query_text"]) for act, d in sdk_runtime.calls if act == "retrieve"] == [
+        ("kb-a", "Fixture question"),
+        ("kb-a", "new question"),
+    ]
+    reads = [data for action, data in sdk_runtime.calls if action == "read"]
+    assert reads == ([{"run_id": context.run_id, "kb_id": "kb-a", "chunk_id": "hit"}] if can_read else [])

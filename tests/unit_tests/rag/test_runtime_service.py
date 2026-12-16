@@ -28,7 +28,7 @@ class _ScalarResult:
         return self.value
 
     def first(self):
-        return None if self.value is None else (self.value,)
+        return None if self.value is None else (self.value, 'legacy')
 
 
 def _app(*, kb_uuid='kb-a', file_exists=True):
@@ -498,3 +498,11 @@ class TestRAGRuntimeServiceGetFileStreamRegression:
             'knowledge/files/test.pdf',
             expected_owner_type='upload_document',
         )
+
+
+@pytest.mark.asyncio
+async def test_text_only_payload_is_rejected_for_an_existing_vector_collection():
+    app = _app()
+    with pytest.raises(ValueError, match='requires embeddings'):
+        await RAGRuntimeService(app).vector_upsert(CONTEXT, 'kb-a', None, ['chunk'], documents=['hello'])
+    app.vector_db_mgr.upsert.assert_not_awaited()

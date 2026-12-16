@@ -12,6 +12,8 @@ from langbot.pkg.api.http.context import ExecutionContext
 from langbot.pkg.entity.persistence import rag as persistence_rag
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
 
+from .text_store import TextStore
+
 if TYPE_CHECKING:
     from langbot.pkg.core import app
 
@@ -28,6 +30,7 @@ class RAGRuntimeService:
 
     def __init__(self, ap: app.Application):
         self.ap = ap
+        self.text_store = TextStore(ap)
 
     async def _validate_execution_context(self, execution_context: ExecutionContext) -> None:
         if not isinstance(execution_context, ExecutionContext):
@@ -48,14 +51,14 @@ class RAGRuntimeService:
         if binding.instance_uuid != execution_context.instance_uuid:
             raise WorkspaceRequiredError('ExecutionContext belongs to another LangBot instance')
 
-    async def _resolve_knowledge_base_uuid(
+    async def _resolve_knowledge_base(
         self,
         execution_context: ExecutionContext,
         collection_id: str,
         *,
         for_write: bool = False,
-    ) -> str:
-        """Resolve a plugin logical handle to a Workspace-owned KB UUID.
+    ) -> tuple[str, str]:
+        """Resolve a plugin logical handle to a Workspace-owned KB UUID and storage mode.
 
         ``for_write`` refuses knowledge bases whose deletion has started, so an
         ingestion that outlived its Core cannot repopulate a dropped collection.
@@ -65,7 +68,7 @@ class RAGRuntimeService:
         if not isinstance(collection_id, str) or not collection_id.strip():
             raise WorkspaceNotFoundError('Knowledge base not found')
         statement = (
-            sqlalchemy.select(persistence_rag.KnowledgeBase.uuid)
+            sqlalchemy.select(persistence_rag.KnowledgeBase.uuid, persistence_rag.KnowledgeBase.retrieval_mode)
             .where(persistence_rag.KnowledgeBase.workspace_uuid == execution_context.workspace_uuid)
             .where(
                 sqlalchemy.or_(
@@ -78,22 +81,31 @@ class RAGRuntimeService:
         if for_write:
             statement = statement.where(persistence_rag.KnowledgeBase.deleting.is_(False))
         result = await self.ap.persistence_mgr.execute_async(statement)
-        kb_uuid = result.scalar_one_or_none()
-        if kb_uuid is None:
+        row = result.first()
+        if row is None:
             raise WorkspaceNotFoundError('Knowledge base not found')
-        return kb_uuid
+        return row[0], row[1]
 
     async def vector_upsert(
         self,
         execution_context: ExecutionContext,
         collection_id: str,
-        vectors: list[list[float]],
+        vectors: list[list[float]] | None,
         ids: list[str],
         metadata: list[dict[str, Any]] | None = None,
         documents: list[str] | None = None,
     ) -> None:
         """Handle VECTOR_UPSERT action."""
-        knowledge_base_uuid = await self._resolve_knowledge_base_uuid(execution_context, collection_id, for_write=True)
+        knowledge_base_uuid, mode = await self._resolve_knowledge_base(execution_context, collection_id, for_write=True)
+        if mode == 'full_text':
+            if vectors is not None:
+                raise ValueError('A text-only knowledge base cannot store embeddings')
+            if documents is None or metadata is None:
+                raise ValueError('Text indexing requires documents and file metadata')
+            await self.text_store.upsert(execution_context, knowledge_base_uuid, ids, documents, metadata)
+            return
+        if vectors is None:
+            raise ValueError('This knowledge base requires embeddings')
         if len(vectors) != len(ids):
             raise ValueError('vectors and ids must have the same length')
         if metadata is not None and len(metadata) != len(vectors):
@@ -122,7 +134,9 @@ class RAGRuntimeService:
         vector_weight: float | None = None,
     ) -> list[dict[str, Any]]:
         """Handle VECTOR_SEARCH action."""
-        knowledge_base_uuid = await self._resolve_knowledge_base_uuid(execution_context, collection_id)
+        knowledge_base_uuid, mode = await self._resolve_knowledge_base(execution_context, collection_id)
+        if mode == 'full_text':
+            return await self.text_store.search(execution_context, knowledge_base_uuid, query_text, top_k, filters)
         return await self.ap.vector_db_mgr.search(
             execution_context=execution_context,
             knowledge_base_uuid=knowledge_base_uuid,
@@ -151,9 +165,11 @@ class RAGRuntimeService:
             file_ids: File IDs whose associated vectors should be deleted.
                 Each file_id maps to a set of vectors stored with that file_id
                 in their metadata.
-            filters: Filter-based deletion (not yet supported, will raise).
+            filters: Optional metadata predicates when file IDs are absent.
         """
-        knowledge_base_uuid = await self._resolve_knowledge_base_uuid(execution_context, collection_id)
+        knowledge_base_uuid, mode = await self._resolve_knowledge_base(execution_context, collection_id)
+        if mode == 'full_text':
+            return await self.text_store.delete(execution_context, knowledge_base_uuid, file_ids, filters)
         count = 0
         if file_ids:
             await self.ap.vector_db_mgr.delete_by_file_id(
@@ -189,7 +205,9 @@ class RAGRuntimeService:
         Returns:
             Tuple of (items, total).
         """
-        knowledge_base_uuid = await self._resolve_knowledge_base_uuid(execution_context, collection_id)
+        knowledge_base_uuid, mode = await self._resolve_knowledge_base(execution_context, collection_id)
+        if mode == 'full_text':
+            return await self.text_store.list_chunks(execution_context, knowledge_base_uuid, filters, limit, offset)
         return await self.ap.vector_db_mgr.list_by_filter(
             execution_context=execution_context,
             knowledge_base_uuid=knowledge_base_uuid,

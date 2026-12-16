@@ -14,6 +14,7 @@ import sqlalchemy.ext.asyncio as sqlalchemy_asyncio
 import sqlalchemy
 
 from . import database
+from .pending_reads import UNGROUPED, read_pending, workspace_lookup
 from .dialect import table_exists_query
 from .write_admission import write_slot
 from ..entity.persistence import base, metadata, model as persistence_model
@@ -100,6 +101,8 @@ _ALEMBIC_TENANT_TABLES = {
     'knowledge_bases',
     'knowledge_base_files',
     'knowledge_base_chunks',
+    'knowledge_documents',
+    'knowledge_text_chunks',
     'webhooks',
     'monitoring_messages',
     'monitoring_llm_calls',
@@ -160,6 +163,13 @@ class PersistenceMode(enum.StrEnum):
     RELEASE_MIGRATION = 'release_migration'
 
 
+_METADATA_VALUES = workspace_lookup(
+    sqlalchemy.select(metadata.WorkspaceMetadata.key, metadata.WorkspaceMetadata.value),
+    metadata.WorkspaceMetadata.workspace_uuid,
+    metadata.WorkspaceMetadata.key,
+)
+
+
 class PersistenceManager:
     """Persistence module manager"""
 
@@ -169,6 +179,7 @@ class PersistenceManager:
     """Database manager"""
 
     meta: sqlalchemy.MetaData
+    knowledge_full_text_available: bool = True
 
     def __init__(
         self,
@@ -190,6 +201,8 @@ class PersistenceManager:
         self.meta = base.Base.metadata
         self.mode = mode
         self._database_url_override = database_url
+        self._oss_scope_engine: sqlalchemy_asyncio.AsyncEngine | None = None
+        self._pending_workspace_reads: dict[tuple, list] = {}
         self._active_transaction: contextvars.ContextVar[ActiveScopedTransaction | None] = contextvars.ContextVar(
             f'langbot_persistence_scope_{id(self)}',
             default=None,
@@ -334,10 +347,11 @@ class PersistenceManager:
 
     async def _install_oss_postgres_tenant_scope(self) -> None:
         """Default every OSS PostgreSQL transaction to its singleton Workspace."""
-        if getattr(self, '_oss_tenant_scope_listener_installed', False):
+        engine = self.get_db_engine()
+        if self._oss_scope_engine is engine:
             return
 
-        async with self.get_db_engine().connect() as conn:
+        async with engine.connect() as conn:
             workspace_uuid = await conn.scalar(
                 sqlalchemy.select(metadata.Metadata.value).where(
                     metadata.Metadata.key == _OSS_WORKSPACE_METADATA_KEY,
@@ -348,18 +362,16 @@ class PersistenceManager:
                 'PostgreSQL OSS mode requires exactly one local Workspace recorded before tenant RLS is enabled'
             )
         workspace_uuid = workspace_uuid.strip()
+        set_workspace = sqlalchemy.text(f"SELECT set_config('{TENANT_SETTING}', :workspace_uuid, true)")
 
         def set_oss_tenant_scope(conn: sqlalchemy.Connection) -> None:
             # A workspace UoW sets this value itself before yielding its session.
             if conn.get_execution_options().get('langbot_explicit_workspace') == workspace_uuid:
                 return
-            conn.execute(
-                sqlalchemy.text(f"SELECT set_config('{TENANT_SETTING}', :workspace_uuid, true)"),
-                {'workspace_uuid': workspace_uuid},
-            )
+            conn.execute(set_workspace, {'workspace_uuid': workspace_uuid})
 
-        sqlalchemy.event.listen(self.get_db_engine().sync_engine, 'begin', set_oss_tenant_scope)
-        self._oss_tenant_scope_listener_installed = True
+        sqlalchemy.event.listen(engine.sync_engine, 'begin', set_oss_tenant_scope)
+        self._oss_scope_engine = engine
 
     async def _enable_sqlite_foreign_keys_after_migration(self) -> None:
         await self._database_manager().enable_foreign_keys_after_migration()
@@ -1345,6 +1357,15 @@ class PersistenceManager:
             ):
                 raise RuntimeError(f'PostgreSQL pgvector ANN index {index_name!r} is invalid')
 
+    def _requires_business_pgvector(self) -> bool:
+        if self.mode != PersistenceMode.OSS_COMPAT:
+            return True
+        instance_config = getattr(self.ap, 'instance_config', None)
+        if instance_config is None:
+            return True
+        config = instance_config.data.get('vdb') or {}
+        return config.get('use') == 'pgvector' and config.get('pgvector', {}).get('use_business_database') is True
+
     async def _validate_postgres_tenant_schema(self, *, validate_runtime_role: bool) -> None:
         """Fail closed when PostgreSQL cannot enforce the tenant contract."""
         engine = self.get_db_engine()
@@ -1434,6 +1455,15 @@ class PersistenceManager:
 
         by_table = {row['table_name']: row for row in rows}
         missing_tables = set(rls_table_names) - set(by_table)
+        expected_policies = self._expected_postgres_tenant_policies()
+        if 'langbot_vectors' in missing_tables and not self._requires_business_pgvector():
+            async with engine.connect() as conn:
+                deferred = await conn.scalar(
+                    sqlalchemy.select(metadata.Metadata.value).where(metadata.Metadata.key == 'oss_pgvector_deferred')
+                )
+            if deferred == '0013_tenant_pgvector':
+                missing_tables.remove('langbot_vectors')
+                expected_policies.pop('langbot_vectors')
         if missing_tables:
             raise RuntimeError(f'PostgreSQL tenant tables are missing: {sorted(missing_tables)!r}')
 
@@ -1443,7 +1473,6 @@ class PersistenceManager:
         if invalid_rls:
             raise RuntimeError(f'PostgreSQL tenant RLS contract is incomplete for tables: {invalid_rls!r}')
 
-        expected_policies = self._expected_postgres_tenant_policies()
         actual_policies = {(row['table_name'], row['policy_name']): row for row in policy_rows}
         expected_keys = {
             (table_name, policy_name) for table_name, policies in expected_policies.items() for policy_name in policies
@@ -1695,7 +1724,10 @@ class PersistenceManager:
             await self._database_manager().prepare_migration(current_rev, target_revision)
 
             # Apply any remaining release migrations after verified boundaries.
-            await alembic_runner.run_alembic_upgrade(engine, target_revision)
+            if engine.dialect.name == 'postgresql' and not self._requires_business_pgvector():
+                await alembic_runner.run_alembic_upgrade(engine, target_revision, skip_pgvector=True)
+            else:
+                await alembic_runner.run_alembic_upgrade(engine, target_revision)
             self.ap.logger.info(f'Alembic migrations completed at {target_revision}.')
         except Exception as e:
             self.ap.logger.error(f'Alembic migration failed: {e}', exc_info=True)
@@ -1800,6 +1832,21 @@ class PersistenceManager:
 
     def push_token_uow(self, token: str) -> TenantUnitOfWork:
         return self._scoped_uow(PersistenceScope.push_token(token))
+
+    def _ledger_read_transaction(self):
+        engine = self.get_db_engine()
+        begin = getattr(self.db, 'ledger_transaction', None)
+        if self._oss_scope_engine is engine and callable(begin):
+            return begin()
+        return engine.begin()
+
+    async def read_workspace_metadata(self, workspace_uuid: str, key: str) -> str | None:
+        """Return the current metadata value inside the caller's scope."""
+        row = await read_pending(self, workspace_uuid, _METADATA_VALUES, key)
+        if row is UNGROUPED:
+            params = {'read_workspace': workspace_uuid, 'read_keys': (key,)}
+            row = (await self.execute_async(_METADATA_VALUES, params)).one_or_none()
+        return row[1] if row is not None else None
 
     def can_group_workspace_reads(self, workspace_uuid: str) -> bool:
         """Only independent OSS PostgreSQL reads can share a pending lookup."""

@@ -20,6 +20,7 @@ COMMAND = re.compile(r'[a-z0-9-]+(?:\.[a-z0-9-]+){0,5}')
 ERROR = re.compile(r'[A-Za-z0-9_.]{0,64}')
 GROUPS: set[str] = set()
 SCHEMA = {
+    'web.search': ('provider',),
     **{name: tuple(dims) for name, dims in DIMENSIONS.items()},
     'alert.state': ('enabled', 'channel'),
     'alert.settings.update': ('enabled', 'channel'),
@@ -76,7 +77,7 @@ WORKFLOW_TRIGGERS_OR_TEST = {name: name for name in (*WORKFLOW_TRIGGERS, 'test')
 # Step types of the workflow catalog (workflow/graph.py CATALOG).
 WORKFLOW_STEPS = (
     'start agent tool operation call llm classify extract knowledge random code history tts asr platform '
-    'condition remember set transform reply ask send http handoff loop delay table'
+    'condition remember set transform convert reply ask send http handoff loop delay table'
 ).split()
 # What a scheduled task does when it is due (schedule/schemas.py ActionSpec types).
 SCHEDULE_ACTIONS = ('agent', 'bot_message', 'conversation', 'workflow', 'plugin_handler', 'box_script')
@@ -91,7 +92,7 @@ SCHEDULE_REASONS = (
     'quiet_hours reminder_cancelled reminder_expired reminder_missed route_processor_unsupported '
     'runtime_disconnected runtime_error script_failed session_banned stop stop_command '
     'task_concurrency_limit task_not_active timeout user_archived user_cancelled '
-    'workflow_changed workflow_delivery_failed workflow_disabled workflow_failed workflow_invalid '
+    'workflow_changed workflow_delivery_failed workflow_failed workflow_invalid '
     'workflow_message_start_required workflow_not_found workflow_receipt_unknown '
     'workflow_service_unavailable workflow_start_deleted workspace_concurrency_limit'
 ).split()
@@ -128,6 +129,7 @@ ENUMS = {
 SPAN = ('<1s', '<10s', '<60s', '<5m', '>=5m')
 # Values of the workflow and assistant metrics; anything else becomes 'other'.
 METRIC_ENUMS = {
+    'web.search': {'provider': ('space', 'deepseek')},
     'workflow.size': {'steps': ('<=3', '<=10', '<=30', '<=100', '>100'), 'dur': SPAN},
     'workflow.save': {
         'action': ('create', 'copy', 'update', 'restore', 'enable', 'disable', 'delete'),

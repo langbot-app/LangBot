@@ -7,7 +7,7 @@ Use `self.plugin` for models, tools, knowledge bases, and storage. For the curre
 See [LLM request configuration](/en/plugin/dev/apis/llm-requests) for retries, timeouts, numeric reasoning budgets, prompt caching, headers and stream cancellation.
 
 <Info>
-Most methods on this page need a capability that your plugin declares in `manifest.yaml` and a Workspace member grants after installation, for example `models.invoke` for `invoke_llm` or `bot.message.send` for `send_message`. Calls without the grant fail with `permission_denied`. See [Plugin permissions](/en/plugin/dev/permissions#capabilities) for which capability each method needs. To manage Agents, Chats, bots and other Workspace resources, use the [Workspace API](/en/plugin/dev/apis/workspace).
+Most methods on this page need a capability that your plugin declares in `manifest.yaml` and a Workspace member grants after installation, for example `models.invoke` for `invoke_llm` or `bot.message.send` for `send_message`. Calls without the grant fail with `permission_denied`. See [Plugin permissions](/en/plugin/dev/permissions#capabilities) for which capability each method needs. To manage Agents, Chats, bots and other Workspace resources, use the [Workspace API](/en/plugin/dev/apis/workspace). Storage, config files, model calls, the vector store, parsers, tools and the sandbox are plugin-only APIs and stay supported long term; the few methods that mirror Workspace operations keep working too. See [Plugin permissions](/en/plugin/dev/permissions#capabilities) for which is which.
 </Info>
 
 ## LangBot API
@@ -274,7 +274,7 @@ The handler's return value is converted to a string and shown as the run summary
 | `timeout_seconds` | Timeout per run, 10–3600 seconds, default 300 |
 | `retry_policy` | For example `{"max_attempts": 2}`; `max_attempts` is 0–3, default 0 (no retry) |
 | `misfire_policy` | What to do with a fire time missed while LangBot was down: `skip` (default) or `fire_once` (run once to catch up) |
-| `jitter_seconds` | Upper bound of a random delay added to `cron` schedules to spread many schedules out |
+| `jitter_seconds` | Upper bound in seconds for a stable delay per cron task. The delay shifts each run without changing the cadence. |
 | `remaining_runs` | Runs left before the schedule ends; omit for no limit |
 
 Notes:
@@ -691,11 +691,13 @@ vectors = await self.plugin.invoke_embedding("model_uuid", ["Hello", "World"])
 
 Upsert vectors to the host's vector database.
 
+For text-only LangRAG bases, pass `vectors=None`, chunk text in `documents`, and a `metadata.file_id` for each chunk. Search with `search_type="full_text"` and `query_text`. Vector-backed bases still require embeddings.
+
 ```python
 async def vector_upsert(
     self,
     collection_id: str,
-    vectors: list[list[float]],
+    vectors: list[list[float]] | None,
     ids: list[str],
     metadata: list[dict[str, Any]] | None = None,
     documents: list[str] | None = None,
@@ -729,7 +731,7 @@ Search similar vectors in the host's vector database.
 async def vector_search(
     self,
     collection_id: str,
-    query_vector: list[float],
+    query_vector: list[float] | None = None,
     top_k: int = 5,
     filters: dict[str, Any] | None = None,
     search_type: str = "vector",

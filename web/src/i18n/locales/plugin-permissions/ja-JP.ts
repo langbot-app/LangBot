@@ -20,6 +20,7 @@ export default {
   revoke: '取り消す',
   dangerous: '危険な操作',
   sendsMessages: 'ボットメッセージ送信',
+  sameAs: 'ワークスペース操作 {{operations}} と同等',
   requires: '必要な権限: {{permissions}}',
   review: '確認',
   reviewLabel: '権限を確認',

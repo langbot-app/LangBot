@@ -100,6 +100,7 @@ def status(box, **changes):
         (lambda b: status(b, available=False, backend=None, connector_error='gone'), 'unreachable'),
         (lambda b: status(b, available=False, backend={'name': 'nsjail'}), 'backend_unavailable'),
         (lambda b: status(b, backend={'name': 'host', 'available': True}), 'unsafe'),
+        (lambda b: status(b, backend={'name': 'opensandbox', 'available': True}), 'backend_unavailable'),
         (lambda b: status(b, features=[]), 'outdated'),
         (lambda b: None, 'ready'),
     ],
@@ -272,3 +273,25 @@ async def test_assistant_releases_once_at_turn_end(box, tracked):
         assert box.client.finish_durable_turn.await_args.args[:3] == (SESSION['session_id'], 'g1', first)
     else:
         box.client.finish_durable_turn.assert_not_awaited()
+
+
+async def test_opensandbox_requires_acknowledged_volume_support(box):
+    box.ap.instance_config = SimpleNamespace(
+        data={
+            'box': {
+                'backend': 'opensandbox',
+                'local': {'profile': 'network_extended'},
+                'workspace_storage': {'provider': 'opensandbox'},
+            }
+        }
+    )
+    status(box, backend={'name': 'opensandbox', 'available': True}, features=['durable_workspace'])
+    sandbox = AssistantSandbox(box)
+    assert (await sandbox.state(context()))['state'] == 'backend_unavailable'
+    status(box, features=['durable_workspace', 'opensandbox_workspace', 'juicefs_workspace'])
+    assert (await sandbox.state(context()))['state'] == 'backend_unavailable'
+    status(box, features=['durable_workspace', 'opensandbox_workspace', 'durable_turn_release'])
+    state = await sandbox.state(context())
+    assert state['state'] == 'ready' and state['supports_turn_release']
+    status(box, backend={'name': 'docker', 'available': True})
+    assert (await sandbox.state(context()))['state'] == 'backend_unavailable'

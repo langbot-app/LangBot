@@ -26,6 +26,7 @@
 | `knowledge-bases` | `knowledge-base-multi-selector` | いいえ | `[]` |
 | `advanced-settings` | `boolean` | いいえ | `false` |
 | `date-grounding` | `boolean` | いいえ | `true` |
+| `knowledge-tool-enabled` | `boolean` | いいえ | `false` |
 | `retrieval-top-k` | `integer` | いいえ | `5` |
 | `rerank-model` | `rerank-model-selector` | いいえ | 空 |
 | `rerank-top-k` | `integer` | いいえ | `5` |
@@ -37,6 +38,8 @@
 | `context-reserve-tokens` | `integer` | いいえ | `16384` |
 | `context-keep-recent-tokens` | `integer` | いいえ | `20000` |
 | `context-summary-tokens` | `integer` | いいえ | `8000` |
+
+`knowledge-tool-enabled` を有効にすると、自動検索を維持したまま、選択と許可の両方を満たすナレッジベースをモデルが追加で検索できます。対応する Core と SDK では、全文検索のヒット箇所の前後を読んだり、文書をページごとに読んだりできます。
 
 ## Host 権限
 

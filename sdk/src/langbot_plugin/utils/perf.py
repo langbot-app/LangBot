@@ -146,13 +146,25 @@ def _emit(ctx, name, started_ns, rpc_id, operation, outcome, finished_ns=None):
     end = now if finished_ns is None else finished_ns
     if not started_ns <= end <= now:
         return
+    _write_interval(
+        ctx,
+        name,
+        time.time_ns() - (now - started_ns),
+        end - started_ns,
+        rpc_id,
+        operation,
+        outcome,
+    )
+
+
+def _write_interval(ctx, name, start_ns, duration_ns, rpc_id, operation, outcome):
     row = {
         "name": name,
         "trace_id": ctx[0],
         "span_id": ctx[1],
         "pid": os.getpid(),
-        "start_ns": time.time_ns() - (now - started_ns),
-        "duration_ns": end - started_ns,
+        "start_ns": start_ns,
+        "duration_ns": duration_ns,
         "outcome": outcome,
     }
     if _process in ("core", "runtime", "box", "plugin"):
@@ -166,6 +178,20 @@ def _emit(ctx, name, started_ns, rpc_id, operation, outcome, finished_ns=None):
     if operation:
         row["operation"] = operation
     _submit(row)
+
+
+def record_process(
+    name, start_wall_ns, *, duration_ns, operation=None, outcome="ok"
+) -> bool:
+    """Emit an absolute process interval independent of request context and sampling."""
+    if _directory and start_wall_ns and duration_ns >= 0:
+        with contextlib.suppress(Exception):
+            ctx = (secrets.token_hex(16), secrets.token_hex(8), None, None)
+            _write_interval(
+                ctx, name, start_wall_ns, duration_ns, None, operation, outcome
+            )
+            return True
+    return False
 
 
 def record(

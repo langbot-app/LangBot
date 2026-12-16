@@ -548,7 +548,7 @@ class BotService:
             from ....workflow.triggers import accepts_event
 
             compatible = workflow is not None and accepts_event(workflow, event_type)
-            found = bool(workflow and workflow.get('is_enabled', True))
+            found = bool(workflow)
             return self._diagnostic_result(
                 matched=found and compatible,
                 binding=selected_binding,
@@ -1915,6 +1915,9 @@ class BotService:
             raise Exception(f'Invalid message_chain format: {str(e)}')
 
         # Send message via adapter
+        from ....render.references import resolve_images
+
+        await resolve_images(self.ap, context, message_chain)
         await runtime_bot.adapter.send_message(target_type, str(target_id), message_chain)
 
     async def call_platform_api(

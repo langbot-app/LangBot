@@ -1,5 +1,7 @@
 import asyncio
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from benchmarks.sdk_stubs import install_stubs
 
@@ -159,6 +161,67 @@ class RecordingRetrievePlugin:
 
 
 class LangRAGTests(unittest.IsolatedAsyncioTestCase):
+    async def test_text_only_ingest_search_context_and_delete(self):
+        plugin = ControllableStoragePlugin()
+        engine = await bound_engine(plugin)
+        context = ingest_context("星港列车")
+        del context.creation_settings["embedding_model_uuid"]
+        result = await engine.ingest(context)
+        self.assertEqual(result.status, DocumentStatus.COMPLETED)
+        self.assertEqual(result.chunks_created, 1)
+        (batch,) = plugin.upserts
+        self.assertIsNone(batch["vectors"])
+        self.assertEqual(batch["documents"], ["星港列车"])
+        self.assertEqual(batch["metadata"][0]["file_id"], "doc1")
+
+        plugin.vector_search = AsyncMock(return_value=[
+            {"id": batch["ids"][0], "metadata": batch["metadata"][0], "distance": 0.0}
+        ])
+        plugin.vector_list = AsyncMock(return_value={"items": [
+            {"id": "doc1_1", "document": "末班车时间"}
+        ]})
+        response = await engine.retrieve(RetrievalContext(
+            query="星港", knowledge_base_id="kb1", creation_settings=context.creation_settings,
+            retrieval_settings={"search_type": "hybrid", "retrieval_preset": "balanced"},
+        ))
+        search = plugin.vector_search.await_args.kwargs
+        self.assertEqual(search["search_type"], SearchType.FULL_TEXT)
+        self.assertEqual(search["query_text"], "星港")
+        self.assertEqual(search["query_vector"], [])
+        self.assertIn("星港列车", response.results[0].content[0]["text"])
+        self.assertEqual(response.results[0].metadata["context_after"], "末班车时间")
+        self.assertTrue(await engine.delete_document("kb1", "doc1"))
+        self.assertEqual(plugin.deletes, [{"collection_id": "kb1", "file_ids": ["doc1"]}])
+        self.assertEqual(plugin.embeddings, 0)
+        recent = (await plugin.telemetry.snapshot())["recent"]
+        self.assertEqual(recent["embedding"], [])
+        self.assertIn("text_upsert", recent["ingest"][0]["stage_durations_ms"])
+        self.assertEqual(recent["retrieval"][0]["search_type"], "full_text")
+        self.assertIn("full_text_search", response.metadata["stage_durations_ms"])
+
+    async def test_text_only_rewrite_never_embeds(self):
+        plugin = ControllableStoragePlugin()
+        plugin.invoke_llm = AsyncMock(return_value=SimpleNamespace(content="timetable"))
+        engine = await bound_engine(plugin)
+        for rewrite in ("hyde", "multi_query", "step_back"):
+            with self.subTest(rewrite=rewrite):
+                plugin.vector_search = AsyncMock(return_value=[])
+                await engine.retrieve(RetrievalContext(
+                    query="last train", knowledge_base_id="kb1",
+                    creation_settings={"embedding_model_uuid": " "},
+                    retrieval_settings={
+                        "search_type": "vector",
+                        "query_rewrite": rewrite,
+                        "rewrite_llm_model_uuid": "llm1",
+                    },
+                ))
+                searches = [call.kwargs for call in plugin.vector_search.await_args_list]
+                self.assertIn("timetable", [search["query_text"] for search in searches])
+                for search in searches:
+                    self.assertEqual(search["search_type"], SearchType.FULL_TEXT)
+                    self.assertEqual(search["query_vector"], [])
+                self.assertEqual(plugin.embeddings, 0)
+
     async def test_ingest_uses_external_parse_result_without_reading_file(self):
         engine = LangRAG()
         plugin = RecordingIngestPlugin()
@@ -191,6 +254,7 @@ class LangRAGTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(plugin.read_called)
         self.assertEqual(result.chunks_created, 1)
         self.assertEqual(plugin.upserts[0]["documents"], ["external parser text"])
+        self.assertEqual(plugin.upserts[0]["vectors"], [[0.0]])
 
     async def test_context_window_uses_parent_child_id_scheme(self):
         engine = LangRAG()

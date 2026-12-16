@@ -155,7 +155,7 @@ class SandboxAdmissionPolicy(pydantic.BaseModel):
 
     required: bool = False
     logical_session_id: Literal["global"] = "global"
-    required_backend: Literal["nsjail", "e2b"] = "nsjail"
+    required_backend: Literal["nsjail", "e2b", "opensandbox"] = "nsjail"
     max_sessions: int = 16
     max_managed_processes: int = 0
     max_grant_ttl_sec: int = 300
@@ -384,7 +384,7 @@ class BoxSpec(pydantic.BaseModel):
     _workspace_start_pending: bool = pydantic.PrivateAttr(default=False)
     _local_workspace: LocalWorkspace | None = pydantic.PrivateAttr(default=None)
     e2b_config: E2BConnectionConfig | None = pydantic.Field(default=None, repr=False)
-    backend: Literal["docker", "nsjail", "e2b", "host"] | None = None
+    backend: Literal["docker", "nsjail", "e2b", "opensandbox", "host"] | None = None
     cmd: str = ""
     workdir: str = DEFAULT_BOX_MOUNT_PATH
     timeout_sec: int = 30
@@ -426,6 +426,12 @@ class BoxSpec(pydantic.BaseModel):
     read_only_rootfs: bool = True
     workspace_quota_mb: int = 0
     sandbox_config_revision: int | None = pydantic.Field(default=None, ge=1)
+    platform_connection_id: str | None = pydantic.Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        repr=False,
+        exclude_if=lambda v: v is None,
+    )
     credential_source: Literal["platform", "workspace", "local"] = "local"
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -670,9 +676,16 @@ class BoxSessionInfo(pydantic.BaseModel):
 
 
 class SandboxUsageRecord(pydantic.BaseModel):
+    backend: str | None = pydantic.Field(default=None, exclude_if=lambda v: v is None)
     event_id: str
     workspace_uuid: str
     session_id: str
+    session_generation: str | None = pydantic.Field(
+        default=None, pattern=r"^[0-9a-f]{32}$", exclude_if=lambda v: v is None
+    )
+    cumulative_active_ms: int | None = pydantic.Field(
+        default=None, gt=0, exclude_if=lambda v: v is None
+    )
     sandbox_id: str
     template: str = ""
     cpus: float

@@ -408,3 +408,75 @@ test('completed installation remains pending instead of claiming activation', as
   // The review is confirmed in place instead of on another page.
   await expect(dialog.getByTestId('install-permission-review')).toBeVisible();
 });
+
+test('a confirmation that outlasts the default request timeout still succeeds', async ({
+  page,
+}) => {
+  // Confirming builds the plugin environment inside the request; on a slow
+  // network this takes longer than the client's 30 s default timeout. The
+  // XHR timeout is native, so only a real delay exercises it.
+  test.setTimeout(120_000);
+  const { writes, state } = await mockPermissions(page);
+  await page.route(
+    '**/api/v1/plugins/qa/permissions/permissions',
+    async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      writes.push(route.request().postDataJSON());
+      await new Promise((resolve) => setTimeout(resolve, 32_000));
+      state.pending_confirmation = false;
+      state.enabled = true;
+      await route.fulfill({ json: { code: 0, data: state } });
+    },
+  );
+  await page.goto('/home/extensions');
+  await page
+    .getByRole('region', { name: 'Permission confirmation required' })
+    .getByRole('button', { name: 'Review permissions', exact: true })
+    .click();
+  await openPermissions(page);
+  await page.getByRole('button', { name: 'Grant', exact: true }).last().click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Grant \d+$/ })
+    .click();
+  await expect.poll(() => writes.length).toBe(1);
+  await expect(page.getByText('Permissions saved')).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(page.getByText(/Unable to update permissions/)).toHaveCount(0);
+});
+
+test('a failed confirmation shows the backend reason and reloads the saved state', async ({
+  page,
+}) => {
+  const { state } = await mockPermissions(page);
+  await page.route(
+    '**/api/v1/plugins/qa/permissions/permissions',
+    async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      // The grant row was written before plugin activation failed.
+      state.pending_confirmation = false;
+      state.enabled = true;
+      await route.fulfill({
+        status: 500,
+        json: { code: -1, msg: 'plugin environment build failed', data: null },
+      });
+    },
+  );
+  await page.goto('/home/extensions');
+  await page
+    .getByRole('region', { name: 'Permission confirmation required' })
+    .getByRole('button', { name: 'Review permissions', exact: true })
+    .click();
+  await expect(page.getByText('Needs approval', { exact: true })).toBeVisible();
+  await openPermissions(page);
+  await page.getByRole('button', { name: 'Grant', exact: true }).last().click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Grant \d+$/ })
+    .click();
+  await expect(page.getByText(/plugin environment build failed/)).toBeVisible();
+  await expect(page.getByText('Needs approval', { exact: true })).toHaveCount(
+    0,
+  );
+});

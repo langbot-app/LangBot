@@ -17,6 +17,7 @@ from langbot_plugin.box import e2b_backend
 from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.errors import (
+    BoxAdmissionError,
     BoxError,
     BoxQueueFullError,
     BoxQueueTimeoutError,
@@ -114,7 +115,7 @@ async def test_usage_survives_restart_and_rpc_finalization(
         assert calls[0][1]["memoryMB"] == 4096
     assert calls[1][0] == "GET"
 
-    started = runtime._sessions["s"].active_started_at
+    started = runtime._sessions["s"].meter.started_at
     await runtime.emit_active_usage_checkpoints(now=started + 62.25)
     await runtime.create_session(
         spec.model_copy(update={"sandbox_config_revision": 10}), action_context=_CONTEXT
@@ -138,6 +139,10 @@ async def test_usage_survives_restart_and_rpc_finalization(
     assert calls[-1][0] == "DELETE"
     first, last = await client.peek_usage_records()
     assert [first["duration_seconds"], last["duration_seconds"]] == [62, 6]
+    for row in (first, last):
+        assert (
+            not {"backend", "session_generation", "cumulative_active_ms"} & row.keys()
+        )
     assert first["sandbox_config_revision"] == last["sandbox_config_revision"] == 9
     assert await client.peek_usage_records(limit=1, offset=1) == [last]
     assert await client.ack_usage_records([last["event_id"]]) == 1
@@ -173,9 +178,9 @@ async def test_retired_provider_session_stops_billing(provider, tmp_path, state_
     runtime = BoxRuntime(_LOG, data_dir=tmp_path)
     await runtime.create_session(spec, action_context=_CONTEXT)
     session = runtime._sessions["s"]
-    await runtime.emit_active_usage_checkpoints(now=session.active_started_at + 60)
+    await runtime.emit_active_usage_checkpoints(now=session.meter.started_at + 60)
     state["state"] = state_name
-    await runtime.emit_active_usage_checkpoints(now=session.active_started_at + 120)
+    await runtime.emit_active_usage_checkpoints(now=session.meter.started_at + 120)
     await runtime.finalize_usage()
     assert [row["duration_seconds"] for row in runtime.peek_usage_records()] == [60]
     assert calls[-1][0] == "DELETE"
@@ -260,8 +265,7 @@ async def test_scoped_sessions_meter_separately_and_reclaim_oldest_before_queue(
         second = await create("second")
         assert runtime._units_used() == 16
         now = (
-            max(session.active_started_at for session in runtime._sessions.values())
-            + 61
+            max(session.meter.started_at for session in runtime._sessions.values()) + 61
         )
         await runtime.emit_active_usage_checkpoints(now=now)
         records = runtime.peek_usage_records()
@@ -466,7 +470,7 @@ async def test_managed_pause_excludes_sleep_from_usage(provider, tmp_path, monke
     session.managed_turns = set()
     monkeypatch.setattr(session.backend, "pause_managed_session", AsyncMock())
     monkeypatch.setattr(session.backend, "resume_managed_session", AsyncMock())
-    start = session.active_started_at
+    start = session.meter.started_at
     clock = "langbot_plugin.box.runtime.time.time"
     monkeypatch.setattr(clock, lambda: start + 10)
     await runtime._pause_managed_session(session)
@@ -482,10 +486,16 @@ async def test_managed_pause_excludes_sleep_from_usage(provider, tmp_path, monke
     await runtime.shutdown()
 
 
-async def test_resize_replaces_only_unbound_managed_sandbox(provider, tmp_path):
+async def test_resize_replaces_only_unbound_managed_sandbox(
+    provider, tmp_path, monkeypatch
+):
     state, calls, spec = provider
     runtime = await managed_runtime(tmp_path)
     initial = await runtime.create_session(spec, _CONTEXT)
+    # Exercise both price revisions even on a coarse wall clock.
+    start = runtime._sessions[initial["session_id"]].meter.started_at
+    clock = "langbot_plugin.box.runtime.time.time"
+    monkeypatch.setattr(clock, lambda: start + 1)
     resized = spec.model_copy(
         update={"cpus": 1.0, "memory_mb": 2048, "sandbox_config_revision": 10}
     )
@@ -500,6 +510,7 @@ async def test_resize_replaces_only_unbound_managed_sandbox(provider, tmp_path):
     state["next_size"] = {"cpuCount": 1, "memoryMB": 2048}
     current = await runtime.create_session(resized, _CONTEXT)
     assert current["session_generation"] != initial["session_generation"]
+    monkeypatch.setattr(clock, lambda: start + 2)
     await runtime.finalize_usage()
     assert [row["sandbox_config_revision"] for row in runtime.peek_usage_records()] == [
         9,
@@ -514,16 +525,176 @@ async def test_outbox_write_failure_does_not_advance_window(
     runtime = BoxRuntime(_LOG, data_dir=tmp_path)
     await runtime.create_session(spec, _CONTEXT)
     session = runtime._sessions["s"]
-    started = session.active_started_at
+    started = session.meter.started_at
     with monkeypatch.context() as m:
         m.setattr(
             runtime._usage_outbox, "append", MagicMock(side_effect=OSError("disk full"))
         )
         await runtime.emit_active_usage_checkpoints(now=started + 63)
     assert runtime.peek_usage_records() == []
-    assert session.billed_up_to == started
+    assert session.meter.billed_up_to == started
     await runtime.emit_active_usage_checkpoints(now=started + 75)
     assert [
         (r["window_index"], r["duration_seconds"]) for r in runtime.peek_usage_records()
     ] == [(0, 75)]
     await runtime.finalize_usage()
+
+
+@pytest.mark.parametrize("backend", ["docker", "nsjail", "opensandbox", "host"])
+async def test_unmetered_providers_reject_platform_usage_before_start(
+    tmp_path, backend
+):
+    from langbot_plugin.box.backend import BaseSandboxBackend
+
+    provider = MagicMock(spec=BaseSandboxBackend)
+    provider.name = backend
+    runtime = BoxRuntime(_LOG, data_dir=tmp_path, backends=[provider])
+    spec = BoxSpec(
+        session_id="nonbillable",
+        backend=backend,
+        credential_source="platform",
+        sandbox_config_revision=1,
+    )
+    with pytest.raises(BoxAdmissionError, match="metered connection"):
+        await runtime.create_session(spec, _CONTEXT)
+    provider.start_session.assert_not_called()
+    assert runtime.peek_usage_records() == []
+
+
+async def test_non_metered_provider_does_not_advertise_billing(tmp_path, monkeypatch):
+    from langbot_plugin.box.nsjail_backend import NsjailBackend
+
+    jail = NsjailBackend(_LOG)
+    runtime = BoxRuntime(_LOG, data_dir=tmp_path, backends=[jail])
+    runtime.init(
+        {
+            "backend": "nsjail",
+            "admission": {"required": True, "required_backend": "nsjail"},
+        }
+    )
+    runtime._backend = jail
+    monkeypatch.setattr(
+        runtime,
+        "get_readiness",
+        AsyncMock(return_value={"ready": True, "backend": {"name": "nsjail"}}),
+    )
+    assert "sandbox_billing_version" not in await runtime.get_backend_info()
+
+
+async def test_meter_uses_only_confirmed_time_and_preserves_window_identity(tmp_path):
+    from langbot_plugin.box.backend import MeteredSandboxBackend
+    from langbot_plugin.box.models import BoxSessionInfo
+    from langbot_plugin.box.usage import SandboxUsageOutbox, SessionMeter
+
+    provider = MagicMock(spec=MeteredSandboxBackend)
+    provider.billing_template.return_value = "provider-image"
+    provider.confirm_platform_allocation.side_effect = [True, True, False, True, True]
+    spec = BoxSpec(
+        session_id="test", credential_source="platform", sandbox_config_revision=7
+    )
+    stamp = dt.datetime.now(dt.timezone.utc)
+    info = BoxSessionInfo(
+        session_id="test",
+        session_generation="generation",
+        backend_name="test-provider",
+        backend_session_id="allocation",
+        credential_source="platform",
+        image="base",
+        network=spec.network,
+        created_at=stamp,
+        last_used_at=stamp,
+    )
+    outbox = SandboxUsageOutbox(tmp_path, "instance")
+    meter = SessionMeter(provider, spec, info, "workspace", outbox, 10.0)
+    assert meter.matches(spec.model_copy(update={"sandbox_config_revision": 99}))
+    assert not meter.matches(
+        spec.model_copy(update={"platform_connection_id": "a" * 64})
+    )
+    async with meter.lock:
+        assert await meter.confirm(69.9)
+        await meter.emit()
+        assert not outbox.peek(10, 0)
+        assert await meter.confirm(70.25)
+        await meter.emit()
+        assert not await meter.confirm(90)
+        await meter.emit(final=True)
+        await meter.emit(final=True)
+        assert await meter.resume(150)
+        assert await meter.confirm(153.4)
+        await meter.emit(final=True)
+    rows = outbox.peek(10, 0)
+    assert [(r["event_id"], r["duration_seconds"]) for r in rows] == [
+        ("sbx:generation:0", 60),
+        ("sbx:generation:1", 1),
+        ("sbx:generation:2", 4),
+    ]
+    assert all(
+        r["template"] == "provider-image" and r["sandbox_config_revision"] == 7
+        for r in rows
+    )
+    assert rows[0]["ended_at"] == rows[1]["started_at"]
+    assert rows[1]["ended_at"] < rows[2]["started_at"]
+
+
+async def test_opensandbox_accumulates_active_intervals_only_after_commit(
+    tmp_path, monkeypatch
+):
+    from langbot_plugin.box.backend import MeteredSandboxBackend
+    from langbot_plugin.box.models import BoxSessionInfo
+    from langbot_plugin.box.usage import SandboxUsageOutbox, SessionMeter
+
+    provider = MagicMock(spec=MeteredSandboxBackend)
+    provider.billing_version = 2
+    provider.billing_template.return_value = "provider-image"
+    provider.confirm_platform_allocation.return_value = True
+    spec = BoxSpec(
+        session_id="global",
+        backend="opensandbox",
+        credential_source="platform",
+        sandbox_config_revision=7,
+        platform_connection_id="a" * 64,
+    )
+    start = 1_800_000_000.0
+    stamp = dt.datetime.fromtimestamp(start, tz=dt.timezone.utc)
+    generation = "d" * 32
+    info = BoxSessionInfo(
+        session_id=spec.session_id,
+        session_generation=generation,
+        backend_name="opensandbox",
+        backend_session_id="allocation",
+        credential_source="platform",
+        image="base",
+        network=spec.network,
+        created_at=stamp,
+        last_used_at=stamp,
+    )
+    outbox = SandboxUsageOutbox(tmp_path, "instance")
+    meter = SessionMeter(provider, spec, info, "workspace", outbox, start)
+    async with meter.lock:
+        assert await meter.confirm(start + 1.2344)
+        with monkeypatch.context() as patch:
+            failed = MagicMock(side_effect=OSError("disk full"))
+            patch.setattr(outbox, "append", failed)
+            with pytest.raises(OSError):
+                await meter.emit(final=True)
+        assert not outbox.peek(10, 0)
+        await meter.emit(final=True)
+        assert outbox.peek(10, 0) == [failed.call_args.args[0].model_dump()]
+        # 1.2344 s + 8.7656 s is exactly 10 s despite two independent roundings.
+        assert await meter.resume(start + 100)
+        assert await meter.confirm(start + 108.7656)
+        await meter.emit(final=True)
+        assert await meter.resume(start + 200)
+        assert await meter.confirm(start + 260.375)
+        await meter.emit()
+        await meter.emit(final=True)
+        await meter.emit(final=True)
+
+    rows = SandboxUsageOutbox(tmp_path, "instance").peek(10, 0)
+    assert [r["duration_seconds"] for r in rows] == [2, 9, 60, 1]
+    assert [r["cumulative_active_ms"] for r in rows] == [1235, 10000, 70000, 70375]
+    for index, row in enumerate(rows):
+        assert row["backend"] == "opensandbox"
+        assert row["session_generation"] == generation
+        assert row["event_id"] == f"sbx:{generation}:{index}"
+        assert row["window_index"] == index
