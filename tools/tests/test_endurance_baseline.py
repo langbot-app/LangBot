@@ -235,6 +235,25 @@ class DailyBaselineTests(unittest.TestCase):
         self.assertEqual(result['box_rss_shadow']['status'], 'INCOMPLETE')
         self.assertFalse(result['box_rss_shadow']['phases'])
 
+    def test_box_shadow_anchors_identity_when_a_child_exits_during_legacy_cpu_sampling(self):
+        for root in (self.before, self.after):
+            box_samples(root, [100] * 910)
+        path = self.phase / 'resources.jsonl'
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        for i in (0, 10):
+            rows[i]['targets']['box'] = {'rss_bytes': 100}
+        write(path, rows)
+        self.assertEqual(self.compare()['box_rss_shadow']['status'], 'PASS')
+        for change in ({'pid': 7}, {'pid': 8, 'start_ticks': 42}):
+            rows[10]['targets']['box'] = dict(rss_bytes=100, **change)
+            write(path, rows)
+            self.assertEqual(self.compare()['box_rss_shadow']['status'], 'INCOMPLETE')
+        for row in rows:
+            row['targets']['box'] = {'rss_bytes': 100}
+        write(path, rows)
+        self.assertEqual(self.compare()['box_rss_shadow']['status'], 'INCOMPLETE')
+        self.assertTrue(self.compare()['passed'])
+
     def test_observe_cannot_hide_delivery_throughput_tail_memory_gc_or_sustained_regressions(self):
         self.assertTrue(self.compare()['passed'])
         self.assertIn('target RPS', ' '.join(self.compare()['warnings']))

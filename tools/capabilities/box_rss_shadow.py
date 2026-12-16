@@ -32,12 +32,20 @@ def _measure(directory: Path):
     reference = _read_jsonl(directory / 'resources.jsonl')
     start = reference[0]['time'] - reference[0]['elapsed']
     duration = json.loads((directory / 'summary.json').read_text())['load_elapsed_seconds']
-    identity = _identity(reference[0]['targets']['box'])
+    identities = set()
     for row in reference:
-        if _identity(row['targets']['box']) != identity:
-            raise InvalidSample('Box process changed')
+        box = row['targets']['box']
+        # read_process_snapshot omits both identity fields with the CPU
+        # counters if a child exits mid-read. Require a unique known root.
+        if 'pid' in box or 'start_ticks' in box:
+            identities.add(_identity(box))
         if not _positive(row['time']) or abs(row['time'] - start - row['elapsed']) > 0.5:
             raise InvalidSample('inconsistent phase clock')
+    if not identities:
+        raise InvalidSample('missing reference process identity')
+    if len(identities) != 1:
+        raise InvalidSample('Box process changed')
+    (identity,) = identities
 
     if not all(_positive(s['time']) for s in samples):
         raise InvalidSample('invalid sample clock')
