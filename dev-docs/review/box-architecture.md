@@ -347,13 +347,14 @@ start_managed_process(session, spec):
 
 stdio 模式同样会在 5410 启动 aiohttp，专门承担 managed process attach；Action RPC 走 stdin/stdout。
 
-### 3.4 Client (`box/client.py`, 377 行)
+### 3.4 Client (`box/client.py`)
 
 `ActionRPCBoxClient` 封装 `Handler.call_action()` 调用：
 
 - 方法对应 exec / session / managed-process / status / shutdown 等通用 RPC action，不暴露 Skill CRUD
-- 错误还原: `_translate_action_error()` 通过字符串前缀匹配还原 SDK 侧异常类型
-- `execute()` timeout = 300s，其他默认 15s
+- Box action 抛出的异常和显式错误响应都保留 `ClassName: message`，并在 `data.box_error` 中发送 `v=1`、`code`（异常类名）、`phase` 和按错误码筛选的 `details`。阶段可取 `preflight`、`execution`、`cleanup`、`transport`、`unknown`。客户端遇到未知版本、未知错误码或无效结构时返回 `BoxError`。仅当字段不存在时，才匹配旧 Runtime 消息开头的完整类名前缀。
+- `execute()` 默认等待 `max(300, spec.timeout_sec + 90 + 30)` 秒，分别为启动和清理预留 90 秒和 30 秒。显式 `timeout` 优先。`create_session()` 预留 300 秒供冷启动使用。
+- 执行、创建会话或启动托管进程时，RPC 超时或断连后不能直接重放。调度器将执行结果不明归为 `DELIVERY_UNKNOWN`。只有明确的 `BoxArtifactNotPreparedError` 允许补齐制品后重试，结构化错误还须满足 `phase=preflight`。
 - `BoxRuntimeClient` 是 ABC，供后续可能的非 RPC 实现复用
 
 包级别 `__init__.py` 显式导出：`BoxRuntimeClient`、`ActionRPCBoxClient`（commit `df9c722`）。
@@ -420,7 +421,7 @@ GitHub 安装路径由 Core HTTP 层下载归档，再交给 SkillRepository。S
 
 **已知缺陷**: 根路径 `/` 未拦截，用户 home 目录未拦截，是 denylist 而非 allowlist 策略。详见 [SaaS 阻塞项 S5](./box-issues.md)。
 
-### 3.9 Errors (`box/errors.py`, 33 行)
+### 3.9 Errors (`box/errors.py`, `box/error_codec.py`)
 
 | 异常类型 | 含义 |
 |----------|------|
@@ -430,6 +431,10 @@ GitHub 安装路径由 Core HTTP 层下载归档，再交给 SkillRepository。S
 | `BoxRuntimeUnavailableError` | Runtime 服务不可用 |
 | `BoxSessionConflictError` | session 已存在但 spec 不兼容 |
 | `BoxSessionNotFoundError` | session 不存在 |
+| `BoxSessionRetiredByTimeoutError` | 超时后回收的会话，兼容会话不存在，可携带 `details.retired_generation` |
+| `BoxExecutionOutcomeUnknownError` | Runtime 可能已开始执行，结果未知 |
+| `BoxStalePlacementError` | 放置代次过期，兼容 `PermissionError` |
+| `BoxFenceCapacityError` | 代次记录已满，兼容 `BoxCapacityExceededError` 和 `PermissionError` |
 | `BoxManagedProcessConflictError` | session 已有同名 process |
 | `BoxManagedProcessNotFoundError` | process 不存在 |
 

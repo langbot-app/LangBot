@@ -52,6 +52,12 @@ from .managed_recovery import ManagedSandboxRecovery
 from .managed_files import ManagedFiles, QUOTA_MB
 from .nsjail_backend import NsjailBackend
 from .opensandbox_backend import OpenSandboxBackend
+from .async_utils import (
+    await_shielded_deferred_cancel,
+    await_shielded_background_detach,
+    await_shielded_bounded_cleanup,
+    wait_shielded_completion,
+)
 from .errors import (
     BoxAdmissionError,
     BoxBackendUnavailableError,
@@ -1634,20 +1640,9 @@ done
         ).absolute()
 
     async def _artifact_work(self, function, *args):
-        task = asyncio.create_task(run_blocking_with_backpressure(function, *args))
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            while not task.done():
-                try:
-                    await asyncio.shield(task)
-                except asyncio.CancelledError:
-                    continue
-                except BaseException:
-                    break
-            if not task.cancelled():
-                task.exception()
-            raise
+        return await await_shielded_deferred_cancel(
+            run_blocking_with_backpressure(function, *args)
+        )
 
     async def _get_artifact_cache(self) -> ArtifactCache:
         if (
@@ -4619,11 +4614,7 @@ done
                         return runtime_session
 
                     creation = asyncio.create_task(start_session())
-                    while not creation.done():
-                        try:
-                            await asyncio.shield(creation)
-                        except asyncio.CancelledError:
-                            cancelled = True
+                    cancelled = await wait_shielded_completion(creation) is not None
                     runtime_session = creation.result()
                     info = runtime_session.info
                     if cancelled or runtime_session.closing:
@@ -4637,13 +4628,8 @@ done
                                 )
 
                         retirement = asyncio.create_task(retire_created_session())
-                        while not retirement.done():
-                            try:
-                                await asyncio.shield(retirement)
-                            except asyncio.CancelledError:
-                                cancelled = True
-                            except Exception:
-                                break
+                        if await wait_shielded_completion(retirement) is not None:
+                            cancelled = True
                         try:
                             retirement.result()
                         except Exception:
@@ -5177,7 +5163,7 @@ done
         self, session_id: str | None, cleanup_task: asyncio.Task[None]
     ) -> None:
         try:
-            await asyncio.shield(cleanup_task)
+            await await_shielded_background_detach(cleanup_task)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -5321,7 +5307,7 @@ done
                     self.logger.debug(
                         "Managed process exited before terminate: %s", exc
                     )
-            await asyncio.wait_for(asyncio.shield(process.wait()), timeout=5)
+            await await_shielded_bounded_cleanup(process.wait(), timeout=5)
         except asyncio.TimeoutError:
             if process.returncode is None:
                 try:

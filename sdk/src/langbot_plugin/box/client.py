@@ -16,11 +16,23 @@ from langbot_plugin.runtime.io.handler import (
     Handler,
 )
 from langbot_plugin.entities.io.context import ActionContext
-from langbot_plugin.entities.io.errors import ActionCallError
+from langbot_plugin.entities.io.errors import (
+    ActionCallError,
+    ActionCallTimeoutError,
+    ConnectionClosedError,
+)
 
 from .actions import LangBotToBoxAction
 from .workspace_storage import workspace_provider
-from .errors import BoxError, BoxRuntimeCompatibilityError, BoxRuntimeUnavailableError
+from .error_codec import decode_box_error, legacy_error_type
+from .async_utils import wait_shielded_completion
+from .errors import (
+    BoxArtifactNotPreparedError,
+    BoxExecutionOutcomeUnknownError,
+    BoxError,
+    BoxRuntimeCompatibilityError,
+    BoxRuntimeUnavailableError,
+)
 from .models import (
     BoxArtifactDescriptor,
     BoxExecutionResult,
@@ -42,7 +54,11 @@ class BoxRuntimeClient(abc.ABC):
 
     @abc.abstractmethod
     async def execute(
-        self, spec: BoxSpec, action_context: ActionContext | None = None
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext | None = None,
+        *,
+        timeout: float | None = None,
     ) -> BoxExecutionResult: ...
 
     @abc.abstractmethod
@@ -179,46 +195,28 @@ class BoxRuntimeClient(abc.ABC):
 
 
 def _translate_action_error(exc: Exception) -> BoxError:
-    """Convert an ActionCallError message back into the appropriate BoxError subclass."""
-    from .errors import (
-        BoxBackendUnavailableError,
-        BoxAdmissionError,
-        BoxArtifactNotPreparedError,
-        BoxManagedProcessConflictError,
-        BoxManagedProcessNotFoundError,
-        BoxCapacityExceededError,
-        BoxQueueFullError,
-        BoxQueueTimeoutError,
-        BoxReadinessError,
-        BoxSessionConflictError,
-        BoxSessionNotFoundError,
-        BoxValidationError,
-    )
+    """Convert an ActionCallError or legacy prefix message back into a BoxError subclass."""
+    message = str(exc)
+    if isinstance(exc, ActionCallError) and isinstance(exc.data, dict) and "box_error" in exc.data:
+        return decode_box_error(exc.data["box_error"], message)
+    cls = legacy_error_type(message)
+    if cls is BoxArtifactNotPreparedError and not isinstance(exc, ActionCallError):
+        return BoxError(message)
+    return cls(message)
 
-    msg = str(exc)
-    # Only this exact remote preflight failure permits replaying an exec.
-    if isinstance(exc, ActionCallError) and exc.message.startswith(
-        "BoxArtifactNotPreparedError:"
-    ):
-        return BoxArtifactNotPreparedError(msg)
-    _ERROR_PREFIX_MAP: list[tuple[str, type[BoxError]]] = [
-        ("BoxQueueFullError:", BoxQueueFullError),
-        ("BoxQueueTimeoutError:", BoxQueueTimeoutError),
-        ("BoxAdmissionError:", BoxAdmissionError),
-        ("BoxReadinessError:", BoxReadinessError),
-        ("BoxCapacityExceededError:", BoxCapacityExceededError),
-        ("BoxValidationError:", BoxValidationError),
-        ("BoxSessionNotFoundError:", BoxSessionNotFoundError),
-        ("BoxSessionConflictError:", BoxSessionConflictError),
-        ("BoxManagedProcessNotFoundError:", BoxManagedProcessNotFoundError),
-        ("BoxManagedProcessConflictError:", BoxManagedProcessConflictError),
-        ("BoxBackendUnavailableError:", BoxBackendUnavailableError),
-        ("BoxCapacityExceededError:", BoxCapacityExceededError),
-    ]
-    for prefix, cls in _ERROR_PREFIX_MAP:
-        if prefix in msg:
-            return cls(msg)
-    return BoxError(msg)
+
+_RPC_FLOOR_SEC = 300.0
+_STARTUP_BUDGET_SEC = 90.0
+_CLEANUP_BUDGET_SEC = 30.0
+
+
+def _exec_rpc_timeout(spec: BoxSpec, override: float | None) -> float:
+    if override is not None:
+        return override
+    return max(
+        _RPC_FLOOR_SEC,
+        float(spec.timeout_sec) + _STARTUP_BUDGET_SEC + _CLEANUP_BUDGET_SEC,
+    )
 
 
 class ActionRPCBoxClient(BoxRuntimeClient):
@@ -280,8 +278,21 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     f"rpc_ms={(time.perf_counter() - rpc_started) * 1000:.3f}"
                 )
             return result
-        except BoxRuntimeUnavailableError:
+        except BoxError:
             raise
+        except (
+            ActionCallTimeoutError,
+            ConnectionClosedError,
+            OSError,
+            asyncio.TimeoutError,
+        ) as exc:
+            if action in {
+                LangBotToBoxAction.EXEC,
+                LangBotToBoxAction.CREATE_SESSION,
+                LangBotToBoxAction.START_MANAGED_PROCESS,
+            }:
+                raise BoxExecutionOutcomeUnknownError(str(exc)) from exc
+            raise _translate_action_error(exc) from exc
         except Exception as exc:
             raise _translate_action_error(exc) from exc
 
@@ -293,12 +304,16 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             raise BoxRuntimeUnavailableError(f"box runtime unavailable: {exc}") from exc
 
     async def execute(
-        self, spec: BoxSpec, action_context: ActionContext | None = None
+        self,
+        spec: BoxSpec,
+        action_context: ActionContext | None = None,
+        *,
+        timeout: float | None = None,
     ) -> BoxExecutionResult:
         data = await self._call(
             LangBotToBoxAction.EXEC,
             spec.model_dump(mode="json"),
-            timeout=300.0,
+            timeout=_exec_rpc_timeout(spec, timeout),
             action_context=action_context,
         )
         return BoxExecutionResult(
@@ -325,21 +340,14 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 )
 
         task = asyncio.create_task(cleanup())
-        interrupted = False
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError:
-                interrupted = True
-            except Exception:
-                break
+        interrupted = await wait_shielded_completion(task)
         if not task.cancelled() and task.exception() is not None:
             self._logger.warning(
                 "Box file transfer cleanup failed",
                 exc_info=task.exception(),
             )
-        if interrupted:
-            raise asyncio.CancelledError
+        if interrupted is not None:
+            raise interrupted
 
     async def upload_file(
         self,
@@ -721,10 +729,8 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         return await self._call(
             LangBotToBoxAction.CREATE_SESSION,
             data,
-            # Backend session startup may run a full sandbox/container create
-            # path. The Docker backend itself allows up to 30s, so the RPC
-            # client must wait longer than the backend's own operation limit.
-            timeout=180.0,
+            # Cold image pulls and admission waits can outlast container startup.
+            timeout=_RPC_FLOOR_SEC,
             action_context=action_context,
         )
 

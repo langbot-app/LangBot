@@ -52,13 +52,16 @@ from langbot_plugin.utils import perf
 from langbot_plugin.utils.log import configure_process_logging, install_loop_logging
 
 from .actions import LangBotToBoxAction
+from .error_codec import encode_box_error
 from .errors import (
     BoxAdmissionError,
     BoxArtifactNotPreparedError,
+    BoxFenceCapacityError,
     BoxManagedProcessConflictError,
     BoxManagedProcessNotFoundError,
     BoxReadinessError,
     BoxSessionNotFoundError,
+    BoxStalePlacementError,
 )
 from .models import (
     MAX_ARTIFACT_ARCHIVE_BYTES,
@@ -175,12 +178,12 @@ class BoxGenerationFence:
         key = self._workspace_key(context)
         current = self._current.get(key)
         if current is None and len(self._current) >= self._max_records:
-            raise PermissionError(
+            raise BoxFenceCapacityError(
                 "Box generation fence capacity reached; "
                 "refusing an unbounded Workspace allocation"
             )
         if current is not None and context.placement_generation < current:
-            raise PermissionError("Stale Box placement generation")
+            raise BoxStalePlacementError("Stale Box placement generation")
         if current == context.placement_generation:
             return False
 
@@ -209,7 +212,7 @@ class BoxGenerationFence:
         context = ActionContext.model_validate(action_context).without_installation()
         current = self._current.get(self._workspace_key(context))
         if current != context.placement_generation:
-            raise PermissionError("Stale Box placement generation")
+            raise BoxStalePlacementError("Stale Box placement generation")
 
     async def wait_until_stale(self, action_context: ActionContext) -> None:
         context = ActionContext.model_validate(action_context).without_installation()
@@ -473,6 +476,32 @@ class BoxServerHandler(Handler):
         self.actions[CommonAction.FILE_CHUNK.value] = authenticated_file_chunk
         self._register_actions()
         self._wrap_tenant_actions_with_generation_fence()
+        self._wrap_box_errors()
+
+    def _wrap_box_errors(self) -> None:
+        # Install last so admission and generation failures use the same envelope.
+        for action in LangBotToBoxAction:
+            name = action.value
+            if name not in self.actions:
+                continue
+
+            async def wrapped(data, *, _handler=self.actions[name], _name=name):
+                try:
+                    response = await _handler(data)
+                except Exception as exc:
+                    self._record_action_failure(_name, exc)
+                    return ActionResponse.error(
+                        await self._format_protocol_error(exc),
+                        data={"box_error": encode_box_error(exc)},
+                    )
+                if isinstance(response, ActionResponse) and response.code:
+                    if not isinstance(response.data, dict):
+                        response.data = {}
+                    if "box_error" not in response.data:
+                        response.data["box_error"] = encode_box_error(response.message)
+                return response
+
+            self.actions[name] = wrapped
 
     def _record_action_failure(self, action_name: str, exc: BaseException) -> None:
         counts = getattr(self._runtime, "event_counts", None)

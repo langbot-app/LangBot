@@ -21,6 +21,10 @@ from typing import Generic, TypeVar
 from ..artifact import materialize_tree
 from ..runtime import bounded_executor
 
+from .async_utils import (
+    await_shielded_deferred_cancel,
+    await_shielded_background_detach,
+)
 from .errors import BoxError, BoxValidationError
 from .models import (
     ARTIFACT_MOUNT_ROOT,
@@ -337,7 +341,7 @@ class CLISandboxBackend(BaseSandboxBackend):
         self._availability_waiters[task] = self._availability_waiters.get(task, 0) + 1
         try:
             # Share only in-flight work; cancelling one query must not cancel others.
-            return await asyncio.shield(task)
+            return await await_shielded_background_detach(task)
         finally:
             self._availability_waiters[task] -= 1
             if not self._availability_waiters[task]:
@@ -450,7 +454,7 @@ class CLISandboxBackend(BaseSandboxBackend):
             start_task = asyncio.create_task(
                 self._run_command(args, timeout_sec=30, check=local is None)
             )
-            started = await asyncio.shield(start_task)
+            started = await await_shielded_background_detach(start_task)
             if spec._workspace_start_pending and started.timed_out:
                 raise BoxError("Docker workspace startup timed out")
             if local is not None:
@@ -766,16 +770,8 @@ class CLISandboxBackend(BaseSandboxBackend):
             self._run_file_transfer(session, script, max_bytes, content)
         )
         try:
-            return await asyncio.shield(operation)
+            return await await_shielded_deferred_cancel(operation)
         except asyncio.CancelledError:
-            # Keep the session locked until the container helper has finished cleanup.
-            while not operation.done():
-                try:
-                    await asyncio.shield(operation)
-                except asyncio.CancelledError:
-                    continue
-                except Exception:
-                    break
             if not operation.cancelled() and operation.exception() is not None:
                 self.logger.warning(
                     "Cancelled container file transfer failed during completion: %s",
@@ -786,22 +782,9 @@ class CLISandboxBackend(BaseSandboxBackend):
     async def remove_owned_workspace(
         self, session: BoxSessionInfo, owner: tuple[str, int, int]
     ) -> None:
-        operation = asyncio.create_task(
+        await await_shielded_deferred_cancel(
             self._remove_owned_workspace_once(session, owner)
         )
-        try:
-            await asyncio.shield(operation)
-        except asyncio.CancelledError:
-            while not operation.done():
-                try:
-                    await asyncio.shield(operation)
-                except asyncio.CancelledError:
-                    continue
-                except Exception:
-                    break
-            if not operation.cancelled():
-                operation.exception()
-            raise
 
     async def _retire_workspace_cleanup(self, session: BoxSessionInfo) -> None:
         name = session._workspace_cleanup_container
@@ -1174,12 +1157,10 @@ class CLISandboxBackend(BaseSandboxBackend):
             except ProcessLookupError:
                 pass
             if timeout_session is not None:
-                cleanup = asyncio.create_task(self.stop_session(timeout_session))
                 try:
-                    await asyncio.shield(cleanup)
-                except asyncio.CancelledError:
-                    await asyncio.gather(cleanup, return_exceptions=True)
-                    raise
+                    await await_shielded_deferred_cancel(
+                        self.stop_session(timeout_session)
+                    )
                 except Exception as exc:
                     cleanup_errors.append(f"Sandbox cleanup failed: {exc}")
                     self.logger.warning(
