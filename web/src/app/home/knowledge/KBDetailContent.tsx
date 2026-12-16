@@ -311,11 +311,7 @@ export default function KBDetailContent({ id }: { id: string }) {
               className="flex-1 min-h-0 overflow-y-auto mt-4"
             >
               <fieldset className="contents" disabled={!canManage}>
-                <KBDoc
-                  kbId={id}
-                  ragEngineName={kbInfo?.knowledge_engine?.name}
-                  ragEngineCapabilities={kbInfo?.knowledge_engine?.capabilities}
-                />
+                <KBDoc kbId={id} engine={kbInfo.knowledge_engine} />
               </fieldset>
             </TabsContent>
           )}

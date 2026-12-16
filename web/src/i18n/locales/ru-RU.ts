@@ -4339,7 +4339,7 @@ const ruRU = {
       dragAndDrop: 'Перетащите файлы сюда или нажмите для загрузки',
       uploading: 'Загрузка...',
       supportedFormats:
-        'Поддерживаются PDF, Word, TXT, Markdown, HTML, ZIP и другие форматы',
+        'Можно загрузить файлы следующих форматов: {{formats}}.',
       uploadSuccess: 'Файл успешно загружен!',
       uploadError: 'Ошибка загрузки файла: ',
       uploadingFile: 'Загрузка файла...',

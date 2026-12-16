@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { httpClient } from '@/app/infra/http/HttpClient';
-import { KnowledgeBaseFile } from '@/app/infra/entities/api';
-import { I18nObject, CustomApiError } from '@/app/infra/entities/common';
+import {
+  KnowledgeBaseFile,
+  KnowledgeEngineInfo,
+} from '@/app/infra/entities/api';
+import { CustomApiError } from '@/app/infra/entities/common';
 import { columns, DocumentFile } from './documents/columns';
 import { DataTable } from './documents/data-table';
 import FileUploadZone from './FileUploadZone';
@@ -10,12 +13,10 @@ import { useTranslation } from 'react-i18next';
 
 export default function KBDoc({
   kbId,
-  ragEngineName,
-  ragEngineCapabilities,
+  engine,
 }: {
   kbId: string;
-  ragEngineName?: I18nObject;
-  ragEngineCapabilities?: string[];
+  engine?: KnowledgeEngineInfo;
 }) {
   const [documentsList, setDocumentsList] = useState<DocumentFile[]>([]);
   const { t } = useTranslation();
@@ -98,8 +99,7 @@ export default function KBDoc({
     <div className="container mx-auto py-2">
       <FileUploadZone
         kbId={kbId}
-        ragEngineName={ragEngineName}
-        ragEngineCapabilities={ragEngineCapabilities}
+        engine={engine}
         onUploadSuccess={handleUploadSuccess}
         onUploadError={handleUploadError}
       />
