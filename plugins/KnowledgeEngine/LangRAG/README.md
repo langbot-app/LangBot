@@ -136,6 +136,10 @@ retrieval, delete, and embedding events, plus production-oriented diagnostics:
 - privacy-conscious event data: query text is not stored; query, document, and
   collection identifiers are represented with hashes where possible
 
+The zero-result rate counts only completed searches. Once at least five searches
+have completed in the last five minutes, a zero-result rate of 20% triggers a
+warning and 50% triggers a critical alert. Failed searches count toward the error rate.
+
 Recent diagnostics are stored through the SDK's installation-scoped plugin
 storage and survive plugin restarts. The retained history is bounded to 100
 events and 192 KiB; it is diagnostic history, not an accounting ledger.
