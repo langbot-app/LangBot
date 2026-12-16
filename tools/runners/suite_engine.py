@@ -1,5 +1,6 @@
 """Prepare an lbctl regression from JSON, run load phases, and clean owned resources."""
 
+from contextlib import nullcontext
 import copy
 from datetime import datetime, timezone
 import json
@@ -13,6 +14,7 @@ import urllib.request
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
+from tools.base.box_rss import capture_box_rss
 from tools.cases.local import modules
 from tools.capabilities.analysis import resource_verdict, workload_contract
 from tools.capabilities.profile_schema import validate_observe_shape, validate_profile_shape
@@ -554,6 +556,13 @@ class Suite:
         if any('scenario_weights' not in phase for phase in self.profile['phases']):
             shared_cases_path = self._traffic_cases(self.profile['cases'], 'cases.json')
         observed = resolve(self.profile.get('observe', {}), self.variables)
+        box_pid = observed.get('pids', {}).get('box')
+        shadow = (
+            self.env.get('LANGBOT_QA_BOX_RSS_SHADOW') == 'true'
+            and not self.env.get('LANGBOT_PERF_DIR')
+            and observed.get('box_data_root')
+            and box_pid
+        )
         observe_args = []
         for name, pid in observed.get('pids', {}).items():
             observe_args += ['--pid', f'{name}={int(pid)}']
@@ -630,7 +639,8 @@ class Suite:
                 command.append('--drain-all')
             if 'drain_timeout_seconds' in phase:
                 command += ['--drain-timeout', str(phase['drain_timeout_seconds'])]
-            with (self.output / f'{phase["name"]}.log').open('w') as log:
+            sampler = capture_box_rss(int(box_pid), destination) if shadow else nullcontext()
+            with (self.output / f'{phase["name"]}.log').open('w') as log, sampler:
                 result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, env=self.env)
             phase_summary = destination / 'summary.json'
             if profiled and not phase_summary.is_file():

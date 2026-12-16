@@ -6,6 +6,7 @@ from pathlib import Path
 from statistics import median
 
 from tools.base.common import percentile
+from tools.capabilities.box_rss_shadow import compare_box_rss
 from tools.capabilities.baseline_compare import (
     BaselineError,
     DEFAULT_THRESHOLDS,
@@ -256,4 +257,8 @@ def compare_endurance(before, after, *, backend, profile=NIGHTLY, hosted=False):
         result['missing'].append(f'{context} {reason}')
     status = 'INCOMPLETE' if result['missing'] else 'REGRESSION' if result['regressions'] else 'PASS'
     result.update(status=status, passed=status == 'PASS')
+    if status == 'INCOMPLETE':
+        result['box_rss_shadow'] = {'status': 'INCOMPLETE', 'enforced': False, 'phases': {}}
+    else:
+        result['box_rss_shadow'] = compare_box_rss(roots, phases, result['metrics'], LIMITS['rss'])
     return result
