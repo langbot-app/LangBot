@@ -5945,6 +5945,19 @@ const ptBR = {
     connecting: 'Conectando ao serviço do WeChat...',
     waitingForScan: 'Aguardando leitura',
     retry: 'Tentar novamente',
+    enterVerifyCode: 'Digite o número exibido no seu celular',
+    verifyCodeHint:
+      'Após escanear, o WeChat mostra um número no seu celular. Digite-o aqui para continuar.',
+    verifyCodePlaceholder: 'Número',
+    verifySubmit: 'Continuar',
+    verifying: 'Verificando...',
+    verifyCodeWrong:
+      'O número não confere. Digite novamente o número exibido no seu celular.',
+    verifyCodeInvalid: 'Digite o número exibido no seu celular',
+    verifyCodeBlocked:
+      'Muitos números incorretos. Escaneie novamente mais tarde.',
+    verifyCodeRequired:
+      'O WeChat pediu o número exibido no seu celular. Escaneie novamente.',
   },
   dingtalk: {
     createApp: 'Criar app DingTalk com um clique',

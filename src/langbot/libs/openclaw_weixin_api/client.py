@@ -15,6 +15,7 @@ import io
 import json
 import logging
 import os
+import re
 import struct
 import typing
 import uuid
@@ -40,6 +41,7 @@ from .types import (
     QRStatusResponse,
     RefMessage,
     TextItem,
+    VerifyCodeError,
     VideoItem,
     VoiceItem,
     WeixinMessage,
@@ -60,6 +62,9 @@ DEFAULT_QR_POLL_TIMEOUT = 35
 SESSION_EXPIRED_ERRCODE = -14
 
 DEFAULT_BOT_TYPE = '3'
+
+# A bare host[:port], as returned in `redirect_host` on scaned_but_redirect.
+_REDIRECT_HOST_RE = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::\d{1,5})?')
 
 # Maximum text length per message chunk (WeChat limit)
 MAX_TEXT_CHUNK_SIZE = 2000
@@ -645,10 +650,22 @@ class OpenClawWeixinClient:
         b64 = base64.b64encode(buf.getvalue()).decode('utf-8')
         return f'data:image/png;base64,{b64}'
 
-    async def poll_qrcode_status(self, qrcode: str) -> QRStatusResponse:
-        """Long-poll the QR code scan status (GET with iLink-App-ClientVersion header)."""
+    async def poll_qrcode_status(
+        self,
+        qrcode: str,
+        verify_code: Optional[str] = None,
+        base_url: Optional[str] = None,
+    ) -> QRStatusResponse:
+        """Long-poll the QR code scan status (GET with iLink-App-ClientVersion header).
+
+        ``verify_code`` carries the number the phone shows when the upstream
+        status asks for it (``need_verifycode``); ``base_url`` overrides the
+        polling host after a ``scaned_but_redirect``.
+        """
         session = await self._get_session()
-        url = f'{self.base_url}/ilink/bot/get_qrcode_status?qrcode={quote(qrcode, safe="")}'
+        url = f'{(base_url or self.base_url).rstrip("/")}/ilink/bot/get_qrcode_status?qrcode={quote(qrcode, safe="")}'
+        if verify_code:
+            url += f'&verify_code={quote(verify_code, safe="")}'
         headers = {'iLink-App-ClientVersion': '1'}
 
         try:
@@ -662,7 +679,7 @@ class OpenClawWeixinClient:
                         status=resp.status,
                     )
                 data = await _response_json(resp)
-                logger.debug('QR status poll response: %s', data)
+                logger.debug('QR status poll response: %s', data.get('status'))
         except (asyncio.TimeoutError, aiohttp.ServerTimeoutError):
             return QRStatusResponse(status='wait')
 
@@ -672,6 +689,7 @@ class OpenClawWeixinClient:
             ilink_bot_id=data.get('ilink_bot_id'),
             baseurl=data.get('baseurl'),
             ilink_user_id=data.get('ilink_user_id'),
+            redirect_host=data.get('redirect_host'),
         )
 
     async def login(
@@ -680,24 +698,32 @@ class OpenClawWeixinClient:
         poll_timeout_ms: int = 480_000,
         on_qrcode: Optional[typing.Callable[[str, str], typing.Any]] = None,
         on_status: Optional[typing.Callable[[str], typing.Any]] = None,
+        on_verify_code: Optional[typing.Callable[[bool], typing.Any]] = None,
     ) -> LoginResult:
         """Complete QR code login flow with auto-retry on expiry.
 
         Args:
-            max_retries: Max number of QR code refreshes on expiry.
+            max_retries: Max number of QR codes to show (expiry or a blocked
+                         verification code moves on to the next one).
             poll_timeout_ms: Timeout per QR code in milliseconds.
             on_qrcode: Callback(qr_image_base64, qr_url) called each time a
                         new QR code is fetched. Use this to display the QR code.
             on_status: Callback(status_str) called on each status poll change.
+            on_verify_code: Callback(retry) returning (or awaiting) the number
+                        WeChat shows on the phone after the scan. ``retry`` is
+                        True when the previous number was rejected. Without it
+                        a login that asks for the number fails immediately.
 
         Returns:
             LoginResult with token, base_url, and account_id.
 
         Raises:
+            VerifyCodeError: The phone asked for a number nobody can enter, or
+                             too many wrong numbers were entered.
             ApiError: On unrecoverable API errors.
-            Exception: If all retries are exhausted.
         """
         last_qr_base64: Optional[str] = None
+        last_error = 'QR code login failed: max retries exceeded'
 
         for attempt in range(max_retries):
             qr_resp = await self.fetch_qrcode()
@@ -717,24 +743,57 @@ class OpenClawWeixinClient:
             # Poll until confirmed / expired / timeout
             loop = asyncio.get_running_loop()
             deadline = loop.time() + poll_timeout_ms / 1000.0
+            poll_base_url = self.base_url
+            pending_verify_code: Optional[str] = None
+            last_error = 'QR code login failed: max retries exceeded'
 
             while loop.time() < deadline:
                 try:
-                    status_resp = await self.poll_qrcode_status(qr_resp.qrcode)
+                    status_resp = await self.poll_qrcode_status(
+                        qr_resp.qrcode, verify_code=pending_verify_code, base_url=poll_base_url
+                    )
                 except Exception as e:
                     logger.error('Error polling QR status: %s', e)
                     await asyncio.sleep(2)
                     continue
 
+                status = status_resp.status or 'unknown'
                 if on_status:
                     try:
-                        cb_result = on_status(status_resp.status or 'unknown')
+                        cb_result = on_status(status)
                         if asyncio.iscoroutine(cb_result) or asyncio.isfuture(cb_result):
                             await cb_result
                     except Exception as e:
                         logger.warning('on_status callback error: %s', e)
 
-                if status_resp.status == 'confirmed' and status_resp.bot_token:
+                # WeChat may ask the scanner to type the number shown on the
+                # phone; the status name carries `need_verifycode` (also
+                # `confirmed_but_need_verifycode`). The number rides on the
+                # next status poll. Asked again with a pending number means the
+                # previous one was wrong.
+                if 'need_verifycode' in status:
+                    if on_verify_code is None:
+                        raise VerifyCodeError(
+                            'WeChat asked for the verification code shown on the phone', reason='required'
+                        )
+                    retry = pending_verify_code is not None
+                    remaining_s = deadline - loop.time()
+                    if remaining_s <= 0:
+                        break
+                    try:
+                        code = on_verify_code(retry)
+                        if asyncio.iscoroutine(code) or asyncio.isfuture(code):
+                            code = await asyncio.wait_for(code, timeout=remaining_s)
+                    except asyncio.TimeoutError:
+                        break  # the QR code timed out while waiting for the number
+                    pending_verify_code = str(code or '').strip() or None
+                    continue
+
+                if status == 'scaned' and pending_verify_code is not None:
+                    logger.info('QR login verification code accepted')
+                    pending_verify_code = None
+
+                if status == 'confirmed' and status_resp.bot_token:
                     new_base_url = status_resp.baseurl or self.base_url
                     # Update this client instance as well
                     self.token = status_resp.bot_token
@@ -746,7 +805,23 @@ class OpenClawWeixinClient:
                         qr_image_base64=last_qr_base64,
                     )
 
-                if status_resp.status == 'expired':
+                if status == 'scaned_but_redirect':
+                    redirect_host = (status_resp.redirect_host or '').strip()
+                    if _REDIRECT_HOST_RE.fullmatch(redirect_host):
+                        poll_base_url = f'https://{redirect_host}'
+                        logger.info('QR login polling redirected to %s', redirect_host)
+                    else:
+                        logger.warning('QR login redirect without a usable redirect_host')
+
+                if status == 'verify_code_blocked':
+                    # Too many wrong numbers: this QR code is dead.
+                    last_error = 'verify_code_blocked'
+                    break
+
+                if status == 'binded_redirect':
+                    raise ApiError('This WeChat account is already connected to this bot', status=0)
+
+                if status == 'expired':
                     break  # retry with a new QR code
 
                 await asyncio.sleep(1)
@@ -756,9 +831,11 @@ class OpenClawWeixinClient:
 
             remaining = max_retries - attempt - 1
             if remaining > 0:
-                logger.info('QR code expired, refreshing... (%d retries left)', remaining)
+                logger.info('QR code ended (%s), refreshing... (%d retries left)', last_error, remaining)
+            elif last_error == 'verify_code_blocked':
+                raise VerifyCodeError('Too many wrong verification codes, try again later', reason='blocked')
             else:
-                raise ApiError('QR code login failed: max retries exceeded', status=0)
+                raise ApiError(last_error, status=0)
 
         # Should not reach here, but just in case
         raise ApiError('QR code login failed', status=0)

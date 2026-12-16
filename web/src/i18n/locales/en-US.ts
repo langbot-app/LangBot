@@ -5834,6 +5834,18 @@ const enUS = {
     connecting: 'Connecting to WeChat service...',
     waitingForScan: 'Waiting for scan',
     retry: 'Retry',
+    enterVerifyCode: 'Enter the number shown on your phone',
+    verifyCodeHint:
+      'After the scan, WeChat shows a number on your phone. Enter it here to continue.',
+    verifyCodePlaceholder: 'Number',
+    verifySubmit: 'Continue',
+    verifying: 'Verifying...',
+    verifyCodeWrong:
+      "That number didn't match. Enter the number shown on your phone again.",
+    verifyCodeInvalid: 'Enter the number shown on your phone',
+    verifyCodeBlocked: 'Too many wrong numbers. Scan again later.',
+    verifyCodeRequired:
+      'WeChat asked for the number shown on your phone. Scan again.',
   },
   dingtalk: {
     createApp: 'One-Click Create DingTalk App',

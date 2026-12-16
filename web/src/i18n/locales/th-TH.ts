@@ -5717,6 +5717,16 @@ const thTH = {
     connecting: 'กำลังเชื่อมต่อบริการ WeChat...',
     waitingForScan: 'กำลังรอการสแกน',
     retry: 'ลองอีกครั้ง',
+    enterVerifyCode: 'กรอกตัวเลขที่แสดงบนโทรศัพท์',
+    verifyCodeHint:
+      'หลังสแกน WeChat จะแสดงตัวเลขบนโทรศัพท์ กรอกที่นี่เพื่อเชื่อมต่อต่อ',
+    verifyCodePlaceholder: 'ตัวเลข',
+    verifySubmit: 'ดำเนินการต่อ',
+    verifying: 'กำลังตรวจสอบ...',
+    verifyCodeWrong: 'ตัวเลขไม่ตรงกัน กรุณากรอกตัวเลขที่แสดงบนโทรศัพท์อีกครั้ง',
+    verifyCodeInvalid: 'กรุณากรอกตัวเลขที่แสดงบนโทรศัพท์',
+    verifyCodeBlocked: 'กรอกผิดหลายครั้งเกินไป กรุณาสแกนใหม่ภายหลัง',
+    verifyCodeRequired: 'WeChat ขอตัวเลขที่แสดงบนโทรศัพท์ กรุณาสแกนใหม่',
   },
   dingtalk: {
     createApp: 'สร้างแอป DingTalk ด้วยคลิกเดียว',

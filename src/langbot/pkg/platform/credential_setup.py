@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import logging
 import os
+import re
 import secrets
 import time
 
@@ -364,6 +365,7 @@ class CredentialSetupService:
             import time
 
             from langbot.libs.openclaw_weixin_api.client import OpenClawWeixinClient, DEFAULT_BASE_URL
+            from langbot.libs.openclaw_weixin_api.types import VerifyCodeError
 
             _cleanup_expired_weixin_sessions()
 
@@ -379,6 +381,9 @@ class CredentialSetupService:
                 'account_id': None,
                 'error': None,
                 'created_at': time.time(),
+                # Set while WeChat waits for the number shown on the phone.
+                'verify_future': None,
+                'verify_code_retry': False,
             }
             _bind_session_scope(session, request_context)
             _make_room_for_session(_weixin_login_sessions, request_context)
@@ -396,7 +401,9 @@ class CredentialSetupService:
                         def _update():
                             session['qr_data_url'] = qr_data_url
                             session['expire_at'] = time.time() + 180
-                            session['status'] = 'waiting'
+                            # Scheduled for later; never undo a verify-code prompt.
+                            if session['status'] == 'pending':
+                                session['status'] = 'waiting'
 
                         loop.call_soon_threadsafe(_update)
 
@@ -414,16 +421,34 @@ class CredentialSetupService:
                             time.time() - session['created_at'],
                         )
 
+                    async def on_verify_code(retry: bool) -> str:
+                        # WeChat shows a number on the phone after the scan and
+                        # waits for it here; the WebUI submits it via weixin_verify.
+                        future = loop.create_future()
+                        session['verify_future'] = future
+                        session['verify_code_retry'] = retry
+                        session['status'] = 'need_verify_code'
+                        try:
+                            return await future
+                        finally:
+                            session['verify_future'] = None
+                            if session['status'] == 'need_verify_code':
+                                session['status'] = 'verifying'
+
                     result = await client.login(
                         max_retries=1,
                         poll_timeout_ms=180_000,
                         on_qrcode=on_qrcode,
                         on_status=on_status,
+                        on_verify_code=on_verify_code,
                     )
                     session['status'] = 'success'
                     session['token'] = result.token
                     session['base_url'] = result.base_url
                     session['account_id'] = result.account_id
+                except VerifyCodeError as e:
+                    session['status'] = 'error'
+                    session['error'] = f'verify_code_{e.reason}'
                 except Exception as e:
                     error_message = str(e)
                     if 'expired' in error_message.lower() or 'max retries exceeded' in error_message.lower():
@@ -484,6 +509,8 @@ class CredentialSetupService:
                 'qr_data_url': session['qr_data_url'],
                 'expire_at': session['expire_at'],
             }
+            if session['status'] == 'need_verify_code':
+                data['verify_code_retry'] = bool(session.get('verify_code_retry'))
 
             if session['status'] == 'success':
                 data['token'] = session['token']
@@ -498,6 +525,22 @@ class CredentialSetupService:
                 _weixin_login_sessions.pop(session_id, None)
 
             return data
+
+        async def weixin_verify(session_id: str, verify_code: str, request_context: RequestContext) -> dict:
+            """Submit the number WeChat shows on the phone after the scan."""
+            _cleanup_expired_weixin_sessions()
+            session = _get_owned_session(_weixin_login_sessions, session_id, request_context)
+            if not session:
+                raise CredentialSetupError(404, 'Session not found')
+            code = (verify_code or '').strip()
+            if not re.fullmatch(r'\d{1,12}', code):
+                raise CredentialSetupError(400, 'invalid_verify_code')
+            future = session.get('verify_future')
+            if future is None or future.done():
+                raise CredentialSetupError(409, 'verify_code_not_requested')
+            future.set_result(code)
+            session['status'] = 'verifying'
+            return {'status': 'verifying'}
 
         async def weixin_cancel(session_id: str, request_context: RequestContext) -> dict:
             """Cancel and clean up a WeChat login session."""
@@ -1207,6 +1250,7 @@ class CredentialSetupService:
         self.lark_cancel = lark_cancel
         self.weixin_start = weixin_start
         self.weixin_status = weixin_status
+        self.weixin_verify = weixin_verify
         self.weixin_cancel = weixin_cancel
         self.dingtalk_start = dingtalk_start
         self.dingtalk_status = dingtalk_status

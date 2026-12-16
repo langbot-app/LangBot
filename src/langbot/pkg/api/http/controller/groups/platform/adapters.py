@@ -202,6 +202,24 @@ class AdaptersRouterGroup(group.RouterGroup):
                 return self.http_status(exc.status_code, -1, str(exc))
 
         @self.route(
+            '/weixin/login/verify/<session_id>',
+            methods=['POST'],
+            permission=Permission.RESOURCE_MANAGE,
+        )
+        async def weixin_verify(session_id: str, request_context: RequestContext) -> str:
+            payload = await quart.request.get_json(silent=True) or {}
+            verify_code = payload.get('verify_code') if isinstance(payload, dict) else None
+            try:
+                result = await credential_setup.weixin_verify(
+                    session_id=session_id,
+                    verify_code=verify_code if isinstance(verify_code, str) else '',
+                    request_context=request_context,
+                )
+                return self.success(data=result)
+            except CredentialSetupError as exc:
+                return self.http_status(exc.status_code, -1, str(exc))
+
+        @self.route(
             '/weixin/login/<session_id>',
             methods=['DELETE'],
             permission=Permission.RESOURCE_MANAGE,
