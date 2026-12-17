@@ -4,16 +4,16 @@
 >
 > 分支：`feat/box-governance`，基于 `master` 的 `42a791fae`
 >
-> 代码快照：`716879b`（Phase 4D） · [Box 系统架构](./box-architecture.md) · [形式化模型](../formal/box/README.md)
+> 代码快照：`706ff4c`（PR 联合复核 6 轮收敛修复完成） · [Box 系统架构](./box-architecture.md) · [形式化模型](../formal/box/README.md)
 
 ## 1. 治理结果
 
-本轮拆分了 SDK 的 `BoxRuntime` 和 Core 的 `BoxService`，将会话、资源和文件操作分别交给职责明确的模块。Core Box 单测已消除原有的严格 `xfail`，四个并发与恢复模型的 12 项 TLC 检查均符合预期。七个模块中有四个的变异得分达到 100%。最终 HEAD 上已完成 **2,000 种子 × 40 步（80,000 步）** DST-lite 扫描、300 样本扩展 Hypothesis、TLA+、集成测试与门禁全量复验；部分真实后端和外部服务仍存在环境边界限制。
+本轮拆分了 SDK 的 `BoxRuntime` 和 Core 的 `BoxService`，将会话、资源和文件操作分别交给职责明确的模块，并完成 6 个 Review 收敛提交（`c748de4`..`706ff4c`）。Core Box 单测已消除原有的严格 `xfail`，四个并发与恢复模型的 12 项 TLC 检查均符合预期。在 `706ff4c` 上已完成 Ruff、6 项架构/静态门禁、TLA+ 12 项、DST-lite（500 种子 × 40 步；`3b03d83` 基线另完成 2,000 种子 × 40 步）、300 样本扩展 Hypothesis、SDK Box、Core Box + Schedule + i18n、Node 单测及 Docker 集成测试全量复验；部分真实后端与外部服务仍存在环境边界限制。
 
 | 入口文件 | 拆分前 → 拆分后（行） | 职责划分 |
 | --- | ---: | --- |
-| [BoxRuntime](../../sdk/src/langbot_plugin/box/runtime.py) | 4,919 → 2,230 | 会话获取、容量准入、持久工作区、托管 E2B 生命周期、用量检查点、文件、进程、诊断分别由 8 个模块负责 |
-| [BoxService](../../src/langbot/pkg/box/service.py) | 2,885 → 1,280 | 连接、用量上报、制品、绑定恢复、传输、策略、兼容适配分别由 7 个模块负责 |
+| [BoxRuntime](../../sdk/src/langbot_plugin/box/runtime.py) | 4,919 → 2,288 | 会话获取、容量准入、持久工作区、托管 E2B 生命周期、用量检查点、文件、进程、诊断分别由 8 个模块负责 |
+| [BoxService](../../src/langbot/pkg/box/service.py) | 2,885 → 1,330 | 连接、用量上报、制品、绑定恢复、传输、策略、兼容适配分别由 7 个模块负责 |
 
 行数按各入口文件拆分前后的版本统计。下列文件均与对应入口文件同目录。
 
@@ -24,12 +24,12 @@
 
 | 验证层 | 实测结果 | 覆盖范围 |
 | --- | --- | --- |
-| Core Box 单测 | 510 通过，2 跳过，0 xfailed | 服务、绑定并发、准入、工作区、文件传输、托管轮次及调用方 |
-| SDK Box 单测 | 1,263 通过，6 跳过 | 后端契约、崩溃恢复、状态机、属性测试、协议与能力边界 |
-| Web 状态钩子 | 1 通过 | [use-box-status.test.mjs](../../web/tests/unit/use-box-status.test.mjs) 验证只有最新轮询结果能更新 stdio 可用性和提示 |
+| Core Box + Schedule + i18n | 573 通过，2 跳过，0 xfailed | `tests/unit_tests/box`、`test_managed_box_turn.py`、`test_pr6_box_mcp_workflow.py` 与 `test_backend_i18n.py` |
+| SDK Box 单测 | 1,281 通过，6 跳过 | `sdk/tests/box` 全部契约、崩溃恢复、状态机、属性测试、协议与能力边界 |
+| Web 状态钩子 | 2 通过 | [use-box-status.test.mjs](../../web/tests/unit/use-box-status.test.mjs) 验证序列号防旧覆盖及慢响应 settle 后再调度与卸载清理 |
 | TLA+ / TLC | 12 项检查均符合预期 | 4 个模型各运行 3 种配置，包括应产生反例的配置 |
-| T3 确定性模拟（DST-lite） | 17 个场景均通过（2,000 种子 × 40 步，`ok=true`） | 含 `same-binding`，已在最终拆分后代码上通过 2,000 种子（80,000 步）全量扫描；`tools/tests` 729 通过 |
-| 扩展 Hypothesis / 属性 Fuzz | 6 通过（`LANGBOT_HYPOTHESIS_EXAMPLES=300`） | 覆盖 Runtime 状态机与属性边界 |
+| T3 确定性模拟（DST-lite） | 17 个场景均通过（500 种子 × 40 步，`ok=true`；`3b03d83` 跑满 2,000 种子 × 40 步） | 含 `same-binding`；`tools/tests` 729 通过 |
+| 扩展 Hypothesis / 属性 Fuzz | Core 13 通过 + SDK 6 通过（`LANGBOT_HYPOTHESIS_EXAMPLES=300`） | 覆盖 Core/Runtime 状态机与编解码属性 Fuzzing |
 | Docker 集成测试 | 25 通过，2 跳过（1 项外网镜像排除，1 项 live 凭据文件忽略） | `tests/integration/box` 实容器运行；零测试残留容器 |
 | T4 跨后端差分 | 5 通过，2 跳过 | `host`、`docker`、`fake_e2b` 通过，`nsjail` 跳过 |
 
@@ -84,9 +84,9 @@
 | 模块 | 治理前 | 治理后 | 遗留项 |
 | --- | ---: | ---: | --- |
 | `sdk/src/langbot_plugin/box/security.py` | 33.3% (5/15) | **100.0% (15/15)** | 无 |
-| `sdk/src/langbot_plugin/box/error_codec.py` | 89.3% (25/28) | **100.0% (28/28)** | 无 |
+| `sdk/src/langbot_plugin/box/error_codec.py` | 89.3% (25/28) | **100.0% (30/30)** | 无 |
 | `sdk/src/langbot_plugin/box/timeout_retirement.py` | 51.7% (15/29) | **100.0% (29/29)** | 无 |
-| `src/langbot/pkg/box/managed_turn.py` | 74.1% (20/27) | **100.0% (37/37)** | 无 |
+| `src/langbot/pkg/box/managed_turn.py` | 74.1% (20/27) | **98.0% (50/51)** | 1 个闭合路径等价变异（`M018`），`c748de4` 前为 37/37 |
 | `sdk/src/langbot_plugin/box/e2b_recovery.py` | 51.4% (54/105) | **97.3% (110/113)** | 3 个存活 |
 | `src/langbot/pkg/box/agent_retention.py` | 72.7% (64/88) | **95.5% (84/88)** | 4 个存活 |
 | `src/langbot/pkg/box/admission.py` | 53.4% (39/73) | **84.9% (62/73)** | 11 个存活，审计记录另注明 1 个 `TYPE_CHECKING ERROR(2)` |
