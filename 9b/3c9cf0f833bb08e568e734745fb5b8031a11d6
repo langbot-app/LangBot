@@ -1,0 +1,33 @@
+.github/workflows/run-tests.yml
+  s_1dadf978820c0e::t_632ef1b49afe6a 397-405,416-418
+tests/integration/plugin/test_tombstone.py
+  s_1dadf978820c0e::t_632ef1b49afe6a 19,25-28,197-218
+  s_21f71a615feb90::t_faf37510917821 219-220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9b3c9cf0f833bb08e568e734745fb5b8031a11d6",
+  "prompts": {},
+  "sessions": {
+    "s_1dadf978820c0e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28329-a5cc-7982-b8a8-d6135695425f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_632ef1b49afe6a": 3
+  }
+}
