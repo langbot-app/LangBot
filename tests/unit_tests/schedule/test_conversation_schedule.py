@@ -479,3 +479,39 @@ async def test_legacy_agent_task_without_delivery_has_a_trusted_context(transcri
     assert event.event_type == 'schedule.triggered' and event.input.text is None
     assert event.conversation_id == 'schedule_task-1'
     assert not ap.sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'name, kind, recipient, error, suppress',
+    [
+        ('platform_send_message', 'group', 'g1', None, True),
+        ('platform_send_message', 'group', 'g2', None, False),
+        ('platform_send_message', 'person', 'g1', None, False),
+        ('platform_send_message', 'group', 'g1', 'failed', False),
+        ('list_skills', 'group', 'g1', None, False),
+        ('send_message', 'group', 'g1', None, True),
+        ('event_reply', None, None, None, True),
+        ('reply_message', None, None, None, True),
+    ],
+)
+async def test_only_successful_send_to_scheduled_chat_suppresses_delivery(
+    transcripts, name, kind, recipient, error, suppress
+):
+    ap = make_ap(bindings=[route('agent', 'agent-1')])
+
+    async def run(event, binding, bound_plugins=None, adapter_context=None):
+        observe = adapter_context['_result_observer']
+        params = {'text': 'hello'}
+        if kind:
+            params.update(target_type=kind, target_id=recipient)
+        data = {'tool_name': name, 'tool_call_id': 'x'}
+        await observe({'type': 'tool.call.started', 'data': {**data, 'parameters': params}})
+        await observe({'type': 'tool.call.completed', 'data': {**data, 'error': error}})
+        yield provider_message.Message(role='assistant', content='hello')
+
+    ap.agent_run_orchestrator.run = run
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+    assert result.status == 'completed'
+    assert (result.status_reason == 'agent_sent') == suppress
+    assert len(ap.sent) == (0 if suppress else 1)
