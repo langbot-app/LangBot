@@ -3412,6 +3412,122 @@ async def test_launch_installation_builds_private_scoped_handler(
     assert manager._pending_registrations == {}
 
 
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("probe", [False, True])
+async def test_cancellation_at_ready_joins_the_original_worker(
+    tmp_path, monkeypatch, shared, probe
+):
+    import sys
+
+    _, manager = _manager(tmp_path)
+    ready = asyncio.Event()
+    worker = SimpleNamespace(
+        binding="test",
+        ready_event=asyncio.Event() if shared else ready,
+        transport_registered_event=ready,
+        slots={"test": object()},
+        enabled=True,
+    )
+    started = []
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", "import time; time.sleep(60)"
+    )
+
+    async def reap():
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+
+    async def launch(_):
+        started.append(asyncio.current_task())
+        ready.set()
+        try:
+            await process.wait()
+        finally:
+            await reap()
+
+    class Permit:
+        is_half_open_probe = probe
+
+        async def mark_stable(self):
+            pytest.fail("A cancelled worker cannot be stable")
+
+        def mark_ready(self):
+            # Cancel right at handoff, before another task can run.
+            asyncio.current_task().cancel()
+
+    if shared:
+        monkeypatch.setattr(manager, "_launch_shared_worker", launch)
+        attempt = manager._run_shared_worker_attempt
+    else:
+        monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+        attempt = manager._run_installation_worker_attempt
+
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(attempt(worker, Permit()), timeout=2)
+        assert len(started) == 1
+        assert started[0].done()
+        assert process.returncode is not None
+    finally:
+        for task in started:
+            task.cancel()
+        await asyncio.gather(*started, return_exceptions=True)
+        await reap()
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("healthy", [False, True])
+async def test_half_open_stability_excludes_worker_cleanup(
+    tmp_path, monkeypatch, shared, healthy
+):
+    _, manager = _manager(tmp_path)
+    monkeypatch.setattr(manager_module, "_PLUGIN_STABLE_WINDOW_SEC", 0.01)
+    ready = asyncio.Event()
+    stable = asyncio.Event()
+    reaped = asyncio.Event()
+    worker = SimpleNamespace(
+        binding="test",
+        ready_event=asyncio.Event() if shared else ready,
+        transport_registered_event=ready,
+        slots={"test": object()},
+        enabled=True,
+    )
+
+    async def launch(_):
+        ready.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            # The process is already unhealthy when shutdown starts.
+            await asyncio.sleep(0.04)
+            reaped.set()
+
+    async def watch(_):
+        if healthy:
+            await stable.wait()
+        raise TimeoutError("probe failed")
+
+    permit = SimpleNamespace(
+        is_half_open_probe=True,
+        mark_ready=mock.Mock(),
+        mark_stable=mock.AsyncMock(side_effect=stable.set),
+    )
+    monkeypatch.setattr(manager, "_watch_worker", watch)
+    if shared:
+        monkeypatch.setattr(manager, "_launch_shared_worker", launch)
+        attempt = manager._run_shared_worker_attempt
+    else:
+        monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+        attempt = manager._run_installation_worker_attempt
+
+    with pytest.raises(TimeoutError, match="probe failed"):
+        await asyncio.wait_for(attempt(worker, permit), timeout=2)
+    assert reaped.is_set()
+    permit.mark_ready.assert_called_once_with()
+    assert permit.mark_stable.await_count == int(healthy)
+
+
 async def test_stop_installation_worker_reaps_handler_process_and_task(
     tmp_path,
 ):
