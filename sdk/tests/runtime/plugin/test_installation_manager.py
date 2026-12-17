@@ -979,6 +979,64 @@ async def test_failed_shared_slot_retry_keeps_healthy_sibling_and_worker(
     assert worker.ready_event.is_set()
 
 
+@pytest.mark.parametrize(
+    "cancel_at", ["settings", "initialize", "container", "shutdown"]
+)
+async def test_cancelled_shared_slot_rpc_fails_and_can_retry(
+    tmp_path, monkeypatch, cancel_at
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    mode = PluginExecutionMode.SHARED_CERTIFIED
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager, "_schedule_shared_worker", lambda _: None)
+    await manager.apply_plugin_installation(
+        binding, artifact_package=package, execution_mode=mode
+    )
+    runtime = manager.installation_runtimes[binding]
+    worker = runtime.shared_worker
+    settings = mock.AsyncMock(return_value={})
+    initialize = mock.AsyncMock()
+    container = mock.AsyncMock(return_value=_initialized_container().model_dump())
+    context.control_handler = SimpleNamespace(call_action=settings)
+    handler = mock.Mock(
+        initialize_plugin_slot=initialize, get_plugin_slot_container=container
+    )
+    worker.plugin_handler = handler
+    worker.transport_registered_event.set()
+    rpc = {
+        "settings": settings,
+        "initialize": initialize,
+        "container": container,
+        "shutdown": settings,
+    }[cancel_at]
+    rpc.side_effect = asyncio.CancelledError
+    context.closing = cancel_at == "shutdown"
+    manager._schedule_shared_slot_attach(runtime)
+    await _drain_plugin_tasks(manager)
+    assert not worker.attach_tasks
+    if context.closing:
+        assert manager.ops_metrics.shared_slot_attach_failures_total == 0
+        assert runtime.error_code is None
+        return
+    assert runtime.state == "failed"
+    assert runtime.error_code == "slot_attach_failed"
+    assert "cancel" in runtime.error_message.lower()
+    assert not runtime.ready_event.is_set()
+    assert manager.ops_metrics.shared_slot_attach_failures_total == 1
+
+    rpc.side_effect = None
+    await manager.apply_plugin_installation(binding, execution_mode=mode)
+    await _drain_plugin_tasks(manager)
+    assert runtime.shared_worker is worker and worker.plugin_handler is handler
+    assert runtime.state == "running" and runtime.ready_event.is_set()
+    assert runtime.error_code is None and runtime.error_message is None
+    assert manager.ops_metrics.shared_slot_attach_success_total == 1
+
+
 async def test_shared_slot_attach_is_joined_and_revalidated_after_settings_await(
     tmp_path,
     monkeypatch,
