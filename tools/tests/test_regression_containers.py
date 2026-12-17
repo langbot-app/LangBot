@@ -34,6 +34,28 @@ class ContainerSamplingTests(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         self.assertEqual(run.call_args.args[0][-3:], ['configured', 'live', 'new'])
 
+    def test_concurrent_expiry_retries_only_confirmed_empty_eof_batches(self):
+        for lines in (3, 4, 5):
+            with self.subTest(lines=lines):
+                error = '\n'.join(['EOF'] * lines)
+                discover = Mock(side_effect=[list('abcdef'), ['a', 'f']])
+                run = Mock(
+                    side_effect=[
+                        SimpleNamespace(returncode=1, stdout='', stderr=error),
+                        SimpleNamespace(returncode=0, stdout='{"Container":"a"}\n{"Container":"f"}', stderr=''),
+                    ]
+                )
+                result = sample_containers([], '/owned', run, discover)
+                if lines > 4:
+                    self.assertEqual(result['container_error'], error)
+                    self.assertEqual(run.call_count, 1)
+                else:
+                    self.assertEqual(result['container_churn']['removed'], list('bcde'))
+                    self.assertEqual(result['container_churn']['first_error'], error)
+                    self.assertEqual(run.call_count, 2)
+                    self.assertEqual(run.call_args.args[0][-2:], ['a', 'f'])
+                    self.assertNotIn('container_error', result)
+
     def test_silent_docker_failure_is_not_zero_resource_usage(self):
         partial = '{"Container":"live","MemUsage":"10MiB / 1GiB","PIDs":"1"}\n'
         for code, stdout, stderr in [(-9, '', ''), (1, partial, '  \n')]:

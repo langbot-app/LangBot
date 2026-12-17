@@ -51,6 +51,11 @@ def main(argv=None):
     parser.add_argument('--profile', type=Path, default=NIGHTLY, help='expected phase JSON (default nightly-pressure)')
     parser.add_argument('--hosted', action='store_true', help='ignore ephemeral VM names, keeping CPU count and arch')
     parser.add_argument('--output', type=Path, help='write machine-readable result here')
+    parser.add_argument(
+        '--allow-series-start',
+        action='store_true',
+        help='Allow a validated plugin version or oracle revision to start a new scheduled series',
+    )
     args = parser.parse_args(argv)
     result = compare_endurance(
         args.before,
@@ -59,6 +64,7 @@ def main(argv=None):
         box_backend=args.box_backend,
         profile=args.profile,
         hosted=args.hosted,
+        allow_series_start=args.allow_series_start,
     )
     if args.output:
         args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + '\n', encoding='utf-8')
@@ -67,6 +73,9 @@ def main(argv=None):
     print()
     if 'box_rss_shadow' in result:
         print(render_box_rss(result['box_rss_shadow']))
+    if result['status'] == 'BASELINE_ONLY':
+        print('::warning::New Daily baseline only. No relative performance verdict for this pair.')
+        return 0
     return 0 if result['passed'] else 1
 
 

@@ -43,7 +43,7 @@ def prepare(root, identity, *, count=180, elapsed=910, latency=5, gc=1, peak=100
             verified_runs=True,
             phases=[PHASE],
             observer_host=dict(machine='x86_64', name='test', cpus=4),
-            oracle_sha256={'oracle': 'contract'},
+            oracle_sha256={'oracle': 'a' * 64},
             mock_scenarios_sha256='stimulus',
             timing_contract='v1',
             cases=['chat', 'box', 'rag_chat'],
@@ -128,6 +128,46 @@ class DailyBaselineTests(unittest.TestCase):
 
     def compare(self, *, hosted=False):
         return compare_endurance(self.before, self.after, backend='postgresql', profile=self.profile, hosted=hosted)
+
+    def test_automatic_series_start_preserves_strict_and_incomplete_verdicts(self):
+        def automatic():
+            return compare_endurance(
+                self.before, self.after, backend='postgresql', profile=self.profile, allow_series_start=True
+            )
+
+        path = self.after / 'gate/suite/workload.json'
+        old = json.loads(path.read_text())
+        changed = dict(old, oracle_sha256={'oracle': 'b' * 64})
+        write(path, changed)
+        write(self.after / 'plugins/manifest.json', {'plugins': [{'id': 'LangBot/LocalAgent', 'version': '1.1'}]})
+        self.assertEqual(self.compare()['status'], 'INCOMPLETE')
+        result = automatic()
+        self.assertEqual(result['status'], 'BASELINE_ONLY')
+        self.assertFalse(result['passed'])
+        self.assertEqual(result['changed_fields'], ['oracle_sha256', 'plugins'])
+        self.assertEqual(result['metrics'], {})
+        step = next(
+            s for s in WORKFLOW['coverage']['steps'] if s.get('name') == 'Gate mixed load against the previous Daily'
+        )
+        flag = step['env']['ALLOW_SERIES_START']
+        self.assertIn("github.event_name == 'schedule'", flag)
+        self.assertIn('!vars.DAILY_PERFORMANCE_BASELINE_RUN_ID', flag)
+        for mismatch in (
+            {'mock_scenarios_sha256': 'other'},
+            {'extra': None},
+            {'oracle_sha256': {'other': 'b' * 64}},
+            {'oracle_sha256': {'oracle': 'truncated'}},
+        ):
+            write(path, changed | mismatch)
+            self.assertEqual(automatic()['status'], 'INCOMPLETE')
+        write(path, changed)
+        write(self.after / 'plugins/manifest.json', {'plugins': [{'id': 'other', 'version': '1.1'}]})
+        self.assertEqual(automatic()['status'], 'INCOMPLETE')
+        prepare(self.after, 'new', latency=14)
+        self.assertEqual(automatic()['status'], 'REGRESSION')
+        write(path, changed)
+        (self.phase / 'resources.jsonl').unlink()
+        self.assertEqual(automatic()['status'], 'INCOMPLETE')
 
     def test_opensandbox_never_uses_a_docker_or_missing_provider_baseline(self):
         def compare():

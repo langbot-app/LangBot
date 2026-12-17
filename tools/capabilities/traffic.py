@@ -244,12 +244,15 @@ def sample_containers(configured, data_root, run=subprocess.run, discover=owned_
     result = stats(containers)
     observation = {}
     missing = missing_containers(result.stderr, containers) if result.returncode == 1 else set()
-    # Docker 26 can close the stats stream with EOF when a sampled sandbox is deleted.
-    eof = result.returncode == 1 and result.stderr.strip() == 'EOF' and not result.stdout.strip()
+    # Docker may report one EOF per stream when a batch of sandboxes expires.
+    # Only retry an empty sample after re-listing confirms sufficient removals.
+    errors = result.stderr.strip().splitlines()
+    eof = result.returncode == 1 and not result.stdout.strip() and set(errors) == {'EOF'}
     if (missing or eof) and data_root:
         current = selected()
         removed = containers - current
-        if removed and (eof or missing <= removed):
+        confirmed = len(errors) <= len(removed) if eof else missing <= removed
+        if removed and confirmed:
             observation['container_churn'] = {
                 'removed': sorted(removed),
                 'added': sorted(current - containers),
@@ -911,6 +914,10 @@ def run_command(args, argument_error):
         for sample in samples
     )
     summary['observation_failures'] = sum(bool(sample.get('container_error')) for sample in samples)
+    if args.box_data_root and any(row.get('checks', {}).get('box_exec') for row in rows):
+        running = summary['resource_observations']['running_containers']
+        if running['status'] != 'observed' or not running['peak']:
+            sampling_errors.append('Verified Box commands without complete running container evidence')
     summary['sampling_errors'] = sampling_errors
     if args.groups:
         for index, group in enumerate(groups):

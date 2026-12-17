@@ -1233,19 +1233,23 @@ jobs:
           exit "$rc"
       - name: Gate mixed load against the previous Daily
         if: always() && env.COMPARE_NIGHTLY == 'true'
+        env:
+          ALLOW_SERIES_START: ${{ github.event_name == 'schedule' && !vars.DAILY_PERFORMANCE_BASELINE_RUN_ID }}
         run: |
           set -euo pipefail
           mkdir -p .qa/performance
           status=0
+          series_args=()
+          if [[ "${ALLOW_SERIES_START:-false}" == true ]]; then series_args+=(--allow-series-start); fi
           compare_lane() {
             python -m tools.runners.endurance_baseline ".qa/baseline/$1" ".qa/artifacts/$1" \
-              --backend "$2" --hosted --output ".qa/performance/$2.json" >> "$GITHUB_STEP_SUMMARY" || status=1
+              --backend "$2" --hosted "${series_args[@]}" --output ".qa/performance/$2.json" >> "$GITHUB_STEP_SUMMARY" || status=1
           }
           if [[ "${COMPARE_OPENSANDBOX:-false}" == true ]] && grep -q '^opensandbox-' .qa/baseline/artifacts.txt; then
             for db in sqlite postgresql; do
               python -m tools.runners.endurance_baseline ".qa/baseline/opensandbox-$db" \
                 ".qa/artifacts/opensandbox/opensandbox-$db-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-                --backend "$db" --box-backend opensandbox --hosted --output ".qa/performance/opensandbox-$db.json" \
+                --backend "$db" --box-backend opensandbox --hosted "${series_args[@]}" --output ".qa/performance/opensandbox-$db.json" \
                 >> "$GITHUB_STEP_SUMMARY" || status=1
             done
           fi

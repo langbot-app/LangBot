@@ -175,6 +175,12 @@ def opensandbox_environment():
     }
 
 
+def _box_data_dir(private):
+    # BoxRuntime creates private mounts under its own identity directory.
+    # Legacy box.local.host_root does not control those mounts.
+    return private / 'data' / 'box'
+
+
 def _prepare_suite(args, ports, database_url, key, services, owned, coverage_config):
     root, private, env = owned.root, owned.private, owned.env
     host = args.box_backend == 'host'
@@ -351,6 +357,8 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
             '127.0.0.1',
             '--ws-control-port',
             str(ports['box']),
+            '--data-dir',
+            str(_box_data_dir(private)),
             *(['--instance-id', instance] if opensandbox else []),
         ],
         extra_env=opensandbox_environment() if opensandbox else None,
@@ -372,7 +380,7 @@ def _prepare_suite(args, ports, database_url, key, services, owned, coverage_con
     if opensandbox:
         profile['observe']['opensandbox_instance'] = instance
     elif not host and args.suite in ('daily', 'endurance'):
-        profile['observe']['box_data_root'] = str(private / 'box')
+        profile['observe']['box_data_root'] = str(_box_data_dir(private) / 'workspaces')
     if host:
         profile['observe']['health']['runtime'] = f'http://127.0.0.1:{ports["runtime"]}/healthz'
     budget = SUITE_BUDGETS[args.suite]
@@ -719,7 +727,7 @@ def _run_stack(args):
             # This is a disposable CI daemon; still delete only this run's mounted sandboxes.
             if args.box_backend == 'docker':
                 cleanup_errors = []
-                containers = owned_box_containers(private / 'box')
+                containers = owned_box_containers(_box_data_dir(private) / 'workspaces')
                 with ThreadPoolExecutor(max_workers=min(16, max(1, len(containers)))) as pool:
                     for container, error in zip(containers, pool.map(_remove_box_container, containers)):
                         if error:
