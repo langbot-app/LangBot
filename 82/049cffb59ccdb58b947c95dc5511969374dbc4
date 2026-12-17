@@ -1,0 +1,22 @@
+tests/e2e/test_workflow_e2e.py
+  s_1dadf978820c0e::t_db9020b7fb4a45 1141-1156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "82049cffb59ccdb58b947c95dc5511969374dbc4",
+  "prompts": {},
+  "sessions": {
+    "s_1dadf978820c0e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28329-a5cc-7982-b8a8-d6135695425f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_db9020b7fb4a45": 3
+  }
+}
