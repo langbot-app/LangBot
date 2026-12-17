@@ -5,25 +5,16 @@ import asyncio
 import pytest
 
 from langbot_plugin.box.errors import BoxError
-from langbot_plugin.box.models import BoxSpec, SandboxAdmissionGrant
-from langbot_plugin.runtime.io.context import ActionContext
+from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.entities.io.context import ActionContext
 from tests.helpers.fake_e2b import FakeE2B, page
 
+from .test_admission import _grant
 from .test_managed_e2b_recovery import _start, _stop
 
 _CTX = ActionContext(
     instance_uuid="host-a", workspace_uuid="ws-1", placement_generation=1
 )
-
-
-def _grant(context: ActionContext = _CTX) -> SandboxAdmissionGrant:
-    return SandboxAdmissionGrant(
-        instance_uuid=context.instance_uuid,
-        workspace_uuid=context.workspace_uuid,
-        placement_generation=context.placement_generation,
-        max_sessions=1,
-        max_managed_processes=0,
-    )
 
 
 def test_provider_windows_and_metadata_pages():
@@ -64,9 +55,10 @@ async def provider(monkeypatch):
 
 
 @pytest.fixture
-async def managed(provider, tmp_path):
+async def managed(provider, tmp_path, monkeypatch):
     fake, spec = provider
     runtime = await _start(tmp_path)
+    monkeypatch.setattr(runtime, "_allows_workspace_e2b", lambda _cfg: True)
     try:
         await runtime.upsert_sandbox_admission_grant(_grant(_CTX))
         created = await runtime.create_session(spec, _CTX)
@@ -142,6 +134,7 @@ async def test_lost_ack_restart_rechecks_paginated_listing(
 ):
     fake, spec = provider
     first = await _start(tmp_path)
+    monkeypatch.setattr(first, "_allows_workspace_e2b", lambda _cfg: True)
     try:
         await first.upsert_sandbox_admission_grant(_grant(_CTX))
         # Simulate a crash before the online worker can consume the receipt.
@@ -168,6 +161,7 @@ async def test_lost_ack_restart_rechecks_paginated_listing(
     fake.lost_ack.clear()
     fake.listings.extend([stale, stale])
     second = await _start(tmp_path)
+    monkeypatch.setattr(second, "_allows_workspace_e2b", lambda _cfg: True)
     try:
         recovery = second._managed_recovery
         await asyncio.wait_for(recovery._worker, timeout=5)

@@ -218,6 +218,7 @@ class _RuntimeSession:
     pause_timer: asyncio.TimerHandle | None = None
     # OpenSandbox retains the allocation while paused. Wall-clock changes
     # must not extend its retention deadline.
+    sandbox_config_revision: int | None = None
     paused_at: float | None = None
     pause_state: Literal["active", "paused", "pause_unknown"] = "active"
 
@@ -4671,6 +4672,7 @@ done
                             lock=asyncio.Lock(),
                             workspace_key=workspace_key,
                             placement_generation=placement,
+                            sandbox_config_revision=spec.sandbox_config_revision,
                             recovery_owner=recovery_owner,
                             managed_turns=(
                                 {spec.managed_turn_id}

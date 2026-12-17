@@ -902,10 +902,6 @@ class BoxService:
     ) -> BoxExecutionResult:
         """Execute within the bound Workspace and preserve the raw result for file transfers."""
         timing_started = time.perf_counter()
-        if not self._available:
-            raise BoxError(
-                'Box runtime is not available. Configure an available Box backend before using Box features.'
-            )
         from .runner import binding_for
 
         binding = binding_for(query)
@@ -914,6 +910,10 @@ class BoxService:
         run_id, session_id = binding.run_id, binding.session_id
         if binding.timed_out_reset and binding.session_generation is not None:
             await self._recover_timed_out_binding(query, binding)
+        if not self._available:
+            raise BoxError(
+                'Box runtime is not available. Configure an available Box backend before using Box features.'
+            )
         generation = binding.session_generation
         backend = binding.spec.get('backend')
         e2b_config = binding.spec.get('e2b_config')

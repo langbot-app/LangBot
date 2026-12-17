@@ -2602,12 +2602,17 @@ async def test_retired_upload_cannot_hold_or_release_replacement_lease(logger):
     spec = _make_spec(sid)
     released, finish = asyncio.Event(), asyncio.Event()
 
+    exits = 0
+
     class DelayUploadExit(asyncio.Lock):
         async def __aexit__(self, *args):
+            nonlocal exits
             await super().__aexit__(*args)
             if asyncio.current_task() is upload:
-                released.set()
-                await finish.wait()
+                exits += 1
+                if exits == 2:
+                    released.set()
+                    await finish.wait()
 
     await runtime.create_session(spec, _CTX)
     runtime._sessions[sid].lock = DelayUploadExit()
