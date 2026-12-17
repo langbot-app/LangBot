@@ -10,6 +10,10 @@ from typing import Callable
 from langbot_plugin.entities.io.context import PluginWorkerPolicy
 
 
+class RestartCircuitCapacityError(RuntimeError):
+    """No inactive circuit can yield its slot to another failure yet."""
+
+
 async def _complete_state_transition(
     operation: Coroutine[object, object, None],
 ) -> None:
@@ -226,7 +230,9 @@ class PluginRestartCoordinator:
                 )
                 oldest = min(idle, default=None)
                 if oldest is None:
-                    raise RuntimeError("Plugin restart circuit capacity reached")
+                    raise RestartCircuitCapacityError(
+                        "Plugin restart circuit capacity reached"
+                    )
                 self._circuits.pop(oldest[1])
             circuit = _CircuitState(
                 failure_times=collections.deque(maxlen=self._failure_threshold)

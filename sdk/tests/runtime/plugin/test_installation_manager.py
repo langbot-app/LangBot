@@ -3219,6 +3219,92 @@ async def test_shared_worker_manager_restart_reattaches_every_current_slot(
     assert manager.restart_coordinator.snapshot()["restart_attempts_total"] == 1
 
 
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize("stop", [False, True])
+async def test_circuit_pressure_never_orphans_a_supervisor(
+    tmp_path, monkeypatch, shared, stop
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    mode = (
+        PluginExecutionMode.SHARED_CERTIFIED
+        if shared
+        else PluginExecutionMode.DEDICATED
+    )
+    now = 100.0
+    coordinator = manager_module.PluginRestartCoordinator(clock=lambda: now)
+    coordinator.configure(
+        context.worker_policy.model_copy(
+            update={
+                "max_pending_registrations": 1,
+                "restart_failure_threshold": 2,
+                "restart_failure_window_seconds": 1.0,
+            }
+        )
+    )
+    manager.restart_coordinator = coordinator
+    await (await coordinator.acquire("busy")).record_failure()
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager_module, "_PLUGIN_RESTART_INITIAL_DELAY_SEC", 0.02)
+    recovered = asyncio.Event()
+    attempts = 0
+
+    async def launch(candidate):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("worker failed while the circuit table was full")
+        if shared:
+            candidate.transport_registered_event.set()
+        else:
+            manager.installation_runtimes[binding].ready_event.set()
+        recovered.set()
+        await asyncio.Event().wait()
+
+    def backoff():
+        return (
+            manager.ops_metrics.shared_backoff_current_seconds
+            if shared
+            else manager.ops_metrics.dedicated_backoff_current_seconds
+        )
+
+    async def wait_for_pressure():
+        while not supervisor.done() and not backoff():
+            await asyncio.sleep(0)
+
+    monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+    monkeypatch.setattr(manager, "_launch_shared_worker", launch)
+    try:
+        await manager.apply_plugin_installation(
+            binding, artifact_package=package, execution_mode=mode
+        )
+        runtime = manager.installation_runtimes[binding]
+        supervisor = (runtime.shared_worker or runtime).launch_task
+        await asyncio.wait_for(wait_for_pressure(), 2)
+        assert not supervisor.done()
+        assert coordinator.snapshot()["tracked_circuits"] == 1
+        assert coordinator.snapshot()["active_launches"] == 0
+        assert attempts == 1
+        if not stop:
+            # Only the earlier key's rolling sample expires.
+            now += 2
+            await asyncio.wait_for(recovered.wait(), 2)
+            assert coordinator.snapshot()["restart_failures_total"] == 2
+            assert coordinator.snapshot()["tracked_circuits"] == 1
+            assert attempts == 2
+        await manager.apply_plugin_installation(
+            binding, enabled=False, execution_mode=mode
+        )
+        assert supervisor.done() and backoff() == 0
+        assert coordinator.snapshot()["active_launches"] == 0
+        assert attempts == (1 if stop else 2)
+    finally:
+        await manager.shutdown_all_plugins()
+
+
 async def test_first_installation_launches_are_globally_bounded(
     tmp_path,
     monkeypatch,

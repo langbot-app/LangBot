@@ -89,6 +89,7 @@ from langbot_plugin.runtime.plugin.worker_launcher import (
 )
 from langbot_plugin.runtime.plugin.restart_coordinator import (
     PluginRestartCoordinator,
+    RestartCircuitCapacityError,
     RestartPermit,
 )
 
@@ -1609,6 +1610,33 @@ class PluginManager:
             else None
         )
 
+    async def _record_worker_failure(
+        self, permit: RestartPermit, *, shared: bool
+    ) -> None:
+        """Keep supervision alive without launching past an unrecorded failure."""
+        delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
+        warned = False
+        while True:
+            try:
+                await permit.record_failure()
+                return
+            except RestartCircuitCapacityError:
+                # The launch slot has already been released. Wait outside the
+                # coordinator lock so active probes can free their records.
+                if not warned:
+                    logger.warning(
+                        "Plugin restart circuit capacity reached; delaying retry"
+                    )
+                    warned = True
+            if self._is_closing():
+                return
+            wait = delay * random.uniform(0.8, 1.2)
+            with self.ops_metrics.restart_backoff(wait, shared=shared):
+                await asyncio.sleep(wait)
+            if self._is_closing():
+                return
+            delay = min(delay * 2, _PLUGIN_RESTART_MAX_DELAY_SEC)
+
     async def _supervise_shared_worker(self, worker: SharedPluginWorkerRuntime) -> None:
         """Restart one digest worker while any attached slot remains desired."""
 
@@ -1653,10 +1681,10 @@ class PluginManager:
                 if permit is not None:
                     await permit.abandon()
                 return
-            await permit.record_failure()
+            uptime = asyncio.get_running_loop().time() - started_at
+            await self._record_worker_failure(permit, shared=True)
             if self._is_closing():
                 return
-            uptime = asyncio.get_running_loop().time() - started_at
             if uptime >= _PLUGIN_STABLE_WINDOW_SEC:
                 delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
                 consecutive_failures = 0
@@ -2104,10 +2132,10 @@ class PluginManager:
                     await permit.abandon()
                 return
 
-            await permit.record_failure()
+            uptime = asyncio.get_running_loop().time() - started_at
+            await self._record_worker_failure(permit, shared=False)
             if self._is_closing():
                 return
-            uptime = asyncio.get_running_loop().time() - started_at
             if uptime >= _PLUGIN_STABLE_WINDOW_SEC:
                 delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
                 consecutive_failures = 0
