@@ -84,7 +84,11 @@ def make_ap(*, bindings, answer='Good morning!', policy=None, bot_enabled=True, 
     async def run(event, binding, bound_plugins=None, adapter_context=None):
         runs.append((event, binding, adapter_context))
         await adapter_context['_result_observer']({'type': 'run.started', 'run_id': 'agent-run-1'})
-        yield provider_message.Message(role='assistant', content=answer)
+        if isinstance(answer, list):
+            for item in answer:
+                yield item
+        else:
+            yield provider_message.Message(role='assistant', content=answer)
 
     async def get_bot(context, bot_uuid, include_secret=False):
         return {'uuid': 'bot-1', 'name': 'Bot', 'enable': bot_enabled} if bot_uuid == 'bot-1' else None
@@ -327,6 +331,21 @@ async def test_no_reply_completes_without_delivery(answer, transcripts):
     result = await ConversationScheduledExecutor(ap).execute(context(action()))
     assert result.status == 'completed' and result.status_reason == 'agent_skipped'
     assert not ap.sent and not ap.monitoring and not transcripts
+
+
+@pytest.mark.asyncio
+async def test_streamed_answer_without_completed_message_is_delivered(transcripts):
+    # External Runners (DifyAgent etc.) stream cumulative snapshots and never send message.completed.
+    chunks = [
+        provider_message.MessageChunk(role='assistant', content='Good', all_content='Good'),
+        provider_message.MessageChunk(
+            role='assistant', content='Good morning!', all_content='Good morning!', is_final=True
+        ),
+    ]
+    ap = make_ap(bindings=[route('agent', 'agent-1')], answer=chunks)
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+    assert result.status == 'completed' and result.status_reason != 'agent_skipped', result
+    assert ap.sent == [('bot-1', 'group', 'g1', [{'type': 'Plain', 'text': 'Good morning!'}])]
 
 
 @pytest.mark.asyncio

@@ -47,19 +47,25 @@ class _Skip(Exception):
         self.bucket = bucket
 
 
+def _text(content: typing.Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return ''.join(getattr(part, 'text', '') or '' for part in content if getattr(part, 'type', '') == 'text')
+    return ''
+
+
 def _final_text(items: list[typing.Any]) -> str:
     """The last complete assistant answer of a run."""
     for item in reversed(items):
         if isinstance(item, provider_message.MessageChunk):
             continue
         if isinstance(item, provider_message.Message) and item.role == 'assistant' and not item.tool_calls:
-            content = item.content
-            if isinstance(content, str):
-                return content
-            if isinstance(content, list):
-                return ''.join(
-                    getattr(part, 'text', '') or '' for part in content if getattr(part, 'type', '') == 'text'
-                )
+            return _text(item.content)
+    # Streaming Runners may only send cumulative deltas, never message.completed.
+    for item in reversed(items):
+        if isinstance(item, provider_message.MessageChunk) and item.role == 'assistant' and not item.tool_calls:
+            return item.all_content if item.all_content is not None else _text(item.content)
     return ''
 
 
