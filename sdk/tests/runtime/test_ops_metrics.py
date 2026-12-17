@@ -100,16 +100,14 @@ def test_snapshot_exposes_only_aggregate_fields():
 def test_backoff_helpers_track_current_and_total():
     metrics = ops_metrics.RuntimeOpsMetrics()
 
-    metrics.record_shared_backoff(2.5)
-    metrics.record_shared_backoff(1.5)
-    metrics.record_dedicated_backoff(-3.0)
-
-    assert metrics.shared_backoff_current_seconds == 1.5
+    with metrics.restart_backoff(2.5, shared=True):
+        with metrics.restart_backoff(1.5, shared=True):
+            assert metrics.shared_backoff_current_seconds == 1.5
+        with metrics.restart_backoff(-3.0, shared=False):
+            assert metrics.shared_backoff_current_seconds == 2.5
+            assert metrics.dedicated_backoff_current_seconds == 0.0
     assert metrics.shared_backoff_total_seconds == 4.0
     assert metrics.dedicated_backoff_current_seconds == 0.0
     assert metrics.dedicated_backoff_total_seconds == 0.0
-
-    metrics.clear_shared_backoff()
-    metrics.clear_dedicated_backoff()
 
     assert metrics.shared_backoff_current_seconds == 0.0

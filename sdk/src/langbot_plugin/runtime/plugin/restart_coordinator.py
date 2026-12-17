@@ -221,8 +221,10 @@ class PluginRestartCoordinator:
         self._active_launches -= 1
         semaphore.release()
 
-    async def acquire(self, installation_key: str = "__global__") -> RestartPermit:
-        """Wait for one launch slot and any active circuit-breaker gate."""
+    async def acquire(
+        self, installation_key: str = "__global__", *, is_restart: bool = True
+    ) -> RestartPermit:
+        """Gate all launches, counting only retries as restart attempts."""
 
         launch_semaphore = self._require_launch_configuration()
         gate_waiter_semaphore = self._require_gate_waiter_configuration()
@@ -270,37 +272,20 @@ class PluginRestartCoordinator:
                     now = self._clock()
                     self._reap_inactive_circuits_locked(now)
                     circuit = self._circuits.get(installation_key)
-                    if circuit is None:
-                        self._restart_attempts_total += 1
-                        self._active_launches += 1
-                        launch_slot_owned = False
-                        return RestartPermit(
-                            self,
-                            installation_key=installation_key,
-                            is_half_open_probe=False,
-                        )
-                    self._trim_failures(circuit, now)
-                    if circuit.open_until > now:
-                        continue
-                    elif circuit.open_until > 0 and circuit.half_open_probe_inflight:
-                        continue
-                    elif circuit.open_until > 0:
+                    is_probe = False
+                    if circuit is not None and circuit.open_until > 0:
+                        if circuit.open_until > now or circuit.half_open_probe_inflight:
+                            continue
                         circuit.half_open_probe_inflight = True
+                        is_probe = True
+                    if is_restart:
                         self._restart_attempts_total += 1
-                        self._active_launches += 1
-                        launch_slot_owned = False
-                        return RestartPermit(
-                            self,
-                            installation_key=installation_key,
-                            is_half_open_probe=True,
-                        )
-                    self._restart_attempts_total += 1
                     self._active_launches += 1
                     launch_slot_owned = False
                     return RestartPermit(
                         self,
                         installation_key=installation_key,
-                        is_half_open_probe=False,
+                        is_half_open_probe=is_probe,
                     )
             finally:
                 if launch_slot_owned:

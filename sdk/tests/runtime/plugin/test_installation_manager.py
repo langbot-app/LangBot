@@ -844,7 +844,8 @@ async def test_shared_worker_supervisor_abandons_permit_when_runtime_closes_afte
 
     permit = Permit()
 
-    async def acquire(_key):
+    async def acquire(_key, *, is_restart):
+        assert not is_restart
         manager.context.closing = True
         return permit
 
@@ -882,7 +883,8 @@ async def test_shared_worker_supervisor_stops_after_recording_failure_during_clo
 
     permit = Permit()
 
-    async def acquire(_key):
+    async def acquire(_key, *, is_restart):
+        assert not is_restart
         return permit
 
     async def run_attempt(_worker, _permit):
@@ -2392,11 +2394,58 @@ async def test_installation_supervisor_restarts_crashed_enabled_worker(
     assert runtime.launch_task in manager.plugin_run_tasks
     assert manager.restart_coordinator.snapshot()["active_launches"] == 0
     assert manager.restart_coordinator.snapshot()["restart_failures_total"] == 1
+    assert manager.restart_coordinator.snapshot()["restart_attempts_total"] == 1
 
     await manager._stop_installation_worker(runtime)
 
     assert runtime.launch_task is None
     assert manager.plugin_run_tasks == []
+
+
+@pytest.mark.parametrize("stop_newest", [True, False])
+async def test_stopping_dedicated_workers_restores_the_latest_active_backoff(
+    tmp_path, monkeypatch, stop_newest
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+
+    async def launch(_candidate):
+        raise RuntimeError("worker crashed before ready")
+
+    monkeypatch.setattr(manager, "launch_plugin_installation", launch)
+    monkeypatch.setattr(manager_module, "_PLUGIN_RESTART_INITIAL_DELAY_SEC", 60.0)
+    jitter = iter([0.8, 1.2])
+    monkeypatch.setattr(manager_module.random, "uniform", lambda *_: next(jitter))
+
+    async def start_crashing_worker(name, failures):
+        binding = _binding(name, digest, workspace_uuid=name)
+        await manager.apply_plugin_installation(
+            binding, artifact_package=package, enabled=False
+        )
+        runtime = manager.installation_runtimes[binding]
+        runtime.enabled = True
+        manager._schedule_installation_worker(runtime)
+        while (
+            manager.restart_coordinator.snapshot()["restart_failures_total"] < failures
+        ):
+            await asyncio.sleep(0)
+        return runtime
+
+    def backoff():
+        return context.get_runtime_resource_stats()["restart_backoff"]
+
+    first = await asyncio.wait_for(start_crashing_worker("first", 1), timeout=1)
+    second = await asyncio.wait_for(start_crashing_worker("second", 2), timeout=1)
+    try:
+        assert backoff()["dedicated_current_seconds"] == 72.0
+        await manager._stop_installation_worker(second if stop_newest else first)
+        assert backoff()["dedicated_current_seconds"] == (48.0 if stop_newest else 72.0)
+    finally:
+        await manager._stop_installation_worker(first)
+        await manager._stop_installation_worker(second)
+    assert backoff()["dedicated_current_seconds"] == 0
+    assert backoff()["dedicated_total_seconds"] == 120.0
 
 
 async def test_installation_worker_ready_timeout_cancels_hung_process(
@@ -2609,7 +2658,9 @@ async def test_shared_worker_ready_timeout_cancels_hung_controller_and_records_f
     assert manager.restart_coordinator.snapshot()["active_launches"] == 0
     assert manager.installation_runtimes[binding].state == "failed"
     assert "did not register" in manager.installation_runtimes[binding].error_message
+    assert manager.ops_metrics.shared_backoff_current_seconds > 0
     await manager._stop_shared_worker(worker)
+    assert manager.ops_metrics.shared_backoff_current_seconds == 0
 
 
 async def test_shared_watchdog_failure_cleans_attempt_and_counts_recovery(
@@ -2896,6 +2947,7 @@ async def test_shared_worker_manager_restart_reattaches_every_current_slot(
         binding_b.installation_uuid,
     }
     assert manager.restart_coordinator.snapshot()["restart_failures_total"] == 1
+    assert manager.restart_coordinator.snapshot()["restart_attempts_total"] == 1
 
 
 async def test_first_installation_launches_are_globally_bounded(
@@ -2944,6 +2996,7 @@ async def test_first_installation_launches_are_globally_bounded(
     assert started == ["installation-a", "installation-b"]
     await manager._stop_installation_worker(first_runtime)
     await manager._stop_installation_worker(second_runtime)
+    assert manager.restart_coordinator.snapshot()["restart_attempts_total"] == 0
 
 
 async def test_unrelated_artifact_publications_do_not_block_each_other(
@@ -3514,7 +3567,8 @@ async def test_shutdown_fences_installation_stdio_and_skips_restart(
 
     permit = Permit()
 
-    async def acquire(_installation_uuid):
+    async def acquire(_installation_uuid, *, is_restart):
+        assert not is_restart
         permit_acquired.set()
         return permit
 
