@@ -240,6 +240,23 @@ test('layout still centers a large merge when its subtree has clear space', () =
   assert.equal(x['merge-0'], 160);
 });
 
+test('layout tightens gutters for large workflows', () => {
+  const nodes = [
+    start('root', { type: 'message' }),
+    ...Array.from({ length: 39 }, (_, index) =>
+      step(`branch-${index}`, 'reply', { text: 'x' }),
+    ),
+  ];
+  const edges = nodes.slice(1).map((node) => ({ from: 'root', to: node.id }));
+  const placed = layout({ nodes, edges });
+  const xs = placed.nodes
+    .slice(1)
+    .map((node) => node.position.x)
+    .sort((left, right) => left - right);
+  assert.ok(xs.length >= 2);
+  assert.equal(xs[1] - xs[0], NODE_WIDTH + 24);
+});
+
 /** Cards of a column, and a wire between two of them. */
 const column = (tops, x = 0, height = 120) =>
   tops.map((top) => ({ left: x, right: x + 264, top, bottom: top + height }));

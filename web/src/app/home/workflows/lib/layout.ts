@@ -21,6 +21,10 @@ function estimate(graph: WorkflowGraph, id: string) {
 /** Tidy top-down layout: one column group per start, merges below all parents. */
 export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   const height = (id: string) => sizes[id] ?? estimate(graph, id);
+  // Dense graphs benefit from smaller gutters: cards stay legible while the
+  // total footprint and long connector runs shrink substantially.
+  const gapX = graph.nodes.length >= 40 ? 24 : GAP_X;
+  const gapY = graph.nodes.length >= 40 ? 40 : GAP_Y;
   const children = (id: string) => {
     const step = stepById(graph, id)!;
     const order =
@@ -66,7 +70,7 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
       NODE_WIDTH,
       owned
         .get(id)!
-        .reduce((sum, child, i) => sum + width(child) + (i ? GAP_X : 0), 0),
+        .reduce((sum, child, i) => sum + width(child) + (i ? gapX : 0), 0),
     );
   const x = new Map<string, number>();
   const placeX = (id: string, left: number) => {
@@ -74,19 +78,19 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
     x.set(id, left + span / 2 - NODE_WIDTH / 2);
     const own = owned.get(id)!;
     const inner = own.reduce(
-      (sum, child, i) => sum + width(child) + (i ? GAP_X : 0),
+      (sum, child, i) => sum + width(child) + (i ? gapX : 0),
       0,
     );
     let cursor = left + (span - inner) / 2;
     for (const child of own) {
       placeX(child, cursor);
-      cursor += width(child) + GAP_X;
+      cursor += width(child) + gapX;
     }
   };
   let left = 0;
   for (const id of roots) {
     placeX(id, left);
-    left += width(id) + GAP_X;
+    left += width(id) + gapX;
   }
 
   const y = new Map<string, number>();
@@ -98,7 +102,7 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
       0,
       ...parents(id).map(
         (parent) =>
-          placeY(parent, new Set([...trail, id])) + height(parent) + GAP_Y,
+          placeY(parent, new Set([...trail, id])) + height(parent) + gapY,
       ),
     );
     y.set(id, value);
@@ -116,7 +120,7 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
       (other) =>
         other.id !== id &&
         !moving.has(other.id) &&
-        Math.abs(x.get(other.id)! - candidate) < NODE_WIDTH + GAP_X / 2 &&
+        Math.abs(x.get(other.id)! - candidate) < NODE_WIDTH + gapX / 2 &&
         y.get(other.id)! < y.get(id)! + height(id) &&
         y.get(id)! < y.get(other.id)! + height(other.id),
     );
