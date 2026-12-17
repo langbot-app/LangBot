@@ -238,6 +238,43 @@ async def test_waiting_restore_renews_its_guard(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('committed', [False, True])
+async def test_restore_completion_error_compensates_only_before_commit(tmp_path, committed):
+    async with idle_workspace(tmp_path) as (app, execution, sessions, _, old):
+        scope = execution.workspace_uuid
+        assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
+        transaction = app.persistence_mgr.tenant_uow
+        error = RuntimeError('completion transaction failed')
+        app.plugin_connector._synchronize_workspace.reset_mock()
+
+        @asynccontextmanager
+        async def fail_completion(workspace):
+            app.persistence_mgr.tenant_uow = transaction
+            async with transaction(workspace) as uow:
+                yield uow
+                if not committed:
+                    raise error
+            # Closing a session can fail after the transaction is durable.
+            raise error
+
+        async def on_ready(*args):
+            app.persistence_mgr.tenant_uow = fail_completion
+
+        app.plugin_connector._wait_for_installed_plugin_ready.side_effect = on_ready
+        with pytest.raises(RuntimeError) as raised:
+            await tombstone.restore(app, execution)
+        assert raised.value is error
+        assert await tombstone.tombstoned_count(app, scope) == (0 if committed else 2)
+        assert app.plugin_connector._synchronize_workspace.await_count == (1 if committed else 2)
+        info = await tombstone.info(app, scope)
+        assert (info['notice_at'] is None) == committed
+        assert (info['policy']['last_active_at'] != old.isoformat() + 'Z') == committed
+        async with sessions.begin() as session:
+            guard = sa.select(WorkspaceMetadata.key).where(WorkspaceMetadata.key.startswith(RESTORING_PREFIX))
+            assert await session.scalar(guard) is None
+
+
+@pytest.mark.asyncio
 async def test_failed_rollback_sync_preserves_cancellation(tmp_path):
     async with idle_workspace(tmp_path) as (app, execution, _, _, _):
         assert await tombstone.sweep_one(app, execution, dry_run=False) == 2

@@ -10,7 +10,15 @@ from ..entity.persistence.mcp import MCPServer
 from ..entity.persistence.operation_log import WorkspaceOperationLog
 from ..entity.persistence.plugin import PluginSetting as Setting
 from ..entity.persistence.workspace import Workspace
-from ..persistence.plugin_idle import NOTICE, RESTORED, RESTORING_PREFIX, active_at, sweep_blocked, update_restore_guard
+from ..persistence.plugin_idle import (
+    NOTICE,
+    RESTORED,
+    RESTORING_PREFIX,
+    active_at,
+    release_restore_guard,
+    sweep_blocked,
+    update_restore_guard,
+)
 from ..workspace.errors import ExtensionLimitReachedError
 from ..persistence.workspace_metadata import (
     delete_workspace_metadata,
@@ -150,6 +158,7 @@ async def sweep_one(ap, execution, *, dry_run):
             await uow.session.scalars(
                 sa.select(Setting)
                 .where(Setting.workspace_uuid == scope, Setting.tombstoned_at.is_(None))
+                .order_by(Setting.plugin_author, Setting.plugin_name)
                 .with_for_update()
             )
         ).all()
@@ -275,7 +284,12 @@ async def _restore(ap, execution, target=None):
     async with ap.persistence_mgr.tenant_uow(scope) as uow:
         await workspace_row(uow, scope)
         rows = (
-            await uow.session.scalars(sa.select(Setting).where(Setting.workspace_uuid == scope).with_for_update())
+            await uow.session.scalars(
+                sa.select(Setting)
+                .where(Setting.workspace_uuid == scope)
+                .order_by(Setting.plugin_author, Setting.plugin_name)
+                .with_for_update()
+            )
         ).all()
         selected = [
             row
@@ -331,13 +345,25 @@ async def _restore(ap, execution, target=None):
             await asyncio.gather(renewal, return_exceptions=True)
         renewal.result()
         async with ap.persistence_mgr.tenant_uow(scope) as uow:
-            await update_restore_guard(uow, scope, guard)
+            if not await release_restore_guard(uow, scope, guard):
+                raise RuntimeError('Plugin restore guard was lost during startup')
             await upsert_workspace_metadata(
                 uow, scope, RESTORED, datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
             )
     except (Exception, asyncio.CancelledError) as exc:
         async with ap.persistence_mgr.tenant_uow(scope) as uow:
             await workspace_row(uow, scope)
+            # Match the sweep's installation-before-guard lock order. A close
+            # error can follow a successful commit, or a sweep can reclaim a
+            # stalled restore. Neither outcome is ours to undo.
+            await uow.execute(
+                sa.select(Setting.installation_uuid)
+                .where(Setting.workspace_uuid == scope, Setting.installation_uuid.in_([row[0] for row in restoring]))
+                .order_by(Setting.plugin_author, Setting.plugin_name)
+                .with_for_update()
+            )
+            if not await release_restore_guard(uow, scope, guard):
+                raise
             for installation, revision, _, _, _, timestamp, reason, days in restoring:
                 result = await uow.execute(
                     sa.update(Setting)
@@ -356,8 +382,6 @@ async def _restore(ap, execution, target=None):
                 )
                 if result.rowcount:
                     await upsert_workspace_metadata(uow, scope, NOTICE, timestamp.isoformat() + 'Z')
-            # Match the sweep's installation-before-guard lock order.
-            await delete_workspace_metadata(uow, scope, [guard])
         try:
             await ap.plugin_connector._synchronize_workspace(execution)
         except Exception as cleanup_error:

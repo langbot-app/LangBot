@@ -29,10 +29,19 @@ async def active_at(uow, scope, *, lock=False):
     return datetime.datetime.fromisoformat(value) if value else None
 
 
-async def update_restore_guard(uow, scope, key, *, expires=None):
-    """Renew or finish only an existing restore. A sweep may have reclaimed it."""
-    statement = sa.delete(Metadata) if expires is None else sa.update(Metadata).values(value=expires.isoformat())
-    result = await uow.execute(statement.where(Metadata.workspace_uuid == scope, Metadata.key == key))
+async def release_restore_guard(uow, scope, key) -> bool:
+    """Claim the right to finalize or compensate this specific restore."""
+    result = await uow.execute(sa.delete(Metadata).where(Metadata.workspace_uuid == scope, Metadata.key == key))
+    return result.rowcount == 1
+
+
+async def update_restore_guard(uow, scope, key, *, expires):
+    """Renew only an existing restore. A sweep may have reclaimed it."""
+    result = await uow.execute(
+        sa.update(Metadata)
+        .where(Metadata.workspace_uuid == scope, Metadata.key == key)
+        .values(value=expires.isoformat())
+    )
     if result.rowcount != 1:
         raise RuntimeError('Plugin restore guard was lost during startup')
 
