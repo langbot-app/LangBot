@@ -4,7 +4,7 @@
 
 A Chat (formerly Pipeline) defines how AI handles and answers messages: which runner, model and prompt to use, and which plugin tools, MCP servers and skills the AI may call. In a bot's event routing, hand "message received" to a Chat; one Chat can be used by several bots.
 LangBot automatically creates a default Chat when first started. A new bot routes its messages to the default Chat. When you create the first model, it becomes the default Chat's model.
-Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (long text, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See Bots. The plugin list in a Chat only controls which plugin tools the AI may call.
+Trigger settings (group response rules, access control, ignore rules, message aggregation), safety (content filter, rate limit) and general output (message conversion, forced delay, @sender, quote, exception notices) have moved to the bot's "Message policy", and plugin commands and event listeners are now enabled on the bot. See Bots. The plugin list in a Chat only controls which plugin tools the AI may call.
 You can create multiple Chats for different bots to adapt to different scenarios.
 A Chat can be configured with the following features:
 

@@ -35,6 +35,13 @@
     "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/RAGFlowConnector"
   },
   {
+    "id": "langbot-team/WeKnoraConnector",
+    "version": "0.1.0",
+    "category": "KnowledgeEngine",
+    "path": "KnowledgeEngine/WeKnoraConnector",
+    "repository": "https://github.com/langbot-app/LangBot/tree/master/plugins/KnowledgeEngine/WeKnoraConnector"
+  },
+  {
     "id": "langbot-team/LocalAgent",
     "version": "0.2.22",
     "category": "Runner",

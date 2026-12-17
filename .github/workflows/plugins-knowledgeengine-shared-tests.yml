@@ -58,6 +58,9 @@ jobs:
           .venv/bin/python -c 'from importlib.metadata import version; assert version("langbot-plugin") == "0.7.4"'
       - name: Behavioral regressions (fake Host and HTTP provider)
         run: .venv/bin/python -m pytest KnowledgeEngine/certification-tests -q
+      - name: WeKnora connector regressions
+        working-directory: plugins/KnowledgeEngine/WeKnoraConnector
+        run: ../../.venv/bin/python -m pytest tests -q
       - name: Install LangRAG released SDK in isolation
         run: |
           uv venv "$RUNNER_TEMP/langrag-released"

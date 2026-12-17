@@ -52,6 +52,8 @@ Click a start to set its trigger:
 | Webhook | Another system `POST`s a JSON object to the generated URL; it is the "Request body" output of this start. The URL contains a secret, so keep it private. |
 
 ## Steps
+Use `convert` with `mode: text_image` or `html` and an `input` expression. In a reply or send step, set an image part's `ref` to `{{ card.image }}` (where `card` is the conversion step ID). The optional Jinja template receives `content`, `content_html`, `data`, `time`, `bot_name` and `sender_name`. HTML runs without JavaScript or network resources.
+Raw HTML is not split: at scale 1 a size rejection gives the `convert` step the original text and `code: too_large`; `render.html` returns a 413 error. Message conversion / Rendering service.
 | Group | Step | Use |
 | --- | --- | --- |
 | AI | Agent | An AI that thinks and uses tools and knowledge, set up like on the Agent page: how it runs, model, prompt, tools, knowledge. Its answer can go straight to the user (with streaming) or only to later steps, and it can answer as separate fields |
@@ -119,6 +121,7 @@ Messages one person sends in one chat are handled one after another.
 
 ## Test runs and run history
 - **Test run** uses the steps currently on the canvas, including unsaved changes. Replies only show there and are not sent to any bot. Steps that ran turn green with their duration, skipped branches turn gray, and clicking a step shows its input and output.
+- At an **Ask a question** step, the test run pane shows its buttons or form and waits for your answer, then goes on; no answer in time takes "Other". You can't send a new message while it waits, and **Clear** stops the run.
 - Messages of one test conversation belong together: remembered values and chat history carry over until you press **Clear**. Nothing outside changes by default: requests other than GET and tools are simulated unless you turn on **Really send requests and use tools**.
 - With several starts, choose where to start: type text for messages and commands, edit the sample data for events, or fill in the request body for webhooks. As in Agent debugging, bot actions are simulated and never reach a platform.
 - The **Runs** tab lists every run with each step's input, output and errors.

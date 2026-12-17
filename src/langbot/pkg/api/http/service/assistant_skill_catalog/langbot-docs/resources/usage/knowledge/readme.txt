@@ -3,7 +3,7 @@
 > Build RAG knowledge bases in LangBot. Give your AI bot document retrieval and grounded answers across messaging platforms.
 
 LangBot natively supports RAG (Retrieval-Augmented Generation). You can create a knowledge base and bind it to a Chat, allowing the Chat to answer questions based on the contents of the knowledge base.
-Knowledge bases are powered by Knowledge Engine plugins, with different Knowledge Engines providing different indexing and retrieval strategies. You can find available Knowledge Engine plugins in the Plugin Marketplace (https://space.langbot.app/market).
+Knowledge bases are powered by Knowledge Engine plugins, with different Knowledge Engines providing different indexing and retrieval strategies. You can find available Knowledge Engine plugins in the Plugin Marketplace (https://space.langbot.app/market). Besides the built-in LangRAG, connector plugins let you use existing knowledge bases on RAGFlow, Dify, FastGPT and WeKnora; for WeKnora setup, see Using WeKnora with LangBot.
 
 ## Creating a Knowledge Base
 On the knowledge base page, click the `Create Knowledge Base` button:

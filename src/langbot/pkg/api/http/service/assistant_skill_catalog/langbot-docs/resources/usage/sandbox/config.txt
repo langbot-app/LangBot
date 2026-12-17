@@ -1,8 +1,8 @@
 # Sandbox Configuration
 
-> Configure LangBot Box Runtime with Docker, nsjail, E2B, or the explicitly enabled non-isolated Host backend.
+> Configure LangBot Box Runtime with Docker, nsjail, E2B, OpenSandbox, or the explicitly enabled non-isolated Host backend.
 
-Box settings are owned by the LangBot main process; Box Runtime performs the actual execution. For most deployments, you only need to choose a backend, set the workspace directory, and pick a security profile. Docker, nsjail, and E2B provide sandbox environments; the Host backend runs commands directly on the Box Runtime host.
+Box settings are owned by the LangBot main process; Box Runtime performs the actual execution. For most deployments, you only need to choose a backend, set the workspace directory, and pick a security profile. Docker, nsjail, E2B, and OpenSandbox provide sandbox environments; the Host backend runs commands directly on the Box Runtime host.
 All `box.*` settings on this page live in `data/config.yaml`. See System Environment Settings for the file's location and how it's loaded.
 
 ## Recommended Configuration
@@ -36,6 +36,7 @@ Box can run in **local containers**, in a **cloud sandbox**, or as a **process o
 | `local` (default) | Local containers | Auto-pick from Docker / Nsjail (Docker preferred) |
 | `docker` | Local containers | Force Docker; requires the Docker daemon |
 | `nsjail` | Local containers | Force Nsjail (Linux only); no custom image support |
+| `opensandbox` | OpenSandbox | Use ephemeral sessions, remote snapshots or single-host Docker volumes |
 | `e2b` | Cloud | Use E2B (https://e2b.dev) cloud sandbox; requires API key |
 | `host` | Box Runtime host | Start local processes with the Box Runtime user's permissions; requires POSIX and `sh` |
 `local` is shorthand for "auto-pick", not a fourth backend sitting next to `docker`/`nsjail`. It only tries Docker and Nsjail and **never auto-selects `host`**. Local backends use workspace settings from `box.local.*`; the cloud backend uses `box.e2b.*`.
@@ -100,6 +101,61 @@ Can be set in config.yaml or via the `BOX__DEFAULT_MEMORY_MB` environment variab
 |---------|---------|-------|
 | `docker.cpu_limit_enabled` | `true` | Docker backend only. When `false`, sandbox containers start without `--cpus`; `--memory` and `--pids-limit` still apply. |
 
+## OpenSandbox
+Start an OpenSandbox service (https://open-sandbox.ai/getting-started/) with API key authentication. Use a trusted Linux image with Bash, Python 3 and a root bootstrap user. Commands run as UID 65534.
+Install the extra and set these variables in the **Box Runtime** environment. The key file contains the plain API key and should be readable only by the service account. When Core launches Box locally, set the variables before starting Core.
+```bash
+uv sync --extra opensandbox
+export LANGBOT_OPENSANDBOX_URL=http://127.0.0.1:8080
+export LANGBOT_OPENSANDBOX_API_KEY_FILE=/run/secrets/opensandbox-key
+export LANGBOT_OPENSANDBOX_IMAGE=python:3.12-slim-trixie
+```
+For a source deployment run `uv run --extra opensandbox main.py`. For a standalone worker run `uv run --extra opensandbox lbp box` in `sdk/`, configure `box.runtime.endpoint` in Core and give both processes the same strong random `LANGBOT_BOX_CONTROL_TOKEN`. Restrict access and encrypt cross-host connections.
+- **Box on the OpenSandbox host**. Core only connects to Box. Keep the service and execution ports on loopback. Inside a container, loopback refers to the container itself.
+- **Box on another host**. Box needs access to the service and the execution endpoints it returns. Listing may succeed even if execution is unreachable. Test connection in the workspace execution settings creates, runs and removes a temporary sandbox. Refresh and save only perform read-only checks.
+Merge these keys into Core's `data/config.yaml`. Omit `workspace_storage` and `agent_workspaces` for disposable sessions, or just `agent_workspaces` for assistant-only persistence. For durable workspaces also enable one storage mode below.
+```yaml
+box:
+  backend: opensandbox
+  opensandbox:
+    allow_writable_rootfs: true
+  local:
+    profile: default
+  workspace_storage:
+    provider: opensandbox
+  agent_workspaces:
+    enabled: true
+    max_directories: 32
+    retention_days: 30
+```
+`allow_writable_rootfs` only applies to OpenSandbox. Existing `network_extended` configurations still work. Requests requiring a read-only root or workspace fail closed. Workspace quotas are checked before and after commands. Set PID limits on the server. Live sessions cannot move between providers.
+
+### Managed Cloud sessions
+Self-hosted OpenSandbox sessions do not generate platform charges. On a deployment that offers managed OpenSandbox, the workspace shows its resource size, price, minimum charge and minimum balance. Charges apply to the current workspace owner. If the workspace used its own E2B credentials, select and save the platform sandbox in workspace settings to confirm the switch. Until then, paid sessions are blocked and the previous credentials stay saved. Paused time is excluded. Managed sessions use the operator's image with networking disabled and a writable, temporary workspace. They require whole vCPUs and confirmed memory limits. Self-hosted volumes, snapshots and per-workspace provider profiles stay separate.
+For a Box container with the optional client, build with `docker build --target langbot-extra --build-arg LANGBOT_EXTRA=opensandbox .`. Cloud operators must also configure matching Space, Core and Box versions, a dedicated service account and grant enforcement. Installing the client alone leaves billing disabled.
+With `box.backend: opensandbox`, stdio MCP defaults to off. If an earlier configuration explicitly sets `mcp.stdio.enabled: true`, change it to `false` or set `MCP__STDIO__ENABLED=false`. Enabling this instance switch does not add managed process support to OpenSandbox. HTTP and SSE MCP servers and the local Core-to-Box stdio channel are unaffected.
+
+### Persistence and recovery
+Keep the Box data directory, instance identity and provider storage. Box assigns resources by trusted workspace and conversation. Reset and expiry remove resources after ownership verification.
+- **Remote snapshots**. Set `LANGBOT_OPENSANDBOX_STORAGE=snapshot` on Box. This mode was verified on OpenSandbox 1.3.1 with Docker. Box needs no Docker access. On release, Box pauses the sandbox and verifies a snapshot for later API restore. Docker snapshots retain the whole writable filesystem including `/tmp`. Process memory and external volumes are excluded. Keep secrets out of this filesystem. The container is released by default. Set `LANGBOT_OPENSANDBOX_PAUSE_SECONDS=60` to prefer resuming the paused container for 60 seconds. Paused containers can retain memory. Cancelled or timed-out commands cannot be resumed. A lost sandbox without a confirmed checkpoint requires manual reconciliation.
+- **Docker named volumes**. If Box and OpenSandbox share a Docker daemon, set `LANGBOT_OPENSANDBOX_DOCKER_VOLUMES=1` instead. Only `/workspace` survives. Trusted Box needs CLI access to manage volumes. Keep the Docker socket out of user sandboxes. The modes are mutually exclusive. Existing data does not migrate automatically.
+Keep projects and dependencies in `/workspace`, for example `python3 -m venv /workspace/.venv`. Export files before changing the service, image or network policy. CubeSandbox snapshots cannot be imported directly.
+
+### Network and workspace settings
+For outbound restrictions, deploy and verify dns+nft egress enforcement (https://open-sandbox.ai/guides/network-security) on the server. DNS filtering alone cannot block direct IP connections. Set `LANGBOT_OPENSANDBOX_EGRESS_MODE=dns+nft` on Box and `box.local.profile: offline` in Core. Box requests default deny and checks the returned policy before execution. Network interfaces remain attached.
+Operators can set `LANGBOT_OPENSANDBOX_WORKSPACES_FILE` on Box to a JSON file keyed by workspace UUID. Other workspaces use the default configuration. Verify egress separately for each service and omit `egress_mode` if unsupported. Restart Box after changes. Keep keys out of `box.local.env` and Runner configuration.
+```json
+{
+  "WORKSPACE_UUID": {
+    "url": "https://sandbox.example.com",
+    "api_key_file": "/run/secrets/workspace-key",
+    "image": "python:3.12-slim-trixie",
+    "egress_mode": "dns+nft"
+  }
+}
+```
+Use `box_provider` logs for lifecycle durations and outcomes. Set `LANGBOT_OPENSANDBOX_METRICS=1` for an asynchronous CPU and memory sample after launch. Samples are for diagnostics only.
+
 ## Cloud Backend Configuration (box.e2b.*)
 Configure after setting `backend: 'e2b'`:
 | Setting | Default | Notes |
@@ -110,9 +166,8 @@ Configure after setting `backend: 'e2b'`:
 | `e2b.template` | empty | Default E2B template ID |
 The read-only template check uses E2B build statuses or the template status returned by CubeSandbox. It does not create a sandbox.
 E2B doesn't need Docker or Nsjail on the host — every execution goes through the remote sandbox.
-In LangBot Cloud, open **Execution environment** in Workspace settings and select E2B. If the platform offers a managed sandbox, choose a credential source, save, then acquire the global Box again.
-- **Platform sandbox** uses platform credentials and has no internet access. **Test connection** checks connectivity without creating a sandbox or charging credits. Switching to this option keeps your saved E2B credentials.
-- **Custom E2B (BYO)** uses your API key and public HTTPS endpoints. The API and sandbox proxy default to `https://api.e2b.app` and `https://sandbox.e2b.app`. You can use compatible services such as CubeSandbox. Re-enter the key when changing endpoints. **Test connection** creates a temporary sandbox and runs a command, which may incur provider charges. Network access follows `box.local.profile`, with internet access enabled in the `default` profile.
+In Cloud, open **Execution environment** in workspace settings. Select **OpenSandbox** to confirm use of paid platform compute. To use your own E2B account instead, select **E2B** and save your API key. E2B usage is billed by your provider, not by LangBot. Workspace session limits still apply.
+Operators enable BYO with `box.admission.workspace_backends: [e2b]`. Both E2B endpoints must use HTTPS on port 443 and match `workspace_e2b_allowed_hosts` (default: `api.e2b.app` and `*.e2b.app`). Other endpoints require operator approval. Re-enter the key when changing endpoints.
 
 ### Command timeout
 Open **Workspace settings → Execution environment** and expand the workspace limits. When **Command timeout (seconds)** is editable, enter a whole number from 1 to the displayed maximum. Clear the field and save to inherit the default. With a 45-second workspace limit, a command requesting 180 seconds gets 45 seconds and one requesting 8 seconds still gets 8.
@@ -122,7 +177,8 @@ The Cloud policy `box.admission.max_timeout_sec` defaults to 120 seconds. The se
 Before starting a platform sandbox, LangBot checks the Workspace owner's current Space credit balance. A launch is blocked if the balance is below the minimum or cannot be verified. You can still export results from an already bound session.
 Box reclaims a standard platform sandbox after 300 idle seconds by default. Unrelated chat messages do not extend this timer. The provider has a later fallback deadline. Paused time is excluded from billing. If the original sandbox has expired, a new run can acquire an empty sandbox. A run bound to the old sandbox will never switch automatically or replay commands. Export files you want to keep before the sandbox expires.
 If the provider cannot confirm the requested CPU and memory at startup, the session generates no sandbox usage charges.
-Space charges the owner for CPU and memory per second of runtime. The execution environment panel shows the configured resources, estimated rate and minimum duration. The default allocation is 2 GiB per vCPU. The minimum duration applies only to the first billing window of each session. Later windows use elapsed seconds. BYO and self-hosted open-source deployments do not incur Space sandbox charges.
+Space charges the owner for CPU and memory per second of runtime. The execution environment panel shows the configured resources, estimated rate and minimum duration. The default allocation is 2 GiB per vCPU. Managed E2B applies the minimum to the first window. Managed OpenSandbox applies it once to the total active time of each sandbox. Pauses are free and only the difference is charged after resuming. With a 10-second minimum, running for 1 second and then another 9 after a pause costs 10 seconds in total. Paused compute is retained for up to 120 seconds by default. Set this separately with `box.limits.opensandbox_pause_ttl_sec` (0–3600); it is not capped by the 300-second idle timeout of running sandboxes. Capacity pressure may reclaim it sooner. A new allocation starts a new minimum. BYO and self-hosted open-source deployments do not incur Space sandbox charges.
+With a managed pool, files outlive compute for one hour from last use (`box.limits.managed_workspace_ttl_sec`). Each volume is limited to 4 GiB. Workspace and node reservations default to 40 and 64 GiB (`workspace_disk_quota_mb`, `node_disk_quota_mb`). When either is full, the least recently used idle volume is deleted early instead of refusing the sandbox. Storage is not billed. Switching assistant network mode preserves files; reset deletes only the assistant volume.
 
 ## Network-Only Transfer and Upgrades
 Core and Box transfer all files (attachments, explicit output exports, Skill packages and drafts) exclusively over authenticated network RPC. Shared Core/Box directories, arbitrary `host_path` mounts, MCP stdio `host_path`, and `local_mounts` are no longer supported.
