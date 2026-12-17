@@ -683,12 +683,11 @@ class BoxServerHandler(Handler):
 
         @self.action(LangBotToBoxAction.STATUS)
         async def status(data: dict[str, Any]) -> ActionResponse:
-            result = await self._runtime.get_status()
+            action_context = self._action_context()
+            result = await self._runtime.get_status(action_context=action_context)
             sessions = self._workspace_sessions()
             result = dict(result)
-            result["capacity"] = await self._runtime.get_capacity(
-                self._action_context()
-            )
+            result["capacity"] = await self._runtime.get_capacity(action_context)
             result["active_sessions"] = sum(
                 s.get("status") != "paused" for s in sessions
             )

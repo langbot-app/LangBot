@@ -334,6 +334,65 @@ async def test_concurrent_runs_keep_independent_holds_when_one_finishes():
     assert not runtime.holders
 
 
+@pytest.mark.parametrize('during_wait', [True, False], ids=['during-wait', 'after-wait'])
+async def test_first_acquire_completes_across_interaction_wait(during_wait):
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    original = turn.id
+    started = asyncio.Event()
+    proceed = asyncio.Event()
+
+    async def create(token):
+        started.set()
+        await proceed.wait()
+        return await runtime.acquire('ctx', {'managed_turn_id': token})
+
+    task = asyncio.create_task(turn.acquire(runtime, create))
+    await started.wait()
+    async with turn.waiting(runtime):
+        if during_wait:
+            proceed.set()
+            await task
+            assert not runtime.holders
+    if not during_wait:
+        proceed.set()
+        await task
+        assert runtime.calls[-2:] == [('retain', turn.id), ('finish', original)]
+
+    assert turn.id != original
+    assert runtime.holders == {turn.id}
+    await turn.finish(runtime)
+    assert not runtime.holders
+
+
+async def test_first_acquire_completes_between_overlapping_wait_exits():
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    original = turn.id
+    registered = asyncio.Event()
+    reply = asyncio.Event()
+
+    async def create(token):
+        result = await runtime.acquire('ctx', {'managed_turn_id': token})
+        registered.set()
+        await reply.wait()
+        return result
+
+    task = asyncio.create_task(turn.acquire(runtime, create))
+    await registered.wait()
+    async with turn.waiting(runtime):
+        async with turn.waiting(runtime):
+            assert runtime.holders == {original}
+        reply.set()
+        await task
+        assert runtime.holders == set()
+
+    assert turn.id != original
+    assert runtime.holders == {turn.id}
+    await turn.finish(runtime)
+    assert runtime.holders == set()
+
+
 async def test_first_of_overlapping_interactions_to_return_reclaims_the_hold():
     runtime = ManagedRuntime()
     turn = ManagedBoxTurn('run', 'ctx')

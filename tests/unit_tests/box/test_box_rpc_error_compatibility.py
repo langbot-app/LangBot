@@ -1,15 +1,18 @@
 import logging
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import ActionRPCBoxClient
 from langbot_plugin.box.errors import BoxError, BoxExecutionInterruptedError
 from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeoutError
 
 from langbot.pkg.box.schedule_executor import BoxScriptScheduledExecutor
+from langbot.pkg.box.service import BoxService
 from langbot.pkg.schedule.spi import ErrorBucket, ScheduledExecutionContext
+from tests.utils.box import make_app, make_query
 
 
 def context(**spec):
@@ -27,6 +30,39 @@ def context(**spec):
 
 
 pytestmark = pytest.mark.asyncio
+
+
+@pytest.mark.parametrize(
+    'phase,details',
+    [
+        ('execution', {'retired_generation': 'g1'}),
+        ('cleanup', {'retired_generation': 'g1'}),
+        ('transport', {'retired_generation': 'g1'}),
+        ('unknown', {'retired_generation': 'g1'}),
+        ('preflight', {}),
+        ('preflight', {'retired_generation': ''}),
+        ('preflight', {'retired_generation': '   '}),
+    ],
+)
+async def test_invalid_timeout_retirement_never_replays_exec(phase, details):
+    wire = {'v': 1, 'code': 'BoxSessionRetiredByTimeoutError', 'phase': phase, 'details': details}
+    rpc = AsyncMock(side_effect=ActionCallError('BoxSessionRetiredByTimeoutError: gone', {'box_error': wire}))
+    client = ActionRPCBoxClient(logging.getLogger(__name__))
+    client.set_handler(SimpleNamespace(call_action=rpc))
+    service = BoxService(make_app(Mock()), client=client)
+    service._available = True
+    service._recover_timed_out_binding = AsyncMock()
+    query = make_query()
+    query._box_binding.session_generation = 'g1'
+    query._box_binding.timeout_recovery_supported = True
+
+    with pytest.raises(BoxError) as raised:
+        await service.execute_spec_payload({'cmd': 'once'}, query)
+    assert type(raised.value) is BoxError
+    service._recover_timed_out_binding.assert_not_awaited()
+    rpc.assert_awaited_once()
+    assert rpc.await_args.args[0] == LangBotToBoxAction.EXEC
+    assert rpc.await_args.args[1]['expected_session_generation'] == 'g1'
 
 
 async def test_missing_resolver_prevents_dispatch():

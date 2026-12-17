@@ -7,6 +7,7 @@ import pytest
 from langbot_plugin.box import e2b_backend
 from langbot_plugin.box.errors import BoxError
 from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.entities.io.context import ActionContext
 from tests.helpers.fake_e2b import FakeE2B, page
 
@@ -101,6 +102,47 @@ async def test_false_delete_requires_detail_not_found(managed, provider, purge):
     fake.disappear(vm.sandbox_id)
     await session.backend.stop_session(session.info)
     assert fake.calls[-1] == ("GET", f"/sandboxes/{vm.sandbox_id}")
+
+
+@pytest.mark.parametrize(
+    "status,message",
+    [(404, "deletion has not been confirmed"), (500, "Failed to stop E2B sandbox")],
+)
+async def test_byok_timeout_requires_confirmed_delete(provider, tmp_path, status, message):
+    fake, spec = provider
+    runtime = BoxRuntime(Mock(), data_dir=tmp_path)
+    runtime.init({"backend": "e2b"})
+    await runtime.initialize()
+    try:
+        spec = spec.model_copy(update={"credential_source": "workspace"})
+        created = await runtime.create_session(spec, _CONTEXT)
+        sid = created["session_id"]
+        session = runtime._sessions[sid]
+        info = session.info
+        assert not info._admission_required and not info._durable_purge
+        assert info._durable_owner is None and session.recovery_owner is None
+        vm = fake.rows[info.backend_session_id]
+        fake.errors["kill"] = status
+        async with runtime._lock:
+            session.timed_out = True
+            cleanup = runtime._drop_session_locked(sid)
+        with pytest.raises(BoxError, match=message):
+            await cleanup
+        assert vm.state == "running"
+        assert runtime._sessions[sid] is session and session.closing
+        assert runtime._occupied_session_slots() == 1
+        assert not session.timed_out and not info._require_confirmed_stop
+        assert runtime._timeout_retirements.match(
+            session.workspace_key, session.placement_generation, sid, info.session_generation
+        ) is None
+
+        fake.errors.clear()
+        await runtime.delete_session(sid)
+        assert vm.state == "stopped"
+        assert runtime._occupied_session_slots() == 0
+    finally:
+        fake.errors.clear()
+        await runtime.shutdown()
 
 
 async def test_failed_delete_retains_capacity_until_retry(managed, provider):

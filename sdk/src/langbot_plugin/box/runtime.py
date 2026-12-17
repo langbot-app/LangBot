@@ -1977,8 +1977,8 @@ class BoxRuntime:
     async def get_capacity(self, action_context: ActionContext) -> dict:
         return await _diagnostics(self).get_capacity(action_context)
 
-    async def get_status(self) -> dict:
-        return await _diagnostics(self).get_status()
+    async def get_status(self, action_context: ActionContext | None = None) -> dict:
+        return await _diagnostics(self).get_status(action_context=action_context)
 
     async def managed_assistant_files(self, context, *, reset=False):
         return await _files(self).managed_assistant_files(context, reset=reset)
@@ -2323,6 +2323,8 @@ class BoxRuntime:
                     f"backend_session_id={runtime_session.info.backend_session_id} "
                     f"backend={runtime_session.info.backend_name}"
                 )
+                if runtime_session.timed_out:
+                    runtime_session.info._require_confirmed_stop = True
                 meter = runtime_session.meter
                 if meter is not None:
                     async with meter.lock:
@@ -2389,6 +2391,7 @@ class BoxRuntime:
                         )
                     if not cleaned_up:
                         runtime_session.timed_out = False
+                        runtime_session.info._require_confirmed_stop = False
                         # Retain the fence and resources for the next acquire/delete.
                         self._sessions[session_id] = runtime_session
                         if (

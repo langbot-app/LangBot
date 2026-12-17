@@ -19,13 +19,19 @@ from langbot_plugin.entities.io.errors import ActionCallError
     ],
 )
 def test_structured_and_legacy_roundtrip(cls):
-    error = cls("failure")
+    retired = cls is errors.BoxSessionRetiredByTimeoutError
+    error = cls("failure", retired_generation="g1") if retired else cls("failure")
     assert (
         type(_translate_action_error(ActionCallError(f"{cls.__name__}: failure")))
         is cls
     )
     wire = encode_box_error(error)
-    assert wire == {"v": 1, "code": cls.__name__, "phase": wire["phase"], "details": {}}
+    assert wire == {
+        "v": 1,
+        "code": cls.__name__,
+        "phase": "preflight" if retired else wire["phase"],
+        "details": {"retired_generation": "g1"} if retired else {},
+    }
     assert wire["phase"] in {
         "preflight",
         "execution",
@@ -37,6 +43,24 @@ def test_structured_and_legacy_roundtrip(cls):
         ActionCallError("BoxValidationError: misleading", {"box_error": wire})
     )
     assert type(decoded) is cls
+    if retired:
+        assert decoded.retired_generation == "g1"
+
+
+@pytest.mark.parametrize("phase", ["execution", "cleanup", "transport", "unknown"])
+def test_retirement_requires_preflight(phase):
+    wire = encode_box_error(errors.BoxSessionRetiredByTimeoutError("gone", retired_generation="g1"))
+    wire["phase"] = phase
+    assert type(decode_box_error(wire, "gone")) is errors.BoxError
+
+
+@pytest.mark.parametrize("generation", [None, "", "   ", 123])
+def test_retirement_requires_nonblank_generation(generation):
+    wire = encode_box_error(errors.BoxSessionRetiredByTimeoutError("gone", retired_generation=generation))
+    assert wire["details"] == {}
+    assert type(decode_box_error(wire, "gone")) is errors.BoxError
+    wire["details"]["retired_generation"] = generation
+    assert type(decode_box_error(wire, "gone")) is errors.BoxError
 
 
 def test_null_action_data_uses_legacy_error(monkeypatch):

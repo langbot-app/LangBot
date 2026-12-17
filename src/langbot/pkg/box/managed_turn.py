@@ -30,6 +30,7 @@ class ManagedBoxTurn:
         self.receipts: set[tuple[str, str, str]] = set()
         self._uncertain: set[tuple[str, str, str]] = set()
         self._suspended: tuple[str, str] | None = None
+        self._waiting_depth = 0
 
     @classmethod
     def for_run(cls, box, query, run_id, context):
@@ -55,18 +56,29 @@ class ManagedBoxTurn:
             async def collect():
                 result = await create(token)
                 async with self.lock:
-                    ended = self.closed or self.id != token
-                    if result.get('managed_turn_tracked'):
-                        session, generation = result['session_id'], result['session_generation']
-                        if ended:
-                            # Finish may already have returned, or waiting() rotated the token.
-                            receipt = (session, generation, token)
+                    if self.closed:
+                        if result.get('managed_turn_tracked'):
+                            receipt = (result['session_id'], result['session_generation'], token)
                             self._uncertain.add(receipt)
                             await self._release(client, {receipt})
-                        else:
-                            self.track(session, generation)
-                    if ended:
                         raise BoxValidationError('The Box turn has ended')
+                    if not result.get('managed_turn_tracked'):
+                        return result
+                    session, generation = result['session_id'], result['session_generation']
+                    if self.id == token:
+                        self.track(session, generation)
+                        return result
+
+                    # An interaction rotated the token while create was in flight.
+                    receipt = (session, generation, token)
+                    self._uncertain.add(receipt)
+                    try:
+                        if self._waiting_depth > 0:
+                            self._suspended = (session, generation)
+                        else:
+                            await self._retain(client, session, generation)
+                    finally:
+                        await self._release(client, {receipt})
                     return result
 
             return await await_shielded_deferred_cancel(collect())
@@ -134,18 +146,23 @@ class ManagedBoxTurn:
     @contextlib.asynccontextmanager
     async def waiting(self, client):
         # The first of several concurrent interactions to return reclaims the hold.
+        entered = False
         async with self.lock:
             if not self.closed:
+                self._waiting_depth += 1
+                entered = True
                 for session_id, generation, token in self.receipts:
                     if token == self.id:
                         self._suspended = (session_id, generation)
-                        self.id = uuid.uuid4().hex
                         break
+                self.id = uuid.uuid4().hex
                 if self._suspended:
                     await self._release(client)
         try:
             yield
         finally:
             async with self.lock:
+                if entered:
+                    self._waiting_depth -= 1
                 if not self.closed:
                     await self._resume(client)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -35,6 +36,7 @@ from langbot_plugin.box.models import (
     SandboxAdmissionGrant,
     SandboxAdmissionRevocation,
 )
+from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.server import (
     AiohttpWSConnection,
     BoxGenerationFence,
@@ -54,6 +56,7 @@ from langbot_plugin.box.security import (
     BOX_PLACEMENT_GENERATION_HEADER,
     BOX_WORKSPACE_HEADER,
 )
+from langbot_plugin.box.start_recovery import FailedStartAttempt
 from langbot_plugin.box.tenancy import (
     box_namespace,
     namespace_session_id,
@@ -636,7 +639,40 @@ async def test_status(handler, mock_runtime):
     resp = await _invoke(handler, LangBotToBoxAction.STATUS, {})
     assert resp.code == 0
     assert resp.data["active_sessions"] == 0
-    mock_runtime.get_status.assert_awaited_once()
+    mock_runtime.get_status.assert_awaited_once_with(action_context=_ACTION_CONTEXT)
+
+
+async def test_status_scopes_failed_starts_to_workspace(mock_connection, tmp_path):
+    runtime = BoxRuntime(mock.Mock(), backends=[], data_dir=tmp_path)
+    ctx_a = _ACTION_CONTEXT.model_copy(update={"workspace_uuid": "ws-a"})
+    ctx_b = _ACTION_CONTEXT.model_copy(update={"workspace_uuid": "ws-b"})
+    attempt = FailedStartAttempt(
+        session_id="failed-a",
+        backend=mock.Mock(),
+        workspace_key=(ctx_a.instance_uuid, ctx_a.workspace_uuid),
+        owned_workspace=(str(tmp_path), 1, 1),
+        failed_at=time.monotonic() - 10,
+    )
+    runtime._failed_start_workspaces[attempt.session_id] = attempt
+
+    async def status(context):
+        handler = _new_handler(mock_connection, runtime)
+        handler.bind_action_context(context)
+        response = await _invoke(handler, LangBotToBoxAction.STATUS, {})
+        assert response.code == 0
+        return response.data
+
+    try:
+        first = await status(ctx_a)
+        second = await status(ctx_b)
+        assert first["failed_start_pending"] == 1
+        assert first["failed_start_oldest_age_sec"] >= 10
+        assert second["failed_start_pending"] == 0
+        assert second["failed_start_oldest_age_sec"] == 0.0
+        assert (await runtime.get_status())["failed_start_pending"] == 1
+    finally:
+        runtime._failed_start_workspaces.clear()
+        await runtime.shutdown()
 
 
 async def test_get_backend_info(handler, mock_runtime):

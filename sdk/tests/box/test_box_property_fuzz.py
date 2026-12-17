@@ -135,7 +135,7 @@ def test_guest_stderr(left, right):
 
 
 @fuzz
-@given(st.sampled_from(list(_CODES.values())), st.text(), st.text(min_size=1))
+@given(st.sampled_from(list(_CODES.values())), st.text(), st.text(min_size=1).filter(str.strip))
 def test_codec_roundtrip(cls, message, generation):
     exc = cls(message)
     if cls is errors.BoxSessionRetiredByTimeoutError:

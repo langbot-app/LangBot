@@ -136,23 +136,25 @@ class BoxConnectionCoordinator:
         box = self._box
         delay = 3
         max_delay = 60
+        immediate_retries = 0
         try:
             while not box._closing:
                 box.ap.logger.info(f'Attempting to reconnect to Box runtime in {delay}s...')
-                if delay:
-                    await _service_mod.asyncio.sleep(delay)
+                await _service_mod.asyncio.sleep(delay)
                 box._pending_disconnect = False
                 epoch = box._connection_epoch
                 try:
                     await connector.reconnect()
-                    if box._pending_disconnect:
-                        delay = 0
-                        continue
-                    await box._verify_cloud_runtime()
+                    if not box._pending_disconnect:
+                        await box._verify_cloud_runtime()
                     if not box._pending_disconnect:
                         await box._sync_runtime_max_sessions(box.workspace_limit_defaults().get('max_sessions'))
                     if box._pending_disconnect or epoch != box._connection_epoch:
-                        delay = 0
+                        if immediate_retries < 1:
+                            immediate_retries += 1
+                            delay = 0
+                        else:
+                            delay = min(delay * 2 or 3, max_delay)
                         continue
                     box._available = True
                     box._connector_error = ''
@@ -161,7 +163,8 @@ class BoxConnectionCoordinator:
                 except Exception as exc:
                     box._connector_error = str(exc)
                     box.ap.logger.warning(f'Box runtime reconnection failed: {exc}')
-                    delay = 0 if box._pending_disconnect else min(delay * 2 or 3, max_delay)
+                    delay = min(delay * 2 or 3, max_delay)
+                    immediate_retries = 0
         finally:
             box._reconnecting = False
             box._reconnect_task = None

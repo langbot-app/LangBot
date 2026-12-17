@@ -478,17 +478,20 @@ class RuntimeDiagnostics:
             )
             return {"limit": limit, "used": used, "remaining": remaining}
 
-    async def get_status(self) -> dict:
+    async def get_status(self, action_context: ActionContext | None = None) -> dict:
         backend_info = await self._runtime.get_backend_info()
+        attempts = self._runtime._failed_start_workspaces.values()
+        if action_context is None:
+            failed_starts = attempts
+        else:
+            workspace = (action_context.instance_uuid, action_context.workspace_uuid)
+            failed_starts = [item for item in attempts if item.workspace_key == workspace]
         now = runtime.time.monotonic()
         return {
             "backend": backend_info,
-            "failed_start_pending": len(self._runtime._failed_start_workspaces),
+            "failed_start_pending": len(failed_starts),
             "failed_start_oldest_age_sec": max(
-                (
-                    now - item.failed_at
-                    for item in self._runtime._failed_start_workspaces.values()
-                ),
+                (now - item.failed_at for item in failed_starts),
                 default=0.0,
             ),
             "active_sessions": self._runtime._occupied_session_slots(),
