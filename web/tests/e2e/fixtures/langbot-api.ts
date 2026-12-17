@@ -1536,6 +1536,8 @@ export async function installLangBotApiMocks(
     authenticated?: boolean;
     withAssistant?: boolean;
     language?: string;
+    mcpServers?: { name: string }[];
+    skills?: { name: string; display_name?: string }[];
     monitoringData?: unknown;
     monitoringSessions?: unknown[];
     sessionCandidates?: SessionCandidateMock[];
@@ -1567,14 +1569,14 @@ export async function installLangBotApiMocks(
     bots: [],
     counters: {},
     knowledgeBases: [],
-    mcpServers: [],
+    mcpServers: options.mcpServers?.map(makeMCPServer) ?? [],
     monitoringData: monitoringData || emptyMonitoringData(),
     monitoringSessions: monitoringSessions || [],
     pipelines: [],
     sessionCandidates: sessionCandidates || [],
     sessionAnalyses: sessionAnalyses || {},
     sessionMessages: sessionMessages || {},
-    skills: [],
+    skills: options.skills?.map(makeSkill) ?? [],
     withAdapterEvents,
     withRunnerToolSelector,
     workspaces,
