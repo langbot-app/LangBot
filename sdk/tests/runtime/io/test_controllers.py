@@ -577,7 +577,7 @@ async def test_websocket_server_controller_wraps_new_connections():
 
 
 @pytest.mark.asyncio
-async def test_websocket_server_ignores_bare_tcp_probe_but_logs_bad_handshake(caplog):
+async def test_websocket_server_ignores_bare_tcp_probe_but_logs_bad_handshake():
     # A Kubernetes tcpSocket readiness probe (connect, then close) used to log
     # "opening handshake failed" with a traceback every five seconds.
     import socket
@@ -597,15 +597,22 @@ async def test_websocket_server_ignores_bare_tcp_probe_but_logs_bad_handshake(ca
                 await asyncio.sleep(0.02)
         raise AssertionError("server did not start")
 
+    records: list[logging.LogRecord] = []
+
+    class _Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
     def handshake_errors():
         return [
             record
-            for record in caplog.records
-            if record.name == ws_server.protocol_logger.name
-            and record.getMessage() == "opening handshake failed"
+            for record in records
+            if record.getMessage() == "opening handshake failed"
         ]
 
-    caplog.set_level(logging.WARNING, logger=ws_server.protocol_logger.name)
+    # Attach to the logger itself: other suites may stop propagation to root.
+    handler = _Collect(level=logging.WARNING)
+    ws_server.protocol_logger.addHandler(handler)
     try:
         _, writer = await connect()
         writer.close()
@@ -625,6 +632,7 @@ async def test_websocket_server_ignores_bare_tcp_probe_but_logs_bad_handshake(ca
             await asyncio.sleep(0.02)
         assert len(handshake_errors()) == 1
     finally:
+        ws_server.protocol_logger.removeHandler(handler)
         server_task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await server_task
