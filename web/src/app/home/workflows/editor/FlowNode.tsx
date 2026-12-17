@@ -244,11 +244,14 @@ function FlowNodeView({ id }: NodeProps) {
                     {fieldLabel(step, field)}
                   </span>
                   {nets.length > 0 && (
-                    <span className="flex shrink-0 gap-0.5">
+                    <span
+                      className="flex max-w-[35%] shrink-0 gap-0.5 overflow-hidden"
+                      title={`${nets.length} connected data paths`}
+                    >
                       {nets.map((item) => (
                         <span
                           key={item}
-                          className="size-1.5 rounded-full"
+                          className="size-1.5 shrink-0 rounded-full"
                           style={{ backgroundColor: netColor(item) }}
                         />
                       ))}
