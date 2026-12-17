@@ -36,6 +36,7 @@ Code: `schedule/schemas.py` (`ConversationActionSpec`), `agent/schedule_event.py
    - `agent`: the given Agent, with no route.
 4. **Access control.** The policy of the matched route is resolved (`message_policy_mgr.get_runtime`). A conversation its access control blocks is skipped with `session_banned`.
 5. **Result.**
+   - A validated `run.cancelled` takes precedence over any output. Conversation and isolated Agent tasks retain the Agent run ID, record `cancelled` with `status_reason='runner_cancelled'`, and discard pending output. This does not retract messages already sent by tools.
    - Empty output or `[NO_REPLY]` (after `<think>` removal): `completed`, `status_reason='agent_skipped'`, nothing sent. `[NO_REPLY]` is honoured even when `allow_skip` is false, so the literal token is never sent to users; `allow_skip` only controls whether the Runner is told it may skip.
    - Text the Agent already sent itself through a send tool is not sent again (`agent_sent`).
    - Otherwise the text is delivered (below).
