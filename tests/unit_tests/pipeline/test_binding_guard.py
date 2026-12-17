@@ -292,6 +292,28 @@ async def test_full_default_pipeline_reduces_binding_checks_single_turn(tmp_path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('tool_calls', [None, []])
+async def test_default_pipeline_delivers_attachment_only_reply_once(tmp_path, stream, tool_calls):
+    from langbot_plugin.api.entities.builtin.platform.message import File, MessageChain
+
+    files = MessageChain([File(name='report.txt', base64='b2s=')])
+    reply = provider_message.Message(role='assistant', content=None, attachments=files, tool_calls=tool_calls)
+    harness = await _build_sqlite_pipeline_harness(tmp_path, outputs=[reply], stream=stream)
+    try:
+        query, session, adapter = harness.build_query()
+        await session._semaphore.acquire()
+        await Controller(harness.ap)._process_query(query, selected_session=session)
+
+        delivery = adapter.reply_message_chunk if stream else adapter.reply_message
+        delivery.assert_awaited_once()
+        assert delivery.await_args.kwargs['message'] == files
+        assert not query.variables.get('_monitoring_has_error')
+    finally:
+        await harness.engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_full_default_pipeline_reduces_binding_checks_streaming_chunks(tmp_path):
     chunks = [
         provider_message.MessageChunk(
