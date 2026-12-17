@@ -1,6 +1,6 @@
 import type { WorkflowGraph, WorkflowPosition } from '@/app/infra/entities/api';
 import { stepBranches } from './catalog';
-import { downstreamIds, startsOf, stepById } from './flow';
+import { downstreamIds, stepById } from './flow';
 import { inputFields, visibleOutputs } from './ports';
 
 export const NODE_WIDTH = 264;
@@ -18,132 +18,94 @@ function estimate(graph: WorkflowGraph, id: string) {
   return 62 + rows * 24 + (rows ? 12 : 0) + branches;
 }
 
-/** Tidy top-down layout: one column group per start, merges below all parents. */
+/** Compact layered layout with sibling order adjusted to reduce long crossings. */
 export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   const height = (id: string) => sizes[id] ?? estimate(graph, id);
   // Dense graphs benefit from smaller gutters: cards stay legible while the
   // total footprint and long connector runs shrink substantially.
   const gapX = graph.nodes.length >= 40 ? 24 : GAP_X;
   const gapY = graph.nodes.length >= 40 ? 40 : GAP_Y;
-  const children = (id: string) => {
-    const step = stepById(graph, id)!;
-    const order =
-      stepBranches(step, '', () => '')?.map((branch) => branch.id) ?? [];
-    return graph.edges
-      .filter((edge) => edge.from === id && stepById(graph, edge.to))
-      .sort(
-        (left, right) =>
-          order.indexOf(left.branch ?? '') - order.indexOf(right.branch ?? ''),
-      )
-      .map((edge) => edge.to);
-  };
-  const parents = (id: string) =>
-    graph.edges.filter((edge) => edge.to === id).map((edge) => edge.from);
+  const ids = graph.nodes.map((node) => node.id);
+  const order = new Map(ids.map((id, index) => [id, index]));
+  const parents = new Map(ids.map((id) => [id, [] as string[]]));
+  const children = new Map(ids.map((id) => [id, [] as string[]]));
+  for (const edge of graph.edges) {
+    if (!parents.has(edge.to) || !children.has(edge.from)) continue;
+    parents.get(edge.to)!.push(edge.from);
+    children.get(edge.from)!.push(edge.to);
+  }
 
-  // Spanning forest: each step belongs to the first flow that reaches it.
-  const owned = new Map<string, string[]>();
-  const visited = new Set<string>();
-  const visit = (id: string) => {
-    visited.add(id);
-    const own: string[] = [];
-    for (const child of children(id)) {
-      if (visited.has(child)) continue;
-      own.push(child);
-      visit(child);
+  // Longest-path ranks keep every edge moving down while sharing rows where
+  // possible, instead of reserving an entire subtree-width for each branch.
+  const indegree = new Map(ids.map((id) => [id, parents.get(id)!.length]));
+  const rank = new Map(ids.map((id) => [id, 0]));
+  const queue = ids.filter((id) => indegree.get(id) === 0);
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    const id = queue[cursor];
+    for (const child of children.get(id)!) {
+      rank.set(child, Math.max(rank.get(child)!, rank.get(id)! + 1));
+      indegree.set(child, indegree.get(child)! - 1);
+      if (indegree.get(child) === 0) queue.push(child);
     }
-    owned.set(id, own);
-  };
-  const roots: string[] = [];
-  const root = (id: string) => {
-    if (visited.has(id)) return;
-    roots.push(id);
-    visit(id);
-  };
-  startsOf(graph).forEach((step) => root(step.id));
-  graph.nodes
-    .filter((node) => !parents(node.id).length)
-    .forEach((node) => root(node.id));
-  graph.nodes.forEach((node) => root(node.id));
+  }
+  // Keep malformed cyclic imports deterministic; editable graphs are acyclic.
+  ids.forEach((id, index) => {
+    if (indegree.get(id)! > 0) rank.set(id, index + 1);
+  });
 
-  const width = (id: string): number =>
-    Math.max(
-      NODE_WIDTH,
-      owned
-        .get(id)!
-        .reduce((sum, child, i) => sum + width(child) + (i ? gapX : 0), 0),
-    );
+  const maxRank = Math.max(0, ...rank.values());
+  const layers = Array.from({ length: maxRank + 1 }, () => [] as string[]);
+  ids.forEach((id) => layers[rank.get(id)!].push(id));
+  const layerIndex = new Map<string, number>();
+  const refreshIndexes = () =>
+    layers.forEach((layer) => layer.forEach((id, index) => layerIndex.set(id, index)));
+  refreshIndexes();
+  const neighbors = (id: string, adjacent: Map<string, string[]>) =>
+    adjacent.get(id)!.filter((other) => layerIndex.has(other));
+  // Reorder layers around adjacent nodes to reduce edge lengths and crossings.
+  for (let pass = 0; pass < 4; pass += 1) {
+    const sweep = pass % 2 === 0
+      ? layers.map((_, index) => index).slice(1)
+      : layers.map((_, index) => index).slice(0, -1).reverse();
+    for (const layerNumber of sweep) {
+      const adjacent = pass % 2 === 0 ? parents : children;
+      const stable = new Map(layers[layerNumber].map((id, index) => [id, index]));
+      layers[layerNumber].sort((left, right) => {
+        const average = (id: string) => {
+          const peers = neighbors(id, adjacent);
+          return peers.length
+            ? peers.reduce((sum, peer) => sum + layerIndex.get(peer)!, 0) / peers.length
+            : stable.get(id)!;
+        };
+        return average(left) - average(right) || stable.get(left)! - stable.get(right)!;
+      });
+      refreshIndexes();
+    }
+  }
+
   const x = new Map<string, number>();
-  const placeX = (id: string, left: number) => {
-    const span = width(id);
-    x.set(id, left + span / 2 - NODE_WIDTH / 2);
-    const own = owned.get(id)!;
-    const inner = own.reduce(
-      (sum, child, i) => sum + width(child) + (i ? gapX : 0),
-      0,
-    );
-    let cursor = left + (span - inner) / 2;
-    for (const child of own) {
-      placeX(child, cursor);
-      cursor += width(child) + gapX;
-    }
-  };
-  let left = 0;
-  for (const id of roots) {
-    placeX(id, left);
-    left += width(id) + gapX;
-  }
-
   const y = new Map<string, number>();
-  const placeY = (id: string, trail: Set<string>): number => {
-    const known = y.get(id);
-    if (known !== undefined) return known;
-    if (trail.has(id)) return 0;
-    const value = Math.max(
-      0,
-      ...parents(id).map(
-        (parent) =>
-          placeY(parent, new Set([...trail, id])) + height(parent) + gapY,
-      ),
+  let top = 0;
+  for (let layerNumber = 0; layerNumber <= maxRank; layerNumber += 1) {
+    const layer = layers[layerNumber];
+    const rowWidth = layer.length * NODE_WIDTH + Math.max(0, layer.length - 1) * gapX;
+    const parentCenters = layer.flatMap((id) =>
+      parents.get(id)!.map((parent) => x.get(parent)! + NODE_WIDTH / 2),
     );
-    y.set(id, value);
-    return value;
-  };
-  graph.nodes.forEach((node) => placeY(node.id, new Set()));
-
-  // A step several paths lead to sits below the middle of them, unless taken.
-  const overlaps = (
-    id: string,
-    candidate: number,
-    moving: ReadonlySet<string>,
-  ) =>
-    graph.nodes.some(
-      (other) =>
-        other.id !== id &&
-        !moving.has(other.id) &&
-        Math.abs(x.get(other.id)! - candidate) < NODE_WIDTH + gapX / 2 &&
-        y.get(other.id)! < y.get(id)! + height(id) &&
-        y.get(id)! < y.get(other.id)! + height(other.id),
-    );
-  for (const node of graph.nodes) {
-    const from = parents(node.id);
-    if (from.length < 2) continue;
-    const middle =
-      from.reduce((sum, parent) => sum + x.get(parent)!, 0) / from.length;
-    const shift = middle - x.get(node.id)!;
-    const group: string[] = [];
-    const collect = (id: string) => {
-      group.push(id);
-      owned.get(id)!.forEach(collect);
-    };
-    collect(node.id);
-    // A subtree shifts as a unit, so only collisions with stationary nodes
-    // matter. Keep centering large merges without treating their own nodes as
-    // obstacles or bypassing the collision check.
-    const moving = new Set(group);
-    if (group.every((id) => !overlaps(id, x.get(id)! + shift, moving))) {
-      group.forEach((id) => x.set(id, x.get(id)! + shift));
+    const center = parentCenters.length
+      ? parentCenters.reduce((sum, value) => sum + value, 0) / parentCenters.length
+      : rowWidth / 2;
+    let left = center - rowWidth / 2;
+    const rowHeight = Math.max(0, ...layer.map(height));
+    for (const id of layer) {
+      x.set(id, left);
+      y.set(id, top);
+      left += NODE_WIDTH + gapX;
     }
+    top += rowHeight + gapY;
   }
+  const minX = Math.min(0, ...x.values());
+  if (minX < 0) x.forEach((value, id) => x.set(id, value - minX));
   return {
     ...graph,
     nodes: graph.nodes.map((node) => ({
