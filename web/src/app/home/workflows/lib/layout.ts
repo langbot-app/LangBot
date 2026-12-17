@@ -23,8 +23,8 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   const height = (id: string) => sizes[id] ?? estimate(graph, id);
   // Dense graphs benefit from smaller gutters: cards stay legible while the
   // total footprint and long connector runs shrink substantially.
-  const gapX = graph.nodes.length >= 40 ? 72 : GAP_X;
-  const gapY = graph.nodes.length >= 40 ? 88 : GAP_Y;
+  const gapX = GAP_X;
+  const gapY = GAP_Y;
   const ids = graph.nodes.map((node) => node.id);
   const order = new Map(ids.map((id, index) => [id, index]));
   const parents = new Map(ids.map((id) => [id, [] as string[]]));
@@ -124,7 +124,7 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   let top = 0;
   for (let layerNumber = 0; layerNumber <= maxRank; layerNumber += 1) {
     const layer = layers[layerNumber];
-    const regionGap = layer.length <= 16 ? gapX : 0;
+    const regionGap = layer.length <= 16 ? Math.round(gapX / 2) : 0;
     const gaps = layer
       .slice(1)
       .reduce(
