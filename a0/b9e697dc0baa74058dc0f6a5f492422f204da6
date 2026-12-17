@@ -1,0 +1,40 @@
+src/langbot/pkg/persistence/plugin_idle.py
+  s_21f71a615feb90::t_142405aa79f575 10,30-50
+tests/integration/persistence/test_postgres_multi_instance_isolation.py
+  s_21f71a615feb90::t_9ac1369cade961 494
+  s_21f71a615feb90::t_d378bfd85be25a 495-500,502
+tests/integration/plugin/test_tombstone.py
+  s_21f71a615feb90::t_c386157fafbc15 156-158,161-162
+  s_21f71a615feb90::t_c81ba2d8b0c186 1,19,117,121,131-137,146,155,164
+  s_21f71a615feb90::t_3347c45af692f9 138-143,147-154,160,177-178
+  s_21f71a615feb90::t_d378bfd85be25a 118-120
+  s_21f71a615feb90::t_cc646c1a7b6748 159
+src/langbot/pkg/plugin/tombstone.py
+  s_21f71a615feb90::t_13f1beffedc110 4,13,139-140,155,295-299,303,311,314,336
+  s_21f71a615feb90::t_d378bfd85be25a 300-302
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a0b9e697dc0baa74058dc0f6a5f492422f204da6",
+  "prompts": {},
+  "sessions": {
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_13f1beffedc110": 4,
+    "t_142405aa79f575": 4,
+    "t_3347c45af692f9": 4,
+    "t_9ac1369cade961": 4,
+    "t_c386157fafbc15": 4,
+    "t_c81ba2d8b0c186": 4,
+    "t_d378bfd85be25a": 4
+  }
+}
