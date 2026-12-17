@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from langbot_plugin.runtime.plugin.worker_watchdog import (
     WorkerWatchdog,
+    cancel_and_join,
     supervise_liveness,
 )
 from langbot_plugin.entities.io.actions.enums import CommonAction
@@ -1683,7 +1684,6 @@ class PluginManager:
         worker.ready_event.clear()
         worker_task = asyncio.create_task(self._launch_shared_worker(worker))
         ready_task = asyncio.create_task(worker.transport_registered_event.wait())
-        stable_task: asyncio.Task[None] | None = None
         try:
             done, _ = await asyncio.wait(
                 {worker_task, ready_task},
@@ -1705,35 +1705,17 @@ class PluginManager:
             permit.mark_ready()
             # Enter the cleanup scope before yielding control. Cancelling a
             # newly scheduled supervisor before its first step leaks the worker.
-            liveness = supervise_liveness(worker_task, self._watch_worker(worker))
-            if not permit.is_half_open_probe:
-                await liveness
-                if worker.slots:
-                    raise RuntimeError("Shared plugin worker exited")
-                return
-
-            worker_task = asyncio.create_task(liveness)
-            stable_task = asyncio.create_task(asyncio.sleep(_PLUGIN_STABLE_WINDOW_SEC))
-            done, _ = await asyncio.wait(
-                {worker_task, stable_task},
-                return_when=asyncio.FIRST_COMPLETED,
+            await supervise_liveness(
+                worker_task,
+                self._watch_worker(worker),
+                stability=(_PLUGIN_STABLE_WINDOW_SEC, permit.mark_stable)
+                if permit.is_half_open_probe
+                else None,
             )
-            if stable_task in done:
-                await permit.mark_stable()
-            await worker_task
             if worker.slots:
                 raise RuntimeError("Shared plugin worker exited")
         finally:
-            for task in (ready_task, stable_task):
-                if task is not None and not task.done():
-                    task.cancel()
-            await asyncio.gather(
-                *(task for task in (ready_task, stable_task) if task is not None),
-                return_exceptions=True,
-            )
-            if not worker_task.done():
-                worker_task.cancel()
-            await asyncio.gather(worker_task, return_exceptions=True)
+            await cancel_and_join(ready_task, worker_task)
 
     @staticmethod
     def _record_shared_worker_failure(
@@ -2124,7 +2106,6 @@ class PluginManager:
             self.launch_plugin_installation(runtime.binding)
         )
         ready_task = asyncio.create_task(runtime.ready_event.wait())
-        stable_task: asyncio.Task[None] | None = None
         try:
             done, _ = await asyncio.wait(
                 {worker_task, ready_task},
@@ -2137,32 +2118,14 @@ class PluginManager:
                 runtime.state = "running"
                 runtime.error_code = None
                 runtime.error_message = None
-                liveness = supervise_liveness(worker_task, self._watch_worker(runtime))
-                if permit is None or not permit.is_half_open_probe:
-                    try:
-                        await liveness
-                    except Exception as exc:
-                        self._record_installation_launch_failure(runtime, exc)
-                        raise
-                    if runtime.enabled:
-                        self._record_installation_launch_failure(
-                            runtime,
-                            RuntimeError("Plugin installation worker exited"),
-                        )
-                    return
-
-                worker_task = asyncio.create_task(liveness)
-                stable_task = asyncio.create_task(
-                    asyncio.sleep(_PLUGIN_STABLE_WINDOW_SEC)
-                )
-                done, _ = await asyncio.wait(
-                    {worker_task, stable_task},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if stable_task in done:
-                    await permit.mark_stable()
                 try:
-                    await worker_task
+                    await supervise_liveness(
+                        worker_task,
+                        self._watch_worker(runtime),
+                        stability=(_PLUGIN_STABLE_WINDOW_SEC, permit.mark_stable)
+                        if permit is not None and permit.is_half_open_probe
+                        else None,
+                    )
                 except Exception as exc:
                     self._record_installation_launch_failure(runtime, exc)
                     raise
@@ -2192,16 +2155,7 @@ class PluginManager:
             self._record_installation_launch_failure(runtime, timeout_error)
             raise timeout_error
         finally:
-            for task in (ready_task, stable_task):
-                if task is not None and not task.done():
-                    task.cancel()
-            await asyncio.gather(
-                *(task for task in (ready_task, stable_task) if task is not None),
-                return_exceptions=True,
-            )
-            if not worker_task.done():
-                worker_task.cancel()
-            await asyncio.gather(worker_task, return_exceptions=True)
+            await cancel_and_join(ready_task, worker_task)
 
     @staticmethod
     def _record_installation_launch_failure(
