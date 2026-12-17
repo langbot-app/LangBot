@@ -4,8 +4,6 @@ description: "将 LangBot 接入各消息平台：Discord、Telegram、Slack、�
 ---
 机器人用于从消息平台接收消息事件，并按「事件路由」交给聊天、Agent、[工作流](/zh/usage/workflows)或插件处理器处理。
 
-定时任务中，如果 Agent 已用 `platform_send_message` 把最终回答发给目标会话，调度器就不会重复发送。发到其他会话或发送失败时，调度器仍会投递。
-
 ## 事件路由、插件与消息策略
 
 机器人详情页的「事件路由」有三个页签：

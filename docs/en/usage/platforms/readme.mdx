@@ -5,8 +5,6 @@ description: "Connect LangBot to messaging platforms: Discord, Telegram, Slack, 
 
 Bots receive message events from messaging platforms and hand them to a Chat, an Agent, a [workflow](/en/usage/workflows) or a plugin processor according to the bot's event routing.
 
-For scheduled tasks, if the Agent has already sent the final answer to the target chat using `platform_send_message`, the scheduler skips the duplicate. It still delivers the answer if the send failed or went to another chat.
-
 ## Event routing, plugins and message policy
 
 The "Event routing" area of a bot has three tabs:
