@@ -22,7 +22,9 @@ def main(argv=None):
     parser.add_argument('--seeds', type=int, default=1)
     parser.add_argument('--steps', type=int, default=40)
     parser.add_argument('--scenario', choices=CASES, help='Run a single scenario, including optional same-binding')
-    parser.add_argument('--script', type=lambda value: value.split(','), default=(), help='Checkpoint prefix for step one')
+    parser.add_argument(
+        '--script', type=lambda value: value.split(','), default=(), help='Checkpoint prefix for step one'
+    )
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args(argv)
     if min(args.steps, args.seeds) < 1:

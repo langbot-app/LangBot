@@ -26,6 +26,7 @@ SCENARIOS = {
     'finish-acquire': ('managed', 'finish'),
     'cancel-acquire': ('managed', 'cancel'),
     'pause-resume': ('managed', 'pause_unknown'),
+    'pause-checkpoint': ('managed', 'pause_checkpoint'),
     'kill-retry': ('managed', 'kill'),
 }
 
@@ -36,12 +37,18 @@ CASES = SCENARIOS
 class ReplayFailure(AssertionError):
     def __init__(self, seed, step, scenario, trace, error, selected, script):
         location = traceback.extract_tb(error.__traceback__)[-1]
-        options = f" --scenario {selected}" if selected else ""
+        options = f' --scenario {selected}' if selected else ''
         if script:
-            options += " --script " + ",".join(script)
-        self.report = dict(seed=seed, step=step, scenario=scenario, trace=trace[-24:],
-                           where=f"{location.name}:{location.lineno}", error=f'{type(error).__name__}: {error}'[:500],
-                           replay=f'python -m tools.runners.box_dst --seed {seed} --steps {step}{options}')
+            options += ' --script ' + ','.join(script)
+        self.report = dict(
+            seed=seed,
+            step=step,
+            scenario=scenario,
+            trace=trace[-24:],
+            where=f'{location.name}:{location.lineno}',
+            error=f'{type(error).__name__}: {error}'[:500],
+            replay=f'python -m tools.runners.box_dst --seed {seed} --steps {step}{options}',
+        )
         super().__init__(self.report)
 
 

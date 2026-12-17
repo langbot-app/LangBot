@@ -21,15 +21,22 @@ from .lifecycle_model import LOG, close_runtime, inline_io
 from .test_network_workspace import _CONTEXT, _spec
 from .test_runtime import FakeBackend
 
-fuzz = settings(max_examples=int(os.getenv("LANGBOT_HYPOTHESIS_EXAMPLES", "50")), deadline=None)
-component = st.one_of(st.text(max_size=24), st.sampled_from(
-    ["", ".", "..", "link", "a\\b", "\x00", "é", "e\u0301", "x" * 4097]
-))
+fuzz = settings(
+    max_examples=int(os.getenv("LANGBOT_HYPOTHESIS_EXAMPLES", "50")), deadline=None
+)
+component = st.one_of(
+    st.text(max_size=24),
+    st.sampled_from(
+        ["", ".", "..", "link", "a\\b", "\x00", "é", "e\u0301", "x" * 4097]
+    ),
+)
 
 
 @fuzz
-@given(st.sampled_from(["/workspace/", "/", "C:\\", "/workspace2/"]),
-       st.lists(component, min_size=1, max_size=5))
+@given(
+    st.sampled_from(["/workspace/", "/", "C:\\", "/workspace2/"]),
+    st.lists(component, min_size=1, max_size=5),
+)
 @example("/workspace/", ["link", "target"])
 @example("/workspace/", ["..", "target"])
 @example("/workspace/", ["a\x00b"])
@@ -53,8 +60,12 @@ async def test_transfer_path(prefix, parts):
             except errors.BoxValidationError:
                 assert path != "/workspace/é/e\u0301"
             else:
-                assert path.startswith("/workspace/") and "\\" not in path and "\x00" not in path
-                relative = path[len("/workspace/"):]
+                assert (
+                    path.startswith("/workspace/")
+                    and "\\" not in path
+                    and "\x00" not in path
+                )
+                relative = path[len("/workspace/") :]
                 assert not {"", ".", ".."}.intersection(relative.split("/"))
                 target = root / relative
                 assert target.resolve().is_relative_to(root)
@@ -67,26 +78,47 @@ async def test_transfer_path(prefix, parts):
 
 
 @fuzz
-@given(st.integers(-1, 2**32), st.floats(-1, 1024), st.integers(0, 65536),
-       st.one_of(st.text(), st.just("/workspace")), st.dictionaries(st.text(), st.text() | st.none(), max_size=4))
-@example(0, 1., 32, "/", {})
-@example(1, 0., 32, "/", {})
-@example(1, 1., 31, "/", {})
-@example(1, 1., 32, "/workspace", {"K": "值"})
-@example(1, 1., 32, "relative", {})
-@example(1, 1., 32, "/", {"K": None})
+@given(
+    st.integers(-1, 2**32),
+    st.floats(-1, 1024),
+    st.integers(0, 65536),
+    st.one_of(st.text(), st.just("/workspace")),
+    st.dictionaries(st.text(), st.text() | st.none(), max_size=4),
+)
+@example(0, 1.0, 32, "/", {})
+@example(1, 0.0, 32, "/", {})
+@example(1, 1.0, 31, "/", {})
+@example(1, 1.0, 32, "/workspace", {"K": "值"})
+@example(1, 1.0, 32, "relative", {})
+@example(1, 1.0, 32, "/", {"K": None})
 def test_box_spec(timeout, cpu, memory, workdir, env):
-    valid = (timeout > 0 and cpu > 0 and memory >= 32 and workdir.strip().startswith("/")
-             and None not in env.values())
+    valid = (
+        timeout > 0
+        and cpu > 0
+        and memory >= 32
+        and workdir.strip().startswith("/")
+        and None not in env.values()
+    )
     try:
-        spec = BoxSpec(session_id="box", timeout_sec=timeout, cpus=cpu, memory_mb=memory,
-                       workdir=workdir, env=env)
+        spec = BoxSpec(
+            session_id="box",
+            timeout_sec=timeout,
+            cpus=cpu,
+            memory_mb=memory,
+            workdir=workdir,
+            env=env,
+        )
     except ValidationError:
         assert not valid
     else:
         assert valid
-        assert (spec.timeout_sec, spec.cpus, spec.memory_mb, spec.workdir, spec.env) == (
-            timeout, cpu, memory, workdir.strip(), env)
+        assert (
+            spec.timeout_sec,
+            spec.cpus,
+            spec.memory_mb,
+            spec.workdir,
+            spec.env,
+        ) == (timeout, cpu, memory, workdir.strip(), env)
 
 
 @fuzz
@@ -95,7 +127,9 @@ def test_guest_stderr(left, right):
     for name in _CODES:
         for message in (f"{name}: {right}", f"{left}\n{name}: {right}"):
             wire = encode_box_error(RuntimeError(message))
-            translated = _translate_action_error(ActionCallError(message, {"box_error": wire}))
+            translated = _translate_action_error(
+                ActionCallError(message, {"box_error": wire})
+            )
             assert type(translated) is errors.BoxError
             assert type(decode_box_error(None, message)) is errors.BoxError
 
@@ -113,13 +147,20 @@ def test_codec_roundtrip(cls, message, generation):
 
 
 @fuzz
-@given(st.integers(1, 4), st.lists(st.tuples(st.integers(0, 5), st.integers(0, 4), st.booleans()), min_size=1))
+@given(
+    st.integers(1, 4),
+    st.lists(
+        st.tuples(st.integers(0, 5), st.integers(0, 4), st.booleans()), min_size=1
+    ),
+)
 def test_timeout_registry(limit, operations):
     owner = ("instance", "workspace")
     registry = timeout_retirement.TimeoutRetirementRegistry(limit, 4)
     model = {}
     now = 0
-    with patch.object(timeout_retirement, "time", SimpleNamespace(monotonic=lambda: now)):
+    with patch.object(
+        timeout_retirement, "time", SimpleNamespace(monotonic=lambda: now)
+    ):
         for i, (key, advance, discard) in enumerate(operations):
             sid, generation = str(key), str(i)
             model.pop(sid, None)

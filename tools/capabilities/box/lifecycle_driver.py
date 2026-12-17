@@ -6,12 +6,17 @@ import datetime as dt
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from langbot_plugin.box import runtime, timeout_retirement
 from langbot_plugin.box.errors import (
-    BoxCapacityExceededError, BoxError, BoxSessionNotFoundError, BoxSessionRetiredByTimeoutError, BoxValidationError,
+    BoxCapacityExceededError,
+    BoxError,
+    BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
+    BoxValidationError,
 )
 from langbot_plugin.box.models import BoxExecutionStatus, BoxSpec
 from langbot_plugin.box.start_recovery import StartProbeResult as Probe
@@ -21,7 +26,13 @@ from langbot.pkg.box import service
 from langbot.pkg.box.managed_turn import ManagedBoxTurn
 from langbot.pkg.box.runner import RunnerBoxService
 from sdk.tests.box.lifecycle_model import (
-    check_directories, check_slots, close_runtime, inline_io, late_upload, managed_runtime, wait_for_pause,
+    check_directories,
+    check_slots,
+    close_runtime,
+    inline_io,
+    late_upload,
+    managed_runtime,
+    wait_for_pause,
 )
 from tools.base.deterministic_clock import VirtualClock
 
@@ -307,6 +318,28 @@ class LifecycleDriver:
                 if fault == 'cancel':
                     acquisition.cancel()
                 await turn.finish(rt)
+        if fault == 'pause_checkpoint':
+            await acquisition
+            session.managed_turns.clear()
+            session.meter = SimpleNamespace(
+                lock=asyncio.Lock(),
+                due=lambda _ts: True,
+                confirm=AsyncMock(return_value=False),
+                emit=AsyncMock(),
+                resume=AsyncMock(return_value=True),
+            )
+            with self.scheduler.hold('pause_managed_session') as pausing:
+                pause_task = asyncio.create_task(rt._pause_managed_session(session))
+                await pausing.wait()
+                assert session.pause_state == 'pausing'
+                await rt.emit_active_usage_checkpoints(now=time.time())
+                assert rt._sessions.get(sid) is session and not session.closing
+                assert session.pause_state == 'pausing'
+            await pause_task
+            assert session.pause_state == 'paused'
+            check_slots(rt, ctx)
+            await rt.delete_session(sid)
+            return
         if fault in ('finish', 'cancel'):
             with pytest.raises(asyncio.CancelledError if fault == 'cancel' else BoxValidationError):
                 await acquisition

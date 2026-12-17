@@ -29,13 +29,19 @@ def check_slots(rt, context):
     occupied = rt._occupied_session_slots()
     assert 0 <= occupied <= rt.max_sessions
     assert occupied == len(reserved - rt._paused_session_ids)
-    assert all(s.lease_count >= 0 and s.active_exec_count >= 0 for s in rt._sessions.values())
+    assert all(
+        s.lease_count >= 0 and s.active_exec_count >= 0 for s in rt._sessions.values()
+    )
 
 
 def check_directories(rt):
     root = Path(rt._runtime_workspace_root()) / ".langbot-network-workspaces"
-    expected = {Path(s.info.host_path) for s in rt._sessions.values() if s.info.host_path}
-    expected.update(Path(a.owned_workspace[0]) for a in rt._failed_start_workspaces.values())
+    expected = {
+        Path(s.info.host_path) for s in rt._sessions.values() if s.info.host_path
+    }
+    expected.update(
+        Path(a.owned_workspace[0]) for a in rt._failed_start_workspaces.values()
+    )
     assert set(root.glob("*/*")) == expected
 
 
@@ -80,7 +86,10 @@ async def late_upload(rt, spec, ctx, checkpoint=None):
         await rt.delete_session(sid)
         await rt.create_session(spec, ctx)
         fresh = rt._sessions[sid]
-        assert fresh.lease_count == 0 and fresh.info.session_generation != previous.info.session_generation
+        assert (
+            fresh.lease_count == 0
+            and fresh.info.session_generation != previous.info.session_generation
+        )
         async with fresh.lock:
             new = asyncio.create_task(rt.upload_file(sid, "/workspace/new", b"y", ctx))
             tasks.append(new)
@@ -166,17 +175,19 @@ async def managed_runtime(root):
         return {"mode": "grant_enforced", "ready": True}
 
     rt.get_readiness = _ready
-    rt.init({
-        "backend": "opensandbox",
-        "admission": {
-            "required": True,
-            "required_backend": "opensandbox",
-            "workspace_backends": ["e2b"],
-            "workspace_e2b_allowed_hosts": ["*.e2b.app"],
-            "read_only_rootfs": False,
-        },
-        "managed_turn_idle_sec": 0,
-    })
+    rt.init(
+        {
+            "backend": "opensandbox",
+            "admission": {
+                "required": True,
+                "required_backend": "opensandbox",
+                "workspace_backends": ["e2b"],
+                "workspace_e2b_allowed_hosts": ["*.e2b.app"],
+                "read_only_rootfs": False,
+            },
+            "managed_turn_idle_sec": 0,
+        }
+    )
     await rt.initialize()
     ctx = _context()
     await rt.upsert_sandbox_admission_grant(_grant(ctx))
@@ -193,6 +204,7 @@ async def wait_for_pause(rt, sid):
     async def drain():
         while rt._sessions[sid].pause_timer is not None or rt._background_tasks:
             await asyncio.sleep(0)
+
     await asyncio.wait_for(drain(), 3)
 
 

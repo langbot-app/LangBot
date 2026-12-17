@@ -206,6 +206,7 @@ async def test_invalid_explicit_revocation_receipt_warns_and_preserves_revision(
 @pytest.mark.parametrize('revoked', [False, 'yes'])
 async def test_missing_e2b_feature_allows_absent_grant_only_on_explicit_false(monkeypatch, revoked):
     import langbot.pkg.box.admission as box_admission
+
     monkeypatch.setitem(
         box_admission.PLATFORM_BACKENDS,
         'opensandbox',

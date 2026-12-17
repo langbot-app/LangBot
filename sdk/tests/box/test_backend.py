@@ -1443,9 +1443,13 @@ def test_blocked_posix_mount_sources(path, extra, monkeypatch):
     spec = BoxSpec(
         session_id="mount",
         host_path="/workspace" if extra else path,
-        extra_mounts=[BoxMountSpec(host_path=path, mount_path="/data")] if extra else [],
+        extra_mounts=[BoxMountSpec(host_path=path, mount_path="/data")]
+        if extra
+        else [],
     )
-    with pytest.raises(BoxValidationError, match="extra_mounts" if extra else "host_path"):
+    with pytest.raises(
+        BoxValidationError, match="extra_mounts" if extra else "host_path"
+    ):
         security.validate_sandbox_security(spec)
 
 
@@ -1454,6 +1458,8 @@ def test_workspace_mount_sources_are_allowed(tmp_path):
         BoxSpec(
             session_id="safe",
             host_path=str(tmp_path),
-            extra_mounts=[BoxMountSpec(host_path=str(tmp_path / "etc"), mount_path="/data")],
+            extra_mounts=[
+                BoxMountSpec(host_path=str(tmp_path / "etc"), mount_path="/data")
+            ],
         )
     )

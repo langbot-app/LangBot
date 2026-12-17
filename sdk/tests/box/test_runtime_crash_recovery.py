@@ -68,7 +68,10 @@ async def _connect(proc, port, token):
 async def _runtime(root, port, backend):
     import fcntl
 
-    config = {"backend": "opensandbox" if backend == "e2b" else backend, "limits": {"max_sessions": 2}}
+    config = {
+        "backend": "opensandbox" if backend == "e2b" else backend,
+        "limits": {"max_sessions": 2},
+    }
     if backend == "e2b":
         config["admission"] = {
             "required": True,
@@ -78,7 +81,8 @@ async def _runtime(root, port, backend):
         }
         config["managed_turn_idle_sec"] = -1
     env = {
-        k: v for k, v in os.environ.items()
+        k: v
+        for k, v in os.environ.items()
         if not k.startswith(("E2B_", "LANGBOT_BOX_"))
     }
     env.update(
@@ -99,9 +103,16 @@ async def _runtime(root, port, backend):
             "from unittest.mock import AsyncMock; "
             "BoxRuntime.get_readiness = AsyncMock(return_value={'mode': 'grant_enforced', 'ready': True}); "
             "from langbot_plugin.cli import main; main()"
-        ) if backend == "e2b" else "from langbot_plugin.cli import main; main()",
-        "box", "--host", "127.0.0.1", "--ws-control-port", str(port),
-        cwd=root, env=env,
+        )
+        if backend == "e2b"
+        else "from langbot_plugin.cli import main; main()",
+        "box",
+        "--host",
+        "127.0.0.1",
+        "--ws-control-port",
+        str(port),
+        cwd=root,
+        env=env,
     )
     try:
         ws = await asyncio.wait_for(_connect(proc, port, _TOKEN), 20)
@@ -164,16 +175,21 @@ async def test_host_sigkill_mid_exec(root, unused_tcp_port_factory):
     spec = BoxSpec(session_id="lost", backend="host")
     async with _runtime(root, unused_tcp_port_factory(), "host") as (proc, client):
         session = await client.create_session(spec, _CTX)
-        cmd = spec.model_copy(update={
-            "expected_session_generation": session["session_generation"],
-            "env": {"MARKER": str(marker)},
-            "cmd": 'echo $$ > "$MARKER" && exec sleep 30',
-        })
+        cmd = spec.model_copy(
+            update={
+                "expected_session_generation": session["session_generation"],
+                "env": {"MARKER": str(marker)},
+                "cmd": 'echo $$ > "$MARKER" && exec sleep 30',
+            }
+        )
 
         def sleeping():
             if not marker.exists() or not marker.read_text().strip():
                 return False
-            return Path(f"/proc/{int(marker.read_text())}/comm").read_text().strip() == "sleep"
+            return (
+                Path(f"/proc/{int(marker.read_text())}/comm").read_text().strip()
+                == "sleep"
+            )
 
         try:
             await _kill_during(proc, client.execute(cmd, _CTX), sleeping)
@@ -190,7 +206,9 @@ async def test_host_sigkill_mid_exec(root, unused_tcp_port_factory):
     async with _runtime(root, unused_tcp_port_factory(), "host") as (_, client):
         assert await client.get_sessions(_CTX) == []
         assert (await client.get_status(_CTX))["capacity"] == {
-            "limit": 2, "used": 0, "remaining": 2,
+            "limit": 2,
+            "used": 0,
+            "remaining": 2,
         }
         for sid in ("first", "second"):
             fresh = BoxSpec(session_id=sid, backend="host", cmd="echo recovered")
@@ -212,7 +230,11 @@ async def test_managed_e2b_sigkill(root, unused_tcp_port_factory, before_ack):
             if request.method == "DELETE":
                 await asyncio.wait_for(allow_delete.wait(), 10)
             response = await super().handle(request)
-            if before_ack and request.method == "POST" and request.path.endswith("/sandboxes"):
+            if (
+                before_ack
+                and request.method == "POST"
+                and request.path.endswith("/sandboxes")
+            ):
                 await release.wait()
             return response
 
@@ -224,9 +246,13 @@ async def test_managed_e2b_sigkill(root, unused_tcp_port_factory, before_ack):
     provider = Provider()
     async with provider.serve() as options:
         try:
-            async with _runtime(root, unused_tcp_port_factory(), "e2b") as (proc, client):
+            async with _runtime(root, unused_tcp_port_factory(), "e2b") as (
+                proc,
+                client,
+            ):
                 spec = BoxSpec(
-                    session_id="global", backend="e2b",
+                    session_id="global",
+                    backend="e2b",
                     credential_source="workspace",
                     e2b_config=E2BConnectionConfig(**options),
                 )
@@ -248,15 +274,19 @@ async def test_managed_e2b_sigkill(root, unused_tcp_port_factory, before_ack):
             try:
                 assert await client.get_sessions(_CTX) == []
                 assert (await client.get_status(_CTX))["capacity"] == {
-                    "limit": 1, "used": 1, "remaining": 0,
+                    "limit": 1,
+                    "used": 1,
+                    "remaining": 0,
                 }
             finally:
                 allow_delete.set()
             await asyncio.wait_for(_until(lambda: not owners()), 15)
             assert row.state == "stopped"
             delete = provider.calls.index(("DELETE", f"/sandboxes/{row.sandbox_id}"))
-            assert ("GET", "/sandboxes") in provider.calls[delete + 1:]
+            assert ("GET", "/sandboxes") in provider.calls[delete + 1 :]
             assert await client.get_sessions(_CTX) == []
             assert (await client.get_status(_CTX))["capacity"] == {
-                "limit": 1, "used": 0, "remaining": 1,
+                "limit": 1,
+                "used": 0,
+                "remaining": 1,
             }

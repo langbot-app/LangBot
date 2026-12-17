@@ -45,8 +45,14 @@ def recovery(tmp_path, monkeypatch):
 
 def _receipt(owner="owner", sandbox="target"):
     return managed_recovery._Receipt(
-        owner=owner, runtime="instance", scope=_SCOPE, placement=1,
-        connection=_CONNECTION.copy(), created=1000, sandbox=sandbox, provider="e2b",
+        owner=owner,
+        runtime="instance",
+        scope=_SCOPE,
+        placement=1,
+        connection=_CONNECTION.copy(),
+        created=1000,
+        sandbox=sandbox,
+        provider="e2b",
     )
 
 
@@ -145,7 +151,9 @@ async def test_unidentified_owned_row_keeps_receipt_pending(recovery, monkeypatc
 @pytest.mark.parametrize("age, expired", [(299.99, False), (300, True)])
 async def test_unmatched_create_grace(recovery, monkeypatch, age, expired):
     record = _receipt(sandbox=None)
-    monkeypatch.setattr(managed_recovery, "time", SimpleNamespace(time=lambda: record.created + age))
+    monkeypatch.setattr(
+        managed_recovery, "time", SimpleNamespace(time=lambda: record.created + age)
+    )
     monkeypatch.setattr(recovery, "_owned_ids", AsyncMock(return_value=set()))
     assert await recovery._remove(record) is expired
 
@@ -154,17 +162,27 @@ async def test_unmatched_create_grace(recovery, monkeypatch, age, expired):
     "sandbox, message",
     [(None, "Ambiguous sandbox creation"), ("target", "different sandbox")],
 )
-async def test_conflicting_markers_never_authorize_cleanup(recovery, monkeypatch, sandbox, message):
-    monkeypatch.setattr(e2b_recovery, "managed_sandbox_states", AsyncMock(return_value={"a": "running", "b": "running"}))
+async def test_conflicting_markers_never_authorize_cleanup(
+    recovery, monkeypatch, sandbox, message
+):
+    monkeypatch.setattr(
+        e2b_recovery,
+        "managed_sandbox_states",
+        AsyncMock(return_value={"a": "running", "b": "running"}),
+    )
     with pytest.raises(BoxError, match=message):
         await recovery._remove(_receipt(sandbox=sandbox))
 
 
-@pytest.mark.parametrize("result", ["missing", "verified", "wrong_id", "wrong_owner", "untagged"])
+@pytest.mark.parametrize(
+    "result", ["missing", "verified", "wrong_id", "wrong_owner", "untagged"]
+)
 async def test_list_miss_requires_provider_confirmation(recovery, monkeypatch, result):
     info = SimpleNamespace(
         sandbox_id="other" if result == "wrong_id" else "target",
-        metadata=None if result == "untagged" else {_OWNER: "other" if result == "wrong_owner" else "owner"},
+        metadata=None
+        if result == "untagged"
+        else {_OWNER: "other" if result == "wrong_owner" else "owner"},
     )
     lookup = AsyncMock(return_value=info)
     if result == "missing":
@@ -172,7 +190,9 @@ async def test_list_miss_requires_provider_confirmation(recovery, monkeypatch, r
     kill = AsyncMock(return_value=True)
     monkeypatch.setattr(e2b.AsyncSandbox, "get_info", lookup)
     monkeypatch.setattr(e2b.AsyncSandbox, "kill", kill)
-    monkeypatch.setattr(e2b_recovery, "managed_sandbox_states", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        e2b_recovery, "managed_sandbox_states", AsyncMock(return_value={})
+    )
     options = dict(sandbox_id="target", request_timeout=10, debug=False, **_CONNECTION)
     if result in ("missing", "verified"):
         assert await recovery._remove(_receipt()) is True
@@ -283,7 +303,9 @@ async def test_recovery_wait_limits_and_concurrency(recovery, monkeypatch):
         return False
 
     monkeypatch.setattr(managed_recovery, "run_blocking_with_backpressure", inline)
-    monkeypatch.setattr(managed_recovery, "asyncio", Mock(wraps=asyncio, wait_for=wait_for))
+    monkeypatch.setattr(
+        managed_recovery, "asyncio", Mock(wraps=asyncio, wait_for=wait_for)
+    )
     monkeypatch.setattr(recovery, "_remove", remove)
     monkeypatch.setattr(recovery, "_owned_ids", AsyncMock(return_value=set()))
     await recovery.restore()
@@ -300,7 +322,6 @@ async def test_stop_joins_cancelled_worker(recovery):
     await recovery.stop()
     assert worker.cancelled()
     assert recovery._worker is None
-
 
 
 class _Provider(SandboxStore):

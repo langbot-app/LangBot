@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from contextlib import AsyncExitStack
 import logging
+import os
 from pathlib import Path
 import shlex
 from tempfile import TemporaryDirectory
@@ -28,7 +29,7 @@ _LOG = logging.getLogger(__name__)
 _CTX = ActionContext(instance_uuid='differential', workspace_uuid='test', placement_generation=1)
 _SID = namespace_session_id(_CTX, 'matrix')
 _IMAGE = 'python:3.12-alpine'
-_LOCAL = ('host', 'docker', 'nsjail')
+_LOCAL = ('host', 'docker', 'nsjail') if os.environ.get('LANGBOT_TEST_NSJAIL') == '1' else ('host', 'docker')
 _INPUTS = {'binary': bytes(range(256)) + b'\0\xff', 'text': '你好，Box\n第二行\n'.encode()}
 _INBOX = '/workspace/inbox/run'
 
@@ -73,10 +74,13 @@ class _Guest:
             # Model the two file copies in the generated staging script without
             # executing guest code or changing privileges in the test process.
             statements = ast.parse(argv[2]).body
-            source, = (
-                node.value for node in statements
-                if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
-                and isinstance(node.value.func, ast.Name) and node.value.func.id == 'read_workspace_file'
+            (source,) = (
+                node.value
+                for node in statements
+                if isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == 'read_workspace_file'
             )
             target = statements[-1].value
             assert target.func.id == 'write_workspace_file'
@@ -157,7 +161,10 @@ async def _expect(runtime, bound, cmd, stdout='', stderr='', code=0, **options):
     result = await runtime.execute(bound.model_copy(update={'cmd': cmd, **options}), _CTX)
     assert result.backend_name == bound.backend
     assert (result.status, result.exit_code, result.stdout, result.stderr) == (
-        BoxExecutionStatus.COMPLETED, code, stdout, stderr,
+        BoxExecutionStatus.COMPLETED,
+        code,
+        stdout,
+        stderr,
     )
 
 
@@ -179,14 +186,21 @@ async def test_files_and_lifecycle(box):
     if bound.backend != 'e2b':
         await _expect(runtime, bound, 'echo hello', 'hello')
         await _expect(
-            runtime, bound, 'echo one; echo err >&2; echo two; echo end >&2; exit 42',
-            'one\ntwo', 'err\nend', 42,
+            runtime,
+            bound,
+            'echo one; echo err >&2; echo two; echo end >&2; exit 42',
+            'one\ntwo',
+            'err\nend',
+            42,
         )
         await _expect(
-            runtime, bound,
+            runtime,
+            bound,
             'echo "$BOX_VALUE"; echo "${PWD##*/}"; mkdir -p /workspace/outbox/run && '
             'cat text binary > /workspace/outbox/run/combined',
-            'with spaces\nrun', workdir=_INBOX, env={'BOX_VALUE': 'with spaces'},
+            'with spaces\nrun',
+            workdir=_INBOX,
+            env={'BOX_VALUE': 'with spaces'},
         )
         output = await runtime.download_file(_SID, '/workspace/outbox/run/combined', _CTX, **generation)
         assert output == _INPUTS['text'] + _INPUTS['binary']

@@ -55,9 +55,11 @@ class CheckpointScheduler:
 
     def _release_one(self):
         self._scheduled = False
-        ready = [(name, f) for name, f in self._waiting
-                 if not f.done() and name not in self._holds
-                 and (not self._script or name == self._script[0])]
+        ready = [
+            (name, f)
+            for name, f in self._waiting
+            if not f.done() and name not in self._holds and (not self._script or name == self._script[0])
+        ]
         if not ready:
             return
         if self._script:
@@ -73,7 +75,9 @@ class CheckpointScheduler:
 
     def assert_drained(self):
         assert not self._script and not self._waiting and not self._holds, (
-            list(self._script), [name for name, _ in self._waiting], list(self._holds)
+            list(self._script),
+            [name for name, _ in self._waiting],
+            list(self._holds),
         )
 
     def abort_script(self):

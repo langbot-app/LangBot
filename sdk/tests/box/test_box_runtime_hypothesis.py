@@ -11,8 +11,11 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 import pytest
 
 from langbot_plugin.box.errors import (
-    BoxAdmissionError, BoxCapacityExceededError, BoxError,
-    BoxSessionNotFoundError, BoxSessionRetiredByTimeoutError,
+    BoxAdmissionError,
+    BoxCapacityExceededError,
+    BoxError,
+    BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
 )
 from langbot_plugin.box.models import BoxExecutionStatus
 from langbot_plugin.box.runtime import BoxRuntime
@@ -20,8 +23,14 @@ from langbot_plugin.box.start_recovery import StartProbeResult as Probe
 from langbot_plugin.box.tenancy import namespace_session_id
 
 from .lifecycle_model import (
-    LOG, check_directories, check_slots, close_runtime, inline_io,
-    late_upload, managed_runtime, wait_for_pause,
+    LOG,
+    check_directories,
+    check_slots,
+    close_runtime,
+    inline_io,
+    late_upload,
+    managed_runtime,
+    wait_for_pause,
 )
 from .test_admission import _context, _grant
 from .test_network_workspace import _CONTEXT, _spec
@@ -40,12 +49,17 @@ class BoxMachine(RuleBasedStateMachine):
         self.io.start()
         self.run = self.loop.run_until_complete
         self.backend = FakeBackend(LOG, "docker")
-        self.rt = BoxRuntime(LOG, backends=[self.backend], max_sessions=2,
-                             data_dir=Path(self.tmp.name) / "local")
+        self.rt = BoxRuntime(
+            LOG,
+            backends=[self.backend],
+            max_sessions=2,
+            data_dir=Path(self.tmp.name) / "local",
+        )
         self.rt.start_background_reaper = lambda: None
         self.run(self.rt.initialize())
         self.cloud, self.provider, self.ctx, self.spec = self.run(
-            managed_runtime(Path(self.tmp.name) / "managed"))
+            managed_runtime(Path(self.tmp.name) / "managed")
+        )
         self.live = {}
         self.failed = set()
         self.retired = {}
@@ -77,7 +91,10 @@ class BoxMachine(RuleBasedStateMachine):
         name = data.draw(st.sampled_from(sorted(self.live)))
         result = self.run(self.rt.execute(self.bound(name), _CONTEXT))
         assert result.status == BoxExecutionStatus.COMPLETED
-        assert self.backend.exec_calls[-1][0] == self.rt._sessions[result.session_id].info.backend_session_id
+        assert (
+            self.backend.exec_calls[-1][0]
+            == self.rt._sessions[result.session_id].info.backend_session_id
+        )
 
     @precondition(lambda self: bool(self.live))
     @rule()
@@ -135,7 +152,9 @@ class BoxMachine(RuleBasedStateMachine):
             return
         before = len(self.backend.exec_calls)
         with pytest.raises(BoxSessionNotFoundError) as caught:
-            self.run(self.rt.execute(_spec(name, expected_session_generation=old), _CONTEXT))
+            self.run(
+                self.rt.execute(_spec(name, expected_session_generation=old), _CONTEXT)
+            )
         assert isinstance(caught.value, BoxSessionRetiredByTimeoutError) == timed_out
         assert len(self.backend.exec_calls) == before
         if recover:
@@ -145,7 +164,9 @@ class BoxMachine(RuleBasedStateMachine):
                     self.run(self.rt.create_session(spec, _CONTEXT))
                 return
             if len(self.live) + len(self.failed) < 2 or name in self.live:
-                gen = self.run(self.rt.create_session(spec, _CONTEXT))["session_generation"]
+                gen = self.run(self.rt.create_session(spec, _CONTEXT))[
+                    "session_generation"
+                ]
                 assert gen != old and self.live.setdefault(name, gen) == gen
         else:
             self.create_session(name)
@@ -155,8 +176,12 @@ class BoxMachine(RuleBasedStateMachine):
     @precondition(lambda self: len(self.live) + len(self.failed) < 2)
     @rule(data=st.data())
     def uncertain_start_fail(self, data):
-        name = data.draw(st.sampled_from(sorted(set(NAMES) - self.live.keys() - self.failed)))
-        with patch.object(self.backend, "start_session", side_effect=RuntimeError("uncertain")):
+        name = data.draw(
+            st.sampled_from(sorted(set(NAMES) - self.live.keys() - self.failed))
+        )
+        with patch.object(
+            self.backend, "start_session", side_effect=RuntimeError("uncertain")
+        ):
             with pytest.raises(RuntimeError, match="uncertain"):
                 self.run(self.rt.create_session(_spec(name), _CONTEXT))
         self.failed.add(name)
@@ -172,11 +197,18 @@ class BoxMachine(RuleBasedStateMachine):
         if probe == Probe.STOPPED:
             self.failed.clear()
         else:
-            assert all(a.last_probe_result == probe for a in self.rt._failed_start_workspaces.values())
+            assert all(
+                a.last_probe_result == probe
+                for a in self.rt._failed_start_workspaces.values()
+            )
 
     @rule(token=st.sampled_from(["a" * 32, "b" * 32]))
     def acquire_turn(self, token):
-        row = self.run(self.cloud.create_session(self.spec.model_copy(update={"managed_turn_id": token}), self.ctx))
+        row = self.run(
+            self.cloud.create_session(
+                self.spec.model_copy(update={"managed_turn_id": token}), self.ctx
+            )
+        )
         assert row["managed_turn_tracked"]
         self.holds.add(token)
 
@@ -187,7 +219,11 @@ class BoxMachine(RuleBasedStateMachine):
         sid = self.spec.session_id
         session = self.cloud._sessions[sid]
         self.provider.lose_pause = lost
-        assert self.run(self.cloud.finish_managed_turn(sid, session.info.session_generation, token, self.ctx))
+        assert self.run(
+            self.cloud.finish_managed_turn(
+                sid, session.info.session_generation, token, self.ctx
+            )
+        )
         self.holds.remove(token)
         if not self.holds:
             self.run(wait_for_pause(self.cloud, sid))
@@ -196,7 +232,9 @@ class BoxMachine(RuleBasedStateMachine):
             assert session.pause_state == ("pause_unknown" if lost else "paused")
             assert self.cloud._occupied_session_slots() == int(lost)
             self.acquire_turn(token)
-            bound = self.spec.model_copy(update={"expected_session_generation": session.info.session_generation})
+            bound = self.spec.model_copy(
+                update={"expected_session_generation": session.info.session_generation}
+            )
             self.run(self.cloud.execute(bound, self.ctx))
             assert session.pause_state == "active"
             assert self.provider.rows == {session.info.backend_session_id: "running"}
@@ -221,7 +259,9 @@ class BoxMachine(RuleBasedStateMachine):
             self.run(self.cloud.execute(self.spec, old))
         self.holds.clear()
         assert not self.provider.rows
-        self.spec = self.spec.model_copy(update={"session_id": namespace_session_id(self.ctx, "global")})
+        self.spec = self.spec.model_copy(
+            update={"session_id": namespace_session_id(self.ctx, "global")}
+        )
 
     @invariant()
     def model_matches_runtime(self):
@@ -238,12 +278,21 @@ class BoxMachine(RuleBasedStateMachine):
             assert (proof is not None) == timed_out
             if proof is not None:
                 assert proof.successor_generation == self.live.get(name)
-        assert set(self.rt._failed_start_workspaces) == {_spec(n).session_id for n in self.failed}
-        assert {sid: s.info.session_generation for sid, s in self.rt._sessions.items()} == {
-            _spec(n).session_id: gen for n, gen in self.live.items()}
-        assert len(self.provider.rows) == len(self.cloud._sessions) == int(bool(self.holds))
+        assert set(self.rt._failed_start_workspaces) == {
+            _spec(n).session_id for n in self.failed
+        }
+        assert {
+            sid: s.info.session_generation for sid, s in self.rt._sessions.items()
+        } == {_spec(n).session_id: gen for n, gen in self.live.items()}
+        assert (
+            len(self.provider.rows)
+            == len(self.cloud._sessions)
+            == int(bool(self.holds))
+        )
         if self.holds:
-            assert self.cloud._sessions[self.spec.session_id].managed_turns == self.holds
+            assert (
+                self.cloud._sessions[self.spec.session_id].managed_turns == self.holds
+            )
 
     def teardown(self):
         try:
@@ -258,5 +307,8 @@ class BoxMachine(RuleBasedStateMachine):
 
 
 TestBoxRuntime = BoxMachine.TestCase
-TestBoxRuntime.settings = settings(max_examples=int(os.getenv("LANGBOT_HYPOTHESIS_EXAMPLES", "30")),
-                                   stateful_step_count=25, deadline=None)
+TestBoxRuntime.settings = settings(
+    max_examples=int(os.getenv("LANGBOT_HYPOTHESIS_EXAMPLES", "30")),
+    stateful_step_count=25,
+    deadline=None,
+)
