@@ -257,7 +257,7 @@ test('layout keeps clear gutters between nodes in large workflows', () => {
     .map((node) => node.position.x)
     .sort((left, right) => left - right);
   assert.ok(xs.length >= 2);
-  assert.equal(xs[1] - xs[0], NODE_WIDTH + 40);
+  assert.equal(xs[1] - xs[0], NODE_WIDTH + 72);
 });
 
 test('layout separates first-level branch regions', () => {
@@ -277,7 +277,7 @@ test('layout separates first-level branch regions', () => {
     .slice(1)
     .map((node) => node.position.x)
     .sort((left, right) => left - right);
-  assert.equal(xs[1] - xs[0], NODE_WIDTH + 56 + 28);
+  assert.equal(xs[1] - xs[0], NODE_WIDTH + 56 + 56);
 });
 
 /** Cards of a column, and a wire between two of them. */
