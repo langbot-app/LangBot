@@ -13,7 +13,7 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
 from .backend_policy import AGENT_BACKENDS, agent_storage_matches
-from .connector import _get_box_config
+from .config import get_box_config
 
 
 class AgentWorkspaceTurn:
@@ -37,7 +37,7 @@ class AgentWorkspaceTurn:
         """Only a bot-routed private message has a trusted, stable conversation owner."""
         if not isinstance(native, MessageReceivedEvent) or query._sandbox_backend not in AGENT_BACKENDS:
             return None
-        config = _get_box_config(ap)
+        config = get_box_config(ap)
         if config.get('agent_workspaces', {}).get('enabled') is not True:
             return None
         if (

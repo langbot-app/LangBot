@@ -83,6 +83,8 @@ class NsjailBackend(BaseSandboxBackend):
 
     execution_scoped_mounts = True
     name = "nsjail"
+    supports_durable_local_workspace = True
+    supports_workspace_checkpoints = True
     requires_workspace_mount = True
     strict_readiness_checks = (
         "cgroup_v2",
@@ -117,6 +119,13 @@ class NsjailBackend(BaseSandboxBackend):
             "pids_limit": delegated,
             "workspace_quota_mb": True,
         }
+
+    def durable_owner_namespace(self) -> str:
+        return "local-files"
+
+    @property
+    def supports_hard_resource_limits(self) -> bool:
+        return self._cgroup_v2_available or self._cgroup_v1_available
 
     def configure(self, config: dict) -> None:
         parent = config.get("cgroup_v1_parent", "")

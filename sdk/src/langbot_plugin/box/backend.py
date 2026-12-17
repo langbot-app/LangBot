@@ -65,6 +65,18 @@ class BaseSandboxBackend(abc.ABC):
     explicit_only = False
     scoped = False
     check_quota_after_timeout = True
+    supports_artifact_cache_mount: bool = False
+    handles_workspace_quota_natively: bool = False
+    uses_host_windows_cleanup: bool = False
+    reports_host_shell: bool = False
+    supports_durable_local_workspace: bool = False
+    supports_workspace_checkpoints: bool = False
+    supports_template_inspection: bool = False
+    supports_managed_remote_lifecycle: bool = False
+    requires_connection_config_match_on_reuse: bool = False
+    supports_platform_allocation: bool = False
+    uses_remote_workspace: bool = False
+    supports_hard_resource_limits: bool = False
 
     # A backend must declare the checks it can attest before accepting grants.
     strict_readiness_checks: tuple[str, ...] = ()
@@ -72,6 +84,37 @@ class BaseSandboxBackend(abc.ABC):
 
     def __init__(self, logger: logging.Logger):
         self.logger = logger
+
+    def configure(self, config: dict) -> None:
+        """Apply backend-specific settings, if any."""
+
+    def durable_owner_namespace(self) -> str:
+        return self.name
+
+    @property
+    def supports_managed_processes(self) -> bool:
+        return (
+            type(self).start_managed_process
+            is not BaseSandboxBackend.start_managed_process
+        )
+
+    @property
+    def supports_durable_workspace_deletion(self) -> bool:
+        return (
+            type(self).delete_durable_workspace
+            is not BaseSandboxBackend.delete_durable_workspace
+        )
+
+    async def delete_durable_workspace(self, owner: str) -> None:
+        """Delete provider-owned storage when supported."""
+
+    async def check_workspace_quota(
+        self, session: BoxSessionInfo, limit_bytes: int, max_entries: int, phase: str
+    ) -> None:
+        raise NotImplementedError
+
+    async def inspect_template(self, *, validate: bool = False) -> dict | bool:
+        raise NotImplementedError
 
     def for_workspace(self, workspace_uuid: str | None) -> BaseSandboxBackend:
         """Select operator-owned settings for a trusted workspace."""
@@ -314,6 +357,7 @@ class VolumeSandboxBackend(BaseSandboxBackend, Generic[_Volume]):
 
 
 class CLISandboxBackend(BaseSandboxBackend):
+    supports_artifact_cache_mount = True
     content_addressed_mounts = True
     command: str
 
@@ -1295,6 +1339,13 @@ class CLISandboxBackend(BaseSandboxBackend):
 
 
 class DockerBackend(CLISandboxBackend):
+    supports_durable_local_workspace = True
+    supports_workspace_checkpoints = True
+    supports_hard_resource_limits = True
+
+    def durable_owner_namespace(self) -> str:
+        return "local-files"
+
     @property
     def resource_limits(self) -> dict[str, bool]:
         return {

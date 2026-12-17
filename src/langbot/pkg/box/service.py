@@ -30,7 +30,8 @@ from .admission import SandboxAdmissionController
 from .backend_policy import PLATFORM_BACKENDS, BackendPolicy
 from .billing import SandboxBilling
 from ..cloud.box_policy import cloud_box_policy
-from .connector import BoxRuntimeConnector, _get_box_config
+from .config import get_box_config, get_raw_box_config
+from .connector import BoxRuntimeConnector
 from .export_errors import export_error, script_export_error, transport_export_error
 from ..telemetry import features as telemetry_features
 from ..utils import perf
@@ -157,11 +158,11 @@ class BoxService:
             raise BoxValidationError('Network Box execution requires an updated Core and Box SDK')
         self.output_limit_chars = output_limit_chars
         self.profile = self._load_profile()
-        self._backend_policy = BackendPolicy.from_config(_get_box_config(ap))
+        self._backend_policy = BackendPolicy.from_config(get_box_config(ap))
         self.custom_image = self._load_custom_image()
         self.workspace_quota_mb = self._load_workspace_quota_mb()
         self.default_env = self._load_default_env()
-        self._admission_policy = cloud_box_policy(_get_box_config(ap)) if self._cloud_managed else None
+        self._admission_policy = cloud_box_policy(get_box_config(ap)) if self._cloud_managed else None
         self._admission = (
             SandboxAdmissionController(
                 ap,
@@ -1869,7 +1870,7 @@ class BoxService:
         return (await self.resolve_workspace_selection(context))['backend']
 
     def _deployment_e2b_config(self) -> dict:
-        config = _get_box_config(self.ap).get('e2b') or {}
+        config = get_box_config(self.ap).get('e2b') or {}
         return {
             'api_url': os.getenv('E2B_API_URL') or config.get('api_url', ''),
             'sandbox_url': os.getenv('E2B_SANDBOX_URL') or config.get('sandbox_url', ''),
@@ -1986,7 +1987,7 @@ class BoxService:
         return model
 
     def configured_workspace_limit_defaults(self) -> dict:
-        config = _get_box_config(self.ap)
+        config = get_box_config(self.ap)
         from .settings import WorkspaceLimits
 
         try:
@@ -1997,7 +1998,7 @@ class BoxService:
             raise BoxValidationError('Invalid deployment workspace limit defaults') from None
 
     def workspace_limit_caps(self) -> dict:
-        config = _get_box_config(self.ap)
+        config = get_box_config(self.ap)
         from .settings import WorkspaceLimits
 
         try:
@@ -2029,7 +2030,7 @@ class BoxService:
                 'workspace_quota_mb': quota,
             }
         else:
-            config = _get_box_config(self.ap)
+            config = get_box_config(self.ap)
             raw_max_sessions = (config.get('limits') or {}).get('max_sessions', 64)
             base_max_sessions = (
                 raw_max_sessions
@@ -2106,7 +2107,7 @@ class BoxService:
             init_fn = getattr(self.client, 'init', None)
             if not callable(init_fn):
                 return
-            base_limits = dict(_get_box_config(self.ap).get('limits') or {})
+            base_limits = dict(get_box_config(self.ap).get('limits') or {})
             raw_base_max = base_limits.get('max_sessions', 64)
             base_max = (
                 raw_base_max
@@ -2598,14 +2599,14 @@ class BoxService:
         ``LoadConfigStage._apply_env_overrides_to_config`` before this is read,
         so no box-specific env parsing happens here.
         """
-        return dict(_get_box_config(self.ap).get('local') or {})
+        return dict(get_raw_box_config(self.ap).get('local') or {})
 
     def _load_enabled(self) -> bool:
         """Read ``box.enabled`` (top-level, not ``box.local.*``). Default True
         — disabling is opt-in. Accepts bool, ``'true'``/``'false'`` strings,
         and the standard env-overridden truthy values that
         ``LoadConfigStage._apply_env_overrides_to_config`` produces."""
-        raw = _get_box_config(self.ap).get('enabled', True)
+        raw = get_box_config(self.ap).get('enabled', True)
         if isinstance(raw, bool):
             return raw
         return str(raw).strip().lower() not in ('false', '0', 'no', 'off', '')

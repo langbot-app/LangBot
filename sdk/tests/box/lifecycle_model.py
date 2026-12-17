@@ -107,6 +107,9 @@ async def late_upload(rt, spec, ctx, checkpoint=None):
 
 
 class MemoryE2B(FakeBackend):
+    uses_remote_workspace = True
+    supports_managed_remote_lifecycle = True
+    requires_connection_config_match_on_reuse = True
     strict_readiness_checks = ("available",)
     connection_config = None
 

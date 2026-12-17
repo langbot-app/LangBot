@@ -52,9 +52,12 @@ async def start(tmp_path, monkeypatch):
             }
         ),
     )
+    local_backend = FakeBackend(_LOGGER, name="docker")
+    local_backend.supports_durable_local_workspace = True
+    local_backend.supports_workspace_checkpoints = True
     runtime = BoxRuntime(
         _LOGGER,
-        backends=[FakeBackend(_LOGGER, name="docker")],
+        backends=[local_backend],
         max_sessions=4,
         instance_id="durable-instance",
         data_dir=tmp_path / "identity",

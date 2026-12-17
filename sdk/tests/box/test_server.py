@@ -967,11 +967,50 @@ async def test_init(handler, mock_runtime):
     assert resp.code == 0
     assert resp.data == {
         "initialized": True,
+        "protocol_version": 1,
+        "capabilities": [
+            "artifact_cache_preflight",
+            "directory_archive",
+            "durable_workspace_checkpoints",
+            "managed_e2b_pause_reconcile",
+            "structured_box_error",
+            "timeout_retirement_recovery",
+        ],
         "network_workspace": False,
         "directory_archive": True,
         "artifact_cache_preflight": True,
     }
     mock_runtime.init.assert_called_once_with(config)
+
+
+@pytest.mark.parametrize("offer, expected", [(1, 1), (2, 2), (7, 2)])
+async def test_init_negotiates_version_without_forwarding_it(
+    handler, mock_runtime, offer, expected
+):
+    mock_runtime.network_workspace = True
+    mock_runtime.managed_turn_release = True
+    resp = await _invoke(
+        handler,
+        LangBotToBoxAction.INIT,
+        {"backend": "docker", "protocol_version": offer, "file_chunk_256k": True},
+    )
+    assert resp.code == 0
+    assert resp.data["protocol_version"] == expected
+    for name in ("network_workspace", "managed_turn_release", "file_chunk_256k"):
+        assert resp.data[name] is True
+        assert name in resp.data["capabilities"]
+    mock_runtime.init.assert_called_once_with({"backend": "docker"})
+    assert (await _invoke(handler, CommonAction.PING, {})).data == {"log_trace": True}
+
+
+@pytest.mark.parametrize("version", [True, False, None, 0, -1, "2", 2.0])
+async def test_init_rejects_invalid_version(handler, mock_runtime, version):
+    resp = await _invoke(
+        handler, LangBotToBoxAction.INIT, {"protocol_version": version}
+    )
+    assert resp.code != 0
+    assert "protocol_version" in resp.message
+    mock_runtime.init.assert_not_called()
 
 
 async def test_exec_preserves_preflight_error_for_the_wire_handler(
