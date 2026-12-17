@@ -47,10 +47,21 @@ class RunBoxBinding:
     backend_name: str | None = None
     sandbox_config_revision: int | None = None
     needs_file_cleanup: bool = True
+    recovered_generations: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.outputs is None:
             self.outputs = RunOutputs(self.run_id)
+
+    def is_timeout_recovery_ancestor(self, older: str, newer: str) -> bool:
+        """Follow only validated timeout successors recorded on this binding."""
+        seen = set()
+        while older in self.recovered_generations and older not in seen:
+            seen.add(older)
+            older = self.recovered_generations[older]
+            if older == newer:
+                return newer not in seen
+        return False
 
     @property
     def exported(self):

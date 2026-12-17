@@ -17,6 +17,7 @@ from unittest import mock
 
 import pytest
 
+from langbot_plugin.box import timeout_retirement
 from langbot_plugin.box.backend import (
     BaseSandboxBackend,
     DockerBackend,
@@ -2756,3 +2757,42 @@ async def test_unpublished_backend_start_cleans_temporary_directory(
     )
     assert await backend.probe_failed_start(attempt) == StartProbeResult.NEVER_STARTED
     assert not Path(attempt.session_dir).exists()
+
+
+@pytest.mark.parametrize("limit, ttl", [(0, 1), (-1, 1), (1, 0), (1, -0.1)])
+def test_timeout_retirement_invalid_limits(limit, ttl):
+    with pytest.raises(ValueError):
+        timeout_retirement.TimeoutRetirementRegistry(max_records=limit, ttl_sec=ttl)
+
+
+def test_timeout_retirement_limits():
+    registry = timeout_retirement.TimeoutRetirementRegistry()
+    assert (registry.max_records, registry.ttl_sec) == (10_000, 900)
+    registry = timeout_retirement.TimeoutRetirementRegistry(max_records=1, ttl_sec=0.01)
+    assert (registry.max_records, registry.ttl_sec) == (1, 0.01)
+
+
+def test_timeout_retirement_evicts_oldest_record():
+    registry = timeout_retirement.TimeoutRetirementRegistry(max_records=2)
+    workspace = ("instance", "workspace")
+    for session in ("first", "second", "third"):
+        registry.record(workspace, 1, session, "g")
+    assert registry.match(workspace, 1, "first", "g") is None
+    for session in ("second", "third"):
+        assert registry.match(workspace, 1, session, "g").session_id == session
+
+
+def test_timeout_retirement_expires_at_deadline_or_placement_change(monkeypatch):
+    clock = mock.Mock()
+    monkeypatch.setattr(timeout_retirement, "time", clock)
+    registry = timeout_retirement.TimeoutRetirementRegistry()
+    workspace = ("instance", "workspace")
+    clock.monotonic.return_value = 100
+    registry.record(workspace, 1, "session", "g")
+    registry.record(workspace, 1, "moved", "g")
+    clock.monotonic.return_value = 999.99
+    assert registry.match(workspace, 1, "session", "g").expires_at == 1000
+    assert registry.match(workspace, 2, "moved", "g") is None
+    assert registry.match(workspace, 1, "moved", "g") is None
+    clock.monotonic.return_value = 1000
+    assert registry.match(workspace, 1, "session", "g") is None
