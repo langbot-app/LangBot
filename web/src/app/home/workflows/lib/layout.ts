@@ -58,26 +58,38 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   ids.forEach((id) => layers[rank.get(id)!].push(id));
   const layerIndex = new Map<string, number>();
   const refreshIndexes = () =>
-    layers.forEach((layer) => layer.forEach((id, index) => layerIndex.set(id, index)));
+    layers.forEach((layer) =>
+      layer.forEach((id, index) => layerIndex.set(id, index)),
+    );
   refreshIndexes();
   const neighbors = (id: string, adjacent: Map<string, string[]>) =>
     adjacent.get(id)!.filter((other) => layerIndex.has(other));
   // Reorder layers around adjacent nodes to reduce edge lengths and crossings.
   for (let pass = 0; pass < 4; pass += 1) {
-    const sweep = pass % 2 === 0
-      ? layers.map((_, index) => index).slice(1)
-      : layers.map((_, index) => index).slice(0, -1).reverse();
+    const sweep =
+      pass % 2 === 0
+        ? layers.map((_, index) => index).slice(1)
+        : layers
+            .map((_, index) => index)
+            .slice(0, -1)
+            .reverse();
     for (const layerNumber of sweep) {
       const adjacent = pass % 2 === 0 ? parents : children;
-      const stable = new Map(layers[layerNumber].map((id, index) => [id, index]));
+      const stable = new Map(
+        layers[layerNumber].map((id, index) => [id, index]),
+      );
       layers[layerNumber].sort((left, right) => {
         const average = (id: string) => {
           const peers = neighbors(id, adjacent);
           return peers.length
-            ? peers.reduce((sum, peer) => sum + layerIndex.get(peer)!, 0) / peers.length
+            ? peers.reduce((sum, peer) => sum + layerIndex.get(peer)!, 0) /
+              peers.length
             : stable.get(id)!;
         };
-        return average(left) - average(right) || stable.get(left)! - stable.get(right)!;
+        return (
+          average(left) - average(right) ||
+          stable.get(left)! - stable.get(right)!
+        );
       });
       refreshIndexes();
     }
@@ -88,12 +100,14 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   let top = 0;
   for (let layerNumber = 0; layerNumber <= maxRank; layerNumber += 1) {
     const layer = layers[layerNumber];
-    const rowWidth = layer.length * NODE_WIDTH + Math.max(0, layer.length - 1) * gapX;
+    const rowWidth =
+      layer.length * NODE_WIDTH + Math.max(0, layer.length - 1) * gapX;
     const parentCenters = layer.flatMap((id) =>
       parents.get(id)!.map((parent) => x.get(parent)! + NODE_WIDTH / 2),
     );
     const center = parentCenters.length
-      ? parentCenters.reduce((sum, value) => sum + value, 0) / parentCenters.length
+      ? parentCenters.reduce((sum, value) => sum + value, 0) /
+        parentCenters.length
       : rowWidth / 2;
     let left = center - rowWidth / 2;
     const rowHeight = Math.max(0, ...layer.map(height));
