@@ -1,0 +1,35 @@
+sdk/tests/runtime/plugin/test_installation_manager.py
+  s_1dadf978820c0e::t_6280c860c91f7c 274-343
+  s_1dadf978820c0e::t_ac2cb4b7df1440 344-386,390-392
+  s_1dadf978820c0e::t_0e20919333c6ab 387-389,393-396
+sdk/tests/test_worker_watchdog.py
+  s_1dadf978820c0e::t_ac2cb4b7df1440 45-56
+  s_1dadf978820c0e::t_0371ca92f78285 24-44
+sdk/src/langbot_plugin/runtime/plugin/mgr.py
+  s_1dadf978820c0e::t_19107c5c989988 1252-1261,1705-1706
+  s_1dadf978820c0e::t_c87c2f6970369f 1707-1708,2192-2193,2211
+sdk/src/langbot_plugin/runtime/plugin/worker_watchdog.py
+  s_1dadf978820c0e::t_19107c5c989988 18-21,23-24,65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "82e2a0cb744ff163d11b7e30b1a79b9cdf71e608",
+  "prompts": {},
+  "sessions": {
+    "s_1dadf978820c0e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28329-a5cc-7982-b8a8-d6135695425f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0371ca92f78285": 4,
+    "t_19107c5c989988": 4,
+    "t_6280c860c91f7c": 4,
+    "t_ac2cb4b7df1440": 4
+  }
+}
