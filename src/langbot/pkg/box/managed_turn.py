@@ -12,6 +12,8 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from .backend_policy import PLATFORM_BACKENDS
 
+from .compat import box_api
+
 logger = logging.getLogger(__name__)
 
 
@@ -40,7 +42,7 @@ class ManagedBoxTurn:
             callable(getattr(box.client, method, None)) for method in ('retain_managed_turn', 'finish_managed_turn')
         ):
             return None
-        return cls(run_id, box._action_context(context))
+        return cls(run_id, box_api(box).action_context(context))
 
     async def acquire(self, client, create):
         # Serialize creates without making finish wait for a potentially slow RPC.

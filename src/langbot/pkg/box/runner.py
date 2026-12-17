@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from langbot_plugin.api.entities.builtin.platform import message as pm
 from langbot_plugin.api.entities.builtin.runner.box import BoxAcquireRequest
 from langbot_plugin.box.errors import BoxValidationError
+from .compat import box_api
 from .export_errors import export_error
 from ..agent.runner.output_files import (
     MAX_RUN_OUTPUT_FILES,
@@ -312,7 +313,7 @@ class RunnerBoxService:
 
     async def _all_sessions(self, context):
         context = await self.box.require_workspace_sandbox(context)
-        return await self.box.client.get_sessions(action_context=self.box._action_context(context))
+        return await self.box.client.get_sessions(action_context=box_api(self.box).action_context(context))
 
     @staticmethod
     def public_session(item):
@@ -413,7 +414,7 @@ class RunnerBoxService:
             if limits.get('config') and '-limits-' + limits['revision'] not in box_id:
                 raise BoxValidationError('Box does not match the task workspace limits')
             if limits.get('config'):
-                spec = self.box._apply_workspace_limits(spec, limits)
+                spec = box_api(self.box).apply_workspace_limits(spec, limits)
             selected_config = getattr(query, '_sandbox_e2b_config', None)
             if item.get('backend_name') == 'e2b' and selected_config is not None:
                 suffix = '-backend-e2b' + ('-' + selected_config['revision'] if selected_config else '')
@@ -490,7 +491,7 @@ class RunnerBoxService:
                     authorized = await self.box.ap.artifact_service.read_bound_run_input(
                         run_artifact_context(query),
                         key,
-                        max_bytes=self.box._ATTACHMENT_MAX_BYTES,
+                        max_bytes=box_api(self.box).ATTACHMENT_MAX_BYTES,
                     )
                     resolved = (component, authorized['content'])
                 if resolved is not None:
@@ -505,8 +506,8 @@ class RunnerBoxService:
 
     async def export_files(self, query, paths):
         binding = binding_for(query)
-        if not isinstance(paths, list) or not paths or len(paths) > self.box._ATTACHMENT_MAX_FILES:
-            raise BoxValidationError(f'paths must contain 1 to {self.box._ATTACHMENT_MAX_FILES} file paths')
+        if not isinstance(paths, list) or not paths or len(paths) > box_api(self.box).ATTACHMENT_MAX_FILES:
+            raise BoxValidationError(f'paths must contain 1 to {box_api(self.box).ATTACHMENT_MAX_FILES} file paths')
         if any(
             not isinstance(p, str)
             or not p.startswith('/')
@@ -549,13 +550,13 @@ class RunnerBoxService:
                 )
             total_bytes = sum(x['size'] for x in binding.exported.values())
             batch_bytes = sum(len(data) for _, data, _ in unseen.values())
-            if unseen and total_bytes + batch_bytes > self.box._ATTACHMENT_MAX_TOTAL_BYTES:
+            if unseen and total_bytes + batch_bytes > box_api(self.box).ATTACHMENT_MAX_TOTAL_BYTES:
                 first = next(iter(unseen.values()))[0]
                 raise export_error(
                     'run_bytes',
-                    limit=self.box._ATTACHMENT_MAX_TOTAL_BYTES,
+                    limit=box_api(self.box).ATTACHMENT_MAX_TOTAL_BYTES,
                     actual=total_bytes + batch_bytes,
-                    remaining=max(0, self.box._ATTACHMENT_MAX_TOTAL_BYTES - total_bytes),
+                    remaining=max(0, box_api(self.box).ATTACHMENT_MAX_TOTAL_BYTES - total_bytes),
                     path=first.get('_outbox_path', first['name']),
                     absolute_path=True,
                 )
@@ -609,7 +610,7 @@ class RunnerBoxService:
 
     async def read_file(self, query, file_id, **options):
         return await read_run_file(
-            self.box.ap, query, file_id, max_total_bytes=self.box._ATTACHMENT_MAX_TOTAL_BYTES, **options
+            self.box.ap, query, file_id, max_total_bytes=box_api(self.box).ATTACHMENT_MAX_TOTAL_BYTES, **options
         )
 
     async def commit_files(self, query, file_ids):

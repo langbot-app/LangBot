@@ -13,6 +13,7 @@ from langbot_plugin.box.errors import BoxValidationError
 
 from ..i18n import t
 from .backend_policy import AGENT_BACKENDS, agent_storage_matches
+from .compat import box_api
 from .config import get_box_config
 
 
@@ -79,7 +80,7 @@ class AgentWorkspaceTurn:
         digest = hashlib.sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
         return cls(
             run_id,
-            ap.box_service._action_context(context),
+            box_api(ap.box_service).action_context(context),
             installation.installation_uuid,
             'agent-' + digest[:26],
             query._sandbox_backend,
