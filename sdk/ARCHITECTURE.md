@@ -240,7 +240,11 @@ exits in the configured window open a circuit. After cooldown, exactly one
 half-open probe may launch, and it must remain stable before the circuit closes.
 A child that does not become ready within 30 seconds is cancelled and reaped.
 Aggregate coordinator counters are exposed through Runtime health without
-installation or Workspace identity.
+installation or Workspace identity. Initial launches share the admission gate
+but only retries by a supervisor count toward `restart_attempts_total`.
+For each worker mode, `restart_backoff` reports the scheduled delay of the most
+recent still-active wait (zero when none remain) and the cumulative scheduled
+seconds across all waits, including those later cancelled.
 
 Plugin packages are verified against `artifact_digest` and extracted once into
 a read-only `artifacts/sha256/<digest>/code` tree. Installations may share that

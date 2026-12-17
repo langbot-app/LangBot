@@ -1604,7 +1604,9 @@ class PluginManager:
             and worker.slots
         ):
             permit: RestartPermit | None = None
-            permit = await self.restart_coordinator.acquire(f"shared:{digest}")
+            permit = await self.restart_coordinator.acquire(
+                f"shared:{digest}", is_restart=consecutive_failures > 0
+            )
             if self._is_closing():
                 await permit.abandon()
                 return
@@ -1642,9 +1644,8 @@ class PluginManager:
             consecutive_failures += 1
             worker.ready_event.clear()
             restart_delay = delay * random.uniform(0.8, 1.2)
-            self.ops_metrics.record_shared_backoff(restart_delay)
-            await asyncio.sleep(restart_delay)
-            self.ops_metrics.clear_shared_backoff()
+            with self.ops_metrics.restart_backoff(restart_delay, shared=True):
+                await asyncio.sleep(restart_delay)
             delay = _next_restart_delay(delay, consecutive_failures)
 
     async def _watch_worker(self, runtime):
@@ -2054,7 +2055,6 @@ class PluginManager:
         binding = runtime.binding
         delay = _PLUGIN_RESTART_INITIAL_DELAY_SEC
         consecutive_failures = 0
-        attempt_number = 0
         while (
             not self._is_closing()
             and runtime.enabled
@@ -2062,7 +2062,9 @@ class PluginManager:
             and self.context.is_current_installation_binding(binding)
         ):
             permit: RestartPermit | None = None
-            permit = await self.restart_coordinator.acquire(binding.installation_uuid)
+            permit = await self.restart_coordinator.acquire(
+                binding.installation_uuid, is_restart=consecutive_failures > 0
+            )
             if self._is_closing():
                 await permit.abandon()
                 return
@@ -2105,11 +2107,9 @@ class PluginManager:
                 binding.installation_uuid,
                 restart_delay,
             )
-            self.ops_metrics.record_dedicated_backoff(restart_delay)
-            await asyncio.sleep(restart_delay)
-            self.ops_metrics.clear_dedicated_backoff()
+            with self.ops_metrics.restart_backoff(restart_delay, shared=False):
+                await asyncio.sleep(restart_delay)
             delay = _next_restart_delay(delay, consecutive_failures)
-            attempt_number += 1
 
     async def _run_installation_worker_attempt(
         self,
