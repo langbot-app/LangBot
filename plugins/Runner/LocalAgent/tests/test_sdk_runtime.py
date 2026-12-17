@@ -1,7 +1,7 @@
 """Real SDK discovery, initialization, Runner RPC, proxy and WebSocket tests.
 
-Only the Host/backend responses are deterministic protocol fixtures. No SDK
-classes, Runner API methods, transport or plugin implementation are mocked.
+The Host/backend responses are deterministic protocol fixtures. The idle
+timeout case shortens the RPC budget and uses the actual SDK transport.
 No external model/provider is contacted; sockets bind to loopback on a free port.
 """
 
@@ -47,6 +47,7 @@ class BackendProtocolFixture:
         self.opaque_provider_fields = False
         self.cancelled = False
         self.stall = False
+        self.stall_primary = False
         self.stall_started = asyncio.Event()
         self.host = host
 
@@ -96,6 +97,9 @@ class BackendProtocolFixture:
         @host.action(PluginToRuntimeAction.INVOKE_LLM)
         async def invoke(data):
             self.record("invoke", data)
+            if self.stall_primary and data["llm_model_uuid"] == "primary":
+                self.stall_started.set()
+                await asyncio.Event().wait()
             if self.fail_primary and data["llm_model_uuid"] == "primary":
                 return ActionResponse.error("fixture primary unavailable")
             return ActionResponse.success({"message": self.reply(data).model_dump(mode="json"), "usage": USAGE})
@@ -103,7 +107,7 @@ class BackendProtocolFixture:
         @host.action(PluginToRuntimeAction.INVOKE_LLM_STREAM)
         async def stream(data):
             self.record("stream", data)
-            if self.stall:
+            if self.stall or (self.stall_primary and data["llm_model_uuid"] == "primary"):
                 self.stall_started.set()
                 await asyncio.Event().wait()
             if self.fail_primary and data["llm_model_uuid"] == "primary":
@@ -381,6 +385,31 @@ async def test_real_sdk_missing_runner(sdk_runtime):
     assert results[0].data["code"] == "runner.not_found"
     assert results[0].sequence == 1
     assert sdk_runtime.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_real_sdk_idle_primary_preserves_run_budget_for_fallback(sdk_runtime, monkeypatch, streaming):
+    # Shorten the model RPC timer only. The SDK still has to time out a real
+    # WebSocket request and translate the transport exception to a Runner error.
+    bounded = RunnerAPIProxy._bounded_timeout
+
+    def short_model_timeout(self, default, requested=None):
+        return bounded(self, 0.4 if default == 120.0 else default, requested)
+
+    monkeypatch.setattr(RunnerAPIProxy, "_bounded_timeout", short_model_timeout)
+    sdk_runtime.stall_primary = True
+    context = run_context(streaming=streaming)
+    context.config["timeout"] = 30
+    context.runtime.deadline_at = time.time() + 30
+    results = await sdk_runtime.run(context)
+    assert sdk_runtime.stall_started.is_set()
+    assert context.runtime.deadline_at > time.time()
+    calls = [(kind, data["llm_model_uuid"]) for kind, data in sdk_runtime.calls if kind in {"stream", "invoke"}]
+    action = "stream" if streaming else "invoke"
+    assert calls == [(action, "primary"), (action, "fallback")]
+    assert [item.type for item in results[-2:]] == ["message.completed", "run.completed"]
+    assert results[-2].data["message"]["content"] == "真实 SDK fixture ✓"
 
 
 @pytest.mark.asyncio

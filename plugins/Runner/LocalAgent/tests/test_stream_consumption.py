@@ -14,17 +14,33 @@ from pkg.model_calling import StreamingModelCaller
 from tests.test_runner import make_context
 
 
-@pytest.mark.parametrize("case", ["idle", "expired", "host", "partial", "no_fallback"])
-async def test_only_an_idle_model_rpc_before_output_can_fall_back(case):
+@pytest.mark.parametrize(
+    ("case", "streaming"),
+    [(case, mode) for case in ("idle", "expired", "host", "no_fallback") for mode in (True, False)]
+    + [("partial", True)],
+)
+async def test_only_an_idle_model_rpc_before_output_can_fall_back(case, streaming):
     models = ["primary"] if case == "no_fallback" else ["primary", "fallback"]
     ctx = make_context(resources=AgentResources(models=[ModelResource(model_id=m) for m in models]))
     ctx.runtime.deadline_at = time.time() + 300
     calls = []
 
     class Transport:
-        async def call_action(self, action, *args, **kwargs):
-            assert action == PluginToRuntimeAction.GET_LANGBOT_VERSION
-            return {"api_features": ["llm.reasoning_level"]}
+        async def call_action(self, action, data, *args, **kwargs):
+            if action == PluginToRuntimeAction.GET_LANGBOT_VERSION:
+                return {"api_features": ["llm.reasoning_level"]}
+            assert action == PluginToRuntimeAction.INVOKE_LLM
+            calls.append(data["llm_model_uuid"])
+            if calls[-1] == "fallback":
+                return {"message": {"role": "assistant", "content": "ok"}}
+            self.fail_primary()
+
+        def fail_primary(self):
+            if case == "host":
+                raise ActionCallError("expired", {"code": "deadline_exceeded", "message": "expired"})
+            if case == "expired":
+                ctx.runtime.deadline_at = time.time() - 1
+            raise ActionCallTimeoutError("idle model request")
 
         async def call_action_generator(self, action, data, timeout):
             assert action == PluginToRuntimeAction.INVOKE_LLM_STREAM
@@ -32,13 +48,9 @@ async def test_only_an_idle_model_rpc_before_output_can_fall_back(case):
             if calls[-1] == "fallback":
                 yield {"chunk": {"role": "assistant", "content": "ok", "is_final": True}}
                 return
-            if case == "host":
-                raise ActionCallError("expired", {"code": "deadline_exceeded", "message": "expired"})
-            if case == "expired":
-                ctx.runtime.deadline_at = time.time() - 1
             if case == "partial":
                 yield {"chunk": {"role": "assistant", "content": "partial", "is_final": False}}
-            raise ActionCallTimeoutError("idle stream")
+            self.fail_primary()
 
     api = RunnerAPIProxy(ctx=ctx, plugin_runtime_handler=Transport())
     loop = AgentLoop(
@@ -47,7 +59,7 @@ async def test_only_an_idle_model_rpc_before_output_can_fall_back(case):
         model_ids=models,
         messages=[],
         tools=[],
-        streaming=True,
+        streaming=streaming,
         max_tool_iterations=1,
     )
     events = [event async for event in loop.run()]
