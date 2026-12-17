@@ -15,7 +15,10 @@ from dataclasses import dataclass
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message, MessageChunk
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
+from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
+from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 
 from pkg.config import DEFAULT_MAX_TOOL_RESULT_CHARS
 from pkg.messages import normalize_provider_message_roles
@@ -165,7 +168,10 @@ _Response = typing.TypeVar("_Response")
 
 
 async def _first_response(
-    model_ids: list[str], attempt: typing.Callable[[str], typing.Awaitable[_Response]]
+    api: RunnerAPIProxy,
+    action: PluginToRuntimeAction,
+    model_ids: list[str],
+    attempt: typing.Callable[[str], typing.Awaitable[_Response]],
 ) -> tuple[_Response, str]:
     """Try only the supplied candidates, and only until the first provider output."""
     if not model_ids:
@@ -175,8 +181,22 @@ async def _first_response(
             return await attempt(model_id), model_id
         except Exception as exc:
             if is_deadline_exceeded_error(exc):
-                raise model_call_error_from_exception(exc) from exc
-            if index == len(model_ids) - 1:
+                # A model RPC can time out before the run deadline. Only the
+                # transport timeout of this exact action permits another model.
+                if not (
+                    isinstance(exc, AgentAPIException)
+                    and exc.error.code == "deadline_exceeded"
+                    and isinstance(exc.__cause__, ActionCallTimeoutError)
+                    and exc.error.details.get("action") == action.value
+                ):
+                    raise model_call_error_from_exception(exc) from exc
+                deadline = api.ctx.runtime.deadline_at
+                if deadline is not None and time.time() >= deadline:
+                    raise model_call_error_from_exception(exc) from exc
+                if index == len(model_ids) - 1:
+                    # AgentLoop prepares a separate context for each candidate.
+                    raise ModelSetupError(str(exc), retryable=True, code=exc.error.code) from exc
+            elif index == len(model_ids) - 1:
                 if is_content_policy_error(exc):
                     raise ModelSetupError(
                         f"All models failed. Last error: {exc}", retryable=False, code="content_policy"
@@ -194,7 +214,7 @@ async def invoke_with_fallback(
     reasoning_levels: dict[str, str] | None = None,
 ) -> tuple[Message, str]:
     """Invoke via the message-only API, retaining the ID of the successful model."""
-    return await _invoke(api.invoke_llm, model_ids, messages, tools, remove_think, reasoning_levels)
+    return await _invoke(api, api.invoke_llm, model_ids, messages, tools, remove_think, reasoning_levels)
 
 
 async def invoke_with_fallback_result(
@@ -208,10 +228,12 @@ async def invoke_with_fallback_result(
     invoke = getattr(api, "invoke_llm_with_usage", None)
     if not callable(invoke):
         invoke = api.invoke_llm
-    return await _invoke(invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize_llm_call_result)
+    return await _invoke(
+        api, invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize_llm_call_result
+    )
 
 
-async def _invoke(invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize=None):
+async def _invoke(api, invoke, model_ids, messages, tools, remove_think, reasoning_levels, normalize=None):
     async def attempt(model_id):
         response = await invoke(
             llm_model_uuid=model_id,
@@ -222,7 +244,7 @@ async def _invoke(invoke, model_ids, messages, tools, remove_think, reasoning_le
         )
         return normalize(response) if normalize else response
 
-    return await _first_response(model_ids, attempt)
+    return await _first_response(api, PluginToRuntimeAction.INVOKE_LLM, model_ids, attempt)
 
 
 class StreamingModelCaller:
@@ -311,7 +333,9 @@ class StreamingModelCaller:
             raise ModelCallError(f"Model {model_id} stream ended before first chunk", retryable=True) from exc
 
     async def _stream(self) -> typing.AsyncGenerator[tuple[MessageChunk, bool], None]:
-        first_chunk, model_id = await _first_response(self.model_ids, self._open_stream)
+        first_chunk, model_id = await _first_response(
+            self.api, PluginToRuntimeAction.INVOKE_LLM_STREAM, self.model_ids, self._open_stream
+        )
         self._committed_model_id = model_id
         # No retry or fallback once a provider produced a usable chunk.
         try:
