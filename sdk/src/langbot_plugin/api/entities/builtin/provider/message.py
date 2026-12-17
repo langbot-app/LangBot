@@ -128,7 +128,7 @@ class Message(pydantic.BaseModel):
             return (
                 str(self.role) + ": " + str(self.get_content_platform_message_chain())
             )
-        elif self.tool_calls is not None:
+        elif self.tool_calls:
             return f"Call tool: {self.tool_calls[0].id}"
         else:
             return "Unknown message"
@@ -248,7 +248,7 @@ class MessageChunk(pydantic.BaseModel):
             return (
                 str(self.role) + ": " + str(self.get_content_platform_message_chain())
             )
-        elif self.tool_calls is not None:
+        elif self.tool_calls:
             return f"调用工具: {self.tool_calls[0].id}"
         else:
             return "未知消息"
