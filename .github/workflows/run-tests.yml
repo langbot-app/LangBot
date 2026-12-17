@@ -394,6 +394,15 @@ jobs:
           psql -U postgres -d postgres -v ON_ERROR_STOP=1
           -c 'CREATE DATABASE langbot_admission_test;'
 
+      - name: Exercise idle restore and sweep interleavings on an empty database
+        env:
+          TEST_TOMBSTONE_EMPTY_POSTGRES_URL: postgresql+asyncpg://postgres@localhost:5432/langbot_idle_test
+        run: |
+          docker exec "${{ job.services.postgres.id }}" createdb -U postgres langbot_idle_test
+          uv run --no-sync pytest tests/integration/plugin/test_tombstone.py \
+            -q --tb=short --junitxml=idle-restore.xml
+          python tools/verify_junit.py idle-restore.xml
+
       - name: Run required PostgreSQL contracts
         run: |
           uv run --no-sync pytest --required-suite postgres \
@@ -404,7 +413,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: postgres-contract-results
-          path: postgres-contract-results.xml
+          path: |
+            postgres-contract-results.xml
+            idle-restore.xml
           if-no-files-found: ignore
 
       - name: Run required session summary contracts

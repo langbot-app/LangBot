@@ -16,10 +16,14 @@ from langbot.pkg.entity.persistence.operation_log import WorkspaceOperationLog
 from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
-from langbot.pkg.persistence.plugin_idle import RESTORING_PREFIX, touch
+from langbot.pkg.persistence.plugin_idle import touch
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceMessageUsageDaily
 from langbot.pkg.plugin import tombstone
 from langbot.pkg.operation_trace.service import WorkspaceSettingsService
+
+
+# The persisted guard key is part of the inter-Core cleanup contract.
+RESTORING_PREFIX = 'plugins.idle.restoring.'
 
 
 @asynccontextmanager
@@ -188,6 +192,30 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
                 assert row.tombstoned_at is None and row.enabled and row.runtime_revision == 5
                 assert row.config == {'answer': 42} and row.permission_grants == {'storage': True}
                 assert row.artifact_digest == 'a' * 64
+
+
+@pytest.mark.asyncio
+async def test_pending_batch_restore_survives_a_concurrent_idle_sweep(tmp_path):
+    async with idle_workspace(tmp_path) as (app, execution, _, _, _):
+        assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
+        pending, ready = asyncio.Event(), asyncio.Event()
+
+        async def wait_for_ready(*args):
+            pending.set()
+            await ready.wait()
+
+        app.plugin_connector._wait_for_installed_plugin_ready.side_effect = wait_for_ready
+        async with asyncio.timeout(5):
+            restore = asyncio.create_task(tombstone.restore(app, execution))
+            try:
+                await pending.wait()
+                swept = await tombstone.sweep_one(app, execution, dry_run=False)
+            finally:
+                ready.set()
+                await restore
+        assert swept == 0
+        assert await tombstone.tombstoned_count(app, execution.workspace_uuid) == 0
+        assert app.plugin_connector._wait_for_installed_plugin_ready.await_count == 2
 
 
 @pytest.mark.asyncio
