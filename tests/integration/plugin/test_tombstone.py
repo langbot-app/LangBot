@@ -195,6 +195,36 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
 
 
 @pytest.mark.asyncio
+async def test_sweep_rechecks_activity_when_policy_snapshot_is_stale(tmp_path, monkeypatch):
+    async with idle_workspace(tmp_path) as (app, execution, _, _, _):
+        policy = tombstone.policy
+
+        async def record_activity_after_snapshot(ap, scope, workspace, uow):
+            snapshot = await policy(ap, scope, workspace, uow)
+            await touch(uow, scope, datetime.datetime.now(datetime.UTC).replace(tzinfo=None))
+            return snapshot
+
+        monkeypatch.setattr(tombstone, 'policy', record_activity_after_snapshot)
+        assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
+        assert await tombstone.tombstoned_count(app, execution.workspace_uuid) == 0
+        app.plugin_connector._synchronize_workspace.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_late_renewal_cannot_recreate_a_released_guard(tmp_path):
+    from langbot.pkg.persistence.plugin_idle import update_restore_guard
+
+    async with idle_workspace(tmp_path) as (app, execution, sessions, _, _):
+        scope = execution.workspace_uuid
+        key = RESTORING_PREFIX + 'reclaimed'
+        async with app.persistence_mgr.tenant_uow(scope) as uow:
+            with pytest.raises(RuntimeError, match='restore guard'):
+                await update_restore_guard(uow, scope, key, expires=tombstone._guard_expiry())
+        async with sessions.begin() as session:
+            assert await session.scalar(sa.select(WorkspaceMetadata.key).where(WorkspaceMetadata.key == key)) is None
+
+
+@pytest.mark.asyncio
 async def test_pending_batch_restore_survives_a_concurrent_idle_sweep(tmp_path):
     async with idle_workspace(tmp_path) as (app, execution, _, _, _):
         assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
