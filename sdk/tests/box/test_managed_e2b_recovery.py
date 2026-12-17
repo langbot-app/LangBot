@@ -6,12 +6,13 @@ from unittest.mock import AsyncMock
 
 import asyncio
 import logging
-from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import e2b
 import httpx
 import pytest
+
+from tests.helpers.fake_e2b import SandboxStore, page
 
 from langbot_plugin.box import e2b_backend
 from langbot_plugin.box.models import (
@@ -29,11 +30,11 @@ _CONTROL_TOKEN = "fixture-only-control-token-for-restart-0123456789"
 _LOG = logging.getLogger(__name__)
 
 
-class _Provider:
+class _Provider(SandboxStore):
     """Exercise pagination including responses missing optional SDK fields."""
 
     def __init__(self, monkeypatch):
-        self.rows = {}
+        super().__init__()
         self.calls = []
         self.created = []
         for key in (
@@ -52,14 +53,9 @@ class _Provider:
         for operation in ("create", "get_info", "kill"):
             monkeypatch.setattr(e2b.AsyncSandbox, operation, getattr(self, operation))
 
-    def add(self, sandbox_id, metadata, state=e2b.SandboxState.RUNNING):
-        row = SimpleNamespace(sandbox_id=sandbox_id, metadata=metadata, state=state)
-        self.rows[sandbox_id] = row
-        return row
-
     async def create(self, *, metadata=None, **options):
         self.calls.append(("create", None, options))
-        row = self.add(uuid4().hex, dict(metadata or {}))
+        row = self.add(uuid4().hex, dict(metadata or {}), e2b.SandboxState.RUNNING)
         self.created.append(row)
         return row
 
@@ -77,17 +73,9 @@ class _Provider:
             )
         )
         # The provider may return unrelated rows even with a metadata filter.
-        index = int(params.get("nextToken", 0))
-        rows = list(self.rows.values())
-        items = [
-            {
-                "sandboxID": row.sandbox_id,
-                "metadata": row.metadata,
-                "state": row.state.value,
-            }
-            for row in rows[index : index + 1]
-        ]
-        headers = {"x-next-token": str(index + 1)} if index + 1 < len(rows) else {}
+        items, headers = page(
+            [row.summary() for row in self.rows.values()], params, page_size=1
+        )
         return httpx.Response(200, json=items, headers=headers, request=request)
 
     async def get_info(self, sandbox_id, **options):

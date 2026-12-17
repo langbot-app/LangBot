@@ -3,9 +3,9 @@
 import datetime as dt
 import logging
 
-from aiohttp import web
-from aiohttp.test_utils import TestServer as HTTPTestServer
 import pytest
+
+from tests.helpers.fake_e2b import FakeE2B
 
 from langbot_plugin.box.e2b_backend import E2BSandboxBackend
 from langbot_plugin.box.errors import BoxError
@@ -29,44 +29,20 @@ async def test_durable_pause_uses_provider_state(
     pause_status, reported_id, state, confirmed
 ):
     sandbox_path = "/sandboxes/retained"
-    calls = []
 
-    async def pause(request):
-        calls.append((request.method, request.path))
-        if pause_status == 204:
-            return web.Response(status=204)
-        return web.json_response({"code": 409, "message": "pause conflict"}, status=409)
+    class DurableProvider(FakeE2B):
+        def detail(self, row):
+            return {**super().detail(row), "sandboxID": reported_id}
 
-    async def get_info(request):
-        calls.append((request.method, request.path))
-        # The SDK deserializes a SandboxDetail before it exposes SandboxInfo.state.
-        return web.json_response(
-            {
-                "sandboxID": reported_id,
-                "state": state,
-                "pausedRetentionSeconds": None,
-                "expiresAt": None,
-                "templateID": "base",
-                "clientID": "fixture",
-                "startedAt": "2025-01-01T00:00:00Z",
-                "endAt": "2025-01-01T01:00:00Z",
-                "envdVersion": "0.5.0",
-                "cpuCount": 1,
-                "memoryMB": 128,
-                "diskSizeMB": 128,
-            }
-        )
-
-    app = web.Application()
-    app.router.add_post(sandbox_path + "/pause", pause)
-    app.router.add_get(sandbox_path, get_info)
-    async with HTTPTestServer(app, host="127.0.0.1") as server:
-        endpoint = str(server.make_url("/"))
+    provider = DurableProvider()
+    provider.add("retained", {}, state)
+    if pause_status != 204:
+        provider.errors["pause"] = pause_status
+    calls = provider.calls
+    async with provider.serve() as options:
         backend = E2BSandboxBackend(
             logging.getLogger(__name__),
-            connection_config=E2BConnectionConfig(
-                api_url=endpoint, sandbox_url=endpoint, api_key="local-test-key"
-            ),
+            connection_config=E2BConnectionConfig(**options),
         )
         now = dt.datetime.now(dt.timezone.utc)
         session = BoxSessionInfo(

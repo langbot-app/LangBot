@@ -202,14 +202,20 @@ async def test_init_failure_or_unauthenticated_control_cannot_enable_large_chunk
 ):
     handler, runtime = box_handler
     handler._host_control_authenticated = False
-    with pytest.raises(PermissionError):
-        await handler.actions[LangBotToBoxAction.INIT.value]({"file_chunk_256k": True})
+    response = await handler.actions[LangBotToBoxAction.INIT.value](
+        {"file_chunk_256k": True}
+    )
+    assert response.code == 1
+    assert response.message.startswith("PermissionError:")
     runtime.init.assert_not_called()
     assert handler._file_chunk_receive_limit == FILE_CHUNK_LENGTH
     handler._host_control_authenticated = True
     runtime.init.side_effect = ValueError("Invalid runtime configuration")
-    with pytest.raises(ValueError, match="Invalid runtime configuration"):
-        await handler.actions[LangBotToBoxAction.INIT.value]({"file_chunk_256k": True})
+    response = await handler.actions[LangBotToBoxAction.INIT.value](
+        {"file_chunk_256k": True}
+    )
+    assert response.code == 1
+    assert response.message.startswith("ValueError: Invalid runtime configuration")
     assert (
         handler._file_chunk_length
         == handler._file_chunk_receive_limit

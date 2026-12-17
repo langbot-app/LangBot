@@ -63,3 +63,23 @@ class BoxManagedProcessConflictError(BoxError):
 
 class BoxManagedProcessNotFoundError(BoxError):
     """Raised when a referenced managed process does not exist."""
+
+
+class BoxExecutionOutcomeUnknownError(BoxError):
+    """Execution may have started. Do not replay without reconciliation."""
+
+
+class BoxSessionRetiredByTimeoutError(BoxSessionNotFoundError):
+    """The runtime retired this session after a timeout."""
+
+    def __init__(self, message: str = "", retired_generation: str | None = None):
+        super().__init__(message)
+        self.retired_generation = retired_generation
+
+
+class BoxStalePlacementError(BoxError, PermissionError):
+    """A newer placement has superseded this request."""
+
+
+class BoxFenceCapacityError(BoxCapacityExceededError, PermissionError):
+    """The generation fence cannot admit another workspace."""

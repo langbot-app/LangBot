@@ -136,3 +136,32 @@ async def test_local_start_retry_requires_confirmed_cleanup(
             assert (await rt.get_capacity(ctx))["used"] == 0
             await rt.create_session(req, ctx)
             assert len(launches) == 2 and not marker.exists()
+
+
+async def test_reconciled_start_retires_only_the_durable_marker(tmp_path, monkeypatch):
+    ctx = context()
+    req = spec(ctx)
+    launches = []
+
+    async def run(args, **kwargs):
+        if args[1] == "run":
+            launches.append(args[args.index("--name") + 1])
+            raise BoxError("lost reply")
+        if args[1] == "rm":
+            return _CommandResult(-1, "", "", timed_out=True)
+        if args[1] == "inspect":
+            assert args[-1] == launches[0]
+            return _CommandResult(0, "exited", "")
+        return _CommandResult(0, "", "")
+
+    async with docker_runtime(tmp_path, monkeypatch, run) as rt:
+        path = rt._durable_path(ctx, "assistant")
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "keep").write_text("durable")
+        with pytest.raises(BoxError, match="lost reply"):
+            await rt.create_session(req, ctx)
+        await rt.stop_background_reaper()
+        await rt._reconcile_failed_starts()
+        assert not rt._failed_start_workspaces
+        assert not path.with_suffix(".docker-start").exists()
+        assert (path / "keep").read_text() == "durable"

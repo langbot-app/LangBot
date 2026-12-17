@@ -44,6 +44,7 @@ from langbot_plugin.box.errors import (
     BoxQueueTimeoutError,
     BoxRuntimeUnavailableError,
     BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
     BoxValidationError,
 )
 from langbot_plugin.box.models import (
@@ -173,6 +174,9 @@ class BoxService:
         self._recent_errors: collections.deque[dict] = collections.deque(maxlen=_MAX_RECENT_ERRORS)
         self._shutdown_task = None
         self._reconnect_task: asyncio.Task | None = None
+        self._connection_epoch: int = 0
+        self._pending_disconnect: bool = False
+        self._sync_max_sessions_lock = asyncio.Lock()
         self._closing = False
         self._available = False
         # Backend identity is stable for one connected Box Runtime. Avoid a
@@ -302,14 +306,16 @@ class BoxService:
             return
         if loop.is_closed():
             return
-        if self._reconnect_task is not None and not self._reconnect_task.done():
-            return  # Another reconnect loop is already running
-        self._reconnecting = True
+        self._connection_epoch += 1
+        self._pending_disconnect = True
         self._available = False
         self._runtime_backend_info = None
         self._managed_process_capabilities.clear()
         self._runtime_max_sessions = None
         self._connector_error = 'Disconnected from Box runtime'
+        if self._reconnect_task is not None and not self._reconnect_task.done():
+            return
+        self._reconnecting = True
         self.ap.logger.warning('Box runtime disconnected, sandbox features temporarily disabled.')
         reconnect = self._reconnect_loop(connector)
         try:
@@ -329,22 +335,29 @@ class BoxService:
         try:
             while not self._closing:
                 self.ap.logger.info(f'Attempting to reconnect to Box runtime in {delay}s...')
-                await asyncio.sleep(delay)
+                if delay:
+                    await asyncio.sleep(delay)
+                self._pending_disconnect = False
+                epoch = self._connection_epoch
                 try:
                     await connector.reconnect()
+                    if self._pending_disconnect:
+                        delay = 0
+                        continue
                     await self._verify_cloud_runtime()
+                    if not self._pending_disconnect:
+                        await self._sync_runtime_max_sessions(self.workspace_limit_defaults().get('max_sessions'))
+                    if self._pending_disconnect or epoch != self._connection_epoch:
+                        delay = 0
+                        continue
                     self._available = True
-                    self._runtime_backend_info = None
-                    self._managed_process_capabilities.clear()
-                    self._runtime_max_sessions = None
                     self._connector_error = ''
-                    await self._sync_runtime_max_sessions(self.workspace_limit_defaults().get('max_sessions'))
                     self.ap.logger.info('Box runtime reconnected, sandbox features restored.')
                     return
                 except Exception as exc:
                     self._connector_error = str(exc)
                     self.ap.logger.warning(f'Box runtime reconnection failed: {exc}')
-                    delay = min(delay * 2, max_delay)
+                    delay = 0 if self._pending_disconnect else min(delay * 2 or 3, max_delay)
         finally:
             self._reconnecting = False
             self._reconnect_task = None
@@ -659,20 +672,26 @@ class BoxService:
                 )
 
         task = asyncio.create_task(clean_scopes())
-        deadline = asyncio.get_running_loop().time() + 20
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 20
+        interrupted = None
         while not task.done():
-            remaining = deadline - asyncio.get_running_loop().time()
+            remaining = deadline - loop.time()
             if remaining <= 0:
                 task.cancel()
                 task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
+                if interrupted is not None:
+                    raise interrupted
                 raise BoxError('Timed out cleaning transient Box run files')
             try:
-                await asyncio.wait_for(asyncio.shield(task), remaining)
-            except asyncio.CancelledError:
-                # Run finalization must finish even if cancellation is repeated.
-                continue
-            except asyncio.TimeoutError:
-                continue
+                # wait() leaves the child alive across repeated caller cancellation.
+                await asyncio.wait({task}, timeout=remaining)
+            except asyncio.CancelledError as exc:
+                interrupted = exc
+        if interrupted is not None:
+            if not task.cancelled():
+                task.exception()
+            raise interrupted
         if task.cancelled():
             raise BoxError('Box run file cleanup was cancelled')
         task.result()
@@ -790,31 +809,80 @@ class BoxService:
         if self._cloud_managed:
             raise BoxAdmissionError('Managed processes are disabled for Cloud sandboxes')
 
-    async def _recover_timed_out_binding(self, query: pipeline_query.Query, binding) -> None:
-        """Re-acquire the run's bound Box session after Runtime tore it down on command timeout."""
+    async def _recover_timed_out_binding(
+        self, query: pipeline_query.Query, binding, *, retired_generation: str | None = None
+    ) -> None:
+        """Coalesce recoveries without taking the output lock held by file operations."""
         from .runner import acquire_run_session, binding_for
 
-        async with binding.lock:
-            binding_for(query)
-            if not binding.timed_out_reset or binding.session_generation is None:
+        run_id, session_id = binding.run_id, binding.session_id
+        old_generation = binding.session_generation
+        if not old_generation or (retired_generation is None and not binding.timed_out_reset):
+            return
+        if retired_generation is not None and retired_generation != old_generation:
+            raise BoxValidationError('Box retirement does not match the bound generation')
+
+        def current_turn():
+            return getattr(query, '_agent_box_turn', None) or getattr(query, '_managed_box_turn', None)
+
+        turn = current_turn()
+        context = self._query_execution_context(query)
+
+        def check_run():
+            if (
+                binding_for(query) is not binding
+                or binding.run_id != run_id
+                or binding.session_id != session_id
+                or binding.outputs.closed
+                or current_turn() is not turn
+                or (turn is not None and (turn.closed or turn.run_id != run_id))
+                or self._query_execution_context(query) != context
+            ):
+                raise BoxValidationError('The Box binding changed during timeout recovery')
+
+        async with binding.recovery_lock:
+            check_run()
+            if binding.session_generation != old_generation:
+                # Another request for this binding already recovered while we waited.
                 return
             if getattr(query, '_sandbox_scope', None) is not None:
                 raise BoxSessionNotFoundError('The shared sandbox expired. Restart the task.')
-            execution_context = await self._validated_execution_context(self._query_execution_context(query))
+            execution_context = await self._validated_execution_context(context)
+            check_run()
+            if binding.session_generation != old_generation:
+                raise BoxValidationError('The Box generation changed during timeout recovery')
             reacquire_spec = {
                 key: value
                 for key, value in binding.spec.items()
-                if key not in ('backend', 'e2b_config', 'credential_source', 'expected_session_generation')
+                if key
+                not in (
+                    'backend',
+                    'e2b_config',
+                    'credential_source',
+                    'expected_session_generation',
+                    'recover_from_generation',
+                )
             }
-            reacquire_spec['session_id'] = binding.session_id
+            reacquire_spec['session_id'] = session_id
+            # A typed retirement rejection also confirms Runtime support.
+            if binding.timeout_recovery_supported or retired_generation is not None:
+                reacquire_spec['recover_from_generation'] = old_generation
             recreated = await acquire_run_session(
                 self, execution_context, query, reacquire_spec, binding.spec.get('backend')
             )
+            await self._validated_execution_context(execution_context)
+            check_run()
             generation = recreated.get('session_generation')
-            if not isinstance(generation, str) or not generation:
-                raise BoxValidationError(
-                    'Box Runtime does not expose session generations; upgrade Core and Box Runtime together'
-                )
+            if (
+                binding.session_generation != old_generation
+                or recreated.get('session_id') != session_id
+                or not isinstance(generation, str)
+                or not generation.strip()
+                or generation == old_generation
+                or (binding.backend_name is not None and recreated.get('backend_name') != binding.backend_name)
+                or recreated.get('sandbox_config_revision') != binding.sandbox_config_revision
+            ):
+                raise BoxValidationError('Timeout recovery did not return a matching Box successor')
             binding.session_generation = generation
             binding.timed_out_reset = False
 
@@ -823,11 +891,6 @@ class BoxService:
         spec_payload: dict,
         query: pipeline_query.Query,
     ) -> dict:
-        from .runner import binding_for
-
-        binding = binding_for(query)
-        if binding.timed_out_reset and binding.session_generation is not None:
-            await self._recover_timed_out_binding(query, binding)
         result = await self._execute_spec_payload_result(spec_payload, query)
         return self._serialize_result(result)
 
@@ -840,22 +903,27 @@ class BoxService:
     ) -> BoxExecutionResult:
         """Execute within the bound Workspace and preserve the raw result for file transfers."""
         timing_started = time.perf_counter()
-        if not self._available:
-            raise BoxError(
-                'Box runtime is not available. Configure an available Box backend before using Box features.'
-            )
         from .runner import binding_for
 
         binding = binding_for(query)
         if spec_payload.get('session_id') not in (None, '', binding.session_id):
             raise BoxValidationError('session_id must match the bound Box')
+        run_id, session_id = binding.run_id, binding.session_id
+        if binding.timed_out_reset and binding.session_generation is not None:
+            await self._recover_timed_out_binding(query, binding)
+        if not self._available:
+            raise BoxError(
+                'Box runtime is not available. Configure an available Box backend before using Box features.'
+            )
+        generation = binding.session_generation
         backend = binding.spec.get('backend')
         e2b_config = binding.spec.get('e2b_config')
         spec_payload = {**binding.spec, **spec_payload, 'session_id': binding.session_id}
         requested_timeout = spec_payload.get('timeout_sec')
         spec_payload.pop('expected_session_generation', None)
-        if binding.session_generation is not None:
-            spec_payload['expected_session_generation'] = binding.session_generation
+        spec_payload.pop('recover_from_generation', None)
+        if generation is not None:
+            spec_payload['expected_session_generation'] = generation
         spec_payload.pop('backend', None)
         spec_payload.pop('e2b_config', None)
         with perf.span('box.placement', run_id=binding.run_id):
@@ -900,7 +968,6 @@ class BoxService:
             self._record_error(exc, query)
             raise
         await self._sync_runtime_max_sessions(spec.workspace_max_sessions)
-        generation = binding.session_generation
         session_ref = hashlib.sha256(generation.encode()).hexdigest()[:16] if generation else None
         self.ap.logger.info(
             'LangBot Box request: '
@@ -917,12 +984,15 @@ class BoxService:
         artifact_cache_miss = False
         # Mark before sending: even a lost RPC reply can leave files behind.
         binding.needs_file_cleanup = True
-        try:
+        action_context = self._action_context(execution_context)
+
+        async def execute_once():
+            nonlocal artifact_cache_miss, artifact_prepare_ms
             try:
                 with perf.span('box.client', run_id=binding.run_id):
-                    result = await self.client.execute(
+                    return await self.client.execute(
                         spec,
-                        action_context=self._action_context(execution_context),
+                        action_context=action_context,
                     )
             except BoxError as exc:
                 if not artifact_mounts:
@@ -937,7 +1007,26 @@ class BoxService:
                     await self.prepare_execution_artifacts(query, execution_context, on_cache_miss=True)
                 artifact_prepare_ms = (time.perf_counter() - artifact_prepare_started) * 1000
                 with perf.span('box.client', run_id=binding.run_id, operation='retry'):
-                    result = await self.client.execute(spec, action_context=self._action_context(execution_context))
+                    return await self.client.execute(spec, action_context=action_context)
+
+        try:
+            try:
+                result = await execute_once()
+            except BoxSessionRetiredByTimeoutError as exc:
+                # Only this pre-execution rejection is safe to retry, and only once.
+                if (
+                    not generation
+                    or exc.retired_generation != generation
+                    or binding.session_generation != generation
+                    or binding_for(query) is not binding
+                    or (binding.run_id, binding.session_id) != (run_id, session_id)
+                    or self._query_execution_context(query) != execution_context
+                ):
+                    raise
+                await self._recover_timed_out_binding(query, binding, retired_generation=generation)
+                generation = binding.session_generation
+                spec = spec.model_copy(update={'expected_session_generation': generation})
+                result = await execute_once()
             rpc_ms = (time.perf_counter() - rpc_started) * 1000
             # A placement may be cut over while a long-running sandbox call is
             # in flight.  Never accept a result produced by the superseded
@@ -968,7 +1057,7 @@ class BoxService:
             f'query_id={query.query_id} '
             f'summary={json.dumps(self._summarize_result(result), ensure_ascii=False)}'
         )
-        if result.status == BoxExecutionStatus.TIMED_OUT:
+        if result.status == BoxExecutionStatus.TIMED_OUT and binding.session_generation == generation:
             binding.timed_out_reset = True
         if not result.ok:
             telemetry_features.increment(self.ap, 'sandbox', 'errors', query=query)
@@ -1574,6 +1663,7 @@ class BoxService:
         if self._closing:
             return
         self._closing = True
+        self._connection_epoch += 1
         self._runtime_backend_info = None
         reconnect_task = self._reconnect_task
         self._reconnect_task = None
@@ -1690,13 +1780,17 @@ class BoxService:
         backend_info_ms = 0.0
         backend_cache_hit = False
         if backend is None and self._available:
+            epoch = self._connection_epoch
             async with self._runtime_backend_info_lock:
+                if epoch != self._connection_epoch:
+                    raise BoxRuntimeUnavailableError('Box runtime disconnected during backend selection')
                 if self._runtime_backend_info is None:
                     backend_started = time.perf_counter()
                     backend_info = await self.client.get_backend_info()
                     backend_info_ms = (time.perf_counter() - backend_started) * 1000
-                    if backend_info.get('available') is True and backend_info.get('name'):
-                        self._runtime_backend_info = dict(backend_info)
+                    if epoch != self._connection_epoch or not self._available:
+                        raise BoxRuntimeUnavailableError('Box runtime disconnected during backend selection')
+                    self._sync_runtime_backend_info(backend_info)
                 else:
                     backend_info = self._runtime_backend_info
                     backend_cache_hit = True
@@ -1990,30 +2084,35 @@ class BoxService:
         return values
 
     async def _sync_runtime_max_sessions(self, desired_max_sessions: int | None) -> None:
-        if self._cloud_managed or not self._available or not desired_max_sessions:
+        if self._cloud_managed or not desired_max_sessions:
             return
-        init_fn = getattr(self.client, 'init', None)
-        if not callable(init_fn):
-            return
-        base_limits = dict(_get_box_config(self.ap).get('limits') or {})
-        raw_base_max = base_limits.get('max_sessions', 64)
-        base_max = (
-            raw_base_max
-            if isinstance(raw_base_max, int) and not isinstance(raw_base_max, bool) and raw_base_max >= 1
-            else 64
-        )
-        effective_max = max(base_max, desired_max_sessions)
-        if self._runtime_max_sessions is not None and effective_max <= self._runtime_max_sessions:
-            return
-        if self._runtime_max_sessions is None and effective_max <= base_max:
-            return
-        updated_limits = {**base_limits, 'max_sessions': effective_max}
-        await init_fn({'limits': updated_limits})
-        self._runtime_max_sessions = effective_max
-        if self._runtime_connector is not None and isinstance(self._runtime_connector._filtered_box_config, dict):
-            connector_limits = dict(self._runtime_connector._filtered_box_config.get('limits') or {})
-            connector_limits['max_sessions'] = effective_max
-            self._runtime_connector._filtered_box_config['limits'] = connector_limits
+        epoch = self._connection_epoch
+        async with self._sync_max_sessions_lock:
+            reconnecting = asyncio.current_task() is self._reconnect_task
+            if epoch != self._connection_epoch or (not self._available and not reconnecting):
+                return
+            init_fn = getattr(self.client, 'init', None)
+            if not callable(init_fn):
+                return
+            base_limits = dict(_get_box_config(self.ap).get('limits') or {})
+            raw_base_max = base_limits.get('max_sessions', 64)
+            base_max = (
+                raw_base_max
+                if isinstance(raw_base_max, int) and not isinstance(raw_base_max, bool) and raw_base_max >= 1
+                else 64
+            )
+            effective_max = max(base_max, desired_max_sessions)
+            if self._runtime_max_sessions is not None and effective_max <= self._runtime_max_sessions:
+                return
+            if self._runtime_max_sessions is None and effective_max <= base_max:
+                return
+            updated_limits = {**base_limits, 'max_sessions': effective_max}
+            await init_fn({'limits': updated_limits})
+            if epoch != self._connection_epoch:
+                return
+            self._runtime_max_sessions = effective_max
+            if self._runtime_connector is not None:
+                self._runtime_connector.update_max_sessions(effective_max)
 
     @staticmethod
     def _apply_workspace_limits(payload: dict, entry: dict) -> dict:
@@ -2668,8 +2767,12 @@ class BoxService:
 
         if not self._available:
             return {'available': False, 'enabled': self._enabled, 'connector_error': self._connector_error}
+        epoch = self._connection_epoch
         backend = await self.client.get_backend_info()
-        self._sync_runtime_backend_info(backend)
+        async with self._runtime_backend_info_lock:
+            if epoch != self._connection_epoch:
+                return {'available': False, 'enabled': self._enabled, 'connector_error': self._connector_error}
+            self._sync_runtime_backend_info(backend)
         return {'available': bool(backend.get('available', False)), 'enabled': self._enabled, 'backend': backend}
 
     async def get_status(self, context: TenantContext) -> dict:
@@ -2695,6 +2798,7 @@ class BoxService:
             selection = self._saved_selection(self._admission_policy.required_backend, saved)
             await self._require_validated_workspace_sandbox(execution_context, selection)
         runtime_rpc_started = time.perf_counter()
+        epoch = self._connection_epoch
         try:
             runtime_status = await self.client.get_status(action_context=action_context)
         except Exception as exc:
@@ -2717,7 +2821,16 @@ class BoxService:
         # detailed ``backend`` object stays in the payload so the dialog
         # can still show which backend was tried.
         backend_info = runtime_status.get('backend') if isinstance(runtime_status, dict) else None
-        self._sync_runtime_backend_info(backend_info)
+        async with self._runtime_backend_info_lock:
+            if epoch != self._connection_epoch:
+                return {
+                    'available': False,
+                    'enabled': self._enabled,
+                    'profile': self.profile.name,
+                    'recent_error_count': recent_error_count,
+                    'connector_error': self._connector_error,
+                }
+            self._sync_runtime_backend_info(backend_info)
         selected = saved.get('backend')
         if selected is None and isinstance(backend_info, dict) and backend_info.get('workspace_scoped'):
             selected = backend_info.get('name')

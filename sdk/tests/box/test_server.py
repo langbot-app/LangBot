@@ -22,6 +22,7 @@ from aiohttp import WSCloseCode, web
 from langbot_plugin.box import server
 from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.errors import (
+    BoxFenceCapacityError,
     BoxArtifactNotPreparedError,
     BoxManagedProcessConflictError,
     BoxManagedProcessNotFoundError,
@@ -328,8 +329,11 @@ async def test_tenant_action_fails_closed_without_workspace_context(
 ):
     handler = _new_handler(mock_connection, mock_runtime)
 
-    with pytest.raises(ValueError, match="trusted Workspace context"):
-        await _invoke(handler, LangBotToBoxAction.CREATE_SESSION, _spec_data())
+    response = await _invoke(handler, LangBotToBoxAction.CREATE_SESSION, _spec_data())
+    assert response.code == 1
+    assert response.message.startswith("ValueError:")
+    assert "trusted Workspace context" in response.message
+    assert response.data["box_error"]["code"] == "BoxError"
 
     mock_runtime.create_session.assert_not_awaited()
 
@@ -409,12 +413,15 @@ async def test_generation_advance_retires_old_sessions_and_rejects_rollback(
 
     assert namespace_session_id(second_context, "shared") != old_physical_id
     mock_runtime.delete_session.assert_awaited_once_with(old_physical_id)
-    with pytest.raises(PermissionError, match="Stale Box placement generation"):
-        await _invoke(
-            first_handler,
-            LangBotToBoxAction.GET_SESSIONS,
-            {},
-        )
+    response = await _invoke(
+        first_handler,
+        LangBotToBoxAction.GET_SESSIONS,
+        {},
+    )
+    assert response.code == 1
+    assert response.message.startswith("BoxStalePlacementError:")
+    assert "Stale Box placement generation" in response.message
+    assert response.data["box_error"]["code"] == "BoxStalePlacementError"
     # RPC-only Workspaces do not allocate relay Events. The Event is created
     # lazily only when a managed-process relay actually waits on the fence.
     assert generation_fence._stale_events == {}
@@ -430,7 +437,7 @@ def test_generation_fence_workspace_records_are_bounded():
     generation_fence.observe(_ACTION_CONTEXT)
     generation_fence.observe(advanced)
 
-    with pytest.raises(PermissionError, match="fence capacity reached"):
+    with pytest.raises(BoxFenceCapacityError, match="fence capacity reached"):
         generation_fence.observe(second_workspace)
 
 
@@ -575,10 +582,16 @@ async def test_unauthenticated_handler_rejects_init_and_exec(
     handler = _new_handler(mock_connection, mock_runtime, authenticated=False)
     handler.bind_action_context(_ACTION_CONTEXT)
 
-    with pytest.raises(PermissionError, match="host control authentication"):
-        await _invoke(handler, LangBotToBoxAction.INIT, {"backend": "local"})
-    with pytest.raises(PermissionError, match="host control authentication"):
-        await _invoke(handler, LangBotToBoxAction.EXEC, _spec_data())
+    response = await _invoke(handler, LangBotToBoxAction.INIT, {"backend": "local"})
+    assert response.code == 1
+    assert response.message.startswith("PermissionError:")
+    assert "host control authentication" in response.message
+    assert response.data["box_error"]["code"] == "BoxError"
+    response = await _invoke(handler, LangBotToBoxAction.EXEC, _spec_data())
+    assert response.code == 1
+    assert response.message.startswith("PermissionError:")
+    assert "host control authentication" in response.message
+    assert response.data["box_error"]["code"] == "BoxError"
 
     mock_runtime.init.assert_not_called()
     mock_runtime.execute.assert_not_awaited()
@@ -765,6 +778,7 @@ async def test_grant_enforced_session_lookup_namespaces_custom_id(
     response = await _invoke(
         handler, LangBotToBoxAction.GET_SESSION, {"session_id": "custom"}
     )
+    assert response.code == 0
     assert response.data["session_id"] == "custom"
     mock_runtime.get_session.assert_called_once_with(_physical_session_id("custom"))
 
@@ -914,12 +928,15 @@ async def test_host_control_rejects_grant_for_another_instance(handler, mock_run
         max_managed_processes=0,
     )
 
-    with pytest.raises(PermissionError, match="trusted instance"):
-        await _invoke(
-            handler,
-            LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT,
-            grant.model_dump(mode="json"),
-        )
+    response = await _invoke(
+        handler,
+        LangBotToBoxAction.UPSERT_SANDBOX_ADMISSION_GRANT,
+        grant.model_dump(mode="json"),
+    )
+    assert response.code == 1
+    assert response.message.startswith("PermissionError:")
+    assert "trusted instance" in response.message
+    assert response.data["box_error"]["code"] == "BoxError"
     mock_runtime.upsert_sandbox_admission_grant.assert_not_awaited()
 
 
@@ -1798,3 +1815,29 @@ async def test_action_failures_are_counted_on_the_runtime(mock_runtime):
     assert mock_runtime.event_counts.snapshot() == {
         "action_failed.box_exec.ValueError": 1
     }
+
+
+async def test_wraps_error_with_null_data(handler, monkeypatch):
+    error = ActionResponse.error("BoxValidationError: invalid", data=None)
+    # The factory normalizes None to {}, so simulate a handler returning null.
+    monkeypatch.setattr(error, "data", None)
+    handler.actions[LangBotToBoxAction.EXEC.value] = mock.AsyncMock(return_value=error)
+    handler._wrap_box_errors()
+
+    response = await _invoke(handler, LangBotToBoxAction.EXEC, {})
+    assert response is error
+    assert response.data["box_error"]["code"] == "BoxValidationError"
+
+
+async def test_exec_wraps_raised_and_returned_errors(handler, mock_runtime):
+    from langbot_plugin.box.errors import BoxSessionRetiredByTimeoutError
+
+    response = await _invoke(handler, LangBotToBoxAction.EXEC, {})
+    assert response.message.startswith("BoxValidationError:")
+    assert response.data["box_error"]["code"] == "BoxValidationError"
+    mock_runtime.execute.side_effect = BoxSessionRetiredByTimeoutError(
+        "gone", retired_generation="g1"
+    )
+    response = await _invoke(handler, LangBotToBoxAction.EXEC, _spec_data())
+    assert response.message == "BoxSessionRetiredByTimeoutError: gone"
+    assert response.data["box_error"]["details"] == {"retired_generation": "g1"}

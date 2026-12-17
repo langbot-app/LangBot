@@ -165,6 +165,11 @@ class BoxRuntimeConnector(ManagedRuntimeConnector):
         self._trusted_instance_uuid = normalize_instance_uuid(self.ap.workspace_service.instance_uuid)
         self._control_token = str(os.environ.get(BOX_CONTROL_TOKEN_ENV) or '').strip()
 
+    def update_max_sessions(self, max_sessions: int) -> None:
+        """Keep the acknowledged session limit for subsequent Runtime connections."""
+        limits = dict(self._filtered_box_config.get('limits') or {})
+        self._filtered_box_config['limits'] = {**limits, 'max_sessions': max_sessions}
+
     def uses_websocket(self) -> bool:
         """Whether the connector should use WebSocket to reach the Box runtime.
 

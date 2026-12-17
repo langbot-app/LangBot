@@ -42,6 +42,7 @@ from langbot_plugin.box.models import (
     BoxSessionInfo,
     BoxSpec,
 )
+from langbot_plugin.box.start_recovery import StartProbeResult
 from langbot_plugin.box.runtime import BoxRuntime, _compute_extra_mounts_key
 from langbot_plugin.box.workspace_storage import LocalWorkspace
 from langbot_plugin.entities.io.context import ActionContext
@@ -241,6 +242,11 @@ class FakeBackend(BaseSandboxBackend):
     # Concrete class-level implementations of the abstract methods so the
     # class is instantiable. Instances replace these with AsyncMocks (above)
     # that delegate to the matching ``_`` helpers.
+    probe_result = StartProbeResult.UNKNOWN
+
+    async def probe_failed_start(self, attempt):
+        return self.probe_result
+
     async def is_available(self) -> bool:
         return await self._is_available()
 
@@ -2275,12 +2281,12 @@ async def test_idle_ttl_snapshot_expires_persistent_but_never_active_sessions(lo
     )
     for session in runtime._sessions.values():
         session.info.last_used_at -= dt.timedelta(seconds=3)
-    runtime._active_exec_counts["active"] = 1
+    runtime._sessions["active"].active_exec_count = 1
     async with runtime._lock:
         cleanup = await runtime._reap_expired_sessions_locked()
     await runtime._wait_for_session_cleanups(cleanup)
     assert set(runtime._sessions) == {"active", "legacy"}
-    runtime._active_exec_counts.pop("active")
+    runtime._sessions["active"].active_exec_count = 0
     async with runtime._lock:
         cleanup = await runtime._reap_expired_sessions_locked()
     await runtime._wait_for_session_cleanups(cleanup)
@@ -2528,3 +2534,225 @@ async def test_runtime_facts_collect_counters_from_every_backend_instance(
 
     facts = await runtime.get_runtime_facts()
     assert facts["backend_counters"] == {"command.success": 1, "resume.connected": 1}
+
+
+@pytest.mark.parametrize("invalidate", ["delete", "replace", "placement", "none"])
+async def test_timeout_retirement_successor(logger, invalidate):
+    from langbot_plugin.box.errors import BoxSessionRetiredByTimeoutError
+
+    backend = FakeBackend(logger)
+    runtime = BoxRuntime(logger, backends=[backend])
+    first = await runtime.create_session(_make_spec(), action_context=_CTX)
+    old = first["session_generation"]
+    bound = _make_spec(expected_session_generation=old)
+    backend.exec_status = BoxExecutionStatus.TIMED_OUT
+    await runtime.execute(bound, action_context=_CTX)
+    if invalidate == "delete":
+        with pytest.raises(BoxSessionNotFoundError):
+            await runtime.delete_session("s1")
+    elif invalidate == "replace":
+        await runtime.create_session(_make_spec(), action_context=_CTX)
+    elif invalidate == "placement":
+        newer = _CTX.model_copy(update={"placement_generation": 2})
+        with pytest.raises(BoxSessionNotFoundError):
+            await runtime.execute(bound, action_context=newer)
+    recovery = _make_spec(recover_from_generation=old)
+    if invalidate != "none":
+        with pytest.raises(BoxSessionNotFoundError):
+            await runtime.create_session(recovery, action_context=_CTX)
+        return
+    for _ in range(2):
+        with pytest.raises(BoxSessionRetiredByTimeoutError) as caught:
+            await runtime.execute(bound, action_context=_CTX)
+        assert caught.value.retired_generation == old
+        a, b = await asyncio.gather(
+            *(runtime.create_session(recovery, action_context=_CTX) for _ in range(2))
+        )
+        assert a["session_generation"] == b["session_generation"] != old
+    assert backend.started_sessions == 2
+
+
+def test_generation_fence_capacity_metrics(caplog):
+    from langbot_plugin.box.errors import BoxFenceCapacityError, BoxStalePlacementError
+    from langbot_plugin.box.server import BoxGenerationFence
+
+    fence = BoxGenerationFence(max_records=10)
+    for index in range(10):
+        fence.observe(_CTX.model_copy(update={"workspace_uuid": str(index)}))
+    with pytest.raises(BoxFenceCapacityError):
+        fence.observe(_CTX)
+    assert fence.active_workspace_records == 10
+    assert fence.rejected_capacity_count == 1
+    assert "box.fence.approaching_capacity" in caplog.text
+    assert "box.fence.capacity_rejected" in caplog.text
+    original = _CTX.model_copy(update={"workspace_uuid": "0"})
+    assert fence.observe(original.model_copy(update={"placement_generation": 2}))
+    with pytest.raises(BoxStalePlacementError):
+        fence.observe(original)
+
+
+@pytest.mark.anyio
+async def test_retired_upload_cannot_hold_or_release_replacement_lease(logger):
+    from langbot_plugin.box.tenancy import namespace_session_id
+
+    backend = FakeBackend(logger)
+    backend.upload_file = mock.AsyncMock()
+    runtime = BoxRuntime(logger, backends=[backend], session_ttl_sec=1)
+    sid = namespace_session_id(_CTX, "shared")
+    spec = _make_spec(sid)
+    released, finish = asyncio.Event(), asyncio.Event()
+
+    exits = 0
+
+    class DelayUploadExit(asyncio.Lock):
+        async def __aexit__(self, *args):
+            nonlocal exits
+            await super().__aexit__(*args)
+            if asyncio.current_task() is upload:
+                exits += 1
+                if exits == 2:
+                    released.set()
+                    await finish.wait()
+
+    await runtime.create_session(spec, _CTX)
+    runtime._sessions[sid].lock = DelayUploadExit()
+    upload = asyncio.create_task(
+        runtime.upload_file(sid, "/workspace/file", b"x", _CTX)
+    )
+    try:
+        await asyncio.wait_for(released.wait(), 2)
+        assert runtime._session_leases[sid] == 1
+        await asyncio.wait_for(runtime.delete_session(sid), 3)
+        await runtime.create_session(spec, _CTX)
+        replacement = runtime._sessions[sid]
+        replacement.info.last_used_at -= dt.timedelta(seconds=5)
+        async with runtime._lock:
+            cleanups = await runtime._reap_expired_sessions_locked()
+        assert len(cleanups) == 1
+        await asyncio.gather(*cleanups)
+        await runtime.create_session(spec, _CTX)
+        async with runtime._sessions[sid].lock:
+            current = asyncio.create_task(
+                runtime.upload_file(sid, "/workspace/new", b"y", _CTX)
+            )
+            await _wait_until(lambda: runtime._session_leases[sid] == 1)
+            finish.set()
+            await upload
+            assert runtime._session_leases[sid] == 1
+        await current
+        assert not runtime._session_leases
+    finally:
+        finish.set()
+        await upload
+        await runtime.shutdown()
+
+
+@pytest.mark.anyio
+async def test_failed_start_cleanup_error_retries_without_releasing_slot(
+    logger, tmp_path
+):
+    from langbot_plugin.box.start_recovery import FailedStartAttempt
+
+    backend = FakeBackend(logger)
+    runtime = BoxRuntime(logger, backends=[backend], session_ttl_sec=0)
+    key = (_CTX.instance_uuid, _CTX.workspace_uuid)
+    root = tmp_path / "owned"
+    root.mkdir()
+    owner = (str(root), root.stat().st_dev, root.stat().st_ino)
+    attempt = FailedStartAttempt("failed", backend, key, owner)
+    runtime._failed_start_workspaces["failed"] = attempt
+    runtime._workspace_reserved_sessions[key] = {"failed"}
+    entered, resume = asyncio.Event(), asyncio.Event()
+
+    async def stopped(record):
+        assert record is attempt and not runtime._lock.locked()
+        entered.set()
+        await resume.wait()
+        return StartProbeResult.STOPPED
+
+    backend.probe_failed_start = mock.AsyncMock(side_effect=stopped)
+    with mock.patch(
+        "langbot_plugin.box.file_io.remove_owned_workspace", side_effect=PermissionError
+    ):
+        first = asyncio.create_task(runtime._reconcile_failed_starts())
+        await asyncio.wait_for(entered.wait(), 2)
+        await runtime._reconcile_failed_starts()
+        resume.set()
+        await first
+    assert attempt.last_error == "PermissionError"
+    assert root.exists() and runtime._workspace_reserved_sessions[key] == {"failed"}
+    assert runtime.event_counts.snapshot()["box.failed_start.cleanup_error"] == 1
+    await runtime._reconcile_failed_starts()
+    backend.probe_failed_start.assert_awaited_once()
+    attempt.next_probe_at = 0
+    await runtime._reconcile_failed_starts()
+    assert (
+        not runtime._failed_start_workspaces
+        and not runtime._workspace_reserved_sessions
+    )
+    assert not root.exists()
+
+
+@pytest.mark.anyio
+async def test_docker_probe_requires_conclusive_evidence(logger):
+    from langbot_plugin.box.backend import _CommandResult
+    from langbot_plugin.box.start_recovery import FailedStartAttempt
+
+    backend = DockerBackend(logger)
+    attempt = FailedStartAttempt(
+        "sid", backend, None, ("unused", 1, 2), container_name="attempt"
+    )
+    assert (
+        await BaseSandboxBackend.probe_failed_start(backend, attempt)
+        == StartProbeResult.UNKNOWN
+    )
+    backend._run_command = mock.AsyncMock(
+        side_effect=[
+            _CommandResult(-1, "", "", timed_out=True),
+            _CommandResult(1, "", "not found"),
+            _CommandResult(0, "running", ""),
+            _CommandResult(0, "exited", ""),
+        ]
+    )
+    for expected in (
+        StartProbeResult.UNKNOWN,
+        StartProbeResult.UNKNOWN,
+        StartProbeResult.LIVE,
+        StartProbeResult.STOPPED,
+    ):
+        assert await backend.probe_failed_start(attempt) == expected
+        assert backend._run_command.call_args.args[0][-1] == "attempt"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["host", "nsjail"])
+async def test_unpublished_backend_start_cleans_temporary_directory(
+    logger, tmp_path, kind
+):
+    from pathlib import Path
+
+    from langbot_plugin.box.host_backend import HostProcessBackend
+    from langbot_plugin.box.nsjail_backend import NsjailBackend
+    from langbot_plugin.box.start_recovery import FailedStartAttempt
+
+    spec = _make_spec("partial")
+    if kind == "host":
+        backend = HostProcessBackend(logger)
+        backend.is_available = mock.AsyncMock(return_value=True)
+        failure = mock.patch("os.makedirs", side_effect=PermissionError)
+    else:
+        backend = NsjailBackend(logger, base_dir=str(tmp_path))
+        failure = mock.patch.object(Path, "write_text", side_effect=PermissionError)
+    with failure, pytest.raises(PermissionError):
+        await backend.start_session(spec)
+    assert spec._start_backend_session_id and spec._start_session_dir
+    attempt = FailedStartAttempt(
+        spec.session_id,
+        backend,
+        None,
+        ("unused", 1, 2),
+        backend_session_id=spec._start_backend_session_id,
+        session_dir=spec._start_session_dir,
+    )
+    assert await backend.probe_failed_start(attempt) == StartProbeResult.NEVER_STARTED
+    assert not Path(attempt.session_dir).exists()

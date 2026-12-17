@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-import contextlib
+import asyncio
 import base64
 import hashlib
 import mimetypes
@@ -42,6 +42,10 @@ class RunBoxBinding:
     import_scopes: set[str] = field(default_factory=set)
     closing: bool = False
     timed_out_reset: bool = False
+    recovery_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    timeout_recovery_supported: bool = False
+    backend_name: str | None = None
+    sandbox_config_revision: int | None = None
     needs_file_cleanup: bool = True
 
     def __post_init__(self):
@@ -210,22 +214,20 @@ async def acquire_run_session(box, context, query, spec, backend):
     if agent_turn is not None:
         return await agent_turn.acquire(box, context, query, spec)
     turn = getattr(query, '_managed_box_turn', None)
-    async with turn.lock if turn else contextlib.nullcontext():
+
+    async def create(token=None):
         if getattr(query, '_run_files_closing', False) or (turn and turn.closed):
             raise BoxValidationError(t('Run file access has ended.'))
-        if turn:
-            spec['managed_turn_id'] = turn.id
-        result = await box.create_session(
+        return await box.create_session(
             context,
-            spec,
+            {**spec, 'managed_turn_id': token} if token else spec,
             selected_backend=backend,
             selected_e2b_config=getattr(query, '_sandbox_e2b_config', None),
             selected_limits=getattr(query, '_sandbox_limits', None),
             query=query,
         )
-        if turn and result.get('managed_turn_tracked'):
-            turn.track(result['session_id'], result['session_generation'])
-    return result
+
+    return await turn.acquire(getattr(box, 'client', None), create) if turn else await create()
 
 
 class RunnerBoxService:
@@ -438,6 +440,9 @@ class RunnerBoxService:
             run_id,
             session_generation=generation,
             needs_file_cleanup=not managed,
+            timeout_recovery_supported=item.get('timeout_recovery_supported') is True,
+            backend_name=item.get('backend_name'),
+            sandbox_config_revision=item.get('sandbox_config_revision'),
             outputs=outputs_for(query, run_id=run_id, create=True),
         )
         object.__setattr__(query, '_box_binding', binding)

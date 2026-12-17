@@ -867,3 +867,60 @@ def test_platform_sandbox_still_fails_closed_on_network(tmp_path):
     )
     assert spec.network == BoxNetworkMode.OFF
     assert spec.cpus == runtime._admission_policy.cpus
+
+
+async def test_acquire_session_cancel_stops_provider_busy_retries(tmp_path):
+    from langbot_plugin.box.e2b_backend import E2BSandboxBackend
+    from langbot_plugin.box.e2b_recovery import E2BCreateBusy
+    from langbot_plugin.box.models import E2BConnectionConfig
+
+    logger = logging.getLogger("test.box.admission")
+    e2b = E2BSandboxBackend(logger)
+    e2b._check_available = lambda: None
+    runtime = BoxRuntime(logger, backends=[e2b], data_dir=tmp_path / "box")
+    runtime.init(
+        {
+            "backend": "opensandbox",
+            "admission": {
+                "required": True,
+                "required_backend": "opensandbox",
+                "workspace_backends": ["e2b"],
+            },
+        }
+    )
+    await runtime.initialize()
+    runtime.provider_backoff = 0.05
+    runtime.provider_max_backoff = 0.05
+    ctx = _context()
+    await runtime.upsert_sandbox_admission_grant(_grant(ctx))
+    runtime._allows_workspace_e2b = lambda _cfg: True
+
+    async def ready(*args, **kwargs):
+        return {"ready": True, "mode": "grant_enforced"}
+
+    runtime.get_readiness = ready
+    entered = asyncio.Event()
+
+    async def busy(*args, **kwargs):
+        entered.set()
+        raise E2BCreateBusy("capacity")
+
+    start = mock.AsyncMock(side_effect=busy)
+    runtime._managed_recovery.start = start
+    spec = BoxSpec(
+        session_id="global",
+        backend="e2b",
+        credential_source="workspace",
+        e2b_config=E2BConnectionConfig(api_key="test-key", template="base"),
+    )
+
+    task = asyncio.create_task(runtime.create_session(spec, ctx))
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    # Ensure waiting slightly past one backoff interval triggers zero extra start attempts.
+    await asyncio.sleep(0.1)
+    assert start.await_count == 1
+    assert runtime._occupied_session_slots() == 0
+    await runtime.shutdown()

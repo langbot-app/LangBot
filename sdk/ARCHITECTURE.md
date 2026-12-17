@@ -606,8 +606,12 @@ in a restricted helper, retaining daemon user namespaces. Pending helpers must b
 confirmed retired on every retry before the workspace root can be removed. This
 path requires Docker 25+, image Python 3 and no declared image volumes; denied or
 unmapped ownership retains the fence rather than weakening isolation.
-An uncertain backend startup retains its workspace and consumes capacity until
-operator cleanup; restarting Runtime does not establish that old consumers exited.
+An uncertain backend startup retains its workspace and consumes capacity. Even
+with idle expiry disabled, Runtime retries probes with backoff. It releases the
+slot only after confirming the attempt never started or stopped and cleaning the
+private directory or durable start marker. A restart cannot prove consumers exited.
+Transfer leases and active commands belong to a session incarnation. Late completion
+cannot affect a replacement using the same session ID.
 Run IO cleanup accepts only one scope component and removes its inbox, outbox and
 temporary snapshots inside an existing session, without creating a replacement.
 

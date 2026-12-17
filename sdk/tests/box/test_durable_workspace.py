@@ -428,7 +428,7 @@ async def test_e2b_runtime_reset_without_resuming(
 
 
 async def test_e2b_delete_all_pages(backend, mock_e2b_module):  # noqa: F811
-    from e2b import SandboxState
+    from e2b import SandboxNotFoundException, SandboxState
 
     pages = mock.Mock(has_next=True)
     pending = [
@@ -452,6 +452,7 @@ async def test_e2b_delete_all_pages(backend, mock_e2b_module):  # noqa: F811
     pages.next_items = mock.AsyncMock(side_effect=next_items)
     mock_e2b_module.list.return_value = pages
     mock_e2b_module.kill.side_effect = [False, True]
+    mock_e2b_module.get_info.side_effect = SandboxNotFoundException("gone")
     await backend.delete_durable_workspace("owner")
     query = mock_e2b_module.list.call_args.kwargs["query"]
     assert query.metadata == {e2b_backend._DURABLE_METADATA: "owner"}
@@ -785,9 +786,9 @@ async def test_busy_durable_workspace_keeps_its_generation(tmp_path, monkeypatch
         if busy == "untracked":
             await runtime.create_session(spec(ctx), ctx)
         elif busy == "command":
-            runtime._active_exec_counts[sid] += 1
+            runtime._sessions[sid].active_exec_count += 1
         elif busy == "transfer":
-            runtime._session_leases[sid] += 1
+            runtime._sessions[sid].lease_count += 1
         else:
             runtime._sessions[sid].managed_processes["background"] = SimpleNamespace(
                 is_running=True
