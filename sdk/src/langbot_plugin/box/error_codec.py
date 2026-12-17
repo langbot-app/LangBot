@@ -90,14 +90,20 @@ def decode_box_error(wire: object, message: str) -> errors.BoxError:
     ):
         return errors.BoxError(message)
     cls = _CODES.get(wire["code"], errors.BoxError)
-    if cls in {
-        errors.BoxArtifactNotPreparedError,
-        errors.BoxSessionRetiredByTimeoutError,
-    } and wire["phase"] != "preflight":
+    if (
+        cls
+        in {
+            errors.BoxArtifactNotPreparedError,
+            errors.BoxSessionRetiredByTimeoutError,
+        }
+        and wire["phase"] != "preflight"
+    ):
         return errors.BoxError(message)
     if cls is errors.BoxSessionRetiredByTimeoutError:
         generation = wire["details"].get("retired_generation")
         if not isinstance(generation, str) or not generation.strip():
             return errors.BoxError(message)
-        return errors.BoxSessionRetiredByTimeoutError(message, retired_generation=generation)
+        return errors.BoxSessionRetiredByTimeoutError(
+            message, retired_generation=generation
+        )
     return cls(message)

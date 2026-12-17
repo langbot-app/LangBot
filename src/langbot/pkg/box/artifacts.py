@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 class BoxArtifactCoordinator:
     def __init__(self, box: BoxService):
         self._box = box
+
     async def prepare_skill_artifact(
         self,
         context: TenantContext,

@@ -335,7 +335,9 @@ class DurableWorkspaceManager:
                 path.with_suffix(".checkpoint-activity").unlink(missing_ok=True)
             return True
 
-    async def _discard_timeout_retirements(self, session_id: str, owner_key: tuple) -> None:
+    async def _discard_timeout_retirements(
+        self, session_id: str, owner_key: tuple
+    ) -> None:
         owner = durable_owner_fingerprint(owner_key)
         async with self._runtime._lock:
             registry = self._runtime._timeout_retirements

@@ -1822,7 +1822,9 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
         )
 
         required = (
-            session._admission_required or session._durable_purge or session._require_confirmed_stop
+            session._admission_required
+            or session._durable_purge
+            or session._require_confirmed_stop
         )
         if not _check_e2b_available():
             if required or session._durable_owner is not None:

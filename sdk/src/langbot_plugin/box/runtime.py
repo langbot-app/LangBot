@@ -116,7 +116,9 @@ _DEPRECATED_LOCAL_BOX_KEYS = (
 def _e2b_config_fingerprint(config: E2BConnectionConfig | None) -> str | None:
     if config is None:
         return None
-    return hashlib.sha256(json.dumps(config.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(config.model_dump(mode="json"), sort_keys=True).encode()
+    ).hexdigest()
 
 
 def _unsafe_soft_storage_limits_enabled() -> bool:
@@ -1197,12 +1199,16 @@ class BoxRuntime:
                     lock_start = 0
                 if not session.closing:
                     await self._pin_session_artifacts(
-                        spec.session_id, action_context, artifact_digests, artifact_owner
+                        spec.session_id,
+                        action_context,
+                        artifact_digests,
+                        artifact_owner,
                     )
                 if session.closing:
                     if (
                         spec.expected_session_generation is not None
-                        and session.info.session_generation == spec.expected_session_generation
+                        and session.info.session_generation
+                        == spec.expected_session_generation
                         and session.timed_out
                     ):
                         retired_wait_cleanup = True
@@ -1230,7 +1236,9 @@ class BoxRuntime:
                             if result.status == BoxExecutionStatus.TIMED_OUT:
                                 session.info._require_confirmed_stop = True
                         except asyncio.CancelledError:
-                            perf.record("box.backend", backend_start, outcome="cancelled")
+                            perf.record(
+                                "box.backend", backend_start, outcome="cancelled"
+                            )
                             raise
                         except Exception:
                             perf.record("box.backend", backend_start, outcome="error")
@@ -1280,10 +1288,15 @@ class BoxRuntime:
                 # Cleanup acquires session.lock and explicit deletion can revoke retirement.
                 async with self._lock:
                     timed_out_task = self._closing_session_tasks.get(spec.session_id)
-                    if timed_out_task is None and self._sessions.get(spec.session_id) is session:
+                    if (
+                        timed_out_task is None
+                        and self._sessions.get(spec.session_id) is session
+                    ):
                         timed_out_task = self._drop_session_locked(spec.session_id)
                 if timed_out_task is not None:
-                    await self._wait_for_session_cleanup(spec.session_id, timed_out_task)
+                    await self._wait_for_session_cleanup(
+                        spec.session_id, timed_out_task
+                    )
                 async with self._lock:
                     retirement = self._timeout_retirements.match(
                         session.workspace_key,
@@ -2440,7 +2453,9 @@ class BoxRuntime:
                             backend_name=runtime_session.info.backend_name,
                             sandbox_config_revision=runtime_session.sandbox_config_revision,
                             e2b_config_fingerprint=_e2b_config_fingerprint(
-                                getattr(runtime_session.backend, "connection_config", None)
+                                getattr(
+                                    runtime_session.backend, "connection_config", None
+                                )
                             ),
                             durable_owner_fingerprint=runtime_session.durable_owner_fingerprint,
                         )

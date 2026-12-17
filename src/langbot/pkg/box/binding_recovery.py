@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 class BoxBindingRecoveryCoordinator:
     def __init__(self, box: BoxService):
         self._box = box
+
     async def recover_timed_out_binding(
         self, query: pipeline_query.Query, binding, *, retired_generation: str | None = None
     ) -> None:
@@ -72,7 +73,8 @@ class BoxBindingRecoveryCoordinator:
             reacquire_spec = {
                 key: value
                 for key, value in binding.spec.items()
-                if key not in (
+                if key
+                not in (
                     'backend',
                     'e2b_config',
                     'credential_source',

@@ -49,14 +49,18 @@ def test_structured_and_legacy_roundtrip(cls):
 
 @pytest.mark.parametrize("phase", ["execution", "cleanup", "transport", "unknown"])
 def test_retirement_requires_preflight(phase):
-    wire = encode_box_error(errors.BoxSessionRetiredByTimeoutError("gone", retired_generation="g1"))
+    wire = encode_box_error(
+        errors.BoxSessionRetiredByTimeoutError("gone", retired_generation="g1")
+    )
     wire["phase"] = phase
     assert type(decode_box_error(wire, "gone")) is errors.BoxError
 
 
 @pytest.mark.parametrize("generation", [None, "", "   ", 123])
 def test_retirement_requires_nonblank_generation(generation):
-    wire = encode_box_error(errors.BoxSessionRetiredByTimeoutError("gone", retired_generation=generation))
+    wire = encode_box_error(
+        errors.BoxSessionRetiredByTimeoutError("gone", retired_generation=generation)
+    )
     assert wire["details"] == {}
     assert type(decode_box_error(wire, "gone")) is errors.BoxError
     wire["details"]["retired_generation"] = generation

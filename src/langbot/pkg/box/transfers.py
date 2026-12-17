@@ -55,6 +55,7 @@ def _validate_filename_component(value: str) -> str:
 class BoxTransferCoordinator:
     def __init__(self, box: BoxService):
         self._box = box
+
     def attachment_query_key(self, query: pipeline_query.Query) -> str:
         box = self._box
         binding = getattr(query, '_box_binding', None)
@@ -158,7 +159,12 @@ class BoxTransferCoordinator:
             raise
 
     async def execute_file_script(
-        self, query, script, *, prepare_artifacts: bool = True, allow_timeout_recovery: bool = True,
+        self,
+        query,
+        script,
+        *,
+        prepare_artifacts: bool = True,
+        allow_timeout_recovery: bool = True,
         expected_session_generation: str | None = None,
     ):
         box = self._box
@@ -178,7 +184,10 @@ class BoxTransferCoordinator:
         box = self._box
         cleanup = asyncio.create_task(
             box._execute_file_script(
-                query, script, prepare_artifacts=False, allow_timeout_recovery=False,
+                query,
+                script,
+                prepare_artifacts=False,
+                allow_timeout_recovery=False,
                 expected_session_generation=expected_session_generation,
             )
         )
@@ -196,12 +205,19 @@ class BoxTransferCoordinator:
             raise asyncio.CancelledError
 
     async def file_metadata(
-        self, query, script, paths=None, *, allow_timeout_recovery: bool = True,
+        self,
+        query,
+        script,
+        paths=None,
+        *,
+        allow_timeout_recovery: bool = True,
         expected_session_generation: str | None = None,
     ):
         box = self._box
         result = await box._execute_file_script(
-            query, script, allow_timeout_recovery=allow_timeout_recovery,
+            query,
+            script,
+            allow_timeout_recovery=allow_timeout_recovery,
             expected_session_generation=expected_session_generation,
         )
         if not result.ok:
@@ -251,10 +267,7 @@ class BoxTransferCoordinator:
                 'Network export requires a writable workspace for temporary snapshots; use a writable profile'
             )
         root = (
-            '/workspace/.langbot-snapshots/'
-            + box._attachment_query_key(query)
-            + '/.langbot-export-'
-            + uuid.uuid4().hex
+            '/workspace/.langbot-snapshots/' + box._attachment_query_key(query) + '/.langbot-export-' + uuid.uuid4().hex
         )
         script = selected_files_script(
             paths,

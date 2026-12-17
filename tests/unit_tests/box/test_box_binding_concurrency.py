@@ -81,9 +81,13 @@ async def test_legacy_timeout_does_not_reacquire_for_commands_or_attachments(sib
     binding.timeout_recovery_supported = False
     assert (await service.execute_tool({'command': 'slow'}, query))['status'] == 'timed_out'
     assert binding.timed_out_reset
-    service.create_session = AsyncMock(return_value={
-        'session_id': binding.session_id, 'session_generation': 'unrelated', 'backend_name': 'docker',
-    })
+    service.create_session = AsyncMock(
+        return_value={
+            'session_id': binding.session_id,
+            'session_generation': 'unrelated',
+            'backend_name': 'docker',
+        }
+    )
     service.materialize_inbound_attachments = AsyncMock()
     object.__setattr__(query, '_input_components', {'a': File(name='a.txt', base64='YQ==')})
 
@@ -117,7 +121,8 @@ async def test_timeout_recovery_invalidates_imported_attachments(siblings, immed
     assert binding.session_generation != original and not binding.timed_out_reset
     assert binding.imported_generation == binding.session_generation
     assert [call.args[0]._box_binding.session_generation for call in upload.await_args_list] == [
-        original, binding.session_generation,
+        original,
+        binding.session_generation,
     ]
 
 

@@ -131,10 +131,15 @@ async def test_schedule_delivery_failure_does_not_retry_script(status):
 async def test_schedule_post_execution_workspace_change_is_not_retryable():
     app = make_app(Mock())
     client = ActionRPCBoxClient(logging.getLogger(__name__))
-    client.execute = AsyncMock(return_value=BoxExecutionResult(
-        session_id='scheduled-task', backend_name='docker', status=BoxExecutionStatus.COMPLETED,
-        exit_code=0, duration_ms=1,
-    ))
+    client.execute = AsyncMock(
+        return_value=BoxExecutionResult(
+            session_id='scheduled-task',
+            backend_name='docker',
+            status=BoxExecutionStatus.COMPLETED,
+            exit_code=0,
+            duration_ms=1,
+        )
+    )
     service = BoxService(app, client=client)
     service._available = True
     service.resolve_workspace_selection = AsyncMock(return_value=service._selection('docker', {}, {}))

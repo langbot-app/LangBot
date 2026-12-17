@@ -439,22 +439,34 @@ class SessionAcquisitionCoordinator:
                     if recovery is not None:
                         expected_durable_owner = (
                             durable_owner_fingerprint(
-                                self._runtime._durable_owner_key(backend, context, spec.durable_workspace)
+                                self._runtime._durable_owner_key(
+                                    backend, context, spec.durable_workspace
+                                )
                             )
-                            if spec.durable_workspace and context is not None and backend is not None
+                            if spec.durable_workspace
+                            and context is not None
+                            and backend is not None
                             else None
                         )
                         if (
                             retirement is None
-                            or retirement.durable_owner_fingerprint != expected_durable_owner
+                            or retirement.durable_owner_fingerprint
+                            != expected_durable_owner
                             or (bound is not None and bound.closing)
-                            or retirement.successor_generation != (bound.info.session_generation if bound else None)
-                            or (spec.backend is not None and retirement.backend_name != spec.backend)
+                            or retirement.successor_generation
+                            != (bound.info.session_generation if bound else None)
+                            or (
+                                spec.backend is not None
+                                and retirement.backend_name != spec.backend
+                            )
                             or backend is None
                             or retirement.backend_name != backend.name
-                            or retirement.sandbox_config_revision != spec.sandbox_config_revision
+                            or retirement.sandbox_config_revision
+                            != spec.sandbox_config_revision
                             or retirement.e2b_config_fingerprint
-                            != runtime._e2b_config_fingerprint(getattr(backend, "connection_config", None))
+                            != runtime._e2b_config_fingerprint(
+                                getattr(backend, "connection_config", None)
+                            )
                         ):
                             raise BoxSessionNotFoundError(
                                 "Box timeout recovery generation is no longer available"
@@ -471,8 +483,12 @@ class SessionAcquisitionCoordinator:
                                 retired_generation=expected,
                             )
                         if track_active_exec and retirement is None:
-                            pending_cleanup = self._runtime._closing_session_tasks.get(spec.session_id)
-                            closing = self._runtime._closing_sessions.get(spec.session_id)
+                            pending_cleanup = self._runtime._closing_session_tasks.get(
+                                spec.session_id
+                            )
+                            closing = self._runtime._closing_sessions.get(
+                                spec.session_id
+                            )
                             if (
                                 pending_cleanup is not None
                                 and closing is not None
@@ -491,7 +507,9 @@ class SessionAcquisitionCoordinator:
                                 and bound.workspace_key == workspace_key
                                 and bound.placement_generation == placement
                             ):
-                                cleanup_task = self._runtime._drop_session_locked(spec.session_id)
+                                cleanup_task = self._runtime._drop_session_locked(
+                                    spec.session_id
+                                )
                             else:
                                 raise BoxSessionNotFoundError(
                                     "Bound Box generation is no longer available; start a new run and explicitly acquire a Box"
@@ -501,7 +519,9 @@ class SessionAcquisitionCoordinator:
                                 "Bound Box generation is no longer available; start a new run and explicitly acquire a Box"
                             )
                     if cleanup_task is None:
-                        cleanup_task = self._runtime._closing_session_tasks.get(spec.session_id)
+                        cleanup_task = self._runtime._closing_session_tasks.get(
+                            spec.session_id
+                        )
                     if cleanup_task is None:
                         existing = self._runtime._sessions.get(spec.session_id)
                         if existing is not None and existing.closing:
@@ -880,7 +900,9 @@ class SessionAcquisitionCoordinator:
                             ),
                             durable_owner_fingerprint=(
                                 durable_owner_fingerprint(
-                                    self._runtime._durable_owner_key(backend, context, spec.durable_workspace)
+                                    self._runtime._durable_owner_key(
+                                        backend, context, spec.durable_workspace
+                                    )
                                 )
                                 if spec.durable_workspace and context is not None
                                 else None

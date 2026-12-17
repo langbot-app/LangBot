@@ -156,7 +156,8 @@ async def test_export_cleanup_never_follows_a_timeout_successor(env, state):
         items.append({**items[0], '_session_generation': 'g2'})
     error = (
         BoxSessionRetiredByTimeoutError('retired', retired_generation=original)
-        if state == 'retired' else BoxSessionNotFoundError('gone')
+        if state == 'retired'
+        else BoxSessionNotFoundError('gone')
     )
     service.client.execute = AsyncMock(side_effect=error)
     service._recover_timed_out_binding = AsyncMock()

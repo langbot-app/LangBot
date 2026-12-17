@@ -69,7 +69,6 @@ if TYPE_CHECKING:
     import langbot_plugin.api.entities.builtin.pipeline.query as pipeline_query
 
 
-
 def _connection_for(box: BoxService) -> BoxConnectionCoordinator:
     coordinator = getattr(box, '_connection', None)
     return coordinator if isinstance(coordinator, BoxConnectionCoordinator) else BoxConnectionCoordinator(box)
@@ -386,7 +385,13 @@ class BoxService:
         workspace_credentials: bool = False,
         managed_assistant: bool = False,
     ) -> dict:
-        return _policy_for(self).managed_policy_payload(context, spec_payload, trusted_artifact_mounts=trusted_artifact_mounts, workspace_credentials=workspace_credentials, managed_assistant=managed_assistant)
+        return _policy_for(self).managed_policy_payload(
+            context,
+            spec_payload,
+            trusted_artifact_mounts=trusted_artifact_mounts,
+            workspace_credentials=workspace_credentials,
+            managed_assistant=managed_assistant,
+        )
 
     def _reject_cloud_managed_process(self) -> None:
         if self._cloud_managed:
@@ -395,7 +400,9 @@ class BoxService:
     async def _recover_timed_out_binding(
         self, query: pipeline_query.Query, binding, *, retired_generation: str | None = None
     ) -> None:
-        return await _recovery_for(self).recover_timed_out_binding(query, binding, retired_generation=retired_generation)
+        return await _recovery_for(self).recover_timed_out_binding(
+            query, binding, retired_generation=retired_generation
+        )
 
     async def execute_spec_payload(
         self,
@@ -428,7 +435,9 @@ class BoxService:
             raise BoxError(
                 'Box runtime is not available. Configure an available Box backend before using Box features.'
             )
-        generation = expected_session_generation if expected_session_generation is not None else binding.session_generation
+        generation = (
+            expected_session_generation if expected_session_generation is not None else binding.session_generation
+        )
         backend = binding.spec.get('backend')
         e2b_config = binding.spec.get('e2b_config')
         spec_payload = {**binding.spec, **spec_payload, 'session_id': binding.session_id}
@@ -802,9 +811,7 @@ class BoxService:
 
     @classmethod
     async def _component_to_bytes(cls, component, adapter=None) -> tuple[bytes, str] | None:
-        return await BoxTransferCoordinator.component_to_bytes(
-            component, adapter, max_bytes=cls._ATTACHMENT_MAX_BYTES
-        )
+        return await BoxTransferCoordinator.component_to_bytes(component, adapter, max_bytes=cls._ATTACHMENT_MAX_BYTES)
 
     async def _write_files_into_sandbox(
         self,
@@ -819,11 +826,19 @@ class BoxService:
         return await _transfers_for(self).write_files_network(query, target_dir, files)
 
     async def _execute_file_script(
-        self, query, script, *, prepare_artifacts: bool = True, allow_timeout_recovery: bool = True,
+        self,
+        query,
+        script,
+        *,
+        prepare_artifacts: bool = True,
+        allow_timeout_recovery: bool = True,
         expected_session_generation: str | None = None,
     ):
         return await _transfers_for(self).execute_file_script(
-            query, script, prepare_artifacts=prepare_artifacts, allow_timeout_recovery=allow_timeout_recovery,
+            query,
+            script,
+            prepare_artifacts=prepare_artifacts,
+            allow_timeout_recovery=allow_timeout_recovery,
             expected_session_generation=expected_session_generation,
         )
 
@@ -833,11 +848,19 @@ class BoxService:
         )
 
     async def _file_metadata(
-        self, query, script, paths=None, *, allow_timeout_recovery: bool = True,
+        self,
+        query,
+        script,
+        paths=None,
+        *,
+        allow_timeout_recovery: bool = True,
         expected_session_generation: str | None = None,
     ):
         return await _transfers_for(self).file_metadata(
-            query, script, paths, allow_timeout_recovery=allow_timeout_recovery,
+            query,
+            script,
+            paths,
+            allow_timeout_recovery=allow_timeout_recovery,
             expected_session_generation=expected_session_generation,
         )
 
@@ -988,7 +1011,14 @@ class BoxService:
         e2b_source: Literal['platform', 'workspace'] | None = None,
         validate_e2b_template: bool = False,
     ) -> dict:
-        return await _policy_for(self).get_workspace_backend_settings(context, refresh=refresh, e2b_draft=e2b_draft, e2b_model=e2b_model, e2b_source=e2b_source, validate_e2b_template=validate_e2b_template)
+        return await _policy_for(self).get_workspace_backend_settings(
+            context,
+            refresh=refresh,
+            e2b_draft=e2b_draft,
+            e2b_model=e2b_model,
+            e2b_source=e2b_source,
+            validate_e2b_template=validate_e2b_template,
+        )
 
     async def test_workspace_backend(self, context: TenantContext, backend: str) -> dict:
         return await _policy_for(self).test_workspace_backend(context, backend)
@@ -1002,7 +1032,9 @@ class BoxService:
         e2b_source: Literal['platform', 'workspace'] | None = None,
         limits: dict | None = None,
     ) -> dict:
-        return await _policy_for(self).set_workspace_backend(context, backend, e2b_draft=e2b_draft, e2b_source=e2b_source, limits=limits)
+        return await _policy_for(self).set_workspace_backend(
+            context, backend, e2b_draft=e2b_draft, e2b_source=e2b_source, limits=limits
+        )
 
     async def reset_workspace_backend(self, context: TenantContext) -> dict:
         return await _policy_for(self).reset_workspace_backend(context)

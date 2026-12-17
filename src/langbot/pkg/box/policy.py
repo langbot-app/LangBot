@@ -22,7 +22,6 @@ from langbot_plugin.box.errors import (
 from langbot_plugin.box.models import (
     BUILTIN_PROFILES,
     BoxProfile,
-    BoxSpec,
 )
 
 from ..api.http.service.tenant import TenantContext, require_workspace_uuid
@@ -30,10 +29,18 @@ from .backend_policy import PLATFORM_BACKENDS
 from .config import get_box_config, get_raw_box_config
 
 if TYPE_CHECKING:
-    from langbot_plugin.box.models import E2BConnectionConfig
+    from langbot_plugin.box.models import BoxSpec, E2BConnectionConfig
 
     from ..cloud.sandbox_config import CloudSandboxConfigSnapshot
     from .service import BoxService
+
+
+def _box_spec():
+    """Resolve BoxSpec through service so tests patching service.BoxSpec apply."""
+    from . import service
+
+    return service.BoxSpec
+
 
 _INT_ADAPTER = pydantic.TypeAdapter(int)
 _WORKSPACE_LIMIT_KEYS = (
@@ -77,6 +84,7 @@ class WorkspaceSandboxSelection(Mapping):
 class BoxPolicyManager:
     def __init__(self, box: BoxService):
         self._box = box
+
     def managed_policy_payload(
         self,
         context: TenantContext,
@@ -200,7 +208,7 @@ class BoxPolicyManager:
 
         configured_defaults = box.configured_workspace_limit_defaults()
         caps = box.workspace_limit_caps()
-        if (configured_defaults or caps) and 'backend' not in BoxSpec.model_fields:
+        if (configured_defaults or caps) and 'backend' not in _box_spec().model_fields:
             raise BoxValidationError('Workspace sandbox limits require an upgraded Box SDK and Runtime')
 
         if not box._cloud_managed:
@@ -227,7 +235,7 @@ class BoxPolicyManager:
         )
         box._apply_profile(spec_payload, max_timeout_sec=effective_max_timeout)
         try:
-            spec = BoxSpec.model_validate(spec_payload)
+            spec = _box_spec().model_validate(spec_payload)
         except pydantic.ValidationError as exc:
             first_error = exc.errors()[0]
             raise BoxValidationError(first_error.get('msg', 'invalid box arguments')) from None
@@ -241,7 +249,7 @@ class BoxPolicyManager:
         timing_started = time.perf_counter()
         saved = await get_settings(box.ap, require_workspace_uuid(context))
         settings_ms = (time.perf_counter() - timing_started) * 1000
-        if 'backend' not in BoxSpec.model_fields:
+        if 'backend' not in _box_spec().model_fields:
             if any(saved.values()):
                 raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
             return box._selection(None, {}, {})
@@ -389,7 +397,7 @@ class BoxPolicyManager:
         box = self._box
         from .settings import get_settings
 
-        if 'backend' not in BoxSpec.model_fields:
+        if 'backend' not in _box_spec().model_fields:
             raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
         if box._cloud_managed and not box.allows_workspace_e2b:
             raise BoxValidationError('Custom E2B configuration is restricted by platform policy')
@@ -508,9 +516,7 @@ class BoxPolicyManager:
                 and raw_max_sessions >= 1
                 else 64
             )
-            raw_quota = (
-                box.workspace_quota_mb if box.workspace_quota_mb is not None else box.profile.workspace_quota_mb
-            )
+            raw_quota = box.workspace_quota_mb if box.workspace_quota_mb is not None else box.profile.workspace_quota_mb
             quota = raw_quota if (isinstance(raw_quota, int) and raw_quota > 0) else None
             defaults = {
                 'timeout_sec': box.profile.timeout_sec,
@@ -600,7 +606,7 @@ class BoxPolicyManager:
         from .settings import get_settings
 
         await box._validated_execution_context(context)
-        if 'backend' not in BoxSpec.model_fields:
+        if 'backend' not in _box_spec().model_fields:
             raise BoxValidationError('Workspace sandbox settings require an upgraded Box SDK and Runtime')
         saved = await get_settings(box.ap, context.workspace_uuid)
         entry = saved['e2b'] if not box._cloud_managed or box.allows_workspace_e2b else None
@@ -647,9 +653,7 @@ class BoxPolicyManager:
                     else item
                     for item in backends
                 ]
-        effective = saved['backend'] or (
-            (await box.client.get_backend_info()).get('name') if box._available else None
-        )
+        effective = saved['backend'] or ((await box.client.get_backend_info()).get('name') if box._available else None)
         session_ttl_sec: int | None = None
         if box._available:
             try:

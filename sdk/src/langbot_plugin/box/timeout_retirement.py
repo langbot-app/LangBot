@@ -32,9 +32,18 @@ class TimeoutRetirementRegistry:
         self.ttl_sec = ttl_sec
         self._records: OrderedDict[str, TimeoutRetirement] = OrderedDict()
 
-    def record(self, workspace_key, placement_generation, session_id, retired_generation,
-               *, backend_name=None, sandbox_config_revision=None,
-               e2b_config_fingerprint: str | None = None, durable_owner_fingerprint: str | None = None):
+    def record(
+        self,
+        workspace_key,
+        placement_generation,
+        session_id,
+        retired_generation,
+        *,
+        backend_name=None,
+        sandbox_config_revision=None,
+        e2b_config_fingerprint: str | None = None,
+        durable_owner_fingerprint: str | None = None,
+    ):
         self.discard(session_id)
         self._records[session_id] = TimeoutRetirement(
             workspace_key,

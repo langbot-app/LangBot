@@ -9,7 +9,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langbot_plugin.api.entities.builtin.provider.message import Message
 from langbot_plugin.box import e2b_backend
-from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, SandboxAdmissionGrant, SandboxAdmissionPolicy
+from langbot_plugin.box.models import (
+    BoxExecutionResult,
+    BoxExecutionStatus,
+    SandboxAdmissionGrant,
+    SandboxAdmissionPolicy,
+)
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.box.tenancy import namespace_session_id
 
@@ -105,7 +110,13 @@ async def test_scheduled_script_preserves_managed_idle_pause(monkeypatch, tmp_pa
         backend='opensandbox',
         opensandbox={'allow_writable_rootfs': True},
         runtime={'endpoint': 'ws://box:5410'},
-        admission=SandboxAdmissionPolicy(required=True, required_backend='opensandbox', workspace_backends=['e2b'], read_only_rootfs=False, workspace_quota_mb=32).model_dump(),
+        admission=SandboxAdmissionPolicy(
+            required=True,
+            required_backend='opensandbox',
+            workspace_backends=['e2b'],
+            read_only_rootfs=False,
+            workspace_quota_mb=32,
+        ).model_dump(),
     )
     backend = e2b_backend.E2BSandboxBackend
     monkeypatch.setattr(backend, 'check_workspace_quota', AsyncMock())
@@ -130,7 +141,9 @@ async def test_scheduled_script_preserves_managed_idle_pause(monkeypatch, tmp_pa
     service = BoxService(app, client=client)
     service._available = True
     service._execution_selection = AsyncMock(
-        return_value=WorkspaceSandboxSelection('e2b', 'workspace', None, {'api_key': 'test-key', 'template': 'base'}, {})
+        return_value=WorkspaceSandboxSelection(
+            'e2b', 'workspace', None, {'api_key': 'test-key', 'template': 'base'}, {}
+        )
     )
     service._require_validated_workspace_sandbox = AsyncMock()
     await runtime.initialize()

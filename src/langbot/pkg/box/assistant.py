@@ -530,7 +530,9 @@ class AssistantSandbox:
             query=query,
         )
         if turn is not None and item.get('managed_turn_tracked' if managed else 'durable_turn_tracked'):
-            turn.receipts[item['session_id'], item['session_generation'], managed] = box_api(self.box).action_context(execution)
+            turn.receipts[item['session_id'], item['session_generation'], managed] = box_api(self.box).action_context(
+                execution
+            )
         durable = payload.get('durable_workspace')
         await service.bind(execution, query, run_id, item['session_id'], durable=durable)
         if durable:

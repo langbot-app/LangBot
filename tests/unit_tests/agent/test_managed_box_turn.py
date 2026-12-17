@@ -336,8 +336,13 @@ async def test_command_timeout_reacquires_for_the_same_run_and_only_releases_the
     turn = ManagedBoxTurn('run', 'ctx')
     turn.track('global', 'g1')
     binding = RunBoxBinding(
-        'run', 'global', {'backend': 'e2b'}, 'run', session_generation='g1',
-        timed_out_reset=True, timeout_recovery_supported=True,
+        'run',
+        'global',
+        {'backend': 'e2b'},
+        'run',
+        session_generation='g1',
+        timed_out_reset=True,
+        timeout_recovery_supported=True,
     )
     query = SimpleNamespace(_box_binding=binding, _managed_box_turn=turn)
     acquired = {'session_id': 'global', 'session_generation': 'g2', 'managed_turn_tracked': True}

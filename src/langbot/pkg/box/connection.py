@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 class BoxConnectionCoordinator:
     def __init__(self, box: BoxService):
         self._box = box
+
     async def initialize(self):
         box = self._box
         box._runtime_backend_info = None
@@ -133,6 +134,7 @@ class BoxConnectionCoordinator:
     async def reconnect_loop(self, connector: BoxRuntimeConnector) -> None:
         """Retry reconnection with exponential backoff (3s → 60s max)."""
         from . import service as _service_mod
+
         box = self._box
         delay = 3
         max_delay = 60

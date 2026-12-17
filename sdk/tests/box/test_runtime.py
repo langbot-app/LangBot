@@ -2539,7 +2539,6 @@ async def test_runtime_facts_collect_counters_from_every_backend_instance(
     assert facts["backend_counters"] == {"command.success": 1, "resume.connected": 1}
 
 
-
 @pytest.mark.anyio
 @pytest.mark.parametrize("outcome", ["timeout", "delete", "cleanup_failed"])
 async def test_bound_execute_during_timeout_cleanup(logger, outcome):
@@ -2607,7 +2606,11 @@ async def test_bound_execute_queued_before_timeout(logger, delete):
     first = await runtime.create_session(_make_spec(), action_context=_CTX)
     old = first["session_generation"]
     bound = _make_spec(expected_session_generation=old)
-    started, finish_exec, finish_stop = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    started, finish_exec, finish_stop = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
     backend.exec_status = BoxExecutionStatus.TIMED_OUT
     execute = backend.exec
 
@@ -2639,7 +2642,9 @@ async def test_bound_execute_queued_before_timeout(logger, delete):
         finish_exec.set()
         finish_stop.set()
 
-    assert (await asyncio.wait_for(first_exec, 2)).status == BoxExecutionStatus.TIMED_OUT
+    assert (
+        await asyncio.wait_for(first_exec, 2)
+    ).status == BoxExecutionStatus.TIMED_OUT
     if delete:
         await asyncio.wait_for(deletion, 2)
         with pytest.raises(BoxSessionNotFoundError) as caught:
@@ -2658,14 +2663,18 @@ async def test_timeout_recovery_rejects_different_default_backend(logger):
     backend_b = FakeBackend(logger, name="nsjail")
     backend_a.start_session = mock.AsyncMock(wraps=backend_a.start_session)
     runtime = BoxRuntime(logger, backends=[backend_a, backend_b])
-    first = await runtime.create_session(_make_spec(backend=backend_b.name), action_context=_CTX)
+    first = await runtime.create_session(
+        _make_spec(backend=backend_b.name), action_context=_CTX
+    )
     old = first["session_generation"]
     backend_b.exec_status = BoxExecutionStatus.TIMED_OUT
     bound = _make_spec(backend=backend_b.name, expected_session_generation=old)
     assert (await runtime.execute(bound, _CTX)).status == BoxExecutionStatus.TIMED_OUT
 
     with pytest.raises(BoxSessionNotFoundError):
-        await runtime.create_session(_make_spec(recover_from_generation=old), action_context=_CTX)
+        await runtime.create_session(
+            _make_spec(recover_from_generation=old), action_context=_CTX
+        )
     backend_a.start_session.assert_not_awaited()
     (retirement,) = runtime._timeout_retirements.snapshot()
     assert retirement.retired_generation == old

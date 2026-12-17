@@ -763,7 +763,9 @@ async def test_transport_timeout_does_not_trigger_command_reset(
     spec = BoxSpec(session_id="s", cmd="true")
     session = backend._session_info(spec, "sandbox")
     mock_e2b_module.commands.run.side_effect = httpx.ConnectTimeout("connect timeout")
-    with pytest.raises(BoxExecutionOutcomeUnknownError, match="E2B command execution failed"):
+    with pytest.raises(
+        BoxExecutionOutcomeUnknownError, match="E2B command execution failed"
+    ):
         await backend.exec(session, spec)
 
 

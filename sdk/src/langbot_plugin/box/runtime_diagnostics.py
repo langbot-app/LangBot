@@ -485,7 +485,9 @@ class RuntimeDiagnostics:
             failed_starts = attempts
         else:
             workspace = (action_context.instance_uuid, action_context.workspace_uuid)
-            failed_starts = [item for item in attempts if item.workspace_key == workspace]
+            failed_starts = [
+                item for item in attempts if item.workspace_key == workspace
+            ]
         now = runtime.time.monotonic()
         return {
             "backend": backend_info,

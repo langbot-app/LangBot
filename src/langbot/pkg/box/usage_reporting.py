@@ -13,12 +13,14 @@ _UTC = _dt.timezone.utc
 class BoxUsageReporterCoordinator:
     def __init__(self, box: BoxService):
         self._box = box
+
     async def flush_cloud_sandbox_usage(self) -> int:
         box = self._box
         return await box._billing.flush() if box._available else 0
 
     async def usage_report_loop(self) -> None:
         from . import service as _service_mod
+
         box = self._box
         while not box._closing:
             try:
