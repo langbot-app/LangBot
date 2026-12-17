@@ -1188,9 +1188,6 @@ class PluginManager:
                 current.execution_mode = execution_mode
 
         if enabled:
-            current.error_code = None
-            current.error_message = None
-            current.dependency_environment = None
             if (
                 self.dependency_environment_store.base_path
                 != self.artifact_store.base_path
@@ -1214,10 +1211,10 @@ class PluginManager:
                         install_gate=self._installation_lifecycle_semaphore(),
                     )
                 )
-                current.dependency_environment = dependency_environment
             except DependencyEnvironmentPreparationError as exc:
                 async with self._installation_lifecycle_semaphore():
                     await self._stop_installation_worker(current)
+                current.dependency_environment = None
                 current.state = "failed"
                 current.error_code = "dependency_prepare_failed"
                 current.error_message = str(exc)
@@ -1230,6 +1227,7 @@ class PluginManager:
             except Exception:
                 async with self._installation_lifecycle_semaphore():
                     await self._stop_installation_worker(current)
+                current.dependency_environment = None
                 current.state = "failed"
                 current.error_code = "dependency_prepare_failed"
                 current.error_message = (
@@ -1250,7 +1248,25 @@ class PluginManager:
                     "installation_uuid": binding.installation_uuid,
                     "state": "superseded",
                 }
+            # A concurrent retry may still need the published environment
+            # while a replay is preparing its replacement.
+            current.dependency_environment = dependency_environment
+            # Only the live supervisor can advance from backoff to a real
+            # launch. A replay must not reset its state or last failure.
+            supervisor = current.launch_task
+            if current.shared_worker is not None:
+                # Slot initialization failures can be retried on a registered
+                # handler. A whole-worker failure must wait for its supervisor.
+                supervisor = (
+                    current.shared_worker.launch_task
+                    if current.error_code == "worker_launch_failed"
+                    else None
+                )
+            if supervisor is not None and not supervisor.done():
+                return self._installation_state_result(current)
             current.state = "starting"
+            current.error_code = None
+            current.error_message = None
             if execution_mode is PluginExecutionMode.SHARED_CERTIFIED:
                 self._attach_shared_worker(current)
             else:
@@ -1615,6 +1631,8 @@ class PluginManager:
             try:
                 for runtime in worker.slots.values():
                     runtime.state = "starting"
+                    runtime.error_code = None
+                    runtime.error_message = None
                     runtime.ready_event.clear()
                 worker.transport_registered_event.clear()
                 worker.ready_event.clear()
@@ -1693,6 +1711,10 @@ class PluginManager:
             )
             if ready_task not in done:
                 if worker_task in done:
+                    if worker_task.cancelled():
+                        raise RuntimeError(
+                            "Shared worker cancelled before registration"
+                        )
                     await worker_task
                     raise RuntimeError(
                         "Shared plugin worker exited before registration"
@@ -1724,6 +1746,7 @@ class PluginManager:
         exc: BaseException,
     ) -> None:
         for runtime in worker.slots.values():
+            runtime.ready_event.clear()
             runtime.state = "failed"
             runtime.error_code = "worker_launch_failed"
             runtime.error_message = str(exc) or type(exc).__name__
@@ -2055,6 +2078,8 @@ class PluginManager:
             started_at = asyncio.get_running_loop().time()
             try:
                 runtime.state = "starting"
+                runtime.error_code = None
+                runtime.error_message = None
                 await self._run_installation_worker_attempt(runtime, permit)
             except asyncio.CancelledError:
                 if permit is not None:
@@ -2065,6 +2090,9 @@ class PluginManager:
                     "Plugin installation worker failed: %s",
                     binding.installation_uuid,
                 )
+            finally:
+                if runtime.launch_task is asyncio.current_task():
+                    runtime.ready_event.clear()
 
             if (
                 self._is_closing()
@@ -2139,6 +2167,8 @@ class PluginManager:
 
             if worker_task in done:
                 try:
+                    if worker_task.cancelled():
+                        raise RuntimeError("Plugin worker cancelled before ready")
                     await worker_task
                 except Exception as exc:
                     self._record_installation_launch_failure(runtime, exc)
@@ -2457,6 +2487,7 @@ class PluginManager:
                     runtime.binding.installation_uuid,
                 )
         if runtime.launch_task is task:
+            runtime.ready_event.clear()
             runtime.launch_task = None
         # The completion callback may already have cleared the task reference.
         if runtime.launch_task is None and (task is None or task.done()):

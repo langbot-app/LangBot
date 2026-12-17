@@ -22,6 +22,39 @@ def test_success_resets_continuous_failure_window():
 
 
 @pytest.mark.asyncio
+async def test_cancelled_probe_counts_as_failure_without_stopping_watchdog():
+    monitor = WorkerWatchdog()
+    recovered = asyncio.Event()
+
+    async def probe():
+        if not monitor.failures:
+            raise asyncio.CancelledError()
+        recovered.set()
+
+    task = asyncio.create_task(monitor.watch(probe, interval=0.001))
+    try:
+        await asyncio.wait_for(recovered.wait(), timeout=1)
+        assert not task.done()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_independent_watchdog_cancellation_is_a_worker_failure():
+    from langbot_plugin.runtime.plugin.worker_watchdog import supervise_liveness
+
+    async def cancelled():
+        raise asyncio.CancelledError()
+
+    worker = asyncio.create_task(asyncio.Event().wait())
+    with pytest.raises(RuntimeError, match="watchdog"):
+        await supervise_liveness(worker, cancelled())
+    assert worker.cancelled()
+
+
+@pytest.mark.asyncio
 async def test_supervision_cancels_worker_on_liveness_failure():
     from langbot_plugin.runtime.plugin.worker_watchdog import supervise_liveness
 

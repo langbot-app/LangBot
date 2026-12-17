@@ -45,7 +45,13 @@ async def supervise_liveness(
             await mark_stable()
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         if worker_task in done:
+            # A child can be cancelled independently. Cancelling the owner
+            # instead raises directly from asyncio.wait and still propagates.
+            if worker_task.cancelled():
+                raise RuntimeError("Plugin worker task cancelled unexpectedly")
             return await worker_task
+        if watchdog_task.cancelled():
+            raise RuntimeError("Plugin watchdog task cancelled unexpectedly")
         await watchdog_task
     finally:
         await cancel_and_join(worker_task, watchdog_task)
@@ -83,7 +89,7 @@ class WorkerWatchdog:
             try:
                 done, _ = await asyncio.wait({probe_task}, timeout=probe_timeout)
                 success = False
-                if probe_task in done:
+                if probe_task in done and not probe_task.cancelled():
                     await probe_task
                     success = True
             except Exception:
