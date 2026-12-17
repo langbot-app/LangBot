@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from http import HTTPStatus
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -573,3 +574,57 @@ async def test_websocket_server_controller_wraps_new_connections():
     await controller.handle_connection(FakeWebSocket())
 
     assert isinstance(captured["connection"], WebSocketConnection)
+
+
+@pytest.mark.asyncio
+async def test_websocket_server_ignores_bare_tcp_probe_but_logs_bad_handshake(caplog):
+    # A Kubernetes tcpSocket readiness probe (connect, then close) used to log
+    # "opening handshake failed" with a traceback every five seconds.
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    controller = ws_server.WebSocketServerController(port=port, host="127.0.0.1")
+    server_task = asyncio.create_task(controller.run(MagicMock()))
+
+    async def connect():
+        for _ in range(100):
+            try:
+                return await asyncio.open_connection("127.0.0.1", port)
+            except OSError:
+                await asyncio.sleep(0.02)
+        raise AssertionError("server did not start")
+
+    def handshake_errors():
+        return [
+            record
+            for record in caplog.records
+            if record.name == ws_server.protocol_logger.name
+            and record.getMessage() == "opening handshake failed"
+        ]
+
+    caplog.set_level(logging.WARNING, logger=ws_server.protocol_logger.name)
+    try:
+        _, writer = await connect()
+        writer.close()
+        await writer.wait_closed()
+        await asyncio.sleep(0.2)
+        assert handshake_errors() == []
+
+        reader, writer = await connect()
+        writer.write(b"not http\r\n\r\n")
+        await writer.drain()
+        await reader.read()
+        writer.close()
+        await writer.wait_closed()
+        for _ in range(50):
+            if handshake_errors():
+                break
+            await asyncio.sleep(0.02)
+        assert len(handshake_errors()) == 1
+    finally:
+        server_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await server_task
