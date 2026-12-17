@@ -1,6 +1,6 @@
 import type { WorkflowGraph, WorkflowPosition } from '@/app/infra/entities/api';
 import { stepBranches } from './catalog';
-import { downstreamIds, stepById } from './flow';
+import { downstreamIds, startsOf, stepById } from './flow';
 import { inputFields, visibleOutputs } from './ports';
 
 export const NODE_WIDTH = 264;
@@ -29,10 +29,14 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   const order = new Map(ids.map((id, index) => [id, index]));
   const parents = new Map(ids.map((id) => [id, [] as string[]]));
   const children = new Map(ids.map((id) => [id, [] as string[]]));
+  const outgoingBranches = new Map(
+    ids.map((id) => [id, new Map<string, string | undefined>()]),
+  );
   for (const edge of graph.edges) {
     if (!parents.has(edge.to) || !children.has(edge.from)) continue;
     parents.get(edge.to)!.push(edge.from);
     children.get(edge.from)!.push(edge.to);
+    outgoingBranches.get(edge.from)!.set(edge.to, edge.branch);
   }
   ids.forEach((id) => {
     parents.set(id, [...new Set(parents.get(id)!)]);
@@ -61,53 +65,41 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
     }
   });
 
-  // Assign logical regions to starts, fork branches, and merged paths. A merge
-  // starts a fresh region so its descendants are not arbitrarily grouped with
-  // whichever branch happened to be visited first.
-  const region = new Map<string, number[]>();
-  let nextRegion = 0;
-  for (const id of topologicalOrder) {
-    const parentsOfNode = parents.get(id)!;
-    if (!parentsOfNode.length) {
-      region.set(id, [nextRegion++]);
-      continue;
-    }
-    const parentRegions = parentsOfNode.map((parent) => region.get(parent)!);
-    const parentRegion = parentRegions[0];
-    const sameRegion = parentRegions.every(
-      (candidate) =>
-        candidate.length === parentRegion.length &&
-        candidate.every((part, index) => part === parentRegion[index]),
-    );
-    if (!sameRegion) region.set(id, [nextRegion++]);
-    else {
-      const parent = parentsOfNode[0];
-      const siblings = children.get(parent)!;
-      region.set(
-        id,
-        siblings.length > 1
-          ? [...parentRegion, siblings.indexOf(id)]
-          : parentRegion,
+  // Seed each layer with the original branch-aware depth-first order. The
+  // barycentric sweeps below can improve crossings without losing that order
+  // when neighboring nodes provide no stronger placement signal.
+  const treeOrder = new Map<string, number>();
+  const visited = new Set<string>();
+  const visit = (id: string) => {
+    if (visited.has(id)) return;
+    visited.add(id);
+    treeOrder.set(id, treeOrder.size);
+    const step = stepById(graph, id)!;
+    const branchOrder =
+      stepBranches(step, '', () => '')?.map((branch) => branch.id) ?? [];
+    const branches = outgoingBranches.get(id)!;
+    const orderedChildren = [...children.get(id)!].sort((left, right) => {
+      const leftBranch = branches.get(left);
+      const rightBranch = branches.get(right);
+      return (
+        branchOrder.indexOf(leftBranch ?? '') -
+          branchOrder.indexOf(rightBranch ?? '') ||
+        order.get(left)! - order.get(right)!
       );
-    }
-  }
+    });
+    orderedChildren.forEach(visit);
+  };
+  startsOf(graph).forEach((step) => visit(step.id));
+  ids.filter((id) => !parents.get(id)!.length).forEach(visit);
+  ids.forEach(visit);
 
   const maxRank = Math.max(0, ...rank.values());
   const layers = Array.from({ length: maxRank + 1 }, () => [] as string[]);
   ids.forEach((id) => layers[rank.get(id)!].push(id));
+  layers.forEach((layer) =>
+    layer.sort((left, right) => treeOrder.get(left)! - treeOrder.get(right)!),
+  );
   const layerIndex = new Map<string, number>();
-  const compareRegions = (left: string, right: string) => {
-    const leftRegion = region.get(left)!;
-    const rightRegion = region.get(right)!;
-    for (
-      let index = 0;
-      index < Math.min(leftRegion.length, rightRegion.length);
-      index += 1
-    )
-      if (leftRegion[index] !== rightRegion[index])
-        return leftRegion[index] - rightRegion[index];
-    return leftRegion.length - rightRegion.length;
-  };
   const refreshIndexes = () =>
     layers.forEach((layer) =>
       layer.forEach((id, index) => layerIndex.set(id, index)),
@@ -130,8 +122,6 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
         layers[layerNumber].map((id, index) => [id, index]),
       );
       layers[layerNumber].sort((left, right) => {
-        const regionOrder = compareRegions(left, right);
-        if (regionOrder) return regionOrder;
         const average = (id: string) => {
           const peers = neighbors(id, adjacent);
           return peers.length
