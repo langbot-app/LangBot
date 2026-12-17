@@ -442,7 +442,11 @@ else:
     if len(raw_content) > {_MAX_HOST_EDIT_FILE_BYTES}:
         print(json.dumps({{'ok': False, 'error': 'File exceeds the {_MAX_HOST_EDIT_FILE_BYTES}-byte edit limit.'}}))
         raise SystemExit(0)
-    content = raw_content.decode('utf-8', errors='replace')
+    try:
+        content = raw_content.decode('utf-8')
+    except UnicodeDecodeError:
+        print(json.dumps({{'ok': False, 'error': 'Cannot edit file: expected UTF-8 text.'}}))
+        raise SystemExit(0)
     count = content.count(old_string)
     if count == 0:
         print(json.dumps({{'ok': False, 'error': 'old_string not found in file.'}}))

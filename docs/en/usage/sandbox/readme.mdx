@@ -14,7 +14,7 @@ Once Box is enabled, the built-in Agent automatically gains six tools — no nee
 | `exec` | Run shell commands inside the sandbox |
 | `read` | Read workspace files |
 | `write` | Create or overwrite files |
-| `edit` | Modify files via string replacement |
+| `edit` | Replace a unique string in a UTF-8 file. If UTF-8 decoding fails, the tool returns an error and leaves the file unchanged. |
 | `glob` | Find files by glob pattern |
 | `grep` | Search file contents by regex |
 
