@@ -15,7 +15,10 @@ from dataclasses import dataclass
 
 from langbot_plugin.api.entities.builtin.provider.message import ContentElement, Message, MessageChunk
 from langbot_plugin.api.entities.builtin.resource.tool import LLMTool
+from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIException
 from langbot_plugin.api.proxies.runner import RunnerAPIProxy
+from langbot_plugin.entities.io.actions.enums import PluginToRuntimeAction
+from langbot_plugin.entities.io.errors import ActionCallTimeoutError
 
 from pkg.config import DEFAULT_MAX_TOOL_RESULT_CHARS
 from pkg.messages import normalize_provider_message_roles
@@ -161,9 +164,12 @@ async def _first_response(
         try:
             return await attempt(model_id), model_id
         except Exception as exc:
-            if is_deadline_exceeded_error(exc):
+            if isinstance(exc, ModelSetupError):
+                if index == len(model_ids) - 1:
+                    raise
+            elif is_deadline_exceeded_error(exc):
                 raise model_call_error_from_exception(exc) from exc
-            if index == len(model_ids) - 1:
+            elif index == len(model_ids) - 1:
                 raise ModelSetupError(f"All models failed. Last error: {exc}", retryable=True) from exc
             logger.warning("LLM model failed; falling back to next configured model: %s", model_id, exc_info=True)
 
@@ -290,6 +296,18 @@ class StreamingModelCaller:
         )
         try:
             return await self._next_model_chunk(self._active_stream)
+        except AgentAPIException as exc:
+            # The SDK also reports a single idle RPC as deadline_exceeded.
+            # Never override a Host deadline or replay a committed stream.
+            if (
+                exc.error.code == "deadline_exceeded"
+                and isinstance(exc.__cause__, ActionCallTimeoutError)
+                and exc.error.details.get("action") == PluginToRuntimeAction.INVOKE_LLM_STREAM.value
+            ):
+                deadline = self.api.ctx.runtime.deadline_at
+                if deadline is None or time.time() < deadline:
+                    raise ModelSetupError(str(exc), retryable=True, code=exc.error.code) from exc
+            raise
         except StopAsyncIteration as exc:
             raise ModelCallError(f"Model {model_id} stream ended before first chunk", retryable=True) from exc
 
