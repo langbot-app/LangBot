@@ -83,7 +83,7 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
           const peers = neighbors(id, adjacent);
           return peers.length
             ? peers.reduce((sum, peer) => sum + layerIndex.get(peer)!, 0) /
-              peers.length
+                peers.length
             : stable.get(id)!;
         };
         return (
