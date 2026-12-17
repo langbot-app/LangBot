@@ -96,6 +96,8 @@ class HostProcessBackend(BaseSandboxBackend):
 
     execution_scoped_mounts = True
     name = "host"
+    uses_host_windows_cleanup = True
+    reports_host_shell = True
     unsafe_direct_execution = True
 
     def __init__(self, logger: logging.Logger):

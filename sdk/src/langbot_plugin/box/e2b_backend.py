@@ -183,6 +183,12 @@ class E2BSandboxBackend(BaseSandboxBackend):
 
     content_addressed_mounts = True
     name = "e2b"
+    uses_remote_workspace = True
+    handles_workspace_quota_natively = True
+    supports_template_inspection = True
+    supports_managed_remote_lifecycle = True
+    requires_connection_config_match_on_reuse = True
+    supports_platform_allocation = True
     uses_runtime_directory = False
     resource_limits = {"workspace_quota_mb": True}
     strict_readiness_checks = ("sdk_available",)

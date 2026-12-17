@@ -33,7 +33,6 @@ from langbot_plugin.utils import perf
 
 from .backend import (
     BaseSandboxBackend,
-    CLISandboxBackend,
     DockerBackend,
     MeteredSandboxBackend,
     VolumeSandboxBackend,
@@ -498,7 +497,7 @@ class BoxRuntime:
         for backend in self.backends:
             if backend is not None:
                 backend.instance_id = self.instance_id
-                if isinstance(backend, CLISandboxBackend):
+                if getattr(backend, "supports_artifact_cache_mount", False):
                     backend.artifact_cache_parent = self._docker_artifact_cache_parent()
         self._admission_policy = SandboxAdmissionPolicy()
         self._admission_config_error: str | None = None
@@ -832,8 +831,7 @@ class BoxRuntime:
                     self.admission_policy.required_backend,
                     *self.admission_policy.workspace_backends,
                 )
-                and hasattr(backend, "pause_managed_session")
-                and hasattr(backend, "resume_managed_session")
+                and backend.supports_managed_remote_lifecycle
                 for backend in self.backends
                 if backend is not None
             )
@@ -1635,10 +1633,10 @@ done
         for backend in self.backends:
             if backend is None:
                 continue
-            if isinstance(backend, CLISandboxBackend):
+            if getattr(backend, "supports_artifact_cache_mount", False):
                 backend.artifact_cache_parent = self._docker_artifact_cache_parent()
             backend_config = config.get(backend.name, {})
-            if backend_config and hasattr(backend, "configure"):
+            if backend_config:
                 backend.configure(backend_config)
 
     @property
@@ -1991,9 +1989,7 @@ done
             # What was kept can only be tidied up by running something; far beyond
             # the limit nothing but deleting the workspace helps.
             limit *= 2
-        if session.owned_workspace is None and hasattr(
-            session.backend, "check_workspace_quota"
-        ):
+        if session.owned_workspace is None and session.backend.handles_workspace_quota_natively:
             await session.backend.check_workspace_quota(
                 session.info, limit, self.max_workspace_entries, phase
             )
@@ -2080,6 +2076,27 @@ done
             return None
         return kilobytes * 1024, entries - 1
 
+    @contextlib.asynccontextmanager
+    async def _session_lease(
+        self,
+        session: _RuntimeSession,
+        session_id: str,
+        *,
+        touch: bool = False,
+        schedule_pause: bool = True,
+    ):
+        """Release a lease reserved under the registry lock during lookup."""
+        try:
+            yield
+        finally:
+            async with self._lock:
+                if self._sessions.get(session_id) is session:
+                    if touch:
+                        session.info.last_used_at = dt.datetime.now(_UTC)
+                    session.lease_count -= 1
+                    if schedule_pause and not session.lease_count:
+                        self._schedule_managed_pause(session)
+
     async def cleanup_run_files(
         self,
         session_id: str,
@@ -2112,7 +2129,7 @@ done
                     return  # The old incarnation is gone; never clean its replacement.
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
             session.lease_count += 1
-        try:
+        async with self._session_lease(session, session_id):
             async with session.lock:
                 if (
                     session.closing
@@ -2135,7 +2152,7 @@ done
                     raise BoxValidationError("Cannot clean a read-only workspace")
                 if (
                     os.name == "nt"
-                    and session.backend.name == "host"
+                    and session.backend.uses_host_windows_cleanup
                     and session.owned_workspace is not None
                 ):
                     from .windows_file_io import run_files
@@ -2183,14 +2200,7 @@ done
                 result = await session.backend.exec(session.info, spec)
                 if not result.ok:
                     raise BoxError(f"Run IO cleanup failed: {result.stderr[-1000:]}")
-        finally:
-            async with self._lock:
-                if self._sessions.get(session_id) is session:
-                    session.lease_count -= 1
-                    if not session.lease_count:
-                        self._schedule_managed_pause(session)
-
-            await self._touch_managed_files(session)
+        await self._touch_managed_files(session)
 
     async def _touch_managed_files(self, session):
         if (
@@ -2233,67 +2243,62 @@ done
             ):
                 raise BoxSessionNotFoundError(f"session {session_id} not found")
             session.lease_count += 1
-        try:
-            async with session.lock:
-                if (
-                    session.closing
-                    or self._sessions.get(session_id) is not session
-                    or (
-                        expected_session_generation is not None
-                        and session.info.session_generation
-                        != expected_session_generation
-                    )
-                ):
-                    raise BoxSessionNotFoundError(
-                        f"session {session_id} is being deleted"
-                    )
-                await self._mount_usage(session)
-                if self.admission_required:
-                    await self.require_sandbox_admission(action_context)
-                if not (directory_archive and path == session.info.mount_path):
-                    workspace_relative_path(session.info.mount_path, path)
-                for _, mount_path, _, _, _ in session.extra_mounts_key:
+        async with self._session_lease(session, session_id, touch=True):
+            try:
+                async with session.lock:
                     if (
-                        path == mount_path
-                        or path.startswith(mount_path.rstrip("/") + "/")
+                        session.closing
+                        or self._sessions.get(session_id) is not session
                         or (
-                            directory_archive
-                            and mount_path.startswith(path.rstrip("/") + "/")
+                            expected_session_generation is not None
+                            and session.info.session_generation
+                            != expected_session_generation
                         )
                     ):
-                        raise BoxValidationError(
-                            "File transfer cannot access additional mounts"
+                        raise BoxSessionNotFoundError(
+                            f"session {session_id} is being deleted"
                         )
-            await self._resume_managed_session(session, action_context)
-            async with session.lock:
-                if session.closing:
-                    raise BoxSessionNotFoundError(
-                        f"session {session_id} is being deleted"
+                    await self._mount_usage(session)
+                    if self.admission_required:
+                        await self.require_sandbox_admission(action_context)
+                    if not (directory_archive and path == session.info.mount_path):
+                        workspace_relative_path(session.info.mount_path, path)
+                    for _, mount_path, _, _, _ in session.extra_mounts_key:
+                        if (
+                            path == mount_path
+                            or path.startswith(mount_path.rstrip("/") + "/")
+                            or (
+                                directory_archive
+                                and mount_path.startswith(path.rstrip("/") + "/")
+                            )
+                        ):
+                            raise BoxValidationError(
+                                "File transfer cannot access additional mounts"
+                            )
+                await self._resume_managed_session(session, action_context)
+                async with session.lock:
+                    if session.closing:
+                        raise BoxSessionNotFoundError(
+                            f"session {session_id} is being deleted"
+                        )
+                    backend = session.backend
+                    if directory_archive:
+                        return await backend.download_directory(
+                            session.info,
+                            path,
+                            min(self.max_rpc_file_bytes, 20 * 1024 * 1024),
+                        )
+                    if content is not None:
+                        await backend.upload_file(
+                            session.info, path, content, self.max_rpc_file_bytes
+                        )
+                        return None
+                    return await backend.download_file(
+                        session.info, path, self.max_rpc_file_bytes
                     )
-                backend = session.backend
-                if directory_archive:
-                    return await backend.download_directory(
-                        session.info,
-                        path,
-                        min(self.max_rpc_file_bytes, 20 * 1024 * 1024),
-                    )
-                if content is not None:
-                    await backend.upload_file(
-                        session.info, path, content, self.max_rpc_file_bytes
-                    )
-                    return None
-                return await backend.download_file(
-                    session.info, path, self.max_rpc_file_bytes
-                )
-        except (ValueError, OSError) as exc:
-            raise BoxValidationError(str(exc)) from exc
-        finally:
-            async with self._lock:
-                if self._sessions.get(session_id) is session:
-                    session.info.last_used_at = dt.datetime.now(_UTC)
-                    session.lease_count -= 1
-                    if not session.lease_count:
-                        self._schedule_managed_pause(session)
+            except (ValueError, OSError) as exc:
+                raise BoxValidationError(str(exc)) from exc
+
 
     async def _reconcile_failed_starts(self) -> None:
         async with self._lock:
@@ -2839,7 +2844,7 @@ done
         config = getattr(backend, "connection_config", None)
         # Templates and sandbox proxies share the service/account owner namespace.
         return (
-            "local-files" if backend.name in {"docker", "nsjail"} else backend.name,
+            backend.durable_owner_namespace(),
             config.api_url
             if config is not None
             else getattr(backend, "_api_url", None),
@@ -2889,7 +2894,7 @@ done
         backend = await self._get_backend(
             spec.backend, spec.e2b_config, credential_source=spec.credential_source
         )
-        if backend.name not in {"docker", "nsjail"}:
+        if not backend.supports_workspace_checkpoints:
             raise BoxValidationError(
                 "Checkpoint requires a Docker or nsjail durable workspace"
             )
@@ -3031,10 +3036,10 @@ done
                 return False
             self._checkpoint_plans.pop(owner_key[-1], None)
             await self._delete_durable_workspace(spec, context, backend, owner_key)
-            if self._storage.supports_checkpoints and backend.name in {
-                "docker",
-                "nsjail",
-            }:
+            if (
+                self._storage.supports_checkpoints
+                and backend.supports_workspace_checkpoints
+            ):
                 from .workspace_checkpoint import discard_stage
 
                 path = self._durable_path(context, spec.durable_workspace)
@@ -3058,8 +3063,8 @@ done
         if isinstance(backend, VolumeSandboxBackend):
             remote_volume = self._durable_volume(context, spec.durable_workspace)
             backend.require_volume(remote_volume)
-        delete_workspace = getattr(backend, "delete_durable_workspace", None)
-        delete_after_stop = remote_volume is not None or delete_workspace is not None
+        provider_delete = backend.supports_durable_workspace_deletion
+        delete_after_stop = remote_volume is not None or provider_delete
         async with self._lock:
             matching = {
                 session_id: session
@@ -3093,8 +3098,8 @@ done
         if remote_volume is not None:
             await backend.delete_volume(remote_volume, self._artifact_work)
             return
-        if delete_workspace is not None:
-            await delete_workspace(self._durable_owner(context, spec.durable_workspace))
+        if provider_delete:
+            await backend.delete_durable_workspace(self._durable_owner(context, spec.durable_workspace))
             return
         session = await self._acquire_session(spec, backend, action_context=context)
         async with session.lock:
@@ -3544,15 +3549,22 @@ done
     ) -> dict:
         # Keep the legacy response for unconfigured accounts and older
         # injected backends. Actual enforcement is owned by each provider.
-        local = name in self._LOCAL_BACKEND_NAMES
+        if backend is None:
+            hard_resources = name in self._LOCAL_BACKEND_NAMES
+            workspace_quota = hard_resources or name == "e2b"
+        else:
+            hard_resources = getattr(backend, "supports_hard_resource_limits", False)
+            workspace_quota = getattr(
+                backend, "supports_durable_local_workspace", False
+            ) or getattr(backend, "handles_workspace_quota_natively", False)
         return {
             "timeout_sec": True,
             "idle_ttl_sec": True,
             "max_sessions": True,
-            "cpus": local,
-            "memory_mb": local,
-            "pids_limit": local,
-            "workspace_quota_mb": local or name == "e2b",
+            "cpus": hard_resources,
+            "memory_mb": hard_resources,
+            "pids_limit": hard_resources,
+            "workspace_quota_mb": workspace_quota,
             **(backend.resource_limits if backend is not None else {}),
         }
 
@@ -3604,7 +3616,7 @@ done
                 nonlocal backend
                 backend = await self._get_backend(name, e2b_config)
                 backend = backend.for_workspace(workspace_uuid)
-                if hasattr(backend, "inspect_template") and (
+                if backend.supports_template_inspection and (
                     e2b_config is not None or not self.admission_required
                 ):
                     return await backend.inspect_template(validate=validate)
@@ -3635,8 +3647,7 @@ done
                     else {}
                 ),
                 "limit_capabilities": self._limit_capabilities(name, backend),
-                "managed_processes": type(backend).start_managed_process
-                is not BaseSandboxBackend.start_managed_process,
+                "managed_processes": backend.supports_managed_processes,
             }
         except asyncio.TimeoutError:
             reason = "probe_timeout"
@@ -3740,7 +3751,7 @@ done
         if capabilities := backend.capabilities():
             result["capabilities"] = capabilities
             result["workspace_scoped"] = backend.scoped
-        if isinstance(backend, HostProcessBackend):
+        if backend.reports_host_shell:
             result["shell"] = (await backend.get_readiness())["shell"]
         return result
 
@@ -4252,7 +4263,7 @@ done
             existing_session = self._sessions.get(spec.session_id)
             if existing_session is not None and not (
                 self.admission_required
-                and existing_session.backend.name == "e2b"
+                and existing_session.backend.requires_connection_config_match_on_reuse
                 and existing_session.backend.connection_config != spec.e2b_config
             ):
                 owner_backend = existing_session.backend
@@ -4391,7 +4402,7 @@ done
                             existing is not None
                             and self.admission_required
                             and (
-                                existing.backend.name == "e2b"
+                                existing.backend.requires_connection_config_match_on_reuse
                                 or isinstance(existing.backend, MeteredSandboxBackend)
                             )
                             and (
@@ -4686,8 +4697,9 @@ done
                                 backend_spec,
                                 self._durable_owner(context, spec.durable_workspace),
                             )
-                        elif self.admission_required and hasattr(
-                            backend, "start_managed_session"
+                        elif (
+                            self.admission_required
+                            and backend.supports_managed_remote_lifecycle
                         ):
                             if not self._can_cleanup_orphans:
                                 raise BoxRuntimeUnavailableError(
