@@ -1,0 +1,21 @@
+sdk/src/langbot_plugin/runtime/plugin/restart_coordinator.py
+  s_1dadf978820c0e::t_edb8202be6277e 190,200-213
+sdk/tests/runtime/plugin/test_restart_coordinator.py
+  s_1dadf978820c0e::t_ff536558e59e17 338-396
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "23483aba23405f2c860fbf849ad930158773caa8",
+  "prompts": {},
+  "sessions": {
+    "s_1dadf978820c0e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28329-a5cc-7982-b8a8-d6135695425f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  }
+}
