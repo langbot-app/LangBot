@@ -5,7 +5,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from langbot_plugin.box.actions import LangBotToBoxAction
 from langbot_plugin.box.client import ActionRPCBoxClient
-from langbot_plugin.box.errors import BoxError, BoxExecutionInterruptedError
+from langbot_plugin.box.error_codec import encode_box_error
+from langbot_plugin.box.errors import (
+    BoxError,
+    BoxExecutionInterruptedError,
+    BoxExecutionOutcomeUnknownError,
+)
 from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeoutError
 
@@ -93,6 +98,13 @@ async def test_session_ownership_and_secret_resolution(policy):
 @pytest.mark.parametrize(
     'error,bucket',
     [
+        (
+            ActionCallError(
+                'BoxError: Box execution timed out and session cleanup failed: Failed to stop E2B sandbox',
+                {'box_error': encode_box_error(BoxExecutionOutcomeUnknownError('cleanup failed'))},
+            ),
+            ErrorBucket.DELIVERY_UNKNOWN,
+        ),
         (ActionCallTimeoutError('late'), ErrorBucket.DELIVERY_UNKNOWN),
         (ActionCallError('BoxExecutionInterruptedError: lost'), ErrorBucket.DELIVERY_UNKNOWN),
         (
@@ -146,6 +158,7 @@ async def test_schedule_rpc_error_classification(error, bucket):
     )
     assert result.error_bucket == bucket
     rpc.assert_awaited_once()
+    assert rpc.await_args.args[0] == LangBotToBoxAction.EXEC
 
 
 async def test_schedule_direct_interrupted_error_is_delivery_unknown():

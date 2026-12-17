@@ -147,22 +147,22 @@ class ManagedBoxTurn:
     async def waiting(self, client):
         # The first of several concurrent interactions to return reclaims the hold.
         entered = False
-        async with self.lock:
-            if not self.closed:
-                self._waiting_depth += 1
-                entered = True
-                for session_id, generation, token in self.receipts:
-                    if token == self.id:
-                        self._suspended = (session_id, generation)
-                        break
-                self.id = uuid.uuid4().hex
-                if self._suspended:
-                    await self._release(client)
         try:
+            async with self.lock:
+                if not self.closed:
+                    self._waiting_depth += 1
+                    entered = True
+                    for session_id, generation, token in self.receipts:
+                        if token == self.id:
+                            self._suspended = (session_id, generation)
+                            break
+                    self.id = uuid.uuid4().hex
+                    if self._suspended:
+                        await self._release(client)
             yield
         finally:
+            if entered:
+                self._waiting_depth -= 1
             async with self.lock:
-                if entered:
-                    self._waiting_depth -= 1
                 if not self.closed:
                     await self._resume(client)

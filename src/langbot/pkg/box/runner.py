@@ -49,6 +49,7 @@ class RunBoxBinding:
     sandbox_config_revision: int | None = None
     needs_file_cleanup: bool = True
     recovered_generations: dict[str, str] = field(default_factory=dict)
+    imported_generation: str | None = None
 
     def __post_init__(self):
         if self.outputs is None:
@@ -477,32 +478,47 @@ class RunnerBoxService:
             raise BoxValidationError('Duplicate input attachment reference')
         async with binding.lock:
             binding_for(query)
-            for key in ids:
-                if key in binding.imported:
-                    continue
-                transfer = copy.copy(query)
-                # Each input has its own directory: repeated imports cannot erase other files.
-                scope = f'{binding.io_scope}-{hashlib.sha256(key.encode()).hexdigest()}'
-                binding.import_scopes.add(scope)
-                object.__setattr__(transfer, '_box_binding', replace(binding, io_scope=scope))
-                component = available[key]
-                resolved = None
-                if key in getattr(query, '_input_artifact_ids', frozenset()):
-                    authorized = await self.box.ap.artifact_service.read_bound_run_input(
-                        run_artifact_context(query),
-                        key,
-                        max_bytes=box_api(self.box).ATTACHMENT_MAX_BYTES,
-                    )
-                    resolved = (component, authorized['content'])
-                if resolved is not None:
-                    items = await self.box.materialize_inbound_attachments(transfer, resolved=resolved)
+            for _ in range(2):
+                generation = binding.session_generation
+                if binding.imported_generation != generation:
+                    binding.imported.clear()
+                    binding.imported_generation = generation
+                results = {}
+                for key in ids:
+                    if binding.session_generation != generation:
+                        break
+                    if key in binding.imported:
+                        results[key] = binding.imported[key]
+                        continue
+                    transfer = copy.copy(query)
+                    # Each input has its own directory: repeated imports cannot erase other files.
+                    scope = f'{binding.io_scope}-{hashlib.sha256(key.encode()).hexdigest()}'
+                    binding.import_scopes.add(scope)
+                    object.__setattr__(transfer, '_box_binding', replace(binding, io_scope=scope))
+                    component = available[key]
+                    resolved = None
+                    if key in getattr(query, '_input_artifact_ids', frozenset()):
+                        authorized = await self.box.ap.artifact_service.read_bound_run_input(
+                            run_artifact_context(query),
+                            key,
+                            max_bytes=box_api(self.box).ATTACHMENT_MAX_BYTES,
+                        )
+                        resolved = (component, authorized['content'])
+                    if resolved is not None:
+                        items = await self.box.materialize_inbound_attachments(transfer, resolved=resolved)
+                    else:
+                        transfer.message_chain = pm.MessageChain([component])
+                        items = await self.box.materialize_inbound_attachments(transfer)
+                    if binding.session_generation != generation:
+                        break
+                    if not items:
+                        raise BoxValidationError(f'Failed to import input attachment {key}')
+                    entry = {'id': key, **items[0]}
+                    binding.imported[key] = entry
+                    results[key] = entry
                 else:
-                    transfer.message_chain = pm.MessageChain([component])
-                    items = await self.box.materialize_inbound_attachments(transfer)
-                if not items:
-                    raise BoxValidationError(f'Failed to import input attachment {key}')
-                binding.imported[key] = {'id': key, **items[0]}
-            return {'items': [binding.imported[key] for key in ids]}
+                    return {'items': [results[key] for key in ids]}
+            raise BoxValidationError('The Box generation changed during attachment import')
 
     async def export_files(self, query, paths):
         binding = binding_for(query)

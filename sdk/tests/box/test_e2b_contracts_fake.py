@@ -5,8 +5,8 @@ import asyncio
 import pytest
 
 from langbot_plugin.box import e2b_backend
-from langbot_plugin.box.errors import BoxError
-from langbot_plugin.box.models import BoxSpec
+from langbot_plugin.box.errors import BoxError, BoxExecutionOutcomeUnknownError
+from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus, BoxSpec
 from langbot_plugin.box.runtime import BoxRuntime
 from langbot_plugin.entities.io.context import ActionContext
 from tests.helpers.fake_e2b import FakeE2B, page
@@ -131,7 +131,12 @@ async def test_byok_timeout_requires_confirmed_delete(provider, tmp_path, status
         assert vm.state == "running"
         assert runtime._sessions[sid] is session and session.closing
         assert runtime._occupied_session_slots() == 1
-        assert not session.timed_out and not info._require_confirmed_stop
+        assert session.timed_out is False and info._require_confirmed_stop is True
+        with pytest.raises(BoxError, match=message):
+            await runtime.delete_session(sid)
+        assert vm.state == "running"
+        assert runtime._occupied_session_slots() == 1
+        assert session.timed_out is False and info._require_confirmed_stop is True
         assert runtime._timeout_retirements.match(
             session.workspace_key, session.placement_generation, sid, info.session_generation
         ) is None
@@ -140,6 +145,38 @@ async def test_byok_timeout_requires_confirmed_delete(provider, tmp_path, status
         await runtime.delete_session(sid)
         assert vm.state == "stopped"
         assert runtime._occupied_session_slots() == 0
+    finally:
+        fake.errors.clear()
+        await runtime.shutdown()
+
+
+async def test_byok_exec_timeout_with_failed_cleanup_is_not_retryable(provider, tmp_path, monkeypatch):
+    fake, spec = provider
+    runtime = BoxRuntime(Mock(), data_dir=tmp_path)
+    runtime.init({"backend": "e2b"})
+    await runtime.initialize()
+    try:
+        spec = spec.model_copy(update={"credential_source": "workspace", "cmd": "slow"})
+        created = await runtime.create_session(spec, _CONTEXT)
+        sid = created["session_id"]
+        session = runtime._sessions[sid]
+        result = BoxExecutionResult(
+            session_id=sid, backend_name="e2b", status=BoxExecutionStatus.TIMED_OUT,
+            exit_code=None, duration_ms=1000,
+        )
+        monkeypatch.setattr(session.backend, "exec", AsyncMock(return_value=result))
+        monkeypatch.setattr(session.backend, "check_workspace_quota", AsyncMock())
+        fake.errors["kill"] = 500
+        with pytest.raises(
+            BoxExecutionOutcomeUnknownError,
+            match="timed out and session cleanup failed: .*Failed to stop E2B sandbox",
+        ):
+            await runtime.execute(spec, _CONTEXT)
+        assert runtime._sessions[sid] is session and session.closing
+        assert runtime._occupied_session_slots() == 1
+        assert runtime._timeout_retirements.match(
+            session.workspace_key, session.placement_generation, sid, session.info.session_generation
+        ) is None
     finally:
         fake.errors.clear()
         await runtime.shutdown()

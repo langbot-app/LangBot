@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Literal
 
 import pydantic
 
+from langbot_plugin.box.async_utils import await_shielded_deferred_cancel
 from langbot_plugin.box.client import BoxRuntimeClient
 from langbot_plugin.entities.io.context import ActionContext
 from .admission import SandboxAdmissionController
@@ -53,12 +54,12 @@ from langbot_plugin.box.models import (
     SandboxAdmissionGrant,
 )
 
+from .managed_turn import ManagedBoxTurn
+
 _INT_ADAPTER = pydantic.TypeAdapter(int)
 _UTC = _dt.timezone.utc
 _MAX_RECENT_ERRORS = 50
 _MIB = 1024 * 1024
-
-
 
 if TYPE_CHECKING:
     from langbot_plugin.box.models import E2BConnectionConfig
@@ -726,9 +727,33 @@ class BoxService:
             spec = spec.model_copy(update={'expected_session_generation': receipt[1]})
         if on_session_resolved is not None:
             on_session_resolved(spec.session_id)
+        managed_turn = None
         try:
+            if (
+                selected.backend == 'e2b'
+                and self.managed_admission_required
+                and not spec.expected_session_generation
+                and all(
+                    callable(getattr(self.client, method, None))
+                    for method in ('create_session', 'retain_managed_turn', 'finish_managed_turn')
+                )
+            ):
+                managed_turn = ManagedBoxTurn(f'internal-{uuid.uuid4().hex}', action_context)
+                acquired = await managed_turn.acquire(
+                    self.client,
+                    lambda token: self.client.create_session(
+                        spec.model_copy(update={'cmd': '', 'managed_turn_id': token}),
+                        action_context=action_context,
+                    ),
+                )
+                if isinstance(acquired, dict):
+                    generation = acquired.get('session_generation')
+                    if isinstance(generation, str) and generation:
+                        spec = spec.model_copy(update={'expected_session_generation': generation})
             result = await self.client.execute(spec, action_context=action_context)
         finally:
+            if managed_turn is not None:
+                await await_shielded_deferred_cancel(managed_turn.finish(self.client))
             if ephemeral and not self._cloud_managed:
                 deferred_cancel = await self._cleanup_ephemeral_session(
                     spec.session_id, action_context, require_confirmation=require_cleanup

@@ -53,6 +53,7 @@ from .errors import (
     BoxBackendUnavailableError,
     BoxError,
     BoxExecutionInterruptedError,
+    BoxExecutionOutcomeUnknownError,
     BoxSessionNotFoundError,
     BoxValidationError,
 )
@@ -1292,8 +1293,19 @@ class BoxRuntime:
             if cleanup_task is not None:
                 try:
                     await self._wait_for_session_cleanup(spec.session_id, cleanup_task)
-                except Exception:
+                except Exception as cleanup_exc:
                     if not execution_cancelled:
+                        if result is not None and not isinstance(
+                            cleanup_exc, BoxExecutionOutcomeUnknownError
+                        ):
+                            detail = (
+                                "Box execution timed out and session cleanup failed"
+                                if result.status == BoxExecutionStatus.TIMED_OUT
+                                else f"Box execution finished ({result.status.value}) but session cleanup failed"
+                            )
+                            raise BoxExecutionOutcomeUnknownError(
+                                f"{detail}: {cleanup_exc}"
+                            ) from cleanup_exc
                         raise
 
     async def upload_file(
@@ -2390,8 +2402,8 @@ class BoxRuntime:
                             sandbox_config_revision=runtime_session.sandbox_config_revision,
                         )
                     if not cleaned_up:
+                        # Revoke retirement eligibility but still require proof of stop on retries.
                         runtime_session.timed_out = False
-                        runtime_session.info._require_confirmed_stop = False
                         # Retain the fence and resources for the next acquire/delete.
                         self._sessions[session_id] = runtime_session
                         if (

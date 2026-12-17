@@ -214,6 +214,8 @@ async def test_wrong_run_and_finished_turn_cannot_take_holds():
     assert not turn.receipts
     await turn.finish(runtime)
     assert turn.closed
+    async with turn.waiting(runtime):
+        assert turn._waiting_depth == 0
     with pytest.raises(BoxValidationError):
         await turn.bind(runtime, 'run', 'global', 'g1')
     create = AsyncMock()
@@ -234,6 +236,37 @@ async def test_generation_replacement_only_retires_the_replaced_session():
         ('first', 'g2', turn.id, 'ctx'),
         ('second', 'g1', turn.id, 'ctx'),
     }
+
+
+async def test_cancelled_wait_entry_restores_depth_and_releases_both_holds():
+    runtime = ManagedRuntime()
+    turn = ManagedBoxTurn('run', 'ctx')
+    await turn.bind(runtime, 'run', 'global', 'g1')
+    original = turn.id
+    started = asyncio.Event()
+    release = runtime.finish_managed_turn
+
+    async def blocked_release(*args):
+        started.set()
+        await asyncio.Future()
+
+    async def wait():
+        async with turn.waiting(runtime):
+            pytest.fail('Wait entry should have been cancelled')
+
+    runtime.finish_managed_turn = blocked_release
+    task = asyncio.create_task(wait())
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert turn._waiting_depth == 0
+    runtime.finish_managed_turn = release
+    await turn.acquire(runtime, lambda token: runtime.acquire('ctx', {'managed_turn_id': token}))
+    assert turn.id != original and runtime.holders == {original, turn.id}
+    assert ('global', 'g1', turn.id) in turn.receipts
+    await turn.finish(runtime)
+    assert runtime.holders == set()
 
 
 async def test_failed_wait_release_is_retried_alongside_resumed_hold_for_same_generation():

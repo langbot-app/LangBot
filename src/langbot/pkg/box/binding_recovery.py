@@ -95,4 +95,6 @@ class BoxBindingRecoveryCoordinator:
                 raise BoxValidationError('Timeout recovery did not return a matching Box successor')
             binding.recovered_generations[old_generation] = generation
             binding.session_generation = generation
+            binding.imported.clear()
+            binding.imported_generation = generation
             binding.timed_out_reset = False
