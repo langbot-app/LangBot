@@ -16,7 +16,18 @@ from langbot_plugin.box.nsjail_backend import NsjailBackend
 from langbot_plugin.box.opensandbox_backend import OpenSandboxBackend
 from langbot_plugin.box.runtime import BoxRuntime
 
-RUNTIME = Path(__file__).parents[2] / "src/langbot_plugin/box/runtime.py"
+BOX = Path(__file__).parents[2] / "src/langbot_plugin/box"
+RUNTIME_MODULES = (
+    "runtime_admission.py",
+    "durable_workspaces.py",
+    "managed_e2b_lifecycle.py",
+    "usage_checkpoint.py",
+    "session_acquisition.py",
+    "runtime_files.py",
+    "runtime_processes.py",
+    "runtime_diagnostics.py",
+    "runtime.py",
+)
 CONCRETE = {
     "CLISandboxBackend",
     "DockerBackend",
@@ -89,8 +100,9 @@ def _violations(source):
             yield node.lineno, "managed process reflection"
 
 
-def test_runtime_uses_backend_capabilities():
-    assert list(_violations(RUNTIME.read_text(encoding="utf-8"))) == []
+@pytest.mark.parametrize("module", RUNTIME_MODULES)
+def test_runtime_uses_backend_capabilities(module):
+    assert list(_violations((BOX / module).read_text(encoding="utf-8"))) == []
 
 
 @pytest.mark.parametrize("backend", sorted(CONCRETE))
@@ -222,3 +234,13 @@ async def test_session_lease_ignores_replaced_session():
     async with BoxRuntime._session_lease(runtime, old, "id", touch=True):
         runtime._sessions["id"] = new
     assert old.lease_count == new.lease_count == 1
+
+
+@pytest.mark.parametrize("factory", [SimpleNamespace, Mock])
+async def test_unbound_runtime_delegates(factory):
+    runtime = factory(admission_required=False, _backend=MinimalBackend(logging.getLogger(__name__)))
+    assert await BoxRuntime.get_backend_info(runtime) == {"name": "minimal", "available": False}
+    assert BoxRuntime._reap_expired_admissions_locked(runtime) == []
+    lock = BoxRuntime._durable_owner_lock(runtime, ("owner",))
+    assert isinstance(lock, asyncio.Lock)
+    assert BoxRuntime._durable_owner_lock(runtime, ("owner",)) is lock
