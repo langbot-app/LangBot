@@ -127,10 +127,12 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
       owned.get(id)!.forEach(collect);
     };
     collect(node.id);
+    // Keep large subtrees in their already valid tree placement. Checking each
+    // node against the whole graph is quadratic, and blindly shifting them can
+    // overlap another branch.
     if (
-      group.every(
-        (id) => !overlaps(id, x.get(id)! + shift) || group.length > 12,
-      )
+      group.length <= 12 &&
+      group.every((id) => !overlaps(id, x.get(id)! + shift))
     ) {
       group.forEach((id) => x.set(id, x.get(id)! + shift));
     }

@@ -189,6 +189,34 @@ test('layout places steps below their parents without overlaps', () => {
   assert.ok(Number.isFinite(extra.nodes.at(-1).position.x));
 });
 
+test('layout does not shift a large merge subtree over a sibling branch', () => {
+  const nodes = [
+    start('left', { type: 'message' }),
+    start('right', { type: 'message' }),
+    ...Array.from({ length: 13 }, (_, index) =>
+      step(`merge-${index}`, 'reply', { text: 'x' }),
+    ),
+    step('sibling', 'reply', { text: 'x' }),
+  ];
+  const edges = [
+    { from: 'left', to: 'merge-0' },
+    { from: 'right', to: 'merge-0' },
+    { from: 'left', to: 'sibling' },
+    ...Array.from({ length: 12 }, (_, index) => ({
+      from: `merge-${index}`,
+      to: `merge-${index + 1}`,
+    })),
+  ];
+  const placed = layout({ nodes, edges });
+  const x = Object.fromEntries(
+    placed.nodes.map((node) => [node.id, node.position.x]),
+  );
+  assert.ok(
+    Math.abs(x['merge-0'] - x.sibling) >= NODE_WIDTH,
+    'the merge subtree must remain clear of the sibling branch',
+  );
+});
+
 /** Cards of a column, and a wire between two of them. */
 const column = (tops, x = 0, height = 120) =>
   tops.map((top) => ({ left: x, right: x + 264, top, bottom: top + height }));
