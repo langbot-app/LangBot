@@ -881,7 +881,11 @@ async def test_acquire_session_cancel_stops_provider_busy_retries(tmp_path):
     runtime.init(
         {
             "backend": "opensandbox",
-            "admission": {"required": True, "required_backend": "opensandbox", "workspace_backends": ["e2b"]},
+            "admission": {
+                "required": True,
+                "required_backend": "opensandbox",
+                "workspace_backends": ["e2b"],
+            },
         }
     )
     await runtime.initialize()
@@ -890,8 +894,10 @@ async def test_acquire_session_cancel_stops_provider_busy_retries(tmp_path):
     ctx = _context()
     await runtime.upsert_sandbox_admission_grant(_grant(ctx))
     runtime._allows_workspace_e2b = lambda _cfg: True
+
     async def ready(*args, **kwargs):
         return {"ready": True, "mode": "grant_enforced"}
+
     runtime.get_readiness = ready
     entered = asyncio.Event()
 
