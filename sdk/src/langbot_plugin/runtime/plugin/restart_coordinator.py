@@ -42,6 +42,7 @@ class _CircuitState:
     open_until: float = 0.0
     half_open_probe_inflight: bool = False
     retired: bool = False
+    waiters: int = 0
 
 
 @dataclass(slots=True)
@@ -197,7 +198,11 @@ class PluginRestartCoordinator:
                 not circuit.failure_times
                 and (
                     circuit.open_until == 0.0
-                    or (circuit.retired and circuit.open_until <= now)
+                    or (
+                        circuit.retired
+                        and not circuit.waiters
+                        and circuit.open_until <= now
+                    )
                 )
                 and not circuit.half_open_probe_inflight
             ):
@@ -217,6 +222,7 @@ class PluginRestartCoordinator:
                     if 0.0 < value.open_until <= now
                     and not value.failure_times
                     and not value.half_open_probe_inflight
+                    and not value.waiters
                 )
                 oldest = min(idle, default=None)
                 if oldest is None:
@@ -267,34 +273,20 @@ class PluginRestartCoordinator:
                     elif circuit.open_until > 0 and circuit.half_open_probe_inflight:
                         wait_event = self._state_changed
 
-            if wait_event is not None:
-                await gate_waiter_semaphore.acquire()
-                try:
-                    self._gate_waiters += 1
-                    try:
-                        if wait_until is None:
-                            await wait_event.wait()
-                        else:
-                            # Waiting for a bounded timer slot consumes cooldown.
-                            remaining = wait_until - self._clock()
-                            if remaining <= 0:
-                                continue
-                            try:
-                                await asyncio.wait_for(
-                                    wait_event.wait(),
-                                    timeout=remaining,
-                                )
-                            except asyncio.TimeoutError:
-                                pass
-                    finally:
-                        self._gate_waiters -= 1
-                finally:
-                    gate_waiter_semaphore.release()
-                continue
-
-            await launch_semaphore.acquire()
-            launch_slot_owned = True
+                # Pin only existing entries. A cooled key still owes a probe
+                # while its caller is queued for a timer or launch slot.
+                queued_circuit = circuit
+                if queued_circuit is not None:
+                    queued_circuit.waiters += 1
+            launch_slot_owned = False
             try:
+                if wait_event is not None:
+                    async with gate_waiter_semaphore:
+                        await self._wait_for_gate(wait_event, wait_until)
+                    continue
+
+                await launch_semaphore.acquire()
+                launch_slot_owned = True
                 async with self._state_lock:
                     now = self._clock()
                     self._reap_inactive_circuits_locked(now)
@@ -332,8 +324,28 @@ class PluginRestartCoordinator:
                         is_half_open_probe=False,
                     )
             finally:
+                if queued_circuit is not None:
+                    queued_circuit.waiters -= 1
                 if launch_slot_owned:
                     launch_semaphore.release()
+
+    async def _wait_for_gate(
+        self, event: asyncio.Event, deadline: float | None
+    ) -> None:
+        self._gate_waiters += 1
+        try:
+            if deadline is None:
+                await event.wait()
+                return
+            # Time queued for a bounded timer slot counts toward cooldown.
+            remaining = deadline - self._clock()
+            if remaining > 0:
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=remaining)
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            self._gate_waiters -= 1
 
     async def record_unadmitted_failure(
         self,

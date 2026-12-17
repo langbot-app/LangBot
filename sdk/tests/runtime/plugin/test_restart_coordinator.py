@@ -394,6 +394,67 @@ async def test_circuit_capacity_preserves_live_probe_over_idle_cooled_key():
     assert coordinator.snapshot()["tracked_circuits"] == 1
 
 
+@pytest.mark.parametrize("blocked_on", ["launch", "timer"])
+async def test_circuit_capacity_protects_queued_probe(blocked_on):
+    now = 100.0
+    coordinator = PluginRestartCoordinator(clock=lambda: now)
+    coordinator.configure(
+        _policy(
+            max_concurrent_restarts=1,
+            max_pending_registrations=2,
+            restart_failure_threshold=1,
+            restart_failure_window_seconds=1,
+            restart_circuit_open_seconds=5,
+        )
+    )
+    for key in ("a", "b"):
+        await (await coordinator.acquire(key)).record_failure()
+        now += 1
+    if blocked_on == "launch":
+        now += 10
+    holder = await coordinator.acquire("c")
+    waiter = asyncio.create_task(coordinator.acquire("a"))
+    try:
+        await asyncio.sleep(0)
+        assert not waiter.done()
+        now += 10
+        await holder.record_failure()
+        # Recording c must evict idle b, even if queued a cooled first.
+        probe = await asyncio.wait_for(waiter, 1)
+        assert probe.is_half_open_probe
+        await probe.mark_stable()
+        assert coordinator.snapshot()["tracked_circuits"] == 1
+    finally:
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)
+        await holder.abandon()
+
+
+async def test_cancelling_queued_probe_releases_capacity_protection():
+    now = 100.0
+    coordinator = PluginRestartCoordinator(clock=lambda: now)
+    coordinator.configure(
+        _policy(
+            max_pending_registrations=1,
+            max_concurrent_restarts=1,
+            restart_failure_threshold=1,
+            restart_circuit_open_seconds=5,
+        )
+    )
+    await (await coordinator.acquire("a")).record_failure()
+    now += 10
+    holder = await coordinator.acquire("b")
+    waiter = asyncio.create_task(coordinator.acquire("a"))
+    await asyncio.sleep(0)
+    assert not waiter.done()
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    await holder.record_failure()
+    assert coordinator.snapshot()["tracked_circuits"] == 1
+    assert coordinator.snapshot()["active_launches"] == 0
+
+
 async def test_waiting_for_a_timer_slot_does_not_restart_the_cooldown():
     now = 100.0
     coordinator = PluginRestartCoordinator(clock=lambda: now)
