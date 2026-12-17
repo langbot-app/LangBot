@@ -61,17 +61,34 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
     }
   });
 
-  // Keep each start and the first set of forked branches in its own region.
-  const region = new Map<string, number>();
+  // Assign logical regions to starts, fork branches, and merged paths. A merge
+  // starts a fresh region so its descendants are not arbitrarily grouped with
+  // whichever branch happened to be visited first.
+  const region = new Map<string, number[]>();
   let nextRegion = 0;
   for (const id of topologicalOrder) {
-    if (!parents.get(id)!.length) region.set(id, nextRegion++);
-    if (!region.has(id)) region.set(id, nextRegion++);
-    const childrenOfNode = children.get(id)!;
-    const forks = childrenOfNode.length > 1;
-    for (const child of childrenOfNode) {
-      if (region.has(child)) continue;
-      region.set(child, forks ? nextRegion++ : region.get(id)!);
+    const parentsOfNode = parents.get(id)!;
+    if (!parentsOfNode.length) {
+      region.set(id, [nextRegion++]);
+      continue;
+    }
+    const parentRegions = parentsOfNode.map((parent) => region.get(parent)!);
+    const parentRegion = parentRegions[0];
+    const sameRegion = parentRegions.every(
+      (candidate) =>
+        candidate.length === parentRegion.length &&
+        candidate.every((part, index) => part === parentRegion[index]),
+    );
+    if (!sameRegion) region.set(id, [nextRegion++]);
+    else {
+      const parent = parentsOfNode[0];
+      const siblings = children.get(parent)!;
+      region.set(
+        id,
+        siblings.length > 1
+          ? [...parentRegion, siblings.indexOf(id)]
+          : parentRegion,
+      );
     }
   }
 
@@ -79,6 +96,14 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   const layers = Array.from({ length: maxRank + 1 }, () => [] as string[]);
   ids.forEach((id) => layers[rank.get(id)!].push(id));
   const layerIndex = new Map<string, number>();
+  const compareRegions = (left: string, right: string) => {
+    const leftRegion = region.get(left)!;
+    const rightRegion = region.get(right)!;
+    for (let index = 0; index < Math.min(leftRegion.length, rightRegion.length); index += 1)
+      if (leftRegion[index] !== rightRegion[index])
+        return leftRegion[index] - rightRegion[index];
+    return leftRegion.length - rightRegion.length;
+  };
   const refreshIndexes = () =>
     layers.forEach((layer) =>
       layer.forEach((id, index) => layerIndex.set(id, index)),
@@ -101,8 +126,8 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
         layers[layerNumber].map((id, index) => [id, index]),
       );
       layers[layerNumber].sort((left, right) => {
-        if (region.get(left) !== region.get(right))
-          return region.get(left)! - region.get(right)!;
+        const regionOrder = compareRegions(left, right);
+        if (regionOrder) return regionOrder;
         const average = (id: string) => {
           const peers = neighbors(id, adjacent);
           return peers.length
@@ -124,16 +149,7 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   let top = 0;
   for (let layerNumber = 0; layerNumber <= maxRank; layerNumber += 1) {
     const layer = layers[layerNumber];
-    const regionGap = layer.length <= 16 ? gapX : 0;
-    const gaps = layer
-      .slice(1)
-      .reduce(
-        (count, id, index) =>
-          count +
-          gapX +
-          (region.get(id) !== region.get(layer[index]) ? regionGap : 0),
-        0,
-      );
+    const gaps = Math.max(0, layer.length - 1) * gapX;
     const rowWidth = layer.length * NODE_WIDTH + gaps;
     const parentCenters = layer.flatMap((id) =>
       parents.get(id)!.map((parent) => x.get(parent)! + NODE_WIDTH / 2),
@@ -149,8 +165,6 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
       x.set(id, left);
       y.set(id, top);
       left += NODE_WIDTH + gapX;
-      const next = layer[index + 1];
-      if (next && region.get(next) !== region.get(id)) left += regionGap;
     }
     top += rowHeight + gapY;
   }

@@ -260,7 +260,7 @@ test('layout keeps clear gutters between nodes in large workflows', () => {
   assert.equal(xs[1] - xs[0], NODE_WIDTH + 56);
 });
 
-test('layout separates first-level branch regions', () => {
+test('layout groups first-level branch regions without extra whitespace', () => {
   const nodes = [
     start('root', { type: 'message' }),
     step('left', 'reply', { text: 'left' }),
@@ -277,7 +277,36 @@ test('layout separates first-level branch regions', () => {
     .slice(1)
     .map((node) => node.position.x)
     .sort((left, right) => left - right);
-  assert.equal(xs[1] - xs[0], NODE_WIDTH + 56 + 56);
+  assert.equal(xs[1] - xs[0], NODE_WIDTH + 56);
+});
+
+test('layout keeps nested branch groups contiguous without widening their gaps', () => {
+  const nodes = [
+    start('root', { type: 'message' }),
+    step('left', 'reply', { text: 'left' }),
+    step('right', 'reply', { text: 'right' }),
+    step('left-a', 'reply', { text: 'left a' }),
+    step('right-a', 'reply', { text: 'right a' }),
+    step('left-b', 'reply', { text: 'left b' }),
+    step('right-b', 'reply', { text: 'right b' }),
+  ];
+  const placed = layout({
+    nodes,
+    edges: [
+      { from: 'root', to: 'left' },
+      { from: 'root', to: 'right' },
+      { from: 'left', to: 'left-a' },
+      { from: 'left', to: 'left-b' },
+      { from: 'right', to: 'right-a' },
+      { from: 'right', to: 'right-b' },
+    ],
+  });
+  const x = Object.fromEntries(
+    placed.nodes.map((node) => [node.id, node.position.x]),
+  );
+  assert.equal(Math.abs(x['left-a'] - x['left-b']), NODE_WIDTH + 56);
+  assert.equal(Math.abs(x['right-a'] - x['right-b']), NODE_WIDTH + 56);
+  assert.ok(Math.max(x['left-a'], x['left-b']) < Math.min(x['right-a'], x['right-b']));
 });
 
 /** Cards of a column, and a wire between two of them. */
