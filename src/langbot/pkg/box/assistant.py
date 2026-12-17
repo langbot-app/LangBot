@@ -24,7 +24,7 @@ from langbot_plugin.entities.io.context import ActionContext
 
 from ..persistence.workspace_metadata import get_workspace_metadata, upsert_workspace_metadata
 from .backend_policy import BIND_MOUNT_BACKENDS, workspace_storage
-from .connector import _get_box_config
+from .config import get_assistant_retention_days, get_box_config
 from .runner import ASSISTANT_WORKSPACE, RunnerBoxService
 
 SETTINGS_KEY = 'assistant_sandbox'
@@ -32,7 +32,6 @@ SETTINGS_KEY = 'assistant_sandbox'
 LAST_USED_KEY = 'assistant_sandbox_last_used'
 #: Recording a use more often than this would only add writes.
 LAST_USED_EVERY = datetime.timedelta(hours=1)
-DEFAULT_RETENTION_DAYS = 30
 IDLE_SEC = 600
 QUOTA_MB = 2048
 #: How long a call waits for another conversation to finish its command.
@@ -109,7 +108,7 @@ class AssistantSandbox:
             return Settings()
 
     def _storage(self):
-        return workspace_storage(_get_box_config(self.ap))
+        return workspace_storage(get_box_config(self.ap))
 
     async def _require_empty_checkpoint(self, context, storage) -> None:
         from .checkpoints import WorkspaceCheckpoints
@@ -222,12 +221,7 @@ class AssistantSandbox:
         return await self.describe(context)
 
     def retention_days(self) -> int:
-        config = (getattr(self.ap, 'instance_config', None) and self.ap.instance_config.data or {}).get('box') or {}
-        try:
-            days = int(config.get('assistant_sandbox_retention_days', DEFAULT_RETENTION_DAYS))
-        except (TypeError, ValueError):
-            return DEFAULT_RETENTION_DAYS
-        return max(days, 0)
+        return get_assistant_retention_days(self.ap)
 
     async def last_used(self, workspace_uuid: str) -> datetime.datetime | None:
         async with self.ap.persistence_mgr.tenant_uow(workspace_uuid) as uow:
@@ -258,7 +252,7 @@ class AssistantSandbox:
             self.ap.logger.warning(f'Could not record use of the assistant sandbox: {type(exc).__name__}')
 
     def _checkpoints_enabled(self):
-        return _get_box_config(self.ap).get('assistant_workspace_checkpoints') is True
+        return get_box_config(self.ap).get('assistant_workspace_checkpoints') is True
 
     async def checkpoint(self, context, *, restore=False):
         if self.box.managed_admission_required:

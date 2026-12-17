@@ -633,6 +633,7 @@ async def test_init_sends_config(client, handler):
     assert args[1] == {
         "backend": "nsjail",
         "foo": 1,
+        "protocol_version": 2,
         "file_chunk_256k": True,
         "file_chunk_max_bytes": BOX_FILE_CHUNK_MAX_LENGTH,
     }

@@ -7,6 +7,12 @@
 
 ---
 
+## Box 策略归属与协议协商
+
+Core 通过 `pkg/box/config.py` 读取实例配置，通过 `settings.py` 管理工作区设置。Core 将权益投影为准入授权，决定保留期限、文件传输上限和执行轮次归属。Runtime 负责后端生命周期，执行物理容量、进程和文件系统限制。Runtime 声明支持某项能力，不会自动授予工作区使用权限。
+
+双方在 INIT 中取各自支持的最高协议版本的较小值，缺少版本字段时按 v1 处理。Runtime 在 `capabilities` 中声明能力，同时保留旧版布尔字段。Core 通过 SDK 合并两者，按实际确认的能力启用功能。PING 仅沿用原有心跳响应。
+
 ## Cloud 命令超时与资源排查
 
 Core 在 `BoxService._managed_policy_payload` 中用 `box.admission.max_timeout_sec`（默认 120 秒）补齐或限制单次命令的超时。工作区沿用 `limits.timeout_sec`，只有准入后端声明支持且预设未锁定时才能修改。保存时校验策略、预设上限和 `box.workspace_limit_caps.timeout_sec` 的最小值。执行时重新取单次请求、工作区和上述上限的最小值。Box Runtime 的 `_normalize_admitted_spec` 再次执行准入限制，E2B 收到最终的 `spec.timeout_sec`。工作区助手入口另有 60 秒默认值和 120 秒上限。RPC 等待时间和会话空闲回收时间独立计算。

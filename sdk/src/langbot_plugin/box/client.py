@@ -23,6 +23,15 @@ from langbot_plugin.entities.io.errors import (
 )
 
 from .actions import LangBotToBoxAction
+from .protocol import (
+    BOX_PROTOCOL_VERSION,
+    CAP_FILE_CHUNK_256K,
+    CAP_FILE_CHUNK_BINARY,
+    CAP_MANAGED_TURN_RELEASE,
+    MIN_BOX_PROTOCOL_VERSION,
+    NETWORK_WORKSPACE_REQUIREMENTS,
+    parse_init_negotiation,
+)
 from .workspace_storage import workspace_provider
 from .error_codec import decode_box_error, legacy_error_type
 from .async_utils import wait_shielded_completion
@@ -48,6 +57,9 @@ from .models import (
 
 class BoxRuntimeClient(abc.ABC):
     """Abstract interface that BoxService uses to talk to a Box Runtime."""
+
+    protocol_version: int = MIN_BOX_PROTOCOL_VERSION
+    capabilities: frozenset[str] = frozenset()
 
     @abc.abstractmethod
     async def initialize(self) -> None: ...
@@ -232,7 +244,11 @@ class ActionRPCBoxClient(BoxRuntimeClient):
     def __init__(self, logger: logging.Logger):
         self._logger = logger
         self._handler: Handler | None = None
-        self._managed_turn_release = False
+        self._reset_negotiation()
+
+    def _reset_negotiation(self) -> None:
+        self.protocol_version = MIN_BOX_PROTOCOL_VERSION
+        self.capabilities = frozenset()
 
     @property
     def handler(self) -> Handler:
@@ -242,7 +258,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
 
     def set_handler(self, handler: Handler | None) -> None:
         self._handler = handler
-        self._managed_turn_release = False
+        self._reset_negotiation()
 
     async def _call(
         self,
@@ -389,7 +405,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "size": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 },
-                timeout=120.0 if self._managed_turn_release else 60.0,
+                timeout=120.0 if CAP_MANAGED_TURN_RELEASE in self.capabilities else 60.0,
                 action_context=action_context,
             )
         except Exception as exc:
@@ -424,7 +440,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "file_key": file_key,
                     **({"directory_archive": True} if directory_archive else {}),
                 },
-                timeout=120.0 if self._managed_turn_release else 60.0,
+                timeout=120.0 if CAP_MANAGED_TURN_RELEASE in self.capabilities else 60.0,
                 action_context=action_context,
             )
             content = await self.handler.read_local_file(
@@ -728,7 +744,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         if spec.recover_from_generation is not None:
             data["recover_from_generation"] = spec.recover_from_generation
         # Older peers reject unknown spec fields; only an opted-in create carries this ID.
-        if spec.managed_turn_id and self._managed_turn_release:
+        if spec.managed_turn_id and CAP_MANAGED_TURN_RELEASE in self.capabilities:
             data["managed_turn_id"] = spec.managed_turn_id
         if spec.durable_turn_id:
             data["durable_turn_id"] = spec.durable_turn_id
@@ -817,7 +833,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
         )
 
     async def init(self, config: dict) -> None:
-        self._managed_turn_release = False
+        self._reset_negotiation()
         provider = workspace_provider(config)
         handler = self.handler
         prepare_chunks = getattr(handler, "_prepare_box_file_chunks", None)
@@ -830,13 +846,14 @@ class ActionRPCBoxClient(BoxRuntimeClient):
             is True
         )
         transport_keys = {
-            "file_chunk_256k",
+            CAP_FILE_CHUNK_256K,
             "file_chunk_max_bytes",
-            "file_chunk_binary",
+            CAP_FILE_CHUNK_BINARY,
         }
         payload = {
             key: value for key, value in config.items() if key not in transport_keys
         }
+        payload["protocol_version"] = BOX_PROTOCOL_VERSION
         if can_offer_chunks:
             supported_max_fn = getattr(
                 self.handler, "_supported_box_file_chunk_max_bytes", None
@@ -860,16 +877,14 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 binary=supports_binary,
             )
             configure_chunks(False)
-            payload["file_chunk_256k"] = True
+            payload[CAP_FILE_CHUNK_256K] = True
             payload["file_chunk_max_bytes"] = offered_max
             if supports_binary:
-                payload["file_chunk_binary"] = True
+                payload[CAP_FILE_CHUNK_BINARY] = True
         result = await self._call(LangBotToBoxAction.INIT, payload)
+        version, capabilities = parse_init_negotiation(result)
         if can_offer_chunks:
-            large_ack = (
-                isinstance(result, dict) and result.get("file_chunk_256k") is True
-            )
-            if large_ack:
+            if CAP_FILE_CHUNK_256K in capabilities:
                 raw_max = result.get("file_chunk_max_bytes")
                 negotiated_max = (
                     raw_max
@@ -880,7 +895,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     else BOX_FILE_CHUNK_LENGTH
                 )
                 negotiated_binary = (
-                    result.get("file_chunk_binary") is True and supports_binary
+                    CAP_FILE_CHUNK_BINARY in capabilities and supports_binary
                 )
                 configure_chunks(
                     True,
@@ -889,21 +904,17 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                 )
             else:
                 configure_chunks(False)
-        if (
-            not isinstance(result, dict)
-            or result.get("network_workspace") is not True
-            or result.get("directory_archive") is not True
-            or result.get("artifact_cache_preflight") is not True
-        ):
+        if not NETWORK_WORKSPACE_REQUIREMENTS.issubset(capabilities):
             raise BoxRuntimeCompatibilityError(
                 "Network workspaces require an updated Box Runtime"
             )
-        if provider.feature and result.get(provider.feature) is not True:
+        if provider.feature and provider.feature not in capabilities:
             raise BoxRuntimeCompatibilityError(
                 f"{provider.label} workspaces require an updated Box Runtime"
             )
         if self._handler is handler:
-            self._managed_turn_release = result.get("managed_turn_release") is True
+            self.protocol_version = version
+            self.capabilities = capabilities
 
     async def cleanup_run_files(
         self,
@@ -926,7 +937,7 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     else {}
                 ),
             },
-            timeout=105.0 if self._managed_turn_release else 45.0,
+            timeout=105.0 if CAP_MANAGED_TURN_RELEASE in self.capabilities else 45.0,
             action_context=action_context,
         )
 

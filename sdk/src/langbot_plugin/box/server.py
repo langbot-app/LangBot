@@ -60,8 +60,20 @@ from .errors import (
     BoxManagedProcessConflictError,
     BoxManagedProcessNotFoundError,
     BoxReadinessError,
+    BoxRuntimeCompatibilityError,
     BoxSessionNotFoundError,
     BoxStalePlacementError,
+)
+from .protocol import (
+    CAP_ARTIFACT_CACHE_PREFLIGHT,
+    CAP_DIRECTORY_ARCHIVE,
+    CAP_FILE_CHUNK_256K,
+    CAP_FILE_CHUNK_BINARY,
+    CAP_MANAGED_TURN_RELEASE,
+    CAP_NETWORK_WORKSPACE,
+    MIN_BOX_PROTOCOL_VERSION,
+    build_init_capabilities,
+    negotiate_protocol_version,
 )
 from .models import (
     MAX_ARTIFACT_ARCHIVE_BYTES,
@@ -1135,9 +1147,15 @@ class BoxServerHandler(Handler):
                     "or WebSocket control protected by LANGBOT_BOX_CONTROL_TOKEN"
                 )
             config = dict(data)
-            large_chunks = config.pop("file_chunk_256k", False) is True
+            try:
+                version = negotiate_protocol_version(
+                    config.pop("protocol_version", MIN_BOX_PROTOCOL_VERSION)
+                )
+            except BoxRuntimeCompatibilityError as exc:
+                return ActionResponse.error(f"BoxValidationError: {exc}")
+            large_chunks = config.pop(CAP_FILE_CHUNK_256K, False) is True
             raw_max_bytes = config.pop("file_chunk_max_bytes", None)
-            raw_binary = config.pop("file_chunk_binary", False)
+            raw_binary = config.pop(CAP_FILE_CHUNK_BINARY, False)
             valid_max_offer = (
                 large_chunks
                 and type(raw_max_bytes) is int
@@ -1163,29 +1181,30 @@ class BoxServerHandler(Handler):
                 max_chunk_bytes=negotiated_max,
                 binary=negotiated_binary,
             )
+            features = {
+                CAP_NETWORK_WORKSPACE: self._runtime.network_workspace,
+                CAP_DIRECTORY_ARCHIVE: True,
+                CAP_ARTIFACT_CACHE_PREFLIGHT: True,
+            }
+            if isinstance(storage_feature, str):
+                features[storage_feature] = True
+            if getattr(self._runtime, "managed_turn_release", False) is True:
+                features[CAP_MANAGED_TURN_RELEASE] = True
+            if large_chunks:
+                features[CAP_FILE_CHUNK_256K] = True
+            if negotiated_binary:
+                features[CAP_FILE_CHUNK_BINARY] = True
             return ActionResponse.success(
                 {
                     "initialized": True,
-                    "network_workspace": self._runtime.network_workspace,
-                    "directory_archive": True,
-                    "artifact_cache_preflight": True,
-                    **(
-                        {storage_feature: True}
-                        if isinstance(storage_feature, str)
-                        else {}
-                    ),
-                    **(
-                        {"managed_turn_release": True}
-                        if getattr(self._runtime, "managed_turn_release", False) is True
-                        else {}
-                    ),
-                    **({"file_chunk_256k": True} if large_chunks else {}),
+                    "protocol_version": version,
+                    "capabilities": list(build_init_capabilities(**features)),
+                    **features,
                     **(
                         {"file_chunk_max_bytes": negotiated_max}
                         if valid_max_offer
                         else {}
                     ),
-                    **({"file_chunk_binary": True} if negotiated_binary else {}),
                 }
             )
 

@@ -193,11 +193,16 @@ The Plugin Runtime supports stdio and WebSocket control transports. Direct local
 
 ## Box Runtime and Skills
 
-Runner plugins own sandbox policy: enablement, reuse-key interpolation, acquisition,
+Core owns Workspace settings, entitlement projection, retention and transfer limits,
+and turn ownership. Core reads deployment policy through `pkg/box/config.py` and
+Workspace settings through `pkg/box/settings.py`. Box Runtime advertises capabilities
+during INIT and enforces physical capacity, process limits and filesystem boundaries.
+
+Runner plugins choose sandbox enablement, reuse-key interpolation, acquisition,
 binding, and explicit file import/export. The Host exposes authenticated resource
 APIs (`get_box_status`, `list_boxes`, `acquire_box`) and run-bound operations
 (`bind_box`, `import_box_attachments`, `export_box_files`, `reply_files`). Box Runtime
-owns atomic capacity enforcement and container reuse/lifecycle. Reusing an existing
+owns backend lifecycle and atomically enforces capacity on acquisition. Reusing an existing
 Box is allowed when no additional capacity remains.
 
 A run binds one Box before native sandbox tools or file transfer. The Host does not

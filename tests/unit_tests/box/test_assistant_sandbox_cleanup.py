@@ -156,3 +156,13 @@ async def test_opensandbox_retention_retries_if_a_turn_reopened(sandbox):
     assert stored['ws', LAST_USED_KEY] == old
     assert await item.cleanup_idle(CTX, now=NOW)
     assert not await item.last_used('ws')
+
+
+@pytest.mark.parametrize('value, expected', [('12', 12), (-2, 0), (None, 30), ('invalid', 30)])
+def test_retention_is_independent_of_workspace_validation(sandbox, value, expected):
+    item, _, _ = sandbox
+    item.ap.instance_config.data['box'] = {
+        'assistant_sandbox_retention_days': value,
+        'workspace_storage': {'provider': 'unknown'},
+    }
+    assert item.retention_days() == expected
