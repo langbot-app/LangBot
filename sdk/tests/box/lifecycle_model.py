@@ -47,7 +47,7 @@ async def close_runtime(rt):
     assert not rt._sessions and not rt._background_tasks
     assert not rt._failed_start_workspaces
     assert not rt._closing_sessions and not rt._creating_session_tasks
-    assert not rt._e2b_recovery._owners()
+    assert not rt._managed_recovery._owners()
     check_directories(rt)
 
 
@@ -56,14 +56,19 @@ async def late_upload(rt, spec, ctx, checkpoint=None):
     sid = spec.session_id
     released, finish = asyncio.Event(), asyncio.Event()
 
+    exits = 0
+
     class ExitGate(asyncio.Lock):
         async def __aexit__(self, *args):
+            nonlocal exits
             await super().__aexit__(*args)
             if asyncio.current_task() is old:
-                released.set()
-                await finish.wait()
-                if checkpoint is not None:
-                    await checkpoint("upload.finalize")
+                exits += 1
+                if exits == 2:
+                    released.set()
+                    await finish.wait()
+                    if checkpoint is not None:
+                        await checkpoint("upload.finalize")
 
     previous = rt._sessions[sid]
     previous.lock = ExitGate()
@@ -110,9 +115,12 @@ class MemoryE2B(FakeBackend):
         self.owner = owner
         return info
 
-    async def owned_ids(self, record):
+    async def owned_ids(self, record, *, remove: bool = False):
         assert record.owner == self.owner
-        return list(self.rows)
+        if remove and record.sandbox is not None:
+            if not await kill_confirmed(self, record.sandbox):
+                raise BoxError("Unconfirmed kill")
+        return set(self.rows)
 
     async def start_session(self, spec):
         info = await super().start_session(spec)
@@ -151,13 +159,33 @@ class MemoryE2B(FakeBackend):
 async def managed_runtime(root):
     backend = MemoryE2B()
     rt = BoxRuntime(LOG, backends=[backend], data_dir=root, max_sessions=1)
-    rt._e2b_recovery._owned_ids = backend.owned_ids
-    rt.init({"backend": "e2b", "admission": {"required": True, "required_backend": "e2b"},
-             "managed_turn_idle_sec": 0})
+    rt._managed_recovery._owned_ids = backend.owned_ids
+    rt._allows_workspace_e2b = lambda _cfg: True
+
+    async def _ready(*, force: bool = False):
+        return {"mode": "grant_enforced", "ready": True}
+
+    rt.get_readiness = _ready
+    rt.init({
+        "backend": "opensandbox",
+        "admission": {
+            "required": True,
+            "required_backend": "opensandbox",
+            "workspace_backends": ["e2b"],
+            "workspace_e2b_allowed_hosts": ["*.e2b.app"],
+            "read_only_rootfs": False,
+        },
+        "managed_turn_idle_sec": 0,
+    })
     await rt.initialize()
     ctx = _context()
     await rt.upsert_sandbox_admission_grant(_grant(ctx))
-    spec = BoxSpec(session_id=namespace_session_id(ctx, "global"), backend="e2b", cmd="true")
+    spec = BoxSpec(
+        session_id=namespace_session_id(ctx, "global"),
+        backend="e2b",
+        credential_source="workspace",
+        cmd="true",
+    )
     return rt, backend, ctx, spec
 
 

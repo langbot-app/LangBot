@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
-
 import asyncio
 import logging
 import os
@@ -17,7 +15,7 @@ import pytest
 
 from tests.helpers.fake_e2b import SandboxStore, page
 
-from langbot_plugin.box import e2b_backend, e2b_recovery
+from langbot_plugin.box import e2b_backend, e2b_recovery, managed_recovery
 from langbot_plugin.box.errors import BoxError
 from langbot_plugin.box.models import (
     BoxSpec,
@@ -42,13 +40,13 @@ _SCOPE = workspace_namespace(*_WORKSPACE)
 @pytest.fixture
 def recovery(tmp_path, monkeypatch):
     monkeypatch.setenv("LANGBOT_BOX_CONTROL_TOKEN", _CONTROL_TOKEN)
-    return e2b_recovery.ManagedE2BRecovery(tmp_path, "instance", _LOG)
+    return managed_recovery.ManagedSandboxRecovery(tmp_path, "instance", _LOG)
 
 
 def _receipt(owner="owner", sandbox="target"):
-    return e2b_recovery._Receipt(
+    return managed_recovery._Receipt(
         owner=owner, runtime="instance", scope=_SCOPE, placement=1,
-        connection=_CONNECTION.copy(), created=1000, sandbox=sandbox,
+        connection=_CONNECTION.copy(), created=1000, sandbox=sandbox, provider="e2b",
     )
 
 
@@ -147,17 +145,17 @@ async def test_unidentified_owned_row_keeps_receipt_pending(recovery, monkeypatc
 @pytest.mark.parametrize("age, expired", [(299.99, False), (300, True)])
 async def test_unmatched_create_grace(recovery, monkeypatch, age, expired):
     record = _receipt(sandbox=None)
-    monkeypatch.setattr(e2b_recovery, "time", SimpleNamespace(time=lambda: record.created + age))
+    monkeypatch.setattr(managed_recovery, "time", SimpleNamespace(time=lambda: record.created + age))
     monkeypatch.setattr(recovery, "_owned_ids", AsyncMock(return_value=set()))
     assert await recovery._remove(record) is expired
 
 
 @pytest.mark.parametrize(
     "sandbox, message",
-    [(None, "Ambiguous E2B creation"), ("target", "different sandbox")],
+    [(None, "Ambiguous sandbox creation"), ("target", "different sandbox")],
 )
 async def test_conflicting_markers_never_authorize_cleanup(recovery, monkeypatch, sandbox, message):
-    monkeypatch.setattr(recovery, "_owned_ids", AsyncMock(return_value={"a", "b"}))
+    monkeypatch.setattr(e2b_recovery, "managed_sandbox_states", AsyncMock(return_value={"a": "running", "b": "running"}))
     with pytest.raises(BoxError, match=message):
         await recovery._remove(_receipt(sandbox=sandbox))
 
@@ -174,7 +172,7 @@ async def test_list_miss_requires_provider_confirmation(recovery, monkeypatch, r
     kill = AsyncMock(return_value=True)
     monkeypatch.setattr(e2b.AsyncSandbox, "get_info", lookup)
     monkeypatch.setattr(e2b.AsyncSandbox, "kill", kill)
-    monkeypatch.setattr(recovery, "_owned_ids", AsyncMock(return_value=set()))
+    monkeypatch.setattr(e2b_recovery, "managed_sandbox_states", AsyncMock(return_value={}))
     options = dict(sandbox_id="target", request_timeout=10, debug=False, **_CONNECTION)
     if result in ("missing", "verified"):
         assert await recovery._remove(_receipt()) is True
@@ -190,8 +188,8 @@ async def test_list_miss_requires_provider_confirmation(recovery, monkeypatch, r
 
 @pytest.mark.parametrize("deleted", [False, True])
 async def test_unconfirmed_deletion_retains_sandbox(recovery, monkeypatch, deleted):
-    listing = AsyncMock(return_value={"target"})
-    monkeypatch.setattr(recovery, "_owned_ids", listing)
+    listing = AsyncMock(return_value={"target": "running"})
+    monkeypatch.setattr(e2b_recovery, "managed_sandbox_states", listing)
     monkeypatch.setattr(e2b.AsyncSandbox, "kill", AsyncMock(return_value=deleted))
     monkeypatch.setattr(e2b.AsyncSandbox, "get_info", AsyncMock(return_value=_row()))
     with pytest.raises(BoxError, match="deletion has not been confirmed"):
@@ -236,7 +234,7 @@ def test_tokenless_journal_is_private(recovery, monkeypatch):
 async def test_retry_deadline_and_slot_accounting(recovery, monkeypatch):
     clock = Mock()
     clock.monotonic.return_value = 100
-    monkeypatch.setattr(e2b_recovery, "time", clock)
+    monkeypatch.setattr(managed_recovery, "time", clock)
     remove = AsyncMock(return_value=False)
     monkeypatch.setattr(recovery, "_remove", remove)
     for owner in ("first", "second"):
@@ -284,8 +282,8 @@ async def test_recovery_wait_limits_and_concurrency(recovery, monkeypatch):
         active -= 1
         return False
 
-    monkeypatch.setattr(e2b_recovery, "run_blocking_with_backpressure", inline)
-    monkeypatch.setattr(e2b_recovery, "asyncio", Mock(wraps=asyncio, wait_for=wait_for))
+    monkeypatch.setattr(managed_recovery, "run_blocking_with_backpressure", inline)
+    monkeypatch.setattr(managed_recovery, "asyncio", Mock(wraps=asyncio, wait_for=wait_for))
     monkeypatch.setattr(recovery, "_remove", remove)
     monkeypatch.setattr(recovery, "_owned_ids", AsyncMock(return_value=set()))
     await recovery.restore()

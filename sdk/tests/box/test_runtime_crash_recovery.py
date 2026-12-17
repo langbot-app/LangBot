@@ -68,9 +68,14 @@ async def _connect(proc, port, token):
 async def _runtime(root, port, backend):
     import fcntl
 
-    config = {"backend": backend, "limits": {"max_sessions": 2}}
+    config = {"backend": "opensandbox" if backend == "e2b" else backend, "limits": {"max_sessions": 2}}
     if backend == "e2b":
-        config["admission"] = {"required": True, "required_backend": "e2b"}
+        config["admission"] = {
+            "required": True,
+            "required_backend": "opensandbox",
+            "workspace_backends": ["e2b"],
+            "workspace_e2b_allowed_hosts": ["*.e2b.app"],
+        }
         config["managed_turn_idle_sec"] = -1
     env = {
         k: v for k, v in os.environ.items()
@@ -86,7 +91,15 @@ async def _runtime(root, port, backend):
         NO_PROXY="127.0.0.1,localhost",
     )
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-c", "from langbot_plugin.cli import main; main()",
+        sys.executable,
+        "-c",
+        (
+            "from langbot_plugin.box.runtime import BoxRuntime; "
+            "BoxRuntime._allows_workspace_e2b = lambda self, _cfg: True; "
+            "from unittest.mock import AsyncMock; "
+            "BoxRuntime.get_readiness = AsyncMock(return_value={'mode': 'grant_enforced', 'ready': True}); "
+            "from langbot_plugin.cli import main; main()"
+        ) if backend == "e2b" else "from langbot_plugin.cli import main; main()",
         "box", "--host", "127.0.0.1", "--ws-control-port", str(port),
         cwd=root, env=env,
     )
@@ -214,6 +227,7 @@ async def test_managed_e2b_sigkill(root, unused_tcp_port_factory, before_ack):
             async with _runtime(root, unused_tcp_port_factory(), "e2b") as (proc, client):
                 spec = BoxSpec(
                     session_id="global", backend="e2b",
+                    credential_source="workspace",
                     e2b_config=E2BConnectionConfig(**options),
                 )
                 create = client.create_session(spec, _CTX)

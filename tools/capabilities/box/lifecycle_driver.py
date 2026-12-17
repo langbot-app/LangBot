@@ -100,7 +100,7 @@ class LifecycleDriver:
                 self.scheduler.abort_script()
                 raise
         self.scheduler.assert_drained()
-        assert not self.provider.rows and not self.cloud._e2b_recovery._owners()
+        assert not self.provider.rows and not self.cloud._managed_recovery._owners()
         assert not asyncio.all_tasks() - baseline
 
     def check(self):

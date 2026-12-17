@@ -204,9 +204,19 @@ async def test_invalid_explicit_revocation_receipt_warns_and_preserves_revision(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('revoked', [False, 'yes'])
-async def test_missing_e2b_feature_allows_absent_grant_only_on_explicit_false(revoked):
+async def test_missing_e2b_feature_allows_absent_grant_only_on_explicit_false(monkeypatch, revoked):
+    import langbot.pkg.box.admission as box_admission
+    monkeypatch.setitem(
+        box_admission.PLATFORM_BACKENDS,
+        'opensandbox',
+        SimpleNamespace(
+            platform_only=False,
+            independently_funded=frozenset(),
+            credential_sources=frozenset({'none'}),
+        ),
+    )
     controller, client, _ = _controller(_snapshot(managed=False))
-    controller.policy = SandboxAdmissionPolicy(required=True, required_backend='e2b', workspace_quota_mb=32)
+    controller.policy = SandboxAdmissionPolicy(required=True, required_backend='opensandbox', workspace_quota_mb=32)
     client.revoke_sandbox_admission_grant.side_effect = None
     client.revoke_sandbox_admission_grant.return_value = {
         'workspace_uuid': 'workspace-a',
