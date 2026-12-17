@@ -29,13 +29,17 @@ _RUNTIME_CAPABILITIES = frozenset(
     }
 )
 
-_LEGACY_FLAGS = NETWORK_WORKSPACE_REQUIREMENTS | _RUNTIME_CAPABILITIES | {
-    CAP_MANAGED_TURN_RELEASE,
-    CAP_FILE_CHUNK_256K,
-    CAP_FILE_CHUNK_BINARY,
-    "juicefs_workspace",
-    "opensandbox_workspace",
-}
+_LEGACY_FLAGS = (
+    NETWORK_WORKSPACE_REQUIREMENTS
+    | _RUNTIME_CAPABILITIES
+    | {
+        CAP_MANAGED_TURN_RELEASE,
+        CAP_FILE_CHUNK_256K,
+        CAP_FILE_CHUNK_BINARY,
+        "juicefs_workspace",
+        "opensandbox_workspace",
+    }
+)
 
 
 def build_init_capabilities(**features: bool) -> tuple[str, ...]:
@@ -48,7 +52,9 @@ def negotiate_protocol_version(
     version: object, *, max_supported_version: int = BOX_PROTOCOL_VERSION
 ) -> int:
     if type(version) is not int or version < MIN_BOX_PROTOCOL_VERSION:
-        raise BoxRuntimeCompatibilityError("protocol_version must be a positive integer")
+        raise BoxRuntimeCompatibilityError(
+            "protocol_version must be a positive integer"
+        )
     return min(version, max_supported_version)
 
 

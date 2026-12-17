@@ -94,7 +94,8 @@ class BaseSandboxBackend(abc.ABC):
     @property
     def supports_managed_processes(self) -> bool:
         return (
-            type(self).start_managed_process is not BaseSandboxBackend.start_managed_process
+            type(self).start_managed_process
+            is not BaseSandboxBackend.start_managed_process
         )
 
     @property
@@ -1344,6 +1345,7 @@ class DockerBackend(CLISandboxBackend):
 
     def durable_owner_namespace(self) -> str:
         return "local-files"
+
     @property
     def resource_limits(self) -> dict[str, bool]:
         return {

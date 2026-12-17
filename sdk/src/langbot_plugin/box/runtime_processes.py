@@ -25,6 +25,7 @@ from .tenancy import namespace_session_id
 class RuntimeProcesses:
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
+
     async def start_managed_process(
         self,
         session_id: str,
@@ -84,7 +85,10 @@ class RuntimeProcesses:
                     if managed.is_running
                     and not (session is runtime_session and managed_id == process_id)
                 )
-                if running + self._runtime._managed_starting_count >= self._runtime.max_managed_processes:
+                if (
+                    running + self._runtime._managed_starting_count
+                    >= self._runtime.max_managed_processes
+                ):
                     raise BoxCapacityExceededError(
                         "Box managed process capacity reached "
                         f"({self._runtime.max_managed_processes})"
@@ -177,9 +181,13 @@ class RuntimeProcesses:
     def _reap_completed_processes(self) -> None:
         """Bound retained diagnostics without one sleeping task per process."""
         now = dt.datetime.now(runtime._UTC)
-        deadline = now - dt.timedelta(seconds=self._runtime.completed_process_retention_sec)
+        deadline = now - dt.timedelta(
+            seconds=self._runtime.completed_process_retention_sec
+        )
         completed: list[
-            tuple[dt.datetime, str, runtime._RuntimeSession, str, runtime._ManagedProcess]
+            tuple[
+                dt.datetime, str, runtime._RuntimeSession, str, runtime._ManagedProcess
+            ]
         ] = []
         for session_id in tuple(self._runtime._managed_process_session_ids):
             session = self._runtime._sessions.get(session_id)
@@ -272,12 +280,18 @@ class RuntimeProcesses:
                     managed_process.stderr_total_len -= len(removed) + 1
 
                 now = runtime.time.monotonic()
-                if now - log_window_started >= runtime._MANAGED_PROCESS_STDERR_LOG_WINDOW_SEC:
+                if (
+                    now - log_window_started
+                    >= runtime._MANAGED_PROCESS_STDERR_LOG_WINDOW_SEC
+                ):
                     flush_suppressed()
                     log_window_started = now
                     logged_chunks = 0
-                if logged_chunks < runtime._MANAGED_PROCESS_STDERR_LOG_CHUNKS_PER_WINDOW:
-                    excerpt = text[:runtime._MANAGED_PROCESS_STDERR_LOG_EXCERPT_CHARS]
+                if (
+                    logged_chunks
+                    < runtime._MANAGED_PROCESS_STDERR_LOG_CHUNKS_PER_WINDOW
+                ):
+                    excerpt = text[: runtime._MANAGED_PROCESS_STDERR_LOG_EXCERPT_CHARS]
                     self._runtime.logger.info(
                         "LangBot Box managed process stderr: "
                         f"session_id={session_id} process_id={process_id} {excerpt}"
@@ -338,7 +352,9 @@ class RuntimeProcesses:
                 try:
                     process.kill()
                 except ProcessLookupError as exc:
-                    self._runtime.logger.debug("Managed process exited before kill: %s", exc)
+                    self._runtime.logger.debug(
+                        "Managed process exited before kill: %s", exc
+                    )
             await process.wait()
         finally:
             managed_process.exit_code = process.returncode

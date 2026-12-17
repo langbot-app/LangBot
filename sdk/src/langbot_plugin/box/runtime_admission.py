@@ -42,6 +42,7 @@ class RuntimeAdmissionManager:
         self._generations: dict[tuple[str, str], int] = {}
         self._limit_fingerprints: dict[tuple[str, str], tuple[int, int]] = {}
         self._revoked_revisions: dict[tuple[str, str], int] = {}
+
     def _refresh_admission_policy(self) -> None:
         raw_policy = self._runtime._box_config.get("admission")
         if raw_policy is None:
@@ -176,7 +177,9 @@ class RuntimeAdmissionManager:
             "persistent": True,
             "timeout_sec": min(spec.timeout_sec, policy.max_timeout_sec),
             "workspace_quota_mb": QUOTA_MB
-            if self._runtime._managed_files and self._runtime._managed_opensandbox and not byo_e2b
+            if self._runtime._managed_files
+            and self._runtime._managed_opensandbox
+            and not byo_e2b
             else policy.workspace_quota_mb,
         }
         if not byo_e2b:
@@ -222,13 +225,8 @@ class RuntimeAdmissionManager:
         current_time = now or dt.datetime.now(_UTC)
         cleanup_tasks: list[asyncio.Task[None]] = []
         deadline = current_time.timestamp()
-        while (
-            self._expiry_heap
-            and self._expiry_heap[0][0] <= deadline
-        ):
-            expires_at, key, revision, generation = heapq.heappop(
-                self._expiry_heap
-            )
+        while self._expiry_heap and self._expiry_heap[0][0] <= deadline:
+            expires_at, key, revision, generation = heapq.heappop(self._expiry_heap)
             grant = self._grants.get(key)
             if grant is None:
                 continue
@@ -283,9 +281,7 @@ class RuntimeAdmissionManager:
                 f"Invalid sandbox admission configuration: {self._config_error}"
             )
         context = ActionContext.model_validate(action_context).without_installation()
-        grant = self._grants.get(
-            (context.instance_uuid, context.workspace_uuid)
-        )
+        grant = self._grants.get((context.instance_uuid, context.workspace_uuid))
         if grant is None:
             raise BoxAdmissionError("Sandbox admission grant is missing")
         if grant.is_expired():
@@ -298,8 +294,7 @@ class RuntimeAdmissionManager:
             raise BoxAdmissionError("Sandbox admission grant does not permit sessions")
         if (
             grant.max_sessions > self._policy.max_sessions
-            or grant.max_managed_processes
-            > self._policy.max_managed_processes
+            or grant.max_managed_processes > self._policy.max_managed_processes
         ):
             raise BoxAdmissionError(
                 "Sandbox admission grant exceeds the active runtime policy"
@@ -478,9 +473,7 @@ class RuntimeAdmissionManager:
                 else ActionContext(
                     instance_uuid=revocation.instance_uuid,
                     workspace_uuid=revocation.workspace_uuid,
-                    placement_generation=max(
-                        self._generations.get(key, 1), 1
-                    ),
+                    placement_generation=max(self._generations.get(key, 1), 1),
                 )
             )
             cleanup_tasks.extend(self._drop_workspace_sessions_locked(context))

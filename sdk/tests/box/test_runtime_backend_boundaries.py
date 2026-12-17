@@ -9,7 +9,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from langbot_plugin.box.backend import BaseSandboxBackend, CLISandboxBackend, DockerBackend
+from langbot_plugin.box.backend import (
+    BaseSandboxBackend,
+    CLISandboxBackend,
+    DockerBackend,
+)
 from langbot_plugin.box.e2b_backend import E2BSandboxBackend
 from langbot_plugin.box.host_backend import HostProcessBackend
 from langbot_plugin.box.nsjail_backend import NsjailBackend
@@ -72,7 +76,8 @@ def _violations(source):
             if _symbol(node.func) == "hasattr" and (
                 _symbol(target).endswith("backend")
                 or isinstance(arg, ast.Constant)
-                and arg.value in {
+                and arg.value
+                in {
                     "configure",
                     "inspect_template",
                     "start_managed_session",
@@ -238,8 +243,13 @@ async def test_session_lease_ignores_replaced_session():
 
 @pytest.mark.parametrize("factory", [SimpleNamespace, Mock])
 async def test_unbound_runtime_delegates(factory):
-    runtime = factory(admission_required=False, _backend=MinimalBackend(logging.getLogger(__name__)))
-    assert await BoxRuntime.get_backend_info(runtime) == {"name": "minimal", "available": False}
+    runtime = factory(
+        admission_required=False, _backend=MinimalBackend(logging.getLogger(__name__))
+    )
+    assert await BoxRuntime.get_backend_info(runtime) == {
+        "name": "minimal",
+        "available": False,
+    }
     assert BoxRuntime._reap_expired_admissions_locked(runtime) == []
     lock = BoxRuntime._durable_owner_lock(runtime, ("owner",))
     assert isinstance(lock, asyncio.Lock)

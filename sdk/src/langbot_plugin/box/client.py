@@ -405,7 +405,9 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "size": len(content),
                     "sha256": hashlib.sha256(content).hexdigest(),
                 },
-                timeout=120.0 if CAP_MANAGED_TURN_RELEASE in self.capabilities else 60.0,
+                timeout=120.0
+                if CAP_MANAGED_TURN_RELEASE in self.capabilities
+                else 60.0,
                 action_context=action_context,
             )
         except Exception as exc:
@@ -440,7 +442,9 @@ class ActionRPCBoxClient(BoxRuntimeClient):
                     "file_key": file_key,
                     **({"directory_archive": True} if directory_archive else {}),
                 },
-                timeout=120.0 if CAP_MANAGED_TURN_RELEASE in self.capabilities else 60.0,
+                timeout=120.0
+                if CAP_MANAGED_TURN_RELEASE in self.capabilities
+                else 60.0,
                 action_context=action_context,
             )
             content = await self.handler.read_local_file(

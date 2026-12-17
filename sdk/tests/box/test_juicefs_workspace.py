@@ -65,7 +65,10 @@ async def test_juicefs_needs_explicit_runtime_acknowledgement():
             await client.init(CONFIG)
     ack["juicefs_workspace"] = True
     await client.init(CONFIG)
-    assert call.await_args.args[1] == {**CONFIG, "protocol_version": BOX_PROTOCOL_VERSION}
+    assert call.await_args.args[1] == {
+        **CONFIG,
+        "protocol_version": BOX_PROTOCOL_VERSION,
+    }
 
 
 @pytest.fixture

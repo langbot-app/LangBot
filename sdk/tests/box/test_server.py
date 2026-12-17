@@ -1005,7 +1005,9 @@ async def test_init_negotiates_version_without_forwarding_it(
 
 @pytest.mark.parametrize("version", [True, False, None, 0, -1, "2", 2.0])
 async def test_init_rejects_invalid_version(handler, mock_runtime, version):
-    resp = await _invoke(handler, LangBotToBoxAction.INIT, {"protocol_version": version})
+    resp = await _invoke(
+        handler, LangBotToBoxAction.INIT, {"protocol_version": version}
+    )
     assert resp.code != 0
     assert "protocol_version" in resp.message
     mock_runtime.init.assert_not_called()

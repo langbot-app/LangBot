@@ -36,6 +36,7 @@ class DurableWorkspaceManager:
         self._durable_owner_locks: weakref.WeakValueDictionary[tuple, asyncio.Lock] = (
             weakref.WeakValueDictionary()
         )
+
     def _durable_owner(self, context: ActionContext, name: str) -> str:
         # Placements and sessions come and go; the Workspace and the name stay.
         return durable_owner(context, name)
@@ -51,17 +52,23 @@ class DurableWorkspaceManager:
         return self._runtime._storage.for_owner(
             self._local_candidate(context, name),
             context.placement_generation,
-            locked=self._runtime._can_cleanup_orphans and not self._runtime.admission_required,
-            checkpoints=self._runtime._box_config.get("assistant_workspace_checkpoints") is True,
+            locked=self._runtime._can_cleanup_orphans
+            and not self._runtime.admission_required,
+            checkpoints=self._runtime._box_config.get("assistant_workspace_checkpoints")
+            is True,
         )
 
-    async def _mount_usage(self, session: runtime._RuntimeSession) -> tuple[int, int] | None:
+    async def _mount_usage(
+        self, session: runtime._RuntimeSession
+    ) -> tuple[int, int] | None:
         """Recheck mounted volumes on every guest access. Local quotas use the directory scan."""
         volume = session.volume
         if not isinstance(volume, MountedWorkspace):
             return None
         return await self._runtime._artifact_work(
-            volume.usage, session.info.workspace_quota_mb, self._runtime.max_workspace_entries
+            volume.usage,
+            session.info.workspace_quota_mb,
+            self._runtime.max_workspace_entries,
         )
 
     def _durable_path(self, context: ActionContext, name: str) -> Path:
@@ -169,7 +176,10 @@ class DurableWorkspaceManager:
             active = any(
                 s.workspace_key == (context.instance_uuid, context.workspace_uuid)
                 and s.info.durable_workspace == spec.durable_workspace
-                for sessions in (self._runtime._sessions, self._runtime._closing_sessions)
+                for sessions in (
+                    self._runtime._sessions,
+                    self._runtime._closing_sessions,
+                )
                 for s in sessions.values()
             )
             if active and not (identity or abort):
@@ -177,7 +187,9 @@ class DurableWorkspaceManager:
                     "Wait for the durable workspace to sleep before checkpoint or restore"
                 )
             path = self._durable_path(context, spec.durable_workspace)
-            limit = min(self._runtime.max_rpc_file_bytes, snapshots.MAX_CHECKPOINT_BYTES)
+            limit = min(
+                self._runtime.max_rpc_file_bytes, snapshots.MAX_CHECKPOINT_BYTES
+            )
             quota = (spec.workspace_quota_mb or 64) * 1024 * 1024
 
             plan = self._checkpoint_plans.get(path.name)
@@ -296,7 +308,10 @@ class DurableWorkspaceManager:
             if only_if_asleep and any(
                 s.workspace_key == (context.instance_uuid, context.workspace_uuid)
                 and s.info.durable_workspace == spec.durable_workspace
-                for sessions in (self._runtime._sessions, self._runtime._closing_sessions)
+                for sessions in (
+                    self._runtime._sessions,
+                    self._runtime._closing_sessions,
+                )
                 for s in sessions.values()
             ):
                 return False
@@ -365,9 +380,13 @@ class DurableWorkspaceManager:
             await backend.delete_volume(remote_volume, self._runtime._artifact_work)
             return
         if provider_delete:
-            await backend.delete_durable_workspace(self._durable_owner(context, spec.durable_workspace))
+            await backend.delete_durable_workspace(
+                self._durable_owner(context, spec.durable_workspace)
+            )
             return
-        session = await self._runtime._acquire_session(spec, backend, action_context=context)
+        session = await self._runtime._acquire_session(
+            spec, backend, action_context=context
+        )
         async with session.lock:
             if not session.closing and session.owned_workspace is not None:
                 await self._mount_usage(session)
@@ -388,7 +407,9 @@ class DurableWorkspaceManager:
             session = next(
                 (
                     item
-                    for session_id in self._runtime._workspace_session_ids_locked(context)
+                    for session_id in self._runtime._workspace_session_ids_locked(
+                        context
+                    )
                     if (item := self._runtime._sessions.get(session_id)) is not None
                     and item.info.durable_workspace == name
                 ),
@@ -421,7 +442,9 @@ class DurableWorkspaceManager:
         volume = self._durable_volume(context, name)
         try:
             result.update(
-                await self._runtime._artifact_work(volume.describe, self._runtime.max_workspace_entries)
+                await self._runtime._artifact_work(
+                    volume.describe, self._runtime.max_workspace_entries
+                )
             )
         except OSError:
             if not isinstance(volume, LocalWorkspace):
@@ -432,7 +455,9 @@ class DurableWorkspaceManager:
                 return result
             async with session.lock:
                 measured = (
-                    None if session.closing else await self._runtime._usage_from_inside(session)
+                    None
+                    if session.closing
+                    else await self._runtime._usage_from_inside(session)
                 )
             if measured is not None:
                 used, entries = measured
@@ -457,7 +482,10 @@ class DurableWorkspaceManager:
             session = next(
                 (
                     s
-                    for sessions in (self._runtime._sessions, self._runtime._closing_sessions)
+                    for sessions in (
+                        self._runtime._sessions,
+                        self._runtime._closing_sessions,
+                    )
                     for s in sessions.values()
                     if s.info.durable_workspace == spec.durable_workspace
                     and s.workspace_key == key

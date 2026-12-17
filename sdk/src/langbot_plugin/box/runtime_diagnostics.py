@@ -17,6 +17,7 @@ from .models import E2BConnectionConfig
 class RuntimeDiagnostics:
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
+
     async def get_runtime_facts(self) -> dict:
         """Return aggregate operator facts without Workspace or sandbox identifiers."""
 
@@ -57,12 +58,16 @@ class RuntimeDiagnostics:
         outbox_pending: int | None
         outbox_error: str | None = None
         try:
-            outbox_pending = await asyncio.to_thread(self._runtime._usage_outbox.pending_count)
+            outbox_pending = await asyncio.to_thread(
+                self._runtime._usage_outbox.pending_count
+            )
         except Exception as exc:
             outbox_pending = None
             outbox_error = type(exc).__name__
 
-        grant_expiries = [grant.expires_at for grant in self._runtime._admission_grants.values()]
+        grant_expiries = [
+            grant.expires_at for grant in self._runtime._admission_grants.values()
+        ]
         policy = self._runtime._admission_policy
         backend = self._runtime._backend
         return {
@@ -124,7 +129,8 @@ class RuntimeDiagnostics:
                 "global": self._runtime._global_queue.facts(),
             },
             "provider": {
-                "circuit_open": runtime.time.monotonic() < self._runtime._provider_open_until,
+                "circuit_open": runtime.time.monotonic()
+                < self._runtime._provider_open_until,
                 "retries": self._runtime._provider_retries,
             },
             "creation": {
@@ -162,7 +168,8 @@ class RuntimeDiagnostics:
                 required_backend=backend is not None
                 and backend.name == self._runtime.admission_policy.required_backend,
                 session_cap=self._runtime.admission_policy.max_sessions > 0,
-                managed_process_cap=self._runtime.admission_policy.max_managed_processes == 0,
+                managed_process_cap=self._runtime.admission_policy.max_managed_processes
+                == 0,
             )
         details = {}
         if backend is not None and (not strict or checks["required_backend"]):
@@ -208,7 +215,9 @@ class RuntimeDiagnostics:
         }
         if strict:
             backend_info["details"] = details
-            result["unsafe_soft_storage_limits"] = self._runtime._unsafe_soft_storage_limits
+            result["unsafe_soft_storage_limits"] = (
+                self._runtime._unsafe_soft_storage_limits
+            )
         elif getattr(backend, "unsafe_direct_execution", False):
             backend_info["unsafe_direct_execution"] = True
         readiness_error = details.get("error") or readiness_error
@@ -271,7 +280,10 @@ class RuntimeDiagnostics:
             and not (
                 name == "e2b"
                 and "e2b" in self._runtime.admission_policy.workspace_backends
-                and (e2b_config is None or self._runtime._allows_workspace_e2b(e2b_config))
+                and (
+                    e2b_config is None
+                    or self._runtime._allows_workspace_e2b(e2b_config)
+                )
             )
         ):
             return {
@@ -288,7 +300,8 @@ class RuntimeDiagnostics:
                 "limit_capabilities": self._limit_capabilities(name),
             }
         backend = next(
-            (b for b in self._runtime.backends if b is not None and b.name == name), None
+            (b for b in self._runtime.backends if b is not None and b.name == name),
+            None,
         )
         try:
 
@@ -450,13 +463,17 @@ class RuntimeDiagnostics:
             limit = self._runtime.max_sessions
             if self._runtime.admission_required:
                 limit = min(
-                    limit, self._runtime._require_admission_locked(action_context).max_sessions
+                    limit,
+                    self._runtime._require_admission_locked(
+                        action_context
+                    ).max_sessions,
                 )
             remaining = max(
                 0,
                 min(
                     limit - used,
-                    self._runtime.max_sessions - self._runtime._occupied_session_slots(),
+                    self._runtime.max_sessions
+                    - self._runtime._occupied_session_slots(),
                 ),
             )
             return {"limit": limit, "used": used, "remaining": remaining}
@@ -468,14 +485,18 @@ class RuntimeDiagnostics:
             "backend": backend_info,
             "failed_start_pending": len(self._runtime._failed_start_workspaces),
             "failed_start_oldest_age_sec": max(
-                (now - item.failed_at for item in self._runtime._failed_start_workspaces.values()),
+                (
+                    now - item.failed_at
+                    for item in self._runtime._failed_start_workspaces.values()
+                ),
                 default=0.0,
             ),
             "active_sessions": self._runtime._occupied_session_slots(),
             "managed_processes": sum(
                 1
                 for session_id in self._runtime._managed_process_session_ids
-                if (runtime_session := self._runtime._sessions.get(session_id)) is not None
+                if (runtime_session := self._runtime._sessions.get(session_id))
+                is not None
                 for mp in runtime_session.managed_processes.values()
                 if mp.is_running
             ),
@@ -498,7 +519,9 @@ class RuntimeDiagnostics:
             ]
             + self._runtime._storage.features()
             if self._runtime.network_workspace and not self._runtime.admission_required
-            else (["managed_turn_release"] if self._runtime.managed_turn_release else []),
+            else (
+                ["managed_turn_release"] if self._runtime.managed_turn_release else []
+            ),
             "limits": {
                 "max_sessions": self._runtime.max_sessions,
                 "max_managed_processes": self._runtime.max_managed_processes,

@@ -39,6 +39,7 @@ class SessionAcquisitionCoordinator:
 
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
+
     def _configure_queue(self, limits, max_sessions):
         def setting(name, default, minimum=1):
             return runtime._bounded_runtime_limit(
@@ -52,7 +53,9 @@ class SessionAcquisitionCoordinator:
         self._runtime.file_ttl = runtime._bounded_runtime_limit(
             limits, "managed_workspace_ttl_sec", 3600, minimum=1, maximum=86400
         )
-        self._runtime.workspace_disk_mb = setting("workspace_disk_quota_mb", 40960, QUOTA_MB)
+        self._runtime.workspace_disk_mb = setting(
+            "workspace_disk_quota_mb", 40960, QUOTA_MB
+        )
         self._runtime.node_disk_mb = runtime._bounded_runtime_limit(
             limits, "node_disk_quota_mb", 65536, minimum=QUOTA_MB, maximum=1048576
         )
@@ -70,11 +73,14 @@ class SessionAcquisitionCoordinator:
             pending = self._runtime._managed_recovery.pending_opensandbox_units
             if pending is None:
                 return self._runtime.max_units
-            return pending + sum(units for _, units in self._runtime._unit_reservations.values())
+            return pending + sum(
+                units for _, units in self._runtime._unit_reservations.values()
+            )
         return sum(
             units
             for sid, (owner, units) in self._runtime._unit_reservations.items()
-            if sid not in self._runtime._paused_session_ids and (key is None or key == owner)
+            if sid not in self._runtime._paused_session_ids
+            and (key is None or key == owner)
         )
 
     async def _reserve_managed_start(self, spec, context, *, resume=None):
@@ -90,7 +96,9 @@ class SessionAcquisitionCoordinator:
                 raise BoxRuntimeUnavailableError("Box runtime is shutting down")
             if (
                 not grant.custom_scope
-                and not self._runtime._public_assistant_scope(context, spec.session_id, spec)
+                and not self._runtime._public_assistant_scope(
+                    context, spec.session_id, spec
+                )
                 and spec.session_id
                 != namespace_session_id(
                     context, self._runtime.admission_policy.logical_session_id
@@ -98,7 +106,10 @@ class SessionAcquisitionCoordinator:
             ):
                 raise BoxAdmissionError("Sandbox scope changed; retry acquisition")
             if resume is not None:
-                if self._runtime._sessions.get(spec.session_id) is not resume or resume.closing:
+                if (
+                    self._runtime._sessions.get(spec.session_id) is not resume
+                    or resume.closing
+                ):
                     raise BoxSessionNotFoundError(
                         "Managed session is no longer available"
                     )
@@ -170,10 +181,12 @@ class SessionAcquisitionCoordinator:
                             and shared.waiters[key][0] == ticket
                         )
                     )
-                    and self._runtime._occupied_session_slots() < self._runtime.max_sessions
+                    and self._runtime._occupied_session_slots()
+                    < self._runtime.max_sessions
                     and (
                         resume is not None
-                        or len(self._runtime._creating_session_tasks) < self._runtime.create_limit
+                        or len(self._runtime._creating_session_tasks)
+                        < self._runtime.create_limit
                     )
                 ):
                     shortage = self._units_used() + units - self._runtime.max_units
@@ -187,23 +200,28 @@ class SessionAcquisitionCoordinator:
                                     resume.info.persistent
                                     and resume.idle_ttl_sec is None
                                 ):
-                                    self._runtime._expirable_session_ids.discard(spec.session_id)
+                                    self._runtime._expirable_session_ids.discard(
+                                        spec.session_id
+                                    )
                             return True, None
                         self._runtime._unit_reservations[spec.session_id] = key, units
-                        self._runtime._workspace_reserved_sessions.setdefault(key, set()).add(
-                            spec.session_id
-                        )
+                        self._runtime._workspace_reserved_sessions.setdefault(
+                            key, set()
+                        ).add(spec.session_id)
                         self._runtime._creating_session_tasks[spec.session_id] = (
                             asyncio.current_task()
                         )
                         return True, None
                     if (
                         self._runtime._managed_opensandbox
-                        and self._runtime._managed_recovery.pending_opensandbox_units is not None
+                        and self._runtime._managed_recovery.pending_opensandbox_units
+                        is not None
                     ):
                         shared.enter(key, ticket, self._runtime.queue_length)
                         cleanup = self._runtime._reclaim_paused_locked(shortage)
-            remaining = self._runtime.queue_timeout - (runtime.time.monotonic() - ticket[0])
+            remaining = self._runtime.queue_timeout - (
+                runtime.time.monotonic() - ticket[0]
+            )
             if remaining <= 0:
                 layer.counts["timeout"] += 1
                 raise BoxQueueTimeoutError("Sandbox is busy; try again later")
@@ -221,13 +239,20 @@ class SessionAcquisitionCoordinator:
                     if admitted:
                         if resume is not None and resume.pause_state != "active":
                             try:
-                                await self._runtime._connect_managed_session(resume, context)
+                                await self._runtime._connect_managed_session(
+                                    resume, context
+                                )
                             except BaseException:
                                 if resume.info.backend_name == "opensandbox":
-                                    await self._runtime._retire_unconfirmed_session(resume)
+                                    await self._runtime._retire_unconfirmed_session(
+                                        resume
+                                    )
                                 raise
                         return ticket[0] + self._runtime.queue_timeout
-                remaining = max(0, ticket[0] + self._runtime.queue_timeout - runtime.time.monotonic())
+                remaining = max(
+                    0,
+                    ticket[0] + self._runtime.queue_timeout - runtime.time.monotonic(),
+                )
                 if cleanup is None:
                     await asyncio.sleep(min(0.05, remaining))
                 else:
@@ -274,7 +299,9 @@ class SessionAcquisitionCoordinator:
                         backend, spec, context, prepare_files=prepare_files
                     )
                 else:
-                    result = await self._runtime._managed_recovery.start(backend, spec, context)
+                    result = await self._runtime._managed_recovery.start(
+                        backend, spec, context
+                    )
             except (E2BCreateBusy, E2BCreateUnconfirmed) as exc:
                 uncertain = getattr(exc, "owner", None)
                 self._runtime._provider_failures += 1
@@ -365,9 +392,15 @@ class SessionAcquisitionCoordinator:
         )
         placement = context.placement_generation if context else None
         recovery = spec.recover_from_generation
-        if recovery is not None and (not register_turn or spec.expected_session_generation is not None):
-            raise BoxValidationError("Timeout recovery requires a conditional session create")
-        operation_lock = await self._runtime._get_session_operation_lock(spec.session_id)
+        if recovery is not None and (
+            not register_turn or spec.expected_session_generation is not None
+        ):
+            raise BoxValidationError(
+                "Timeout recovery requires a conditional session create"
+            )
+        operation_lock = await self._runtime._get_session_operation_lock(
+            spec.session_id
+        )
 
         async with contextlib.AsyncExitStack() as operation:
             await operation.enter_async_context(operation_lock)
@@ -400,27 +433,41 @@ class SessionAcquisitionCoordinator:
                         if (
                             retirement is None
                             or (bound is not None and bound.closing)
-                            or retirement.successor_generation != (bound.info.session_generation if bound else None)
-                            or (spec.backend is not None and retirement.backend_name != spec.backend)
-                            or retirement.sandbox_config_revision != spec.sandbox_config_revision
+                            or retirement.successor_generation
+                            != (bound.info.session_generation if bound else None)
+                            or (
+                                spec.backend is not None
+                                and retirement.backend_name != spec.backend
+                            )
+                            or retirement.sandbox_config_revision
+                            != spec.sandbox_config_revision
                         ):
-                            raise BoxSessionNotFoundError("Box timeout recovery generation is no longer available")
+                            raise BoxSessionNotFoundError(
+                                "Box timeout recovery generation is no longer available"
+                            )
                     if expected is not None and (
-                        bound is None or bound.closing or bound.info.session_generation != expected
+                        bound is None
+                        or bound.closing
+                        or bound.info.session_generation != expected
                         or spec.session_id in self._runtime._closing_session_tasks
                     ):
                         if track_active_exec and retirement is not None:
                             raise BoxSessionRetiredByTimeoutError(
-                                "Bound Box generation retired after command timeout", retired_generation=expected
+                                "Bound Box generation retired after command timeout",
+                                retired_generation=expected,
                             )
                         raise BoxSessionNotFoundError(
                             "Bound Box generation is no longer available; start a new run and explicitly acquire a Box"
                         )
-                    cleanup_task = self._runtime._closing_session_tasks.get(spec.session_id)
+                    cleanup_task = self._runtime._closing_session_tasks.get(
+                        spec.session_id
+                    )
                     if cleanup_task is None:
                         existing = self._runtime._sessions.get(spec.session_id)
                         if existing is not None and existing.closing:
-                            cleanup_task = self._runtime._drop_session_locked(spec.session_id)
+                            cleanup_task = self._runtime._drop_session_locked(
+                                spec.session_id
+                            )
                         elif (
                             existing is not None
                             and self._runtime.admission_required
@@ -431,7 +478,9 @@ class SessionAcquisitionCoordinator:
                                 raise BoxSessionConflictError(
                                     "Bound sandbox network mode changed"
                                 )
-                            cleanup_task = self._runtime._drop_session_locked(spec.session_id)
+                            cleanup_task = self._runtime._drop_session_locked(
+                                spec.session_id
+                            )
                         elif (
                             existing is not None
                             and self._runtime.admission_required
@@ -458,7 +507,9 @@ class SessionAcquisitionCoordinator:
                                 raise BoxSessionConflictError(
                                     "Bound Box E2B configuration changed; acquire a new Box"
                                 )
-                            cleanup_task = self._runtime._drop_session_locked(spec.session_id)
+                            cleanup_task = self._runtime._drop_session_locked(
+                                spec.session_id
+                            )
                         elif existing is not None:
                             if (
                                 spec.backend is not None
@@ -499,7 +550,9 @@ class SessionAcquisitionCoordinator:
                             existing.lease_count += 1
 
                 if cleanup_task is not None:
-                    await self._runtime._wait_for_session_cleanup(spec.session_id, cleanup_task)
+                    await self._runtime._wait_for_session_cleanup(
+                        spec.session_id, cleanup_task
+                    )
                     continue
 
                 if existing is not None:
@@ -597,7 +650,9 @@ class SessionAcquisitionCoordinator:
                                 "LangBot Box session backend disappeared, "
                                 f"recreating: session_id={spec.session_id}"
                             )
-                            cleanup_task = self._runtime._drop_session_locked(spec.session_id)
+                            cleanup_task = self._runtime._drop_session_locked(
+                                spec.session_id
+                            )
                         else:
                             cleanup_task = self._runtime._closing_session_tasks.get(
                                 spec.session_id
@@ -626,7 +681,9 @@ class SessionAcquisitionCoordinator:
                             and spec.workspace_max_sessions is not None
                         ):
                             used = len(
-                                self._runtime._workspace_reserved_sessions.get(workspace_key, ())
+                                self._runtime._workspace_reserved_sessions.get(
+                                    workspace_key, ()
+                                )
                             )
                             if used >= min(
                                 spec.workspace_max_sessions, self._runtime.max_sessions
@@ -634,7 +691,10 @@ class SessionAcquisitionCoordinator:
                                 raise BoxCapacityExceededError(
                                     "Workspace Box session capacity reached"
                                 )
-                        if self._runtime._occupied_session_slots() >= self._runtime.max_sessions:
+                        if (
+                            self._runtime._occupied_session_slots()
+                            >= self._runtime.max_sessions
+                        ):
                             raise BoxCapacityExceededError(
                                 f"Box session capacity reached ({self._runtime.max_sessions})"
                             )
@@ -658,7 +718,8 @@ class SessionAcquisitionCoordinator:
                         spec,
                         default_idle_sec=self._runtime.session_ttl_sec,
                         managed_grace_sec=(
-                            self._runtime.admission_policy.max_timeout_sec + runtime._REAPER_INTERVAL_SEC
+                            self._runtime.admission_policy.max_timeout_sec
+                            + runtime._REAPER_INTERVAL_SEC
                             if self._runtime.admission_required
                             else None
                         ),
@@ -667,7 +728,9 @@ class SessionAcquisitionCoordinator:
                         isinstance(backend, VolumeSandboxBackend)
                         and spec.durable_workspace
                     ):
-                        volume = self._runtime._durable_volume(context, spec.durable_workspace)
+                        volume = self._runtime._durable_volume(
+                            context, spec.durable_workspace
+                        )
                         backend.require_volume(volume)
                     if backend.uses_runtime_directory:
                         if spec.host_path_mode == BoxHostMountMode.NONE:
@@ -679,7 +742,9 @@ class SessionAcquisitionCoordinator:
                                 context, spec.durable_workspace
                             )
                             self._runtime._checkpoint_plans.pop(
-                                self._runtime._durable_owner(context, spec.durable_workspace),
+                                self._runtime._durable_owner(
+                                    context, spec.durable_workspace
+                                ),
                                 None,
                             )
                             owned_workspace = await self._runtime._artifact_work(
@@ -724,12 +789,16 @@ class SessionAcquisitionCoordinator:
                             backend, VolumeSandboxBackend
                         ):
                             info = await backend.start_volume_session(
-                                backend_spec, volume, self._runtime.max_workspace_entries
+                                backend_spec,
+                                volume,
+                                self._runtime.max_workspace_entries,
                             )
                         elif spec.durable_workspace:
                             info = await backend.start_durable_session(
                                 backend_spec,
-                                self._runtime._durable_owner(context, spec.durable_workspace),
+                                self._runtime._durable_owner(
+                                    context, spec.durable_workspace
+                                ),
                             )
                         elif (
                             self._runtime.admission_required
@@ -832,9 +901,13 @@ class SessionAcquisitionCoordinator:
                                 or admission_error is not None
                             )
                             if recovery is not None:
-                                retirement.successor_generation = info.session_generation
+                                retirement.successor_generation = (
+                                    info.session_generation
+                                )
                             else:
-                                self._runtime._timeout_retirements.discard(spec.session_id)
+                                self._runtime._timeout_retirements.discard(
+                                    spec.session_id
+                                )
                             self._runtime._sessions[spec.session_id] = runtime_session
                             self._runtime.event_counts.add(
                                 f"session.started.{runtime_session.info.credential_source}"
@@ -843,7 +916,9 @@ class SessionAcquisitionCoordinator:
                                 not runtime_session.info.persistent
                                 or runtime_idle_ttl is not None
                             ):
-                                self._runtime._expirable_session_ids.add(spec.session_id)
+                                self._runtime._expirable_session_ids.add(
+                                    spec.session_id
+                                )
                             if workspace_key is not None:
                                 self._runtime._session_ids_by_workspace.setdefault(
                                     workspace_key,
@@ -871,7 +946,9 @@ class SessionAcquisitionCoordinator:
 
                         async def retire_created_session():
                             async with self._runtime._lock:
-                                cleanup = self._runtime._drop_session_locked(spec.session_id)
+                                cleanup = self._runtime._drop_session_locked(
+                                    spec.session_id
+                                )
                             if cleanup is not None:
                                 await self._runtime._wait_for_session_cleanup(
                                     spec.session_id, cleanup
@@ -895,20 +972,30 @@ class SessionAcquisitionCoordinator:
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
                 except BaseException as exc:
                     pending = (
-                        backend_spec is not None and backend_spec._workspace_start_pending
+                        backend_spec is not None
+                        and backend_spec._workspace_start_pending
                     )
                     retain = not spec.durable_workspace or (
                         isinstance(volume, LocalWorkspace) and pending
                     )
                     if volume is not None and info is None and not retain:
                         try:
-                            await self._runtime._artifact_work(volume.close, not pending)
+                            await self._runtime._artifact_work(
+                                volume.close, not pending
+                            )
                         except Exception:
-                            if not isinstance(volume, LocalWorkspace) or owned_workspace is None:
+                            if (
+                                not isinstance(volume, LocalWorkspace)
+                                or owned_workspace is None
+                            ):
                                 raise
                             retain = True
-                            self._runtime.event_counts.add("box.failed_start.cleanup_error")
-                            self._runtime.logger.warning("Failed to close local start marker", exc_info=True)
+                            self._runtime.event_counts.add(
+                                "box.failed_start.cleanup_error"
+                            )
+                            self._runtime.logger.warning(
+                                "Failed to close local start marker", exc_info=True
+                            )
                     if (
                         retain
                         and info is None
@@ -934,17 +1021,23 @@ class SessionAcquisitionCoordinator:
                 finally:
                     async with self._runtime._lock:
                         if failed_start is not None:
-                            self._runtime._failed_start_workspaces[spec.session_id] = failed_start
+                            self._runtime._failed_start_workspaces[spec.session_id] = (
+                                failed_start
+                            )
                             self._runtime.start_background_reaper()
                         if (
                             self._runtime._creating_session_tasks.get(spec.session_id)
                             is asyncio.current_task()
                         ):
-                            self._runtime._creating_session_tasks.pop(spec.session_id, None)
+                            self._runtime._creating_session_tasks.pop(
+                                spec.session_id, None
+                            )
                         if (
                             spec.session_id not in self._runtime._sessions
-                            and spec.session_id not in self._runtime._closing_session_tasks
-                            and spec.session_id not in self._runtime._failed_start_workspaces
+                            and spec.session_id
+                            not in self._runtime._closing_session_tasks
+                            and spec.session_id
+                            not in self._runtime._failed_start_workspaces
                         ):
                             self._runtime._release_workspace_slot_locked(
                                 workspace_key, spec.session_id

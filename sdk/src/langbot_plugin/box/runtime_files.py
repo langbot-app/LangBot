@@ -47,18 +47,25 @@ MAX_ADMITTED_READ_ONLY_MOUNTS = 256
 class RuntimeFiles:
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
+
     def _validate_network_spec(
         self, spec: BoxSpec, context: ActionContext | None
     ) -> None:
         provider = next(
-            (b for b in self._runtime.backends if b is not None and b.name == spec.backend),
+            (
+                b
+                for b in self._runtime.backends
+                if b is not None and b.name == spec.backend
+            ),
             None,
         )
         if (
             isinstance(provider, MeteredSandboxBackend)
             and provider.requires_platform_account
         ):
-            if self._runtime.admission_required != (spec.credential_source == "platform"):
+            if self._runtime.admission_required != (
+                spec.credential_source == "platform"
+            ):
                 raise BoxAdmissionError(
                     "Platform sandbox requires a versioned, ephemeral metered connection"
                 )
@@ -72,7 +79,9 @@ class RuntimeFiles:
                     "Platform usage requires a versioned, ephemeral metered connection"
                 )
             provider.validate_platform_connection(spec)
-        if spec.durable_workspace and (self._runtime.admission_required or context is None):
+        if spec.durable_workspace and (
+            self._runtime.admission_required or context is None
+        ):
             raise BoxValidationError(
                 "Durable workspaces require a self-hosted Box with private network workspaces"
             )
@@ -154,7 +163,8 @@ class RuntimeFiles:
             failed_workspaces = [
                 attempt.owned_workspace
                 for attempt in self._runtime._failed_start_workspaces.values()
-                if attempt.workspace_key == (context.instance_uuid, context.workspace_uuid)
+                if attempt.workspace_key
+                == (context.instance_uuid, context.workspace_uuid)
             ]
         remote = [s for s in sessions if isinstance(s.volume, MountedWorkspace)]
         local = [s for s in sessions if not isinstance(s.volume, MountedWorkspace)]
@@ -194,7 +204,8 @@ class RuntimeFiles:
             "size_bytes": storage_total_bytes(directories),
             "directories": directories,
             "active_sessions": sum(
-                s.info.session_id not in self._runtime._paused_session_ids for s in sessions
+                s.info.session_id not in self._runtime._paused_session_ids
+                for s in sessions
             ),
             "managed_processes": managed_processes,
         }
@@ -347,7 +358,9 @@ done
 
     def _artifact_cache_root(self) -> Path:
         return (
-            self._runtime._identity.data_dir / "artifacts" / self._runtime.instance_id.replace(":", "%3A")
+            self._runtime._identity.data_dir
+            / "artifacts"
+            / self._runtime.instance_id.replace(":", "%3A")
         ).absolute()
 
     async def _artifact_work(self, function, *args):
@@ -525,7 +538,10 @@ done
             # What was kept can only be tidied up by running something; far beyond
             # the limit nothing but deleting the workspace helps.
             limit *= 2
-        if session.owned_workspace is None and session.backend.handles_workspace_quota_natively:
+        if (
+            session.owned_workspace is None
+            and session.backend.handles_workspace_quota_natively
+        ):
             await session.backend.check_workspace_quota(
                 session.info, limit, self._runtime.max_workspace_entries, phase
             )
@@ -805,7 +821,10 @@ done
                         )
                     if content is not None:
                         await backend.upload_file(
-                            session.info, path, content, self._runtime.max_rpc_file_bytes
+                            session.info,
+                            path,
+                            content,
+                            self._runtime.max_rpc_file_bytes,
                         )
                         return None
                     return await backend.download_file(
@@ -838,7 +857,9 @@ done
                 self._runtime._managed_files.reap, self._runtime.file_ttl
             )
         state = await run_blocking_with_backpressure(
-            self._runtime._managed_files.describe, scope, self._runtime.workspace_disk_mb
+            self._runtime._managed_files.describe,
+            scope,
+            self._runtime.workspace_disk_mb,
         )
         if reset and state["exists"]:
             raise BoxSessionConflictError("managed_workspace_pending_cleanup")

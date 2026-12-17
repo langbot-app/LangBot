@@ -9,6 +9,7 @@ from .errors import BoxValidationError
 class UsageCheckpointCoordinator:
     def __init__(self, owner: runtime.BoxRuntime) -> None:
         self._runtime = owner
+
     async def finalize_usage(self) -> None:
         """Stop sessions and commit final windows while the control channel is still available."""
         await self._runtime.shutdown(release_identity=False)
@@ -42,7 +43,10 @@ class UsageCheckpointCoordinator:
                         return
                     # A missing or paused sandbox is no longer billable.
                     async with self._runtime._lock:
-                        if self._runtime._sessions.get(session.info.session_id) is session:
+                        if (
+                            self._runtime._sessions.get(session.info.session_id)
+                            is session
+                        ):
                             self._runtime._drop_session_locked(session.info.session_id)
             except Exception as exc:
                 self._runtime.event_counts.add("checkpoint.failed")
