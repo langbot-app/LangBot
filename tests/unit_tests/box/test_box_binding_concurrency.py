@@ -141,13 +141,14 @@ async def test_inflight_import_discards_stale_upload_and_retries_once(siblings, 
         return [{'path': f'/workspace/{generation}'}]
 
     service.materialize_inbound_attachments = upload
-    task = asyncio.create_task(RunnerBoxService(service).import_attachments(query, ['a']))
+    with language_scope('zh_Hans'):
+        task = asyncio.create_task(RunnerBoxService(service).import_attachments(query, ['a']))
     await asyncio.wait_for(started.wait(), 2)
     binding.session_generation = binding.imported_generation = 'g2'
     binding.imported.clear()
     release.set()
     if change_again:
-        with pytest.raises(BoxValidationError, match='generation changed during attachment import'):
+        with pytest.raises(BoxValidationError, match='导入附件期间，沙箱会话已被替换。'):
             await task
         assert not binding.imported
     else:

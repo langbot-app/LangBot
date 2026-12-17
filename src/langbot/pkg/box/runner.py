@@ -536,7 +536,7 @@ class RunnerBoxService:
                     results[key] = entry
                 if not retry_generation:
                     return {'items': [results[key] for key in ids]}
-        raise BoxValidationError('The Box generation changed during attachment import')
+        raise BoxValidationError(t('The Box generation changed during attachment import'))
 
     async def export_files(self, query, paths):
         binding = binding_for(query)

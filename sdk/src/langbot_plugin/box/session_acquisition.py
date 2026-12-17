@@ -405,6 +405,12 @@ class SessionAcquisitionCoordinator:
 
         async with contextlib.AsyncExitStack() as operation:
             await operation.enter_async_context(operation_lock)
+            if recovery is not None and backend is None:
+                backend = await self._runtime._get_backend(
+                    spec.backend,
+                    spec.e2b_config,
+                    credential_source=spec.credential_source,
+                )
             while True:
                 cleanup_task: asyncio.Task[None] | None = None
                 existing: runtime._RuntimeSession | None = None
@@ -444,6 +450,8 @@ class SessionAcquisitionCoordinator:
                             or (bound is not None and bound.closing)
                             or retirement.successor_generation != (bound.info.session_generation if bound else None)
                             or (spec.backend is not None and retirement.backend_name != spec.backend)
+                            or backend is None
+                            or retirement.backend_name != backend.name
                             or retirement.sandbox_config_revision != spec.sandbox_config_revision
                             or retirement.e2b_config_fingerprint
                             != runtime._e2b_config_fingerprint(getattr(backend, "connection_config", None))

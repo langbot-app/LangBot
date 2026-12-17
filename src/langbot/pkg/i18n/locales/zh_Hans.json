@@ -212,6 +212,7 @@
   "Box retirement does not match the bound generation": "已失效的沙箱会话与当前绑定的会话不一致。",
   "The Box binding changed during timeout recovery": "超时恢复期间，沙箱绑定已变更。",
   "The Box generation changed during timeout recovery": "超时恢复期间，沙箱会话已被替换。",
+  "The Box generation changed during attachment import": "导入附件期间，沙箱会话已被替换。",
   "Timeout recovery did not return a matching Box successor": "超时恢复未返回匹配的新沙箱会话。",
   "Box Runtime did not confirm the Agent workspace turn": "Box Runtime 未确认本轮对 Agent 工作目录的使用权。",
   "The Agent workspace session has been replaced": "Agent 工作目录对应的沙箱会话已被替换。",

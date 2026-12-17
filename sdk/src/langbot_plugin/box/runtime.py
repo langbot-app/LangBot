@@ -55,6 +55,7 @@ from .errors import (
     BoxExecutionInterruptedError,
     BoxExecutionOutcomeUnknownError,
     BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
     BoxValidationError,
 )
 from .models import (
@@ -1182,6 +1183,7 @@ class BoxRuntime:
         result: BoxExecutionResult | None = None
         cleanup_task: asyncio.Task[None] | None = None
         execution_cancelled = False
+        retired_wait_cleanup = False
         runtime_started = time.perf_counter()
         lock_wait_started = runtime_started
         lock_wait_ms = 0.0
@@ -1193,82 +1195,110 @@ class BoxRuntime:
                 if lock_start:
                     perf.record("box.lock_wait", lock_start)
                     lock_start = 0
+                if not session.closing:
+                    await self._pin_session_artifacts(
+                        spec.session_id, action_context, artifact_digests, artifact_owner
+                    )
                 if session.closing:
-                    raise BoxSessionNotFoundError(
-                        f"session {spec.session_id} is being deleted"
+                    if (
+                        spec.expected_session_generation is not None
+                        and session.info.session_generation == spec.expected_session_generation
+                        and session.timed_out
+                    ):
+                        retired_wait_cleanup = True
+                    else:
+                        raise BoxSessionNotFoundError(
+                            f"session {spec.session_id} is being deleted"
+                        )
+                else:
+                    self.logger.info(
+                        "LangBot Box execute: "
+                        f"session_id={spec.session_id} "
+                        f"backend_session_id={session.info.backend_session_id} "
+                        f"backend={session.info.backend_name} "
+                        f"workdir={spec.workdir} "
+                        f"timeout_sec={spec.timeout_sec}"
                     )
-                await self._pin_session_artifacts(
-                    spec.session_id, action_context, artifact_digests, artifact_owner
-                )
-                if session.closing:
-                    raise BoxSessionNotFoundError(
-                        f"session {spec.session_id} is being deleted"
-                    )
-                self.logger.info(
-                    "LangBot Box execute: "
-                    f"session_id={spec.session_id} "
-                    f"backend_session_id={session.info.backend_session_id} "
-                    f"backend={session.info.backend_name} "
-                    f"workdir={spec.workdir} "
-                    f"timeout_sec={spec.timeout_sec}"
-                )
-                try:
-                    await self._enforce_network_workspace_quota(
-                        session, spec, "before execution"
-                    )
-                    backend_started = time.perf_counter()
-                    backend_start = perf.start()
                     try:
-                        result = await session.backend.exec(session.info, spec)
-                        if result.status == BoxExecutionStatus.TIMED_OUT:
-                            session.info._require_confirmed_stop = True
+                        await self._enforce_network_workspace_quota(
+                            session, spec, "before execution"
+                        )
+                        backend_started = time.perf_counter()
+                        backend_start = perf.start()
+                        try:
+                            result = await session.backend.exec(session.info, spec)
+                            if result.status == BoxExecutionStatus.TIMED_OUT:
+                                session.info._require_confirmed_stop = True
+                        except asyncio.CancelledError:
+                            perf.record("box.backend", backend_start, outcome="cancelled")
+                            raise
+                        except Exception:
+                            perf.record("box.backend", backend_start, outcome="error")
+                            raise
+                        backend_exec_ms = (time.perf_counter() - backend_started) * 1000
+                        if backend_start:
+                            outcome = "ok" if result.ok else "error"
+                            if result.status == BoxExecutionStatus.TIMED_OUT:
+                                outcome = "timeout"
+                            perf.record("box.backend", backend_start, outcome=outcome)
+                        try:
+                            # Some transports cannot confirm that a timed-out command stopped.
+                            if (
+                                result.status != BoxExecutionStatus.TIMED_OUT
+                                or session.backend.check_quota_after_timeout
+                            ):
+                                await self._enforce_network_workspace_quota(
+                                    session, spec, "after execution"
+                                )
+                        except BoxValidationError:
+                            # A durable workspace would be just as full in a new session.
+                            session.closing = session.info.durable_workspace is None
+                            raise
+                    except BoxExecutionInterruptedError:
+                        session.closing = True
+                        raise
                     except asyncio.CancelledError:
-                        perf.record("box.backend", backend_start, outcome="cancelled")
+                        execution_cancelled = True
+                        session.closing = True
                         raise
                     except Exception:
-                        perf.record("box.backend", backend_start, outcome="error")
+                        session.liveness_checked_at = None
                         raise
-                    backend_exec_ms = (time.perf_counter() - backend_started) * 1000
-                    if backend_start:
-                        outcome = "ok" if result.ok else "error"
-                        if result.status == BoxExecutionStatus.TIMED_OUT:
-                            outcome = "timeout"
-                        perf.record("box.backend", backend_start, outcome=outcome)
-                    try:
-                        # Some transports cannot confirm that a timed-out command stopped.
-                        if (
-                            result.status != BoxExecutionStatus.TIMED_OUT
-                            or session.backend.check_quota_after_timeout
-                        ):
-                            await self._enforce_network_workspace_quota(
-                                session, spec, "after execution"
-                            )
-                    except BoxValidationError:
-                        # A durable workspace would be just as full in a new session.
-                        session.closing = session.info.durable_workspace is None
-                        raise
-                except BoxExecutionInterruptedError:
-                    session.closing = True
-                    raise
-                except asyncio.CancelledError:
-                    execution_cancelled = True
-                    session.closing = True
-                    raise
-                except Exception:
-                    session.liveness_checked_at = None
-                    raise
-                if (
-                    result.status == BoxExecutionStatus.COMPLETED
-                    and result.exit_code == 0
-                ):
-                    session.liveness_checked_at = time.monotonic()
-                else:
-                    session.liveness_checked_at = None
-                if result.status == BoxExecutionStatus.TIMED_OUT:
-                    # A concurrent explicit delete takes precedence over timeout.
-                    session.timed_out = not session.closing
-                    # Fence queued callers before releasing the execution lock.
-                    session.closing = True
+                    if (
+                        result.status == BoxExecutionStatus.COMPLETED
+                        and result.exit_code == 0
+                    ):
+                        session.liveness_checked_at = time.monotonic()
+                    else:
+                        session.liveness_checked_at = None
+                    if result.status == BoxExecutionStatus.TIMED_OUT:
+                        # A concurrent explicit delete takes precedence over timeout.
+                        session.timed_out = not session.closing
+                        # Fence queued callers before releasing the execution lock.
+                        session.closing = True
+            if retired_wait_cleanup:
+                # Cleanup acquires session.lock and explicit deletion can revoke retirement.
+                async with self._lock:
+                    timed_out_task = self._closing_session_tasks.get(spec.session_id)
+                    if timed_out_task is None and self._sessions.get(spec.session_id) is session:
+                        timed_out_task = self._drop_session_locked(spec.session_id)
+                if timed_out_task is not None:
+                    await self._wait_for_session_cleanup(spec.session_id, timed_out_task)
+                async with self._lock:
+                    retirement = self._timeout_retirements.match(
+                        session.workspace_key,
+                        session.placement_generation,
+                        spec.session_id,
+                        spec.expected_session_generation,
+                    )
+                if retirement is not None:
+                    raise BoxSessionRetiredByTimeoutError(
+                        "Bound Box generation retired after command timeout",
+                        retired_generation=spec.expected_session_generation,
+                    )
+                raise BoxSessionNotFoundError(
+                    f"session {spec.session_id} is being deleted"
+                )
             self.logger.info(
                 "box_execute_timing "
                 f"session_id={spec.session_id} lock_wait_ms={lock_wait_ms:.3f} "
@@ -1289,7 +1319,7 @@ class BoxRuntime:
                     if not session.active_exec_count:
                         self._schedule_managed_pause(session)
 
-                    if (
+                    if not retired_wait_cleanup and (
                         session.closing
                         or execution_cancelled
                         or (
