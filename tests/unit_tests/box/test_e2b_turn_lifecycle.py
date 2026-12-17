@@ -102,9 +102,10 @@ async def test_scheduled_script_preserves_managed_idle_pause(monkeypatch, tmp_pa
     app.deployment = SimpleNamespace(multi_workspace_enabled=True)
     config = app.instance_config.data['box']
     config.update(
-        backend='e2b',
+        backend='opensandbox',
+        opensandbox={'allow_writable_rootfs': True},
         runtime={'endpoint': 'ws://box:5410'},
-        admission=SandboxAdmissionPolicy(required=True, required_backend='e2b', workspace_quota_mb=32).model_dump(),
+        admission=SandboxAdmissionPolicy(required=True, required_backend='opensandbox', workspace_backends=['e2b'], read_only_rootfs=False, workspace_quota_mb=32).model_dump(),
     )
     backend = e2b_backend.E2BSandboxBackend
     monkeypatch.setattr(backend, 'check_workspace_quota', AsyncMock())
@@ -117,7 +118,8 @@ async def test_scheduled_script_preserves_managed_idle_pause(monkeypatch, tmp_pa
     monkeypatch.setattr(backend, 'exec', execute)
     runtime = BoxRuntime(logger, backends=[backend(logger)], data_dir=tmp_path / 'box')
     runtime.init(config)
-    monkeypatch.setattr(runtime._e2b_recovery, '_owned_ids', AsyncMock(return_value=set()))
+    monkeypatch.setattr(runtime._managed_recovery, '_owned_ids', AsyncMock(return_value=set()))
+    monkeypatch.setattr(runtime, 'get_readiness', AsyncMock(return_value={'ready': True, 'mode': 'grant_enforced'}))
     client = InProcessBoxRuntimeClient(logger, runtime, namespace_sessions=True)
 
     async def finish(sid, generation, token, ctx):

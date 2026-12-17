@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from langbot_plugin.box.errors import BoxError, BoxSessionNotFoundError, BoxValidationError
 from langbot_plugin.box.models import BoxHostMountMode
 
+from .compat import box_api
 from .export_errors import export_error, script_export_error, transport_export_error
 
 if TYPE_CHECKING:

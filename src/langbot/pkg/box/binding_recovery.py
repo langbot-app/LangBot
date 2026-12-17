@@ -26,6 +26,8 @@ class BoxBindingRecoveryCoordinator:
         if retired_generation is None:
             if not initial or not binding.timed_out_reset:
                 return
+            if getattr(query, '_sandbox_scope', None) is not None:
+                raise BoxSessionNotFoundError('The shared sandbox expired. Restart the task.')
             if not binding.timeout_recovery_supported:
                 raise BoxSessionNotFoundError(
                     t('Bound Box generation is no longer available; start a new run and explicitly acquire a Box')
