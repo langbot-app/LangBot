@@ -1976,6 +1976,7 @@ class PluginManager:
             if worker.controller is controller:
                 worker.controller = None
         if not worker.slots:
+            await self.restart_coordinator.retire(f"shared:{worker.artifact.digest}")
             transfer_root = (
                 self.artifact_store.base_path
                 / "shared-transfers"
@@ -2457,6 +2458,9 @@ class PluginManager:
                 )
         if runtime.launch_task is task:
             runtime.launch_task = None
+        # The completion callback may already have cleared the task reference.
+        if runtime.launch_task is None and (task is None or task.done()):
+            await self.restart_coordinator.retire(runtime.binding.installation_uuid)
 
     async def add_plugin_handler(
         self,
