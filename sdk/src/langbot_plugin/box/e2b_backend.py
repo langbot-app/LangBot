@@ -21,8 +21,13 @@ import httpx
 from ..artifact import build_tree_manifest, load_tree_manifest
 from ..runtime.bounded_executor import run_blocking_with_backpressure
 from .backend import BaseSandboxBackend, _MAX_RAW_OUTPUT_BYTES
+from .async_utils import (
+    await_shielded_deferred_cancel,
+    await_shielded_background_detach,
+)
 from .errors import (
     BoxError,
+    BoxExecutionOutcomeUnknownError,
     BoxSessionNotFoundError,
     BoxValidationError,
 )
@@ -32,6 +37,7 @@ from .e2b_recovery import (
     E2BCreateRejected,
     E2BCreateUnconfirmed,
     MANAGED_OWNER,
+    kill_confirmed,
     managed_sandbox_states,
 )
 from .models import (
@@ -167,19 +173,6 @@ def _rewrite_command_paths_for_e2b(command: str) -> str:
     return re.sub(r"(?<![\w.-])/workspace(?=$|/|[^\w.-])", E2B_WORKSPACE_DIR, command)
 
 
-def _drop_shield_exception_log(operation: "asyncio.Future") -> None:
-    """Detach asyncio 3.14's shielded-future exception logger from ``operation``.
-
-    ``asyncio.shield`` attaches ``_log_on_exception`` through a done-callback, so
-    it is only present after the loop has run the cancelled outer future's
-    callback. Removing an absent callback is a no-op, which keeps this safe on
-    earlier interpreters that never install it.
-    """
-    logger = getattr(asyncio.tasks, "_log_on_exception", None)
-    if logger is not None:
-        operation.remove_done_callback(logger)
-
-
 class E2BSandboxBackend(BaseSandboxBackend):
     """E2B/CubeSandbox sandbox backend.
 
@@ -191,6 +184,12 @@ class E2BSandboxBackend(BaseSandboxBackend):
 
     content_addressed_mounts = True
     name = "e2b"
+    uses_remote_workspace = True
+    handles_workspace_quota_natively = True
+    supports_template_inspection = True
+    supports_managed_remote_lifecycle = True
+    requires_connection_config_match_on_reuse = True
+    supports_platform_allocation = True
     uses_runtime_directory = False
     resource_limits = {"workspace_quota_mb": True}
     strict_readiness_checks = ("sdk_available",)
@@ -491,7 +490,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
         finally:
             if sandbox is not None:
                 try:
-                    await asyncio.shield(
+                    await await_shielded_background_detach(
                         _AsyncSandbox.kill(
                             sandbox.sandbox_id, request_timeout=10, **options
                         )
@@ -653,13 +652,13 @@ class E2BSandboxBackend(BaseSandboxBackend):
                 **self.recovery_connection(),
             )
         except Exception:
+            self.event_counts.add("pause.request_failed")
             paused = None
         # E2B 2.21 returns the ID for both success and conflict. Later SDKs
         # return True for success, False for conflict. Check ambiguous outcomes.
-        if (
-            paused is not True
-            and await self._managed_state(session, include_pausing=True) != "paused"
-        ):
+        if paused is True:
+            return
+        if await self._managed_state(session, include_pausing=True) != "paused":
             raise BoxError("The managed E2B sandbox is not confirmed paused")
 
     async def resume_managed_session(self, session: BoxSessionInfo) -> None:
@@ -866,24 +865,8 @@ class E2BSandboxBackend(BaseSandboxBackend):
             )
         )
         try:
-            return await asyncio.shield(operation)
+            return await await_shielded_deferred_cancel(operation)
         except asyncio.CancelledError:
-            # Python 3.14 parks `_log_on_exception` on the inner task via a
-            # done-callback once the shield's outer future is cancelled, and that
-            # logger writes the raw `repr()` of the failure -- bypassing
-            # `_safe_error`, which can echo request credentials. It is attached on
-            # the next loop pass, so detach it from a callback rather than by
-            # awaiting here (an extra yield lets a fast transfer finish and would
-            # change what callers observe on the first cancel).
-            asyncio.get_running_loop().call_soon(_drop_shield_exception_log, operation)
-            # Keep the session lock until remote publication and cleanup finish.
-            while not operation.done():
-                try:
-                    await asyncio.shield(operation)
-                except asyncio.CancelledError:
-                    continue
-                except Exception:
-                    break
             if not operation.cancelled() and operation.exception() is not None:
                 self.logger.warning(
                     "Cancelled E2B file transfer failed during completion: %s",
@@ -1037,11 +1020,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
                             user="root",
                         )
                     )
-                    try:
-                        await asyncio.shield(cleanup)
-                    except asyncio.CancelledError:
-                        await asyncio.gather(cleanup, return_exceptions=True)
-                        raise
+                    await await_shielded_deferred_cancel(cleanup)
             finally:
                 await self._end_active_operation(key, sandbox)
 
@@ -1144,7 +1123,7 @@ class E2BSandboxBackend(BaseSandboxBackend):
                         ),
                     )
                 outcome = type(exc).__name__
-                raise BoxError(
+                raise BoxExecutionOutcomeUnknownError(
                     f"E2B command execution failed: {self._safe_error(exc)}"
                 ) from None
             finally:
@@ -1842,8 +1821,13 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             f"session_id={session.session_id} sandbox_id={session.backend_session_id}"
         )
 
+        required = (
+            session._admission_required
+            or session._durable_purge
+            or session._require_confirmed_stop
+        )
         if not _check_e2b_available():
-            if session._admission_required or session._durable_owner is not None:
+            if required or session._durable_owner is not None:
                 raise BoxError("Cannot confirm E2B sandbox cleanup without the SDK")
             return
 
@@ -1852,22 +1836,21 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             return
 
         try:
-            await _AsyncSandbox.kill(
-                sandbox_id=session.backend_session_id,
-                **self._connection_kwargs(),
+            deleted = await kill_confirmed(
+                _AsyncSandbox, session.backend_session_id, **self._connection_kwargs()
             )
         except Exception as exc:
-            if session._admission_required:
-                if getattr(exc, "status_code", None) == 404:
-                    return
-                raise BoxError(
-                    f"Failed to stop E2B sandbox: {self._safe_error(exc)}"
-                ) from None
-            if session._durable_purge:
-                raise BoxError(
-                    f"Failed to delete E2B sandbox: {self._safe_error(exc)}"
-                ) from None
-            self.logger.warning(f"Failed to stop E2B sandbox: {self._safe_error(exc)}")
+            action = "delete" if session._durable_purge else "stop"
+            message = f"Failed to {action} E2B sandbox: {self._safe_error(exc)}"
+            if required:
+                raise BoxError(message) from exc
+            self.logger.warning(message)
+            return
+        if not deleted:
+            message = "E2B deletion has not been confirmed"
+            if required:
+                raise BoxError(message)
+            self.logger.warning(message)
 
     async def delete_durable_workspace(self, owner: str) -> None:
         if not _check_e2b_available():
@@ -1885,9 +1868,12 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             while pages.has_next:
                 for item in await pages.next_items():
                     if item.metadata.get(_DURABLE_METADATA) == owner:
-                        await _AsyncSandbox.kill(
-                            sandbox_id=item.sandbox_id, **self._connection_kwargs()
-                        )
+                        if not await kill_confirmed(
+                            _AsyncSandbox, item.sandbox_id, **self._connection_kwargs()
+                        ):
+                            raise BoxError("E2B deletion has not been confirmed")
+        except BoxError:
+            raise
         except Exception as exc:
             raise BoxError(
                 f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"

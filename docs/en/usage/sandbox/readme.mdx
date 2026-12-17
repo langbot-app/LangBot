@@ -124,7 +124,7 @@ It needs Docker, nsjail, E2B or [OpenSandbox with persistence](./config#opensand
 
 With local storage, Docker and nsjail keep files under `workspaces/.langbot-durable-workspaces` in the Box Runtime data directory. Include it in backups and keep it on a persistent volume in container deployments. E2B keeps files in the paused sandbox.
 
-If Docker startup fails and Box cannot confirm container removal, Box keeps an `<owner>.docker-start` file in that directory and blocks reuse of the affected workspace. This applies to the assistant and private Agent chats. Stop Box Runtime and check the recorded container name and workspace owner. Once you confirm that the container is gone and all other writers have stopped, remove only that workspace's `.docker-start` file and restart Box Runtime. Keep the file if you cannot confirm this.
+If Docker startup fails and Box cannot confirm container removal, Box keeps an `<owner>.docker-start` file in that directory and blocks reuse of the affected workspace. This applies to the assistant and private Agent chats. The current Box Runtime retries the check. Once it confirms the container never started or has stopped, it removes the marker and releases the slot, keeping the workspace files. If the workspace remains blocked, stop Box Runtime and check the recorded container name and workspace owner. Once you confirm that the container is gone and all other writers have stopped, remove only that workspace's `.docker-start` file and restart Box Runtime. Keep the file if you cannot confirm this.
 
 ### Use JuiceFS for the assistant workspace
 

@@ -22,7 +22,7 @@ from langbot_plugin.box.e2b_backend import (
     _check_e2b_available,
     _rewrite_command_paths_for_e2b,
 )
-from langbot_plugin.box.errors import BoxError
+from langbot_plugin.box.errors import BoxError, BoxExecutionOutcomeUnknownError
 from langbot_plugin.box.models import (
     BoxExecutionStatus,
     BoxHostMountMode,
@@ -763,7 +763,9 @@ async def test_transport_timeout_does_not_trigger_command_reset(
     spec = BoxSpec(session_id="s", cmd="true")
     session = backend._session_info(spec, "sandbox")
     mock_e2b_module.commands.run.side_effect = httpx.ConnectTimeout("connect timeout")
-    with pytest.raises(BoxError, match="E2B command execution failed"):
+    with pytest.raises(
+        BoxExecutionOutcomeUnknownError, match="E2B command execution failed"
+    ):
         await backend.exec(session, spec)
 
 

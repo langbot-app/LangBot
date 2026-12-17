@@ -15,6 +15,7 @@ import sys
 import tempfile
 import uuid
 
+from ..runtime import bounded_executor
 from .backend import BaseSandboxBackend, _CommandResult
 from .errors import BoxError, BoxValidationError
 from .models import (
@@ -25,6 +26,7 @@ from .models import (
     BoxSpec,
 )
 from .security import validate_sandbox_security
+from .start_recovery import FailedStartAttempt, StartProbeResult
 from .windows_job import WindowsJob
 
 _UTC = dt.timezone.utc
@@ -94,6 +96,8 @@ class HostProcessBackend(BaseSandboxBackend):
 
     execution_scoped_mounts = True
     name = "host"
+    uses_host_windows_cleanup = True
+    reports_host_shell = True
     unsafe_direct_execution = True
 
     def __init__(self, logger: logging.Logger):
@@ -172,12 +176,31 @@ class HostProcessBackend(BaseSandboxBackend):
             "inode_quota": False,
         }
 
+    async def probe_failed_start(self, attempt: FailedStartAttempt) -> StartProbeResult:
+        if not attempt.backend_session_id:
+            return StartProbeResult.UNKNOWN
+        if attempt.backend_session_id in self._sessions:
+            return StartProbeResult.LIVE
+        # Host processes are only spawned by exec after session publication.
+        if attempt.session_dir:
+            try:
+                await bounded_executor.run_blocking_cleanup(
+                    shutil.rmtree, attempt.session_dir
+                )
+            except FileNotFoundError:
+                pass
+        return StartProbeResult.NEVER_STARTED
+
     async def start_session(self, spec: BoxSpec) -> BoxSessionInfo:
+        backend_session_id = f"host-{uuid.uuid4().hex[:12]}"
+        spec._start_backend_session_id = backend_session_id
+        spec._start_session_dir = None
         if not await self.is_available():
             raise BoxError("host backend requires sh, Git Bash, or PowerShell")
         validate_sandbox_security(spec)
 
         root_path = tempfile.mkdtemp(prefix="langbot-box-host-")
+        spec._start_session_dir = root_path
         home_path = os.path.join(root_path, "home")
         tmp_path = os.path.join(root_path, "tmp")
         os.makedirs(home_path)
@@ -200,7 +223,6 @@ class HostProcessBackend(BaseSandboxBackend):
             sorted(mounts.items(), key=lambda item: len(item[0]), reverse=True)
         )
 
-        backend_session_id = f"host-{uuid.uuid4().hex[:12]}"
         self._sessions[backend_session_id] = _HostSession(
             root_path=root_path,
             home_path=home_path,

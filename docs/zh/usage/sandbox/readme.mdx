@@ -124,7 +124,7 @@ box:
 
 选择本地存储时，Docker 和 nsjail 的文件在 Box Runtime 数据目录的 `workspaces/.langbot-durable-workspaces` 下。备份时请一并保留，容器部署要把这个目录挂载到持久卷。E2B 的文件在暂停的沙盒里。
 
-如果 Docker 启动失败且无法确认容器已清理，Box 会保留同一目录下的 `<owner>.docker-start` 文件，暂停使用这个持久工作区。助手和私聊 Agent 都适用。管理员应先停止 Box Runtime，核对文件中记录的容器名和工作区归属。确认容器已移除、没有其他写入者后，仅删除对应的 `.docker-start` 文件，再启动 Box Runtime。无法确认时请保留该文件。
+如果 Docker 启动失败且无法确认容器已清理，Box 会保留同一目录下的 `<owner>.docker-start` 文件，暂停使用这个持久工作区。助手和私聊 Agent 都适用。当前 Box Runtime 会自动重试探测。确认容器从未启动或已停止后，Box 会移除启动标记并释放名额，保留持久文件。若工作区仍被锁定，管理员应先停止 Box Runtime，核对文件中记录的容器名和工作区归属。确认容器已移除、没有其他写入者后，仅删除对应的 `.docker-start` 文件，再启动 Box Runtime。无法确认时请保留该文件。
 
 ### 为助手选择 JuiceFS 存储
 

@@ -191,6 +191,10 @@ class OpenSandboxBackend(
     strict_readiness_checks = ("platform_account", "network_off")
     name = "opensandbox"
     explicit_only = True
+    uses_remote_workspace = True
+    handles_workspace_quota_natively = True
+    supports_managed_remote_lifecycle = True
+    supports_platform_allocation = True
     check_quota_after_timeout = False
     volume_type = OpenSandboxWorkspace
     resource_limits = {

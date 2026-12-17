@@ -47,7 +47,7 @@ class _Skip(Exception):
         self.bucket = bucket
 
 
-def _text(content: typing.Any) -> str:
+def _content_text(content: typing.Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -56,16 +56,23 @@ def _text(content: typing.Any) -> str:
 
 
 def _final_text(items: list[typing.Any]) -> str:
-    """The last complete assistant answer of a run."""
+    """The last complete assistant answer of a run.
+
+    Streaming Runners such as Dify, Coze, n8n and Tbox never emit
+    ``message.completed``; their answer is the final ``message.delta`` snapshot.
+    """
+    final_chunk = None
     for item in reversed(items):
         if isinstance(item, provider_message.MessageChunk):
+            if final_chunk is None and item.is_final and item.role == 'assistant' and not item.tool_calls:
+                final_chunk = item
             continue
         if isinstance(item, provider_message.Message) and item.role == 'assistant' and not item.tool_calls:
-            return _text(item.content)
-    # Streaming Runners may only send cumulative deltas, never message.completed.
-    for item in reversed(items):
-        if isinstance(item, provider_message.MessageChunk) and item.role == 'assistant' and not item.tool_calls:
-            return item.all_content if item.all_content is not None else _text(item.content)
+            return _content_text(item.content)
+    if final_chunk is not None:
+        if final_chunk.all_content is not None:
+            return final_chunk.all_content
+        return _content_text(final_chunk.content)
     return ''
 
 

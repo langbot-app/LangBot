@@ -193,11 +193,16 @@ The Plugin Runtime supports stdio and WebSocket control transports. Direct local
 
 ## Box Runtime and Skills
 
-Runner plugins own sandbox policy: enablement, reuse-key interpolation, acquisition,
+Core owns Workspace settings, entitlement projection, retention and transfer limits,
+and turn ownership. Core reads deployment policy through `pkg/box/config.py` and
+Workspace settings through `pkg/box/settings.py`. Box Runtime advertises capabilities
+during INIT and enforces physical capacity, process limits and filesystem boundaries.
+
+Runner plugins choose sandbox enablement, reuse-key interpolation, acquisition,
 binding, and explicit file import/export. The Host exposes authenticated resource
 APIs (`get_box_status`, `list_boxes`, `acquire_box`) and run-bound operations
 (`bind_box`, `import_box_attachments`, `export_box_files`, `reply_files`). Box Runtime
-owns atomic capacity enforcement and container reuse/lifecycle. Reusing an existing
+owns backend lifecycle and atomically enforces capacity on acquisition. Reusing an existing
 Box is allowed when no additional capacity remains.
 
 A run binds one Box before native sandbox tools or file transfer. The Host does not
@@ -215,9 +220,16 @@ The Pipeline wrapper never scans a Box. Binding ends with the run; the reusable 
 remains subject to Runtime idle expiry. Legacy shared workspace files survive expiry.
 In explicit network mode Runtime owns the workspace and removes it after the backend
 has stopped; reusable session files last only for that session.
-Network runs bind a Runtime session generation. Bound execution and transfer
-cannot use a replacement with the same Box ID; stale cleanup leaves that
-replacement intact. A new run must acquire and bind explicitly.
+Network runs bind a Runtime session generation. External deletion, TTL expiry
+and unrelated replacement fence both execution and file transfer, even when
+the Box ID is reused. Stale cleanup leaves the replacement intact.
+Only a trusted Runtime `command_timeout` retirement permits an open run to
+recover its binding. Runtime checks the retired generation and Workspace
+placement before creating or returning its recorded successor. Core rechecks
+the run, placement, Box ID, backend and configuration revision before adopting
+that generation. A command rejected before execution for that retirement may
+be retried once. Timed-out commands and commands with unknown outcomes are
+never automatically replayed.
 Box is the optional sandbox subsystem used by native execution tools, stdio MCP servers, agent-side skill authoring, and managed processes. Skill storage and read-only access are Core responsibilities and remain available without Box. Core and Box communicate exclusively over authenticated RPC; Core never shares a filesystem with Box and user host mounts are not supported.
 
 In this repo:

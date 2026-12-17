@@ -12,7 +12,12 @@ from langbot.pkg.box.export_errors import BoxExportError, script_export_error
 from langbot.pkg.box.runner import RunnerBoxService, binding_for
 from langbot.pkg.box.service import BoxService
 from langbot_plugin.box.client import BoxRuntimeClient
-from langbot_plugin.box.errors import BoxError, BoxValidationError
+from langbot_plugin.box.errors import (
+    BoxError,
+    BoxSessionNotFoundError,
+    BoxSessionRetiredByTimeoutError,
+    BoxValidationError,
+)
 from langbot_plugin.box.models import BoxExecutionResult, BoxExecutionStatus
 from tests.utils.box import BOX_CONTEXT as _CONTEXT, make_app, make_query
 from tests.utils.artifact_store import _artifact_store, seed_run  # noqa: F401 -- fixture
@@ -128,6 +133,42 @@ async def test_unavailable_box_does_not_turn_runner_export_into_empty_cleanup(en
     with pytest.raises(BoxError, match='not available'):
         await RunnerBoxService(box).export_files(query, [sandbox_path(outbox / 'answer.txt')])
     assert (outbox / 'answer.txt').read_bytes() == b'keep'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('state', ['recovered', 'pending', 'mixed', 'retired', 'missing'])
+async def test_export_cleanup_never_follows_a_timeout_successor(env, state):
+    service, query, outbox, sandbox_path = env
+    binding = binding_for(query)
+    original = binding.session_generation = 'g1'
+    source = outbox / 'a.txt'
+    source.write_bytes(b'a')
+    items = await service.collect_selected_files(query, [sandbox_path(source)])
+    assert items[0]['_session_generation'] == original
+    assert service.client.download_file.await_args.kwargs['expected_session_generation'] == original
+    assert [call.args[0].expected_session_generation for call in service.client.execute.await_args_list] == ['g1', 'g1']
+    if state == 'recovered':
+        binding.recovered_generations[original] = 'g2'
+        binding.session_generation = 'g2'
+    elif state == 'pending':
+        binding.timed_out_reset = True
+    elif state == 'mixed':
+        items.append({**items[0], '_session_generation': 'g2'})
+    error = (
+        BoxSessionRetiredByTimeoutError('retired', retired_generation=original)
+        if state == 'retired'
+        else BoxSessionNotFoundError('gone')
+    )
+    service.client.execute = AsyncMock(side_effect=error)
+    service._recover_timed_out_binding = AsyncMock()
+    warning = await service.clear_selected_files(query, items)
+    assert warning == 'Files accepted, but cleanup failed; do not repeat delivery.'
+    service._recover_timed_out_binding.assert_not_awaited()
+    if state in ('retired', 'missing'):
+        service.client.execute.assert_awaited_once()
+        assert service.client.execute.await_args.args[0].expected_session_generation == original
+    else:
+        service.client.execute.assert_not_awaited()
 
 
 def test_untrusted_script_error_is_not_classified_as_a_quota_failure():

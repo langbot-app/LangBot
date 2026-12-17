@@ -610,6 +610,9 @@ jobs:
       - name: Check Docker runtime
         run: docker info
 
+      - name: Pull Box integration test image
+        run: docker pull python:3.12-alpine
+
       - name: Run Box integration tests
         # The live model test needs a separate model credential and an explicit opt-in.
         run: |
@@ -623,7 +626,6 @@ jobs:
           LANGBOT_TEST_WORKSPACE_CHECKPOINT: '1'
           LANGBOT_FILE_TRANSFER_BACKEND: docker
         run: |
-          docker pull python:3.12-alpine
           uv run --no-sync pytest tests/unit_tests/box/test_workspace_checkpoints.py \
             -q --tb=short --junitxml=box-checkpoint-results.xml
           uv run --no-sync pytest sdk/tests/e2e/test_box_file_transfer_live.py::test_durable_turn_sleeps_and_reopens_files \

@@ -3693,7 +3693,7 @@ const esES = {
         noCreatorProfile:
           'Debes configurar un perfil de creador en Space antes de subir plugins',
         authorMismatch:
-          'El autor del plugin "{{author}}" no coincide con tu identificador de creador en Space "@{slug}"',
+          'El autor del plugin "{{author}}" no coincide con tu identificador de creador en Space "@{{slug}}"',
         pendingReview:
           'Ya tienes un envío de plugin pendiente de revisión. Espera a que finalice',
         sessionExpired:

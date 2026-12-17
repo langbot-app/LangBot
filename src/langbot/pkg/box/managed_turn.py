@@ -7,9 +7,12 @@ import contextlib
 import logging
 import uuid
 
+from langbot_plugin.box.async_utils import await_shielded_deferred_cancel
 from langbot_plugin.box.errors import BoxValidationError
 
+from ..i18n import t
 from .backend_policy import PLATFORM_BACKENDS
+from .compat import box_api
 
 logger = logging.getLogger(__name__)
 
@@ -22,10 +25,12 @@ class ManagedBoxTurn:
         self.context = action_context
         self.id = uuid.uuid4().hex
         self.lock = asyncio.Lock()
+        self._acquire_lock = asyncio.Lock()
         self.closed = False
         self.receipts: set[tuple[str, str, str]] = set()
         self._uncertain: set[tuple[str, str, str]] = set()
         self._suspended: tuple[str, str] | None = None
+        self._waiting_depth = 0
 
     @classmethod
     def for_run(cls, box, query, run_id, context):
@@ -38,7 +43,45 @@ class ManagedBoxTurn:
             callable(getattr(box.client, method, None)) for method in ('retain_managed_turn', 'finish_managed_turn')
         ):
             return None
-        return cls(run_id, box._action_context(context))
+        return cls(run_id, box_api(box).action_context(context))
+
+    async def acquire(self, client, create):
+        # Serialize creates without making finish wait for a potentially slow RPC.
+        async with self._acquire_lock:
+            async with self.lock:
+                if self.closed:
+                    raise BoxValidationError(t('The Box turn has ended'))
+                token = self.id
+
+            async def collect():
+                result = await create(token)
+                async with self.lock:
+                    if self.closed:
+                        if result.get('managed_turn_tracked'):
+                            receipt = (result['session_id'], result['session_generation'], token)
+                            self._uncertain.add(receipt)
+                            await self._release(client, {receipt})
+                        raise BoxValidationError(t('The Box turn has ended'))
+                    if not result.get('managed_turn_tracked'):
+                        return result
+                    session, generation = result['session_id'], result['session_generation']
+                    if self.id == token:
+                        self.track(session, generation)
+                        return result
+
+                    # An interaction rotated the token while create was in flight.
+                    receipt = (session, generation, token)
+                    self._uncertain.add(receipt)
+                    try:
+                        if self._waiting_depth > 0:
+                            self._suspended = (session, generation)
+                        else:
+                            await self._retain(client, session, generation)
+                    finally:
+                        await self._release(client, {receipt})
+                    return result
+
+            return await await_shielded_deferred_cancel(collect())
 
     def track(self, session_id, generation):
         # A timeout can replace global while this invocation is still running.
@@ -49,7 +92,7 @@ class ManagedBoxTurn:
     async def bind(self, client, run_id, session_id, generation):
         async with self.lock:
             if self.closed or self.run_id != run_id:
-                raise BoxValidationError('The Box turn has ended')
+                raise BoxValidationError(t('The Box turn has ended'))
             await self._retain(client, session_id, generation)
 
     async def _retain(self, client, session_id, generation):
@@ -65,8 +108,12 @@ class ManagedBoxTurn:
             raise BoxValidationError('The managed Box session is no longer available')
         self.track(session_id, generation)
 
-    async def _release(self, client):
-        for receipt in self.receipts | self._uncertain:
+    async def _release(self, client, receipts=None):
+        if client is None:
+            return
+        if receipts is None:
+            receipts = self.receipts | self._uncertain
+        for receipt in receipts:
             try:
                 await client.finish_managed_turn(*receipt, self.context)
             except Exception as exc:
@@ -99,18 +146,23 @@ class ManagedBoxTurn:
     @contextlib.asynccontextmanager
     async def waiting(self, client):
         # The first of several concurrent interactions to return reclaims the hold.
-        async with self.lock:
-            if not self.closed:
-                for session_id, generation, token in self.receipts:
-                    if token == self.id:
-                        self._suspended = (session_id, generation)
-                        self.id = uuid.uuid4().hex
-                        break
-                if self._suspended:
-                    await self._release(client)
+        entered = False
         try:
+            async with self.lock:
+                if not self.closed:
+                    self._waiting_depth += 1
+                    entered = True
+                    for session_id, generation, token in self.receipts:
+                        if token == self.id:
+                            self._suspended = (session_id, generation)
+                            break
+                    self.id = uuid.uuid4().hex
+                    if self._suspended:
+                        await self._release(client)
             yield
         finally:
+            if entered:
+                self._waiting_depth -= 1
             async with self.lock:
                 if not self.closed:
                     await self._resume(client)
