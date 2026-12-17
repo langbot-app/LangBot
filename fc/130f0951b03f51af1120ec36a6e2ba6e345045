@@ -1,0 +1,72 @@
+plugins/Runner/LocalAgent/tests/test_model_calling.py
+  s_21f71a615feb90::t_a54a383b4c17cf 3-4,6-7,58-90
+plugins/Runner/LocalAgent/pkg/model_calling.py
+  s_21f71a615feb90::t_a54a383b4c17cf 110-122,200-203
+docs/en/insight/troubleshooting.mdx
+  s_21f71a615feb90::t_b2ac2f1207cead 3,6,260-278
+docs/ja/insight/troubleshooting.mdx
+  s_21f71a615feb90::t_d76810f875c8e9 3,6,260-278
+docs/zh/insight/troubleshooting.mdx
+  s_21f71a615feb90::t_563f20132979b9 3,6,260-278
+plugins/Runner/LocalAgent/pkg/agent_core/langbot.py
+  s_21f71a615feb90::t_1a4b64eb9939e3 468,538-567
+plugins/Runner/LocalAgent/pkg/agent_core/loop.py
+  s_21f71a615feb90::t_57e3e0214bb8ed 302-306
+plugins/Runner/LocalAgent/pkg/agent_core/types.py
+  s_21f71a615feb90::t_6d04750b6150e1 158-161
+plugins/Runner/LocalAgent/tests/test_agent_core.py
+  s_21f71a615feb90::t_ab712ca50267a7 1541-1685
+src/langbot/pkg/api/application/execution.py
+  s_21f71a615feb90::t_e311e05ff69521 183-184,192,402-410,707
+src/langbot/pkg/i18n/locales/en_US.json
+  s_21f71a615feb90::t_af6fd2e3ce0bc8 191
+src/langbot/pkg/i18n/locales/es_ES.json
+  s_21f71a615feb90::t_e75671734794d9 191
+src/langbot/pkg/i18n/locales/ja_JP.json
+  s_21f71a615feb90::t_5238355e8fa8f8 191
+src/langbot/pkg/i18n/locales/pt_BR.json
+  s_21f71a615feb90::t_f5ff15aa6b5548 191
+src/langbot/pkg/i18n/locales/ru_RU.json
+  s_21f71a615feb90::t_41e7a9ea53cb6a 191
+src/langbot/pkg/i18n/locales/th_TH.json
+  s_21f71a615feb90::t_501b91309eff1e 191
+src/langbot/pkg/i18n/locales/vi_VN.json
+  s_21f71a615feb90::t_f2cb9469761c75 191
+src/langbot/pkg/i18n/locales/zh_Hans.json
+  s_21f71a615feb90::t_a07fa35b050669 191
+src/langbot/pkg/i18n/locales/zh_Hant.json
+  s_21f71a615feb90::t_165f70e551a968 191
+src/langbot/pkg/pipeline/process/handlers/chat.py
+  s_21f71a615feb90::t_a741a1513480df 3,306-310
+src/langbot/pkg/plugin/handler.py
+  s_21f71a615feb90::t_907d738da7e3d4 55,180-193,1935-1950,2040-2049,2051-2065
+src/langbot/pkg/provider/modelmgr/requesters/litellmchat.py
+  s_21f71a615feb90::t_3f093e16f7913e 1393-1406,1432-1435,1465-1473,1507-1516
+tests/e2e/test_local_agent_content_policy.py
+  s_21f71a615feb90::t_fd925963be0301 1-150
+tests/unit_tests/api/test_execution_application_api.py
+  s_21f71a615feb90::t_6dd012739e1f89 470
+tests/unit_tests/plugin/test_handler_actions.py
+  s_21f71a615feb90::t_72701c9b8d4ef4 1656-1714
+tests/unit_tests/provider/test_litellm_content_policy_errors.py
+  s_21f71a615feb90::t_cecaa8658b4650 1-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fc130f0951b03f51af1120ec36a6e2ba6e345045",
+  "prompts": {},
+  "sessions": {
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a54a383b4c17cf": 5
+  }
+}
