@@ -1736,20 +1736,9 @@ async def test_direct_agent_streams_output_to_the_originating_platform(
         assert adapter.send_message.await_args.args[2][0].text == ('hello world' if completed_message else 'hello')
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('tool_name', ['present_interactive_card', 'event_reply'])
-async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_reply(clean_agent_state, tool_name):
-    from langbot.pkg.agent.runner.host_models import (
-        AgentBinding,
-        AgentEventEnvelope,
-        BindingScope,
-        DeliveryPolicy,
-        ResourcePolicy,
-        StatePolicy,
-    )
-    from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
-    from langbot_plugin.api.entities.builtin.runner.input import AgentInput
-
+def _direct_reply_frames(tool_name):
+    if tool_name is None:
+        return []
     results = []
     if tool_name == 'present_interactive_card':
         results.append({'type': 'message.delta', 'data': {'chunk': {'role': 'assistant', 'content': 'Before'}}})
@@ -1795,16 +1784,38 @@ async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_
                 'data': {'chunk': {'role': 'assistant', 'content': '<think>Checking available tools</think>After'}},
             }
         )
+    return results
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('tool_name', ['present_interactive_card', 'event_reply', None])
+@pytest.mark.parametrize('blocks', [False, True])
+async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_reply(
+    clean_agent_state, tool_name, blocks
+):
+    from langbot.pkg.agent.runner.host_models import (
+        AgentBinding,
+        AgentEventEnvelope,
+        BindingScope,
+        DeliveryPolicy,
+        ResourcePolicy,
+        StatePolicy,
+    )
+    from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
+    from langbot_plugin.api.entities.builtin.runner.input import AgentInput
+
+    results = _direct_reply_frames(tool_name)
+    content = [{'type': 'text', 'text': 'Af'}, {'type': 'text', 'text': 'ter'}] if blocks else 'After'
     results.extend(
         [
-            {'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': 'After'}}},
+            {'type': 'message.completed', 'data': {'message': {'role': 'assistant', 'content': content}}},
             {'type': 'run.completed', 'data': {'finish_reason': 'stop'}},
         ]
     )
     connector = FakePluginConnector(results=results)
     orchestrator = AgentRunOrchestrator(FakeApplication(connector, clean_agent_state), FakeRegistry(make_descriptor()))
     adapter = types.SimpleNamespace(
-        is_stream_output_supported=AsyncMock(return_value=True),
+        is_stream_output_supported=AsyncMock(return_value=tool_name is not None),
         create_message_card=AsyncMock(return_value=True),
         reply_message_chunk=AsyncMock(),
         reply_message=AsyncMock(),
@@ -1857,7 +1868,15 @@ async def test_direct_agent_delivers_text_after_card_without_repeating_explicit_
         )
     ]
 
-    if tool_name == 'present_interactive_card':
+    if tool_name is None:
+        from langbot.pkg.agent.runner.transcript_store import TranscriptStore
+
+        rows, *_ = await TranscriptStore(clean_agent_state).page_transcript(event.conversation_id, limit=10)
+        assert [row['content'] for row in rows if row['role'] == 'assistant'] == ['Af ter' if blocks else 'After']
+        adapter.reply_message.assert_awaited_once()
+        assert str(adapter.reply_message.await_args.kwargs['message']) == 'After'
+        adapter.send_message.assert_not_awaited()
+    elif tool_name == 'present_interactive_card':
         assert adapter.create_message_card.await_count == 2
         chunks = adapter.reply_message_chunk.await_args_list
         assert [call.kwargs['bot_message'].all_content for call in chunks] == [
