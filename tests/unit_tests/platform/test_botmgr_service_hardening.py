@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from langbot.pkg.api.http.context import ExecutionContext
@@ -10,6 +11,7 @@ from langbot.pkg.api.http.service.bot import BotService
 from langbot.pkg.api.http.service.bot_errors import BotApplyError
 from langbot.pkg.core.taskmgr import AsyncTaskManager
 from langbot.pkg.entity.persistence.bot import Bot
+from langbot.pkg.entity.errors.platform import AdapterConfigurationError
 from langbot.pkg.persistence.mgr import PersistenceManager
 from langbot.pkg.platform import botmgr
 from langbot.pkg.workspace.errors import WorkspaceNotFoundError
@@ -193,7 +195,9 @@ async def test_failed_stop_can_be_retried_without_starting_another_listener(serv
 async def test_runtime_failure_redacts_configured_token_from_logs_and_alerts(service):
     config = {'auth': {'token': 'test-value'}, 'encrypt-key': 'test-lark-key', 'EncodingAESKey': 'test-aes-key'}
     adapter = ProbeAdapter(config, None)
-    adapter.run_async.side_effect = ValueError('connection refused for test-value / test-lark-key / test-aes-key')
+    adapter.run_async.side_effect = AdapterConfigurationError(
+        'connection refused for test-value / test-lark-key / test-aes-key'
+    )
     service.ap.platform_mgr.adapter_dict['probe'] = lambda *_args: adapter
     bot_id = await create(service, enabled=True, config=config)
     runtime = await service.ap.platform_mgr.get_bot_by_uuid(OWNER, bot_id)
@@ -210,9 +214,45 @@ async def test_runtime_failure_redacts_configured_token_from_logs_and_alerts(ser
         'bot_offline',
         bot_id,
         'Probe',
-        error_type='ValueError',
+        error_type='AdapterConfigurationError',
         error_message='connection refused for *** / *** / ***',
     )
+
+
+@pytest.mark.parametrize('disable', [False, True])
+async def test_pool_timeout_restarts_unless_disabled(service, disable):
+    adapters = []
+
+    def factory(config, logger):
+        adapter = ProbeAdapter(config, logger)
+        if not adapters:
+            adapter.run_async.side_effect = PoolTimeout('QueuePool checkout timed out')
+        adapters.append(adapter)
+        return adapter
+
+    service.ap.platform_mgr.adapter_dict['probe'] = factory
+    bot_id = await create(service, enabled=True)
+    runtime = await service.ap.platform_mgr.get_bot_by_uuid(OWNER, bot_id)
+    task = runtime.task_wrapper.task
+    async with asyncio.timeout(1):
+        while runtime.adapter_status != 'retrying':
+            await asyncio.sleep(0)
+    service.ap.alert_service.observe_recovery.assert_not_called()
+    await runtime.run()
+    if disable:
+        await asyncio.wait_for(service.update_bot(OWNER, bot_id, {'enable': False}), 1)
+        assert task.cancelled() and len(adapters) == 1
+    else:
+        await asyncio.wait_for(task, 7)
+        assert runtime.adapter_status == 'running'
+        assert runtime.last_adapter_error == 'TimeoutError: QueuePool checkout timed out'
+        assert len(adapters) == 2
+        adapters[1].run_async.assert_awaited_once()
+        service.ap.alert_service.observe_recovery.assert_called_once()
+        logs, _ = await service.list_event_logs(OWNER, bot_id, -1, 10)
+        assert any('Retrying platform adapter' in entry['text'] for entry in logs)
+        assert any('Platform adapter recovered' in entry['text'] for entry in logs)
+    adapters[0].kill.assert_awaited_once()
 
 
 @pytest.mark.parametrize('cleanup_fails', [False, True])

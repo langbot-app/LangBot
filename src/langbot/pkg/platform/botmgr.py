@@ -18,6 +18,7 @@ import functools
 import hashlib
 import json
 import logging
+import random
 import re
 import time
 import traceback
@@ -183,6 +184,8 @@ class RuntimeBot:
         self.enable = bot_entity.enable
         self.adapter = adapter
         self.task_wrapper = None
+        self.adapter_status = None
+        self.last_adapter_error = None
         self.task_context = taskmgr.TaskContext()
         self.logger = logger
         self._shutdown_lock = asyncio.Lock()
@@ -3406,21 +3409,67 @@ class RuntimeBot:
         if self.task_wrapper is not None or self._shutdown_started:
             return
 
+        async def supervise():
+            delay = 5
+            retry = False
+            while self.enable and not self._shutdown_started:
+                try:
+                    if retry:
+                        await asyncio.wait_for(self.adapter.kill(), timeout=15)
+                        self.adapter = self.ap.platform_mgr._create_adapter(self.bot_entity, self.logger)
+                        if hasattr(self.adapter, 'bind_runtime'):
+                            self.adapter.bind_runtime(self)
+                        await self.initialize()
+                    self.task_context.set_current_action('Running...')
+                    listener = asyncio.create_task(self.adapter.run_async())
+                    try:
+                        window = None if getattr(self.adapter, 'startup_returns_when_connected', False) else 30
+                        done, _ = await asyncio.wait({listener}, timeout=window)
+                        if done:
+                            await listener
+                        self.adapter_status = 'running'
+                        self._observe_alert(recovered=True)
+                        if retry:
+                            await self.logger.info('Platform adapter recovered.')
+                        delay = 5
+                        await listener
+                    finally:
+                        if not listener.done():
+                            listener.cancel()
+                            await asyncio.gather(listener, return_exceptions=True)
+                    return
+                except Exception as exc:
+                    message = bot_error_message(exc, self.bot_entity.adapter_config)
+                    self.last_adapter_error = f'{type(exc).__name__}: {message}'
+                    self._observe_alert(error_type=type(exc).__name__, error_message=message)
+                    logging.getLogger(__name__).error(
+                        'Adapter %s failed in workspace %s: %s',
+                        self.bot_entity.uuid,
+                        self.workspace_uuid,
+                        self.last_adapter_error,
+                        exc_info=(RuntimeError, RuntimeError(message), exc.__traceback__),
+                    )
+                    await self.logger.error(f'平台适配器运行出错:\n{self.last_adapter_error}')
+                    if isinstance(exc, platform_errors.AdapterConfigurationError):
+                        self.adapter_status = 'exited_with_error'
+                        self.task_context.set_current_action('Exited with error.')
+                        return
+                    self.adapter_status = 'retrying'
+                    self.task_context.set_current_action('Retrying...')
+                    wait = random.uniform(0.8 * delay, delay)
+                    await self.logger.warning(f'Retrying platform adapter in {wait:.1f}s.')
+                    await asyncio.sleep(wait)
+                    delay = min(300, delay * 2)
+                    retry = True
+
         async def exception_wrapper():
             try:
-                self.task_context.set_current_action('Running...')
-                self._observe_alert(recovered=True)
-                await self.adapter.run_async()
-                self.task_context.set_current_action('Exited.')
+                await supervise()
             except asyncio.CancelledError:
                 self.task_context.set_current_action('Exited.')
                 raise
-            except Exception as e:
-                self.task_context.set_current_action('Exited with error.')
-                message = bot_error_message(e, self.bot_entity.adapter_config)
-                self._observe_alert(error_type=type(e).__name__, error_message=message)
-                await self.logger.error(f'平台适配器运行出错:\n{type(e).__name__}: {message}')
 
+        self.adapter_status = 'running'
         self.task_wrapper = self.ap.task_mgr.create_task(
             exception_wrapper(),
             kind='platform-adapter',
@@ -3446,13 +3495,13 @@ class RuntimeBot:
             for task in tuple(self._waiting_events):
                 task.cancel()
             try:
-                await asyncio.wait_for(self.adapter.kill(), timeout=15)
-            finally:
                 if wrapper is not None:
                     self.ap.task_mgr.cancel_task(wrapper.id)
                     if wrapper.task is not asyncio.current_task():
                         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
                             await asyncio.wait_for(wrapper.task, timeout=5)
+            finally:
+                await asyncio.wait_for(self.adapter.kill(), timeout=15)
             self._shutdown_complete = True
 
 
@@ -3959,16 +4008,7 @@ class PlatformManager:
             )
 
             bot_entity.adapter = canonical_adapter_name(bot_entity.adapter)
-            adapter_inst = self._get_adapter_class(bot_entity.adapter)(
-                bot_entity.adapter_config,
-                logger,
-            )
-            if hasattr(adapter_inst, 'ap'):
-                adapter_inst.ap = self.ap
-
-            # 如果 adapter 支持 set_bot_uuid 方法，设置 bot_uuid（用于统一 webhook）
-            if hasattr(adapter_inst, 'set_bot_uuid'):
-                adapter_inst.set_bot_uuid(bot_entity.uuid)
+            adapter_inst = self._create_adapter(bot_entity, logger)
 
             runtime_bot = RuntimeBot(
                 ap=self.ap,
@@ -4070,6 +4110,17 @@ class PlatformManager:
                 if bot.enable:
                     await bot.shutdown()
                 self._pop_runtime_bot(key)
+
+    def _create_adapter(self, bot_entity, logger):
+        adapter_class = self._get_adapter_class(bot_entity.adapter)
+        if bot_entity.uuid == constants.WEBSOCKET_PROXY_BOT_UUID:
+            return adapter_class(bot_entity.adapter_config, logger, ap=self.ap)
+        adapter = adapter_class(bot_entity.adapter_config, logger)
+        if hasattr(adapter, 'ap'):
+            adapter.ap = self.ap
+        if hasattr(adapter, 'set_bot_uuid'):
+            adapter.set_bot_uuid(bot_entity.uuid)
+        return adapter
 
     def _get_adapter_class(self, name: str) -> type[abstract_platform_adapter.AbstractMessagePlatformAdapter]:
         name = canonical_adapter_name(name)
