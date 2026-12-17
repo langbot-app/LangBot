@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import os
 from contextlib import asynccontextmanager
@@ -15,7 +16,7 @@ from langbot.pkg.entity.persistence.operation_log import WorkspaceOperationLog
 from langbot.pkg.entity.persistence.plugin import PluginSetting
 from langbot.pkg.entity.persistence.user import User
 from langbot.pkg.entity.persistence.metadata import WorkspaceMetadata
-from langbot.pkg.persistence.plugin_idle import touch
+from langbot.pkg.persistence.plugin_idle import RESTORING_PREFIX, touch
 from langbot.pkg.entity.persistence.workspace import Workspace, WorkspaceMessageUsageDaily
 from langbot.pkg.plugin import tombstone
 from langbot.pkg.operation_trace.service import WorkspaceSettingsService
@@ -113,6 +114,11 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
         assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
         async with transaction(scope) as uow:
             await touch(uow, scope, old, throttle=False)
+            # A crashed restore must not defer cleanup indefinitely.
+            uow.session.add(
+                WorkspaceMetadata(workspace_uuid=scope, key=RESTORING_PREFIX + 'abandoned', value=old.isoformat())
+            )
+        assert await tombstone.sweep_one(app, execution, dry_run=True) == 2
         assert await tombstone.sweep_one(app, execution, dry_run=False) == 2
         assert await tombstone.tombstoned_count(app, scope) == 2
         before = tombstone.stats_snapshot(app)
@@ -122,10 +128,40 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
         app.instance_config.data['system'] = {'limitation': {'max_extensions': 1}}
         with pytest.raises(ValueError, match='Maximum number'):
             await tombstone.restore(app, execution)
-        await tombstone.restore(app, execution, ('test', 'dedicated'))
+
+        async def assert_no_guard():
+            async with sessions.begin() as session:
+                keys = (await session.scalars(sa.select(WorkspaceMetadata.key))).all()
+                assert not any(key.startswith(RESTORING_PREFIX) for key in keys)
+
+        await assert_no_guard()
+        app.plugin_connector._wait_for_installed_plugin_ready.side_effect = asyncio.CancelledError()
+        with pytest.raises(asyncio.CancelledError):
+            await tombstone.restore(app, execution, ('test', 'dedicated'))
+        assert await tombstone.tombstoned_count(app, scope) == 2
+        assert (await tombstone.info(app, scope))['policy']['last_active_at'] == old.isoformat() + 'Z'
+        await assert_no_guard()
         limits['plugins.max'] = 2
         app.instance_config.data['system']['limitation'].clear()
+
+        # An overlapping failed restore must not clear the first task's
+        # protection or reset the idle clock while the first task is waiting.
+        async def sweep_during_restore(author, name, _context):
+            if name == 'shared':
+                raise RuntimeError('startup failed')
+            with pytest.raises(RuntimeError, match='startup failed'):
+                await tombstone.restore(app, execution, (author, 'shared'))
+            assert (await tombstone.info(app, scope))['policy']['last_active_at'] == old.isoformat() + 'Z'
+            assert await tombstone.sweep_one(app, execution, dry_run=True) == 0
+            assert await tombstone.sweep_one(app, execution, dry_run=False) == 0
+
+        app.plugin_connector._wait_for_installed_plugin_ready.side_effect = sweep_during_restore
+        await tombstone.restore(app, execution, ('test', 'dedicated'))
+        await assert_no_guard()
+        assert await tombstone.tombstoned_count(app, scope) == 1
+        app.plugin_connector._wait_for_installed_plugin_ready.side_effect = None
         await tombstone.restore(app, execution)
+        await assert_no_guard()
         after = tombstone.stats_snapshot(app)
         assert after['enabled'] is True and after['sweep_interval_seconds'] == tombstone.SWEEP_INTERVAL_SECONDS
         assert after['restore_rejected'] - before['restore_rejected'] == 1
@@ -138,7 +174,8 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
             assert (await session.scalars(sa.select(BinaryStorage.value))).one() == b'saved'
             assert (await session.scalars(sa.select(WorkspaceOperationLog.principal_type))).one() == 'system'
             for row in await session.scalars(sa.select(PluginSetting)):
-                assert row.tombstoned_at is None and row.enabled and row.runtime_revision == 3
+                # One failed or cancelled attempt (+2), then a successful restore.
+                assert row.tombstoned_at is None and row.enabled and row.runtime_revision == 5
                 assert row.config == {'answer': 42} and row.permission_grants == {'storage': True}
                 assert row.artifact_digest == 'a' * 64
     finally:
@@ -147,8 +184,6 @@ async def test_idle_workspace_round_trip(tmp_path, mode, postgres):
 
 @pytest.mark.asyncio
 async def test_sweep_loop_records_last_sweep(monkeypatch):
-    import asyncio
-
     bindings = ['ws-a', 'ws-b', 'ws-c']
     results = {'ws-a': (2, 2), 'ws-b': (0, 1), 'ws-c': RuntimeError('boom')}
 

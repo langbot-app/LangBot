@@ -7,6 +7,7 @@ from .dialect import upsert_insert
 
 ACTIVITY = 'plugins.idle.last_inbound_at'
 RESTORED = 'plugins.idle.last_restored_at'
+RESTORING_PREFIX = 'plugins.idle.restoring.'
 NOTICE = 'plugins.idle.notice_at'
 
 
@@ -26,3 +27,24 @@ async def active_at(uow, scope, *, lock=False):
     query = sa.select(Metadata.value).where(Metadata.workspace_uuid == scope, Metadata.key == ACTIVITY)
     value = (await uow.execute(query.with_for_update() if lock else query)).scalar_one_or_none()
     return datetime.datetime.fromisoformat(value) if value else None
+
+
+async def sweep_blocked(uow, scope, *, last_active, now, dry_run):
+    """Check for a racing restore or new activity after selecting the sweep candidates."""
+    rows = await uow.execute(
+        sa.select(Metadata.key, Metadata.value).where(
+            Metadata.workspace_uuid == scope,
+            sa.or_(Metadata.key.in_((ACTIVITY, RESTORED)), Metadata.key.startswith(RESTORING_PREFIX)),
+        )
+    )
+    expired = []
+    for key, value in rows:
+        if key.startswith(RESTORING_PREFIX):
+            if datetime.datetime.fromisoformat(value) > now:
+                return True
+            expired.append(key)
+        elif datetime.datetime.fromisoformat(value) > last_active:
+            return True
+    if expired and not dry_run:
+        await uow.execute(sa.delete(Metadata).where(Metadata.workspace_uuid == scope, Metadata.key.in_(expired)))
+    return False

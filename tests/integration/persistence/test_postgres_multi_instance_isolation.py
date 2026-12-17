@@ -491,7 +491,15 @@ async def test_plugin_tombstones_remain_tenant_scoped(manager_pair):
     async with other.tenant_uow(WORKSPACE_A) as uow:
         assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() is not None
         assert await active_at(uow, WORKSPACE_A) == timestamp
+
+    async def sweep_from_other_core(*args):
+        scanner = SimpleNamespace(**vars(app))
+        scanner.persistence_mgr = other
+        assert await tombstone.sweep_one(scanner, execution, dry_run=False) == 0
+
+    app.plugin_connector._wait_for_installed_plugin_ready.side_effect = sweep_from_other_core
     await tombstone.restore(app, execution)
+    app.plugin_connector._wait_for_installed_plugin_ready.assert_awaited_once()
     assert await tombstone.sweep_one(app, execution, dry_run=True) == 0
     async with other.tenant_uow(WORKSPACE_A) as uow:
         assert (await uow.execute(sa.select(PluginSetting.tombstoned_at))).scalar_one() is None

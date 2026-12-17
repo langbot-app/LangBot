@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import json
+import uuid
 from urllib.parse import urlencode
 
 import sqlalchemy as sa
@@ -9,7 +10,7 @@ from ..entity.persistence.mcp import MCPServer
 from ..entity.persistence.operation_log import WorkspaceOperationLog
 from ..entity.persistence.plugin import PluginSetting as Setting
 from ..entity.persistence.workspace import Workspace
-from ..persistence.plugin_idle import NOTICE, RESTORED, active_at
+from ..persistence.plugin_idle import NOTICE, RESTORED, RESTORING_PREFIX, active_at, sweep_blocked
 from ..workspace.errors import ExtensionLimitReachedError
 from ..persistence.workspace_metadata import (
     delete_workspace_metadata,
@@ -135,6 +136,8 @@ async def sweep_one(ap, execution, *, dry_run):
         if not current or current[2] > now:
             return 0
         if dry_run:
+            if await sweep_blocked(uow, scope, last_active=current[1], now=now, dry_run=True):
+                return 0
             return (
                 await uow.execute(
                     sa.select(sa.func.count())
@@ -149,7 +152,7 @@ async def sweep_one(ap, execution, *, dry_run):
                 .with_for_update()
             )
         ).all()
-        if not rows:
+        if not rows or await sweep_blocked(uow, scope, last_active=current[1], now=now, dry_run=False):
             return 0
         for row in rows:
             row.tombstoned_at, row.tombstone_reason, row.tombstone_idle_days = now, 'workspace_idle', current[0]
@@ -289,6 +292,15 @@ async def _restore(ap, execution, target=None):
             row.runtime_revision += 1
         if not restoring:
             return 0
+        # Publish the guard with the installations. A sweep may run while
+        # Runtime starts them, before a successful restore resets the clock.
+        # Independent keys protect overlapping restores; a crashed Core can
+        # defer cleanup for at most one sweep interval.
+        guard = RESTORING_PREFIX + uuid.uuid4().hex
+        expires = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) + datetime.timedelta(
+            seconds=SWEEP_INTERVAL_SECONDS
+        )
+        await upsert_workspace_metadata(uow, scope, guard, expires.isoformat())
         if not any(row.tombstoned_at for row in rows):
             await delete_workspace_metadata(uow, scope, [NOTICE])
     try:
@@ -296,9 +308,10 @@ async def _restore(ap, execution, target=None):
         for _, _, author, name, enabled, *_ in restoring:
             if enabled:
                 await ap.plugin_connector._wait_for_installed_plugin_ready(author, name, None)
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         async with ap.persistence_mgr.tenant_uow(scope) as uow:
             await workspace_row(uow, scope)
+            await delete_workspace_metadata(uow, scope, [guard])
             for installation, revision, _, _, _, timestamp, reason, days in restoring:
                 result = await uow.execute(
                     sa.update(Setting)
@@ -320,6 +333,7 @@ async def _restore(ap, execution, target=None):
         await ap.plugin_connector._synchronize_workspace(execution)
         raise
     async with ap.persistence_mgr.tenant_uow(scope) as uow:
+        await delete_workspace_metadata(uow, scope, [guard])
         await upsert_workspace_metadata(
             uow, scope, RESTORED, datetime.datetime.now(datetime.UTC).replace(tzinfo=None).isoformat()
         )
