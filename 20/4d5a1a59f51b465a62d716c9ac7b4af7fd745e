@@ -1,0 +1,42 @@
+src/langbot/pkg/persistence/plugin_idle.py
+  s_21f71a615feb90::t_bfe50c4e734dd6 32-39,57-64
+tests/integration/plugin/test_tombstone.py
+  s_21f71a615feb90::t_5290bea6a159cc 211-212,219,246,248
+  s_21f71a615feb90::t_aa653bfa9dd8a7 25-26,101-111,191-210,213-218,220-245,247,249
+tests/integration/persistence/test_postgres_multi_instance_isolation.py
+  s_21f71a615feb90::t_288cf9c9f729bb 509-535
+  s_1dadf978820c0e::t_a8d6cd605c6045 508
+src/langbot/pkg/plugin/tombstone.py
+  s_21f71a615feb90::t_0aca98bc01f007 13,23,251-266,317,321-338,359-364
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "204d5a1a59f51b465a62d716c9ac7b4af7fd745e",
+  "prompts": {},
+  "sessions": {
+    "s_1dadf978820c0e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a28329-a5cc-7982-b8a8-d6135695425f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    },
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0aca98bc01f007": 5,
+    "t_288cf9c9f729bb": 5,
+    "t_5290bea6a159cc": 5,
+    "t_aa653bfa9dd8a7": 5,
+    "t_bfe50c4e734dd6": 5
+  }
+}
