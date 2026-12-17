@@ -188,6 +188,7 @@
   "Only a member can confirm plugin permissions": "Somente um membro pode confirmar as permissões do plugin",
   "The plugin is already installed; a member must upgrade or reinstall it": "O plugin já está instalado; um membro precisa atualizá-lo ou reinstalá-lo",
   "Insufficient balance or quota for this model. Please top up and try again.": "Saldo ou cota insuficiente para este modelo. Adicione créditos e tente novamente.",
+  "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new.": "A revisão de conteúdo do provedor do modelo bloqueou esta entrada. Reformule e tente novamente, ou inicie uma nova conversa com /new.",
   "No API key is configured for this model provider": "Nenhuma chave de API está configurada para este provedor de modelos",
   "This item is still used by the event bindings of these bots: {bots}. Change those bindings first, then delete it.": "Este item ainda é usado pelos vínculos de eventos destes bots: {bots}. Altere esses vínculos primeiro e depois exclua-o.",
   "Artifact operations require an account or API key": "Operações com artefatos exigem uma conta ou chave de API",

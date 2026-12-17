@@ -467,7 +467,7 @@ async def test_box_export_preserves_structured_failure(host, monkeypatch):
 @pytest.mark.parametrize(
     'action,code,status,message',
     [
-        ('export_box_files', 'invalid_output', 500, 'Invalid Box export error details'),
+        ('export_box_files', 'invalid_output', 500, 'Invalid execution error details'),
         ('steering_pull', 'application_error', 400, 'failed'),
     ],
 )

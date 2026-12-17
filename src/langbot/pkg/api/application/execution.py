@@ -180,7 +180,8 @@ class ExecutionCallToolInput(_HostInput):
         return data
 
 
-def _box_export_error(data: dict) -> dict | None:
+def _agent_api_error(data: dict) -> dict | None:
+    """Forward a structured AgentAPIError so Runners can act on its stable code."""
     from langbot_plugin.api.entities.builtin.runner.errors import AgentAPIError
 
     if 'error' not in data:
@@ -188,7 +189,7 @@ def _box_export_error(data: dict) -> dict | None:
     try:
         return {'error': AgentAPIError.model_validate(data['error']).model_dump(mode='json')}
     except ValidationError:
-        _fail('invalid_output', 'Invalid Box export error details', 500)
+        _fail('invalid_output', 'Invalid execution error details', 500)
 
 
 _runner_admin = partial(ExecutionOperation, scope='runner_admin', allow_persistent_authorization=True)
@@ -398,9 +399,16 @@ EXECUTION_OPERATIONS = (
     ExecutionOperation('get_llm_models', Empty, _output('ExecutionModelsOutput', llm_models=(list[str], ...))),
     ExecutionOperation('count_tokens', CountTokens, TokensOutput, 'plugin_or_run'),
     ExecutionOperation(
-        'invoke_llm', ModelCall, _output('ExecutionModelOutput', message=(Object, ...)), 'plugin_or_run', True
+        'invoke_llm',
+        ModelCall,
+        _output('ExecutionModelOutput', message=(Object, ...)),
+        'plugin_or_run',
+        True,
+        error_details=_agent_api_error,
     ),
-    ExecutionOperation('invoke_llm_stream', ModelCall, StreamOutput, 'plugin_or_run', True, True),
+    ExecutionOperation(
+        'invoke_llm_stream', ModelCall, StreamOutput, 'plugin_or_run', True, True, error_details=_agent_api_error
+    ),
     ExecutionOperation('call_tool', ExecutionCallToolInput, ToolOutput, 'plugin_or_run', True),
     ExecutionOperation(
         'get_tool_detail',
@@ -696,7 +704,7 @@ EXECUTION_OPERATIONS = (
         ItemsOutput,
         'run',
         True,
-        error_details=_box_export_error,
+        error_details=_agent_api_error,
     ),
     ExecutionOperation(
         'register_run_output',
