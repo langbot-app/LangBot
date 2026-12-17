@@ -99,7 +99,11 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   const compareRegions = (left: string, right: string) => {
     const leftRegion = region.get(left)!;
     const rightRegion = region.get(right)!;
-    for (let index = 0; index < Math.min(leftRegion.length, rightRegion.length); index += 1)
+    for (
+      let index = 0;
+      index < Math.min(leftRegion.length, rightRegion.length);
+      index += 1
+    )
       if (leftRegion[index] !== rightRegion[index])
         return leftRegion[index] - rightRegion[index];
     return leftRegion.length - rightRegion.length;

@@ -306,7 +306,9 @@ test('layout keeps nested branch groups contiguous without widening their gaps',
   );
   assert.equal(Math.abs(x['left-a'] - x['left-b']), NODE_WIDTH + 56);
   assert.equal(Math.abs(x['right-a'] - x['right-b']), NODE_WIDTH + 56);
-  assert.ok(Math.max(x['left-a'], x['left-b']) < Math.min(x['right-a'], x['right-b']));
+  assert.ok(
+    Math.max(x['left-a'], x['left-b']) < Math.min(x['right-a'], x['right-b']),
+  );
 });
 
 /** Cards of a column, and a wire between two of them. */
