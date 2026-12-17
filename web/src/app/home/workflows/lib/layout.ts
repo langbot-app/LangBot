@@ -34,6 +34,10 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
     parents.get(edge.to)!.push(edge.from);
     children.get(edge.from)!.push(edge.to);
   }
+  ids.forEach((id) => {
+    parents.set(id, [...new Set(parents.get(id)!)]);
+    children.set(id, [...new Set(children.get(id)!)]);
+  });
 
   // Longest-path ranks keep every edge moving down while sharing rows where
   // possible, instead of reserving an entire subtree-width for each branch.
@@ -48,10 +52,28 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
       if (indegree.get(child) === 0) queue.push(child);
     }
   }
+  const topologicalOrder = queue.slice();
   // Keep malformed cyclic imports deterministic; editable graphs are acyclic.
   ids.forEach((id, index) => {
-    if (indegree.get(id)! > 0) rank.set(id, index + 1);
+    if (indegree.get(id)! > 0) {
+      rank.set(id, index + 1);
+      topologicalOrder.push(id);
+    }
   });
+
+  // Keep each start and the first set of forked branches in its own region.
+  const region = new Map<string, number>();
+  let nextRegion = 0;
+  for (const id of topologicalOrder) {
+    if (!parents.get(id)!.length) region.set(id, nextRegion++);
+    if (!region.has(id)) region.set(id, nextRegion++);
+    const childrenOfNode = children.get(id)!;
+    const forks = childrenOfNode.length > 1;
+    for (const child of childrenOfNode) {
+      if (region.has(child)) continue;
+      region.set(child, forks ? nextRegion++ : region.get(id)!);
+    }
+  }
 
   const maxRank = Math.max(0, ...rank.values());
   const layers = Array.from({ length: maxRank + 1 }, () => [] as string[]);
@@ -79,6 +101,8 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
         layers[layerNumber].map((id, index) => [id, index]),
       );
       layers[layerNumber].sort((left, right) => {
+        if (region.get(left) !== region.get(right))
+          return region.get(left)! - region.get(right)!;
         const average = (id: string) => {
           const peers = neighbors(id, adjacent);
           return peers.length
@@ -100,8 +124,13 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   let top = 0;
   for (let layerNumber = 0; layerNumber <= maxRank; layerNumber += 1) {
     const layer = layers[layerNumber];
-    const rowWidth =
-      layer.length * NODE_WIDTH + Math.max(0, layer.length - 1) * gapX;
+    const regionGap = layer.length <= 16 ? Math.round(gapX / 2) : 0;
+    const gaps = layer.slice(1).reduce(
+      (count, id, index) =>
+        count + gapX + (region.get(id) !== region.get(layer[index]) ? regionGap : 0),
+      0,
+    );
+    const rowWidth = layer.length * NODE_WIDTH + gaps;
     const parentCenters = layer.flatMap((id) =>
       parents.get(id)!.map((parent) => x.get(parent)! + NODE_WIDTH / 2),
     );
@@ -111,10 +140,13 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
       : rowWidth / 2;
     let left = center - rowWidth / 2;
     const rowHeight = Math.max(0, ...layer.map(height));
-    for (const id of layer) {
+    for (let index = 0; index < layer.length; index += 1) {
+      const id = layer[index];
       x.set(id, left);
       y.set(id, top);
       left += NODE_WIDTH + gapX;
+      const next = layer[index + 1];
+      if (next && region.get(next) !== region.get(id)) left += regionGap;
     }
     top += rowHeight + gapY;
   }

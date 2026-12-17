@@ -257,6 +257,26 @@ test('layout keeps clear gutters between nodes in large workflows', () => {
   assert.equal(xs[1] - xs[0], NODE_WIDTH + 40);
 });
 
+test('layout separates first-level branch regions', () => {
+  const nodes = [
+    start('root', { type: 'message' }),
+    step('left', 'reply', { text: 'left' }),
+    step('right', 'reply', { text: 'right' }),
+  ];
+  const placed = layout({
+    nodes,
+    edges: [
+      { from: 'root', to: 'left', branch: 'left' },
+      { from: 'root', to: 'right', branch: 'right' },
+    ],
+  });
+  const xs = placed.nodes
+    .slice(1)
+    .map((node) => node.position.x)
+    .sort((left, right) => left - right);
+  assert.equal(xs[1] - xs[0], NODE_WIDTH + 56 + 28);
+});
+
 /** Cards of a column, and a wire between two of them. */
 const column = (tops, x = 0, height = 120) =>
   tops.map((top) => ({ left: x, right: x + 264, top, bottom: top + height }));
