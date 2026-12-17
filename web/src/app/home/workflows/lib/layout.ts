@@ -125,11 +125,15 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   for (let layerNumber = 0; layerNumber <= maxRank; layerNumber += 1) {
     const layer = layers[layerNumber];
     const regionGap = layer.length <= 16 ? Math.round(gapX / 2) : 0;
-    const gaps = layer.slice(1).reduce(
-      (count, id, index) =>
-        count + gapX + (region.get(id) !== region.get(layer[index]) ? regionGap : 0),
-      0,
-    );
+    const gaps = layer
+      .slice(1)
+      .reduce(
+        (count, id, index) =>
+          count +
+          gapX +
+          (region.get(id) !== region.get(layer[index]) ? regionGap : 0),
+        0,
+      );
     const rowWidth = layer.length * NODE_WIDTH + gaps;
     const parentCenters = layer.flatMap((id) =>
       parents.get(id)!.map((parent) => x.get(parent)! + NODE_WIDTH / 2),
