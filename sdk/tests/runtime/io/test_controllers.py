@@ -577,7 +577,7 @@ async def test_websocket_server_controller_wraps_new_connections():
 
 
 @pytest.mark.asyncio
-async def test_websocket_server_ignores_bare_tcp_probe_but_logs_bad_handshake():
+async def test_websocket_server_ignores_bare_tcp_probe():
     # A Kubernetes tcpSocket readiness probe (connect, then close) used to log
     # "opening handshake failed" with a traceback every five seconds.
     import socket
@@ -586,53 +586,75 @@ async def test_websocket_server_ignores_bare_tcp_probe_but_logs_bad_handshake():
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
 
-    controller = ws_server.WebSocketServerController(port=port, host="127.0.0.1")
-    server_task = asyncio.create_task(controller.run(MagicMock()))
-
-    async def connect():
-        for _ in range(100):
-            try:
-                return await asyncio.open_connection("127.0.0.1", port)
-            except OSError:
-                await asyncio.sleep(0.02)
-        raise AssertionError("server did not start")
-
     records: list[logging.LogRecord] = []
 
     class _Collect(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
             records.append(record)
 
-    def handshake_errors():
-        return [
-            record
-            for record in records
-            if record.getMessage() == "opening handshake failed"
-        ]
-
-    # Attach to the logger itself: other suites may stop propagation to root.
+    controller = ws_server.WebSocketServerController(port=port, host="127.0.0.1")
     handler = _Collect(level=logging.WARNING)
     ws_server.protocol_logger.addHandler(handler)
+    # Earlier suites may disable logging globally; the check must not pass vacuously.
+    previous_disable = logging.root.manager.disable
+    logging.disable(logging.NOTSET)
+    assert ws_server.protocol_logger.isEnabledFor(logging.ERROR)
+    server_task = asyncio.create_task(controller.run(MagicMock()))
     try:
-        _, writer = await connect()
+        for _ in range(100):
+            try:
+                _, writer = await asyncio.open_connection("127.0.0.1", port)
+                break
+            except OSError:
+                await asyncio.sleep(0.02)
+        else:
+            raise AssertionError("server did not start")
         writer.close()
         await writer.wait_closed()
         await asyncio.sleep(0.2)
-        assert handshake_errors() == []
-
-        reader, writer = await connect()
-        writer.write(b"not http\r\n\r\n")
-        await writer.drain()
-        await reader.read()
-        writer.close()
-        await writer.wait_closed()
-        for _ in range(50):
-            if handshake_errors():
-                break
-            await asyncio.sleep(0.02)
-        assert len(handshake_errors()) == 1
+        assert [
+            r for r in records if r.getMessage() == "opening handshake failed"
+        ] == []
     finally:
         ws_server.protocol_logger.removeHandler(handler)
+        logging.disable(previous_disable)
         server_task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await server_task
+
+
+def _handshake_record(exc: BaseException) -> logging.LogRecord:
+    return logging.LogRecord(
+        ws_server.protocol_logger.name,
+        logging.ERROR,
+        __file__,
+        1,
+        "opening handshake failed",
+        None,
+        (type(exc), exc, None),
+    )
+
+
+def test_probe_filter_keeps_malformed_and_partial_handshakes():
+    import websockets
+
+    probe_filter = ws_server._BareTcpProbeFilter()
+
+    def invalid(cause: BaseException) -> BaseException:
+        exc = websockets.exceptions.InvalidMessage(
+            "did not receive a valid HTTP request"
+        )
+        exc.__cause__ = cause
+        return exc
+
+    bare = EOFError("connection closed while reading HTTP request line")
+    bare.__cause__ = EOFError("stream ends after 0 bytes, before end of line")
+    assert not probe_filter.filter(_handshake_record(invalid(bare)))
+
+    partial = EOFError("connection closed while reading HTTP request line")
+    partial.__cause__ = EOFError("stream ends after 7 bytes, before end of line")
+    assert probe_filter.filter(_handshake_record(invalid(partial)))
+    assert probe_filter.filter(
+        _handshake_record(invalid(ValueError("invalid HTTP request line")))
+    )
+    assert probe_filter.filter(_handshake_record(TimeoutError()))
