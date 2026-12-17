@@ -83,113 +83,93 @@ class SpeechRecognitionStage(stage.PipelineStage):
             return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
 
         query.variables['_input_was_voice'] = True
-        primary_voice = voice_components[0]
-
         max_duration = config.get('max-duration', 60)
-        if primary_voice.length and primary_voice.length > max_duration:
-            self.ap.logger.info(
-                f'Voice message duration ({primary_voice.length}s) exceeds max-duration ({max_duration}s).'
-            )
-            if config.get('on-failure', 'notify') == 'notify':
-                notice = pipeline_notice(
-                    query,
-                    'voice-duration-exceeded-hint',
-                    'Voice message exceeds maximum duration.',
+        notify = config.get('on-failure', 'notify') == 'notify'
+        asr_model = None
+        transcripts: list[str | None] = []
+
+        for voice in voice_components:
+            if voice.length and voice.length > max_duration:
+                self.ap.logger.info(f'Voice message duration ({voice.length}s) exceeds max-duration ({max_duration}s).')
+                if notify:
+                    return self._failure(query, too_long=True)
+                transcripts.append(None)
+                continue
+
+            try:
+                audio, source_format = await audio_utils.extract_voice_bytes(voice)
+                target_format = source_format if source_format in ('wav', 'mp3', 'ogg', 'm4a', 'flac') else 'wav'
+                if source_format != target_format and audio_utils.is_ffmpeg_available():
+                    audio = await audio_utils.transcode_audio(audio, target_format, source_format)
+            except Exception as exc:
+                self.ap.logger.error(f'Failed to extract or transcode voice bytes: {exc}')
+                if notify:
+                    return self._failure(query)
+                transcripts.append(None)
+                continue
+
+            if asr_model is None:
+                execution_context = get_query_execution_context(query)
+                asr_model = await self.ap.model_mgr.get_asr_model_by_uuid(execution_context, model_uuid)
+                if asr_model is None:
+                    self.ap.logger.error(f'ASR model {model_uuid} not found.')
+                    if notify:
+                        return self._failure(query)
+                    return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
+
+            try:
+                transcript = await asr_model.provider.invoke_asr(
+                    model=asr_model,
+                    audio=audio,
+                    mime=f'audio/{target_format}',
+                    execution_context=asr_model.execution_context,
                 )
-                return entities.StageProcessResult(
-                    result_type=entities.ResultType.INTERRUPT,
-                    new_query=query,
-                    user_notice=notice,
-                )
+                transcripts.append((transcript or '').strip())
+            except Exception as exc:
+                self.ap.logger.error(f'ASR model invocation failed: {exc}')
+                if notify:
+                    return self._failure(query)
+                transcripts.append(None)
+
+        # Commit changes only after the entire message has passed the notification policy.
+        successful = [text for text in transcripts if text is not None]
+        if not successful:
             return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
-
-        try:
-            raw_bytes, source_format = await audio_utils.extract_voice_bytes(primary_voice)
-            audio_bytes = raw_bytes
-            target_format = source_format if source_format in ('wav', 'mp3', 'ogg', 'm4a', 'flac') else 'wav'
-            if source_format != target_format and audio_utils.is_ffmpeg_available():
-                audio_bytes = await audio_utils.transcode_audio(raw_bytes, target_format, source_format)
-        except Exception as exc:
-            self.ap.logger.error(f'Failed to extract or transcode voice bytes: {exc}')
-            if config.get('on-failure', 'notify') == 'notify':
-                notice = pipeline_notice(
-                    query,
-                    'voice-transcribe-failed-hint',
-                    'Voice transcription failed.',
-                )
-                return entities.StageProcessResult(
-                    result_type=entities.ResultType.INTERRUPT,
-                    new_query=query,
-                    user_notice=notice,
-                )
-            return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
-
-        execution_context = get_query_execution_context(query)
-        asr_model = await self.ap.model_mgr.get_asr_model_by_uuid(execution_context, model_uuid)
-        if asr_model is None:
-            self.ap.logger.error(f'ASR model {model_uuid} not found.')
-            if config.get('on-failure', 'notify') == 'notify':
-                notice = pipeline_notice(
-                    query,
-                    'voice-transcribe-failed-hint',
-                    'Voice transcription failed.',
-                )
-                return entities.StageProcessResult(
-                    result_type=entities.ResultType.INTERRUPT,
-                    new_query=query,
-                    user_notice=notice,
-                )
-            return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
-
-        try:
-            transcript = await asr_model.provider.invoke_asr(
-                model=asr_model,
-                audio=audio_bytes,
-                mime=f'audio/{target_format}',
-                execution_context=asr_model.execution_context,
-            )
-            transcript = (transcript or '').strip()
-        except Exception as exc:
-            self.ap.logger.error(f'ASR model invocation failed: {exc}')
-            if config.get('on-failure', 'notify') == 'notify':
-                notice = pipeline_notice(
-                    query,
-                    'voice-transcribe-failed-hint',
-                    'Voice transcription failed.',
-                )
-                return entities.StageProcessResult(
-                    result_type=entities.ResultType.INTERRUPT,
-                    new_query=query,
-                    user_notice=notice,
-                )
-            return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
-
-        query.variables['voice_transcript'] = transcript
-
+        query.variables['voice_transcript'] = '\n'.join(successful)
         keep_original = config.get('keep-original-voice', False)
-        new_chain = []
-        for comp in query.message_chain:
-            if isinstance(comp, platform_message.Voice):
-                if keep_original:
-                    new_chain.append(comp)
-                new_chain.append(platform_message.Plain(text=transcript))
-            else:
-                new_chain.append(comp)
-        query.message_chain = platform_message.MessageChain(new_chain)
 
+        def replace_voices(chain):
+            texts = iter(transcripts)
+            updated = []
+            for comp in chain:
+                if not isinstance(comp, platform_message.Voice):
+                    updated.append(comp)
+                    continue
+                text = next(texts)
+                if keep_original or text is None:
+                    updated.append(comp)
+                if text is not None:
+                    updated.append(platform_message.Plain(text=text))
+            return platform_message.MessageChain(updated)
+
+        query.message_chain = replace_voices(query.message_chain)
         quote = getattr(query, 'quote', None)
         if quote and getattr(quote, 'origin', None):
-            new_origin = []
-            for comp in quote.origin:
-                if isinstance(comp, platform_message.Voice):
-                    if keep_original:
-                        new_origin.append(comp)
-                    new_origin.append(platform_message.Plain(text=transcript))
-                else:
-                    new_origin.append(comp)
-            quote.origin = platform_message.MessageChain(new_origin)
+            quoted_voices = [comp for comp in quote.origin if isinstance(comp, platform_message.Voice)]
+            if quoted_voices == voice_components:
+                quote.origin = replace_voices(quote.origin)
 
         return entities.StageProcessResult(result_type=entities.ResultType.CONTINUE, new_query=query)
+
+    @staticmethod
+    def _failure(query: pipeline_query.Query, *, too_long: bool = False) -> entities.StageProcessResult:
+        if too_long:
+            notice = pipeline_notice(query, 'voice-duration-exceeded-hint', 'Voice message exceeds maximum duration.')
+        else:
+            notice = pipeline_notice(query, 'voice-transcribe-failed-hint', 'Voice transcription failed.')
+        return entities.StageProcessResult(
+            result_type=entities.ResultType.INTERRUPT, new_query=query, user_notice=notice
+        )
 
 
 @stage.stage_class('TextToSpeechStage')

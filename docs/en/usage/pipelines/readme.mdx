@@ -93,6 +93,8 @@ On the LangBot Space templates page, a prompt's **Use** button opens your LangBo
 
 ## Other Configurations
 
+With speech recognition enabled, each recording in a message is transcribed in order. The duration limit applies to each recording. **Keep Original Voice** places each recording before its transcript. If a recording is too long or transcription fails, **Notify User** stops processing the message without replacing any recordings. **Ignore** keeps the affected recording and continues with the others.
+
 If a Chat's Runner plugin is still starting, LangBot waits up to 30 seconds for that installed, enabled plugin before reporting it unavailable. This does not install plugins or confirm permissions automatically. If the Runner is missing, open **Plugins** in the same Workspace to check installation, enablement and permission confirmation. For failed downloads, dependencies or initialization, inspect the installation task and Plugin Runtime logs, resolve the cause and retry. If the plugin is running but the selected Runner is absent, check the plugin version and select an available Runner in the Chat's AI settings. The monitoring error includes the failure details.
 
 Please refer to the descriptions in the configuration form.
