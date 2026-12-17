@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_e
 
 from langbot.pkg.persistence.write_admission import (
     PersistenceWriteTimeoutError,
+    _keep_aiosqlite_connection_on_cancel,
     _write_timer,
     enable_sqlite_write_queue,
     persistence_write_deadline,
@@ -308,10 +309,27 @@ async def test_cold_scope_registration_reuses_monitoring_admission(engine):
                 pytest.fail('outer slot was released')
 
 
-async def test_cancelling_active_driver_call_retains_memory_checkout():
+@pytest.mark.parametrize('stale_engine_key', [False, True])
+async def test_cancelling_active_driver_call_retains_memory_checkout(monkeypatch, stale_engine_key):
     import threading
 
     memory = create_async_engine('sqlite+aiosqlite:///:memory:')
+    if stale_engine_key:
+        # Simulate reuse of a disposed Engine's id while its dialect still
+        # owns the old listener. Leave the new dialect and real dispatch intact.
+        contains = event.contains
+
+        def stale_contains(target, identifier, fn):
+            if (
+                target is memory.sync_engine
+                and identifier == 'handle_error'
+                and fn is _keep_aiosqlite_connection_on_cancel
+            ):
+                return True
+            return contains(target, identifier, fn)
+
+        monkeypatch.setattr(event, 'contains', stale_contains)
+
     loop = asyncio.get_running_loop()
     entered = asyncio.Event()
     release = threading.Event()
