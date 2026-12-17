@@ -14,6 +14,7 @@ from langbot_plugin.box.runtime import BoxRuntime
 
 from langbot.pkg.box.runner import RunnerBoxService
 from langbot.pkg.box.service import BoxService
+from langbot.pkg.i18n import language_scope
 from tests.utils.box import BOX_CONTEXT, FakeBackend, InProcessBoxRuntimeClient, make_app, make_query
 
 
@@ -59,6 +60,18 @@ async def test_sibling_timeout_recovery(siblings):
     await runtime.delete_session(b._box_binding.session_id)
     with pytest.raises(BoxSessionNotFoundError):
         await service.execute_tool({'command': 'deleted'}, b)
+
+
+async def test_timeout_recovery_propagates_localized_errors(siblings):
+    service, _, _, query, _ = siblings
+    binding = query._box_binding
+    with language_scope('zh_Hans'):
+        with pytest.raises(BoxValidationError, match='已失效的沙箱会话与当前绑定的会话不一致'):
+            await service._recover_timed_out_binding(query, binding, retired_generation='unrelated')
+        binding.timeout_recovery_supported = False
+        binding.timed_out_reset = True
+        with pytest.raises(BoxSessionNotFoundError, match='当前绑定的沙箱会话已不可用'):
+            await service.execute_tool({'command': 'next'}, query)
 
 
 async def test_legacy_timeout_does_not_reacquire_for_commands_or_attachments(siblings):

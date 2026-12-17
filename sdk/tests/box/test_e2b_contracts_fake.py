@@ -198,6 +198,23 @@ async def test_byok_timeout_recovery_requires_same_connection(byok_runtime, monk
         await runtime.create_session(changed, _CONTEXT)
 
 
+@pytest.mark.parametrize("original,requested", [
+    ("assistant", "other"), ("assistant", None), (None, "assistant"), ("assistant", "assistant"),
+])
+async def test_timeout_recovery_requires_same_durable_owner(byok_runtime, monkeypatch, original, requested):
+    runtime, spec = byok_runtime
+    spec = spec.model_copy(update={"durable_workspace": original})
+    old = await _retire_by_timeout(runtime, spec, monkeypatch)
+    recovery = spec.model_copy(update={"recover_from_generation": old, "durable_workspace": requested})
+    if original != requested:
+        with pytest.raises(BoxSessionNotFoundError, match="timeout recovery generation"):
+            await runtime.create_session(recovery, _CONTEXT)
+    else:
+        replacement = await runtime.create_session(recovery, _CONTEXT)
+        assert replacement["session_generation"] != old
+        assert runtime._sessions[spec.session_id].info.durable_workspace == original
+
+
 @pytest.mark.parametrize("reset_id", ["s", "s-new-limits"])
 async def test_delete_sleeping_workspace_revokes_timeout_recovery(byok_runtime, monkeypatch, reset_id):
     runtime, spec = byok_runtime

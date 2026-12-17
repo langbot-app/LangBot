@@ -105,6 +105,29 @@ async def test_schedule_e2b_connection_loss_after_dispatch_is_not_retryable():
     repository.schedule_retry.assert_not_called()
 
 
+@pytest.mark.parametrize('status', [BoxExecutionStatus.COMPLETED, BoxExecutionStatus.TIMED_OUT])
+async def test_schedule_delivery_failure_does_not_retry_script(status):
+    class DeliveryUnavailable(ConnectionError):
+        bucket = ErrorBucket.TEMPORARY_UNAVAILABLE
+
+    execute = AsyncMock(return_value={'status': status, 'exit_code': 0, 'stdout': 'output\n'})
+    box = SimpleNamespace(enabled=True, execute_in_context=execute)
+    delivery = SimpleNamespace(deliver=AsyncMock(side_effect=DeliveryUnavailable('HTTP 503')))
+    executor = BoxScriptScheduledExecutor(SimpleNamespace(), box_service=box, delivery_service=delivery)
+    result = await executor.execute(
+        context(output_policy={'mode': 'bot_target', 'bot_uuid': 'bot', 'target': {'type': 'group', 'id': 'g'}})
+    )
+    assert result.error_bucket == ErrorBucket.DELIVERY_UNKNOWN
+    assert result.status_reason == 'output_delivery_failed'
+    assert result.result_summary == 'output'
+    assert result.error_message == 'HTTP 503'
+    delivery.deliver.assert_awaited_once()
+    repository = SimpleNamespace(schedule_retry=AsyncMock(return_value=None))
+    await SchedulerEngine(repository)._maybe_retry({'retry_policy_json': {'max_attempts': 3}}, {'attempt': 1}, result)
+    repository.schedule_retry.assert_not_called()
+    execute.assert_awaited_once()
+
+
 async def test_schedule_post_execution_workspace_change_is_not_retryable():
     app = make_app(Mock())
     client = ActionRPCBoxClient(logging.getLogger(__name__))
