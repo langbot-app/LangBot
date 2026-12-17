@@ -22,6 +22,7 @@ from ...context import ExecutionContext, RequestContext
 from .....operation_trace import service as settings_service
 from .. import group
 from .....workspace.errors import WorkspaceNotFoundError
+from .....plugin.errors import PluginTombstonedError
 from langbot_plugin.entities.io.errors import ActionCallError
 from .....plugin.github import validate_github_plugin_install_info
 from .....plugin.compatibility import compatibility
@@ -774,7 +775,7 @@ class PluginsRouterGroup(group.RouterGroup):
                 # A plugin that is not installed for this Workspace is a missing
                 # resource, not a server fault: the WebUI asks for icons by plugin
                 # identity and must be able to fall back silently.
-                if isinstance(exc, ActionCallError) or _is_plugin_not_installed(exc):
+                if isinstance(exc, (ActionCallError, PluginTombstonedError)) or _is_plugin_not_installed(exc):
                     return quart.Response('Icon not found', status=404)
                 raise
             icon_bytes = await asyncio.to_thread(base64.b64decode, icon_data['plugin_icon_base64'])
