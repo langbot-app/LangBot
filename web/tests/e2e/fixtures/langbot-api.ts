@@ -1620,4 +1620,27 @@ export async function installLangBotApiMocks(
 
   await page.route('**/api/v1/**', (route) => handleBackendApi(route, state));
   await page.route('https://space.langbot.app/**', handleCloudApi);
+  // The sidebar loads release notes from langbot.app on every mount. Serve a
+  // fixed feed so CI never hits the live site: each Frontend Tests run used
+  // to send ~2k requests there, which ate most of the landing page's daily
+  // Cloudflare Functions quota.
+  await page.route('https://langbot.app/changelog.json', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify(LANGBOT_CHANGELOG_FEED),
+    }),
+  );
 }
+
+const LANGBOT_CHANGELOG_FEED = {
+  releases: [
+    {
+      version: '4.12.0',
+      date: '2026-12-01',
+      summary: { en: 'Playwright fixture release.' },
+      items: [{ type: 'new', text: { en: 'Fixture item.' } }],
+    },
+  ],
+};
