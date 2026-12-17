@@ -2700,27 +2700,35 @@ done
                 return
             await self._record_managed_pause(session, opensandbox=opensandbox)
 
-    async def _record_managed_pause(
+    def _publish_managed_pause_locked(
         self, session: _RuntimeSession, *, opensandbox: bool
     ) -> None:
         sid = session.info.session_id
-        async with self._lock:
-            session.pause_state = "paused"
-            if self._sessions.get(sid) is session and not session.closing:
-                self._paused_session_ids.add(sid)
-                if opensandbox:
-                    session.paused_at = time.monotonic()
-                    self._expirable_session_ids.add(sid)
-                    self._reaper_wakeup.set()
+        session.pause_state = "paused"
+        if self._sessions.get(sid) is session and not session.closing:
+            self._paused_session_ids.add(sid)
+            if opensandbox:
+                session.paused_at = time.monotonic()
+                self._expirable_session_ids.add(sid)
+                self._reaper_wakeup.set()
+
+    async def _record_managed_pause(
+        self, session: _RuntimeSession, *, opensandbox: bool
+    ) -> None:
         if session.meter is not None:
             try:
                 async with session.meter.lock:
                     await session.meter.emit(final=True)
+            except asyncio.CancelledError:
+                self._publish_managed_pause_locked(session, opensandbox=opensandbox)
+                raise
             except Exception as exc:
                 self.event_counts.add("pause.usage_failed")
                 self.logger.warning(
                     "Failed to finalize paused usage (%s)", type(exc).__name__
                 )
+        async with self._lock:
+            self._publish_managed_pause_locked(session, opensandbox=opensandbox)
 
     async def _retire_unconfirmed_session(self, session: _RuntimeSession) -> None:
         # A lost pause or resume response may leave compute running outside a
