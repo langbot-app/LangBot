@@ -81,6 +81,53 @@ async def test_enabled_create_starts_one_adapter_including_after_its_startup_tas
     assert len(service.ap.task_mgr.tasks) == 1
 
 
+@pytest.mark.parametrize('legacy', [False, True])
+async def test_lark_sdk_reconnect_controls_runtime_health(service, legacy):
+    from langbot.pkg.platform.adapters.lark.adapter import LarkAdapter
+    from langbot.pkg.platform.sources.lark import LarkAdapter as LegacyLarkAdapter
+
+    entered = asyncio.Event()
+    handshake = asyncio.Event()
+    client = SimpleNamespace()
+    adapter = ProbeAdapter({}, None)
+    adapter.bot = client
+    adapter.bot_account_id = 'local'
+    adapter.startup_returns_when_connected = True
+    adapter.bind_runtime = lambda runtime: (LegacyLarkAdapter if legacy else LarkAdapter).bind_runtime(adapter, runtime)
+
+    async def start():
+        entered.set()
+        await handshake.wait()
+
+    adapter.run_async.side_effect = start
+    service.ap.discover = SimpleNamespace(get_components_by_kind=lambda _: [])
+    service.ap.platform_mgr.adapter_dict['probe'] = lambda *_: adapter
+    bot_id = await create(service, enabled=True)
+    runtime = await service.ap.platform_mgr.get_bot_by_uuid(OWNER, bot_id)
+
+    async def status():
+        info = await service.get_runtime_bot_info(OWNER, bot_id)
+        return info['adapter_runtime_values']['status']
+
+    await asyncio.wait_for(entered.wait(), 1)
+    assert await status() == 'starting'
+    client.on_reconnecting()
+    assert await status() == 'retrying'
+    assert runtime.last_adapter_error == 'connection lost'
+    client.on_reconnected()
+    handshake.set()
+    await runtime.task_wrapper.task
+    assert await status() == 'running'
+    service.ap.alert_service.observe_recovery.assert_called_once()
+
+    client.on_reconnecting()
+    assert await status() == 'retrying'
+    client.on_reconnected()
+    assert await status() == 'running'
+    assert service.ap.alert_service.observe_failure.call_count == 2
+    assert service.ap.alert_service.observe_recovery.call_count == 2
+
+
 @pytest.mark.parametrize('patch', [{'enable': True}, {'adapter': 'probe'}, {'adapter_config': {'token': 'other'}}])
 async def test_foreign_workspace_cannot_edit_or_start_saved_bot(service, patch):
     bot_id = await create(service)

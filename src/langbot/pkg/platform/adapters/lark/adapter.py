@@ -5,6 +5,7 @@ from langbot.pkg.i18n.adapters import adapter_t, localized_adapter
 from langbot.pkg.platform.sources.lark import (
     LarkAdapter as LegacyLarkAdapter,
     NonBlockingLarkWSClient,
+    bind_lark_runtime,
     connect_lark_ws,
 )
 
@@ -944,6 +945,9 @@ class LarkAdapter(LarkAPIMixin, abstract_platform_adapter.AbstractPlatformAdapte
     @property
     def startup_returns_when_connected(self) -> bool:
         return not self.config.get('enable-webhook', False)
+
+    def bind_runtime(self, runtime):
+        bind_lark_runtime(self, runtime)
 
     async def run_async(self):
         self.event_loop = asyncio.get_running_loop()

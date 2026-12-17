@@ -3404,6 +3404,21 @@ class RuntimeBot:
         except Exception:
             pass
 
+    def adapter_reconnecting(self, adapter):
+        if self._shutdown_started or self.adapter is not adapter or self.adapter_status not in ('running', 'starting'):
+            return
+        self.adapter_status = 'retrying'
+        self.task_context.set_current_action('Retrying...')
+        self.last_adapter_error = 'connection lost'
+        self._observe_alert(error_type='ConnectionError', error_message=self.last_adapter_error)
+
+    def adapter_connected(self, adapter):
+        if self._shutdown_started or self.adapter is not adapter or self.adapter_status not in ('starting', 'retrying'):
+            return
+        self.adapter_status = 'running'
+        self.task_context.set_current_action('Running...')
+        self._observe_alert(recovered=True)
+
     async def run(self):
         # run_async may return while adapter-owned listeners are still active.
         if self.task_wrapper is not None or self._shutdown_started:
@@ -3420,19 +3435,22 @@ class RuntimeBot:
                         if hasattr(self.adapter, 'bind_runtime'):
                             self.adapter.bind_runtime(self)
                         await self.initialize()
-                    self.task_context.set_current_action('Running...')
+                    self.adapter_status = 'starting'
+                    self.task_context.set_current_action('Starting...')
                     listener = asyncio.create_task(self.adapter.run_async())
                     try:
                         window = None if getattr(self.adapter, 'startup_returns_when_connected', False) else 30
                         done, _ = await asyncio.wait({listener}, timeout=window)
                         if done:
                             await listener
-                        self.adapter_status = 'running'
-                        self._observe_alert(recovered=True)
-                        if retry:
+                        if self.adapter_status == 'starting':
+                            self.adapter_connected(self.adapter)
+                        if retry and self.adapter_status == 'running':
                             await self.logger.info('Platform adapter recovered.')
                         delay = 5
                         await listener
+                        if window is not None:
+                            self.task_context.set_current_action('Exited.')
                     finally:
                         if not listener.done():
                             listener.cancel()
@@ -3469,7 +3487,7 @@ class RuntimeBot:
                 self.task_context.set_current_action('Exited.')
                 raise
 
-        self.adapter_status = 'running'
+        self.adapter_status = 'starting'
         self.task_wrapper = self.ap.task_mgr.create_task(
             exception_wrapper(),
             kind='platform-adapter',

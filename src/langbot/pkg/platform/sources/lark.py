@@ -350,6 +350,12 @@ async def connect_lark_ws(bot):
         raise AdapterConfigurationError(str(exc)) from exc
 
 
+def bind_lark_runtime(adapter, runtime):
+    if adapter.startup_returns_when_connected:
+        adapter.bot.on_reconnecting = lambda: runtime.adapter_reconnecting(adapter)
+        adapter.bot.on_reconnected = lambda: runtime.adapter_connected(adapter)
+
+
 class NonBlockingLarkWSClient(lark_oapi.ws.Client):
     """Keep the SDK's synchronous connection lookup off LangBot's event loop.
 
@@ -3345,6 +3351,9 @@ class LarkAdapter(abstract_platform_adapter.AbstractMessagePlatformAdapter):
     @property
     def startup_returns_when_connected(self) -> bool:
         return not self.config['enable-webhook']
+
+    def bind_runtime(self, runtime):
+        bind_lark_runtime(self, runtime)
 
     async def run_async(self):
         enable_webhook = self.config['enable-webhook']
