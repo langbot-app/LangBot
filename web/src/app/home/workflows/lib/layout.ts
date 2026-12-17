@@ -124,7 +124,7 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   let top = 0;
   for (let layerNumber = 0; layerNumber <= maxRank; layerNumber += 1) {
     const layer = layers[layerNumber];
-    const regionGap = layer.length <= 16 ? Math.round(gapX / 2) : 0;
+    const regionGap = layer.length <= 16 ? gapX : 0;
     const gaps = layer
       .slice(1)
       .reduce(
