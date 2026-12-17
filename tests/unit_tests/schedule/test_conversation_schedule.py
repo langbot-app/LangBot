@@ -412,6 +412,35 @@ async def test_outbound_filter_block_is_not_delivered(transcripts):
     assert not ap.sent and not transcripts
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('isolated', [False, True])
+@pytest.mark.parametrize('with_message', [False, True])
+async def test_runner_cancellation_discards_scheduled_output(transcripts, isolated, with_message):
+    ap = make_ap(bindings=[route('agent', 'agent-1')])
+
+    async def run(event, binding, bound_plugins=None, adapter_context=None):
+        if isolated:
+            adapter_context['_on_run_created']('agent-run-1')
+        if with_message:
+            yield provider_message.Message(role='assistant', content='draft')
+        observer = adapter_context.get('_result_observer')
+        if observer:
+            await observer({'type': 'run.cancelled', 'run_id': 'agent-run-1'})
+
+    ap.agent_run_orchestrator.run = run
+    if isolated:
+        spec = {'type': 'agent', 'agent_uuid': 'agent-1', 'prompt_template': 'Clean up'}
+        result = await AgentScheduledExecutor(ap).execute(context(spec))
+    else:
+        result = await ConversationScheduledExecutor(ap).execute(context(action()))
+
+    assert result.status == 'cancelled'
+    assert result.status_reason == 'runner_cancelled'
+    assert result.agent_run_id == 'agent-run-1'
+    assert result.result_summary is None
+    assert not ap.sent and not ap.monitoring and not transcripts
+
+
 # ---------------------------------------------------------- legacy actions
 
 

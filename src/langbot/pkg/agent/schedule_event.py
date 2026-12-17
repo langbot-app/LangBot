@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import typing
+from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from langbot_plugin.api.entities.builtin.runner.delivery import DeliveryContext
@@ -22,6 +23,23 @@ EVENT_SOURCE = 'scheduler'
 NO_REPLY = '[NO_REPLY]'
 INSTRUCTION_AUTHORS = ('member', 'agent', 'end_user')
 _WEEKDAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+
+
+@dataclass
+class ScheduledRunObserver:
+    """Keep the terminal signal that the message-only stream omits."""
+
+    run_id: str | None = None
+    cancelled: bool = False
+
+    def on_created(self, run_id: str) -> None:
+        self.run_id = run_id
+
+    async def observe(self, result: dict) -> None:
+        if not self.run_id and result.get('run_id'):
+            self.run_id = str(result['run_id'])
+        if result.get('type') == 'run.cancelled':
+            self.cancelled = True
 
 
 def conversation_id_for(target_type: str, target_id: str) -> str:
