@@ -187,7 +187,7 @@ class PluginRestartCoordinator:
             self._trim_failures(circuit, now)
             if (
                 not circuit.failure_times
-                and circuit.open_until <= now
+                and circuit.open_until == 0.0
                 and not circuit.half_open_probe_inflight
             ):
                 self._circuits.pop(installation_key, None)
@@ -197,7 +197,20 @@ class PluginRestartCoordinator:
         if circuit is None:
             self._reap_inactive_circuits_locked(now)
             if len(self._circuits) >= self._max_tracked_circuits:
-                raise RuntimeError("Plugin restart circuit capacity reached")
+                # A cooldown can outlast the failure window. Keep its probe
+                # requirement even when the counter expires. Only under capacity
+                # pressure may a retired, cooled key yield its slot.
+                idle = (
+                    (value.open_until, key)
+                    for key, value in self._circuits.items()
+                    if 0.0 < value.open_until <= now
+                    and not value.failure_times
+                    and not value.half_open_probe_inflight
+                )
+                oldest = min(idle, default=None)
+                if oldest is None:
+                    raise RuntimeError("Plugin restart circuit capacity reached")
+                self._circuits.pop(oldest[1])
             circuit = _CircuitState(
                 failure_times=collections.deque(maxlen=self._failure_threshold)
             )
