@@ -107,10 +107,15 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
   graph.nodes.forEach((node) => placeY(node.id, new Set()));
 
   // A step several paths lead to sits below the middle of them, unless taken.
-  const overlaps = (id: string, candidate: number) =>
+  const overlaps = (
+    id: string,
+    candidate: number,
+    moving: ReadonlySet<string>,
+  ) =>
     graph.nodes.some(
       (other) =>
         other.id !== id &&
+        !moving.has(other.id) &&
         Math.abs(x.get(other.id)! - candidate) < NODE_WIDTH + GAP_X / 2 &&
         y.get(other.id)! < y.get(id)! + height(id) &&
         y.get(id)! < y.get(other.id)! + height(other.id),
@@ -127,13 +132,11 @@ export function layout(graph: WorkflowGraph, sizes: Sizes = {}): WorkflowGraph {
       owned.get(id)!.forEach(collect);
     };
     collect(node.id);
-    // Keep large subtrees in their already valid tree placement. Checking each
-    // node against the whole graph is quadratic, and blindly shifting them can
-    // overlap another branch.
-    if (
-      group.length <= 12 &&
-      group.every((id) => !overlaps(id, x.get(id)! + shift))
-    ) {
+    // A subtree shifts as a unit, so only collisions with stationary nodes
+    // matter. Keep centering large merges without treating their own nodes as
+    // obstacles or bypassing the collision check.
+    const moving = new Set(group);
+    if (group.every((id) => !overlaps(id, x.get(id)! + shift, moving))) {
       group.forEach((id) => x.set(id, x.get(id)! + shift));
     }
   }

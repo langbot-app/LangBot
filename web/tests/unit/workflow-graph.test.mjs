@@ -217,6 +217,29 @@ test('layout does not shift a large merge subtree over a sibling branch', () => 
   );
 });
 
+test('layout still centers a large merge when its subtree has clear space', () => {
+  const nodes = [
+    start('left', { type: 'message' }),
+    start('right', { type: 'message' }),
+    ...Array.from({ length: 13 }, (_, index) =>
+      step(`merge-${index}`, 'reply', { text: 'x' }),
+    ),
+  ];
+  const edges = [
+    { from: 'left', to: 'merge-0' },
+    { from: 'right', to: 'merge-0' },
+    ...Array.from({ length: 12 }, (_, index) => ({
+      from: `merge-${index}`,
+      to: `merge-${index + 1}`,
+    })),
+  ];
+  const placed = layout({ nodes, edges });
+  const x = Object.fromEntries(
+    placed.nodes.map((node) => [node.id, node.position.x]),
+  );
+  assert.equal(x['merge-0'], 160);
+});
+
 /** Cards of a column, and a wire between two of them. */
 const column = (tops, x = 0, height = 120) =>
   tops.map((top) => ({ left: x, right: x + 264, top, bottom: top + height }));
