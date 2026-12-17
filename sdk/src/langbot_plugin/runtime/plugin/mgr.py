@@ -1249,6 +1249,16 @@ class PluginManager:
                     "installation_uuid": binding.installation_uuid,
                     "state": "superseded",
                 }
+            # A replay can reuse a running dedicated supervisor. No new
+            # registration will arrive to advance it from starting again.
+            if (
+                execution_mode is PluginExecutionMode.DEDICATED
+                and current.state == "running"
+                and current.ready_event.is_set()
+                and current.launch_task is not None
+                and not current.launch_task.done()
+            ):
+                return self._installation_state_result(current)
             current.state = "starting"
             if execution_mode is PluginExecutionMode.SHARED_CERTIFIED:
                 self._attach_shared_worker(current)
@@ -1692,6 +1702,10 @@ class PluginManager:
             )
             if ready_task not in done:
                 if worker_task in done:
+                    if worker_task.cancelled():
+                        raise RuntimeError(
+                            "Shared worker cancelled before registration"
+                        )
                     await worker_task
                     raise RuntimeError(
                         "Shared plugin worker exited before registration"
@@ -2175,6 +2189,8 @@ class PluginManager:
 
             if worker_task in done:
                 try:
+                    if worker_task.cancelled():
+                        raise RuntimeError("Plugin worker cancelled before ready")
                     await worker_task
                 except Exception as exc:
                     self._record_installation_launch_failure(runtime, exc)
@@ -2192,6 +2208,7 @@ class PluginManager:
             self._record_installation_launch_failure(runtime, timeout_error)
             raise timeout_error
         finally:
+            runtime.ready_event.clear()
             for task in (ready_task, stable_task):
                 if task is not None and not task.done():
                     task.cancel()
