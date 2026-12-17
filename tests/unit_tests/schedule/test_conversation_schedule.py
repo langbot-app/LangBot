@@ -77,14 +77,15 @@ class FakePolicyManager:
         return self.policy
 
 
-def make_ap(*, bindings, answer='Good morning!', policy=None, bot_enabled=True, agent=AGENT):
+def make_ap(*, bindings, answer='Good morning!', policy=None, bot_enabled=True, agent=AGENT, results=None):
     sent, monitoring, runs = [], [], []
     runtime_bot = FakeRuntimeBot(bindings)
 
     async def run(event, binding, bound_plugins=None, adapter_context=None):
         runs.append((event, binding, adapter_context))
         await adapter_context['_result_observer']({'type': 'run.started', 'run_id': 'agent-run-1'})
-        yield provider_message.Message(role='assistant', content=answer)
+        for item in results if results is not None else [provider_message.Message(role='assistant', content=answer)]:
+            yield item
 
     async def get_bot(context, bot_uuid, include_secret=False):
         return {'uuid': 'bot-1', 'name': 'Bot', 'enable': bot_enabled} if bot_uuid == 'bot-1' else None
@@ -327,6 +328,63 @@ async def test_no_reply_completes_without_delivery(answer, transcripts):
     result = await ConversationScheduledExecutor(ap).execute(context(action()))
     assert result.status == 'completed' and result.status_reason == 'agent_skipped'
     assert not ap.sent and not ap.monitoring and not transcripts
+
+
+def _chunk(text, *, is_final=False, all_content=True, **extra):
+    return provider_message.MessageChunk(
+        role='assistant', content=text, all_content=text if all_content else None, is_final=is_final, **extra
+    )
+
+
+@pytest.mark.parametrize(
+    'results',
+    [
+        # DifyAgent / CozeAgent / n8n / Tbox: cumulative snapshots, the last one final, no message.completed.
+        [_chunk('Good'), _chunk('Good morning'), _chunk('Good morning!', is_final=True)],
+        # Snapshot carried only in ``content``.
+        [_chunk('Good morning!', is_final=True, all_content=False)],
+        [
+            _chunk('Good morning!', is_final=True, all_content=False).model_copy(
+                update={'content': [provider_message.ContentElement.from_text('Good morning!')]}
+            )
+        ],
+    ],
+)
+@pytest.mark.asyncio
+async def test_streamed_answer_without_completed_message_is_delivered(results, transcripts):
+    # #3728: streamed answers were ignored and the run recorded as agent_skipped.
+    ap = make_ap(bindings=[route('agent', 'agent-1')], results=results)
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+
+    assert result.status == 'completed' and result.status_reason != 'agent_skipped', result
+    assert ap.sent == [('bot-1', 'group', 'g1', [{'type': 'Plain', 'text': 'Good morning!'}])]
+
+
+@pytest.mark.asyncio
+async def test_completed_message_still_wins_over_streamed_chunks(transcripts):
+    results = [_chunk('draft', is_final=True), provider_message.Message(role='assistant', content='Good morning!')]
+    ap = make_ap(bindings=[route('agent', 'agent-1')], results=results)
+    await ConversationScheduledExecutor(ap).execute(context(action()))
+    assert ap.sent == [('bot-1', 'group', 'g1', [{'type': 'Plain', 'text': 'Good morning!'}])]
+
+
+@pytest.mark.asyncio
+async def test_non_final_or_tool_call_chunks_are_not_delivered(transcripts):
+    results = [
+        _chunk('thinking about it'),
+        _chunk(
+            '',
+            is_final=True,
+            tool_calls=[
+                provider_message.ToolCall(
+                    id='t1', type='function', function=provider_message.FunctionCall(name='x', arguments='{}')
+                )
+            ],
+        ),
+    ]
+    ap = make_ap(bindings=[route('agent', 'agent-1')], results=results)
+    result = await ConversationScheduledExecutor(ap).execute(context(action()))
+    assert result.status_reason == 'agent_skipped' and not ap.sent
 
 
 @pytest.mark.asyncio
