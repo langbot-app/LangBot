@@ -1,0 +1,28 @@
+sdk/src/langbot_plugin/api/entities/builtin/provider/message.py
+  s_21f71a615feb90::t_8e4b45a796cd72 131,251
+tests/unit_tests/pipeline/test_chat_handler.py
+  s_21f71a615feb90::t_a2697a1491d03e 276-302
+  s_21f71a615feb90::t_b80f00b9c2ab58 274-275
+sdk/tests/api/entities/builtin/test_provider_message.py
+  s_21f71a615feb90::t_a2697a1491d03e 131-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "5cdb88cf55053516e946789d7279ac3b28731891",
+  "prompts": {},
+  "sessions": {
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8e4b45a796cd72": 4,
+    "t_a2697a1491d03e": 4
+  }
+}
