@@ -1390,6 +1390,20 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         r'credit balance is too low|exceeded your current quota|out of credits',
         re.IGNORECASE,
     )
+    _CONTENT_POLICY_ERROR_CODES = frozenset(
+        {
+            'content_policy_violation',
+            'content_filter',
+            'content_policy',
+            'sensitive_words_detected',
+            'data_inspection_failed',
+        }
+    )
+    _CONTENT_POLICY_MESSAGE_PATTERN = re.compile(
+        r'flagged by the content audit|content[ _-]?(?:policy|filter|audit|moderation)|'
+        r'内容审核|敏感词|违规内容|data[ _-]?inspection[ _-]?failed',
+        re.IGNORECASE,
+    )
     _SAFE_ERROR_CODE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')
 
     @staticmethod
@@ -1415,7 +1429,10 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
                 if isinstance(upstream, dict):
                     if code is None and isinstance(upstream.get('code'), str) and upstream['code']:
                         code = upstream['code']
-                    if code is None and upstream.get('type') in LiteLLMRequester._QUOTA_ERROR_CODES:
+                    if code is None and (
+                        upstream.get('type') in LiteLLMRequester._QUOTA_ERROR_CODES
+                        or upstream.get('type') in LiteLLMRequester._CONTENT_POLICY_ERROR_CODES
+                    ):
                         code = upstream['type']
                     if isinstance(upstream.get('message'), str):
                         texts.append(upstream['message'])
@@ -1444,6 +1461,15 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
         if status == 402:
             return True
         return bool(cls._QUOTA_MESSAGE_PATTERN.search(text or ''))
+
+    @classmethod
+    def _is_content_policy_error(cls, e: Exception, status: int | None, code: str | None, text: str) -> bool:
+        if isinstance(e, getattr(litellm, 'ContentPolicyViolationError', ())):
+            return True
+        if code and code.lower() in cls._CONTENT_POLICY_ERROR_CODES:
+            return True
+        # Free-text matches only count for client errors, never for outages.
+        return status in (400, 403, 422) and bool(cls._CONTENT_POLICY_MESSAGE_PATTERN.search(text or ''))
 
     @staticmethod
     def _is_stream_eof_without_finish(e: Exception) -> bool:
@@ -1475,6 +1501,16 @@ class LiteLLMRequester(requester.ProviderAPIRequester):
             raise errors.RequesterError(
                 t('Insufficient balance or quota for this model. Please top up and try again.'),
                 code='quota_exceeded',
+                retryable=False,
+                **metadata,
+            ) from e
+        if self._is_content_policy_error(e, status, upstream_code, upstream_text):
+            raise errors.RequesterError(
+                t(
+                    "The model provider's content review blocked this input. "
+                    'Rephrase it and try again, or start a new conversation with /new.'
+                ),
+                code='content_policy',
                 retryable=False,
                 **metadata,
             ) from e

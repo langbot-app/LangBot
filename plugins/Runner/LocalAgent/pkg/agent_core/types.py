@@ -155,6 +155,10 @@ class AgentLoopHooks:
     async def recover_context_overflow(self, messages: list[Message], error: Exception) -> list[Message] | None:
         return None
 
+    async def recover_content_policy(self, error: Exception) -> bool:
+        """Drop context that may have caused a content-review refusal before one retry."""
+        return False
+
     async def before_tool_call(self, prepared: PreparedToolCall) -> PreparedToolCall:
         return prepared
 

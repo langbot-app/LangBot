@@ -107,6 +107,19 @@ def is_deadline_exceeded_error(error: BaseException) -> bool:
     return any(_model_or_mapping_get(item, "code") == "deadline_exceeded" for item in (error, sdk_error, response))
 
 
+def is_content_policy_error(error: BaseException | None) -> bool:
+    """Return True when the Host reported a provider content-review refusal."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if getattr(error, "code", None) == "content_policy":
+            return True
+        if _model_or_mapping_get(getattr(error, "error", None), "code") == "content_policy":
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 def model_call_error_from_exception(error: BaseException, *, prefix: str | None = None) -> ModelCallError:
     message = str(error)
     if prefix:
@@ -184,6 +197,10 @@ async def _first_response(
                     # AgentLoop prepares a separate context for each candidate.
                     raise ModelSetupError(str(exc), retryable=True, code=exc.error.code) from exc
             elif index == len(model_ids) - 1:
+                if is_content_policy_error(exc):
+                    raise ModelSetupError(
+                        f"All models failed. Last error: {exc}", retryable=False, code="content_policy"
+                    ) from exc
                 raise ModelSetupError(f"All models failed. Last error: {exc}", retryable=True) from exc
             logger.warning("LLM model failed; falling back to next configured model: %s", model_id, exc_info=True)
 

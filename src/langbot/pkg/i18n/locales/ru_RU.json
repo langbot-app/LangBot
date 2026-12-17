@@ -188,6 +188,7 @@
   "Only a member can confirm plugin permissions": "Подтвердить разрешения плагина может только участник",
   "The plugin is already installed; a member must upgrade or reinstall it": "Плагин уже установлен; обновить или переустановить его должен участник",
   "Insufficient balance or quota for this model. Please top up and try again.": "Недостаточно средств или квоты для этой модели. Пополните баланс и повторите попытку.",
+  "The model provider's content review blocked this input. Rephrase it and try again, or start a new conversation with /new.": "Модерация контента поставщика модели заблокировала этот ввод. Переформулируйте его и повторите попытку или начните новый диалог командой /new.",
   "No API key is configured for this model provider": "Для этого поставщика моделей не настроен ключ API",
   "This item is still used by the event bindings of these bots: {bots}. Change those bindings first, then delete it.": "Этот элемент всё ещё используется в привязках событий следующих ботов: {bots}. Сначала измените эти привязки, затем удалите его.",
   "Artifact operations require an account or API key": "Для операций с артефактами требуется учётная запись или ключ API",
