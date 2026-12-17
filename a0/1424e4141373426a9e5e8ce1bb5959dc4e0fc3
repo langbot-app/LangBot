@@ -1,0 +1,32 @@
+docs/en/usage/pipelines/readme.mdx
+  s_21f71a615feb90::t_826c8381d963f1 78
+docs/zh/usage/pipelines/readme.mdx
+  s_21f71a615feb90::t_826c8381d963f1 79
+plugins/Runner/LocalAgent/pkg/model_calling.py
+  s_21f71a615feb90::t_8961f759476879 18,20-21,167-170,172,299-310
+plugins/Runner/LocalAgent/tests/test_stream_consumption.py
+  s_21f71a615feb90::t_871f5ce2eabc5a 2,7-10,12,14-61
+docs/ja/usage/pipelines/readme.mdx
+  s_21f71a615feb90::t_826c8381d963f1 78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a01424e4141373426a9e5e8ce1bb5959dc4e0fc3",
+  "prompts": {},
+  "sessions": {
+    "s_21f71a615feb90": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2830a-215c-79e3-9a7e-e7738ddb53f9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "huanghuoguoguo <60681390+huanghuoguoguo@users.noreply.github.com>"
+    }
+  },
+  "trace_turns": {
+    "t_826c8381d963f1": 4,
+    "t_871f5ce2eabc5a": 4,
+    "t_8961f759476879": 4
+  }
+}
