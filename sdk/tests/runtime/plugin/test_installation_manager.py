@@ -1169,6 +1169,202 @@ async def test_shared_worker_supervisor_stops_after_recording_failure_during_clo
     assert "restarting" not in caplog.text
 
 
+@pytest.mark.parametrize("operation", ["attach", "disable", "remove", "disconnect"])
+async def test_shared_slot_ownership_tracks_the_live_container(
+    tmp_path, monkeypatch, operation
+):
+    context, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    first = _binding("a", digest, workspace_uuid="a")
+    second = _binding("b", digest, workspace_uuid="b")
+    mode = PluginExecutionMode.SHARED_CERTIFIED
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager, "_schedule_shared_worker", lambda _: None)
+    await manager.apply_plugin_installation(
+        first, artifact_package=package, execution_mode=mode
+    )
+    sibling = manager.installation_runtimes[first]
+    worker = sibling.shared_worker
+    container = _initialized_container().model_dump()
+    context.control_handler = SimpleNamespace(
+        call_action=mock.AsyncMock(return_value={})
+    )
+    handler = mock.Mock(
+        shared_registration_generation=worker.registration_generation,
+        initialize_plugin_slot=mock.AsyncMock(),
+        get_plugin_slot_container=mock.AsyncMock(return_value=container),
+        detach_plugin_slot=mock.AsyncMock(),
+    )
+    worker.pending_plugin_handler = handler
+    capability = manager._issue_registration_capability(
+        plugin_author="tester",
+        plugin_name="demo",
+        plugin_path=str(worker.artifact.code_path),
+        binding=first,
+        shared_pool_digest=digest,
+    )
+    await manager.register_plugin(
+        handler, container, registration_capability=capability
+    )
+    await _drain_plugin_tasks(manager)
+    assert sibling.state == "running"
+    original = sibling.plugin_container
+    await manager.apply_plugin_installation(second, execution_mode=mode)
+    await _drain_plugin_tasks(manager)
+    runtime = manager.installation_runtimes[second]
+    attached = runtime.plugin_container
+    assert runtime.state == "running" and attached is not None
+    assert manager._binding_by_container_id[id(attached)] == second
+
+    if operation == "disconnect":
+        await manager.remove_plugin_handler(handler)
+        for slot in (runtime, sibling):
+            assert not slot.ready_event.is_set()
+            assert slot.state != "running"
+            assert slot.plugin_handler is None and slot.plugin_container is None
+        assert not worker.ready_event.is_set()
+        assert not manager._binding_by_container_id
+        return
+    if operation == "attach":
+        assert runtime.plugin_handler is handler
+        assert attached._runtime_plugin_handler is handler
+    else:
+        if operation == "disable":
+            await manager.apply_plugin_installation(
+                second, enabled=False, execution_mode=mode
+            )
+        else:
+            await manager.remove_plugin_installation(second)
+        assert id(attached) not in manager._binding_by_container_id
+        assert runtime.plugin_container is None and runtime.plugin_handler is None
+        assert not runtime.ready_event.is_set()
+        handler.detach_plugin_slot.assert_awaited_once_with(second)
+    assert sibling.plugin_container is original
+    assert manager._binding_by_container_id[id(original)] == first
+    assert sibling.ready_event.is_set() and worker.ready_event.is_set()
+
+
+async def test_dedicated_disconnect_clears_ready_before_controller_exit(
+    tmp_path, monkeypatch
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    binding = _binding("a", hashlib.sha256(package).hexdigest(), workspace_uuid="a")
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(manager, "_schedule_installation_worker", lambda _: None)
+    await manager.apply_plugin_installation(binding, artifact_package=package)
+    runtime = manager.installation_runtimes[binding]
+    handler = mock.Mock()
+    runtime.plugin_handler = handler
+    runtime.plugin_container = _initialized_container()
+    manager._binding_by_container_id[id(runtime.plugin_container)] = binding
+    runtime.ready_event.set()
+    runtime.state = "running"
+    await manager.remove_plugin_handler(handler)
+    assert not runtime.ready_event.is_set()
+    assert runtime.state == "failed"
+    assert runtime.error_code == "worker_launch_failed"
+    assert not manager._binding_by_container_id
+
+
+@pytest.mark.skipif(os.name != "posix", reason="shared subprocess uses POSIX stdio")
+async def test_shared_slot_ownership_real_stdio_reuse(tmp_path, monkeypatch):
+    """Exercise the manager and real SDK RPCs with a local fixture process."""
+    import sys
+    from pathlib import Path
+
+    from langbot_plugin.runtime.io.controllers.stdio.client import StdioClientController
+
+    context, manager = _manager(tmp_path)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as plugin:
+        plugin.writestr(
+            "manifest.yaml",
+            """apiVersion: v1
+kind: Plugin
+metadata:
+  author: tester
+  name: demo
+  version: 1.0.0
+  label: {en_US: Demo}
+spec: {components: {}}
+execution:
+  python: {path: main.py, attr: Demo}
+  sharedRuntime: shared-runtime-v1
+  componentModel: stateless-v1
+""",
+        )
+        plugin.writestr(
+            "main.py",
+            "from langbot_plugin.api.definition.plugin import BasePlugin\nclass Demo(BasePlugin):\n    pass\n",
+        )
+    package = archive.getvalue()
+    digest = hashlib.sha256(package).hexdigest()
+    first = _binding("a", digest, workspace_uuid="a")
+    second = _binding("b", digest, workspace_uuid="b")
+    mode = PluginExecutionMode.SHARED_CERTIFIED
+
+    async def settings(action, data, *, action_context):
+        return {
+            "enabled": True,
+            "priority": 0,
+            "plugin_config": {"tenant": action_context.workspace_uuid},
+        }
+
+    def launch(spec):
+        return StdioClientController(
+            command=sys.executable,
+            args=["-m", "langbot_plugin.cli.__init__", "run", "-s", "--prod"],
+            working_dir=str(spec.artifact.code_path),
+            env=dict(
+                os.environ,
+                PYTHONPATH=str(Path(__file__).parents[3] / "src"),
+                LANGBOT_PLUGIN_RUNTIME_PROFILE="shared",
+                LANGBOT_PLUGIN_FILE_STORAGE_DIR=str(tmp_path / "transfer"),
+                LANGBOT_PLUGIN_REGISTRATION_CAPABILITY=spec.registration_capability,
+            ),
+            close_process_on_callback_return=False,
+        )
+
+    context.control_handler = SimpleNamespace(call_action=settings)
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    monkeypatch.setattr(
+        manager.worker_launcher, "create_shared_pool_controller", launch
+    )
+    try:
+        await manager.apply_plugin_installation(
+            first, artifact_package=package, execution_mode=mode
+        )
+        sibling = manager.installation_runtimes[first]
+        await asyncio.wait_for(sibling.ready_event.wait(), 20)
+        process = sibling.shared_worker.controller.process
+        original = sibling.plugin_container
+        await manager.apply_plugin_installation(second, execution_mode=mode)
+        slot = manager.installation_runtimes[second]
+        await asyncio.wait_for(slot.ready_event.wait(), 10)
+        attached = slot.plugin_container
+        assert slot.shared_worker is sibling.shared_worker
+        assert slot.plugin_handler is sibling.plugin_handler
+        assert attached.plugin_config["tenant"] == "b"
+        await asyncio.wait_for(manager.remove_plugin_installation(second), 10)
+        assert id(attached) not in manager._binding_by_container_id
+        assert sibling.plugin_container is original
+        assert original.plugin_config["tenant"] == "a"
+        assert process.returncode is None and sibling.ready_event.is_set()
+        await asyncio.wait_for(manager.remove_plugin_installation(first), 10)
+        assert process.returncode is not None
+        assert not manager._binding_by_container_id
+    finally:
+        await asyncio.wait_for(manager.shutdown_all_plugins(), 10)
+
+
 async def test_shared_worker_registration_attaches_all_slots_with_exact_settings(
     tmp_path,
     monkeypatch,
