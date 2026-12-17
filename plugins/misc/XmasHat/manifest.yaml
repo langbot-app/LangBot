@@ -1,0 +1,165 @@
+apiVersion: v1
+kind: Plugin
+metadata:
+  author: langbot-team
+  name: XmasHat
+  repository: https://github.com/langbot-app/LangBot/tree/master/plugins/misc/XmasHat
+  version: 0.1.1
+  description:
+    en_US: Mention the bot and it puts a Christmas hat on your avatar (or on an image you send) with an image-editing model.
+    zh_Hans: '@机器人即可把你的头像（或你发的图片）戴上圣诞帽，由图片编辑模型生成。'
+    zh_Hant: '@機器人即可把你的頭像（或你傳的圖片）戴上聖誕帽，由圖片編輯模型生成。'
+    ja_JP: ボットにメンションすると、画像編集モデルがあなたのアイコン（または送った画像）にサンタ帽をかぶせます。
+    vi_VN: Nhắc đến bot để đội mũ Giáng Sinh lên ảnh đại diện (hoặc ảnh bạn gửi) bằng mô hình chỉnh sửa ảnh.
+    th_TH: แท็กบอทแล้วบอทจะใส่หมวกซานต้าให้รูปโปรไฟล์ของคุณ (หรือรูปที่คุณส่ง) ด้วยโมเดลแก้ไขภาพ
+    es_ES: Menciona al bot y pondrá un gorro navideño en tu avatar (o en la imagen que envíes) con un modelo de edición de imágenes.
+    ru_RU: Упомяните бота, и модель редактирования изображений наденет новогоднюю шапку на ваш аватар (или на присланное изображение).
+  label:
+    en_US: Christmas Hat
+    zh_Hans: 圣诞帽头像
+    zh_Hant: 聖誕帽頭像
+    ja_JP: サンタ帽アイコン
+    vi_VN: Mũ Giáng Sinh
+    th_TH: หมวกซานต้า
+    es_ES: Gorro navideño
+    ru_RU: Новогодняя шапка
+  icon: assets/icon.svg
+spec:
+  permissions:
+    capabilities:
+    - bot.read
+    - storage.plugin
+    workspace_operations: []
+  config:
+  - name: api_key
+    type: secret
+    label:
+      en_US: API key
+      zh_Hans: API Key
+    description:
+      en_US: Key for the OpenAI-compatible endpoint below (a LangBot Models key works).
+      zh_Hans: 下方 OpenAI 兼容接口的 Key（可用 LangBot Models 的 Key）。
+    required: true
+    default: ''
+  - name: api_base_url
+    type: string
+    label:
+      en_US: API base URL
+      zh_Hans: API 地址
+    description:
+      en_US: OpenAI-compatible base URL. The model must return the edited image in the chat completion.
+      zh_Hans: OpenAI 兼容接口地址，模型需在 chat completion 中返回编辑后的图片。
+    required: false
+    default: https://api.langbot.cloud/v1
+  - name: model
+    type: string
+    label:
+      en_US: Image-editing model
+      zh_Hans: 图片编辑模型
+    required: false
+    default: gemini-3.1-flash-image-preview
+  - name: prompt
+    type: text
+    label:
+      en_US: Edit prompt
+      zh_Hans: 编辑提示词
+    required: false
+    default: "Edit this avatar image: put a cute red-and-white Santa Christmas hat on the head of the main character (person, animal or cartoon). Match the image's original art style, lighting and perspective. Keep the character's identity, face, colors, background and framing unchanged. Output only the edited image."
+  - name: keywords
+    type: array[string]
+    label:
+      en_US: Trigger keywords
+      zh_Hans: 触发关键词
+    description:
+      en_US: A message containing any of these words triggers the hat.
+      zh_Hans: 消息包含任一关键词即触发。
+    required: false
+    default:
+    - 圣诞帽
+    - 戴帽
+    - 圣诞快乐
+  - name: always_groups
+    type: array[string]
+    label:
+      en_US: Always-on group IDs
+      zh_Hans: 全量触发的群 ID
+    description:
+      en_US: In these groups every message that reaches the bot triggers the hat (for a demo group).
+      zh_Hans: 在这些群里，机器人收到的每条消息都会触发（用于演示群）。
+    required: false
+    default: []
+  - name: enable_phrase
+    type: string
+    label:
+      en_US: Group enable phrase
+      zh_Hans: 群开启口令
+    description:
+      en_US: Send this exact text (with @bot) in a group to make every message there trigger the hat.
+      zh_Hans: 在群里 @机器人 发这句话，之后本群每条消息都触发。
+    required: false
+    default: 开启圣诞帽模式
+  - name: disable_phrase
+    type: string
+    label:
+      en_US: Group disable phrase
+      zh_Hans: 群关闭口令
+    required: false
+    default: 关闭圣诞帽模式
+  - name: trigger_on_bare_at
+    type: boolean
+    label:
+      en_US: Trigger on a bare @
+      zh_Hans: 只 @ 机器人也触发
+    description:
+      en_US: A group message that only mentions the bot (no text) triggers the hat.
+      zh_Hans: 群里只 @ 机器人、不带文字时也触发。
+    required: false
+    default: true
+  - name: qq_appid
+    type: string
+    label:
+      en_US: QQ official bot AppID
+      zh_Hans: QQ 官方机器人 AppID
+    description:
+      en_US: Used to build QQ official avatar URLs. Leave empty to read it from the bot.
+      zh_Hans: 用于拼 QQ 官方头像地址，留空则从机器人配置读取。
+    required: false
+    default: ''
+  - name: cooldown_seconds
+    type: integer
+    label:
+      en_US: Per-user cooldown (seconds)
+      zh_Hans: 每人冷却（秒）
+    required: false
+    default: 20
+  - name: max_concurrency
+    type: integer
+    label:
+      en_US: Max concurrent generations
+      zh_Hans: 最大并发生成数
+    required: false
+    default: 8
+  - name: waiting_text
+    type: string
+    label:
+      en_US: Waiting message
+      zh_Hans: 生成中提示
+    required: false
+    default: 🎅 收到！正在给你戴圣诞帽，大约 20 秒～
+  - name: done_text
+    type: string
+    label:
+      en_US: Caption
+      zh_Hans: 出图配文
+    required: false
+    default: 🎄 圣诞快乐！由 LangBot 生成
+  components:
+    EventListener:
+      fromDirs:
+      - path: components/event_listener/
+execution:
+  python:
+    path: main.py
+    attr: XmasHat
+  sharedRuntime: shared-runtime-v1
+  componentModel: stateless-v1
