@@ -3,7 +3,6 @@ import {
   BaseEdge,
   EdgeLabelRenderer,
   getBezierPath,
-  useStore,
   type EdgeProps,
 } from '@xyflow/react';
 import { X } from 'lucide-react';
@@ -73,29 +72,6 @@ function RemoveButton({
     >
       <X className="size-3.5" />
     </Button>
-  );
-}
-
-/** Keep off-screen edges in the layout, but make them cheaper to look at. */
-function useEdgeOutsideViewport(
-  sourceX: number,
-  sourceY: number,
-  targetX: number,
-  targetY: number,
-) {
-  const [x, y, zoom] = useStore((state) => state.transform);
-  const width = useStore((state) => state.width);
-  const height = useStore((state) => state.height);
-  const padding = 120;
-  const left = Math.min(sourceX, targetX) * zoom + x;
-  const right = Math.max(sourceX, targetX) * zoom + x;
-  const top = Math.min(sourceY, targetY) * zoom + y;
-  const bottom = Math.max(sourceY, targetY) * zoom + y;
-  return (
-    right < -padding ||
-    left > width + padding ||
-    bottom < -padding ||
-    top > height + padding
   );
 }
 
@@ -170,12 +146,6 @@ export function DataEdge({
   const { t } = useTranslation();
   const { graph, readOnly } = useEditor();
   const { removeLink, netColor, focused, showAll, traced } = useCanvas();
-  const outsideViewport = useEdgeOutsideViewport(
-    sourceX,
-    sourceY,
-    targetX,
-    targetY,
-  );
   const outputLabel = useOutputLabel();
   const title = useStepTitle();
   const { link, hovered } = data as unknown as {
@@ -228,14 +198,7 @@ export function DataEdge({
         style={{
           stroke: color,
           strokeWidth: traced === net ? 2.5 : strong ? 2 : 1.5,
-          opacity:
-            outsideViewport && !strong && !selected
-              ? 0.18
-              : strong
-                ? 1
-                : traced
-                  ? 0.1
-                  : 'var(--workflow-line-idle)',
+          opacity: strong ? 1 : traced ? 0.1 : 'var(--workflow-line-idle)',
           transition: 'opacity 120ms',
         }}
       />
@@ -247,14 +210,7 @@ export function DataEdge({
           r={3.5}
           fill={color}
           style={{
-            opacity:
-              outsideViewport && !strong && !selected
-                ? 0.18
-                : strong
-                  ? 1
-                  : traced
-                    ? 0.1
-                    : 'var(--workflow-line-idle)',
+            opacity: strong ? 1 : traced ? 0.1 : 'var(--workflow-line-idle)',
           }}
           pointerEvents="none"
         />
