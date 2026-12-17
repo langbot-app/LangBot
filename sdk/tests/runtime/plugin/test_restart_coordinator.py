@@ -394,6 +394,38 @@ async def test_circuit_capacity_preserves_live_probe_over_idle_cooled_key():
     assert coordinator.snapshot()["tracked_circuits"] == 1
 
 
+async def test_waiting_for_a_timer_slot_does_not_restart_the_cooldown():
+    now = 100.0
+    coordinator = PluginRestartCoordinator(clock=lambda: now)
+    coordinator.configure(
+        _policy(
+            max_concurrent_restarts=1,
+            restart_failure_threshold=1,
+            restart_failure_window_seconds=30,
+            restart_circuit_open_seconds=5,
+        )
+    )
+    for key in ("a", "b"):
+        await (await coordinator.acquire(key)).record_failure()
+    first = asyncio.create_task(coordinator.acquire("a"))
+    await _wait_until(lambda: coordinator.snapshot()["gate_waiters"] == 1)
+    second = asyncio.create_task(coordinator.acquire("b"))
+    try:
+        await asyncio.sleep(0)
+        assert not second.done()
+        now += 6
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        probe = await asyncio.wait_for(second, 1)
+        assert probe.is_half_open_probe
+        await probe.mark_stable()
+        assert coordinator.snapshot()["gate_waiters"] == 0
+    finally:
+        first.cancel()
+        second.cancel()
+        await asyncio.gather(first, second, return_exceptions=True)
+
+
 async def test_expired_subthreshold_circuit_entries_are_garbage_collected():
     now = 100.0
     coordinator = PluginRestartCoordinator(clock=lambda: now)

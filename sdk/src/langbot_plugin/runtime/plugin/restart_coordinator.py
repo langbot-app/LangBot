@@ -41,6 +41,7 @@ class _CircuitState:
     failure_times: collections.deque[float]
     open_until: float = 0.0
     half_open_probe_inflight: bool = False
+    retired: bool = False
 
 
 @dataclass(slots=True)
@@ -182,12 +183,22 @@ class PluginRestartCoordinator:
             raise RuntimeError("Plugin restart coordinator is not configured")
         return self._gate_waiter_semaphore
 
+    async def retire(self, installation_key: str) -> None:
+        """An intentionally stopped worker no longer owes a recovery probe."""
+        async with self._state_lock:
+            circuit = self._circuits.get(installation_key)
+            if circuit is not None:
+                circuit.retired = True
+
     def _reap_inactive_circuits_locked(self, now: float) -> None:
         for installation_key, circuit in list(self._circuits.items()):
             self._trim_failures(circuit, now)
             if (
                 not circuit.failure_times
-                and circuit.open_until == 0.0
+                and (
+                    circuit.open_until == 0.0
+                    or (circuit.retired and circuit.open_until <= now)
+                )
                 and not circuit.half_open_probe_inflight
             ):
                 self._circuits.pop(installation_key, None)
@@ -199,7 +210,7 @@ class PluginRestartCoordinator:
             if len(self._circuits) >= self._max_tracked_circuits:
                 # A cooldown can outlast the failure window. Keep its probe
                 # requirement even when the counter expires. Only under capacity
-                # pressure may a retired, cooled key yield its slot.
+                # pressure may a cooled key without a probe yield its slot.
                 idle = (
                     (value.open_until, key)
                     for key, value in self._circuits.items()
@@ -242,16 +253,17 @@ class PluginRestartCoordinator:
         installation_key = str(installation_key or "__global__")
         while True:
             wait_event: asyncio.Event | None = None
-            wait_timeout: float | None = None
+            wait_until: float | None = None
             async with self._state_lock:
                 now = self._clock()
                 self._reap_inactive_circuits_locked(now)
                 circuit = self._circuits.get(installation_key)
                 if circuit is not None:
+                    circuit.retired = False
                     self._trim_failures(circuit, now)
                     if circuit.open_until > now:
                         wait_event = self._state_changed
-                        wait_timeout = circuit.open_until - now
+                        wait_until = circuit.open_until
                     elif circuit.open_until > 0 and circuit.half_open_probe_inflight:
                         wait_event = self._state_changed
 
@@ -260,13 +272,17 @@ class PluginRestartCoordinator:
                 try:
                     self._gate_waiters += 1
                     try:
-                        if wait_timeout is None:
+                        if wait_until is None:
                             await wait_event.wait()
                         else:
+                            # Waiting for a bounded timer slot consumes cooldown.
+                            remaining = wait_until - self._clock()
+                            if remaining <= 0:
+                                continue
                             try:
                                 await asyncio.wait_for(
                                     wait_event.wait(),
-                                    timeout=wait_timeout,
+                                    timeout=remaining,
                                 )
                             except asyncio.TimeoutError:
                                 pass
@@ -343,6 +359,7 @@ class PluginRestartCoordinator:
         async with self._state_lock:
             now = self._clock()
             circuit = self._circuit_for(installation_key, now)
+            circuit.retired = False
             self._trim_failures(circuit, now)
             circuit.failure_times.append(now)
             self._restart_failures_total += 1

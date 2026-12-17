@@ -325,6 +325,48 @@ async def test_shared_worker_first_attach_starts_last_detach_stops(
     assert not environment.exists()
 
 
+@pytest.mark.parametrize(
+    "mode", [PluginExecutionMode.DEDICATED, PluginExecutionMode.SHARED_CERTIFIED]
+)
+async def test_disabled_installation_does_not_leave_a_permanent_half_open_circuit(
+    tmp_path, monkeypatch, mode
+):
+    _, manager = _manager(tmp_path)
+    package = _package()
+    digest = hashlib.sha256(package).hexdigest()
+    binding = _binding("a", digest, workspace_uuid="a")
+    monkeypatch.setattr(
+        manager.worker_launcher, "prepare_dependency_environment", _prepare_environment
+    )
+    coordinator = manager.restart_coordinator
+    now = 100.0
+    monkeypatch.setattr(coordinator, "_clock", lambda: now)
+    key = "a" if mode == PluginExecutionMode.DEDICATED else f"shared:{digest}"
+    for _ in range(8):
+        await (await coordinator.acquire(key)).record_failure()
+    assert coordinator.snapshot()["state"] == "open"
+
+    async def wait_for_supervisor():
+        while not coordinator.snapshot()["gate_waiters"]:
+            await asyncio.sleep(0)
+
+    try:
+        await manager.apply_plugin_installation(
+            binding, artifact_package=package, execution_mode=mode
+        )
+        await asyncio.wait_for(wait_for_supervisor(), 2)
+        await manager.apply_plugin_installation(
+            binding, enabled=False, execution_mode=mode
+        )
+        assert coordinator.snapshot()["gate_waiters"] == 0
+        assert coordinator.snapshot()["state"] == "open"
+        now += 61
+        assert coordinator.snapshot()["tracked_circuits"] == 0
+        assert coordinator.snapshot()["state"] == "closed"
+    finally:
+        await manager.shutdown_all_plugins()
+
+
 async def test_shared_revision_fence_detaches_only_stale_slot(tmp_path, monkeypatch):
     context, manager = _manager(tmp_path)
     package = _package()
