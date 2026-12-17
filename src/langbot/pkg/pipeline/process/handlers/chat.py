@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ....i18n import pipeline_notice
+from ....i18n import pipeline_notice, t
 
 import uuid
 import typing
@@ -302,6 +302,11 @@ class ChatMessageHandler(handler.MessageHandler):
                 elif isinstance(e, RunnerNotAuthorizedError):
                     user_notice = pipeline_notice(
                         query, 'runner-not-authorized-hint', 'Agent runner not authorized for this chat.'
+                    )
+                elif isinstance(e, RunnerExecutionError) and e.error_code == 'runner.content_policy':
+                    user_notice = t(
+                        "The model provider's content review blocked this input. "
+                        'Rephrase it and try again, or start a new conversation with /new.'
                     )
                 elif isinstance(e, RunnerExecutionError):
                     if e.retryable:
