@@ -27,7 +27,7 @@ from langbot.pkg.plugin.connector import (
     PluginInstallationDesiredState,
     PluginRuntimeConnector,
 )
-from langbot.pkg.plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError
+from langbot.pkg.plugin.errors import PluginNotInstalledError, PluginRuntimeNotConnectedError, PluginTombstonedError
 
 
 def connection_result_connector(execute_async: AsyncMock) -> PluginRuntimeConnector:
@@ -294,6 +294,21 @@ async def test_tombstoned_installation_is_not_registered_or_replayed():
     connector.handler.register_installation_binding.assert_not_called()
     connector.handler.reconcile_plugin_installations.assert_awaited_once_with((), timeout=300.0)
     assert setting.enabled
+
+
+@pytest.mark.asyncio
+async def test_tombstoned_installation_target_raises_typed_error():
+    # HTTP maps the typed error to 409; a bare ValueError surfaced as a 500.
+    setting = plugin_setting('01', 'a' * 64)
+    setting.tombstoned_at = datetime.datetime(2026, 12, 11)
+    connector = shared_connector([], {'workspace-a': [setting]})
+    context = ExecutionContext(instance_uuid='instance-a', workspace_uuid='workspace-a', placement_generation=1)
+    connector._current_execution_context = AsyncMock(return_value=context)
+
+    with pytest.raises(PluginTombstonedError, match='unloaded due to inactivity'):
+        await connector._target_binding('author', 'plugin-01')
+    _, found = await connector._setting_for_plugin('author', 'plugin-01', require_enabled=False)
+    assert found is setting
 
 
 @pytest.mark.asyncio
