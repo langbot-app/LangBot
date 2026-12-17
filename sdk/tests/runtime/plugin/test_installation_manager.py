@@ -2402,8 +2402,9 @@ async def test_installation_supervisor_restarts_crashed_enabled_worker(
     assert manager.plugin_run_tasks == []
 
 
+@pytest.mark.parametrize("stop_newest", [True, False])
 async def test_stopping_dedicated_workers_restores_the_latest_active_backoff(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, stop_newest
 ):
     context, manager = _manager(tmp_path)
     package = _package()
@@ -2438,8 +2439,8 @@ async def test_stopping_dedicated_workers_restores_the_latest_active_backoff(
     second = await asyncio.wait_for(start_crashing_worker("second", 2), timeout=1)
     try:
         assert backoff()["dedicated_current_seconds"] == 72.0
-        await manager._stop_installation_worker(second)
-        assert backoff()["dedicated_current_seconds"] == 48.0
+        await manager._stop_installation_worker(second if stop_newest else first)
+        assert backoff()["dedicated_current_seconds"] == (48.0 if stop_newest else 72.0)
     finally:
         await manager._stop_installation_worker(first)
         await manager._stop_installation_worker(second)
