@@ -21,7 +21,9 @@ class Sandbox:
     state: str = "running"
     timeout_sec: int | None = None
     created_at: float = field(default_factory=time.time)
-    billed_active_windows: list[tuple[float, float | None]] = field(default_factory=list)
+    billed_active_windows: list[tuple[float, float | None]] = field(
+        default_factory=list
+    )
 
     def __post_init__(self):
         if self.state in ("running", "pausing"):
@@ -139,17 +141,22 @@ class FakeE2B(SandboxStore):
         )
 
     def error(self, status):
-        return web.json_response({"code": status, "message": self.api_key}, status=status)
+        return web.json_response(
+            {"code": status, "message": self.api_key}, status=status
+        )
 
     async def handle(self, request):
         if request.headers.get("X-API-Key") != self.api_key:
             return self.error(401)
         sid = request.match_info.get("sandbox_id")
-        op = request.match_info.get("action") or {
-            "POST": "create",
-            "DELETE": "kill",
-            "GET": "info" if sid else "list",
-        }[request.method]
+        op = (
+            request.match_info.get("action")
+            or {
+                "POST": "create",
+                "DELETE": "kill",
+                "GET": "info" if sid else "list",
+            }[request.method]
+        )
         body = await request.json() if request.can_read_body else {}
         self.calls.append((request.method, request.path.removeprefix("/v2")))
         self.bodies.append(body)

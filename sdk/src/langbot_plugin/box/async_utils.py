@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Awaitable, TypeVar
+from typing import Awaitable, Callable, TypeVar
 
 _T = TypeVar("_T")
 
 
 async def wait_shielded_completion(
     task: asyncio.Future,
+    *,
+    on_cancel: Callable[[], None] | None = None,
 ) -> asyncio.CancelledError | None:
     """Report interruption separately so startup can retire a late session."""
     interrupted = None
@@ -20,6 +22,8 @@ async def wait_shielded_completion(
             await asyncio.wait({task})
         except asyncio.CancelledError as exc:
             interrupted = exc
+            if on_cancel is not None:
+                on_cancel()
     return interrupted
 
 

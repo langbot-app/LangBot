@@ -2616,7 +2616,9 @@ async def test_retired_upload_cannot_hold_or_release_replacement_lease(logger):
 
     await runtime.create_session(spec, _CTX)
     runtime._sessions[sid].lock = DelayUploadExit()
-    upload = asyncio.create_task(runtime.upload_file(sid, "/workspace/file", b"x", _CTX))
+    upload = asyncio.create_task(
+        runtime.upload_file(sid, "/workspace/file", b"x", _CTX)
+    )
     try:
         await asyncio.wait_for(released.wait(), 2)
         assert runtime._session_leases[sid] == 1
@@ -2630,7 +2632,9 @@ async def test_retired_upload_cannot_hold_or_release_replacement_lease(logger):
         await asyncio.gather(*cleanups)
         await runtime.create_session(spec, _CTX)
         async with runtime._sessions[sid].lock:
-            current = asyncio.create_task(runtime.upload_file(sid, "/workspace/new", b"y", _CTX))
+            current = asyncio.create_task(
+                runtime.upload_file(sid, "/workspace/new", b"y", _CTX)
+            )
             await _wait_until(lambda: runtime._session_leases[sid] == 1)
             finish.set()
             await upload
@@ -2644,7 +2648,9 @@ async def test_retired_upload_cannot_hold_or_release_replacement_lease(logger):
 
 
 @pytest.mark.anyio
-async def test_failed_start_cleanup_error_retries_without_releasing_slot(logger, tmp_path):
+async def test_failed_start_cleanup_error_retries_without_releasing_slot(
+    logger, tmp_path
+):
     from langbot_plugin.box.start_recovery import FailedStartAttempt
 
     backend = FakeBackend(logger)
@@ -2665,7 +2671,9 @@ async def test_failed_start_cleanup_error_retries_without_releasing_slot(logger,
         return StartProbeResult.STOPPED
 
     backend.probe_failed_start = mock.AsyncMock(side_effect=stopped)
-    with mock.patch("langbot_plugin.box.file_io.remove_owned_workspace", side_effect=PermissionError):
+    with mock.patch(
+        "langbot_plugin.box.file_io.remove_owned_workspace", side_effect=PermissionError
+    ):
         first = asyncio.create_task(runtime._reconcile_failed_starts())
         await asyncio.wait_for(entered.wait(), 2)
         await runtime._reconcile_failed_starts()
@@ -2678,7 +2686,10 @@ async def test_failed_start_cleanup_error_retries_without_releasing_slot(logger,
     backend.probe_failed_start.assert_awaited_once()
     attempt.next_probe_at = 0
     await runtime._reconcile_failed_starts()
-    assert not runtime._failed_start_workspaces and not runtime._workspace_reserved_sessions
+    assert (
+        not runtime._failed_start_workspaces
+        and not runtime._workspace_reserved_sessions
+    )
     assert not root.exists()
 
 
@@ -2688,23 +2699,36 @@ async def test_docker_probe_requires_conclusive_evidence(logger):
     from langbot_plugin.box.start_recovery import FailedStartAttempt
 
     backend = DockerBackend(logger)
-    attempt = FailedStartAttempt("sid", backend, None, ("unused", 1, 2), container_name="attempt")
-    assert await BaseSandboxBackend.probe_failed_start(backend, attempt) == StartProbeResult.UNKNOWN
-    backend._run_command = mock.AsyncMock(side_effect=[
-        _CommandResult(-1, "", "", timed_out=True),
-        _CommandResult(1, "", "not found"),
-        _CommandResult(0, "running", ""),
-        _CommandResult(0, "exited", ""),
-    ])
-    for expected in (StartProbeResult.UNKNOWN, StartProbeResult.UNKNOWN,
-                     StartProbeResult.LIVE, StartProbeResult.STOPPED):
+    attempt = FailedStartAttempt(
+        "sid", backend, None, ("unused", 1, 2), container_name="attempt"
+    )
+    assert (
+        await BaseSandboxBackend.probe_failed_start(backend, attempt)
+        == StartProbeResult.UNKNOWN
+    )
+    backend._run_command = mock.AsyncMock(
+        side_effect=[
+            _CommandResult(-1, "", "", timed_out=True),
+            _CommandResult(1, "", "not found"),
+            _CommandResult(0, "running", ""),
+            _CommandResult(0, "exited", ""),
+        ]
+    )
+    for expected in (
+        StartProbeResult.UNKNOWN,
+        StartProbeResult.UNKNOWN,
+        StartProbeResult.LIVE,
+        StartProbeResult.STOPPED,
+    ):
         assert await backend.probe_failed_start(attempt) == expected
         assert backend._run_command.call_args.args[0][-1] == "attempt"
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", ["host", "nsjail"])
-async def test_unpublished_backend_start_cleans_temporary_directory(logger, tmp_path, kind):
+async def test_unpublished_backend_start_cleans_temporary_directory(
+    logger, tmp_path, kind
+):
     from pathlib import Path
 
     from langbot_plugin.box.host_backend import HostProcessBackend
@@ -2723,7 +2747,10 @@ async def test_unpublished_backend_start_cleans_temporary_directory(logger, tmp_
         await backend.start_session(spec)
     assert spec._start_backend_session_id and spec._start_session_dir
     attempt = FailedStartAttempt(
-        spec.session_id, backend, None, ("unused", 1, 2),
+        spec.session_id,
+        backend,
+        None,
+        ("unused", 1, 2),
         backend_session_id=spec._start_backend_session_id,
         session_dir=spec._start_session_dir,
     )

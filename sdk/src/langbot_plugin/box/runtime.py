@@ -220,7 +220,7 @@ class _RuntimeSession:
     # must not extend its retention deadline.
     sandbox_config_revision: int | None = None
     paused_at: float | None = None
-    pause_state: Literal["active", "paused", "pause_unknown"] = "active"
+    pause_state: Literal["active", "pausing", "paused", "pause_unknown"] = "active"
 
     @property
     def needs_resume(self) -> bool:
@@ -1020,7 +1020,8 @@ class BoxRuntime:
             failed_workspaces = [
                 attempt.owned_workspace
                 for attempt in self._failed_start_workspaces.values()
-                if attempt.workspace_key == (context.instance_uuid, context.workspace_uuid)
+                if attempt.workspace_key
+                == (context.instance_uuid, context.workspace_uuid)
             ]
         remote = [s for s in sessions if isinstance(s.volume, MountedWorkspace)]
         local = [s for s in sessions if not isinstance(s.volume, MountedWorkspace)]
@@ -2301,7 +2302,11 @@ done
             available = _MAX_FAILED_START_PROBES - sum(item.probing for item in records)
             due = heapq.nsmallest(
                 available,
-                (item for item in records if not item.probing and item.next_probe_at <= now),
+                (
+                    item
+                    for item in records
+                    if not item.probing and item.next_probe_at <= now
+                ),
                 key=lambda item: item.next_probe_at,
             )
             if not due:
@@ -2346,12 +2351,15 @@ done
             self.event_counts.add(f"box.failed_start.probe_{result.value}")
             if reclaimed:
                 del self._failed_start_workspaces[attempt.session_id]
-                self._release_workspace_slot_locked(attempt.workspace_key, attempt.session_id)
+                self._release_workspace_slot_locked(
+                    attempt.workspace_key, attempt.session_id
+                )
                 self.event_counts.add("box.failed_start.reclaimed")
                 return
             if error:
                 self.event_counts.add(
-                    "box.failed_start.probe_error" if result == StartProbeResult.UNKNOWN
+                    "box.failed_start.probe_error"
+                    if result == StartProbeResult.UNKNOWN
                     else "box.failed_start.cleanup_error"
                 )
             if result in (StartProbeResult.LIVE, StartProbeResult.STOPPED):
@@ -2660,9 +2668,9 @@ done
                     self._drop_session_locked(sid)
                     return
                 session.liveness_checked_at = None
-                # Fence concurrent acquires before the first provider call. Cancellation
-                # or a lost reply must leave the open window billable.
-                session.pause_state = "pause_unknown"
+                # Fence concurrent acquires while keeping an in-flight pause distinct
+                # from an unconfirmed failure so usage checkpoints do not drop it.
+                session.pause_state = "pausing"
             try:
                 if session.meter is not None:
                     async with session.meter.lock:
@@ -2678,6 +2686,8 @@ done
                 )
                 await asyncio.wait_for(pause, timeout=35)
             except (Exception, asyncio.CancelledError) as exc:
+                if self._sessions.get(sid) is session and not session.closing:
+                    session.pause_state = "pause_unknown"
                 self.event_counts.add("pause.unconfirmed")
                 if opensandbox:
                     await self._retire_unconfirmed_session(session)
@@ -2802,7 +2812,9 @@ done
             cleanup_task: asyncio.Task[None] | None
             async with self._lock:
                 self._timeout_retirements.discard(session_id)
-                retiring = self._closing_sessions.get(session_id) or self._sessions.get(session_id)
+                retiring = self._closing_sessions.get(session_id) or self._sessions.get(
+                    session_id
+                )
                 if retiring is not None:
                     retiring.timed_out = False
                 cleanup_task = self._closing_session_tasks.get(session_id)
@@ -3757,20 +3769,24 @@ done
     @property
     def _active_exec_counts(self) -> collections.Counter[str]:
         """Compatibility snapshot of current incarnations only."""
-        return collections.Counter({
-            sid: session.active_exec_count
-            for sid, session in self._sessions.items()
-            if session.active_exec_count
-        })
+        return collections.Counter(
+            {
+                sid: session.active_exec_count
+                for sid, session in self._sessions.items()
+                if session.active_exec_count
+            }
+        )
 
     @property
     def _session_leases(self) -> collections.Counter[str]:
         """Compatibility snapshot of current incarnations only."""
-        return collections.Counter({
-            sid: session.lease_count
-            for sid, session in self._sessions.items()
-            if session.lease_count
-        })
+        return collections.Counter(
+            {
+                sid: session.lease_count
+                for sid, session in self._sessions.items()
+                if session.lease_count
+            }
+        )
 
     def _occupied_session_slots(self) -> int:
         # A start task outlives publication of its session or cleanup fence.
@@ -4091,7 +4107,10 @@ done
             "backend": backend_info,
             "failed_start_pending": len(self._failed_start_workspaces),
             "failed_start_oldest_age_sec": max(
-                (now - item.failed_at for item in self._failed_start_workspaces.values()),
+                (
+                    now - item.failed_at
+                    for item in self._failed_start_workspaces.values()
+                ),
                 default=0.0,
             ),
             "active_sessions": self._occupied_session_slots(),
@@ -4279,8 +4298,12 @@ done
         )
         placement = context.placement_generation if context else None
         recovery = spec.recover_from_generation
-        if recovery is not None and (not register_turn or spec.expected_session_generation is not None):
-            raise BoxValidationError("Timeout recovery requires a conditional session create")
+        if recovery is not None and (
+            not register_turn or spec.expected_session_generation is not None
+        ):
+            raise BoxValidationError(
+                "Timeout recovery requires a conditional session create"
+            )
         operation_lock = await self._get_session_operation_lock(spec.session_id)
 
         async with contextlib.AsyncExitStack() as operation:
@@ -4314,18 +4337,28 @@ done
                         if (
                             retirement is None
                             or (bound is not None and bound.closing)
-                            or retirement.successor_generation != (bound.info.session_generation if bound else None)
-                            or (spec.backend is not None and retirement.backend_name != spec.backend)
-                            or retirement.sandbox_config_revision != spec.sandbox_config_revision
+                            or retirement.successor_generation
+                            != (bound.info.session_generation if bound else None)
+                            or (
+                                spec.backend is not None
+                                and retirement.backend_name != spec.backend
+                            )
+                            or retirement.sandbox_config_revision
+                            != spec.sandbox_config_revision
                         ):
-                            raise BoxSessionNotFoundError("Box timeout recovery generation is no longer available")
+                            raise BoxSessionNotFoundError(
+                                "Box timeout recovery generation is no longer available"
+                            )
                     if expected is not None and (
-                        bound is None or bound.closing or bound.info.session_generation != expected
+                        bound is None
+                        or bound.closing
+                        or bound.info.session_generation != expected
                         or spec.session_id in self._closing_session_tasks
                     ):
                         if track_active_exec and retirement is not None:
                             raise BoxSessionRetiredByTimeoutError(
-                                "Bound Box generation retired after command timeout", retired_generation=expected
+                                "Bound Box generation retired after command timeout",
+                                retired_generation=expected,
                             )
                         raise BoxSessionNotFoundError(
                             "Bound Box generation is no longer available; start a new run and explicitly acquire a Box"
@@ -4745,7 +4778,9 @@ done
                                 or admission_error is not None
                             )
                             if recovery is not None:
-                                retirement.successor_generation = info.session_generation
+                                retirement.successor_generation = (
+                                    info.session_generation
+                                )
                             else:
                                 self._timeout_retirements.discard(spec.session_id)
                             self._sessions[spec.session_id] = runtime_session
@@ -4766,8 +4801,18 @@ done
                                 runtime_session.active_exec_count += 1
                         return runtime_session
 
+                    def mark_cancelled() -> None:
+                        nonlocal cancelled
+                        cancelled = True
+
                     creation = asyncio.create_task(start_session())
-                    cancelled = await wait_shielded_completion(creation) is not None
+                    if (
+                        await wait_shielded_completion(
+                            creation, on_cancel=mark_cancelled
+                        )
+                        is not None
+                    ):
+                        cancelled = True
                     runtime_session = creation.result()
                     info = runtime_session.info
                     if cancelled or runtime_session.closing:
@@ -4798,7 +4843,8 @@ done
                         raise BoxRuntimeUnavailableError("Box runtime is shutting down")
                 except BaseException as exc:
                     pending = (
-                        backend_spec is not None and backend_spec._workspace_start_pending
+                        backend_spec is not None
+                        and backend_spec._workspace_start_pending
                     )
                     retain = not spec.durable_workspace or (
                         isinstance(volume, LocalWorkspace) and pending
@@ -4807,11 +4853,16 @@ done
                         try:
                             await self._artifact_work(volume.close, not pending)
                         except Exception:
-                            if not isinstance(volume, LocalWorkspace) or owned_workspace is None:
+                            if (
+                                not isinstance(volume, LocalWorkspace)
+                                or owned_workspace is None
+                            ):
                                 raise
                             retain = True
                             self.event_counts.add("box.failed_start.cleanup_error")
-                            self.logger.warning("Failed to close local start marker", exc_info=True)
+                            self.logger.warning(
+                                "Failed to close local start marker", exc_info=True
+                            )
                     if (
                         retain
                         and info is None
@@ -4837,7 +4888,9 @@ done
                 finally:
                     async with self._lock:
                         if failed_start is not None:
-                            self._failed_start_workspaces[spec.session_id] = failed_start
+                            self._failed_start_workspaces[spec.session_id] = (
+                                failed_start
+                            )
                             self.start_background_reaper()
                         if (
                             self._creating_session_tasks.get(spec.session_id)
@@ -5091,7 +5144,7 @@ done
             try:
                 meter = session.meter
                 async with meter.lock:
-                    if session.closing or session.needs_resume:
+                    if session.closing or session.pause_state in ("pausing", "paused"):
                         return
                     try:
                         running = await meter.confirm(ts)
@@ -5303,12 +5356,17 @@ done
             current_task = asyncio.current_task()
             async with self._lock:
                 if self._closing_session_tasks.get(session_id) is current_task:
-                    if (cleaned_up and runtime_session.timed_out
-                            and runtime_session.workspace_key is not None
-                            and runtime_session.placement_generation is not None):
+                    if (
+                        cleaned_up
+                        and runtime_session.timed_out
+                        and runtime_session.workspace_key is not None
+                        and runtime_session.placement_generation is not None
+                    ):
                         self._timeout_retirements.record(
-                            runtime_session.workspace_key, runtime_session.placement_generation,
-                            session_id, runtime_session.info.session_generation,
+                            runtime_session.workspace_key,
+                            runtime_session.placement_generation,
+                            session_id,
+                            runtime_session.info.session_generation,
                             backend_name=runtime_session.info.backend_name,
                             sandbox_config_revision=runtime_session.sandbox_config_revision,
                         )

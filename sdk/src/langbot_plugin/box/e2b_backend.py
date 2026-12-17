@@ -1857,14 +1857,16 @@ if candidate != manifest or 'sha256:'+hashlib.sha256(body).hexdigest() != expect
             while pages.has_next:
                 for item in await pages.next_items():
                     if item.metadata.get(_DURABLE_METADATA) == owner:
-                        await _AsyncSandbox.kill(
-                            sandbox_id=item.sandbox_id, **self._connection_kwargs()
-                        )
+                        if not await kill_confirmed(
+                            _AsyncSandbox, item.sandbox_id, **self._connection_kwargs()
+                        ):
+                            raise BoxError("E2B deletion has not been confirmed")
+        except BoxError:
+            raise
         except Exception as exc:
             raise BoxError(
                 f"Failed to delete E2B durable workspace: {self._safe_error(exc)}"
             ) from None
-
 
     async def is_session_alive(self, session: BoxSessionInfo) -> bool:
         """Probe the remote sandbox rather than trusting stale local metadata."""

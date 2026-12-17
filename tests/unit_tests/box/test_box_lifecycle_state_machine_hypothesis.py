@@ -289,7 +289,7 @@ async def test_failed_start_reaper_releases_only_confirmed_workspaces(tmp_path, 
             assert status['failed_start_pending'] == 1
             assert status['failed_start_oldest_age_sec'] > 0
             assert runtime._workspace_reserved_sessions and len(box.dirs()) == 1
-            attempt, = runtime._failed_start_workspaces.values()
+            (attempt,) = runtime._failed_start_workspaces.values()
             assert attempt.next_probe_at > attempt.failed_at
             with pytest.raises(BoxCapacityExceededError):
                 await next_handle.create_session()

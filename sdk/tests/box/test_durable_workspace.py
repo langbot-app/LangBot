@@ -428,7 +428,7 @@ async def test_e2b_runtime_reset_without_resuming(
 
 
 async def test_e2b_delete_all_pages(backend, mock_e2b_module):  # noqa: F811
-    from e2b import SandboxState
+    from e2b import SandboxNotFoundException, SandboxState
 
     pages = mock.Mock(has_next=True)
     pending = [
@@ -452,6 +452,7 @@ async def test_e2b_delete_all_pages(backend, mock_e2b_module):  # noqa: F811
     pages.next_items = mock.AsyncMock(side_effect=next_items)
     mock_e2b_module.list.return_value = pages
     mock_e2b_module.kill.side_effect = [False, True]
+    mock_e2b_module.get_info.side_effect = SandboxNotFoundException("gone")
     await backend.delete_durable_workspace("owner")
     query = mock_e2b_module.list.call_args.kwargs["query"]
     assert query.metadata == {e2b_backend._DURABLE_METADATA: "owner"}

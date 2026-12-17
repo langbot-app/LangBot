@@ -170,7 +170,10 @@ class BoxGenerationFence:
     def _log_capacity(self, event: str) -> None:
         logger.warning(
             "%s records=%d max_records=%d rejected=%d",
-            event, self.active_workspace_records, self._max_records, self.rejected_capacity_count,
+            event,
+            self.active_workspace_records,
+            self._max_records,
+            self.rejected_capacity_count,
             extra={
                 "event": event,
                 "active_workspace_records": self.active_workspace_records,

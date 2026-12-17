@@ -11,6 +11,7 @@ from langbot_plugin.box.errors import (
     BoxBackendUnavailableError,
     BoxCapacityExceededError,
     BoxError,
+    BoxExecutionInterruptedError,
     BoxExecutionOutcomeUnknownError,
     BoxReadinessError,
     BoxRuntimeUnavailableError,
@@ -160,17 +161,12 @@ class BoxScriptScheduledExecutor:
         try:
             env = await self._secret_env(spec.secret_refs)
             payload: dict[str, Any] = {
+                'session_id': f'scheduled-{context.task_uuid}',
                 'cmd': self._command(spec),
                 'timeout_sec': max(1, min(int(context.timeout_seconds), 3600)),
                 'workdir': '/workspace',
                 'env': env,
             }
-            if not (
-                getattr(box, 'managed_admission_required', False)
-                or getattr(box, 'requires_managed_admission', False)
-                or getattr(box, '_cloud_managed', False)
-            ):
-                payload['session_id'] = f'scheduled-{context.task_uuid}'
             execute = getattr(box, 'execute_in_context', None)
             if not callable(execute):
                 raise BoxRuntimeUnavailableError('BoxService does not support internal execution')
@@ -193,7 +189,13 @@ class BoxScriptScheduledExecutor:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.PERMISSION_DENIED, reason='stale_placement', error_message=str(exc)
             )
-        except (BoxExecutionOutcomeUnknownError, TimeoutError, ConnectionError, OSError) as exc:
+        except (
+            BoxExecutionInterruptedError,
+            BoxExecutionOutcomeUnknownError,
+            TimeoutError,
+            ConnectionError,
+            OSError,
+        ) as exc:
             return ScheduledExecutionResult.failure(
                 ErrorBucket.DELIVERY_UNKNOWN,
                 reason='timeout' if isinstance(exc, TimeoutError) else 'delivery_unknown',

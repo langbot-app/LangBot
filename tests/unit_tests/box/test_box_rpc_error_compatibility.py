@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from langbot_plugin.box.client import ActionRPCBoxClient
-from langbot_plugin.box.errors import BoxError
+from langbot_plugin.box.errors import BoxError, BoxExecutionInterruptedError
 from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.entities.io.errors import ActionCallError, ActionCallTimeoutError
 
@@ -51,16 +51,28 @@ async def test_session_ownership_and_secret_resolution(policy):
     assert result.status == 'completed'
     payload = execute.await_args.args[1]
     assert payload['env'] == {'LANGBOT_SECRET_REF_0': 'resolved'}
-    if policy:
-        assert 'session_id' not in payload
-    else:
-        assert payload['session_id'] == 'scheduled-task'
+    assert payload['session_id'] == 'scheduled-task'
 
 
 @pytest.mark.parametrize(
     'error,bucket',
     [
         (ActionCallTimeoutError('late'), ErrorBucket.DELIVERY_UNKNOWN),
+        (ActionCallError('BoxExecutionInterruptedError: lost'), ErrorBucket.DELIVERY_UNKNOWN),
+        (
+            ActionCallError(
+                'BoxError: lost',
+                {
+                    'box_error': {
+                        'v': 1,
+                        'phase': 'transport',
+                        'code': 'BoxExecutionInterruptedError',
+                        'details': {},
+                    }
+                },
+            ),
+            ErrorBucket.DELIVERY_UNKNOWN,
+        ),
         (ActionCallError('BoxExecutionOutcomeUnknownError: late'), ErrorBucket.DELIVERY_UNKNOWN),
         (ActionCallError('BoxStalePlacementError: stale'), ErrorBucket.PERMISSION_DENIED),
         (
@@ -98,3 +110,55 @@ async def test_schedule_rpc_error_classification(error, bucket):
     )
     assert result.error_bucket == bucket
     rpc.assert_awaited_once()
+
+
+async def test_schedule_direct_interrupted_error_is_delivery_unknown():
+    box = SimpleNamespace(
+        enabled=True,
+        execute_in_context=AsyncMock(side_effect=BoxExecutionInterruptedError('stream lost')),
+    )
+    result = await BoxScriptScheduledExecutor(SimpleNamespace(), box_service=box, delivery_service=AsyncMock()).execute(
+        context()
+    )
+    assert result.error_bucket == ErrorBucket.DELIVERY_UNKNOWN
+
+
+@pytest.mark.parametrize('custom_scope', [True, False])
+async def test_scheduled_session_scope_respects_custom_scope_grant(tmp_path, custom_scope):
+    import datetime as dt
+    from langbot_plugin.box.models import BoxHostMountMode, SandboxAdmissionGrant, SandboxAdmissionPolicy
+    from langbot_plugin.box.runtime import BoxRuntime
+    from langbot_plugin.box.tenancy import namespace_session_id
+    from langbot_plugin.entities.io.context import ActionContext
+
+    runtime = BoxRuntime(logging.getLogger(__name__), data_dir=tmp_path)
+    runtime.init(
+        {
+            'backend': 'opensandbox',
+            'admission': SandboxAdmissionPolicy(
+                required=True,
+                required_backend='opensandbox',
+                logical_session_id='global',
+                read_only_rootfs=False,
+            ).model_dump(),
+        }
+    )
+    ctx = ActionContext(instance_uuid='inst', workspace_uuid='ws', placement_generation=1)
+    grant = SandboxAdmissionGrant(
+        instance_uuid='inst',
+        workspace_uuid='ws',
+        execution_generation=1,
+        entitlement_revision=1,
+        expires_at=dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=60),
+        max_sessions=2,
+        max_managed_processes=0,
+        custom_scope=custom_scope,
+    )
+    spec = BoxSpec(
+        session_id='scheduled-task-1',
+        backend='opensandbox',
+        host_path_mode=BoxHostMountMode.READ_WRITE,
+    )
+    admitted = runtime._normalize_admitted_spec(spec, ctx, grant)
+    expected = namespace_session_id(ctx, 'scheduled-task-1' if custom_scope else 'global')
+    assert admitted.session_id == expected

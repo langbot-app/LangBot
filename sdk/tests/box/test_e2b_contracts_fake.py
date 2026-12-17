@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from langbot_plugin.box import e2b_backend
 from langbot_plugin.box.errors import BoxError
 from langbot_plugin.box.models import BoxSpec
 from langbot_plugin.entities.io.context import ActionContext
@@ -173,3 +174,20 @@ async def test_lost_ack_restart_rechecks_paginated_listing(
         assert other.state == "running"
     finally:
         await _stop(second)
+
+
+async def test_durable_workspace_offline_delete_requires_confirmed_stop(
+    managed, provider, monkeypatch
+):
+    _, session, _ = managed
+    fake, _ = provider
+    vm = fake.add("durable-offline", {e2b_backend._DURABLE_METADATA: "owner-1"})
+    monkeypatch.setattr(e2b_backend, "_check_e2b_available", lambda: True)
+    fake.errors["kill"] = 404
+    with pytest.raises(BoxError, match="E2B deletion has not been confirmed"):
+        await session.backend.delete_durable_workspace("owner-1")
+    assert ("GET", f"/sandboxes/{vm.sandbox_id}") in fake.calls
+    assert vm.state == "running"
+    fake.disappear(vm.sandbox_id)
+    await session.backend.delete_durable_workspace("owner-1")
+    assert vm.state == "stopped"

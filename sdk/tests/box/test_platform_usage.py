@@ -404,3 +404,39 @@ async def test_opensandbox_accumulates_active_intervals_only_after_commit(
         assert row["session_generation"] == generation
         assert row["event_id"] == f"sbx:{generation}:{index}"
         assert row["window_index"] == index
+
+
+async def test_usage_checkpoint_does_not_drop_pausing_opensandbox(cloud, monkeypatch):
+    runtime = cloud.runtime
+    created = await cloud.acquire()
+    sid = created["session_id"]
+    session = runtime._sessions[sid]
+    session.managed_turns.clear()
+    started = session.meter.started_at
+    sandbox = next(iter(cloud.live.values()))
+    row = sandbox.get_info.return_value
+    entering, allow_finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_pause():
+        # Provider transitions to Pausing/Paused before returning pause ACK.
+        row.status.state = "Paused"
+        entering.set()
+        await asyncio.wait_for(allow_finish.wait(), timeout=2)
+
+    sandbox.pause.side_effect = slow_pause
+    monkeypatch.setattr("langbot_plugin.box.runtime.time.time", lambda: started + 65)
+    pause_task = asyncio.create_task(runtime._pause_managed_session(session))
+    await asyncio.wait_for(entering.wait(), timeout=2)
+    assert session.pause_state == "pausing"
+
+    # Concurrent usage checkpoint during active pause must neither confirm-false nor drop.
+    await runtime.emit_active_usage_checkpoints(now=started + 65)
+    assert runtime._sessions.get(sid) is session
+    assert not session.closing
+    assert session.pause_state == "pausing"
+
+    allow_finish.set()
+    await asyncio.wait_for(pause_task, timeout=2)
+    assert session.pause_state == "paused"
+    assert sid in runtime._paused_session_ids
+    assert [r["duration_seconds"] for r in runtime.peek_usage_records()] == [65]

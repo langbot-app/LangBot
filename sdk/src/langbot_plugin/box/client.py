@@ -197,7 +197,11 @@ class BoxRuntimeClient(abc.ABC):
 def _translate_action_error(exc: Exception) -> BoxError:
     """Convert an ActionCallError or legacy prefix message back into a BoxError subclass."""
     message = str(exc)
-    if isinstance(exc, ActionCallError) and isinstance(exc.data, dict) and "box_error" in exc.data:
+    if (
+        isinstance(exc, ActionCallError)
+        and isinstance(exc.data, dict)
+        and "box_error" in exc.data
+    ):
         return decode_box_error(exc.data["box_error"], message)
     cls = legacy_error_type(message)
     if cls is BoxArtifactNotPreparedError and not isinstance(exc, ActionCallError):

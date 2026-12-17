@@ -854,7 +854,8 @@ class BoxService:
             reacquire_spec = {
                 key: value
                 for key, value in binding.spec.items()
-                if key not in (
+                if key
+                not in (
                     'backend',
                     'e2b_config',
                     'credential_source',

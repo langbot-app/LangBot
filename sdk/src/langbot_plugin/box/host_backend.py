@@ -182,7 +182,9 @@ class HostProcessBackend(BaseSandboxBackend):
         # Host processes are only spawned by exec after session publication.
         if attempt.session_dir:
             try:
-                await bounded_executor.run_blocking_cleanup(shutil.rmtree, attempt.session_dir)
+                await bounded_executor.run_blocking_cleanup(
+                    shutil.rmtree, attempt.session_dir
+                )
             except FileNotFoundError:
                 pass
         return StartProbeResult.NEVER_STARTED

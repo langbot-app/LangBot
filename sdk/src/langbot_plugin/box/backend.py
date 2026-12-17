@@ -375,7 +375,8 @@ class CLISandboxBackend(BaseSandboxBackend):
         try:
             result = await self._run_command(
                 [self.command, "inspect", "-f", "{{.State.Status}}", name],
-                timeout_sec=5, check=False,
+                timeout_sec=5,
+                check=False,
             )
             if result.timed_out:
                 return StartProbeResult.UNKNOWN

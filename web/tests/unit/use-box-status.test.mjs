@@ -16,7 +16,11 @@ test('only the newest Box poll controls stdio availability and hints', async () 
   const pending = [];
   let cursor;
   const render = new Function(
-    'useState', 'useRef', 'useCallback', 'useEffect', 'httpClient',
+    'useState',
+    'useRef',
+    'useCallback',
+    'useEffect',
+    'httpClient',
     hook + '\nreturn useBoxStatus;',
   )(
     (initial) => {

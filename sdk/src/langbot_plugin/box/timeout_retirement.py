@@ -30,12 +30,24 @@ class TimeoutRetirementRegistry:
         self.ttl_sec = ttl_sec
         self._records: OrderedDict[str, TimeoutRetirement] = OrderedDict()
 
-    def record(self, workspace_key, placement_generation, session_id, retired_generation,
-               *, backend_name=None, sandbox_config_revision=None):
+    def record(
+        self,
+        workspace_key,
+        placement_generation,
+        session_id,
+        retired_generation,
+        *,
+        backend_name=None,
+        sandbox_config_revision=None,
+    ):
         self.discard(session_id)
         self._records[session_id] = TimeoutRetirement(
-            workspace_key, placement_generation, session_id, retired_generation,
-            time.monotonic() + self.ttl_sec, backend_name=backend_name,
+            workspace_key,
+            placement_generation,
+            session_id,
+            retired_generation,
+            time.monotonic() + self.ttl_sec,
+            backend_name=backend_name,
             sandbox_config_revision=sandbox_config_revision,
         )
         if len(self._records) > self.max_records:
@@ -44,11 +56,16 @@ class TimeoutRetirementRegistry:
     def discard(self, session_id: str) -> None:
         self._records.pop(session_id, None)
 
-    def match(self, workspace_key, placement_generation, session_id, generation) -> TimeoutRetirement | None:
+    def match(
+        self, workspace_key, placement_generation, session_id, generation
+    ) -> TimeoutRetirement | None:
         record = self._records.get(session_id)
         if record is None or record.workspace_key != workspace_key:
             return None
-        if record.placement_generation != placement_generation or time.monotonic() >= record.expires_at:
+        if (
+            record.placement_generation != placement_generation
+            or time.monotonic() >= record.expires_at
+        ):
             self.discard(session_id)
             return None
         return record if generation == record.retired_generation else None

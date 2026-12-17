@@ -371,7 +371,9 @@ def test_capture_pages_scan_once_and_reject_a_changed_tree(tmp_path, monkeypatch
     if mutation == 'new_path':
         identity = codec._identity(root.lstat())
         original_identity = codec._identity
-        monkeypatch.setattr(codec, '_identity', lambda st: identity if st.st_ino == identity[1] else original_identity(st))
+        monkeypatch.setattr(
+            codec, '_identity', lambda st: identity if st.st_ino == identity[1] else original_identity(st)
+        )
         (root / 'after-capture').touch()
     if mutation != 'none':
         with pytest.raises(ValueError, match='changed'):

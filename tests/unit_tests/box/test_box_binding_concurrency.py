@@ -49,9 +49,9 @@ async def test_sibling_timeout_recovery(siblings):
     service, backend, runtime, a, b = siblings
     assert (await service.execute_tool({'command': 'slow'}, a))['status'] == 'timed_out'
     async with a._box_binding.lock:
-        results = await asyncio.wait_for(asyncio.gather(*(
-            service.execute_tool({'command': 'next'}, query) for query in (a, b, b)
-        )), 2)
+        results = await asyncio.wait_for(
+            asyncio.gather(*(service.execute_tool({'command': 'next'}, query) for query in (a, b, b))), 2
+        )
     assert all(r['ok'] for r in results)
     assert a._box_binding.session_generation == b._box_binding.session_generation
     assert len(backend.start_calls) == 2 and len(backend.exec_calls) == 4
@@ -113,10 +113,13 @@ async def test_disconnect_during_reconnect(siblings, monkeypatch, stage):
     assert connector.reconnect.await_count == 2 and service._available
 
 
-@pytest.mark.parametrize('error', [
-    BoxExecutionOutcomeUnknownError('lost response'),
-    BoxSessionRetiredByTimeoutError('other generation', retired_generation='unrelated'),
-])
+@pytest.mark.parametrize(
+    'error',
+    [
+        BoxExecutionOutcomeUnknownError('lost response'),
+        BoxSessionRetiredByTimeoutError('other generation', retired_generation='unrelated'),
+    ],
+)
 async def test_unconfirmed_retirement_never_replays(siblings, error):
     service, _, _, a, _ = siblings
     service.client.execute = AsyncMock(side_effect=error)
